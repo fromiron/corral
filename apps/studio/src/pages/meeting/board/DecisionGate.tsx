@@ -74,6 +74,7 @@ export function DecisionGate({
   view,
   onChange,
   link,
+  focusItem,
   onAskSecretary,
   askDisabled = false,
 }: {
@@ -81,6 +82,7 @@ export function DecisionGate({
   view: MeetingView;
   onChange(): Promise<void>;
   link?: FinalLink | undefined;
+  focusItem?: string | undefined;
   onAskSecretary?: (() => void) | undefined;
   askDisabled?: boolean;
 }) {
@@ -106,6 +108,23 @@ export function DecisionGate({
   const versionLabelId = useId();
   const gate = decisionGate(view);
   const shape = useShape();
+  const chosenVersion = focusItem
+    ? view.decisions?.findLast((d) => d.itemMetadata?.some((item) => item.itemId === focusItem))
+        ?.versionId
+    : undefined;
+  const focused = useRef<string | null>(null);
+  const bringItem = (node: HTMLLIElement | null) => {
+    if (!node || !focusItem || focused.current === focusItem) return;
+    focused.current = focusItem;
+    for (
+      let parent = node.closest('details');
+      parent;
+      parent = parent.parentElement?.closest('details') ?? null
+    )
+      parent.open = true;
+    reveal(node);
+    node.focus({ preventScroll: true });
+  };
 
   const bringForm = (node: HTMLFormElement | null) => {
     if (!node || !revealFrom) return;
@@ -203,7 +222,18 @@ export function DecisionGate({
     <div className="flex min-w-0 flex-col gap-4">
       <div className="flex min-w-0 flex-col gap-2">{head}</div>
       <div data-gate-content className="flex min-w-0 flex-col gap-3">
-        <DecisionDocument content={content} items={items} cardOf={cardOf} link={link} />
+        <DecisionDocument
+          content={content}
+          items={items}
+          cardOf={cardOf}
+          link={link}
+          focusItem={
+            gate.kind === 'decision' && gate.decision.versionId === chosenVersion
+              ? focusItem
+              : undefined
+          }
+          bringItem={bringItem}
+        />
         {diagnostics ? <MeetingDiagnostics text={diagnostics} /> : null}
       </div>
       <div className="flex min-w-0 flex-col gap-3">{foot}</div>
@@ -599,7 +629,9 @@ export function DecisionGate({
                     <div className="mt-2">
                       <DecisionDocument
                         content={decision.content}
-                        items={[]}
+                        items={decision.itemMetadata ?? []}
+                        focusItem={decision.versionId === chosenVersion ? focusItem : undefined}
+                        bringItem={bringItem}
                         cardOf={cardOf}
                         link={undefined}
                       />
@@ -658,13 +690,18 @@ function DecisionDocument({
   items,
   cardOf,
   link,
+  focusItem,
+  bringItem,
 }: {
   content: MeetingDecisionContent;
   items: readonly MeetingDecisionItemMeta[];
   cardOf(cardId: string | undefined): BoardCard | undefined;
   link: FinalLink | undefined;
+  focusItem?: string | undefined;
+  bringItem?: (node: HTMLLIElement | null) => void;
 }) {
   const t = useTranslations('MeetingsDecisions');
+  const linkedItem = focusItem ? items.find((item) => item.itemId === focusItem) : undefined;
   const linked = new Map(
     items.flatMap((item) =>
       item.boardCardId && cardOf(item.boardCardId)
@@ -680,6 +717,7 @@ function DecisionDocument({
             value,
             key: `${field}:${index}`,
             cardId: linked.get(`${field}:${index}`),
+            target: linkedItem?.field === field && linkedItem.index === index,
           })),
         );
         if (!lines.length && !section.always) return null;
@@ -693,7 +731,16 @@ function DecisionDocument({
                 {lines.map((line) => {
                   const card = cardOf(line.cardId);
                   return (
-                    <li key={line.key} className="wrap-anywhere">
+                    <li
+                      key={line.key}
+                      className={cn(
+                        'wrap-anywhere',
+                        line.target && ['rounded-sm bg-active', focusRing],
+                      )}
+                      tabIndex={line.target ? -1 : undefined}
+                      ref={line.target ? bringItem : undefined}
+                      aria-current={line.target ? 'true' : undefined}
+                    >
                       {link && card ? (
                         <button
                           type="button"

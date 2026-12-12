@@ -7067,6 +7067,9 @@
     "chosen": "Chosen"
   },
   "MeetingsHandoff": {
+    "rejected": "Rejected alternatives · excluded from instructions",
+    "details": "Handoff details",
+    "teamVersion": "Saved crew · v{version}",
     "reload": "Reload handoffs",
     "open": "Hand off to work",
     "serverRequired": "Work handoff is available when connected to the Corral server.",

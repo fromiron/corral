@@ -14,7 +14,14 @@ import {
   type WorkSession,
 } from '@corral/core';
 import { failureSentence, useFailureText } from '@corral/react';
-import { Button, fontWeights, Input, Select, Switch } from '@corral/react/components';
+import {
+  Button,
+  fontWeights,
+  Input,
+  Select,
+  Switch,
+  usePresenceWord,
+} from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
@@ -27,6 +34,7 @@ import {
   autoReasoningUnsupported,
   sessionRunMode,
 } from './autoChoice.ts';
+import { MeetingDiagnostics } from './MeetingDiagnostics.tsx';
 import { PermissionModePicker } from './PermissionModePicker.tsx';
 import { PlanOptionsPanel, type PlanState } from './plan/PlanOptionsPanel.tsx';
 import { CRITERIA_MAX } from './plan/planOptions.ts';
@@ -516,6 +524,7 @@ export function MeetingHandoffLinks({
   const api = services.meetingHandoffs;
   const t = useTranslations('MeetingsHandoff');
   const failureText = useFailureText();
+  const status = usePresenceWord();
   const [receipts, setReceipts] = useState<MeetingHandoffReceipt[]>([]);
   const [error, setError] = useState('');
   const [readError, setReadError] = useState('');
@@ -603,15 +612,18 @@ export function MeetingHandoffLinks({
       </h2>
       {receipts.map((receipt) => (
         <article key={receipt.commandId} className="flex min-w-0 flex-col gap-2 fill-group p-3">
-          <p className="wrap-anywhere">
-            {t('decisionVersion')}: {receipt.decisionVersionId} · {t(`state.${receipt.state}`)}
-          </p>
-          <p className="text-muted-foreground wrap-anywhere">
-            {t('execution')}:{' '}
-            {receipt.execution.kind === 'auto'
-              ? `${t('auto')} · ${receipt.execution.choice.modelProfile}`
-              : `${receipt.execution.corralId} · ${receipt.definitionRevision}`}
-          </p>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span style={{ fontVariationSettings: fontWeights.semibold }}>
+              {t(`state.${receipt.state}`)}
+            </span>
+            <span className="text-caption text-muted-foreground">
+              {receipt.execution.kind === 'auto'
+                ? t('auto')
+                : receipt.definitionRevision
+                  ? t('teamVersion', { version: receipt.definitionRevision })
+                  : t('execution')}
+            </span>
+          </div>
           {receipt.detail ? <p className="wrap-anywhere">{receipt.detail}</p> : null}
           <div className="flex flex-wrap gap-3">
             {receipt.sourceSessionId === sessionId ? (
@@ -644,7 +656,7 @@ export function MeetingHandoffLinks({
             {receipt.runId && !receipt.targetDeleted ? (
               <Link to="/runs/$runId" params={{ runId: receipt.runId }} className="underline">
                 {t('runLink')}
-                {receipt.result ? ` · ${receipt.result.status}` : ''}
+                {receipt.result ? ` · ${status(receipt.result.status)}` : ''}
               </Link>
             ) : null}
             {receipt.runId && !receipt.targetDeleted && receipt.result?.artifactVersionId ? (
@@ -707,6 +719,16 @@ export function MeetingHandoffLinks({
               </Button>
             </div>
           ) : null}
+          <MeetingDiagnostics
+            text={[
+              t('decisionVersion') + ' · ' + receipt.decisionVersionId,
+              t('execution') +
+                ' · ' +
+                (receipt.execution.kind === 'auto'
+                  ? receipt.execution.choice.modelProfile
+                  : [receipt.execution.corralId, receipt.definitionRevision].join(' · ')),
+            ].join('\n')}
+          />
         </article>
       ))}
       {readError ? (

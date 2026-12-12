@@ -7067,6 +7067,9 @@
     "chosen": "고른 것"
   },
   "MeetingsHandoff": {
+    "rejected": "기각한 대안 · 작업 지시에서 제외",
+    "details": "인계 내용",
+    "teamVersion": "저장한 팀 · v{version}",
     "reload": "작업 인계 다시 불러오기",
     "open": "작업으로 넘기기",
     "serverRequired": "작업 인계는 Corral 서버에 연결했을 때 사용할 수 있습니다.",

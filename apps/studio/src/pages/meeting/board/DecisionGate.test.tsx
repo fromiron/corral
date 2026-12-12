@@ -175,6 +175,25 @@ const type = async (box: Element, text: string) =>
     box.dispatchEvent(new Event('input', { bubbles: true }));
   });
 
+it('opens a superseded decision and focuses the referenced criterion when no source card exists', async () => {
+  const past = {
+    ...decision,
+    itemMetadata: [
+      { field: 'acceptanceCriteria' as const, index: 0, itemId: 'past_item', sourceRefs: [] },
+    ],
+  };
+  const latest = {
+    ...decision,
+    versionId: 'v2',
+    supersedesVersionId: 'v1',
+    content: { ...content, acceptanceCriteria: ['sign off'] },
+  };
+  const f = await mount({ ...view, decisions: [past, latest] }, { focusItem: 'past_item' });
+  const history = f.container.querySelector('details[data-decision-history]');
+  expect(history?.hasAttribute('open')).toBe(true);
+  expect(history?.querySelector('details[open] [aria-current=true]')).toBe(document.activeElement);
+  expect(document.activeElement?.textContent).toBe('tests pass');
+});
 it('directs a meeting without discussion back to chat to start', async () => {
   const f = await mount({ ...view, rounds: [], minutes: [] });
   expect(f.gate().dataset.decisionGate).toBe('waiting');

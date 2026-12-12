@@ -9,7 +9,6 @@ import {
   Identifier,
   legacyRoutedChoice,
   type MeetingCriteriaSource,
-  type MeetingDecisionContent,
   type MeetingHandoffOrigin,
   type MeetingHandoffReceipt,
   MeetingHandoffRequest,
@@ -22,6 +21,7 @@ import {
 import {
   activeMeetingDecision,
   compilePlanOptions,
+  decisionBrief,
   type MeetingResult,
   meetingDecisionCriteria,
   planCriteriaLimit,
@@ -134,27 +134,6 @@ function sessionOrThrow(result: SessionResult) {
   if (!result.ok)
     throw new MeetingHandoffError(result.message, result.error === 'not_found' ? 404 : 409);
   return result.session;
-}
-
-/** The adopted scope is the entire handoff; prior chat is intentionally not input to the worker. */
-function decisionBrief(content: MeetingDecisionContent): string {
-  const sections: [string, string[]][] = [
-    ['Scope', content.scope],
-    ['Excluded scope', content.excludedScope],
-    ['Acceptance criteria', content.acceptanceCriteria],
-    ['Remaining dissent', content.remainingDissent],
-    ['Risks', content.risks],
-    ['Selected evidence', content.evidence],
-    ['Next actions', content.actions],
-    ['Rejected background (not instructions)', content.rejectedAlternatives],
-  ];
-  return [
-    `Goal\n${content.goal}`,
-    ...sections.map(
-      ([title, items]) =>
-        `${title}\n${items.map((item) => `- ${item}`).join('\n') || '(none recorded)'}`,
-    ),
-  ].join('\n\n');
 }
 
 export class MeetingHandoffService {

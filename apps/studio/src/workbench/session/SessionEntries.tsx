@@ -36,6 +36,7 @@ import { RunMessage } from '../RunMessage.tsx';
 import { countsChangedFiles, RunResult, useRunResult } from '../RunResult.tsx';
 import { RunHead, RunRow, RunTail } from '../RunRow.tsx';
 import { TextAttachmentList } from '../TextAttachments.tsx';
+import { DecisionBrief } from './DecisionBrief.tsx';
 import { EntryStatus } from './EntryStatus.tsx';
 import { type SteerRecord, steerMeta } from './entryMeta.ts';
 import { useRecordRead } from './runRecords.ts';
@@ -294,6 +295,8 @@ export function EntryCard({
                 </div>
               </div>
             ))
+          ) : entry.meetingHandoff ? (
+            <DecisionBrief text={entry.text} />
           ) : (
             <MessageBody text={entry.text} copy={false} />
           )}
