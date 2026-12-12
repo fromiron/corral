@@ -7,9 +7,9 @@ import { openReadOnlyDatabase } from '@corral/storage-sqlite';
 import { ScriptedAgentAdapter } from '@corral/testkit';
 import { expect, it } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
-import { FAKE_PROFILES, fakeOpenAI, fauxAssistantMessage } from '../src/testing.ts';
+import { FAKE_PROFILES, fakeOpenAI, fauxAssistantMessage, fauxToolCall } from '../src/testing.ts';
 
-it('restores the same verified session prefix after a server restart with a large linked folder', async () => {
+function linkedSession(contextWindow: number) {
   const root = mkdtempSync(join(tmpdir(), 'corral-context-window-'));
   const workspace = join(root, 'data');
   const source = join(root, 'project');
@@ -22,7 +22,7 @@ it('restores the same verified session prefix after a server restart with a larg
     join(workspace, '.corral', 'config.json'),
     JSON.stringify({
       schemaVersion: '0.1',
-      modelProfiles: FAKE_PROFILES.map((p) => ({ ...p, contextWindow: 16000 })),
+      modelProfiles: FAKE_PROFILES.map((p) => ({ ...p, contextWindow })),
     }),
   );
   const fake = fakeOpenAI({ configDir: join(root, 'config'), codexLogin: {} });
@@ -36,8 +36,7 @@ it('restores the same verified session prefix after a server restart with a larg
       port: 0,
       worktreeRoot: join(root, 'copies'),
     });
-  let server = await serve();
-  const signIn = async () => {
+  const signIn = async (server: Awaited<ReturnType<typeof serve>>) => {
     const response = await fetch(`${server.url}/api/v1/session`, {
       method: 'POST',
       headers: { origin: server.url, 'content-type': 'application/json' },
@@ -67,8 +66,14 @@ it('restores the same verified session prefix after a server restart with a larg
     });
     return { send, transport };
   };
+  return { root, workspace, source, fake, serve, signIn };
+}
+
+it('restores the same verified session prefix after a server restart with a large linked folder', async () => {
+  const { root, workspace, source, fake, serve, signIn } = linkedSession(16000);
+  let server = await serve();
   try {
-    let client = await signIn();
+    let client = await signIn(server);
     await client.send('/projects/default/workspace', { path: source }, 'PUT');
     const { session } = await client.send('/sessions', {
       projectId: 'default',
@@ -169,7 +174,7 @@ it('restores the same verified session prefix after a server restart with a larg
       if (checkpoint) {
         await server.close();
         server = await serve();
-        client = await signIn();
+        client = await signIn(server);
         verifyReload = true;
       }
     }
@@ -179,3 +184,127 @@ it('restores the same verified session prefix after a server restart with a larg
     rmSync(root, { recursive: true, force: true, maxRetries: 3 });
   }
 }, 45_000);
+
+it('lists and reads optional skills without repeating discovery manifests across large session turns and restart', async () => {
+  const { root, workspace, source, fake, serve, signIn } = linkedSession(128000);
+  let server = await serve();
+  try {
+    let client = await signIn(server);
+    await client.send('/projects/default/workspace', { path: source }, 'PUT');
+    const { session } = await client.send('/sessions', { projectId: 'default', title: 'Library' });
+    let previous: string | undefined;
+    let lastSkill = '';
+    let descriptions = '';
+    for (const turn of [1, 2, 3]) {
+      if (turn === 3) {
+        await server.close();
+        server = await serve();
+        client = await signIn(server);
+      }
+      const requests: string[] = [];
+      let readBody = '';
+      fake.setResponses([
+        (ctx) => {
+          requests.push(JSON.stringify(ctx.messages));
+          return turn === 3
+            ? fauxAssistantMessage(
+                [fauxToolCall('read', { path: `skills/${lastSkill}/SKILL.md` })],
+                { stopReason: 'toolUse' },
+              )
+            : fauxAssistantMessage('A short answer.');
+        },
+        (ctx) => {
+          requests.push(JSON.stringify(ctx.messages));
+          const result = ctx.messages.findLast((m) => m.role === 'toolResult');
+          if (result?.role === 'toolResult' && !result.isError)
+            readBody = result.content.map((c) => (c.type === 'text' ? c.text : '')).join('');
+          return fauxAssistantMessage('Read the skill.');
+        },
+      ]);
+      const brief = `Explain goal.txt. Step ${turn}.`;
+      const start = await client.send('/runs/auto', {
+        schemaVersion: '0.1',
+        commandId: `large_${turn}`,
+        sessionId: session.sessionId,
+        brief,
+        choice: { modelProfile: 'model-a' },
+        team: 'none',
+        mode: 'live',
+        ...(previous ? { conversation: { throughRunId: previous } } : {}),
+      });
+      expect(start.runId, JSON.stringify(start.receipt.error)).toBeTruthy();
+      const p = await waitForProjection(client.transport, start.runId, (p) =>
+        ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(p.status),
+      );
+      expect(p.status).toBe('succeeded');
+      const harness = Object.values(
+        server.coordinator.getRunSnapshot(start.runId)?.harnesses ?? {},
+      )[0]!;
+      const library = harness.resources.filter(
+        (r) => r.library && r.skillMode === 'auto' && !r.required && !r.selectedByRole,
+      );
+      expect(library.length).toBeGreaterThan(5);
+      if (turn === 1) lastSkill = library.at(-1)!.skillName!;
+      expect(requests).toHaveLength(turn === 3 ? 2 : 1);
+      for (const request of requests) {
+        const messages = JSON.parse(request) as {
+          role: string;
+          content: string | { text?: string }[];
+          sections?: Record<string, string>;
+        }[];
+        const index = messages.find((m) => m.role === 'system')?.sections?.skills;
+        if (!descriptions) descriptions = index ?? '';
+        expect(index).toBe(descriptions);
+        for (const r of library) expect(index).toContain(`skills/${r.skillName}/SKILL.md`);
+        expect(request).toContain(brief);
+        expect(request).toContain('corral_safety');
+        expect(request).not.toContain('UNRELATED_REPOSITORY_BODY');
+        const users = messages
+          .filter((m) => m.role === 'user')
+          .flatMap((m) =>
+            typeof m.content === 'string' ? [m.content] : m.content.map((c) => c.text ?? ''),
+          );
+        const extract = (title: string) => {
+          const prefix = `[Corral ${title}]\n`;
+          const text = users.find((s) => s.includes(prefix));
+          expect(text).toBeDefined();
+          return JSON.parse(text!.split(prefix)[1]!.split('\n')[0]!);
+        };
+        const assignment = extract('assignment metadata');
+        const state = extract('current state');
+        const bound = harness.resources.filter((r) => !library.includes(r));
+        for (const resources of [
+          assignment.taskBrief.resources,
+          state.taskBrief.resources,
+          state.resources,
+        ]) {
+          expect(resources).toHaveLength(bound.length);
+          expect(resources).toEqual(bound);
+        }
+        expect(state.librarySnapshotHash).toBe(harness.snapshotHash);
+        expect(state.taskBrief.canModifyFiles).toBeDefined();
+        expect(state.criteria).toBeTruthy();
+      }
+      previous = start.runId;
+      if (turn === 3) {
+        expect(readBody).toContain(lastSkill);
+        const db = openReadOnlyDatabase(join(workspace, '.corral', 'corral.db'));
+        try {
+          const events = db
+            .prepare(
+              "SELECT json_extract(event_json,'$.payload.skillName') AS skill, json_extract(event_json,'$.payload.resourceHash') AS hash FROM run_events WHERE run_id=? AND type='skill.read'",
+            )
+            .all(start.runId);
+          expect(events).toEqual([
+            { skill: lastSkill, hash: library.find((r) => r.skillName === lastSkill)?.hash },
+          ]);
+        } finally {
+          db.close();
+        }
+      }
+    }
+  } finally {
+    await server.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+}, 30_000);
