@@ -197,6 +197,24 @@ it('adopts secretary minutes over HTTP, starts one pinned handoff, and explicitl
       text: 'Readable report',
       meetingItemId: savedReceipt.criteriaItemMap[0].itemId,
     });
+    await vi.waitFor(() =>
+      expect(server.coordinator.getSnapshot(fork.runId).projection.status).toBe('succeeded'),
+    );
+    for (const runId of [savedReceipt.runId, fork.runId]) {
+      const bundle = await (
+        await call(
+          'GET',
+          `/api/v1/sessions/${savedReceipt.targetSessionId}/runs/${runId}/result-bundle`,
+        )
+      ).json();
+      expect(bundle.criteria.source).toEqual({
+        sessionId: session.sessionId,
+        title: 'Meeting',
+        deleted: false,
+        items: [{ itemId: savedReceipt.criteriaItemMap[0].itemId }],
+      });
+      expect(JSON.stringify(bundle.criteria.source)).not.toContain(content.goal);
+    }
     const links = (await (
       await call('GET', `/api/v1/sessions/${handoff.targetSessionId}/meeting-handoffs`)
     ).json()) as { handoffs: MeetingHandoffReceipt[] };

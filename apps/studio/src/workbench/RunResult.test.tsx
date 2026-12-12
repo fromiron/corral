@@ -185,6 +185,43 @@ it('never describes an unavailable end snapshot as changed since the check', asy
   expect(container.textContent).not.toContain('RunVerdict.sinceCheck');
   expect(container.textContent).not.toContain('RunVerdict.earlierOnly');
 });
+it('links a meeting criterion to its dissent with the exact handoff wording, preserving the brief action', async () => {
+  const workspaces = server(async () =>
+    resultBundle({
+      criteria: {
+        versionId: 'edited',
+        candidateVersionId: null,
+        latestVerdict: null,
+        source: {
+          sessionId: 'planning',
+          title: 'Checkout',
+          deleted: false,
+          items: [{ itemId: 'how_many', original: 'One notice per request' }],
+        },
+        rows: [
+          {
+            index: 1,
+            text: 'One notice per attempt',
+            meetingItemId: 'how_many',
+            meetingDissentCardIds: ['dissent_1'],
+            linkedChecks: [],
+            reviewFindings: [],
+            counterFindings: [],
+          },
+        ],
+      },
+    }),
+  );
+  const { container, onOpenBrief } = await mount(workspaces);
+  await open(container);
+  const criteria = container.querySelector('[data-testid="run-result-criteria"]');
+  expect(criteria?.querySelector('a')?.getAttribute('href')).toContain('card=dissent_1');
+  expect(criteria?.querySelector('details')?.textContent).toContain('One notice per request');
+  await act(async () =>
+    criteria?.querySelector<HTMLButtonElement>('[data-criterion="1"]')?.click(),
+  );
+  expect(onOpenBrief).toHaveBeenCalledWith(1);
+});
 const fileRows = (view: HTMLElement) => [
   ...view.querySelectorAll<HTMLElement>('[data-testid="run-result-files"] [data-review-file]'),
 ];
