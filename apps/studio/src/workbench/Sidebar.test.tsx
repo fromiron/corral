@@ -358,6 +358,8 @@ it('keeps global navigation outside the scrolling projects and creates chats in 
   expect(links.map((a) => [visibleText(a), a.getAttribute('href')])).toEqual([
     ['Chats', '/projects/alpha'],
     ['Needs you', '/inbox'],
+    ['Issues', '/issues'],
+    ['Pull requests', '/pulls'],
     ['Library', '/library/teams'],
   ]);
   expect(links[0]?.getAttribute('aria-current')).toBe('page');

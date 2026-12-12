@@ -1,0 +1,121 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test } from './harness.ts';
+
+test.use({
+  providerOptions: {
+    setup: () => ({
+      gh: async (args) => {
+        if (args[1] === 'user') return { code: 0, stdout: 'node-viewer' };
+        if (args[1] !== 'graphql') return { code: 1, stdout: '' };
+        const query = args.find((v) => v.startsWith('query=')) ?? '';
+        const project = args.find((v) => v.startsWith('name='))?.slice(5);
+        const item = {
+          number: 17,
+          title: project === 'web' ? 'Fix checkout' : 'Check delivery',
+          author: { login: 'sam' },
+          state: 'OPEN',
+          updatedAt: '2026-12-11T11:00:00Z',
+          assignees: { nodes: [{ login: 'sam' }] },
+          labels: { totalCount: 1, nodes: [{ name: 'bug' }] },
+          comments: { totalCount: 0, nodes: [] },
+        };
+        const detail = { ...item, __typename: 'Issue', body: 'Keep the receipt visible.' };
+        const pr = {
+          ...item,
+          title: 'Review ' + project,
+          headRepository: { nameWithOwner: 'team/' + project },
+          headRefOid: '1'.repeat(40),
+          headRefName: 'topic',
+          baseRefName: 'main',
+          additions: 91,
+          deletions: 8,
+          isDraft: false,
+          reviewDecision: 'REVIEW_REQUIRED',
+          reviewRequests: { nodes: [{ requestedReviewer: { login: 'me' } }] },
+          commits: { nodes: [{ commit: { statusCheckRollup: { state: 'FAILURE' } } }] },
+        };
+        const repository = query.includes('ContextPin')
+          ? { issueOrPullRequest: detail }
+          : {
+              nameWithOwner: 'team/' + project,
+              items: {
+                nodes: [query.includes('pullRequests') ? pr : item],
+                pageInfo: { hasNextPage: false, endCursor: null },
+              },
+            };
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            data: { viewer: { login: 'me', id: 'node-viewer' }, repository },
+          }),
+        };
+      },
+    }),
+  },
+});
+test('searches across repos, returns to a saved issue view and starts with a pinned draft only', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/');
+  const url = corral.server.url;
+  const { csrfToken } = await (await page.request.get(url + '/api/v1/session')).json();
+  const request = async (path: string, data: unknown, method = 'POST') => {
+    const response = await page.request.fetch(url + '/api/v1' + path, {
+      method,
+      headers: { origin: url, 'x-corral-csrf': csrfToken },
+      data,
+    });
+    expect(response.ok()).toBeTruthy();
+    return response.json();
+  };
+  for (const repo of ['web', 'api']) {
+    const { project } = await request('/projects', { name: repo });
+    const dir = join(corral.workspace, repo);
+    mkdirSync(dir);
+    execFileSync('git', ['init', '-q', dir]);
+    execFileSync('git', [
+      '-C',
+      dir,
+      'remote',
+      'add',
+      'origin',
+      'https://github.com/team/' + repo + '.git',
+    ]);
+    await request('/projects/' + project.projectId + '/workspace', { path: dir }, 'PUT');
+  }
+  const nav = page.getByRole('navigation', { name: 'Workspace navigation' });
+  await nav.getByRole('link', { name: 'Issues', exact: true }).click({ timeout: 4000 });
+  const hit = page.getByRole('button', { name: /Fix checkout/ });
+  await expect(hit).toBeVisible();
+  await expect(page.getByText('Check delivery', { exact: true })).toBeVisible();
+  const search = page.getByRole('searchbox', { name: 'Search issues' });
+  await search.fill('label:bug repo:team/web');
+  await expect(page.getByText('Check delivery', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Views', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Save current view' }).click();
+  await page.getByRole('textbox', { name: 'View name' }).fill('Checkout');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await search.clear();
+  await nav.getByRole('link', { name: 'Pull requests' }).click();
+  await expect(page.getByRole('heading', { name: /Review requested/ })).toBeVisible();
+  await expect(page.getByText('Checks failed', { exact: true })).toHaveCount(2);
+  await nav.getByRole('link', { name: 'Issues', exact: true }).click();
+  await page.getByRole('button', { name: 'Views', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Checkout', exact: true }).click();
+  await expect(search).toHaveValue('label:bug repo:team/web');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await hit.press('Enter');
+  const detail = page.getByRole('dialog');
+  await expect(detail).toContainText('Keep the receipt visible.');
+  await page.keyboard.press('Escape');
+  await expect(hit).toBeFocused();
+  await hit.click();
+  await detail.getByRole('button', { name: 'Start conversation' }).click();
+  await expect(page).toHaveURL(/\/sessions\/session_/);
+  await expect(page.getByText(/Issue-17 Fix checkout/).first()).toBeVisible();
+  expect(corral.server.coordinator.listRuns()).toHaveLength(0);
+  expect(corral.errors).toEqual([]);
+});

@@ -50,7 +50,7 @@ export interface Harness {
 type Fake = ReturnType<typeof fakeOpenAI>;
 type ProviderTestOptions = Pick<
   ServerOptions,
-  'cliSessionImport' | 'providerQuotaReader' | 'meetingBudget'
+  'cliSessionImport' | 'providerQuotaReader' | 'meetingBudget' | 'gh'
 >;
 type LocalIntelligence = NonNullable<Parameters<typeof startCorralServer>[0]['localIntelligence']>;
 
