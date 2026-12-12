@@ -502,6 +502,63 @@ it('reads the selected finished Run, its own criteria and checks, and only saved
   expect(s.server.coordinator.getSnapshot(first).projection.lastSeq).toBe(seq);
 });
 
+it('compares only changes since a check of this run, even after later edits and across restart', async () => {
+  const s = await setup(true, { 'receipt.txt': 'no notice\n' });
+  const run = await s.finishRun({ 'receipt.txt': 'once\n', 'added.txt': 'added\n' });
+  const scope = await s.ws.changes(s.sessionId, { kind: 'run', runId: run });
+  assert(scope.from && scope.to);
+  const owner = (runId: string) => {
+    const executionId = Object.keys(
+      s.server.coordinator.getSnapshot(runId).projection.executions,
+    )[0];
+    assert(executionId);
+    return {
+      kind: 'execution' as const,
+      runId,
+      executionId,
+      attemptNo: 1,
+      effectId: 'effect_' + runId,
+    };
+  };
+  seedCheck(s, 'receipt_check', scope.from, owner(run));
+  seedCheck(s, 'end_check', scope.to, owner(run));
+  seedCheck(s, 'pending_check', scope.from, owner(run), null);
+  seedCheck(s, 'manual_check', scope.from, { kind: 'manual', sessionId: s.sessionId });
+  seedCheck(s, 'missing_check', scope.from, { ...owner(run), executionId: 'absent' });
+  const later = await s.finishRun({ 'receipt.txt': 'twice\n' });
+  const route = (id: string, runId = run) => `/runs/${runId}/checks/${id}/changes`;
+  const endpoint = route('receipt_check');
+  const observed = s.server.coordinator.getSnapshot(run).projection.lastSeq;
+  const response = await s.get(endpoint);
+  expect(response.status).toBe(200);
+  const changes = await response.json();
+  expect(changes).toMatchObject({
+    from: scope.from,
+    to: scope.to,
+    files: [
+      { path: 'added.txt', status: 'added', additions: 1 },
+      { path: 'receipt.txt', status: 'modified', deletions: 1, additions: 1 },
+    ],
+  });
+  expect(JSON.stringify(changes)).not.toMatch(
+    /private check output|private request|no notice|twice/,
+  );
+  expect(await (await s.get(endpoint + '?path=receipt.txt')).json()).toMatchObject({
+    before: { kind: 'text', text: 'no notice\n' },
+    after: { kind: 'text', text: 'once\n' },
+  });
+  expect((await s.get(endpoint + '?path=base.txt')).status).toBe(404);
+  expect((await s.get(endpoint + '?from=' + scope.to)).status).toBe(400);
+  expect((await s.get(route('receipt_check', later))).status).toBe(404);
+  for (const id of ['manual_check', 'pending_check', 'missing_check', 'end_check']) {
+    expect((await s.get(route(id))).status).toBe(404);
+  }
+  expect(s.count('verifications')).toBe(5);
+  expect(s.server.coordinator.getSnapshot(run).projection.lastSeq).toBe(observed);
+  const again = await s.reopen();
+  expect(await (await again(endpoint)).json()).toEqual(changes);
+});
+
 it('keeps finished review evidence in the result while the approved conversation settles with no items', async () => {
   const s = await setup();
   const previous = await s.finishRun();

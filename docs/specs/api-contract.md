@@ -210,6 +210,7 @@ bootstrap 링크는 해당 서버 프로세스가 실행 중인 동안 다른 �
 | GET·POST /sessions/:id/decisions | `{from, to, decision, note}` | 승인·수정 요청. Paddock이 바뀌면 `stale`. Studio는 정확한 from/to가 같은 판단만 현재 비교의 판단으로 표시 |
 | GET /sessions/:id/integration-plan?decisionId= | — | 파일별 apply·skip·conflict |
 | GET /sessions/:id/runs/:runId/result-bundle | — | [끝난 요청의 결과 묶음](features/proof-brief.md#끝난-요청의-결과-묶음) |
+| GET /sessions/:id/runs/:runId/checks/:verificationId/changes | 선택적 `path` | [검사가 끝난 뒤 실행 종료까지의 변경](features/proof-brief.md#검사-뒤-변경) |
 | GET /sessions/:id/integration-plan[?runId=R] | — | 승인 전 [사본 전체 계획](#실행-범위의-원본-반영) |
 | POST /sessions/:id/integrations · GET /sessions/:id/integrations/:operationId | 실행 범위 명령 / — | 한 번에 승인·반영하고 같은 작업 ID로 결과를 읽음 |
 | GET·POST /sessions/:id/integrations, POST …/:integrationId/revert | `{decisionId}` | 원본 폴더 반영·되돌리기, 파일별 결과 |
