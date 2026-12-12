@@ -167,27 +167,39 @@ test('a past run’s usage reads in its Run info while the conversation keeps th
     await expect(activityLine(page).locator('[data-panel-link]')).toHaveText(`Run #${index + 1}`);
     await expect(page.getByTestId('turn-run').last()).toHaveText(`Run #${index + 1}`);
   }
-  // The same reading the comparison below makes: the figures wrap, so the laid-out text differs.
-  const totals = (await page.getByTestId('composer-stats').textContent()) ?? '';
+  // The status line can settle before the separate conversation snapshots arrive. Require
+  // the final usage of both runs before comparing totals across navigation and reload.
+  const [first, second] = [...corral.server.coordinator.listRuns()].reverse();
+  if (!first || !second) throw new Error('The runs are missing');
+  const { projection } = corral.server.coordinator.getSnapshot(first.runId);
+  const last = corral.server.coordinator.getSnapshot(second.runId).projection;
+  const tokens = [projection, last].reduce(
+    (sum, run) => sum + (reportedInput(run).input?.tokens ?? 0) + usageTotals(run).outputTokens,
+    0,
+  );
+  const reported = new Intl.NumberFormat('en-US', {
+    notation: 'compact',
+    maximumFractionDigits: 1,
+  }).format(tokens);
+  const stats = page.getByTestId('composer-stats');
+  await expect(stats).toContainText(`· ${reported} reported in/out tokens`);
+  const totals = (await stats.textContent()) ?? '';
   expect(totals).toContain('Conversation total');
   // Run #1 chosen in the "+" list's run history, which lists both runs.
   await openPanelTab(page, 'Runs', { run: 1 });
   // The address selects Run #1's tab beside the conversation; the conversation still speaks of
   // the last run (chat-widgets-contract.md 3.1), and so it does after a reload.
-  const [first, second] = [...corral.server.coordinator.listRuns()].reverse();
-  if (!first || !second) throw new Error('The runs are missing');
   expect(new URL(page.url()).searchParams.get('run')).toBe(first.runId);
   const latestLink = lastRunSucceeded(page).locator('[data-panel-link]');
   await expect(latestLink).toHaveAttribute('data-panel-link', second.runId);
   await expect(latestLink).toHaveText('Run #2');
   await expect(activityLine(page)).not.toContainText('Selected run');
+  await expect(stats).toHaveText(totals);
   await page.reload();
   await expect(latestLink).toHaveAttribute('data-panel-link', second.runId);
   await expect(latestLink).toHaveText('Run #2');
   await expect(activityLine(page)).not.toContainText('Selected run');
-  await expect(page.getByTestId('composer-stats')).toHaveText(totals);
-  const { projection } = corral.server.coordinator.getSnapshot(first.runId);
-  const last = corral.server.coordinator.getSnapshot(second.runId).projection;
+  await expect(stats).toHaveText(totals);
   // Overview reads the last run's usage and names no other run's scope.
   await page.getByTestId('session-summary-trigger').click();
   const overview = page.getByTestId('session-summary-popup');
