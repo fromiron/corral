@@ -66,6 +66,34 @@ test('source sidebar rail persists keyboard and pointer width changes and click 
   expect(corral.errors).toEqual([]);
 });
 
+test('global destinations stay available with the list hidden and Chats restores the draft', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/projects/default');
+  await page
+    .getByTestId('app-sidebar')
+    .getByRole('link', { name: 'New conversation', exact: true })
+    .click();
+  const request = page.getByRole('combobox', { name: 'Request', exact: true });
+  await request.fill('미완성 초안');
+  const path = new URL(page.url()).pathname;
+  await page.getByRole('button', { name: 'Hide the sidebar', exact: true }).click();
+  const nav = page.getByRole('navigation', { name: 'Workspace navigation' });
+  await nav.getByRole('link', { name: 'Needs you' }).click();
+  await expect(page).toHaveURL(/\/inbox/);
+  await nav.getByRole('link', { name: 'Chats' }).press('Enter');
+  await expect(request).toHaveValue('미완성 초안');
+  expect(new URL(page.url()).pathname).toBe(path);
+  expect(corral.server.coordinator.listRuns()).toHaveLength(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Show the sidebar' }).click();
+  await expect(nav.getByRole('link', { name: 'Library' })).toBeInViewport();
+  await page.keyboard.press('Escape');
+  await expect(request).toHaveValue('미완성 초안');
+  expect(corral.errors).toEqual([]);
+});
+
 test('500 conversations retain source project hierarchy and offscreen keyboard navigation', async ({
   page,
   corral,
