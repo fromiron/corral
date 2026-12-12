@@ -45,6 +45,12 @@ export function findSettings(query: string, available: Availability): SettingRow
       'colors appearance theme dark light system 테마 밝기 다크 라이트 색상',
     ),
     row('density', 'general', (m) => m.Preferences.density, 'compact spacing 간격 밀도'),
+    row(
+      'follow-up',
+      'general',
+      (m) => m.Desktop.followUp,
+      'steer join queue next follow up composer 합류 대기 다음 요청 스티어링',
+    ),
     row('send-key', 'general', (m) => m.Desktop.sendKey, 'enter return composer 줄바꿈 보내기'),
     row(
       'run-completion-alerts',

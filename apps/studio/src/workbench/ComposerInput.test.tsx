@@ -227,6 +227,8 @@ it.each([
   ['enter', { ctrlKey: true }, 'interrupt'],
   ['enter', { metaKey: true }, 'interrupt'],
   ['enter', { altKey: true }, 'queue'],
+  ['enter', { altKey: true, shiftKey: true }, 'join'],
+  ['mod-enter', { altKey: true, shiftKey: true }, 'join'],
   ['mod-enter', { ctrlKey: true }, 'send'],
   ['mod-enter', { metaKey: true }, 'send'],
   ['mod-enter', { ctrlKey: true, shiftKey: true }, 'interrupt'],

@@ -19,8 +19,8 @@ import {
   type WorkSession,
 } from '@corral/core';
 import { useCancelConfirmation } from '@corral/react';
-import { type AnswerAsRequest, Button } from '@corral/react/components';
-import { Archive, CircleHelp, Target } from '@corral/react/icons';
+import { type AnswerAsRequest, Button, Tooltip } from '@corral/react/components';
+import { Archive, CircleHelp, Settings, Target } from '@corral/react/icons';
 import { useRouter } from '@tanstack/react-router';
 import {
   type ClipboardEvent,
@@ -49,7 +49,7 @@ import { usePublishComposerAnnotate } from '../browser/annotate.tsx';
 import { noteNumber } from '../browser/noteChips.ts';
 import { ComposerSurface } from '../ComposerSurface.tsx';
 import { ConversationGrantsDialog } from '../ConversationGrants.tsx';
-import type { SendChoice, SendKeyRole } from '../composerIntent.ts';
+import type { SendKeyRole } from '../composerIntent.ts';
 import {
   hasPin,
   isWholePinAt,
@@ -299,6 +299,8 @@ function SessionComposer({
   // UX-04: why the last request did not start; the text stays in the box to send again.
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [teamOpen, setTeamOpen] = useState(false);
+  const [queueOptionsOpen, setQueueOptionsOpen] = useState(false);
+  const queueOptionsId = useId();
   const [autoModelOpen, setAutoModelOpen] = useState(false);
   const [modelsOpen, setModelsOpen] = useState(false);
   // UX-06: which model each role uses, and whether it is connected.
@@ -435,7 +437,7 @@ function SessionComposer({
     loading,
     intent,
     forKey,
-    forChoice,
+    selectionUnavailable,
     steerTarget,
     targetName,
     write,
@@ -449,6 +451,7 @@ function SessionComposer({
     targetNames,
     ownActive: going,
     active: waitingOn,
+    followUp: prefs.followUp,
   });
   const joinTargetChanged = Boolean(
     text.trim() && draft.joinRunId && draft.joinRunId !== going?.runId,
@@ -524,9 +527,9 @@ function SessionComposer({
   };
 
   // A refused or lost send is tried again the way it was sent.
-  const lastPick = useRef<{ role: SendKeyRole } | { choice: SendChoice }>({ role: 'send' });
-  /** Sends as a key, or a choice in the send menu, says (features/composer-flow.md "전송"). */
-  const send = async (pick: { role: SendKeyRole } | { choice: SendChoice }, readOnly = false) => {
+  const lastPick = useRef<SendKeyRole>('send');
+  /** Send and every explicit shortcut resolve through the same destination table. */
+  const send = async (pick: SendKeyRole, readOnly = false) => {
     if (pinning) return;
     const typed = valueCommand(text, slashCommands);
     if (typed && typed.command.id !== GOAL_COMMAND) {
@@ -536,9 +539,11 @@ function SessionComposer({
     }
     setNotice(null);
     const body = text.trim();
-    const how = 'role' in pick ? forKey(pick.role) : forChoice(pick.choice);
-    const explicitQueue = 'role' in pick ? pick.role === 'queue' : pick.choice === 'queue';
+    const how = forKey(pick);
+    const explicitQueue = pick === 'queue';
     if (joinTargetChanged && (!confirmNewRequest || !explicitQueue)) return;
+    if (how.unavailable)
+      return setNotice(tc(how.kind === 'interrupt' ? 'interruptUnavailable' : 'targetNone'));
     const typedGoal =
       services.mode === 'server'
         ? parseGoalCommand(body, [...references, ...attachments, ...images])
@@ -564,7 +569,7 @@ function SessionComposer({
     }
     onSent?.();
     permission.dismissFailure();
-    lastPick.current = pick;
+    lastPick.current = how.kind === 'new' ? pick : how.kind;
     setLowered(false);
     const revision = draft.submit();
     if (!goalControl && (readOnly || admits(how.intent))) {
@@ -639,7 +644,7 @@ function SessionComposer({
     sendDeps: () => ({ ...startDeps, team, ownActive, runMode }),
     how: (role) => forKey(role),
     unavailable: (sendIntent, explicitQueue) =>
-      Boolean(availableFor(sendIntent, explicitQueue).unavailable) || admits(sendIntent),
+      Boolean(going || availableFor(sendIntent, explicitQueue).unavailable) || admits(sendIntent),
     steerTarget: () => steerTarget,
     advisorConfirmed: async () => !advisorUnknown || (await recheckAdvisor()),
     refusalText: (kind) => tRefusal(kind),
@@ -786,7 +791,7 @@ function SessionComposer({
     heldJoin ??
     (intent === 'steer'
       ? ownActive && !blocked
-        ? tc('destination.steer', {
+        ? tc(sendKeys.send === 'interrupt' ? 'destination.interrupt' : 'destination.steer', {
             number: activeNumber,
             name: targetName(steerTarget),
           })
@@ -797,7 +802,9 @@ function SessionComposer({
   const sendMeaning =
     !draft.skill && noTargetReason({ situation, target: steerTarget || null, loading })
       ? `${tc(`sendAs.${sendKeys.send}`)} · ${tc('targetNone')}`
-      : tc(`sendAs.${sendKeys.send}`);
+      : intent === 'steer' && steerTarget
+        ? [tc(`sendAs.${sendKeys.send}`), targetName(steerTarget)].join(' · ')
+        : tc(`sendAs.${sendKeys.send}`);
   const attachBusy = busy || draft.attachmentsBusy || draft.imagesBusy;
   // Text attachments ride every send; images only a new request.
   const textAttachable = attachments.length < TEXT_ATTACHMENT_MAX_COUNT;
@@ -1229,10 +1236,54 @@ function SessionComposer({
           },
         }),
   };
+  const queuedOptions = intent === 'queue' && situation !== 'idle' && !blocked && !loading;
+  const pinnedOptions = permission.chosen || Boolean(team);
+  const showOptions = pinnedOptions || queueOptionsOpen || teamOpen || autoModelOpen;
+  const crewTools = (
+    <>
+      {/* While the run's record is read, what a send is is not known: no request settings. */}
+      {(intent === 'next' || intent === 'queue') && !blocked && !loading ? (
+        <TeamChoice
+          projectId={session.projectId}
+          team={team}
+          selection={selection}
+          corrals={corrals}
+          policyChosen={permission.chosen}
+          disabled={busy || Boolean(autoChoice.externalAgent)}
+          open={teamOpen}
+          onOpenChange={setTeamOpen}
+          onSelect={selectCrew}
+        />
+      ) : null}
+      {(intent === 'next' || intent === 'queue') && !blocked && !loading && team ? (
+        <TeamUse value={teamUse} disabled={busy} onChange={setTeamUse} />
+      ) : null}
+    </>
+  );
+  const setup = loading ? null : (
+    <>
+      <RequestTools {...requestTools} />
+      {runMode === 'live' &&
+      services.workspaces?.compareLaunch &&
+      (intent === 'next' || intent === 'queue') ? (
+        <CompareLaunch
+          sessionId={session.sessionId}
+          prompt={text.trim()}
+          references={[...references, ...attachments, ...images]}
+          unresolved={missingChips.length > 0}
+          profiles={profiles}
+          preferred={autoChoice.modelProfile}
+          permissionMode={permission.chosen ? (permission.mode ?? undefined) : undefined}
+          disabled={attachBusy}
+        />
+      ) : null}
+    </>
+  );
   // The send target adapter: the join target, and what each key sends to it.
   const joinTarget: SendTarget = {
     badge: heldJoin ? null : (
       <TargetChip
+        kind={sendKeys.send}
         situation={situation}
         target={steerTarget || null}
         targets={targets}
@@ -1243,16 +1294,18 @@ function SessionComposer({
         onClose={backToInput}
       />
     ),
-    row: situation,
-    keys: heldJoin ? null : sendKeys,
-    loading,
     meaning: heldJoin ?? sendMeaning,
     menu: heldJoin ? null : (
       <SendMenu
         situation={situation}
+        keys={sendKeys}
+        loading={loading}
         sendKey={prefs.sendKey}
-        disabled={busy || !text.trim()}
-        onSend={(choice) => void send({ choice })}
+        disabled={busy}
+        onChoose={(choice) => {
+          setNotice(null);
+          chooseIntent(choice);
+        }}
         onClose={backToInput}
       />
     ),
@@ -1260,8 +1313,9 @@ function SessionComposer({
       busy ||
       pinning > 0 ||
       !text.trim() ||
-      ((joinTargetChanged || unavailable) && !valueCommand(text, slashCommands)),
-    send: (role) => void send({ role }),
+      ((joinTargetChanged || selectionUnavailable || unavailable) &&
+        !valueCommand(text, slashCommands)),
+    send: (role) => void send(role),
   };
   const compose = (
     <ComposerCard
@@ -1306,6 +1360,18 @@ function SessionComposer({
       }}
       notices={
         <>
+          {queuedOptions ? (
+            <fieldset
+              id={queueOptionsId}
+              aria-label={tc('queueOptions')}
+              className={
+                showOptions ? 'flex min-w-0 flex-wrap items-center gap-1.5 pb-1' : 'hidden'
+              }
+            >
+              {crewTools}
+              {setup}
+            </fieldset>
+          ) : null}
           {pasteStatus ? (
             <p role="status" className="text-caption text-muted-foreground">
               {tc(`paste.${pasteStatus}`)}
@@ -1327,14 +1393,17 @@ function SessionComposer({
               </p>
               <Button
                 variant="tertiary"
-                disabled={
-                  busy || Boolean(availableFor(forChoice('queue').intent, true).unavailable)
-                }
-                onClick={() => void send({ choice: 'queue' })}
+                disabled={busy || Boolean(availableFor(forKey('queue').intent, true).unavailable)}
+                onClick={() => void send('queue')}
               >
                 {tc('sendJoinAsNew')}
               </Button>
             </div>
+          ) : null}
+          {!heldJoin && !loading && !blocked && selectionUnavailable ? (
+            <p role="status" className="text-caption text-warning">
+              {tc(sendKeys.send === 'interrupt' ? 'interruptUnavailable' : 'targetNone')}
+            </p>
           ) : null}
           <ComposerNotices
             sessionId={session.sessionId}
@@ -1417,23 +1486,7 @@ function SessionComposer({
       afterTarget={
         <>
           <OverviewAccess withoutRun />
-          {/* While the run's record is read, what a send is is not known: no request settings. */}
-          {(intent === 'next' || intent === 'queue') && !blocked && !loading ? (
-            <TeamChoice
-              projectId={session.projectId}
-              team={team}
-              selection={selection}
-              corrals={corrals}
-              policyChosen={permission.chosen}
-              disabled={busy || Boolean(autoChoice.externalAgent)}
-              open={teamOpen}
-              onOpenChange={setTeamOpen}
-              onSelect={selectCrew}
-            />
-          ) : null}
-          {(intent === 'next' || intent === 'queue') && !blocked && !loading && team ? (
-            <TeamUse value={teamUse} disabled={busy} onChange={setTeamUse} />
-          ) : null}
+          {queuedOptions ? null : crewTools}
           {/* A session setting for the next requests: it stays in view while a run goes. */}
           {teamFlow ? null : (
             <AdvisorControl
@@ -1451,24 +1504,23 @@ function SessionComposer({
         </>
       }
       settings={
-        loading ? null : (
-          <>
-            <RequestTools {...requestTools} />
-            {runMode === 'live' &&
-            services.workspaces?.compareLaunch &&
-            (intent === 'next' || intent === 'queue') ? (
-              <CompareLaunch
-                sessionId={session.sessionId}
-                prompt={text.trim()}
-                references={[...references, ...attachments, ...images]}
-                unresolved={missingChips.length > 0}
-                profiles={profiles}
-                preferred={autoChoice.modelProfile}
-                permissionMode={permission.chosen ? (permission.mode ?? undefined) : undefined}
-                disabled={attachBusy}
-              />
-            ) : null}
-          </>
+        queuedOptions ? (
+          pinnedOptions ? null : (
+            <Tooltip content={tc('queueOptions')}>
+              <Button
+                variant="ghost"
+                size="icon-compact"
+                aria-label={tc('queueOptions')}
+                aria-expanded={showOptions}
+                aria-controls={queueOptionsId}
+                onClick={() => setQueueOptionsOpen(!showOptions)}
+              >
+                <Settings />
+              </Button>
+            </Tooltip>
+          )
+        ) : (
+          setup
         )
       }
       // One raised surface the column's width: the activity bar, what waits to start, the

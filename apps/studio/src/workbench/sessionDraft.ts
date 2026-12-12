@@ -9,6 +9,7 @@ import {
 import type { SessionIntent } from '@corral/core';
 import { validTextAttachments } from '@corral/core';
 import { onUnsentAnswer } from '@corral/react';
+import type { SendChoice } from './composerIntent.ts';
 import type { ComposerSkill, MentionItem } from './composerMenu.ts';
 
 // A session's unsent request, kept in this browser: the text, what it is for (intent
@@ -36,6 +37,7 @@ export interface ComposerDraft {
   text: string;
   intent: SessionIntent | null;
   joinRunId?: string;
+  sendChoice?: SendChoice;
   target: string | null;
   /** The target's name when it was chosen ("Research · #1"), shown even after it ends. */
   targetLabel: string | null;
@@ -134,6 +136,11 @@ export function parseComposerDraft(raw: string | null): ComposerDraft {
       intent: INTENTS.includes(value.intent as SessionIntent)
         ? (value.intent as SessionIntent)
         : null,
+      ...(value.sendChoice === 'join' ||
+      value.sendChoice === 'interrupt' ||
+      value.sendChoice === 'queue'
+        ? { sendChoice: value.sendChoice }
+        : {}),
       ...(typeof value.joinRunId === 'string' && value.joinRunId
         ? { joinRunId: value.joinRunId }
         : {}),

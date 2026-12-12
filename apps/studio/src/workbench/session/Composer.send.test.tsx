@@ -9,8 +9,9 @@ import type {
 } from '@corral/contracts';
 import type { RunProjection, RunSummary, SessionEntry, WorkSession } from '@corral/core';
 import { createTextAttachment, emptyProjection, queuedSessionCommandId } from '@corral/core';
+import type { AnswerAsRequest } from '@corral/react/components';
 import { linearCorral } from '@corral/testkit';
-import { act, type ReactNode, type Ref } from 'react';
+import { act, createRef, type ReactNode, type Ref } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -229,7 +230,7 @@ async function mount({
       disconnect() {}
     },
   );
-  changePreferences({ sendKey: sendKey ?? 'enter' });
+  changePreferences({ sendKey: sendKey ?? 'enter', followUp: 'join' });
   // The run's command path, as the run store keeps it: an id, the command pending until its
   // receipt, then the transport.
   let issued = 0;
@@ -313,6 +314,7 @@ async function mount({
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
+  const answerRef = createRef<AnswerAsRequest>();
   disposals.push(async () => {
     await act(async () => root.unmount());
     container.remove();
@@ -323,6 +325,7 @@ async function mount({
       root.render(
         <IntlProvider locale="en" messages={messages} timeZone="UTC">
           <Composer
+            answerRef={answerRef}
             session={next}
             {...(branchDraft ? { branchDraft } : {})}
             team={null}
@@ -366,7 +369,7 @@ async function mount({
   // The menu beside Send, opened, and one of its items or the target list's.
   const openSendMenu = async () => {
     await act(async () =>
-      container.querySelector<HTMLButtonElement>('button[aria-label="Send as"]')?.click(),
+      container.querySelector<HTMLButtonElement>('button[data-slot="composer-send-menu"]')?.click(),
     );
   };
   const menuItem = (label: string) =>
@@ -383,6 +386,7 @@ async function mount({
   const targetButton = () =>
     container.querySelector<HTMLButtonElement>('[data-slot="composer-target"]');
   return {
+    answerRef,
     container,
     store,
     getReceipt,
@@ -602,12 +606,15 @@ describe('sending while a run goes', () => {
     expect(steerPayload(f.sendCommand)).toMatchObject({ delivery: 'interrupt' });
   });
 
-  it('offers no interrupt to a target that cannot be cut: its interrupt key joins', async () => {
+  it('keeps an explicit interrupt in the box rather than changing it to a join', async () => {
     const f = await mount({ executions: { exec_writer: 'waiting_children' } });
     expect(f.keysLine()?.textContent).not.toContain(messages.Composer.keyHint.interrupt);
     await f.type('Shorter');
     await f.press({ ctrlKey: true });
-    expect(steerPayload(f.sendCommand)).toMatchObject({ delivery: 'next_request' });
+    expect(f.sendCommand).not.toHaveBeenCalled();
+    expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
+    expect(f.box().value).toBe('Shorter');
+    expect(f.container.textContent).toContain(messages.Composer.interruptUnavailable);
   });
 
   it('says a waiting target reads the instruction after the decision', async () => {
@@ -687,7 +694,25 @@ describe('the target', () => {
       messages.Composer.targetLabel.replace('{name}', 'Writer'),
     );
     // The opening mark, as the tool line's other choices have.
-    expect(trigger?.querySelectorAll('svg')).toHaveLength(2);
+    expect(trigger?.querySelectorAll('svg')).toHaveLength(1);
+  });
+
+  it('binds the displayed run if an empty target pick expires before the first character', async () => {
+    const f = await mount({ executions: { exec_writer: 'active', exec_review: 'active' } });
+    await f.pickTarget('Review');
+    expect(f.targetButton()?.textContent).toContain('Review');
+    await act(async () => {
+      f.store.setState({
+        projection: projection({ exec_writer: 'active', exec_review: 'succeeded' }),
+      });
+    });
+    expect(f.targetButton()?.textContent).toContain('Writer');
+    await f.type('For the writer');
+    expect(readComposerDraft('session').joinRunId).toBe('run_live');
+    await f.render({ ...running, runId: 'run_two' });
+    await f.press();
+    expect(f.sendCommand).not.toHaveBeenCalled();
+    expect(f.box().value).toBe('For the writer');
   });
 
   it('is fixed once a chosen target has text; when it ends, sending is blocked, never moved', async () => {
@@ -851,7 +876,7 @@ describe('/goal with nothing after it', () => {
 });
 
 describe('the key line', () => {
-  it('is not there while every key sends a new request, and names the three keys while a run goes', async () => {
+  it('is absent at rest and names all three shortcuts during a run', async () => {
     const f = await mount({ active: null });
     // Send's name already says what the send key does; its tooltip names the key.
     expect(f.keysLine()).toBeNull();
@@ -970,9 +995,9 @@ describe('a queued request taken back to edit', () => {
     expect(edit).not.toBeNull();
     await act(async () => edit?.click());
     expect(f.box().value).toBe(saved.text);
-    // The send key says what it does now, on the key line and on Send.
-    expect(f.container.querySelector('[data-slot="composer-key"]')?.textContent).toContain(
-      messages.Composer.keyHint.queue,
+    // The selected destination and Send agree.
+    expect(f.container.querySelector('[data-slot="composer-route"]')?.textContent).toContain(
+      messages.Composer.queueDestination,
     );
     expect(
       f.container.querySelector('button[aria-label="Send"]')?.getAttribute('aria-description'),
@@ -1135,6 +1160,22 @@ describe('while the run’s record is read', () => {
 });
 
 describe('a run its record says ended, before the run list does', () => {
+  it('sends a recovered answer as its own request, leaving the held Join draft alone', async () => {
+    const f = await mount();
+    await f.type('This belongs to the original run');
+    await f.render({ ...ended, status: 'interrupted' });
+    const text = 'Which layout?\nCompact';
+    await act(async () => {
+      const result = await f.answerRef.current?.('q_layout', text, [[13, 7]]);
+      expect(result).toBeNull();
+    });
+    expect(f.startAuto).toHaveBeenCalledTimes(1);
+    expect(f.startAuto.mock.calls[0]?.[0]).toMatchObject({ brief: text });
+    expect(f.sendCommand).not.toHaveBeenCalled();
+    expect(f.box().value).toBe('This belongs to the original run');
+    expect(readComposerDraft('session').joinRunId).toBe('run_live');
+  });
+
   it('keeps a Join draft until its author explicitly sends it through the ended run as a new request', async () => {
     const f = await mount();
     await f.type('Next part');
@@ -1195,11 +1236,76 @@ describe('a run its record says ended, before the run list does', () => {
 });
 
 describe('the send menu', () => {
-  it('sends what its item says: Interrupt interrupts', async () => {
+  it('queues by default when configured and a dedicated join does not alter that default', async () => {
+    const f = await mount({ sendKey: 'mod-enter' });
+    await act(async () => changePreferences({ followUp: 'queue' }));
+    await f.type('Join me');
+    expect(sendWhy(f.container)).toContain(messages.Composer.sendAs.queue);
+    await f.press({ altKey: true, shiftKey: true });
+    expect(steerPayload(f.sendCommand)).toMatchObject({
+      delivery: 'next_request',
+      targetExecutionId: 'exec_writer',
+    });
+    await f.type('Wait for this run');
+    await f.press({ ctrlKey: true });
+    expect(lastEntry(f.repository)).toMatchObject({ intent: 'queue', text: 'Wait for this run' });
+    expect(f.sendCommand).toHaveBeenCalledTimes(1);
+  });
+
+  it('protects a started draft across a preference change and resets after a successful send', async () => {
+    const f = await mount();
+    await f.type('This should still join');
+    await act(async () => changePreferences({ followUp: 'queue' }));
+    await f.press();
+    expect(steerPayload(f.sendCommand)).toMatchObject({ delivery: 'next_request' });
+    await f.type('And now queue');
+    expect(sendWhy(f.container)).toContain(messages.Composer.sendAs.queue);
+    await f.press();
+    expect(lastEntry(f.repository)).toMatchObject({ intent: 'queue', text: 'And now queue' });
+  });
+
+  it('a one-off switch rechecks limits and never submits the selected action', async () => {
+    const f = await mount();
+    const long = 'x'.repeat(12001);
+    await f.type(long);
+    const button = () => f.container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!;
+    expect(button().disabled).toBe(true);
+    await f.openSendMenu();
+    await act(async () => f.menuItem(messages.Composer.sendAs.queue)?.click());
+    await f.frame();
+    expect(document.activeElement).toBe(f.box());
+    expect(f.box().value).toBe(long);
+    expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
+    expect(button().disabled).toBe(false);
+    await f.press({ altKey: true, shiftKey: true });
+    expect(f.sendCommand).not.toHaveBeenCalled();
+    expect(f.box().value).toBe(long);
+    await act(async () => button().click());
+    expect(lastEntry(f.repository)).toMatchObject({ intent: 'queue', text: long });
+  });
+
+  it.each([null, running])(
+    'an explicit join cannot turn into a new or queued request without a target (%s)',
+    async (active) => {
+      const f = await mount({ active, executions: { exec_writer: 'succeeded' } });
+      await f.type('Join only');
+      await f.press({ altKey: true, shiftKey: true });
+      expect(f.sendCommand).not.toHaveBeenCalled();
+      expect(f.startAuto).not.toHaveBeenCalled();
+      expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
+      expect(f.box().value).toBe('Join only');
+      expect(f.container.textContent).toContain(messages.Composer.targetNone);
+    },
+  );
+
+  it('selects interrupt without sending until Send is pressed', async () => {
     const f = await mount();
     await f.type('Stop and look at session.ts');
     await f.openSendMenu();
     await act(async () => f.menuItem(messages.Composer.sendAs.interrupt)?.click());
+    expect(f.sendCommand).not.toHaveBeenCalled();
+    expect(f.box().value).toBe('Stop and look at session.ts');
+    await f.press();
     expect(f.sendCommand).toHaveBeenCalledTimes(1);
     expect(steerPayload(f.sendCommand)).toMatchObject({ delivery: 'interrupt' });
   });
@@ -1220,9 +1326,7 @@ describe('the send menu', () => {
 
   it('is not offered while nothing runs: every send is a new request', async () => {
     const f = await mount({ active: null });
-    expect(
-      f.container.querySelector<HTMLButtonElement>('button[aria-label="Send as"]')?.disabled,
-    ).toBe(true);
+    expect(f.container.querySelector('button[data-slot="composer-send-menu"]')).toBeNull();
     expect(menuSends('idle')).toEqual({ join: false, interrupt: false, queue: false });
   });
 
@@ -1241,6 +1345,9 @@ describe('the send menu', () => {
     await f.openSendMenu();
     await act(async () => f.menuItem(messages.Composer.sendAs.join)?.click());
     await f.frame();
+    expect(f.sendCommand).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(f.box());
+    await f.press();
     expect(steerPayload(f.sendCommand)).toMatchObject({ delivery: 'next_request' });
     expect(document.activeElement).toBe(f.box());
   });
@@ -1258,6 +1365,8 @@ describe('the send menu', () => {
     else {
       await f.openSendMenu();
       await act(async () => f.menuItem(messages.Composer.sendAs.queue)?.click());
+      expect(f.startAuto).not.toHaveBeenCalled();
+      await f.press();
     }
     expect(f.startAuto).toHaveBeenCalledTimes(1);
     expect(lastEntry(f.repository)).toMatchObject({ intent: 'next', text: 'Check the edge case' });

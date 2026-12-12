@@ -1,183 +1,143 @@
 import {
-  Badge,
   Button,
-  Kbd,
   Menu,
-  MenuItem,
+  MenuGroup,
+  MenuGroupLabel,
   MenuPopup,
   MenuRadioGroup,
   MenuRadioItem,
   MenuShortcut,
   MenuTrigger,
 } from '@corral/react/components';
-import { ArrowRight, ChevronDown } from '@corral/react/icons';
+import { ChevronDown } from '@corral/react/icons';
+import { useId } from 'react';
 import { useTranslations } from 'use-intl';
 import { sendKeyLabels } from '../../../shortcuts.ts';
-import type {
-  SendChoice,
-  SendKeyRole,
-  SendKind,
-  Situation,
-  SteerTarget,
+import {
+  menuSends,
+  type SendChoice,
+  type SendKeyRole,
+  type SendKind,
+  type Situation,
+  type SteerTarget,
 } from '../../composerIntent.ts';
 import type { Preferences } from '../../preferences.ts';
 import { menuOpenChange } from './focus.ts';
 
-// The tool line's send controls (features/composer-flow.md "전송", "합류 대상"): the target on the
-// left, the keys and what they send on the right, and the send menu beside Send. The layout says
-// what a message does; there is no caption.
+export { menuSends };
 
-const ROLES: readonly SendKeyRole[] = ['send', 'interrupt', 'queue'];
+const choices: readonly SendChoice[] = ['join', 'queue', 'interrupt'];
+type Keys = Record<SendKeyRole, SendKind>;
 
-/** What a key sends: one of the conversation's four sends, or a meeting's one. */
-export type KeyMeaning = SendKind | 'meeting';
-
-/**
- * The send table's row. A meeting is a row of its own: every key sends to the meeting, so there
- * is one meaning and nothing to choose.
- */
-export type SendRow = Situation | 'meeting';
-
-const SAYS_SEND: ReadonlySet<KeyMeaning> = new Set(['new', 'meeting']);
-
-/**
- * The keys usable now and what each sends, on one line whose height never changes, once a key
- * sends other than Send's name says (a run goes); until then Send's tooltip names its key. A key
- * that sends the same as one before it is left out (an execution that cannot be cut joins with
- * the interrupt key too). It closes the tool line's left side, next to Send. It shows whole or
- * not at all: where the line runs short the folder notice gives way first, and only then does
- * the hint drop (the send menu lists the same keys). While the run's record is being read the
- * keys are not known yet: the line keeps its place, empty.
- */
 export function KeyHint({
+  id,
   keys,
   situation,
   loading = false,
   sendKey,
 }: {
-  keys: Record<SendKeyRole, KeyMeaning>;
-  situation: SendRow;
+  id?: string;
+  keys: Keys;
+  situation: Situation;
   loading?: boolean;
   sendKey: Preferences['sendKey'];
 }) {
   const tc = useTranslations('Composer');
   const labels = sendKeyLabels(sendKey);
-  const shown = loading ? [] : usableRoles(keys, situation);
-  if (!loading && shown.every((role) => SAYS_SEND.has(keys[role]))) return null;
+  const offered = menuSends(situation);
+  if (situation === 'idle') return null;
   return (
-    <p
-      data-slot="composer-keys"
-      // It takes only the room left over on its line (basis 0, grows), so where it cannot show
-      // whole it takes no width: no name is cut and no line is added for it.
-      className="m-0 flex h-5 min-w-0 shrink grow basis-0 flex-wrap content-start items-center justify-end overflow-hidden whitespace-nowrap text-caption text-muted-foreground max-sm:-ml-1.5"
-    >
-      {/* Holds the first line, so a hint that does not fit moves to the hidden next one whole. */}
-      <span aria-hidden="true" className="h-5 w-0" />
-      <span data-slot="composer-keys-hint" className="inline-flex h-5 items-center gap-1.5 pl-1.5">
-        {shown.map((role, index) => (
-          <span key={role} data-slot="composer-key" className="inline-flex items-center gap-1">
-            {index > 0 ? (
-              <span aria-hidden="true" className="pr-0.5">
-                ·
-              </span>
-            ) : null}
-            <Kbd className="text-foreground">{labels[role]}</Kbd>
-            {tc(`keyHint.${keys[role]}`)}
-          </span>
-        ))}
-      </span>
-    </p>
+    <span id={id} data-slot="composer-keys" className="sr-only">
+      {!loading &&
+        choices
+          .filter((role) => offered[role])
+          .map((role) => (
+            <span key={role} data-slot="composer-key">
+              {labels[role]} {tc(`keyHint.${keys[role]}`)}.{' '}
+            </span>
+          ))}
+    </span>
   );
 }
 
-/**
- * The keys usable now, each once: a key that sends the same as one before it is left out, and
- * while a fixed instruction is blocked its join and interrupt keys are, as the send menu's are.
- */
-export function usableRoles(keys: Record<SendKeyRole, KeyMeaning>, situation: SendRow) {
-  const blocked = situation === 'blocked';
-  return ROLES.filter(
-    (role, index) =>
-      !(blocked && (keys[role] === 'join' || keys[role] === 'interrupt')) &&
-      !ROLES.slice(0, index).some((before) => keys[before] === keys[role]),
-  );
-}
-
-/** Which sends the send menu offers now; the others stay listed, disabled. */
-export function menuSends(situation: Situation): Record<SendChoice, boolean> {
-  return {
-    join: situation === 'join' || situation === 'joinOnly' || situation === 'awaiting',
-    interrupt: situation === 'join',
-    queue: situation !== 'idle',
-  };
-}
-
-/** The menu beside Send: the same three sends as the keys, by pointer. */
 export function SendMenu({
   situation,
+  keys,
+  loading,
   sendKey,
   disabled,
-  onSend,
+  onChoose,
   onClose,
 }: {
   situation: Situation;
+  keys: Keys;
+  loading: boolean;
   sendKey: Preferences['sendKey'];
-  /** Nothing to send, or sending is held. */
   disabled: boolean;
-  onSend: (choice: SendChoice) => void;
-  /** The menu closed, by a send or Escape. */
+  onChoose: (choice: SendChoice) => void;
   onClose?: () => void;
 }) {
   const tc = useTranslations('Composer');
+  const shortcuts = useId();
   const labels = sendKeyLabels(sendKey);
   const offered = menuSends(situation);
-  const items: [SendChoice, SendKeyRole][] = [
-    ['join', 'send'],
-    ['interrupt', 'interrupt'],
-    ['queue', 'queue'],
-  ];
+  if (situation === 'idle') return null;
   return (
-    <Menu onOpenChange={menuOpenChange(onClose)}>
-      <MenuTrigger
-        disabled={situation === 'idle'}
-        render={
-          <Button
-            variant="ghost"
-            size="icon-compact"
-            aria-label={tc('sendMenu')}
-            data-slot="composer-send-menu"
-          />
-        }
-      >
-        <ChevronDown />
-      </MenuTrigger>
-      <MenuPopup align="end" side="top">
-        {items.map(([choice, role]) => (
-          <MenuItem
-            key={choice}
-            label={tc(`sendAs.${choice}`)}
-            disabled={disabled || !offered[choice]}
-            onClick={() => onSend(choice)}
-          >
-            <span className="flex w-full items-center gap-6">
-              {tc(`sendAs.${choice}`)}
-              <MenuShortcut>{labels[role]}</MenuShortcut>
-            </span>
-          </MenuItem>
-        ))}
-      </MenuPopup>
-    </Menu>
+    <>
+      <KeyHint
+        id={shortcuts}
+        keys={keys}
+        situation={situation}
+        sendKey={sendKey}
+        loading={loading}
+      />
+      <Menu onOpenChange={menuOpenChange(onClose)}>
+        <MenuTrigger
+          disabled={disabled}
+          render={
+            <Button
+              variant="ghost"
+              size="compact"
+              aria-label={tc('changeSendLabel')}
+              aria-describedby={shortcuts}
+              data-slot="composer-send-menu"
+            />
+          }
+        >
+          {tc('changeSend')}
+        </MenuTrigger>
+        <MenuPopup align="end" side="top">
+          <MenuGroup>
+            <MenuGroupLabel>{tc('thisMessage')}</MenuGroupLabel>
+            <MenuRadioGroup
+              value={loading ? null : keys.send}
+              onValueChange={(value) => onChoose(value as SendChoice)}
+            >
+              {choices.map((choice) => (
+                <MenuRadioItem
+                  key={choice}
+                  value={choice}
+                  label={tc(`sendAs.${choice}`)}
+                  disabled={disabled || !offered[choice]}
+                  closeOnClick
+                >
+                  <span className="flex w-full items-center gap-6">
+                    {tc(`sendAs.${choice}`)}
+                    <MenuShortcut>{labels[choice]}</MenuShortcut>
+                  </span>
+                </MenuRadioItem>
+              ))}
+            </MenuRadioGroup>
+          </MenuGroup>
+        </MenuPopup>
+      </Menu>
+    </>
   );
 }
 
-/**
- * Where an instruction goes, on the left of the tool line: the target role, which opens the
- * list of executions that can take an instruction now. Nothing while no run goes, while the run's
- * record is being read, or while no role can take one (the keys already say Next, and Send says
- * why: `noTargetReason`).
- */
 export function TargetChip({
   situation,
+  kind,
   target,
   targets,
   name,
@@ -187,34 +147,46 @@ export function TargetChip({
   onClose,
 }: {
   situation: Situation;
+  kind: SendKind;
   target: string | null;
   targets: readonly SteerTarget[];
-  /** The target's name, also after it ended. */
   name: string;
-  /** The run's record is being read: where an instruction goes is not known yet. */
   loading?: boolean;
   disabled: boolean;
   onChoose: (id: string) => void;
-  /** The list closed, by a pick or Escape. */
   onClose?: () => void;
 }) {
   const tc = useTranslations('Composer');
   if (situation === 'idle') return null;
-  // Nothing to say yet, and no room taken from the folder notice, which keeps its width.
   if (loading) return <span aria-hidden="true" data-slot="composer-target-pending" />;
-  if (noTargetReason({ situation, target, loading })) return null;
+  if (kind === 'queue' || kind === 'new')
+    return (
+      <span
+        data-slot="composer-route"
+        className="text-muted-foreground text-body whitespace-nowrap"
+      >
+        <span className="@max-[420px]/composer:hidden">{tc('queueDestination')}</span>
+        <span className="hidden @max-[420px]/composer:inline">{tc('sendAs.queue')}</span>
+      </span>
+    );
   if (!target) return null;
   const shown = situation === 'awaiting' ? tc('targetAwaiting', { name }) : name;
-  // A target with nothing else to choose is a fixed badge; with a choice it opens the list.
+  const label = `${tc(`sendAs.${kind}`)} · ${shown}`;
   const choosable = targets.some((item) => item.id !== target);
-  // A fixed target that can no longer take its instruction reads as a warning.
-  const badge = (
-    <TargetBadge label={shown} choosable={choosable} warning={situation === 'blocked'} />
+  const text = (
+    <span
+      data-slot="composer-route"
+      title={label}
+      className={`flex min-w-0 max-w-64 items-center gap-1 text-body @max-[520px]/composer:max-w-40 @max-[400px]/composer:max-w-32 @max-[340px]/composer:max-w-24 ${situation === 'blocked' ? 'text-warning' : 'text-muted-foreground'}`}
+    >
+      <span className="truncate">{label}</span>
+      {choosable ? <ChevronDown aria-hidden="true" className="size-3 shrink-0" /> : null}
+    </span>
   );
   if (!choosable)
     return (
-      <span data-slot="composer-target" className="flex shrink-0">
-        {badge}
+      <span data-slot="composer-target" className="flex min-w-0">
+        {text}
       </span>
     );
   return (
@@ -223,9 +195,9 @@ export function TargetChip({
         data-slot="composer-target"
         disabled={disabled}
         aria-label={tc('targetLabel', { name })}
-        className={BADGE_TRIGGER}
+        className="flex min-w-0 items-center rounded-lg px-1 h-7 hover:bg-hover"
       >
-        {badge}
+        {text}
       </MenuTrigger>
       <MenuPopup align="start" side="top">
         <MenuRadioGroup value={target} onValueChange={(value) => onChoose(String(value))}>
@@ -240,10 +212,6 @@ export function TargetChip({
   );
 }
 
-/**
- * Whether a run goes and no role can take an instruction now: the tool line then holds no target,
- * and Send's description and tooltip say why.
- */
 export function noTargetReason(input: {
   situation: Situation;
   target: string | null;
@@ -251,28 +219,4 @@ export function noTargetReason(input: {
 }): boolean {
   if (input.situation === 'idle' || input.loading) return false;
   return input.situation === 'noTarget' || !input.target;
-}
-
-/** The badge's trigger, where the badge opens a menu. */
-const BADGE_TRIGGER = 'flex shrink-0 rounded-full';
-
-/** Where a send goes, as a badge: an arrow, the name, and the menu's mark when there is a choice. */
-function TargetBadge({
-  label,
-  choosable,
-  warning = false,
-}: {
-  label: string;
-  choosable: boolean;
-  warning?: boolean;
-}) {
-  return (
-    <Badge color={warning ? 'amber' : 'gray'}>
-      <span className="flex max-w-56 items-center gap-1.5">
-        <ArrowRight aria-hidden="true" className="size-3 shrink-0" />
-        <span className="min-w-0 truncate">{label}</span>
-        {choosable ? <ChevronDown aria-hidden="true" className="size-3 shrink-0" /> : null}
-      </span>
-    </Badge>
-  );
 }

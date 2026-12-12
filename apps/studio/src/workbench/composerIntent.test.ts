@@ -29,13 +29,12 @@ const base = {
 };
 
 describe('send keys by situation', () => {
-  it('sends a new request with every key while nothing runs', () => {
+  it('starts a new request with Send or Next while idle', () => {
     expect(resolveIntent({ ...base, running: false, targets: [], lead: null })).toEqual({
       situation: 'idle',
       target: null,
       blocked: null,
-      keys: { send: 'new', interrupt: 'new', queue: 'new' },
-      base: { send: 'new', interrupt: 'new', queue: 'new' },
+      keys: { send: 'new', join: 'join', interrupt: 'interrupt', queue: 'new' },
     });
   });
 
@@ -44,29 +43,26 @@ describe('send keys by situation', () => {
       situation: 'join',
       target: 'exec_writer',
       blocked: null,
-      keys: { send: 'join', interrupt: 'interrupt', queue: 'queue' },
-      base: { send: 'join', interrupt: 'interrupt', queue: 'queue' },
+      keys: { send: 'join', join: 'join', interrupt: 'interrupt', queue: 'queue' },
     });
   });
 
-  it('joins with the interrupt key too when the target cannot be interrupted', () => {
+  it('does not remap an interrupt to a join for a non-interruptible target', () => {
     const quiet = { ...writer, interruptible: false };
     expect(resolveIntent({ ...base, targets: [quiet] })).toEqual({
       situation: 'joinOnly',
       target: 'exec_writer',
       blocked: null,
-      keys: { send: 'join', interrupt: 'join', queue: 'queue' },
-      base: { send: 'join', interrupt: 'join', queue: 'queue' },
+      keys: { send: 'join', join: 'join', interrupt: 'interrupt', queue: 'queue' },
     });
   });
 
-  it('queues with every key while a run goes and nothing can take an instruction', () => {
+  it('shows queue by default without converting an explicit join or interrupt', () => {
     expect(resolveIntent({ ...base, targets: [], lead: null })).toEqual({
       situation: 'noTarget',
       target: null,
       blocked: null,
-      keys: { send: 'queue', interrupt: 'queue', queue: 'queue' },
-      base: { send: 'queue', interrupt: 'queue', queue: 'queue' },
+      keys: { send: 'queue', join: 'join', interrupt: 'interrupt', queue: 'queue' },
     });
   });
 
@@ -76,15 +72,14 @@ describe('send keys by situation', () => {
       situation: 'awaiting',
       target: 'exec_writer',
       blocked: null,
-      keys: { send: 'join', interrupt: 'join', queue: 'queue' },
-      base: { send: 'join', interrupt: 'join', queue: 'queue' },
+      keys: { send: 'join', join: 'join', interrupt: 'interrupt', queue: 'queue' },
     });
   });
 
-  it('never offers an interrupt to a target that waits on the person', () => {
+  it('never changes an interrupt to a join while a decision is pending', () => {
     // Even if the execution were said to be interruptible, a waiting one has no response to cut.
     const waiting = { ...writer, awaiting: true };
-    expect(resolveIntent({ ...base, targets: [waiting] }).keys.interrupt).toBe('join');
+    expect(resolveIntent({ ...base, targets: [waiting] }).keys.interrupt).toBe('interrupt');
   });
 
   it('a new request sent while another run goes waits behind it', () => {
@@ -151,8 +146,7 @@ describe('the target', () => {
       situation: 'blocked',
       target: 'exec_research',
       blocked: 'target',
-      keys: { send: 'join', interrupt: 'join', queue: 'queue' },
-      base: { send: 'join', interrupt: 'join', queue: 'queue' },
+      keys: { send: 'join', join: 'join', interrupt: 'interrupt', queue: 'queue' },
     });
   });
 
@@ -202,10 +196,10 @@ describe('a send chosen once (/next, /steer, /interrupt or the send menu)', () =
     expect(resolveIntent({ ...base, chosen: 'join' }).keys.send).toBe('join');
   });
 
-  it('follows the situation: an interrupt joins where it cannot cut, a queue starts when idle', () => {
+  it('never retargets an explicit instruction; a queued request starts when idle', () => {
     const quiet = { ...writer, interruptible: false };
     expect(resolveIntent({ ...base, targets: [quiet], chosen: 'interrupt' }).keys.send).toBe(
-      'join',
+      'interrupt',
     );
     expect(
       resolveIntent({
@@ -216,15 +210,23 @@ describe('a send chosen once (/next, /steer, /interrupt or the send menu)', () =
         chosen: 'queue',
       }).keys.send,
     ).toBe('new');
-    expect(resolveIntent({ ...base, targets: [], chosen: 'join' }).keys.send).toBe('queue');
+    expect(resolveIntent({ ...base, targets: [], chosen: 'join' }).keys.send).toBe('join');
   });
 
-  it('leaves what the keys send without it, which the send menu follows', () => {
-    expect(resolveIntent({ ...base, chosen: 'queue' }).base).toEqual({
-      send: 'join',
-      interrupt: 'interrupt',
+  it('only changes the primary intent for a setting or a one-shot pick', () => {
+    const queued = { ...base, followUp: 'queue' as const };
+    expect(resolveIntent(queued).keys).toEqual({
+      send: 'queue',
+      join: 'join',
       queue: 'queue',
+      interrupt: 'interrupt',
     });
+    expect(resolveIntent({ ...queued, chosen: 'join' }).keys.send).toBe('join');
+    expect(resolveIntent({ ...queued, chosen: 'interrupt' }).keys.send).toBe('interrupt');
+    expect(
+      resolveIntent({ ...queued, lock: { intent: 'steer', target: 'exec_research' } }).keys.send,
+    ).toBe('join');
+    expect(resolveIntent({ ...queued, running: false }).keys.send).toBe('new');
   });
 
   it('with a fixed target whose run ended, a next request is a new request', () => {
@@ -236,7 +238,7 @@ describe('a send chosen once (/next, /steer, /interrupt or the send menu)', () =
       chosen: 'queue',
     });
     expect(blocked.keys.send).toBe('new');
-    expect(blocked.base.queue).toBe('new');
+    expect(blocked.keys.queue).toBe('new');
   });
 });
 

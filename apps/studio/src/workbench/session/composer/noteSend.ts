@@ -54,7 +54,11 @@ export interface OwnSendDeps {
     | 'clearDraft'
   >;
   /** What the send key (or the note's key) means now. */
-  how: (role: SendKeyRole) => { intent: SendInput['intent']; delivery: SendInput['delivery'] };
+  how: (role: SendKeyRole) => {
+    intent: SendInput['intent'];
+    delivery: SendInput['delivery'];
+    unavailable?: boolean;
+  };
   /** Whether that intent can be sent now. */
   unavailable: (intent: SendInput['intent'], explicitQueue: boolean) => boolean;
   steerTarget: () => string;
@@ -253,7 +257,7 @@ export function createNoteSender(read: () => NoteSendDeps) {
     const body = material.note.trim();
     const role: SendKeyRole = request.via === 'button' ? 'send' : request.via;
     const how = now.how(role);
-    if (!body || now.unavailable(how.intent, role === 'queue'))
+    if (!body || how.unavailable || now.unavailable(how.intent, role === 'queue'))
       return { kind: 'refused', reason: now.refusalText('other') };
     // An image rides a new or a next request only: a join or an interrupt takes no screenshot.
     // A screenshot the server does not take sends nothing: it is left out only when the person
