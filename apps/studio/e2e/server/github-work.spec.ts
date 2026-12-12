@@ -87,7 +87,7 @@ test('searches across repos, returns to a saved issue view and starts with a pin
     await request('/projects/' + project.projectId + '/workspace', { path: dir }, 'PUT');
   }
   const nav = page.getByRole('navigation', { name: 'Workspace navigation' });
-  await nav.getByRole('link', { name: 'Issues', exact: true }).click({ timeout: 4000 });
+  await nav.getByRole('link', { name: 'Issues', exact: true }).click();
   const hit = page.getByRole('button', { name: /Fix checkout/ });
   await expect(hit).toBeVisible();
   await expect(page.getByText('Check delivery', { exact: true })).toBeVisible();
@@ -117,5 +117,61 @@ test('searches across repos, returns to a saved issue view and starts with a pin
   await expect(page).toHaveURL(/\/sessions\/session_/);
   await expect(page.getByText(/Issue-17 Fix checkout/).first()).toBeVisible();
   expect(corral.server.coordinator.listRuns()).toHaveLength(0);
+  expect(corral.errors).toEqual([]);
+});
+
+test('the next GitHub page joins the same filters and never leaks results from a changed account', async ({
+  page,
+  corral,
+}) => {
+  let user = 'A';
+  await page.route('**/api/v1/github/work?**', async (route) => {
+    const after = new URL(route.request().url()).searchParams.get('after');
+    const item = {
+      number: after ? 18 : 17,
+      title: after ? 'Improve contrast' : 'New project',
+      author: 'sam',
+      state: 'open',
+      updatedAt: '2026-12-12T10:00:00Z',
+      mine: false,
+      assigned: false,
+      labels: [after ? 'contrast' : 'feature'],
+      assignees: [],
+      comments: 1,
+      pull: null,
+    };
+    await route.fulfill({
+      json: {
+        viewer: user,
+        kind: 'issues',
+        state: 'open',
+        observedAt: item.updatedAt,
+        repositories: [
+          {
+            repository: 'example/web',
+            projects: [{ projectId: 'default', name: 'Web' }],
+            failure: null,
+            next: after ? null : 'more',
+            items: [item],
+          },
+        ],
+      },
+    });
+  });
+  await corral.open('/issues');
+  const more = page.getByRole('button', { name: 'Load more from example/web' });
+  await expect(more).toBeVisible();
+  user = 'B';
+  await more.click();
+  await expect(page.getByRole('alert').filter({ hasText: 'account' })).toBeVisible();
+  await expect(page.getByText('Improve contrast')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await more.click();
+  await expect(page.getByText('Improve contrast')).toBeVisible();
+  await page.getByRole('button', { name: 'Filters', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Label', exact: true }).click();
+  await page.getByRole('option', { name: 'contrast', exact: true }).click();
+  await expect(page.getByRole('button', { name: /New project.*example/ })).toHaveCount(0);
+  await expect(page.getByText('Improve contrast')).toBeVisible();
   expect(corral.errors).toEqual([]);
 });
