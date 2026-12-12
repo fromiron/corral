@@ -264,7 +264,7 @@ export function ComposerActivity({
     line.kind === 'waiting' && line.item?.kind === 'approval' ? line.item.approvalId : null;
   const [decisionsShown, setDecisionsShown] = useState(false);
   const settled = !useLineHold({
-    approval: lineApproval,
+    requestKey: lineApproval,
     decide: decisionsShown,
     waiting: line.kind === 'waiting',
   });

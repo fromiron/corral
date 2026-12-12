@@ -238,12 +238,12 @@ export function PendingTray({
     });
   }
   const index = page ? items.indexOf(page) : 0;
-  const approval = docked && page?.kind === 'approval' ? page.key : null;
-  const deciding = !!approval && selection.expanded && !selection.details;
+  const requestKey = docked && page ? page.key : null;
+  const deciding = !!requestKey && selection.expanded && !selection.details;
   const hold = useLineHold({
-    approval,
+    requestKey,
     decide: deciding,
-    waiting: !!approval,
+    waiting: !!requestKey,
   });
   const held = deciding && hold;
   // This tray's mark on what it publishes: a tray leaving (another conversation's, replaced by
@@ -378,7 +378,7 @@ export function PendingTray({
       data-decision-held={held ? '' : undefined}
       onKeyDownCapture={(event) => {
         if (
-          approval &&
+          requestKey &&
           event.repeat &&
           (event.key === 'Enter' || event.key === ' ') &&
           event.target instanceof HTMLButtonElement
