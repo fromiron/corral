@@ -399,6 +399,7 @@
     "newProject": "새 프로젝트",
     "search": "검색…",
     "searchSessions": "사이드바 대화 필터",
+    "filterHint": "대화 필터",
     "newConversation": "새 대화",
     "needsYou": "확인 필요",
     "needsYouCount": "{count}건 대기 중",

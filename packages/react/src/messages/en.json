@@ -399,6 +399,7 @@
     "newProject": "New project",
     "search": "Search…",
     "searchSessions": "Sidebar conversation filter",
+    "filterHint": "Conversation filter",
     "newConversation": "New conversation",
     "needsYou": "Needs you",
     "needsYouCount": "{count, plural, one {# waits for you} other {# wait for you}}",

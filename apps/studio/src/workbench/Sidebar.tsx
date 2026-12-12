@@ -838,8 +838,8 @@ export const Sidebar = memo(function Sidebar({
               name={
                 <span className="flex min-w-0 items-center gap-x-1.5">
                   {/* The wordmark is the picture of the name; the text is what is read. */}
-                  <span aria-hidden="true" className="flex shrink-0">
-                    <CorralWordmark className="h-3.5 w-auto" />
+                  <span aria-hidden="true" className="flex min-w-0">
+                    <CorralWordmark className="h-3.5 w-auto max-w-full" />
                   </span>
                   <span className="sr-only">Corral</span>
                   {noModel || leaveDemo || !connectionWord ? null : (
@@ -925,7 +925,7 @@ export const Sidebar = memo(function Sidebar({
             shortcut={null}
             aria-label={shell('searchSessions')}
             aria-haspopup="dialog"
-            placeholder={shell('searchSessions')}
+            placeholder={shell('filterHint')}
             onClick={() => openPalette({ mode: 'sessions', query: '' })}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;
