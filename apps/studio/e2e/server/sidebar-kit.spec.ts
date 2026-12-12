@@ -155,6 +155,14 @@ test('navigates across projects without downloading other conversations and thei
   await expect(request).toHaveValue('Draft for Team 1');
   await sidebar.getByText('Project note 10', { exact: true }).click();
   await expect(request).toHaveValue('Draft for Team 2');
+  const other = sidebar.getByText('Project note 1', { exact: true });
+  await other.hover();
+  await sidebar.getByRole('button', { name: 'Actions for Project note 1', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete conversation' }).click();
+  await expect(other).toHaveCount(0);
+  await expect(page).toHaveURL((url) => url.pathname === '/sessions/session_remote_10');
+  await expect(request).toHaveValue('Draft for Team 2');
   expect(corral.server.coordinator.listRuns()).toHaveLength(0);
   expect(bodyProjects).toEqual(['default']);
   expect(corral.errors).toEqual([]);
