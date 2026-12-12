@@ -11,7 +11,8 @@ import {
   validUserAnswers,
 } from '@corral/contracts';
 import {
-  answerRequestText,
+  type AnswerLayout,
+  answerRequest,
   canReadArtifactBody,
   NO_PROGRESS_TURNS,
   pendingInteractions,
@@ -143,7 +144,11 @@ function extensionAnswerSummary(
   }
 }
 
-export type AnswerAsRequest = (requestId: string, text: string) => Promise<string | null>;
+export type AnswerAsRequest = (
+  requestId: string,
+  text: string,
+  answerLayout: AnswerLayout,
+) => Promise<string | null>;
 
 export function InteractionPanel({
   session,
@@ -732,23 +737,25 @@ function UserQuestionPrompt({
     setBusy(true);
     setError('');
     try {
-      const refusal = asRequest
-        ? await asRequest(event.payload.requestId, answerRequestText(request, answers))
-        : (
-            await (unconfirmed
-              ? state.retryCommand(unconfirmed.command.commandId)
-              : state.sendCommand({
-                  type: 'answer_user',
-                  expectedControlRevision: state.projection.controlRevision,
-                  payload: {
-                    requestId: event.payload.requestId,
-                    executionId: event.payload.executionId,
-                    attemptNo: event.payload.attemptNo,
-                    schemaHash: event.payload.schemaHash,
-                    answers,
-                  },
-                }))
-          ).error;
+      const reply = asRequest && answerRequest(request, answers);
+      const refusal =
+        asRequest && reply
+          ? await asRequest(event.payload.requestId, reply.text, reply.answerLayout)
+          : (
+              await (unconfirmed
+                ? state.retryCommand(unconfirmed.command.commandId)
+                : state.sendCommand({
+                    type: 'answer_user',
+                    expectedControlRevision: state.projection.controlRevision,
+                    payload: {
+                      requestId: event.payload.requestId,
+                      executionId: event.payload.executionId,
+                      attemptNo: event.payload.attemptNo,
+                      schemaHash: event.payload.schemaHash,
+                      answers,
+                    },
+                  }))
+            ).error;
       const refused = refusal !== null && refusal !== undefined;
       if (refused) setError(typeof refusal === 'string' ? refusal : refusal.message);
       else settleUnsentAnswer(session, event.payload.requestId, 'answered');
@@ -1042,6 +1049,9 @@ function UserQuestionPrompt({
           ) : (
             request.questions.map((q) => questionFieldset(q))
           )}
+          {asRequest && request ? (
+            <p className="text-caption text-muted-foreground">{t('answerRequestNotice')}</p>
+          ) : null}
         </div>
         {request ? (
           <RequestCardFoot>

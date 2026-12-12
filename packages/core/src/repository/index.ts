@@ -36,6 +36,7 @@ import { z } from 'zod';
 import { validTextAttachments } from '../attachments.ts';
 import { canonicalJson } from '../canonical-json.ts';
 import { definitionHash } from '../definition-hash.ts';
+import { type AnswerLayout, readAnswerRequest } from '../interactions.ts';
 import { type SessionResend, validResend } from '../usage-limit-resend.ts';
 
 export * from './agent-library.ts';
@@ -122,6 +123,7 @@ export type SessionEntrySteering = QueuedSteeringReceipt & { runId: string; comm
   );
 
 export interface SessionEntry {
+  answerLayout?: AnswerLayout;
   goalContinuation?: string;
   steering?: SessionEntrySteering;
   dismissal?: SessionEntryDismissal;
@@ -137,7 +139,7 @@ export interface SessionEntry {
   verificationScope?: RunInput['verificationScope'];
   entryId: string;
   intent: SessionIntent;
-  /** What the person wrote; never changed once saved. */
+  /** The immutable request, including any agent question quoted in a recovered answer. */
   text: string;
   createdAt: string;
   state: SessionEntryState;
@@ -304,6 +306,7 @@ export type SessionResult =
     };
 
 export interface NewSessionEntry {
+  answerLayout?: AnswerLayout;
   meetingHandoff?: MeetingHandoffOrigin;
   harness?: HarnessBindingRef;
   permissionMode?: PermissionMode;
@@ -692,6 +695,16 @@ export function planSessionEntry(
   const text = entry.text.trim();
   if (!text || text.length > ENTRY_MAX)
     return { ok: false, error: 'invalid', message: `A request has 1 to ${ENTRY_MAX} characters.` };
+  if (
+    entry.answerLayout !== undefined &&
+    (!['next', 'queue'].includes(entry.intent) ||
+      entry.attachments ||
+      entry.images ||
+      entry.references ||
+      entry.meetingHandoff ||
+      !readAnswerRequest(text, entry.answerLayout))
+  )
+    return { ok: false, error: 'invalid', message: 'Invalid layout for a recovered answer.' };
   if (entry.commandId) {
     const previous = current.entries.find((value) => value.commandId === entry.commandId);
     if (previous) {
@@ -699,6 +712,7 @@ export function planSessionEntry(
         canonicalJson({
           intent: value.intent,
           text: value.text.trim(),
+          answerLayout: value.answerLayout ?? null,
           runId: value.runId ?? null,
           executionId: value.executionId ?? null,
           attachments: value.attachments ?? [],
@@ -753,6 +767,7 @@ export function planSessionEntry(
           entryId: context.entryId,
           intent: entry.intent,
           text,
+          ...(entry.answerLayout ? { answerLayout: entry.answerLayout } : {}),
           createdAt: context.now,
           state: entry.state,
           runId: entry.runId ?? null,

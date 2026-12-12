@@ -381,9 +381,9 @@ export function WorkTab({
               sessionId={session.sessionId}
               runs={runs}
               entries={session.entries}
-              answerAsRequest={(requestId, text) =>
+              answerAsRequest={(requestId, text, answerLayout) =>
                 answers.current
-                  ? answers.current(requestId, text)
+                  ? answers.current(requestId, text, answerLayout)
                   : Promise.resolve(tRefusal('other'))
               }
               // A decision's subject opens as a document over the run record, as on the run page.

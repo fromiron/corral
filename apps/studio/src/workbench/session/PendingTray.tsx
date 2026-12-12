@@ -54,7 +54,7 @@ const REVEAL_WINDOW_MS = 5_000;
  */
 function waitingOf(
   stores: readonly (readonly [string, RunSessionStore])[],
-  leftOpen: { runId: string; answeredAfter: (askedAt: string) => boolean } | null,
+  leftOpen: { runId: string; supersededAfter: (askedAt: string) => boolean } | null,
 ) {
   return stores
     .flatMap(([runId, store]) => {
@@ -63,7 +63,7 @@ function waitingOf(
       const count =
         runId === leftOpen?.runId
           ? questionsLeftOpen(events, projection).filter(
-              (event) => !leftOpen.answeredAfter(event.recordedAt),
+              (event) => !leftOpen.supersededAfter(event.recordedAt),
             ).length
           : pendingInteractions(events, projection).length;
       const notices = answeredExtensionNotices(events, projection).length > 0;
@@ -172,7 +172,7 @@ export function PendingTray({
         leftOpenRunId
           ? {
               runId: leftOpenRunId,
-              answeredAfter: (askedAt) =>
+              supersededAfter: (askedAt) =>
                 asked.some((entry) => acceptedAfterQuestion(entry, leftOpenRunId, askedAt)),
             }
           : null,

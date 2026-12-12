@@ -342,6 +342,7 @@ export interface SendDeps extends StartDeps, RecordDeps {
 }
 
 export interface SendInput {
+  answerLayout?: SessionEntryInput['answerLayout'];
   invokedSkill?: RoleSkillRef;
   body: string;
   intent: SessionIntent;
@@ -401,6 +402,7 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
   const waiting = (commandId: string, afterSetup: boolean): SessionEntryInput => ({
     intent: 'queue',
     text: body,
+    ...(input.answerLayout ? { answerLayout: input.answerLayout } : {}),
     state: 'queued',
     commandId,
     ...(afterSetup ? { afterSetup: true as const } : {}),
@@ -438,7 +440,9 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
     return outcome;
   };
   const goal =
-    intent === 'next' && services.mode === 'server' ? parseGoalCommand(body, refs) : null;
+    !input.answerLayout && intent === 'next' && services.mode === 'server'
+      ? parseGoalCommand(body, refs)
+      : null;
   let started: string | null = null;
   try {
     if (goal?.kind === 'show' || goal?.kind === 'clear') {
@@ -497,6 +501,7 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
         ...(permissionMode ? { permissionMode } : {}),
         intent,
         text: body,
+        ...(input.answerLayout ? { answerLayout: input.answerLayout } : {}),
         state: runId ? 'started' : 'refused',
         runId,
         detail,

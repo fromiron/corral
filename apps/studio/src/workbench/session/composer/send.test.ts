@@ -154,6 +154,21 @@ describe('composer send paths', () => {
       start: expect.not.objectContaining({ goal: expect.anything() }),
     });
   });
+  it('records a recovered answer with its own boundaries and never executes a quoted goal', async () => {
+    for (const intent of ['next', 'queue'] as const) {
+      const h = harness();
+      const question = '/goal Finish the report';
+      const body = question + '\nNo';
+      const answerLayout: [number, number][] = [[question.length, 2]];
+      await sendRequest(h.deps, input({ body, intent, answerLayout }));
+      expect(h.addSessionEntry.mock.calls[0]?.[1]).toMatchObject({ text: body, answerLayout });
+      if (intent === 'next') {
+        expect(h.startAuto.mock.calls[0]?.[0]).toMatchObject({ brief: body });
+        expect(h.startAuto.mock.calls[0]?.[0]).not.toHaveProperty('goal');
+        expect(h.startAuto.mock.calls[0]?.[0]).not.toHaveProperty('answerLayout');
+      } else expect(h.startAuto).not.toHaveBeenCalled();
+    }
+  });
   it('keeps an attached quote and a queued goal-shaped message literal', async () => {
     const attached = harness(),
       queued = harness();

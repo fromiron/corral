@@ -114,6 +114,27 @@ async function show(endActions?: ReactNode, sessionId: string | null = 'session_
   return container;
 }
 
+it('attributes only confirmed answers to their own ended run without fetching their contents', async () => {
+  const store = fixture.store;
+  const projection = store?.getState().projection;
+  if (!store || !projection) throw new Error('fixture run missing');
+  store.setState({ projection: { ...projection, questionReplyCount: 2 } });
+  const container = await show();
+  const receipt = () => container.querySelector('[data-testid="question-receipt"]');
+  expect(receipt()?.textContent).toContain('You replied 2 times');
+  expect(receipt()?.textContent).toContain('Original text not retained');
+  expect(receipt()?.textContent).not.toContain('run_chat');
+  expect(store.getState().loadArtifact).not.toHaveBeenCalled();
+  await act(async () =>
+    store.setState({
+      projection: { ...projection, questionReplyCount: 2, status: 'running', output: null },
+    }),
+  );
+  expect(receipt()).toBeNull();
+  await act(async () => store.setState({ projection }));
+  expect(receipt()).toBeNull();
+});
+
 it('renders the retained ordinary answer without reading or reinstalling a released artifact', async () => {
   const container = await show();
   expect(container.textContent).toContain('Preserved ordinary answer');

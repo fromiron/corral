@@ -56,7 +56,9 @@ test.describe('saved requests with a stale instruction draft', () => {
           .toBe('cancelled');
         await expect(box).toHaveValue('Keep this  stale instruction');
         if (path === 'retry')
-          await page.getByRole('button', { name: 'Run original request again', exact: true }).click();
+          await page
+            .getByRole('button', { name: 'Run original request again', exact: true })
+            .click();
         if (path === 'queue')
           await page.getByRole('button', { name: 'Start now', exact: true }).click();
         await expect.poll(() => corral.server.coordinator.listRuns().length).toBe(2);

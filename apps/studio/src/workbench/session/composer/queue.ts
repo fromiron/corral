@@ -111,6 +111,7 @@ export async function startQueued(deps: QueueDeps, entry: SessionEntry, resend =
       ? await services.repository.addSessionEntry(session.sessionId, {
           intent: 'next',
           text: entry.text,
+          ...(entry.answerLayout ? { answerLayout: entry.answerLayout } : {}),
           commandId,
           ...outcome,
           ...(entry.permissionMode ? { permissionMode: entry.permissionMode } : {}),

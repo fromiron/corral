@@ -1051,6 +1051,9 @@
     "ready": "Ready"
   },
   "MessageBody": {
+    "agentAsked": "Agent asked",
+    "myAnswer": "My answer",
+    "answerReceipt": "Agent asked · {count, plural, one {You replied to this run} other {You replied # times to this run}} · Original text not retained in chat",
     "copyCode": "Copy code",
     "copyMessage": "Copy message",
     "copied": "Copied",
@@ -3801,6 +3804,7 @@
     "confirmNo": "Decline",
     "sendExtensionAnswer": "Send answer",
     "sendAnswer": "Send answer to this run",
+    "answerRequestNotice": "The agent’s question and your answer will be saved in this conversation as a new request.",
     "sendAnswerAsRequest": "Send answer as a new request",
     "answerCheckReceipt": "Check answer receipt",
     "answerAttachFiles": "Attach files",

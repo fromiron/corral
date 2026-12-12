@@ -99,6 +99,7 @@ it('user input is private and a matching answer resolves once, including after i
     s.clock.advance(1001);
     expect(s.coordinator.findSnapshot(s.input.runId)?.projection?.status).toBe('awaiting_user');
     expect(s.events().some((e) => e.type === 'user_input.answered')).toBe(false);
+    expect(s.coordinator.getSnapshot(s.input.runId).projection.questionReplyCount).toBeUndefined();
     for (const payload of [
       { ...s.command.payload, schemaHash: '0'.repeat(64) },
       { ...s.command.payload, attemptNo: 999 },
@@ -121,9 +122,14 @@ it('user input is private and a matching answer resolves once, including after i
     expect(s.coordinator.submit({ ...s.command, commandId: 'second_tab' }).status).toBe('rejected');
     expect(s.events().filter((e) => e.type === 'user_input.answered')).toHaveLength(1);
     expect(JSON.stringify(s.events())).not.toContain('Private answer');
-    expect(() =>
-      openRunArchive(exportRunArchive(s.store, s.input.runId, { privateTranscript: true })),
-    ).not.toThrow();
+    const snapshot = s.coordinator.getSnapshot(s.input.runId);
+    expect(snapshot.projection.questionReplyCount).toBe(1);
+    expect(JSON.stringify(snapshot.projection)).not.toContain('Private answer');
+    const archive = openRunArchive(
+      exportRunArchive(s.store, s.input.runId, { privateTranscript: true }),
+    );
+    if (archive.visibility !== 'private') throw new Error('private history missing');
+    expect(archive.projection.questionReplyCount).toBe(1);
   } finally {
     s.done.open();
   }
@@ -200,6 +206,7 @@ it('accepts owned attachments only on the current question, stores bodies privat
         textAttachments: [{ questionId: 'note', text: fileBody }],
       },
     });
+    expect(s.coordinator.getSnapshot(s.input.runId).projection.questionReplyCount).toBe(1);
     const answered = s.events().find((e) => e.type === 'user_input.answered');
     if (!answered) throw new Error('missing answer');
     const body = JSON.parse(
@@ -260,4 +267,5 @@ it('answering does not undo a user pause, and cancellation closes the owned ques
   ).toMatchObject([{ payload: { error: 'tool_cancelled', errorCode: 'TARGET_TERMINAL' } }]);
   expect(c.coordinator.submit(c.command).status).toBe('rejected');
   expect(c.events().filter((e) => e.type === 'user_input.closed')).toHaveLength(1);
+  expect(c.coordinator.getSnapshot(c.input.runId).projection.questionReplyCount).toBeUndefined();
 });

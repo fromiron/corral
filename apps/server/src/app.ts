@@ -109,6 +109,7 @@ import {
   WorktreeCleanupSettings,
 } from '@corral/contracts';
 import {
+  AnswerLayout,
   asideDefinition,
   autoDefinition,
   Coordinator,
@@ -531,6 +532,7 @@ const NewEntry = z.strictObject({
   references: RunReferences.optional(),
   intent: z.enum(['next', 'queue', 'steer', 'explain']),
   text: z.string().max(20_000),
+  answerLayout: AnswerLayout.optional(),
   state: EntryState,
   runId: Identifier.nullable().optional(),
   executionId: Identifier.nullable().optional(),

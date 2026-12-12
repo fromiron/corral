@@ -1051,6 +1051,9 @@
     "ready": "준비됨"
   },
   "MessageBody": {
+    "agentAsked": "에이전트 질문",
+    "myAnswer": "내 답변",
+    "answerReceipt": "에이전트 질문에 내가 {count}회 답변 · 이 대화에는 원문 미보관",
     "copyCode": "코드 복사",
     "copyMessage": "메시지 복사",
     "copied": "복사됨",
@@ -3801,6 +3804,7 @@
     "confirmNo": "거절",
     "sendExtensionAnswer": "답변 전송",
     "sendAnswer": "현재 실행에 답변",
+    "answerRequestNotice": "질문과 내 답변이 이 대화에 새 요청으로 저장됩니다.",
     "sendAnswerAsRequest": "새 요청으로 답변",
     "answerCheckReceipt": "답변 접수 확인",
     "answerAttachFiles": "파일 첨부",

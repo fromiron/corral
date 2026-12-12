@@ -1,5 +1,5 @@
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
-import { newConversation, requestBox } from '../workbench.ts';
+import { newConversation, requestBox, stopRun } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test.use({ live: true, codexLogin: true, reasoningApi: true });
@@ -74,9 +74,11 @@ for (const early of [true, false]) {
       question.getByRole('button', { name: 'Send answer to this run', exact: true }),
     ).toBeVisible();
     await corral.restart();
+    if (!early) await page.setViewportSize({ width: 390, height: 844 });
     await corral.open(path);
     await expect(question).toContainText(prompt);
     await expect(question.getByRole('button', { name: 'Attach files' })).toHaveCount(0);
+    await expect(question).toContainText('saved in this conversation as a new request');
     await expect(
       timeline.getByRole('button', { name: 'Run original request again', exact: true }),
     ).toBeVisible();
@@ -90,6 +92,7 @@ for (const early of [true, false]) {
       exact: true,
     });
     await expect(send).toBeFocused();
+    await expect(send).toBeInViewport({ ratio: 1 });
     await send.press('Enter');
     await expect(timeline).toContainText('Recorded.');
     expect(delivered).toBe(true);
@@ -99,7 +102,13 @@ for (const early of [true, false]) {
     ]);
     await corral.restart();
     await corral.open(path);
-    await expect(timeline).toContainText(answer);
+    const reply = timeline.getByTestId('recovered-answer');
+    await expect(reply.locator('blockquote')).toContainText(prompt);
+    await expect(reply.locator('blockquote')).not.toContainText(answer);
+    await expect(reply).toContainText('Agent asked');
+    await expect(reply).toContainText('My answer');
+    await expect(reply).toContainText(answer);
+    await expect(timeline.getByTestId('question-receipt')).toHaveCount(0);
     await expect(question).toHaveCount(0);
     expect(corral.server.coordinator.listRuns()).toHaveLength(2);
   });
@@ -166,6 +175,8 @@ for (const earlier of [true, false]) {
     await expect(timeline).toContainText('Interrupted');
     await expect(page.getByRole('region', { name: 'Queued requests' })).toContainText(queued);
     await expect(question).toHaveCount(earlier ? 1 : 0);
+    await expect(timeline.getByTestId('question-receipt')).toHaveCount(0);
+    await expect(timeline.getByTestId('recovered-answer')).toHaveCount(0);
     expect(corral.server.coordinator.listRuns()).toHaveLength(1);
     if (earlier) {
       await timeline
@@ -180,5 +191,85 @@ for (const earlier of [true, false]) {
       ]);
       expect(corral.server.coordinator.listRuns()).toHaveLength(2);
     }
+  });
+}
+
+for (const cancel of [true, false]) {
+  test(`a live question ${cancel ? 'cancelled without answering' : 'answered from the keyboard'} keeps the right receipt after restart`, async ({
+    page,
+    corral,
+  }) => {
+    const prompt = 'Should the list show a preview?';
+    const answer = 'Prefer no preview';
+    let delivered = false;
+    corral.fake?.setResponses([
+      () =>
+        fauxAssistantMessage(
+          [
+            fauxToolCall('ask_user', {
+              key: 'preview_key',
+              questions: [{ id: 'preview_id', kind: 'text', prompt }],
+            }),
+          ],
+          { stopReason: 'toolUse' },
+        ),
+      (context) => {
+        delivered = JSON.stringify(context.messages).includes(answer);
+        return fauxAssistantMessage('Understood.');
+      },
+    ]);
+    await corral.open('/');
+    await newConversation(page);
+    await expect(page).toHaveURL(/\/sessions\/session_/);
+    const path = new URL(page.url()).pathname;
+    await requestBox(page).fill('Help me choose the list design.');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    const timeline = page.getByTestId('chat-timeline');
+    const question = timeline.locator('[data-question]');
+    await expect(question).toContainText(prompt);
+    await page.reload();
+    await expect(question).toContainText(prompt);
+    if (cancel) await stopRun(page);
+    else {
+      const other = await page.context().newPage();
+      try {
+        await other.goto(page.url());
+        const otherTimeline = other.getByTestId('chat-timeline');
+        await expect(otherTimeline.locator('[data-question]')).toContainText(prompt);
+        await requestBox(other).fill('Unsent next request');
+        await page.bringToFront();
+        const input = question.getByRole('textbox', { name: 'Your answer' });
+        await input.fill(answer);
+        await input.press('Tab');
+        await page.keyboard.press('Tab');
+        const send = question.getByRole('button', { name: 'Send answer to this run', exact: true });
+        await expect(send).toBeFocused();
+        await send.press('Enter');
+        await expect(otherTimeline.getByTestId('question-receipt')).toHaveCount(1);
+        await expect(otherTimeline.locator('[data-question]')).toHaveCount(0);
+        await expect(requestBox(other)).toHaveValue('Unsent next request');
+      } finally {
+        await other.close();
+      }
+    }
+    await expect
+      .poll(() => corral.server.coordinator.listRuns().map((run) => run.status))
+      .toEqual([cancel ? 'cancelled' : 'succeeded']);
+    expect(delivered).toBe(!cancel);
+    const receipt = timeline.getByTestId('question-receipt');
+    await expect(question).toHaveCount(0);
+    await expect(receipt).toHaveCount(cancel ? 0 : 1);
+    await corral.restart();
+    await corral.open(path);
+    await expect(timeline).toContainText(cancel ? 'Cancelled' : 'Understood.');
+    await expect(receipt).toHaveCount(cancel ? 0 : 1);
+    if (!cancel)
+      await expect(receipt).toContainText('You replied to this run · Original text not retained');
+    await expect(timeline).not.toContainText(prompt);
+    await expect(timeline).not.toContainText(answer);
+    await expect(timeline).not.toContainText('preview_key');
+    const session = await page.request.get(`${corral.server.url}/api/v1${path}`);
+    expect((await session.json()).entries).toHaveLength(1);
+    expect(corral.server.coordinator.listRuns()).toHaveLength(1);
   });
 }

@@ -964,6 +964,15 @@ export function RunMessage({
           </>
         }
       >
+        {sessionId && !working && projection.questionReplyCount ? (
+          <p
+            role="note"
+            data-testid="question-receipt"
+            className="text-caption text-muted-foreground"
+          >
+            {tm('answerReceipt', { count: projection.questionReplyCount })}
+          </p>
+        ) : null}
         {replyPending ? (
           // Where the answer will appear, until the run shows its first words or a result. It
           // takes the height of the answer's first line, so the words take its place.

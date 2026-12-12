@@ -1899,7 +1899,9 @@ describe('a question left open by a restart (interrupted-work.md 기다리던 �
     expect(buttons(form, messages.Harness.answerAttachFiles)).toHaveLength(0);
     await typeInto(form.querySelector('input') as HTMLInputElement, 'Wide');
     await act(async () => buttons(form, messages.Harness.sendAnswerAsRequest)[0]?.click());
-    expect(answerAsRequest).toHaveBeenCalledWith('q_run_a', 'Which layout should I keep?\nWide');
+    expect(answerAsRequest).toHaveBeenCalledWith('q_run_a', 'Which layout should I keep?\nWide', [
+      ['Which layout should I keep?'.length, 4],
+    ]);
     expect(sendCommand).not.toHaveBeenCalled();
   });
 
@@ -1932,6 +1934,7 @@ describe('a question left open by a restart (interrupted-work.md 기다리던 �
     expect(answerAsRequest).toHaveBeenCalledWith(
       'q_run_a',
       'Which layouts should stay?\nWide, Narrow, and a sidebar',
+      [['Which layouts should stay?'.length, 'Wide, Narrow, and a sidebar'.length]],
     );
   });
 
