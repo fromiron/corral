@@ -11,6 +11,7 @@ Corral은 명세 우선(spec-driven)으로 개발한다. **이 디렉터리가 �
 | 제품 범위·기본 흐름·비협상 항목 | [product.md](product.md), [constitution.md](constitution.md) |
 | 제품·Reins·사용량·보안 상세 | [product-contract.md](product-contract.md) |
 | 상태 소유·실행·취소·파일 효과 | [architecture.md](architecture.md), [execution-and-safety.md](execution-and-safety.md), [technical-design.md](technical-design.md) |
+| 전역 GitHub 이슈·PR과 저장한 보기 | [features/github-work.md](features/github-work.md) |
 | 프로젝트·세션·컴포저·편집기·Git·터미널 | [workbench.md](workbench.md) |
 | 작업 사본 회수·자동 정리 설정 | [작업 사본 정리](features/worktree-cleanup.md) |
 | 대화의 입력·전송·활동 바·응답 자리·튐 없는 본문 | [features/composer-flow.md](features/composer-flow.md), [features/presence.md](features/presence.md), [features/reply-citation.md](features/reply-citation.md) |

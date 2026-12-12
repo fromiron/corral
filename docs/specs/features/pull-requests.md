@@ -5,6 +5,8 @@
 
 세션의 Paddock 브랜치에서 GitHub 풀 리퀘스트(PR)를 열고, 그 PR의 상태를 변경 탭에서 본다. Corral은 사람이 로그인한 `gh`(GitHub CLI)를 실행할 뿐이며 토큰을 읽거나 저장하지 않는다.
 
+전역의 [GitHub 이슈와 풀 리퀘스트 모아보기](github-work.md)에서도 검토를 시작할 수 있다. 이 진입점이 지정한 `expectedRepository`와 현재 연결이 다르면 새 검토를 시작하지 않는다.
+
 ## 프로젝트의 열린 PR 목록
 
 프로젝트 원본의 `origin`이 GitHub 저장소이면 **풀 리퀘스트** 탭에서 그 저장소의 열린 PR을 본다. 탭 진입, 필터 변경, **새로 고침** 때만 `GET /api/v1/projects/:projectId/pull-requests?filter=all|review_requested|mine`을 호출한다. GitHub origin이 없는 프로젝트에는 `CAPABILITY_DENIED`를 반환한다.
