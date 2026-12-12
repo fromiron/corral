@@ -741,7 +741,7 @@ export function Palette({
           {
             id: 'search:text',
             title: query.trim() ? t('searchText', { query: query.trim() }) : t('searchTextEmpty'),
-            group: ts('title'),
+            group: ts('category'),
             run: () => {
               window.dispatchEvent(new CustomEvent('corral:search-sessions', { detail: query }));
             },

@@ -1,5 +1,5 @@
-import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { newConversation, openTextSearch } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
@@ -12,11 +12,7 @@ test('a long conversation restores the request anchor without mounting the whole
   await newConversation(page);
   await expect(page).toHaveURL(/\/sessions\/session_/);
   const sessionId = new URL(page.url()).pathname.split('/').at(-1)!;
-  const require = createRequire(
-    join(import.meta.dirname, '..', '..', '..', 'server', 'package.json'),
-  );
-  const Database = require('better-sqlite3');
-  const db = new Database(join(corral.workspace, '.corral', 'corral.db'));
+  const db = new DatabaseSync(join(corral.workspace, '.corral', 'corral.db'));
   try {
     const entries = Array.from({ length: 1000 }, (_, i) => ({
       entryId: `entry_fixture${i}`,
@@ -84,7 +80,7 @@ test('a long conversation restores the request anchor without mounting the whole
   await search.getByRole('textbox', { name: 'Search text' }).fill('Request 123 한국어');
   await expect(search).toContainText('0 matches');
   await search.getByRole('switch', { name: 'Include private messages and results' }).check();
-  await expect(search).toContainText('1 matches');
+  await expect(search.getByRole('status')).toHaveText('Private transcript · 1 match');
   await search.getByRole('link').filter({ hasText: 'request 123' }).click();
   await expect(target).toBeVisible();
   await expect(target).toBeFocused();

@@ -283,9 +283,9 @@ test('search scopes lead to explicit private search and group matching entries b
     'true',
   );
   await palette
-    .getByRole('option', { name: 'Search messages and results for “moonstone”', exact: true })
+    .getByRole('option', { name: 'Search all projects for “moonstone”', exact: true })
     .click();
-  const dialog = page.getByRole('dialog', { name: 'Search conversations and results' });
+  const dialog = page.getByRole('dialog', { name: 'All projects · Conversations and results' });
   await expect(dialog).toBeVisible();
   // The palette's chips showed the chosen scope; this search covers every project, and its
   // status line names what it searched (workbench.md: "고른 범위를 표시하고 … 세션·결과 검색은
