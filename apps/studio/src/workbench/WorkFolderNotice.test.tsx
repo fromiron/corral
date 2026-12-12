@@ -77,7 +77,6 @@ it('says every folder state with one mark: no visible words, the sentence as its
       ['copy', 'agentCopy'],
       ['direct', 'agentDirect'],
       ['unlinked', 'agentNoFiles makeCopyThere.'],
-      ['untrusted', 'agentNoFiles makeCopyThere.'],
       ['missing', 'agentFolderMissing checkFolder.'],
     ] as const) {
       await act(async () =>
@@ -109,7 +108,7 @@ it('says every folder state with one mark: no visible words, the sentence as its
     // working copy can be changed.
     expect(glyphs.get('copy')).toMatch(/\blucide-folder-pen\b/);
     expect(glyphs.get('direct')).toMatch(/\blucide-folder\b(?!-)/);
-    for (const access of ['unlinked', 'untrusted', 'missing'])
+    for (const access of ['unlinked', 'missing'])
       expect(glyphs.get(access), access).toMatch(/\blucide-folder-open\b/);
   } finally {
     await act(async () => root.unmount());
@@ -161,17 +160,12 @@ it('keeps the same mark in place while a run state change reads the folder again
   }
 });
 
-it('an untrusted folder offers the worktree setup too, and a trusted folder without a copy offers nothing', async () => {
-  fixture.binding.mockResolvedValue({ trusted: false, missing: false });
+it('a newly linked folder without a copy is worked in directly and offers nothing', async () => {
+  fixture.binding.mockResolvedValue({ missing: false });
   fixture.worktree.mockResolvedValue(null);
   const { container, render, dispose } = await mount();
   try {
     await render('one', 'project', '');
-    expect(container.querySelector('button')?.getAttribute('aria-label')).toBe(
-      'agentNoFiles makeCopyThere.',
-    );
-    fixture.binding.mockResolvedValue({ trusted: true, missing: false });
-    await act(async () => window.dispatchEvent(new Event(WORKSPACE_CHANGED)));
     expect(container.querySelector('button')).toBeNull();
     expect(nameOf(container)).toBe('agentDirect');
   } finally {
@@ -180,7 +174,7 @@ it('an untrusted folder offers the worktree setup too, and a trusted folder with
 });
 
 it('a working copy says the agent can read and change it, with no next step', async () => {
-  fixture.binding.mockResolvedValue({ trusted: true, missing: false });
+  fixture.binding.mockResolvedValue({ missing: false });
   fixture.worktree.mockResolvedValue({ missing: false, removedAt: null });
   const { container, render, dispose } = await mount();
   try {
@@ -196,7 +190,7 @@ it('a working copy says the agent can read and change it, with no next step', as
 });
 
 it('a missing folder offers the folder settings, and a failed lookup says nothing', async () => {
-  fixture.binding.mockResolvedValue({ trusted: true, missing: true });
+  fixture.binding.mockResolvedValue({ missing: true });
   fixture.worktree.mockResolvedValue(null);
   const { container, render, dispose } = await mount();
   try {

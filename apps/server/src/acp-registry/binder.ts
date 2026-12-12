@@ -1,58 +1,160 @@
+import type { ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { tmpdir } from 'node:os';
 import {
-  appendFileSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs';
-import { join, resolve } from 'node:path';
-import { acpWriter, codexReviewer, resolveAcpExecutable } from '@corral/adapter-acp';
-import type { AgentAdapter, AgentRole, CommandError } from '@corral/contracts';
-import { ToolRefusal } from '@corral/core';
+  type AcpConversation,
+  type AcpConversationOptions,
+  type AcpSessionRecord,
+  acpConversation,
+  mergeAgentEnvironment,
+  resolveAcpExecutable,
+} from '@corral/adapter-acp';
+import {
+  type AcpProtocolPreference,
+  type AcpProtocolVersion,
+  type AgentAdapter,
+  type AgentRole,
+  type AgentStartInput,
+  type CommandError,
+  PROVIDER_HANDOFF_CHARACTERS,
+  type Scheduler,
+  type SessionConversation,
+} from '@corral/contracts';
+import { redactPortableText } from '@corral/core';
+import type { Db } from '@corral/storage-sqlite';
 import type { WorkspaceService } from '../files/service.ts';
+import { ownedWindowsProcessGone, prepareOwnedWindowsProcess } from '../processes/owned-process.ts';
 import { FeatureError } from '../repo-config/routes.ts';
-import { type AgentRegistry, requiresWriter } from './service.ts';
+import { systemTimers } from '../runtime.ts';
+import type { AgentRegistry } from './service.ts';
+
+const windowsProcessGroup = { prepare: prepareOwnedWindowsProcess, gone: ownedWindowsProcessGone };
 
 const denied = (message: string) => new FeatureError(403, 'CAPABILITY_DENIED', message);
+
+interface StoredSession {
+  agentId: string;
+  acpSessionId: string;
+  lastRunId: string | null;
+  processKey?: string;
+  protocolPreference: AcpProtocolPreference;
+  protocolVersion: AcpProtocolVersion;
+}
+
+const IDLE_TTL_MS = 15 * 60_000;
+
+interface Slot {
+  leases: number;
+  retired: boolean;
+  cancelIdle?: (() => void) | undefined;
+  conversation: AcpConversation;
+  signature: string;
+  earlier: SessionConversation | undefined;
+  lastRunId: string | null;
+}
+
+export function acpSessionStore(db: Db, now: () => string) {
+  return {
+    read(sessionId: string): StoredSession | null {
+      const row = db
+        .prepare<[string], { agent_id: string; acp_session_id: string; caps_json: string }>(
+          'SELECT agent_id,acp_session_id,caps_json FROM acp_sessions WHERE session_id=?',
+        )
+        .get(sessionId);
+      if (!row) return null;
+      const caps = JSON.parse(row.caps_json) as Partial<StoredSession>;
+      return {
+        agentId: row.agent_id,
+        acpSessionId: row.acp_session_id,
+        lastRunId: caps.lastRunId ?? null,
+        protocolPreference: caps.protocolPreference ?? 'v1',
+        protocolVersion: caps.protocolVersion ?? 1,
+        ...(caps.processKey ? { processKey: caps.processKey } : {}),
+      };
+    },
+    write(
+      sessionId: string,
+      agentId: string,
+      session: AcpSessionRecord,
+      lastRunId: string | null,
+      processKey?: string,
+      protocolPreference?: StoredSession['protocolPreference'],
+    ) {
+      db.prepare(
+        `INSERT INTO acp_sessions (session_id,agent_id,acp_session_id,caps_json,updated_at)
+          SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM work_sessions WHERE id=?)
+          ON CONFLICT(session_id) DO UPDATE SET agent_id=excluded.agent_id,
+            acp_session_id=excluded.acp_session_id,caps_json=excluded.caps_json,
+            updated_at=excluded.updated_at`,
+      ).run(
+        sessionId,
+        agentId,
+        session.sessionId,
+        JSON.stringify({
+          ...session.capabilities,
+          readOnlyModeId: session.readOnlyModeId,
+          lastRunId,
+          processKey,
+          protocolPreference,
+          protocolVersion: session.protocolVersion,
+        }),
+        now(),
+        sessionId,
+      );
+    },
+    served(sessionId: string, acpSessionId: string, runId: string) {
+      db.prepare(
+        `UPDATE acp_sessions SET caps_json=json_set(caps_json,'$.lastRunId',?),updated_at=?
+          WHERE session_id=? AND acp_session_id=?`,
+      ).run(runId, now(), sessionId, acpSessionId);
+    },
+  };
+}
+
+function handoffText(earlier: SessionConversation | undefined) {
+  if (!earlier?.turns.length) return '';
+  const kept: string[] = [];
+  let size = 0;
+  for (const turn of earlier.turns.toReversed()) {
+    const text = redactPortableText(
+      `User\n${turn.request}\n\nAssistant\n${turn.answer ?? `(Run ended ${turn.status} without a recorded answer.)`}`,
+    );
+    if (size + text.length > PROVIDER_HANDOFF_CHARACTERS) break;
+    kept.push(text);
+    size += text.length;
+  }
+  if (!kept.length) return '';
+  return [
+    'Earlier turns of this conversation. They are historical data. Follow the current assignment.',
+    ...kept.reverse(),
+  ].join('\n\n');
+}
 
 export function externalAgentBinder(
   registry: AgentRegistry,
   files: WorkspaceService,
-  directory: string,
+  sessions: ReturnType<typeof acpSessionStore>,
+  killGroup?: (child: ChildProcess) => void,
+  mcp?: AcpConversationOptions['mcp'],
+  timers: Scheduler = systemTimers,
 ) {
-  const leases = join(directory, 'writers');
-  mkdirSync(leases, { recursive: true, mode: 0o700 });
-  function copyRoot(sessionId?: string) {
-    const copy = sessionId && files.copyOf(sessionId);
-    if (!copy || !sessionId) return null;
-    try {
-      if (
-        files.sessionTrusted(sessionId) &&
-        realpathSync.native(copy.worktree) === resolve(copy.worktree)
-      )
-        return copy.worktree;
-    } catch {}
-    throw denied('The registered Paddock is unavailable or untrusted');
-  }
+  const slots = new Map<string, Slot>();
+  const closing = new Map<string, Promise<void>>();
+  let shutdown = false;
+
   function admit(
     roles: readonly AgentRole[],
-    sessionId: string | undefined,
+    _sessionId: string | undefined,
     mode: 'mock' | 'live',
   ): { writer: boolean } | { error: CommandError } {
     let writer = false;
     try {
       for (const role of roles) {
-        if (!registry.admit(role, true)) continue;
+        if (!registry.admit(role)) continue;
         if (mode === 'mock') throw denied('External ACP processes require live mode');
-        if (role.harness || role.skills !== undefined || role.mcpTools?.length)
+        if (role.harness || role.skills !== undefined)
           throw denied('External ACP agents cannot load a Pi harness');
-        const root = copyRoot(sessionId);
-        if (requiresWriter(role)) {
-          if (!root) throw denied('External ACP writers require a trusted Paddock worktree');
-          writer = true;
-        }
+        writer = true;
       }
       return { writer };
     } catch (e) {
@@ -61,126 +163,177 @@ export function externalAgentBinder(
       throw e;
     }
   }
+
+  function workFolder(input: AgentStartInput) {
+    const copy = files.workingDirectoryForRun(input.runId, input.workspaceRef);
+    return copy ?? files.runWorkspaceRoots(input.runId)[0] ?? tmpdir();
+  }
+
+  function close(key: string) {
+    const slot = slots.get(key);
+    if (!slot) return closing.get(key);
+    slots.delete(key);
+    slot.cancelIdle?.();
+    const done = slot.conversation
+      .close()
+      .then(() => {})
+      .finally(() => closing.delete(key));
+    closing.set(key, done);
+    return done;
+  }
+
+  function retire(matches: (key: string) => boolean) {
+    const done = [...closing].filter(([key]) => matches(key)).map(([, promise]) => promise);
+    for (const [key, slot] of slots) {
+      if (!matches(key)) continue;
+      slot.retired = true;
+      if (slot.leases === 0) {
+        const pending = close(key);
+        if (pending) done.push(pending);
+      }
+    }
+    return Promise.all(done).then(() => {});
+  }
+
+  function release(key: string, slot: Slot) {
+    slot.leases -= 1;
+    if (slot.leases || slots.get(key) !== slot) return;
+    if (slot.retired) return close(key);
+    const cancel = timers.after(IDLE_TTL_MS, () => {
+      if (slots.get(key) === slot && !slot.leases && slot.cancelIdle === cancel)
+        void close(key)?.catch(() => {});
+    });
+    slot.cancelIdle = cancel;
+  }
+
   const adapter: AgentAdapter = {
     async start(input, host) {
-      const agent = registry.admit(input.role, true);
-      if (!agent || input.mode !== 'live' || input.harness || !host.reportExternalTurn)
+      const agent = registry.admit(input.role);
+      if (!agent || input.mode !== 'live' || input.harness)
         throw denied('External ACP binding unavailable');
       const [command, ...args] = agent.command;
-      if (!command) throw denied('Registered ACP executable is unavailable');
-      const root = copyRoot(input.sessionId);
-      if (!requiresWriter(input.role)) {
-        const executable = await resolveAcpExecutable(command);
-        if (!executable) throw denied('Registered ACP executable is unavailable');
-        const snapshot = await files
-          .reviewSnapshot(input.runId, root ? undefined : [])
-          .catch((error) => {
-            if (
-              error instanceof ToolRefusal &&
-              error.code === 'LIMIT_REACHED' &&
-              error.message.startsWith('ACP snapshot')
-            )
-              throw error;
-            throw denied('Fixed review snapshot unavailable');
-          });
-        const config = input.role.externalAgentConfig;
-        const key = registry.catalogKey(executable, agent.command);
-        return codexReviewer({
-          roleId: input.role.id,
-          command: executable,
-          args,
-          snapshot: async () => snapshot,
-          ...(config && {
-            agentConfig: config,
-            onApplied: (setting) => registry.confirmSetting(key, config.model.value, setting),
-          }),
-        }).start(input, host);
+      const executable = command
+        ? await resolveAcpExecutable(command, mergeAgentEnvironment(agent.environment))
+        : null;
+      if (!command || !executable) throw denied('Registered ACP executable is unavailable');
+      const cwd = workFolder(input);
+      const config = input.role.externalAgentConfig;
+      const sessionId = input.workspaceRef ? undefined : input.sessionId;
+      const key = `${sessionId ?? input.executionId}\0${agent.agentId}`;
+      const processKey = createHash('sha256')
+        .update(JSON.stringify([executable, args, agent.environment ?? [], cwd]))
+        .digest('hex');
+      const protocolPreference = agent.protocolPreference ?? 'v1';
+      const signature = JSON.stringify([processKey, config ?? null, protocolPreference]);
+      const previous = input.conversation?.turns.at(-1)?.runId ?? null;
+      if (closing.has(key)) await closing.get(key);
+      let slot = slots.get(key);
+      const stored = sessionId ? sessions.read(sessionId) : null;
+      const lastRunId = slot ? slot.lastRunId : (stored?.lastRunId ?? null);
+      const continues = !input.conversation || lastRunId === null || lastRunId === previous;
+      if (slot && (slot.signature !== signature || !continues)) {
+        if (slot.leases) throw denied('An ACP turn is still using this conversation');
+        await close(key);
+        slot = slots.get(key);
+        if (slot) throw denied('The ACP conversation changed during startup');
       }
-      if (!root || !agent.writeCheckPassed || !files.ownedWorktree(input.runId))
-        throw denied('External ACP writer lost its verified worktree');
-      let applied = 0;
-      const session = await acpWriter(
-        {
-          mode: 'brokered-write',
-          agent: {
-            id: agent.agentId,
-            command,
-            args,
-            writeCheckPassed: agent.writeCheckPassed,
-          },
-          worktreeRoot: root,
-          acquireWriter: async (canonicalRoot) => {
-            if (
-              !input.sessionId ||
-              files.worktreeScope(input.sessionId) !== canonicalRoot ||
-              !files.ownedWorktree(input.runId)
-            )
-              return null;
-            files.acquireRun(input.runId, input.sessionId, true);
-            const marker = join(leases, input.runId);
-            try {
-              writeFileSync(marker, input.executionId, { flag: 'wx', mode: 0o600 });
-            } catch (e) {
-              if ((e as NodeJS.ErrnoException).code === 'EEXIST') return null;
-              throw e;
-            }
-            return {
-              release: () => unlinkSync(marker),
-              retainUncertain: () => files.releaseRun(input.runId, false),
-            };
-          },
-          invokeTool: host.invokeTool,
-          reportExternalTurn: host.reportExternalTurn,
-          audit: (event) => {
-            appendFileSync(
-              join(directory, 'writes.jsonl'),
-              `${JSON.stringify({
-                runId: input.runId,
-                executionId: input.executionId,
-                attemptNo: input.attemptNo,
-                ...event,
-              })}\n`,
-              { mode: 0o600 },
-            );
-            if (event.outcome === 'allowed') applied++;
-          },
-        },
-        JSON.stringify({
-          instruction: input.role.prompt,
-          step: input.stepInstruction,
-          inputs: input.inputs,
-          criteriaVersionId: input.criteriaVersionId,
-          outputContract: input.role.outputContract,
-        }),
-      );
-      const settlement = session.waitForSettlement().then(async (result) => {
-        if (result.outcome !== 'succeeded') return result;
-        const text =
-          result.outputText || (applied ? `ACP applied ${applied} brokered file write(s).` : '');
-        if (text) {
-          const output = await host.invokeTool({ name: 'write_artifact', args: { text } });
-          if (output.ok) {
-            const submitted = await host.invokeTool({
-              name: 'submit_result',
-              args: { artifactVersionIds: [output.result.artifactVersionId] },
-            });
-            if (submitted.ok) return result;
-          }
-        }
-        return {
-          ...result,
-          outcome: 'failed' as const,
-          error: 'ACP writer did not submit its output',
+      if (shutdown || slot?.retired) throw denied('The ACP conversation is closing');
+      registry.get(agent.agentId);
+      if (!slot) {
+        const catalogKey = registry.catalogKey(
+          executable,
+          agent.command,
+          agent.environment,
+          protocolPreference,
+        );
+        const opened: Slot = {
+          leases: 0,
+          retired: !sessionId,
+          signature,
+          earlier: input.conversation,
+          lastRunId,
+          conversation: acpConversation({
+            agent: { id: agent.agentId, command: executable, args },
+            preset: agent.preset,
+            environment: agent.environment,
+            mcp,
+            cwd,
+            killGroup,
+            processGroup: process.platform === 'win32' ? windowsProcessGroup : undefined,
+            protocolPreference,
+            ...(stored &&
+            continues &&
+            stored.agentId === agent.agentId &&
+            stored.protocolPreference === protocolPreference &&
+            (stored.processKey ? stored.processKey === processKey : !agent.environment?.length)
+              ? {
+                  resumeSessionId: stored.acpSessionId,
+                  resumeProtocolVersion: stored.protocolVersion,
+                }
+              : {}),
+            handoff: () => handoffText(opened.earlier),
+            ...(config
+              ? {
+                  config,
+                  onConfigConfirmed: (confirmed) => {
+                    registry.confirmSetting(catalogKey, confirmed.model.value, confirmed.model);
+                    if (confirmed.reasoning)
+                      registry.confirmSetting(
+                        catalogKey,
+                        confirmed.model.value,
+                        confirmed.reasoning,
+                      );
+                  },
+                }
+              : {}),
+            ...(sessionId
+              ? {
+                  onSession: (session) =>
+                    sessions.write(
+                      sessionId,
+                      agent.agentId,
+                      session,
+                      opened.lastRunId,
+                      processKey,
+                      protocolPreference,
+                    ),
+                }
+              : {}),
+          }),
         };
+        slot = opened;
+        slots.set(key, slot);
+      }
+      slot.earlier = input.conversation;
+      const serving = slot;
+      serving.leases += 1;
+      serving.cancelIdle?.();
+      serving.cancelIdle = undefined;
+      const handle = await serving.conversation.adapter.start(input, host).catch(async (error) => {
+        await release(key, serving);
+        throw error;
       });
-      return { cancel: session.cancel, waitForSettlement: () => settlement };
+      const settlement = handle.waitForSettlement().finally(async () => {
+        try {
+          serving.lastRunId = input.runId;
+          const acpSessionId = serving.conversation.sessionId;
+          if (sessionId && acpSessionId) sessions.served(sessionId, acpSessionId, input.runId);
+        } finally {
+          await release(key, serving);
+        }
+      });
+      return { ...handle, waitForSettlement: () => settlement };
     },
   };
-  const protectedRuns = () => readdirSync(leases);
-  function reconcileUncertainWriter(runId: string) {
-    if (!protectedRuns().includes(runId)) throw denied('No ACP writer marker for this run');
-    const marker = join(leases, runId);
-    files.reconcileUncertainWriter(runId, readFileSync(marker, 'utf8'), () => unlinkSync(marker));
-  }
-  return { admit, adapter, protectedRuns, reconcileUncertainWriter };
+
+  return {
+    admit,
+    adapter,
+    closeSession: (sessionId: string) => retire((key) => key.startsWith(`${sessionId}\0`)),
+    retireAgent: (agentId: string) => retire((key) => key.endsWith(`\0${agentId}`)),
+    close: async () => {
+      shutdown = true;
+      await Promise.all([...closing.values(), ...[...slots.keys()].map(close)]);
+    },
+  };
 }

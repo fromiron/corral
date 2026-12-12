@@ -18,30 +18,22 @@ import type {
   PinItem,
 } from '../../composerMenu.ts';
 import type { Preferences } from '../../preferences.ts';
-import { KeyHint, type KeyMeaning, type SendRow } from './SendControls.tsx';
 
 // The composer's card (features/composer-flow.md "화면 틀"): the activity bar, what waits above
-// the input, the input, then one tool line with the add menu, where a send goes, the keys and
-// what they send, and Send with its menu. A conversation and a meeting draw the same card; what
+// the input, the input, then one tool line with the add menu, the destination and Send.
+// A conversation and a meeting draw the same card; what
 // differs is the send target adapter, and which of the tools the place supports.
 
 /**
  * Where a send goes and what each key sends: the adapter between the one composer and what it
  * sends to. A conversation's is the join target ("합류 대상"); a meeting's is its recipients (the
- * send table's meeting row, where every key sends to the meeting).
+ * send table's meeting row, where no Join is offered).
  */
 export interface SendTarget {
-  /** The badge on the tool line's left: where a send goes, and the menu that changes it. */
   badge: ReactNode;
-  /** The send table's row now. */
-  row: SendRow;
-  /** What each key sends now. */
-  keys: Record<SendKeyRole, KeyMeaning>;
-  /** What the keys send is not known yet (the run's record is being read). */
-  loading?: boolean;
   /** What Send does now, said where it is pressed; Send's name stays Send. */
   meaning: string;
-  /** The menu beside Send. */
+  /** Change the destination for this draft. */
   menu: ReactNode;
   /** Send is held: nothing to send, or this send cannot go now. */
   sendDisabled: boolean;
@@ -130,7 +122,7 @@ export function ComposerCard({
   attach: ReactNode;
   beforeTarget?: ReactNode;
   afterTarget?: ReactNode;
-  /** The request's settings, right before the keys. */
+  /** The request's settings, before the destination. */
   settings?: ReactNode;
   /**
    * The activity bar, first in the card. A place that passes it, or `above`, draws the card as one
@@ -184,8 +176,13 @@ export function ComposerCard({
       sendLabel={sendLabel}
       // A description that only repeats the name is not read twice.
       sendDescription={target.meaning === sendLabel ? undefined : target.meaning}
+      rightSlot={
+        <>
+          {target.badge}
+          {target.menu}
+        </>
+      }
       renderAction={(action) => (
-        // Stop takes Send's place alone: the menu beside it keeps its own, so the line holds still.
         <>
           {stopping ? (
             <Tooltip content={stopping.label}>
@@ -206,7 +203,6 @@ export function ComposerCard({
                 : action}
             </Tooltip>
           )}
-          {target.menu}
         </>
       )}
       contentSlot={notices}
@@ -234,17 +230,9 @@ export function ComposerCard({
       leftSlot={
         <>
           {attach} {beforeTarget}
-          {target.badge}
           {afterTarget}
-          {/* The request's settings, then the keys, right before Send. */}
           <span className="ml-auto flex min-w-0 items-center gap-1.5 max-sm:contents">
             {settings}
-            <KeyHint
-              keys={target.keys}
-              situation={target.row}
-              loading={target.loading ?? false}
-              sendKey={sendKey}
-            />
           </span>
         </>
       }

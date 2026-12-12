@@ -69,13 +69,17 @@ import { useRemembered } from '../pages/Workbench.tsx';
 import { agentSummary } from './agentSummary.ts';
 import { BranchDraftAction } from './BranchDraftAction.tsx';
 import { holdPointer } from './ChatView.tsx';
+import { callChanges } from './callChanges.ts';
 import { executionPlace } from './composerIntent.ts';
 import { DelegationLines } from './DelegationLines.tsx';
+import type { SessionPanel } from './panels/registry.ts';
+import type { SessionSearch } from './panels/routes.ts';
 import { type ChatDensity, preferences } from './preferences.ts';
 import { chooseProcess, keepRowHeight, processChoice, rowHeight } from './processChoices.ts';
 import { ReplyBody } from './ReplySelection.tsx';
 import { RecoveryOrigin, ScheduledOrigin } from './RunRecoveryRecord.tsx';
 import { RunHead, RunRow, RunTail, TurnEnd } from './RunRow.tsx';
+import { useRunEvidence } from './runEvidence.ts';
 import { TurnProcess, useStepName } from './TurnProcess.tsx';
 import { useCorralRun } from './useCorralChat.ts';
 import { fileChangeCount, toolRows } from './widgets/selectors.ts';
@@ -161,11 +165,13 @@ export function RunMessage({
   listedPresence,
   readSkillBody,
   changesBelow = false,
+  onPanel,
 }: {
   runId: string;
   sessionId: string | null;
   live: boolean;
   onOpenArtifact(id: string): void;
+  onPanel?: (panel: SessionPanel, search?: Partial<SessionSearch>) => void;
   artifactMetadataVersion?: string;
   /** What closes the turn's process line: the run's number, which opens its record. */
   runLine?: ReactNode;
@@ -219,6 +225,7 @@ export function RunMessage({
   // record brought the answer, say) never says a failure the next read has not made.
   const [failedRead, setFailedRead] = useState<{ ids: string; store: unknown } | null>(null);
   const [retry, setRetry] = useState(0);
+  const [toolBodies, setToolBodies] = useState<Record<string, 'loading' | 'gone'>>({});
   const groupLabel = useId();
   const {
     store,
@@ -228,6 +235,11 @@ export function RunMessage({
     bodyCheckFailed = false,
     settled = true,
   } = useCorralRun(runId, live, expanded, artifactMetadataVersion);
+  const evidenceRead = useRunEvidence(
+    store,
+    onPanel && (chosen ?? chatDensity === 'detailed') ? runId : null,
+  );
+  const evidence = evidenceRead?.state === 'ready' ? evidenceRead.evidence : null;
   // The last words a finishing conversation turn showed, kept while its answer is still on the way.
   const heldWords = useRef<[string, (typeof state.streams)[string]] | null>(null);
   // The answers' texts this row has read, by result version: what it drew does not go while it
@@ -767,6 +779,13 @@ export function RunMessage({
         : unread[0]
           ? adviserOf(unread[0])
           : '';
+    const receipt =
+      sessionId && !working && projection.questionReplyCount
+        ? {
+            full: tm('answerReceipt', { count: projection.questionReplyCount }),
+            compact: tm('answerReceiptCompact', { count: projection.questionReplyCount }),
+          }
+        : null;
     const tailValues = [
       changes && !changesBelow
         ? { key: 'changes', node: tturn('changes', { count: changes }) }
@@ -781,6 +800,8 @@ export function RunMessage({
     const reasonRest = code && at >= 0 ? code.slice(at + 2) : '';
     const repeatsHead =
       reasonHead === 'cancel_confirmed' ||
+      (reasonHead === 'adapter_worker_lost' &&
+        (endFailure?.error === 'acp_worker_lost' || endFailure?.error === 'acp_prompt_timeout')) ||
       (reasonHead === 'execution_failed' && reasonRest.split(' ')[0] === leadExecution?.nodeId);
     const paths = defaultPaths(projection);
     const record = (path: DefaultPath) => (
@@ -793,6 +814,24 @@ export function RunMessage({
         {td('openRecord')}
       </Link>
     );
+    const toolBody = {
+      of: (ref: string) => {
+        const text = state.artifactTexts[ref];
+        return text === undefined ? (toolBodies[ref] ?? ('kept' as const)) : { text };
+      },
+      load: (ref: string) => {
+        setToolBodies((current) => ({ ...current, [ref]: 'loading' }));
+        void store
+          .getState()
+          .loadArtifact(ref)
+          .catch(() => undefined)
+          .then(() =>
+            setToolBodies(({ [ref]: _asked, ...rest }) =>
+              ref in store.getState().artifactTexts ? rest : { ...rest, [ref]: 'gone' },
+            ),
+          );
+      },
+    };
     return (
       <RunRow
         {...held}
@@ -803,6 +842,17 @@ export function RunMessage({
             definition={state.definition}
             readSkillBody={readSkillBody}
             onOpenArtifact={onOpenArtifact}
+            toolBody={toolBody}
+            {...(onPanel
+              ? {
+                  onTimePoint: (atSeq: number) =>
+                    onPanel('run', { run: runId, view: 'run', atSeq }),
+                  onOpenCall: (toolCallId: string) =>
+                    onPanel('changes', { review: true, scope: 'call', runId, toolCallId }),
+                  callChanges: (toolCallId: string) =>
+                    callChanges(projection.toolCalls[toolCallId], evidence),
+                }
+              : {})}
             process={process}
             streams={state.streams}
             label={label}
@@ -894,6 +944,19 @@ export function RunMessage({
                   onToggle={() => setAdviceOpen((value) => !value)}
                   criteria={criteria}
                 />
+              ) : null}
+              {receipt ? (
+                <span
+                  role="note"
+                  data-testid="question-receipt"
+                  title={receipt.full}
+                  className="@container/receipt min-w-0 grow basis-48 truncate"
+                >
+                  <span className="@max-[30rem]/receipt:sr-only">{receipt.full}</span>
+                  <span aria-hidden="true" className="@min-[30rem]/receipt:hidden">
+                    {receipt.compact}
+                  </span>
+                </span>
               ) : null}
             </RunTail>
             {paths.said.length ? (
@@ -1126,6 +1189,12 @@ export function RunMessage({
                           executionId={id}
                           compact
                           {...(readSkillBody ? { readSkillBody } : {})}
+                          {...(onPanel
+                            ? {
+                                onTimePoint: (atSeq: number) =>
+                                  onPanel('run', { run: runId, view: 'run', atSeq }),
+                              }
+                            : {})}
                         />
                       ) : null}
                     </ThinkingStepDetails>

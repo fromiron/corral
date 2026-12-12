@@ -66,7 +66,6 @@ const named = (container: HTMLElement, name: string) =>
 
 it('a failed worktree read says why and offers Try again, never Make a worktree', async () => {
   fixture.binding.mockResolvedValue({
-    trusted: true,
     isGit: true,
     status: { head: 'main', changed: 0 },
   });

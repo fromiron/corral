@@ -26,7 +26,7 @@ export function contentSearchTarget(
         }
       : null;
   if (
-    binding?.trusted &&
+    binding &&
     !binding.missing &&
     binding.projectId === projectId &&
     usesSourceFolder(sessionId, binding)

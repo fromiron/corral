@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "runStatus": {
+      "type": "string",
+      "enum": [
+        "created",
+        "validating",
+        "running",
+        "pausing",
+        "paused",
+        "awaiting_user",
+        "cancelling",
+        "succeeded",
+        "failed",
+        "cancelled",
+        "interrupted"
+      ]
+    },
+    "retriedBeforeSuccess": {
+      "type": "boolean"
+    },
+    "unresolvedToolFailures": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "changedFilesCount": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "checks": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unconfigured"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "not_run"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "running"
+            },
+            "completed": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "total": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "kind",
+            "completed",
+            "total"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "evaluated"
+            },
+            "passed": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "evaluatedTotal": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "unconfiguredSiblings": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "kind",
+            "passed",
+            "evaluatedTotal",
+            "unconfiguredSiblings"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "usageCompleteness": {
+      "type": "string",
+      "enum": [
+        "complete",
+        "partial_unreported",
+        "aggregating",
+        "simulated"
+      ]
+    },
+    "evidenceAuthority": {
+      "type": "string",
+      "enum": [
+        "host_verified",
+        "driver_reported",
+        "simulated",
+        "unobserved"
+      ]
+    },
+    "nextAction": {
+      "type": "string",
+      "enum": [
+        "review_changes",
+        "inspect_failure",
+        "answer_prompt",
+        "apply_changes",
+        "none"
+      ]
+    }
+  },
+  "required": [
+    "runStatus",
+    "retriedBeforeSuccess",
+    "unresolvedToolFailures",
+    "changedFilesCount",
+    "checks",
+    "usageCompleteness",
+    "evidenceAuthority",
+    "nextAction"
+  ],
+  "additionalProperties": false,
+  "$id": "urn:corral:run-verdict-summary:1",
+  "title": "RunVerdictSummary"
+}

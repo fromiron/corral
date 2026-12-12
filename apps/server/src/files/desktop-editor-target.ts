@@ -5,7 +5,7 @@ import { gitText } from './git.ts';
 
 export type DesktopEditorRefusal = {
   ok: false;
-  reason: 'untrusted_project' | 'worktree_missing' | 'generation_mismatch';
+  reason: 'worktree_missing' | 'generation_mismatch';
 };
 
 export type DesktopEditorTarget = DesktopEditorRefusal | { ok: true; path: string };

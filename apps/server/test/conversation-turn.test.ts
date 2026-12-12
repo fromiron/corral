@@ -73,7 +73,7 @@ it('serves only the primary conversation turn after final-body release behind th
   const answer = server.coordinator.getArtifactText(first, primaryId);
   const second = start('cmd_second', 'Second question');
   await waitForProjection(transport, second, (p) => p.status === 'succeeded');
-  expect(server.coordinator.getArtifactText(first, primaryId)).toBeNull();
+  expect(server.coordinator.getArtifactText(first, primaryId)).toBe(answer);
   const response = await call(address);
   expect(response.status).toBe(200);
   expect(response.headers.get('cache-control')).toContain('no-store');
@@ -85,11 +85,9 @@ it('serves only the primary conversation turn after final-body release behind th
   });
   const http = new HttpSseTransport({ baseUrl: server.url, fetch: call });
   expect((await http.getConversationTurn(first))?.answer).toBe(answer);
-  const retiredBody = await call(
-    `${server.url}/api/v1/runs/${first}/artifact-versions/${primaryId}`,
-  );
-  expect(retiredBody.status).toBe(200);
-  expect(await retiredBody.json()).toEqual({ text: null, bodyAvailable: false });
+  const keptBody = await call(`${server.url}/api/v1/runs/${first}/artifact-versions/${primaryId}`);
+  expect(keptBody.status).toBe(200);
+  expect(await keptBody.json()).toEqual({ text: answer });
   expect((await call(`${address}/${primaryId}`)).status).toBe(404);
   expect((await call(`${server.url}/api/v1/runs/missing/conversation-turn`)).status).toBe(404);
   expect(

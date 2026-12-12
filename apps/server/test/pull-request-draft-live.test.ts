@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
+import { PR_BLOCK_END, PR_BLOCK_START } from '@corral/contracts';
 import { ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
@@ -75,7 +76,6 @@ it("drafts with the session's chosen model and reads a fenced answer", async () 
   const repository = new RestCorralRepository(options);
   const workspaces = new WorkspacesApi(options);
   await workspaces.bind('default', original);
-  await workspaces.configure('default', { trusted: true });
   const made = await repository.createSession({ projectId: 'default', title: 'Login fix' });
   assert(made.ok);
   const chosen = await repository.updateSession(made.session.sessionId, {
@@ -99,15 +99,14 @@ it("drafts with the session's chosen model and reads a fenced answer", async () 
     body: [
       '## Summary',
       '- Rejects empty names',
-      '## Testing',
-      'Not run',
-      '## Proof Brief',
-      `Base ${git(original, 'rev-parse', 'HEAD^{tree}')} · Head ${git(copy, 'rev-parse', 'HEAD^{tree}')}`,
-      'Criteria: 0, review findings: 0, counter-findings: 0 (Comparison unavailable: not_run)',
-      'Checks: Not run',
-      'Comparison unavailable: scenario_not_configured',
+      [
+        PR_BLOCK_START,
+        `Corral evidence pending · head ${git(copy, 'rev-parse', 'HEAD').slice(0, 7)}`,
+        PR_BLOCK_END,
+      ].join('\n'),
     ].join('\n\n'),
     source: 'model',
+    summaryOrigin: { source: 'model', model: 'Test B', inputCut: false },
   });
   const request = fake.seen.hostRequests.at(-1);
   expect(request?.model).toBe('gpt-test-b');

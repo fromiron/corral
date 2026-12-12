@@ -610,7 +610,7 @@ test.describe('advice a role never read', () => {
     await expect(page.getByTestId('chat-composer')).not.toContainText('No role takes instructions');
     await waitForStill(page);
     await shot(page, 'final-review-line-1280');
-    // Stop asks nothing: only the review is left to stop. The panel is open as the run ends;
+    // A conversation turn: Stop asks nothing. The panel is open as the run ends;
     // nothing is written, so Stop is Send's place.
     await openActivity(page);
     await sendPlaceStop(page).click();
@@ -619,7 +619,7 @@ test.describe('advice a role never read', () => {
     await expect(lastRunSucceeded(page)).toBeVisible({ timeout: 30_000 });
     const row = page.locator('[data-chat-item]').last();
     await expect(row.locator('[data-chat-part="head"]')).not.toContainText(/Cancelled|Stopped/);
-    await expect(row).not.toContainText(/Partial result|Retry request/);
+    await expect(row).not.toContainText(/Partial result|Run original request again/);
     await expect(activityLine(page)).not.toContainText(
       /unconfirmed outcome|usage was not reported/,
     );

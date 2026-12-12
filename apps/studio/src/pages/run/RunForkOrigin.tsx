@@ -4,12 +4,14 @@ import { Link } from '@tanstack/react-router';
 import { useTranslations } from 'use-intl';
 
 export function RunForkOrigin({
+  sessionId,
   runId,
   originRunId,
   step,
   filesFromThen,
   round,
 }: {
+  sessionId: string | null;
   runId: string;
   originRunId: string;
   step: string | null;
@@ -42,7 +44,15 @@ export function RunForkOrigin({
         variant="tertiary"
         size="compact"
         className="ml-auto"
-        render={<Link to="/compare" search={{ a: originRunId, b: runId }} />}
+        render={
+          <Link
+            to="/compare"
+            search={{
+              ...(sessionId ? { session: sessionId } : {}),
+              runs: `${originRunId},${runId}`,
+            }}
+          />
+        }
       >
         {t('compareOrigin')}
       </Button>

@@ -1,19 +1,22 @@
 import {
   type BundleLineage,
-  canonicalJson,
   type ErrorCode,
+  ModelAttempt,
   RecipeStopReason,
+  type RunEvidence,
   type RunResultBundle,
   type SessionResultReview,
   TERMINAL_RUN_STATUSES,
   VerificationReport,
   VisualCompareBlock,
 } from '@corral/contracts';
-import type { RunStore } from '@corral/core';
+import { type RunStore, runChecks, runVerdict } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
+import { groupOf, usageOf } from '../attempt-groups/read.ts';
+import { readCheckQueue } from '../background-checks/queue-read.ts';
+import { checkClaims } from '../evidence/claims.ts';
 import { criteriaMatrix, reviewInputs } from '../proof-brief/assemble.ts';
 import { readWatchedPullRequest } from '../pull-requests/watch.ts';
-import type { JoinPath } from './join-apply.ts';
 import { qualifiedEndCheck, type RunEvidenceRow, retainedRunStart } from './run-end-evidence.ts';
 import type { WorkspaceService } from './service.ts';
 
@@ -31,16 +34,22 @@ export class ResultBundles {
   readonly files: WorkspaceService;
   readonly store: RunStore;
   private readonly image: (sessionId: string, id: string) => Promise<Buffer>;
+  private readonly evidence: (runId: string) => Pick<RunEvidence, 'levels' | 'retention'>;
+  private readonly waitForCheckQueue: (runId: string) => Promise<void> | undefined;
   constructor(
     db: Db,
     files: WorkspaceService,
     store: RunStore,
     image: (sessionId: string, id: string) => Promise<Buffer>,
+    evidence: (runId: string) => Pick<RunEvidence, 'levels' | 'retention'>,
+    waitForCheckQueue: (runId: string) => Promise<void> | undefined,
   ) {
     this.db = db;
     this.files = files;
     this.store = store;
     this.image = image;
+    this.evidence = evidence;
+    this.waitForCheckQueue = waitForCheckQueue;
   }
   selected(sessionId: string, runId: string) {
     const run = this.store.getRun(runId);
@@ -63,16 +72,6 @@ export class ResultBundles {
     const start = await retainedRunStart(this.db, row, root);
     if (!seal || !start) return null;
     return { root, from: row.start_tree, to: row.end_tree };
-  }
-  private direct(row: RunEvidenceRow | undefined): RunResultBundle['changes'] {
-    const stored: { incomplete: boolean; files: JoinPath[] } = row?.direct_json
-      ? JSON.parse(row.direct_json)
-      : { incomplete: true, files: [] };
-    return {
-      kind: 'direct_commands',
-      incomplete: stored.incomplete,
-      files: stored.files.filter((p) => canonicalJson(p.before) !== canonicalJson(p.after)),
-    };
   }
   private sessionReview(sessionId: string, runId: string): SessionResultReview | null {
     const latest = this.db
@@ -114,23 +113,30 @@ export class ResultBundles {
           .recordedTreeChanges(sessionId, runId, interval.root, interval.from, interval.to)
           .catch(() => null)
       : null;
+    if (interval && files)
+      await this.files.markRunPulledIn(runId, interval.from, interval.to, files);
     const changes: RunResultBundle['changes'] =
       source === 'direct'
-        ? this.direct(row)
+        ? await this.files.directRunChanges(sessionId, runId)
         : interval && files
           ? { kind: 'snapshot', from: interval.from, to: interval.to, files }
           : {
               kind: 'unavailable',
               reason: source === 'none' || !source ? 'no_workspace' : 'snapshot_missing',
             };
+    await this.waitForCheckQueue(runId);
+    const checkQueue = readCheckQueue(this.db, sessionId, runId, interval?.to ?? null);
     const reports = this.db
       .prepare<
-        [string, string, string | null],
+        { sessionId: string; runId: string; tree: string | null },
         { name: string; report: string }
       >(`SELECT json_extract(command_json,'$.name') name,json_set(report_json,'$.output.text','') report
-      FROM verifications WHERE session_id=? AND report_json IS NOT NULL AND
-      (json_extract(report_json,'$.owner.runId')=? OR (json_extract(report_json,'$.owner.kind')='manual' AND tree=?)) ORDER BY rowid`)
-      .all(sessionId, runId, interval?.to ?? null)
+      FROM verifications WHERE session_id=@sessionId AND report_json IS NOT NULL AND
+      ((json_extract(report_json,'$.owner.kind')='execution' AND json_extract(report_json,'$.owner.runId')=@runId)
+        OR (json_extract(report_json,'$.owner.kind')='manual' AND tree=@tree)
+        OR id IN (SELECT verification_id FROM background_checks
+          WHERE session_id=@sessionId AND tree=@tree AND state='done')) ORDER BY ended_at NULLS LAST, rowid`)
+      .all({ sessionId, runId, tree: interval?.to ?? null })
       .flatMap((r) => {
         const v = VerificationReport.safeParse(JSON.parse(r.report));
         return v.success ? [{ name: r.name, report: v.data }] : [];
@@ -144,13 +150,37 @@ export class ResultBundles {
       tree: r.tree,
       state: r.state,
       verdict: r.verdict,
-      match: r.owner.kind === 'manual' ? ('end_tree' as const) : ('run' as const),
+      match:
+        r.owner.kind === 'execution' && r.owner.runId === runId
+          ? ('run' as const)
+          : ('end_tree' as const),
       matchesFinalTree: r.tree === interval?.to,
       qualifiesForRunEnd: Boolean(
         qualifiedEndCheck(this.db, row, run.projection, interval?.to ?? null, r),
       ),
     }));
     const { projection, snapshot } = run;
+    const configured =
+      Boolean(snapshot.checks?.checkIds.length) ||
+      Object.values(snapshot.harnesses ?? {}).some(
+        (harness) => harness.projectTools?.checkIds.length,
+      ) ||
+      Boolean(
+        row &&
+          this.db
+            .prepare<[string, string], { count: number }>(
+              `SELECT json_array_length(config_json,'$.checks') AS count FROM project_tool_revisions
+         WHERE project_id=? AND json_extract(config_json,'$.createdAt')<=?
+         ORDER BY revision DESC LIMIT 1`,
+            )
+            .get(row.project_id, snapshot.startedAt)?.count,
+      );
+    const attempts = this.db
+      .prepare<[string], { record: string }>(
+        `SELECT record_json AS record FROM model_attempts WHERE json_extract(record_json,'$.intent.owner.runId')=?`,
+      )
+      .all(runId)
+      .map(({ record }) => ModelAttempt.parse(JSON.parse(record)));
     const candidates = new Set(
       (projection.output?.artifactVersionIds ?? []).map(
         (id) => projection.reviews[id]?.targetVersionId ?? id,
@@ -262,6 +292,17 @@ export class ResultBundles {
       projection.status === 'failed' && projection.statusReason?.startsWith('review_recipe:')
         ? RecipeStopReason.safeParse(projection.statusReason.slice('review_recipe:'.length))
         : null;
+    const evidence = this.evidence(runId);
+    const ownerUnconfirmed = row?.owner_unconfirmed === 1;
+    const claimed = checkClaims({
+      db: this.db,
+      sessionId,
+      runId,
+      projection,
+      endTree: changes.kind === 'snapshot' ? changes.to : (interval?.to ?? null),
+      changes,
+      ownerUnconfirmed,
+    });
     const advice = Object.values(projection.advice ?? {}).map((a) => {
       const event = this.store.readEvents(runId, a.acceptedSeq - 1, 1)[0];
       const read = this.db
@@ -286,10 +327,29 @@ export class ResultBundles {
       sessionId,
       runId,
       status: projection.status as RunResultBundle['status'],
+      verdict: runVerdict(projection, {
+        checks: runChecks(checks, checkQueue, configured),
+        changedFilesCount:
+          changes.kind === 'snapshot'
+            ? new Set([
+                ...changes.files.map((file) => file.path),
+                ...(changes.partial ?? []).map((file) => file.path),
+              ]).size
+            : null,
+        attempts,
+        evidenceAuthority: attempts.length
+          ? 'host_verified'
+          : evidence.levels.tools.level === 'driver_reported'
+            ? 'driver_reported'
+            : changes.kind === 'snapshot'
+              ? 'host_verified'
+              : 'unobserved',
+      }),
       source,
       target: row?.target_json ? (JSON.parse(row.target_json) as RunResultBundle['target']) : null,
       lineage: row ? (JSON.parse(row.lineage_json) as BundleLineage[]) : [],
       reviewComparison: row?.comparison_json ? JSON.parse(row.comparison_json) : null,
+      ownerUnconfirmed,
       changes,
       checks,
       criteria: {
@@ -315,6 +375,13 @@ export class ResultBundles {
       recipeStopReason: recipe?.success ? recipe.data : null,
       sessionReview: this.sessionReview(sessionId, runId),
       advice,
+      observation: evidence.levels,
+      retention: evidence.retention,
+      checkQueue,
+      claimReport: claimed.claimReport,
+      claims: claimed.claims,
+      group: groupOf(this.db, sessionId, runId),
+      usage: usageOf(projection),
     };
   }
 }

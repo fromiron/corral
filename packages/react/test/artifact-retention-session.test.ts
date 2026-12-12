@@ -8,7 +8,7 @@ import {
 import { expect, it, vi } from 'vitest';
 import { createRunSession } from '../src/run/session.ts';
 
-it('evicts a superseded final and refuses an in-flight body response after release', async () => {
+it('keeps an older final cached and readable after a newer success', async () => {
   const coordinator = new Coordinator({
     store: new InMemoryRunStore(),
     clock: new FakeClock(),
@@ -43,18 +43,15 @@ it('evicts a superseded final and refuses an in-flight body response after relea
   );
   const pending = session.getState().loadArtifact(id, { reload: true });
   await start('cmd_second');
-  await vi.waitFor(() =>
-    expect(session.getState().projection?.artifacts[id]?.bodyAvailable).toBe(false),
-  );
-  expect(session.getState().artifactTexts[id]).toBeUndefined();
-  expect(session.getState().outputText).toBeNull();
-  finish('stale result');
+  expect(session.getState().projection?.artifacts[id]?.bodyAvailable).not.toBe(false);
+  expect(session.getState().outputText).toBeTruthy();
+  finish('reloaded result');
   await pending;
-  expect(session.getState().artifactTexts[id]).toBeUndefined();
+  expect(session.getState().artifactTexts[id]).toBe('reloaded result');
   session.getState().dispose();
 });
 
-it('does not reopen a retired cached body while reconnect waits for new release events', async () => {
+it('reopens an older run after a newer success with its final still readable', async () => {
   const store = new InMemoryRunStore();
   const coordinator = new Coordinator({
     store,
@@ -95,8 +92,7 @@ it('does not reopen a retired cached body while reconnect waits for new release 
   recovery.events = () => cachedEvents;
   vi.spyOn(transport, 'subscribe').mockImplementation(() => () => {});
   await session.getState().open(first);
-  expect(coordinator.getArtifactText(first, id)).toBeNull();
-  expect(session.getState().artifactTexts[id]).toBeUndefined();
-  expect(session.getState().outputText).toBeNull();
+  expect(coordinator.getArtifactText(first, id)).toBeTruthy();
+  await vi.waitFor(() => expect(session.getState().outputText).toBeTruthy());
   session.getState().dispose();
 });

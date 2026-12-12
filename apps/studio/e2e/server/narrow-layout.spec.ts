@@ -63,7 +63,6 @@ async function fixture(page: Page, corral: Harness) {
   git('add', '.');
   git('commit', '-qm', 'Fixture');
   const binding = await workspaces.bind('default', original);
-  await workspaces.configure('default', { trusted: true });
   const created = await repository.createSession({ projectId: 'default', title: 'Layout fixture' });
   assert(created.ok);
   const sessionId = created.session.sessionId;
@@ -211,9 +210,8 @@ test('review file choices and expanded original preview remain reachable at narr
   const { sessionId, original, text } = await fixture(page, corral);
   await page.setViewportSize({ width: 636, height: 757 });
   await page.goto(`${corral.server.url}/sessions/${sessionId}/review`);
-  // No room beside the conversation at this width: the review's tab waits withdrawn, and the
-  // panel's toggle shows it as a drawer.
-  await panelToggle(page).click();
+  // Following a direct Review link opens its drawer, even without room beside chat.
+  await expect(panelToggle(page)).toHaveAttribute('aria-pressed', 'true');
   const files = page.getByRole('navigation', { name: 'Review changes', exact: true });
   const readme = files.getByRole('button', { name: /^README.md/ });
   // Below the three-column width the list folds into its head once a file is open, and the

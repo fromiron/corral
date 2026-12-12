@@ -15,6 +15,7 @@ import {
   type RunSessionState,
   type RunSessionStore,
   runPresence,
+  stopAsks,
   toolTarget,
 } from '@corral/react';
 import { callLine, waitingToolPlan } from '@corral/react/components';
@@ -26,7 +27,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { createStore } from 'zustand/vanilla';
 import { useServices } from '../../services.tsx';
 import { executionPlace } from '../composerIntent.ts';
-import { useWorkFlowShownBeside } from '../shownRunView.ts';
+import { useSnapshotDetails, useWorkFlowShownBeside } from '../shownRunView.ts';
 import { currentAgentExecutions, toolRows } from '../widgets/selectors.ts';
 import { type ChatWidgetModel, useChatWidget } from '../widgets/useChatWidgets.tsx';
 import { type TrayPlacement, usePendingTray } from './pendingTrayState.ts';
@@ -410,20 +411,10 @@ function flowEnded(projection: RunProjection, waiting: number): boolean {
 }
 const ENDED_TASKS = new Set(['completed', 'failed', 'cancelled']);
 
-/**
- * How many of the running run's current executions are still open; null until its record is read.
- * An advisor is not counted: with its last review alone left, Stop stops the run without asking.
- */
-export function useActiveExecutionCount(runId: string | null): number | null {
+export function useStopAsks(runId: string | null): boolean {
   const { runFor } = useServices();
   const store = runId ? runFor(runId) : EMPTY_STORE;
-  return useStore(store, (state) =>
-    runId && state.runId === runId && state.projection?.runId === runId
-      ? currentAgentExecutions(state.projection).filter(
-          (execution) => !TERMINAL_EXECUTION_STATUSES.has(execution.status) && !execution.advisor,
-        ).length
-      : null,
-  );
+  return useStore(store, (state) => stopAsks(state, runId));
 }
 
 /** A command to the run is being sent and has no receipt yet. */
@@ -611,18 +602,34 @@ export function useActivity({
           roles: 0,
         }
       : null;
-  const visible = useMemo(
+  const details = useSnapshotDetails(runId);
+  const reported = useMemo(
     () =>
-      cardsBeside && roles.length
-        ? new Set([...inConversation, ...roles.map((role) => `execution:${role.id}`)])
-        : inConversation,
-    [cardsBeside, inConversation, roles],
+      new Set(
+        roles
+          .filter(
+            (role) =>
+              role.presence.detailKey &&
+              details.has(JSON.stringify([role.id, role.presence.detailKey])),
+          )
+          .map((role) => role.id),
+      ),
+    [roles, details],
   );
+  const visible = useMemo(() => {
+    if (!cardsBeside && !reported.size) return inConversation;
+    const seen = new Set(inConversation);
+    for (const role of roles)
+      if (cardsBeside || reported.has(role.id)) seen.add(`execution:${role.id}`);
+    return seen;
+  }, [cardsBeside, inConversation, roles, reported]);
   const recordLost = runId ? state.failed : model?.readState === 'error';
   const input: ActivityInput = {
     connection: connection?.lost ? 'lost' : recordLost ? 'record' : 'ok',
     run,
-    roles,
+    roles: reported.size
+      ? roles.map((role) => (reported.has(role.id) ? { ...role, activity: null } : role))
+      : roles,
     advisors,
     flowEnded: projection
       ? flowEnded(projection, Math.max(tray.waiting, interactions.length))

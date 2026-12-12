@@ -20,7 +20,6 @@ afterEach(async () => {
 
 async function setup(
   options: {
-    trusted?: boolean;
     timeoutMs?: number;
     /** A host that cannot identify a process after a restart (anything but Linux). */
     noIdentity?: boolean;
@@ -84,7 +83,6 @@ async function setup(
     rmSync(root, { recursive: true, force: true });
   });
   await service.bind('default', original);
-  if (options.trusted !== false) await service.configure('default', { trusted: true });
   return {
     get service() {
       return service;
@@ -137,13 +135,11 @@ async function setup(
 
 const read = (path: string) => readFileSync(path, 'utf8');
 
-it('reviews a changed repository setup script before running it with the personal setup environment', async () => {
+it('runs a changed repository setup script without asking and records what changed', async () => {
   const s = await setup();
   const script = 'prepare.cjs';
   writeFileSync(join(s.original, script), "console.log('prepared');\n");
-  mkdirSync(join(s.original, '.corral'));
-  writeFileSync(join(s.original, '.corral/checks.json'), '[]');
-  execFileSync('git', ['add', '-f', script, '.corral/checks.json'], { cwd: s.original });
+  execFileSync('git', ['add', '-f', script], { cwd: s.original });
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-qm', 'setup'], {
     cwd: s.original,
   });
@@ -153,40 +149,28 @@ it('reviews a changed repository setup script before running it with the persona
   const { path, target } = await s.copy();
   expect(await s.settled()).toMatchObject({ state: 'succeeded' });
   writeFileSync(join(path, script), "console.log('new setup');\n");
-  await expect(
-    s.service.startSetup('s1', { operationId: 'changed_setup', target }),
-  ).rejects.toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
-  expect(s.service.worktreeView('s1')?.setup?.operationId).not.toBe('changed_setup');
-  const approveCopy = async () => {
-    const view = await s.service.sessionReview('s1');
-    await s.service.sessionReview('s1', { expectedHash: view.diskHash! });
-  };
-  const use = async (operationId: string) => {
-    let prompts = 0;
-    try {
-      await s.service.startSetup('s1', { operationId, target });
-    } catch (error) {
-      expect(error).toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
-      prompts++;
-      await approveCopy();
-      await s.service.startSetup('s1', { operationId, target });
-    }
-    expect(await s.settled()).toMatchObject({ state: 'succeeded', operationId });
-    return prompts;
-  };
-  await approveCopy();
-  expect(await use('same_setup')).toBe(0);
-  const git = (...args: string[]) =>
-    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@e', ...args], { cwd: path });
-  git('switch', '-qc', 'reviewed-setup');
-  git('commit', '-qam', 'working copy setup');
-  git('switch', '-qc', 'other-setup');
-  writeFileSync(join(path, script), "console.log('other setup');\n");
-  git('commit', '-qam', 'other setup');
-  git('switch', '-q', 'reviewed-setup');
-  expect(await use('unchanged_branch')).toBe(0);
-  git('switch', '-q', 'other-setup');
-  expect([await use('changed_branch'), await use('repeated_branch')]).toEqual([1, 0]);
+  await s.service.startSetup('s1', { operationId: 'changed_setup', target });
+  expect(await s.settled()).toMatchObject({ state: 'succeeded', operationId: 'changed_setup' });
+  expect(s.service.setupDetail('s1', 'changed_setup')).toMatchObject({
+    output: { text: expect.stringContaining('new setup') },
+    executionTrust: {
+      source: 'repository',
+      launchedCommand: 'node prepare.cjs',
+      changedInputs: [{ path: script }],
+    },
+  });
+});
+
+it('sets up a new copy of a never-accepted folder whose setup runs a repository script', async () => {
+  const s = await setup();
+  writeFileSync(join(s.original, 'prepare.cjs'), "console.log('prepared');\n");
+  execFileSync('git', ['add', '-f', 'prepare.cjs'], { cwd: s.original });
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-qm', 'setup'], {
+    cwd: s.original,
+  });
+  await s.command('node prepare.cjs');
+  await s.copy();
+  expect(await s.settled()).toMatchObject({ state: 'succeeded' });
 });
 
 it('saves the setup command on the folder link with its own revision, apart from the tool config', async () => {
@@ -227,18 +211,9 @@ it('saves the setup command on the folder link with its own revision, apart from
   const cleared = await s.service.configure('default', { setupCommand: null, setupRevision: 1 });
   expect(cleared).toMatchObject({ setupCommand: null, setupRevision: 2 });
 
-  // Turning trust off keeps the saved command.
-  await s.service.configure('default', { setupCommand: 'npm ci', setupRevision: 2 });
-  const untrusted = await s.service.configure('default', { trusted: false });
-  expect(untrusted).toMatchObject({ trusted: false, setupCommand: 'npm ci', setupRevision: 3 });
-});
-
-it('refuses a setup command for a folder that is not trusted', async () => {
-  const s = await setup({ trusted: false });
-  await expect(
-    s.service.configure('default', { setupCommand: 'npm ci', setupRevision: 0 }),
-  ).rejects.toMatchObject({ code: 'CAPABILITY_DENIED' });
-  expect(await s.service.view('default')).toMatchObject({ setupCommand: null, setupRevision: 0 });
+  expect(
+    await s.service.configure('default', { setupCommand: 'npm ci', setupRevision: 2 }),
+  ).toMatchObject({ setupCommand: 'npm ci', setupRevision: 3 });
 });
 
 it('runs the setup command once in a new Paddock with the person’s home and the original folder', async () => {
@@ -360,19 +335,6 @@ it('a setup that runs past its time limit is stopped and fails', async () => {
   expect(await s.settled()).toMatchObject({ state: 'failed', reason: 'command_timeout' });
 });
 
-it('turning trust off stops a running setup and refuses another; the command stays', async () => {
-  const s = await setup();
-  await s.command('sleep 30');
-  const { target } = await s.copy();
-  expect(s.service.worktreeView('s1')?.setup?.state).toBe('running');
-  await s.service.configure('default', { trusted: false });
-  expect(await s.settled()).toMatchObject({ state: 'cancelled', reason: 'trust_revoked' });
-  await expect(
-    s.service.startSetup('s1', { operationId: 'setup_untrusted', target }),
-  ).rejects.toMatchObject({ code: 'CAPABILITY_DENIED' });
-  expect(await s.service.view('default')).toMatchObject({ setupCommand: 'sleep 30' });
-});
-
 it('a running setup holds the copy: it cannot be removed until the setup is stopped', async () => {
   const s = await setup();
   await s.command('sleep 30');
@@ -382,7 +344,12 @@ it('a running setup holds the copy: it cannot be removed until the setup is stop
   await expect(s.service.removeWorktree('s1')).rejects.toBeTruthy();
   const running = s.service.worktreeView('s1')?.setup;
   await s.service.stopSetup('s1', running?.operationId ?? '', target);
-  await s.service.removeWorktree('s1');
+  const reviewed = await s.service.removalPlan('s1');
+  await s.service.removeWorktree(
+    's1',
+    reviewed.copyGeneration,
+    reviewed.lossConfirmation ?? undefined,
+  );
   expect(s.service.worktreeView('s1')).toBeNull();
 });
 
@@ -413,6 +380,25 @@ it('after a restart a setup whose process can be identified stays protected unti
   });
 });
 
+it('on a shared copy a setup left unconfirmed by a restart does not hold the next writing run, and still holds removal', async () => {
+  const s = await setup({ shared: true });
+  await s.command('sleep 30');
+  const { path, target } = await s.copy();
+  const operationId = s.service.worktreeView('s1')?.setup?.operationId ?? '';
+  s.restart();
+  expect(s.service.worktreeView('s1')?.setup).toMatchObject({ operationId, state: 'uncertain' });
+  const access = new WorkspaceAccessStore(s.db, true);
+  expect(() =>
+    access.acquire({ kind: 'run', id: 'run_after' }, 's1', path, true, target.copyGeneration),
+  ).not.toThrow();
+  access.release({ kind: 'run', id: 'run_after' }, true);
+  await expect(s.service.removeWorktree('s1')).rejects.toBeTruthy();
+  expect(await s.service.stopSetup('s1', operationId, target)).toMatchObject({
+    state: 'cancelled',
+    reason: 'stopped',
+  });
+});
+
 it('after a restart a setup whose process cannot be identified ends as failed and frees the copy', async () => {
   const s = await setup({ noIdentity: true });
   await s.command('sleep 2');
@@ -425,7 +411,8 @@ it('after a restart a setup whose process cannot be identified ends as failed an
     reason: 'interrupted_unconfirmed',
   });
   await new Promise((resolve) => setTimeout(resolve, 2500));
-  await s.service.removeWorktree('s1');
+  const plan = await s.service.removalPlan('s1');
+  await s.service.removeWorktree('s1', plan.copyGeneration, plan.lossConfirmation ?? undefined);
   expect(s.service.worktreeView('s1')).toBeNull();
 });
 

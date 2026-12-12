@@ -65,7 +65,6 @@ test('reviews immutable LSP changes and applies them explicitly to the session c
           return response.json();
         };
         await call('/projects/default/workspace', { path: source }, 'PUT');
-        await call('/projects/default/workspace', { trusted: true }, 'PATCH');
         await call(
           '/harness/projects/default/tools',
           {

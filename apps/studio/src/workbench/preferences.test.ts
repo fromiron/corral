@@ -19,6 +19,7 @@ describe('DW-02 workbench preferences', () => {
       sidebarWidth: 420,
       sidebarOpen: false,
       sendKey: 'enter',
+      followUp: 'join',
       notify: false,
       chatDensity: 'basic',
       density: 'default',
@@ -38,6 +39,7 @@ describe('DW-02 workbench preferences', () => {
         sidebarWidth: 256,
         sidebarOpen: true,
         sendKey: 'enter',
+        followUp: 'join',
         notify: false,
         chatDensity: 'basic',
         density: 'default',
@@ -55,6 +57,12 @@ describe('DW-02 workbench preferences', () => {
     expect(parsePreferences('{"version":1,"theme":"dark"}').palette).toBeNull();
     for (const palette of ['monokai', 'builtin:', 'custom:Bad Id', 'theme:x', 7, { id: 'x' }])
       expect(parsePreferences(JSON.stringify({ version: 1, palette })).palette).toBeNull();
+  });
+  it('accepts only join or queue as the default during a run, independent of the send key', () => {
+    expect(
+      parsePreferences('{"version":1,"followUp":"queue","sendKey":"mod-enter"}'),
+    ).toMatchObject({ followUp: 'queue', sendKey: 'mod-enter' });
+    expect(parsePreferences('{"version":1,"followUp":"interrupt"}').followUp).toBe('join');
   });
   it('keeps the chosen send key and reads anything else as Enter', () => {
     expect(parsePreferences('{"version":1,"sendKey":"mod-enter"}').sendKey).toBe('mod-enter');
@@ -81,10 +89,10 @@ describe('Workbench polish: send key', () => {
     expect(isSendKey(key({ ctrlKey: true }), 'mod-enter')).toBe(true);
     expect(isSendKey(key({ metaKey: true }), 'mod-enter')).toBe(true);
   });
-  it('queues on Alt+Enter alone; Alt with another modifier sends nothing', () => {
+  it('keeps dedicated Join and Next independent of the Send preference', () => {
     for (const sendKey of ['enter', 'mod-enter'] as const) {
       expect(sendKeyRole(key({ altKey: true }), sendKey)).toBe('queue');
-      expect(sendKeyRole(key({ altKey: true, shiftKey: true }), sendKey)).toBeNull();
+      expect(sendKeyRole(key({ altKey: true, shiftKey: true }), sendKey)).toBe('join');
       expect(sendKeyRole(key({ altKey: true, ctrlKey: true }), sendKey)).toBeNull();
       expect(sendKeyRole(key({ altKey: true, metaKey: true }), sendKey)).toBeNull();
     }

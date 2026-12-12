@@ -21,25 +21,27 @@ const stoppedWork = `
     CASE WHEN r.status='paused' THEN 'paused' END AS detail, NULL AS terminal_id,
     r.started_at AS at, r.rowid AS position
   FROM runs r JOIN listed s ON s.id=r.session_id
-  WHERE r.status IN ('awaiting_user','paused') AND NOT coalesce(json_extract(r.snapshot_json,'$.aside'),0)
-  UNION ALL
-  SELECT s.id, 'queued', NULL, NULL, NULL, json_extract(e.value,'$.createdAt'), e.key
-  FROM listed s, json_each(s.entries_json) e WHERE json_extract(e.value,'$.state')='queued'
-    AND (s.auto_start=0 OR NOT EXISTS (SELECT 1 FROM runs q WHERE q.session_id=s.id
-      AND q.status NOT IN ('succeeded','failed','cancelled','interrupted')))
+  WHERE r.status IN ('awaiting_user','paused') AND NOT coalesce(json_extract(r.snapshot_json,'$.aside'),0)`;
+
+const unconfirmedOutcomes = `
   UNION ALL
   SELECT f.session_id, 'uncertain_write', NULL, CAST(count(*) AS TEXT), NULL, max(f.updated_at), 0
   FROM file_operations f JOIN listed s ON s.id=f.session_id
   WHERE f.state='uncertain' GROUP BY f.session_id
   UNION ALL ${terminalWriters}`;
 
-export function inboxQuery(terminalsOnly = false) {
+export function inboxQuery({ terminalsOnly = false, shares = false } = {}) {
+  const items = terminalsOnly
+    ? terminalWriters
+    : shares
+      ? stoppedWork
+      : stoppedWork + unconfirmedOutcomes;
   return `WITH listed AS (
-    SELECT s.id,s.project_id,s.title,s.entries_json,s.auto_start FROM ${publishedWorkSessions} s
+    SELECT s.id,s.project_id,s.title FROM ${publishedWorkSessions} s
     JOIN projects p ON p.id=s.project_id AND p.archived_at IS NULL
     WHERE s.archived_at IS NULL AND (@sessionId IS NULL OR s.id=@sessionId)
       AND (@projectId IS NULL OR s.project_id=@projectId)
-  ), items AS (${terminalsOnly ? terminalWriters : stoppedWork})
+  ), items AS (${items})
   SELECT s.project_id AS projectId, s.id AS sessionId, s.title AS sessionTitle, i.kind,
     i.run_id AS runId, i.detail, i.terminal_id AS terminalId, i.at, i.position
   FROM items i JOIN listed s ON s.id=i.session_id`;
@@ -47,14 +49,14 @@ export function inboxQuery(terminalsOnly = false) {
 
 export function readInbox(
   db: Db,
-  scope: { projectId?: string; sessionId?: string; terminalsOnly?: boolean } = {},
+  scope: { projectId?: string; sessionId?: string; terminalsOnly?: boolean; shares?: boolean } = {},
 ): NeedsYouItem[] {
   const rows = db
     .prepare<
       Record<string, string | null>,
       Omit<NeedsYouItem, 'terminalId'> & { terminalId: string | null }
     >(`
-    SELECT projectId,sessionId,sessionTitle,kind,runId,detail,terminalId FROM (${inboxQuery(scope.terminalsOnly)})
+    SELECT projectId,sessionId,sessionTitle,kind,runId,detail,terminalId FROM (${inboxQuery(scope)})
     ORDER BY projectId,sessionId,kind,position
   `)
     .all({ projectId: scope.projectId ?? null, sessionId: scope.sessionId ?? null });

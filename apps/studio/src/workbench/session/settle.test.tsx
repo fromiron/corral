@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useLineHold } from './settle.ts';
 
-type Line = { approval: string | null; decide: boolean; waiting: boolean };
+type Line = { requestKey: string | null; decide: boolean; waiting: boolean };
 
 function Probe(line: Line) {
   const held = useLineHold(line);
@@ -64,9 +64,9 @@ const paint = () =>
 const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));
 const held = () => container.textContent === 'held';
 
-const view: Line = { approval: 'a', decide: false, waiting: true };
-const buttons: Line = { approval: 'a', decide: true, waiting: true };
-const away: Line = { approval: null, decide: false, waiting: false };
+const view: Line = { requestKey: 'a', decide: false, waiting: true };
+const buttons: Line = { requestKey: 'a', decide: true, waiting: true };
+const away: Line = { requestKey: null, decide: false, waiting: false };
 
 /** View alone painted, then the buttons: held from here. */
 async function heldAfterView() {
@@ -111,7 +111,7 @@ it.each([
 
 it('waits for one frame at a time, however often it renders before the frame', async () => {
   show(view);
-  for (let render = 0; render < 10; render += 1) show({ ...view, approval: 'a' });
+  for (let render = 0; render < 10; render += 1) show({ ...view, requestKey: 'a' });
   show(buttons);
   show(view);
   expect(frames.size).toBe(1);
@@ -139,7 +139,23 @@ it('under StrictMode, lets another approval go a frame and the wait after it com
   strict = true;
   show(buttons);
   paint();
-  show({ approval: 'b', decide: true, waiting: true });
+  show({ requestKey: 'b', decide: true, waiting: true });
+  expect(held()).toBe(true);
+  paint();
+  wait(599);
+  expect(held()).toBe(true);
+  wait(1);
+  expect(held()).toBe(false);
+});
+
+it('holds the original approval again when it takes the place of the second', () => {
+  show(buttons);
+  paint();
+  show({ requestKey: 'b', decide: true, waiting: true });
+  paint();
+  wait(600);
+  expect(held()).toBe(false);
+  show(buttons);
   expect(held()).toBe(true);
   paint();
   wait(599);
@@ -165,7 +181,7 @@ it('counts a wait that was counting again from the frame that paints it shown ag
         </Activity>,
       ),
     );
-  const next: Line = { approval: 'b', decide: true, waiting: true };
+  const next: Line = { requestKey: 'b', decide: true, waiting: true };
   place(buttons, true);
   paint();
   place(next, true);

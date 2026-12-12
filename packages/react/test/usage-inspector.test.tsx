@@ -1,6 +1,6 @@
 import { emptyProjection, type RunProjection, usageTotals } from '@corral/core';
 import { linearCorral } from '@corral/testkit';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { IntlProvider } from 'use-intl';
 import { describe, expect, it } from 'vitest';
 import { UsageInspector } from '../src/components/UsageInspector.tsx';
@@ -208,6 +208,43 @@ describe('usage by agent', () => {
     };
     return p;
   };
+
+  it('attributes an ACP turn to the reporting agent only once, not to a team choice too', () => {
+    const p = emptyProjection('run_acp');
+    p.executions.exec_writer = { nodeId: 'writer', status: 'succeeded' } as never;
+    p.executionOrder = ['exec_writer'];
+    p.modelCalls.m = call('m', 5);
+    p.usage.exec_writer = {
+      kind: 'external_acp',
+      usageId: 'exec_writer',
+      profileId: 'acp',
+      attemptNo: 1,
+      inputTokens: 3,
+      outputTokens: 5,
+      totalTokens: 8,
+      costMicros: null,
+      unobserved: ['model_request_payload', 'provider_cost', 'per_call_permits'],
+    };
+    expect(usageTotals(p).outputTokens).toBe(5);
+    expect(usageByAgent(p).map((row) => [row.nodeId, row.totals.outputTokens])).toEqual([
+      ['writer', 5],
+    ]);
+    p.usage.other = { ...p.usage.exec_writer, usageId: 'other', outputTokens: 7, totalTokens: 10 };
+    const rows = usageByAgent(p);
+    expect(rows.map((row) => [row.nodeId, row.totals.outputTokens])).toEqual([
+      ['writer', 5],
+      [null, 7],
+    ]);
+    expect(rows.reduce((sum, row) => sum + row.totals.outputTokens, 0)).toBe(
+      usageTotals(p).outputTokens,
+    );
+    show(p);
+    fireEvent.click(screen.getByRole('button', { name: messages.Usage.byRequest }));
+    expect(screen.queryByTestId('usage-record-exec_writer')).not.toBeInTheDocument();
+    expect(screen.getByTestId('usage-record-other')).toHaveTextContent(
+      messages.ExternalAgents.kind,
+    );
+  });
 
   it('adds up to the run total by the same definition', () => {
     const p = twoAgents();

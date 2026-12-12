@@ -247,7 +247,7 @@ export class ProofBriefService {
   ): Promise<VisualCompareBlock> {
     const { files, db, directory, clock, timers } = this.deps;
     const scope = await files.contentScope(sessionId);
-    const authorized = files.sharedConfig.requireReview(scope);
+    const authorized = files.sharedConfig.reviewPin(scope);
     const base = files.projectTools.latest(projectId);
     const config = files.sharedConfig.effectiveConfig(scope, base);
     const scenario = config?.visualScenarios?.find((s) => s.scenarioId === scenarioId);
@@ -262,14 +262,14 @@ export class ProofBriefService {
       let executable = '';
       const authorizeLaunch = () => {
         if (
-          !files.sessionTrusted(sessionId) ||
+          !files.sessionLinked(sessionId) ||
           files.projectTools.latest(projectId)?.revision !== base?.revision
         )
           throw new CaptureFailure('source_drift');
         if (!authorized) return;
-        let latest: ReturnType<typeof files.sharedConfig.requireReview>;
+        let latest: ReturnType<typeof files.sharedConfig.reviewPin>;
         try {
-          latest = files.sharedConfig.requireReview(
+          latest = files.sharedConfig.reviewPin(
             files.sharedConfig.sessionScope(sessionId, scope.reviewTree),
           );
         } catch (error) {
@@ -289,7 +289,6 @@ export class ProofBriefService {
         tree: string,
         directory = scope.root,
         fromTree = false,
-        consume = false,
         side: 'base' | 'head' = 'head',
       ) =>
         files.sharedConfig.execution(
@@ -301,7 +300,6 @@ export class ProofBriefService {
           {
             tree,
             owner: { operationId, side },
-            consume,
             launchRoot: directory,
             cwd: service.cwd,
             sideTree: tree,
@@ -317,7 +315,6 @@ export class ProofBriefService {
               side === 'base' ? trees.baseTree : trees.headTree,
               scope.root,
               true,
-              false,
               side,
             );
           } catch (e) {
@@ -354,7 +351,7 @@ export class ProofBriefService {
           return result.ok;
         },
         capture: (input) => {
-          const evidence = scenarioContent(input.tree, input.directory, false, false, input.side);
+          const evidence = scenarioContent(input.tree, input.directory, false, input.side);
           const recordId = 'capture_' + randomUUID();
           if (evidence)
             files.sharedConfig.decisions.record(scope, recordId, null, {
@@ -366,7 +363,7 @@ export class ProofBriefService {
           const check = () => {
             authorizeLaunch();
             if (
-              scenarioContent(input.tree, input.directory, false, true, input.side)?.reviewRef !==
+              scenarioContent(input.tree, input.directory, false, input.side)?.reviewRef !==
               evidence?.reviewRef
             )
               throw new CaptureFailure('source_drift');

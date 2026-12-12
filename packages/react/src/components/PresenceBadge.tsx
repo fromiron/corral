@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { type Ref, useCallback } from 'react';
 import { useTranslations } from 'use-intl';
 import type { ExecutionAwaits, Presence, PresenceTone } from '../run/presence.ts';
 import { statusPresence } from '../run/projectionPresence.ts';
@@ -105,10 +105,12 @@ export function PresenceDot({ presence, label }: { presence: Presence; label?: b
  */
 export function PresenceLabel({
   presence,
+  detailRef,
   target,
   className,
 }: {
   presence: Presence;
+  detailRef?: Ref<HTMLSpanElement>;
   target?: PresenceTarget;
   className?: string;
 }) {
@@ -135,7 +137,7 @@ export function PresenceLabel({
       <span className="truncate">
         <span data-presence-label={target}>{t(presence.labelKey)}</span>
         {/* A detail is the activity beside the state, never its name (presence.md). */}
-        {presence.detailKey ? ` · ${t(presence.detailKey)}` : null}
+        {presence.detailKey ? <span ref={detailRef}>{` · ${t(presence.detailKey)}`}</span> : null}
       </span>
     </span>
   );

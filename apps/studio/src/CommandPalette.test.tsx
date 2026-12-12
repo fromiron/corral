@@ -16,11 +16,12 @@ import { composerCommands } from './workbench/session/composer/commands.ts';
 const fixture = vi.hoisted(() => ({
   navigate: vi.fn(async (_to: unknown) => {}),
   mode: 'server' as 'server' | 'browser',
+  location: { pathname: '/', search: {} as Record<string, unknown>, href: '/' },
 }));
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => fixture.navigate,
   useRouterState: ({ select }: { select: (state: unknown) => unknown }) =>
-    select({ location: { pathname: '/', search: {}, href: '/' } }),
+    select({ location: fixture.location }),
 }));
 vi.mock('./desktop.tsx', () => ({ desktop: null }));
 // One services object per mode, as the app keeps one for its whole life.
@@ -85,6 +86,7 @@ const disposals: (() => Promise<void>)[] = [];
 beforeEach(() => {
   fixture.navigate.mockClear();
   fixture.mode = 'server';
+  fixture.location = { pathname: '/', search: {}, href: '/' };
   services.server.repository.save.mockClear();
   services.server.automation.prImages.mockClear();
   services.server.automation.prImages.mockImplementation(async () => ({
@@ -196,14 +198,28 @@ it('starts on all projects outside a project', async () => {
   expect(options(container).some((text) => text?.includes('Survey notes'))).toBe(true);
 });
 
+it('names the global search scope before a long query in either palette mode', async () => {
+  const query = 'moonstone'.repeat(20);
+  const en = await mount({ mode: 'sessions', initialQuery: query });
+  expect(scopeButton(en, 'Alpha').getAttribute('aria-pressed')).toBe('true');
+  expect(options(en).at(-1)).toBe(`Search all projects for “${query}”`);
+  const kr = await mount(
+    { mode: 'commands', initialQuery: query },
+    { locale: 'ko', catalogue: ko },
+  );
+  expect(options(kr).at(-1)).toBe(`모든 프로젝트에서 “${query}” 검색`);
+  const empty = await mount({ mode: 'sessions' });
+  expect(options(empty).at(-1)).toBe('Search all projects');
+});
+
 it('continues the same query into message and result search in server mode only', async () => {
   const container = await mount({ mode: 'sessions', initialQuery: 'north wing' });
   const searched: unknown[] = [];
   const listen = (event: Event) => searched.push((event as CustomEvent).detail);
   window.addEventListener('corral:search-sessions', listen);
   try {
-    const action = [...container.querySelectorAll<HTMLElement>('[role="option"]')].find((option) =>
-      option.textContent?.includes('Search messages and results'),
+    const action = [...container.querySelectorAll<HTMLElement>('[role="option"]')].find(
+      (option) => option.textContent === 'Search all projects for “north wing”',
     );
     if (!action) throw new Error('Missing message search');
     await act(async () => {
@@ -215,7 +231,7 @@ it('continues the same query into message and result search in server mode only'
   }
   fixture.mode = 'browser';
   const browser = await mount({ mode: 'sessions', initialQuery: 'north wing' });
-  expect(options(browser).some((text) => text?.includes('Search messages and results'))).toBe(
+  expect(options(browser).some((text) => text === 'Search all projects for “north wing”')).toBe(
     false,
   );
 });
@@ -296,6 +312,27 @@ it('omits unsaved team actions for an archived project', async () => {
   expect(labels).not.toContain(messages.CommandPalette.newBlank);
   expect(labels).not.toContain(messages.CommandPalette.draftTeam);
   expect(labels.some((label) => label?.startsWith('New Crew from template:'))).toBe(false);
+});
+
+it('opens the filtered Library project’s draft from the global palette', async () => {
+  fixture.location = {
+    pathname: '/library/templates',
+    search: { project: 'beta' },
+    href: '/library/templates?project=beta',
+  };
+  const container = await mount({
+    initialQuery: messages.CommandPalette.draftTeam,
+    projectId: undefined,
+  });
+  const row = [...container.querySelectorAll<HTMLElement>('[role="option"]')].find(
+    (option) => option.textContent === messages.CommandPalette.draftTeam,
+  );
+  expect(row).toBeTruthy();
+  await act(async () => row?.click());
+  expect(fixture.navigate).toHaveBeenCalledWith({
+    to: '/corrals/new/edit',
+    search: { project: 'beta', assistant: 1 },
+  });
 });
 
 // glossary.md: the whole-run stop is named Stop the run / 실행 중지; the word it had before still

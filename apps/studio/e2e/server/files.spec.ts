@@ -101,9 +101,6 @@ test('a session works in its own copy, and its changes are reviewed and checked'
     await folder.getByLabel('Path on this computer').fill(original);
     await folder.getByRole('button', { name: 'Link folder' }).click();
     await expect(folder).toContainText('no uncommitted changes');
-    const trust = folder.getByRole('switch', { name: /Trust this repository/ });
-    await trust.click();
-    await expect(trust).toBeChecked();
     await folder
       .getByRole('textbox', { name: /Checks/ })
       .fill("Notes exist = node -e \"require('fs').statSync('notes/team_writer_role.md')\"");
@@ -157,13 +154,17 @@ test('a session works in its own copy, and its changes are reviewed and checked'
     // The finished run says its result in one closed line; opened, it lists the file, which
     // opens this run's review.
     const result = card.getByTestId('run-result-line');
-    await expect(result).toContainText(/1 changed file\s*\+\d+ −0/);
+    const totals = card.getByTestId('run-result').getByText(/^\+[1-9]\d* −0$/);
+    await expect(result).toContainText('1 file changed');
+    await expect(totals).toBeHidden();
     await expect(result).toHaveAttribute('aria-expanded', 'false');
     await result.click();
-    await expect(card.getByTestId('run-result-files').getByRole('link')).toHaveAttribute(
-      'href',
-      /scope=run/,
-    );
+    await expect(result).toHaveAttribute('aria-expanded', 'true');
+    await expect(totals).toBeVisible();
+    const changedFile = card.getByTestId('run-result-files').getByRole('button', {
+      name: /^notes\/team_writer_role\.md · Added/,
+    });
+    await expect(changedFile).toBeVisible();
 
     // With a worktree the Changes view opens on the Brief (workbench.md: "변경 화면은 대화에
     // Worktree가 있으면 브리프 보기로"), and the review is one tab away.
@@ -175,44 +176,49 @@ test('a session works in its own copy, and its changes are reviewed and checked'
     );
     await expect(page.getByTestId('proof-brief')).toBeVisible();
     await expect(page).toHaveURL(new URL(`${sessionPath}?panel=changes`, corral.server.url).href);
-    await views.getByRole('tab', { name: 'Review', exact: true }).click();
+    const runId = corral.server.coordinator.listRuns()[0]?.runId;
+    if (!runId) throw new Error('The completed run must have an ID');
+    await changedFile.click();
     await expect(views.getByRole('tab', { name: 'Review', exact: true })).toHaveAttribute(
       'aria-selected',
       'true',
     );
-    await expect(page).toHaveURL(/[?&]review=true(?:&|$)/);
+    await expect(page).toHaveURL(
+      ({ pathname, searchParams }) =>
+        pathname === sessionPath &&
+        searchParams.get('panel') === 'changes' &&
+        searchParams.get('review') === 'true' &&
+        searchParams.get('scope') === 'run' &&
+        searchParams.get('runId') === runId &&
+        searchParams.get('file') === 'notes/team_writer_role.md',
+    );
+    const addedLine = page
+      .getByTestId('file-diff')
+      .locator('[data-line-type="change-addition"]')
+      .first();
+    await expect(addedLine).toBeVisible();
+    await page.getByRole('combobox', { name: 'Compare', exact: true }).click();
+    await page.getByRole('option', { name: 'Whole conversation', exact: true }).click();
+    await expect(page).toHaveURL((url) => url.searchParams.get('scope') === 'session');
     const file = (await showReviewFiles(page)).getByRole('button', {
       name: /notes\/team_writer_role\.md/,
     });
     await expect(file).toContainText('Added');
     await expect(file).toContainText('Corral');
     await file.click();
-    await expect(
-      page.getByTestId('file-diff').locator('[data-line-type="change-addition"]').first(),
-    ).toBeVisible();
+    await expect(addedLine).toBeVisible();
     // Checks are a Changes view of their own beside the review (workbench.md: "보조 보기로
     // Git·체크포인트·**검사**를 둔다").
     await views.getByRole('tab', { name: 'Checks', exact: true }).click();
-    const held = page.waitForResponse(
+    const started = page.waitForResponse(
       (response) =>
         response.request().method() === 'POST' &&
         new URL(response.url()).pathname.endsWith('/verifications'),
     );
     await page.getByRole('button', { name: 'Run Notes exist' }).click();
-    // An inline interpreter command is dynamic and is held for a one-shot content review
-    // (workbench.md, 검사 실행 내용 검토); approving it sends the same check again.
-    const refusal = await held;
-    expect([refusal.status(), (await refusal.json()).error?.code]).toEqual([
-      403,
-      'REPOSITORY_TRUST_REQUIRED',
-    ]);
-    await expect(
-      page.getByRole('status').filter({ hasText: 'Execution content needs review' }),
-    ).toBeVisible({ timeout: 10_000 });
-    await page.getByRole('button', { name: 'Review content', exact: true }).click();
-    const review = page.getByRole('dialog', { name: 'Review the check command' });
-    await expect(review).toContainText('node -e');
-    await review.getByRole('button', { name: 'Run this once', exact: true }).click();
+    // A person's check runs its dynamic inline command as it is, without asking (repo-config.md).
+    expect((await started).status()).toBe(202);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
     // A completed run shows its verdict alone.
     await expect(
       page.getByTestId('check-result').first().getByText('Pass', { exact: true }),
@@ -226,9 +232,7 @@ test('a session works in its own copy, and its changes are reviewed and checked'
     // The linked folder itself was never written by the run.
     expect(existsSync(join(original, 'notes'))).toBe(false);
     await views.getByRole('tab', { name: 'Review', exact: true }).click();
-    await expect(
-      page.getByTestId('file-diff').locator('[data-line-type="change-addition"]').first(),
-    ).toBeVisible();
+    await expect(addedLine).toBeVisible();
 
     // a comment on a line goes out as a request for changes, as a new run.
     const decisionArea = page.getByRole('complementary', {
@@ -337,10 +341,7 @@ test('a session works in its own copy, and its changes are reviewed and checked'
         .filter({ hasText: 'Before checkpoint restore' })
         .filter({ hasText: 'Worktree' }),
     ).toBeVisible();
-    // The held launch's refusal is the one failed load the browser reports.
-    expect(corral.errors).toEqual([
-      'Failed to load resource: the server responded with a status of 403 (Forbidden)',
-    ]);
+    expect(corral.errors).toEqual([]);
   } finally {
     rmSync(original, { recursive: true, force: true });
     rmSync(scratch, { recursive: true, force: true });

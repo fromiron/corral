@@ -16,7 +16,9 @@ import {
   type ProjectMcpRoleTarget,
   type ProjectMcpSelection,
   type ProjectToolConfigRevision,
+  type RegisteredExecutionRecord,
   RegisteredMcpServer,
+  type SharedRegistrationPreview,
 } from '@corral/contracts';
 import { advisorRoleIds } from '@corral/core';
 import {
@@ -333,7 +335,7 @@ export class ProjectMcpAdds {
     const runtime = this.mcp;
     if (!runtime) throw new Error('MCP runtime unavailable');
     const scope = runtime.files.sharedConfig.projectScope(projectId);
-    if (!scope) throw ContentReviewRequired.forFolder();
+    if (!scope) throw new ContentReviewRequired();
     const { setting, base, overlay } = this.default(projectId);
     const current = this.tools.latest(projectId);
     const personal = this.profiles.getDefault('personal', 'default');
@@ -451,15 +453,13 @@ export class ProjectMcpAdds {
         cloneRevision: heads.get(cloneId)?.revision ?? 0,
       };
     });
-    const entry =
+    const candidate: SharedRegistrationPreview | undefined =
       draft.transport === 'stdio'
-        ? runtime.files.sharedConfig.preview(projectId, {
-            kind: 'mcp',
-            operationId: request.commandId,
-            ...(old ? { serverId } : {}),
-            draft,
-          }).entries?.['mcp:' + serverId]
+        ? { kind: 'mcp', operationId: request.commandId, ...(old ? { serverId } : {}), draft }
         : undefined;
+    const entry = candidate
+      ? runtime.files.sharedConfig.preview(projectId, candidate).entries?.['mcp:' + serverId]
+      : undefined;
     if (request.sessionId && this.sessionProject(request.sessionId) !== projectId)
       throw missing('No such project conversation');
     const mode = request.sessionId ? runtime.files.sessionFiles(request.sessionId).mode : null;
@@ -477,24 +477,11 @@ export class ProjectMcpAdds {
       needsWorkspace && mode !== 'none'
         ? shared.workspaceScope(projectId, request.sessionId)
         : undefined;
-    const scopePin = shared.decisions.active(scope.key);
-    const targetEntry = old && target ? shared.view(target).entries['mcp:' + serverId] : undefined;
-    const targetPin = target ? shared.decisions.active(target.key) : null;
-    const reviewed =
-      !entry ||
-      (!!old &&
-        !entry.dynamic &&
-        entry.valid &&
-        (target && targetEntry
-          ? (
-              targetPin ??
-              (!target.reviewOrigin &&
-              shared.decisions.revision(target.key) === 0 &&
-              entry.digest === targetEntry.digest
-                ? scopePin
-                : null)
-            )?.snapshot.entries['mcp:' + serverId]?.digest === targetEntry.digest
-          : scopePin?.snapshot.entries['mcp:' + serverId]?.digest === entry.digest));
+    const targetEntry =
+      candidate && entry && target
+        ? shared.view(target, candidate).entries['mcp:' + serverId]
+        : undefined;
+    const valid = (target ? targetEntry : entry)?.valid !== false;
     const needsSignIn =
       server.transport === 'http' &&
       server.auth.kind !== 'none' &&
@@ -518,13 +505,8 @@ export class ProjectMcpAdds {
       base: base.binding ? stateOf(base.binding.profileId) : null,
       personalHead: personal.binding ? stateOf(personal.binding.profileId) : null,
       entry: entry?.digest ?? null,
-      target: [
-        target?.key ?? null,
-        targetEntry?.digest ?? null,
-        targetPin?.ref ?? null,
-        scopePin?.ref ?? null,
-      ],
-      reviewed: !!reviewed,
+      target: [target?.key ?? null, targetEntry?.digest ?? null],
+      valid,
       needsSignIn,
       roles: plans.map((p) => [
         p.source.revision,
@@ -537,7 +519,7 @@ export class ProjectMcpAdds {
         stateOf(p.cloneId),
       ]),
     });
-    const canDiscover = !needsSignIn && reviewed && (!needsWorkspace || !!target);
+    const canDiscover = !needsSignIn && valid && (!needsWorkspace || !!target);
     const preview: ProjectMcpAddPreview = {
       workspace,
       projectId,
@@ -548,13 +530,15 @@ export class ProjectMcpAdds {
         ...(canDiscover && !p.change.reason ? { policyAfter: 'trusted-native' as const } : {}),
       })),
       stateHash,
-      needsContentReview: !reviewed,
+      needsContentReview: !valid,
       needsSignIn,
     };
     return {
       runtime,
       needsWorkspace,
       target,
+      candidate,
+      targetEntry,
       scope,
       setting,
       base,
@@ -617,10 +601,10 @@ export class ProjectMcpAdds {
       let reason: ProjectMcpAddReceipt['reason'];
       if (!initial.plans.some((p) => !p.change.reason)) reason = 'no_eligible_role';
       else if (initial.preview.needsSignIn) reason = 'needs_sign_in';
-      else if (initial.preview.needsContentReview && !(initial.old && initial.target))
-        reason = 'needs_content_review';
+      else if (initial.preview.needsContentReview) reason = 'needs_content_review';
       else if (initial.needsWorkspace && !initial.target) reason = 'workspace_unavailable';
       else {
+        let content = null as RegisteredExecutionRecord | null;
         try {
           const runtime = initial.runtime;
           let list: { name: string }[];
@@ -653,6 +637,14 @@ export class ProjectMcpAdds {
                 if (fingerprint && current !== fingerprint)
                   throw conflict('The registered launch changed');
                 fingerprint = current;
+                if (initial.targetEntry)
+                  content = await runtime.files.mcpContent(
+                    projectId,
+                    initial.server,
+                    current,
+                    request.sessionId,
+                    { owner: { operationId: request.commandId }, candidate: initial.candidate },
+                  );
               }
             };
             list = await runtime.discoverRegistration(
@@ -676,10 +668,8 @@ export class ProjectMcpAdds {
           discovery.tools = names.sort();
           if (!names.length) reason = 'no_tools';
         } catch (error) {
-          if (error instanceof ContentReviewRequired) {
-            if (error.launch) throw error;
-            reason = 'needs_content_review';
-          } else if (error instanceof FeatureError) throw error;
+          if (error instanceof ContentReviewRequired) reason = 'needs_content_review';
+          else if (error instanceof FeatureError) throw error;
           else if (
             error instanceof Error &&
             /MCP probe cancelled|MCP probe cleanup unconfirmed|MCP probe is busy/.test(
@@ -709,6 +699,12 @@ export class ProjectMcpAdds {
             };
           }
         }
+        if (content)
+          discovery.contentEvidence = {
+            source: content.source,
+            digest: content.digest,
+            reviewRef: content.reviewRef,
+          };
       }
       return this.profiles.receipt(request.commandId, input, () => {
         const s = evaluate();

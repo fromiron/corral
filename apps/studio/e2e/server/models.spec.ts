@@ -1,10 +1,13 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { fileURLToPath } from 'node:url';
 import { FAKE_CODEX_ACCESS, FAKE_REDIRECT_OK } from '@corral/server/testing';
 import type { Locator, Page } from '@playwright/test';
 import {
   addAgentAndOutput,
+  closeSettings,
   modelSettingsTab,
+  newConversation,
   newTeam,
   openFlowGraph,
   openLibrary,
@@ -121,6 +124,72 @@ async function agentToOutput(page: Page) {
   await addAgentAndOutput(page);
   await openTestRun(page);
 }
+
+test('opens an ACP preset from the keyboard and keeps the model provider search', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/');
+  await openModels(page);
+  await modelSettingsTab(page, 'Connections');
+  await page.getByRole('button', { name: 'Add provider', exact: true }).click();
+  const dialog = sheet(page);
+  const providers = dialog.getByRole('tab', { name: 'Model providers' });
+  const agents = dialog.getByRole('tab', { name: 'ACP agents' });
+  await expect(providers).toHaveAttribute('aria-selected', 'true');
+  const providerSearch = field(dialog, 'Search providers');
+  await expect(providerSearch).toBeFocused();
+  await providerSearch.fill('ollama');
+  await page.keyboard.press('Shift+Tab');
+  await expect(providers).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(agents).toBeFocused();
+  await expect(agents).toHaveAttribute('aria-selected', 'true');
+  const agentSearch = field(dialog, 'Search ACP agents');
+  await page.keyboard.press('Tab');
+  await expect(agentSearch).toBeFocused();
+  await agentSearch.fill('codex');
+  await page.keyboard.press('ArrowDown');
+  await expect(dialog.getByRole('button', { name: /^Codex ACP/ })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog.getByRole('heading', { name: 'Codex ACP' })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(agents).toHaveAttribute('aria-selected', 'true');
+  await expect(agentSearch).toHaveValue('codex');
+  await providers.click();
+  await expect(providerSearch).toHaveValue('ollama');
+});
+
+test('offers a newly discovered ACP model in the already open conversation', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/');
+  await newConversation(page);
+  const request = page.getByRole('region', { name: 'Request', exact: true });
+  const model = request.getByRole('button', { name: /^Model:/ });
+  await expect(model).toBeVisible();
+  await openModels(page);
+  await modelSettingsTab(page, 'Connections');
+  await page.getByRole('button', { name: 'Add provider', exact: true }).click();
+  const dialog = sheet(page);
+  await dialog.getByRole('tab', { name: 'ACP agents' }).click();
+  await dialog.getByRole('button', { name: /^Custom command/ }).click();
+  const worker = fileURLToPath(
+    new URL('../../../../packages/adapter-acp/test/catalog-worker.mjs', import.meta.url),
+  );
+  await field(dialog, 'Command, one argument per line').fill(`${process.execPath}\n${worker}`);
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Ask for models', exact: true }).click();
+  await expect(dialog.getByRole('list', { name: 'Models', exact: true })).toContainText('Beta');
+  await dialog.getByRole('button', { name: 'Done', exact: true }).click();
+  await closeSettings(page);
+  await model.click();
+  const beta = page.getByRole('option', { name: /^Beta,/ });
+  await expect(beta).toBeVisible();
+  await beta.click();
+  await expect(model).toHaveAccessibleName('Model: Beta');
+});
 
 test('signing in from Settings shows the connection and its models, never the token', async ({
   page,

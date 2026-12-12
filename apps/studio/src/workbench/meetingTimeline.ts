@@ -24,11 +24,50 @@ export const startedAnswer = (answer: StartLike) =>
 export const answerOrder = (round: Round, index: number, answer: Answer, n: number) =>
   answer.order ?? roundOrder(round, index) + n + 1;
 
-/**
- * A continued round's line: where the person continued, after everything said by then. Its
- * answers, and any that were still waiting, start later and come after it.
- */
-export const continuedOrder = (round: Round, index: number) => roundOrder(round, index) + 0.5;
+export function chainLimitOrder(round: Round, index: number) {
+  const n = round.answers.findIndex(
+    (answer) => answer.participantId === round.chainLimit?.participantId,
+  );
+  const answer = round.answers[n];
+  return answer ? answerOrder(round, index, answer, n) + 0.5 : null;
+}
+
+interface LimitLine {
+  id: string;
+  order: number;
+  chain: boolean;
+  budget?: NonNullable<Round['budgetLimit']>;
+}
+
+export function limitLines(view: MeetingView) {
+  const lines: LimitLine[] = [];
+  let current: LimitLine | undefined;
+  for (const [index, round] of view.rounds.entries()) {
+    if (!round.replyTo) current = undefined;
+    const chain = chainLimitOrder(round, index);
+    const budget = round.budgetLimit;
+    if (chain === null && !budget) continue;
+    if (!current) {
+      current = { id: `${round.roundId}:chain-limit`, order: 0, chain: false };
+      lines.push(current);
+    }
+    if (chain !== null) {
+      current.order = Math.max(current.order, chain);
+      current.chain = true;
+    }
+    if (budget) {
+      const last = round.answers.reduce(
+        (order, answer, n) =>
+          startedAnswer(answer) ? Math.max(order, answerOrder(round, index, answer, n)) : order,
+        roundOrder(round, index),
+      );
+      current.id = `${round.roundId}:budget-limit`;
+      current.order = Math.max(current.order, last + 0.75);
+      current.budget = budget;
+    }
+  }
+  return lines;
+}
 
 export interface StopLine {
   /** The first round the stop stopped. */
@@ -65,7 +104,6 @@ export function stopLines(view: MeetingView): StopLine[] {
           ]
         : [],
     );
-    // After a continued line at the same place, too.
     return { roundId: first.round.roundId, order: Math.max(...places) + 0.75 };
   });
 }

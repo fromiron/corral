@@ -145,7 +145,7 @@ for (const entry of ['editor', 'session'] as const) {
       });
       await page.goto(`${corral.server.url}/sessions/${session.sessionId}`);
       await page.getByRole('banner').getByRole('button', { name: 'Actions for Writing' }).click();
-      await page.getByRole('menuitem', { name: 'Open Crew design' }).click();
+      await page.getByRole('menuitem', { name: 'Quick Crew edit', exact: true }).click();
     } else await page.goto(`${corral.server.url}/corrals/${record.corralId}/edit`);
     await openFlowGraph(page);
     const card = teamNode(page, 'writer');
@@ -450,7 +450,7 @@ test.describe('saved team roles', () => {
         .getByRole('banner')
         .getByRole('button', { name: 'Actions for Role refresh', exact: true })
         .click();
-      await page.getByRole('menuitem', { name: 'Open Crew design', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Quick Crew edit', exact: true }).click();
       // The design opens in the Files tab beside the conversation; maximized, its canvas has the
       // room for the step and the settings sheet side by side.
       await maximizePanel(page);

@@ -235,11 +235,10 @@ export function InboxPage() {
   /**
    * What the item is, never its body: the row's line, and the only place the item is named. A
    * decision's group already names its state, so its line is only the run, and a paused run's
-   * says it is paused. A queued request's group names it. Writes with an unknown outcome say how
-   * many when the server's count can be read, else their kind.
+   * says it is paused. Writes with an unknown outcome say how many when the server's count can be
+   * read, else their kind.
    */
   const kindLine = ({ item }: InboxEntry): string | null => {
-    if (item.kind === 'queued') return null;
     const number = runNumber(item.runId);
     const run = number ? tw('runNumber', { number }) : null;
     if (item.kind === 'decision')

@@ -113,7 +113,7 @@ it('rejects malformed session and copy identities', async () => {
   expect(reveal).not.toHaveBeenCalled();
 });
 
-it.each(['untrusted_project', 'worktree_missing', 'generation_mismatch'] as const)(
+it.each(['worktree_missing', 'generation_mismatch'] as const)(
   'blocks both kinds of launch when the host returns %s',
   async (reason) => {
     const { launcher, resolveTarget, spawn, reveal } = setup();

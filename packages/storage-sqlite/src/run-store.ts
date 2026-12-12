@@ -13,8 +13,10 @@ import {
   type RunSummary,
   type StoredCommand,
   type StoredConversationGrant,
+  type StoredConversationSummary,
   type StoredConversationTurn,
   type StoredRun,
+  TIER_B_BODY_PREFIXES,
 } from '@corral/core';
 import type { Db } from './database.ts';
 
@@ -36,22 +38,20 @@ export class SqliteRunStore implements RunStore {
     const hasRetention = !!db
       .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversation_turns'")
       .get();
-    const hasForkBranches = !!db
-      .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fork_branches'")
-      .get();
     const hasPublicProof = !!db
       .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='run_public_proofs'")
       .get();
     this.sql = {
+      getSummary: db
+        .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversation_summaries'")
+        .get()
+        ? db.prepare(
+            'SELECT summary_json FROM conversation_summaries WHERE run_id=? AND scope_hash=?',
+          )
+        : null,
       publicProof: hasPublicProof
         ? db.prepare(
             'SELECT proof_json AS proof FROM run_public_proofs WHERE run_id=? ORDER BY id DESC LIMIT 1',
-          )
-        : null,
-      forkBranch: hasForkBranches
-        ? db.prepare(
-            `SELECT 1 FROM fork_branches f JOIN work_sessions s ON s.id = f.session_id
-              WHERE f.origin_run_id = ? LIMIT 1`,
           )
         : null,
       getConversation: hasRetention
@@ -281,14 +281,61 @@ export class SqliteRunStore implements RunStore {
     this.db.prepare('DELETE FROM session_search_state_v1 WHERE id=?').run(`run:${runId}`);
   }
 
+  retainedArtifactBodies(runId: string): readonly string[] | null {
+    const row = this.db
+      .prepare('SELECT retained_json FROM artifact_body_retention WHERE run_id=?')
+      .get(runId) as { retained_json: string } | undefined;
+    return row ? (JSON.parse(row.retained_json) as string[]) : null;
+  }
+
+  listTierBBodies(runId: string): { id: string; bytes: number }[] {
+    const ranges = TIER_B_BODY_PREFIXES.map(
+      () => '(artifact_version_id >= ? AND artifact_version_id < ?)',
+    );
+    return this.db
+      .prepare(
+        `SELECT artifact_version_id AS id, octet_length(text_body) AS bytes FROM artifact_texts WHERE run_id=? AND (${ranges.join(' OR ')})`,
+      )
+      .all(
+        runId,
+        ...TIER_B_BODY_PREFIXES.flatMap((prefix) => [
+          prefix,
+          prefix.slice(0, -1) + String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1),
+        ]),
+      ) as { id: string; bytes: number }[];
+  }
+
+  getConversationSummary(runId: string, scopeHash: string): StoredConversationSummary | null {
+    const row = this.sql.getSummary?.get(runId, scopeHash) as { summary_json: string } | undefined;
+    return row ? JSON.parse(row.summary_json) : null;
+  }
+
+  putConversationSummary(runId: string, scopeHash: string, value: StoredConversationSummary) {
+    this.db
+      .prepare(
+        'INSERT INTO conversation_summaries (run_id, scope_hash, summary_json) VALUES (?,?,?) ON CONFLICT DO NOTHING',
+      )
+      .run(runId, scopeHash, JSON.stringify(value));
+  }
+
+  getConversationFiles(runId: string): StoredConversationSummary['ledger']['files'] {
+    if (!this.sql.getSummary) return [];
+    const row = this.db
+      .prepare('SELECT files_json FROM conversation_files WHERE run_id=?')
+      .get(runId) as { files_json: string } | undefined;
+    return row ? JSON.parse(row.files_json) : [];
+  }
+
+  putConversationFiles(runId: string, files: StoredConversationSummary['ledger']['files']) {
+    this.db
+      .prepare('INSERT INTO conversation_files VALUES (?,?) ON CONFLICT DO NOTHING')
+      .run(runId, JSON.stringify(files));
+  }
+
   putConversationTurn(runId: string, turn: StoredConversationTurn) {
     if (!this.sql.insertConversation)
       throw new Error('conversation writes require the current database schema');
     this.sql.insertConversation.run(runId, JSON.stringify(turn));
-  }
-
-  hasForkBranch(runId: string): boolean {
-    return !!this.sql.forkBranch?.get(runId);
   }
 
   getConversationTurn(runId: string): StoredConversationTurn | null {

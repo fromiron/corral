@@ -304,14 +304,16 @@ it('leads to project tools from the panel frame only when no scenario is set up'
     [...(scope?.querySelectorAll('a') ?? [])].find(
       (link) => textOf(link) === messages.Checks.openProjectTools,
     );
-  expect(tools(panel.container.querySelector('[data-testid="brief-visual"]'))).toBeDefined();
+  expect(textOf(panel.container)).toContain('Not configured · Visual comparison');
+  expect(tools(panel.container)?.getAttribute('href')?.split('?')[0]).toBe(
+    '/projects/project/tools',
+  );
 
   services(brief);
   const page = await render(<ProofBriefPanel session={session} frame="page" />);
   await settle();
-  const visual = page.container.querySelector('[data-testid="brief-visual"]');
-  expect(visual?.querySelector('[data-reason="scenario_not_configured"]')).not.toBeNull();
-  expect(tools(visual)).toBeUndefined();
+  expect(textOf(page.container)).toContain('Not configured · Visual comparison');
+  expect(tools(page.container)).toBeUndefined();
 });
 
 it.each([

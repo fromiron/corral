@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import {
   closePanel,
-  confirmStop,
+  globalSearchButton,
   openActivity,
   openPanelTab,
   panelContent,
@@ -64,7 +64,7 @@ test.describe('a held run', () => {
     await expect(top.getByRole('button', { name: /Pause|Stop/ })).toHaveCount(0);
     await openActivity(page);
     const pause = runControls(page).getByRole('button', { name: 'Pause', exact: true });
-    // Nothing is written: Stop is Send's place, and only there (composer-flow.md "활동 바").
+    // A single Stop in the status header remains available even with activity details open.
     const stop = sendPlaceStop(page);
     await expect(runControls(page).getByRole('button', { name: 'Stop' })).toHaveCount(0);
     if (process.env.CORRAL_SCREENSHOT_DIR)
@@ -86,16 +86,10 @@ test.describe('a held run', () => {
     expect(overflow).toEqual({ page: 0, bar: 0, outside: 0 });
     // The controls say what they do in words at this width too.
     await expect(pause).toHaveText('Pause');
-    // The scripted assistant works with its two helpers, so Stop asks first; keeping the run
-    // leaves it running.
+    // The scripted assistant works with its two helpers: one conversation turn, which Stop stops
+    // without asking.
     await stop.click();
-    const ask = stopConfirmation(page);
-    await expect(ask).toBeVisible();
-    await ask.getByRole('button', { name: 'Keep running' }).click();
-    await expect(ask).toHaveCount(0);
-    expect(corral.server.coordinator.listRuns()[0]?.status).toBe('running');
-    await stop.click();
-    await confirmStop(page);
+    await expect(stopConfirmation(page)).toHaveCount(0);
     await expect
       .poll(() => corral.server.coordinator.listRuns()[0]?.status)
       .toMatch(/^(cancelling|cancelled)$/);
@@ -117,7 +111,7 @@ test.describe('a held run', () => {
     );
     const bar = page.getByRole('banner');
     const name = bar.getByRole('heading', { level: 2 });
-    const search = bar.getByRole('button', { name: 'Search', exact: true });
+    const search = globalSearchButton(page);
     // The panel's toggle never folds into the bar's menu (features/session-panel.md 화면 틀).
     const toggle = panelToggle(page);
     const tier = async () => tiers.indexOf((await bar.getAttribute('data-topbar-tier')) ?? '');

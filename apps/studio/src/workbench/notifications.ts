@@ -30,8 +30,8 @@ export function inboxNotificationTargets(
 
 /**
  * The exact screen an inbox item opens: its run's response area, the session's review for writes
- * with an unknown outcome, its queue or the terminal's own controls. Desktop notifications and
- * Needs you share it.
+ * with an unknown outcome, or the terminal's own controls. Desktop notifications and Needs you
+ * share it.
  */
 export type InboxDestination =
   | {
@@ -72,7 +72,6 @@ export function inboxDestination(
           },
         }
       : null;
-  if (target.kind === 'queued') return { to: '/sessions/$sessionId', params, search: {} };
   return { to: '/sessions/$sessionId/review', params, search: {} };
 }
 

@@ -198,12 +198,12 @@ it('asks for an explicit choice and submits free text with its schema and curren
       <InteractionPanel session={session} />
     </IntlProvider>,
   );
-  expect(screen.getByRole('button', { name: 'Send answer' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Send answer to this run' })).toBeDisabled();
   expect(screen.getByRole('radio', { name: /Short/ })).not.toBeChecked();
   fireEvent.change(screen.getByRole('textbox', { name: 'Your answer' }), {
     target: { value: 'A table' },
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Send answer' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Send answer to this run' }));
   await vi.waitFor(() =>
     expect(sendCommand).toHaveBeenCalledWith({
       type: 'answer_user',

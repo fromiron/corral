@@ -168,16 +168,10 @@ describe('sessionGroups', () => {
     expect(ids(sessionGroups([listed('F')], [], [item('uncertain_write', 'F')]))).toEqual([
       ['attention', ['F']],
     ]);
-    const both = [item('queued', 'B'), item('decision', 'B')];
+    const both = [item('uncertain_write', 'B'), item('decision', 'B')];
     expect(ids(sessionGroups([listed('B')], runs, both))).toEqual([['attention', ['B']]]);
     expect(ids(sessionGroups([listed('G')], [], [item('uncertain_terminal', 'G')]))).toEqual([
       ['attention', ['G']],
-    ]);
-  });
-
-  it('leaves a queued request to the run state, and a finished run’s results out of the groups', () => {
-    expect(ids(sessionGroups([listed('B')], runs, [item('queued', 'B')]))).toEqual([
-      ['completed', ['B']],
     ]);
   });
 

@@ -1,14 +1,25 @@
 import {
+  hasProofBriefHeading,
   type ProofBriefView,
   type ProofProvenance,
+  type PrTesting,
   type PullRequestDraft,
   pullRequestSections,
   type VerificationReport,
   type VisualCapturePair,
 } from '@corral/contracts';
+import { locatePrBlock, neutralizePrMarkers } from '@corral/core';
 
 export interface PullRequestEvidence {
   proof?: ProofBriefView | null;
+  decision: {
+    goal: string;
+    acceptanceCriteria: string[];
+    rejectedAlternatives: string[];
+  } | null;
+}
+
+export interface RecordedChecks {
   registered: { id: string; name: string }[];
   runsNewestFirst: {
     commandId: string;
@@ -17,11 +28,6 @@ export interface PullRequestEvidence {
     state: VerificationReport['state'] | null;
     verdict: VerificationReport['verdict'] | null;
   }[];
-  decision: {
-    goal: string;
-    acceptanceCriteria: string[];
-    rejectedAlternatives: string[];
-  } | null;
 }
 
 export function recordedRuns(
@@ -31,7 +37,7 @@ export function recordedRuns(
     tree: string;
     report: Pick<VerificationReport, 'state' | 'verdict'> | null;
   }[],
-): PullRequestEvidence['runsNewestFirst'] {
+): RecordedChecks['runsNewestFirst'] {
   return views.map((view) => ({
     commandId: view.commandId,
     name: view.name,
@@ -41,31 +47,27 @@ export function recordedRuns(
   }));
 }
 
-const WORDS: Record<string, string> = {
-  pass: 'passed',
-  fail: 'failed',
-  inconclusive: 'inconclusive',
-};
+const SETTLED = { pass: 'passed', fail: 'failed', inconclusive: 'inconclusive' } as const;
+const settledOf = (verdict: string | null) =>
+  verdict !== null && verdict in SETTLED ? SETTLED[verdict as keyof typeof SETTLED] : null;
 
-export function testingSection(evidence: PullRequestEvidence | null, headTree: string): string {
-  const settled = (evidence?.runsNewestFirst ?? []).filter(
-    (run) => run.state === 'completed' && run.verdict !== null && run.verdict in WORDS,
+export function recordedTesting(records: RecordedChecks, headTree: string): PrTesting {
+  const settled = records.runsNewestFirst.filter(
+    (run) => run.state === 'completed' && settledOf(run.verdict) !== null,
   );
   const names = new Map<string, string>();
-  for (const check of evidence?.registered ?? []) names.set(check.id, check.name);
+  for (const check of records.registered) names.set(check.id, check.name);
   for (const run of settled) if (!names.has(run.commandId)) names.set(run.commandId, run.name);
-  const lines = [...names].map(([id, name]) => {
-    const own = settled.filter((run) => run.commandId === id);
-    const here = own.find((run) => run.tree === headTree);
-    if (here) return `- ${name}: ${WORDS[here.verdict ?? '']}`;
-    const last = own[0];
-    return last
-      ? `- ${name}: not run on this commit (${WORDS[last.verdict ?? '']} on different contents)`
-      : `- ${name}: not run`;
-  });
-  return lines.length
-    ? `## Testing\n\nRecorded by Corral for the contents of this commit:\n\n${lines.join('\n')}`
-    : '## Testing\n\nNot run';
+  return {
+    tree: headTree,
+    checks: [...names].map(([id, label]) => {
+      const own = settled.filter((run) => run.commandId === id);
+      const here = settledOf(own.find((run) => run.tree === headTree)?.verdict ?? null);
+      return here
+        ? { label, verdict: here, elsewhere: null }
+        : { label, verdict: 'not_run' as const, elsewhere: settledOf(own[0]?.verdict ?? null) };
+    }),
+  };
 }
 
 export function decisionSection(decision: NonNullable<PullRequestEvidence['decision']>): string {
@@ -79,16 +81,58 @@ export function decisionSection(decision: NonNullable<PullRequestEvidence['decis
   ].join('\n\n');
 }
 
+const MARKER_LINES =
+  /^[ \t]*<!--\s*corral:evidence:(?:start|end)\b[^\n]*?-->[ \t]*\r?(?:\n(?:[ \t]*\r?\n)*|$)/gm;
+const recorded = (name: string) =>
+  name === 'testing' ||
+  name === 'decision' ||
+  name === 'proof brief' ||
+  name.startsWith('corral evidence');
+
 export function withoutRecordedSections(body: string): string {
-  return replaceSections(body, ['testing', 'decision', 'proof brief'], '').trim();
+  return neutralizePrMarkers(replaceSections(body.replace(MARKER_LINES, ''), recorded, '')).trim();
 }
 
-function replaceSections(body: string, names: string[], replacement: string) {
+type BlockSpan = { start: number; end: number };
+
+export function withBlock(body: string, at: BlockSpan, block: string | null): string {
+  if (block !== null) return body.slice(0, at.start) + block + body.slice(at.end);
+  const before = body.slice(0, at.start).replace(/\s+$/, '');
+  const after = body.slice(at.end).replace(/^\s+/, '');
+  return before && after ? `${before}\n\n${after}` : before + after;
+}
+
+function insideBlock(body: string, change: (inner: string) => string): string {
+  const at = locatePrBlock(body);
+  if (at.kind !== 'one') return body;
+  const block = body.slice(at.start, at.end);
+  const first = block.indexOf('\n');
+  const last = block.lastIndexOf('\n');
+  if (first < 0 || last <= first) return body;
+  return (
+    body.slice(0, at.start) +
+    block.slice(0, first + 1) +
+    change(block.slice(first + 1, last)) +
+    block.slice(last) +
+    body.slice(at.end)
+  );
+}
+
+export function proofInBlock(body: string): boolean {
+  let found = false;
+  insideBlock(body, (inner) => {
+    found = hasProofBriefHeading(inner);
+    return inner;
+  });
+  return found;
+}
+
+function replaceSections(body: string, named: (name: string) => boolean, replacement: string) {
   let result = '';
   let cursor = 0;
   let inserted = false;
   for (const heading of pullRequestSections(body)) {
-    if (!names.includes(heading.name)) continue;
+    if (!named(heading.name)) continue;
     result += body.slice(cursor, heading.start);
     if (!inserted && replacement) result += replacement + (heading.end < body.length ? '\n\n' : '');
     inserted = true;
@@ -97,9 +141,15 @@ function replaceSections(body: string, names: string[], replacement: string) {
   return result + body.slice(cursor);
 }
 export const replaceProofSection = (body: string, text: string) =>
-  replaceSections(body, ['proof brief'], text);
+  insideBlock(body, (inner) => replaceSections(inner, (name) => name === 'proof brief', text));
 export const unverifiedTesting = (body: string) =>
-  replaceSections(body, ['testing'], '## Testing\n\nPR head could not be verified.');
+  insideBlock(body, (inner) =>
+    replaceSections(
+      inner,
+      (name) => name === 'testing',
+      '## Testing\n\nPR head could not be verified.',
+    ),
+  );
 
 export function observedPair(p: VisualCapturePair, baseTree: string | null, headTree: string) {
   return (

@@ -1,5 +1,13 @@
 import type { ApprovalView } from '@corral/core';
-import { type KeyboardEvent, useCallback, useId, useMemo, useRef, useState } from 'react';
+import {
+  type KeyboardEvent,
+  useCallback,
+  useContext,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import { Eye, EyeOff } from '../icons.ts';
@@ -7,7 +15,12 @@ import type { RunSessionStore, SecretResponse } from '../run/session.ts';
 import { shellNames } from './ApprovalPanel.tsx';
 import { useFreshDecisions } from './freshDecisions.ts';
 import { AgentCard, AgentStatusIcon, Banner, BannerTitle, Button, Input } from './index.ts';
-import { RequestCardFoot, RequestCardHead, requestCard } from './RequestCard.tsx';
+import {
+  RequestCardFoot,
+  RequestCardHead,
+  RequestPageContext,
+  requestCard,
+} from './RequestCard.tsx';
 import { nextResponseTarget } from './responseFocus.ts';
 
 type SecretApproval = ApprovalView & {
@@ -84,11 +97,13 @@ function SecretCard({
 }) {
   const t = useTranslations('SecretRequest');
   const ta = useTranslations('Approvals');
+  const page = useContext(RequestPageContext);
   const id = useId();
   const request = approval.secretRequest;
   const [values, setValues] = useState<Record<string, string>>({});
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
-  const [busy, setBusy] = useState(false);
+  const [sending, setBusy] = useState(false);
+  const busy = sending || Boolean(page?.held);
   const [refusal, setRefusal] = useState<string | null>(null);
   const card = useRef<HTMLDivElement>(null);
   const slots = useRef<(HTMLInputElement | null)[]>([]);
@@ -118,6 +133,7 @@ function SecretCard({
     else slots.current[empty]?.focus();
   };
   const send = async (response: SecretResponse) => {
+    if (busy) return;
     setValues({});
     setRevealed({});
     setBusy(true);
@@ -154,6 +170,7 @@ function SecretCard({
       role="article"
       aria-labelledby={`${id}-title`}
       data-approval={approval.approvalId}
+      hidden={!!page && (page.kind !== 'approval' || page.id !== approval.approvalId)}
       className="text-caption"
     >
       <RequestCardHead title={title} titleId={`${id}-title`} />

@@ -215,3 +215,39 @@ describe('Models view of a borrowed login', () => {
     expect(none.resolve('model-a', 'live').ok).toBe(false);
   });
 });
+
+describe('a sign-in whose refresh fails', () => {
+  it('asks to sign in again until the stored sign-in changes', async () => {
+    const own = new FileCredentialStore(temp());
+    await own.modify('openai-codex', async () => ({
+      type: 'oauth',
+      access: 'old',
+      refresh: 'old-r',
+      expires: 1,
+    }));
+    const store = new LayeredCredentialStore(own, join(temp(), 'auth.json'));
+    const models = builtinModels({ credentials: store });
+    vi.spyOn(models, 'getAuth').mockRejectedValueOnce(new Error('refresh rejected'));
+    const registry = new ModelRegistry(
+      models,
+      defaultProfilesFor({ ownOpenAI: false, codexLogin: true }),
+      { credentials: store, getDeviceId: () => 'device' },
+    );
+    const view = () => registry.authView().find((p) => p.providerId === 'openai-codex');
+    await registry.refreshStatus();
+    expect(view()).toMatchObject({ signedIn: true, signInFailed: false });
+    const resolved = registry.resolve('model-a', 'live');
+    if (!resolved.ok) throw new Error('model-a does not resolve');
+    await expect(registry.credentials(resolved.snapshot)).rejects.toThrow('sign in again');
+    await registry.refreshStatus();
+    expect(view()).toMatchObject({ signedIn: true, signInFailed: true });
+    await own.modify('openai-codex', async () => ({
+      type: 'oauth',
+      access: 'new',
+      refresh: 'new-r',
+      expires: Date.now() + 3_600_000,
+    }));
+    await registry.refreshStatus();
+    expect(view()).toMatchObject({ signedIn: true, signInFailed: false });
+  });
+});

@@ -2,10 +2,20 @@ import type {
   AgentAdapter,
   AgentHandle,
   AgentHost,
+  AgentSettlement,
   AgentStartInput,
+  CommandPlan,
   CorralDefinition,
+  DecisionCancellation,
+  EffectiveHarnessSnapshot,
+  EvidenceRef,
+  ExternalPermissionOption,
+  ExternalPermissionRequest,
+  ExternalTerminalRequest,
+  PermissionMode,
   RunEvent,
   StreamFrame,
+  ToolPermissionPolicy,
 } from '@corral/contracts';
 import {
   FakeClock,
@@ -14,13 +24,16 @@ import {
   ScriptedAgentAdapter,
   SequentialIdFactory,
 } from '@corral/testkit';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   Coordinator,
   type CoordinatorDeps,
+  type FileTools,
+  InMemoryRunStore,
   InProcessTransport,
   type ModelResolver,
   type RunProjection,
+  usageTotals,
   waitForProjection,
 } from '../src/index.ts';
 
@@ -146,6 +159,16 @@ describe('tool authorization and execution', () => {
 });
 
 describe('text stream frames', () => {
+  const timedModels: ModelResolver = {
+    resolve: (profile, mode) => ({
+      ok: true,
+      snapshot:
+        mode === 'live'
+          ? { profile, provider: 'openai', modelId: 'gpt-test', auth: 'api_key' }
+          : { profile, provider: null, modelId: null, auth: 'mock' },
+    }),
+  };
+
   it('reaches live subscribers but is never stored as an event', async () => {
     const agent = new ManualAgent();
     const transport = setup(agent);
@@ -169,6 +192,85 @@ describe('text stream frames', () => {
     expect(late.frames).toEqual([]);
     expect(late.events.some((e) => JSON.stringify(e).includes('Hel'))).toBe(false);
   });
+
+  it('commits the first and last live text arrival when the dispatched call finishes', async () => {
+    const agent = new ManualAgent();
+    const clock = new FakeClock();
+    const transport = setup(agent, { clock, models: timedModels });
+    const { runId } = await runOnce(transport, 'live');
+    if (!runId) throw new Error('fixture run was refused');
+    const { events } = collect(transport, runId);
+    await agent.started.wait();
+    if (!agent.host) throw new Error('fixture agent has no host');
+    const host = agent.host;
+    const { modelCallId } = await host.prepareModelRequest();
+    await host.modelRequestDispatched?.(modelCallId);
+    clock.advance(10);
+    host.streamText({ modelCallId, chunkIndex: 0, text: ' ' });
+    clock.advance(10);
+    const firstTextAt = clock.nowIso();
+    host.streamText({ modelCallId, chunkIndex: 1, text: 'First' });
+    clock.advance(50);
+    const lastTextAt = clock.nowIso();
+    host.streamText({ modelCallId, chunkIndex: 2, text: ' last' });
+    clock.advance(50);
+    host.streamText({ modelCallId, chunkIndex: 2, text: ' duplicate' });
+    host.streamText({ modelCallId: 'other_call', chunkIndex: 0, text: 'foreign' });
+    expect(events.some(({ type }) => type === 'model.finished')).toBe(false);
+    await host.observe({
+      kind: 'model_completed',
+      modelCallId,
+      text: 'First last',
+      usage: { inputTokens: 2, outputTokens: 2 },
+    });
+    agent.finish('failed');
+    const projection = await waitForProjection(transport, runId, settled);
+    const outputTiming = { firstTextAt, lastTextAt };
+    await vi.waitFor(() =>
+      expect(events.find(({ type }) => type === 'model.finished')).toMatchObject({
+        payload: { outputTiming },
+      }),
+    );
+    expect(projection.modelCalls[modelCallId]).toMatchObject({ outputTiming });
+  });
+
+  it.each(['mock', 'unsent', 'gap', 'interrupted', 'failure'] as const)(
+    'keeps %s observations out of committed output timing',
+    async (reason) => {
+      const agent = new ManualAgent();
+      const clock = new FakeClock();
+      const transport = setup(agent, { clock, models: timedModels });
+      const { runId } = await runOnce(transport, reason === 'mock' ? 'mock' : 'live');
+      if (!runId) throw new Error('fixture run was refused');
+      const { events } = collect(transport, runId);
+      await agent.started.wait();
+      if (!agent.host) throw new Error('fixture agent has no host');
+      const host = agent.host;
+      const { modelCallId } = await host.prepareModelRequest();
+      if (reason !== 'unsent') await host.modelRequestDispatched?.(modelCallId);
+      clock.advance(20);
+      host.streamText({ modelCallId, chunkIndex: 0, text: 'First' });
+      clock.advance(50);
+      host.streamText({ modelCallId, chunkIndex: reason === 'gap' ? 2 : 1, text: ' last' });
+      await host.observe({
+        kind: 'model_completed',
+        modelCallId,
+        text: 'First last',
+        usage: { inputTokens: 2, outputTokens: 2 },
+        ...(reason === 'interrupted' ? { interrupted: true } : {}),
+        ...(reason === 'failure' ? { failed: true } : {}),
+      });
+      agent.finish('failed');
+      const projection = await waitForProjection(transport, runId, settled);
+      await vi.waitFor(() =>
+        expect(events.find(({ type }) => type === 'model.finished')).toHaveProperty('type'),
+      );
+      expect(events.find(({ type }) => type === 'model.finished')?.payload).not.toHaveProperty(
+        'outputTiming',
+      );
+      expect(projection.modelCalls[modelCallId]).not.toHaveProperty('outputTiming');
+    },
+  );
 });
 
 describe('model profiles per run mode', () => {
@@ -377,5 +479,748 @@ describe('model profiles per run mode', () => {
       message: 'model-b: sign in for model-b',
     });
     expect((await start(routed('model-a'), 'cmd_own')).runId).not.toBeNull();
+  });
+});
+
+describe('external agent driver host', () => {
+  const models: ModelResolver = {
+    resolve: (profile) => ({
+      ok: true,
+      snapshot: { profile, provider: 'openai', modelId: 'gpt-test', auth: 'oauth' },
+    }),
+  };
+  const sessionHarness = { profileId: 'session', revision: 1 };
+  const snapshot = (permissionPolicies: ToolPermissionPolicy[]): EffectiveHarnessSnapshot => ({
+    binding: sessionHarness,
+    snapshotHash: 'a'.repeat(64),
+    piVersion: '1.3.0',
+    policyRevision: 1,
+    policy: 'trusted-native',
+    resources: [],
+    allowedTools: [],
+    tools: [],
+    diagnostics: [],
+    permissionPolicies,
+  });
+  const once: ExternalPermissionOption[] = [
+    { optionId: 'yes', kind: 'allow_once' },
+    { optionId: 'no', kind: 'reject_once' },
+  ];
+  const always: ExternalPermissionOption[] = [...once, { optionId: 'ever', kind: 'allow_always' }];
+  const execute = (
+    toolCallId: string,
+    command: string,
+    options = once,
+  ): ExternalPermissionRequest => ({
+    toolCallId,
+    kind: 'execute',
+    command,
+    paths: [],
+    options,
+    rawInput: { command },
+  });
+  const terminalExit = { exitCode: 0, signal: null };
+  const terminalRunner = () =>
+    vi.fn<NonNullable<FileTools['startExternalTerminal']>>(async (_input, _cancel, authorize) => {
+      authorize({ worktreeId: 'worktree_terminal', fingerprint: 'b'.repeat(64) } as CommandPlan);
+      return {
+        output: () => ({ output: '', truncated: false, exitStatus: terminalExit }),
+        waitForExit: async () => terminalExit,
+        kill: async () => {},
+      };
+    });
+
+  async function external(
+    options: {
+      permissionMode?: PermissionMode;
+      rules?: ToolPermissionPolicy[];
+      deps?: Partial<CoordinatorDeps>;
+      definition?: CorralDefinition;
+      sessionId?: string;
+    } = {},
+  ) {
+    const started = new Gate();
+    const done = new Gate();
+    let settlement: AgentSettlement = { outcome: 'succeeded' };
+    const starts: { input: AgentStartInput; host: AgentHost }[] = [];
+    const store = new InMemoryRunStore();
+    const clock = new FakeClock();
+    const coordinator = new Coordinator({
+      clock,
+      timers: clock,
+      ids: new SequentialIdFactory(),
+      store,
+      models,
+      admitExternalRoles: () => ({ writer: true }),
+      harnesses: { resolve: () => snapshot(options.rules ?? []) },
+      agents: {
+        start: async (input, host) => {
+          starts.push({ input, host });
+          if (!input.role.externalAgentId)
+            return new ScriptedAgentAdapter({ turns: 1 }).start(input, host);
+          started.open();
+          return {
+            cancel: async () => done.open(),
+            waitForSettlement: async () => {
+              await done.wait();
+              return settlement;
+            },
+          };
+        },
+      },
+      ...options.deps,
+    });
+    const definition = options.definition ?? linearCorral(['writer']);
+    if (!options.definition)
+      for (const role of definition.roles) role.externalAgentId = 'fixture-agent';
+    const { runId, receipt } = coordinator.startRun(
+      {
+        schemaVersion: '0.1',
+        commandId: 'start_external',
+        definition,
+        mode: 'live',
+        ...(options.permissionMode ? { permissionMode: options.permissionMode } : {}),
+        ...(options.sessionId ? { sessionId: options.sessionId } : {}),
+      },
+      undefined,
+      undefined,
+      { sessionHarness },
+    );
+    if (!runId)
+      throw new Error(`the external fixture run did not start: ${receipt.error?.message}`);
+    await Promise.race([
+      started.wait(),
+      waitForProjection(new InProcessTransport(coordinator), runId, settled).then((p) => {
+        throw new Error(`the run ended before the external agent started: ${p.statusReason}`);
+      }),
+    ]);
+    const first = starts.find((start) => start.input.role.externalAgentId);
+    if (!first) throw new Error('the external agent did not start');
+    const projection = () => coordinator.getSnapshot(runId).projection;
+    return {
+      coordinator,
+      clock,
+      runId,
+      starts,
+      host: first.host,
+      input: first.input,
+      events: () => store.readEvents(runId, 0),
+      projection,
+      store,
+      settle: (next: AgentSettlement) => {
+        settlement = next;
+        done.open();
+      },
+      ended: () => waitForProjection(new InProcessTransport(coordinator), runId, settled),
+      resolve: async (decision: 'approve' | 'reject', scope?: 'once' | 'conversation') => {
+        const approval = await vi.waitFor(
+          () => {
+            const pending = Object.values(projection().approvals).find(
+              (item) => item.status === 'pending',
+            );
+            if (!pending) throw new Error('no approval is pending');
+            return pending;
+          },
+          { timeout: 10_000 },
+        );
+        const receipt = coordinator.submit({
+          schemaVersion: '0.1',
+          commandId: `resolve_${approval.approvalId}`,
+          runId,
+          type: 'resolve_approval',
+          expectedControlRevision: projection().controlRevision,
+          payload: {
+            approvalId: approval.approvalId,
+            decision,
+            subjectVersionId: approval.subjectVersionIds[0] ?? '',
+            ...(scope ? { scope } : {}),
+          },
+        });
+        expect(receipt.status).toBe('applied');
+        return approval;
+      },
+    };
+  }
+  const answered = (events: RunEvent[]) =>
+    events.flatMap((event) =>
+      event.type === 'external.permission_answered' ? [event.payload] : [],
+    );
+
+  it("checks the person's deny rule before the mode, in auto too", async () => {
+    const s = await external({
+      permissionMode: 'auto',
+      rules: [
+        {
+          default: 'ask',
+          rules: [{ tool: 'run_command', action: 'deny', arguments: { command: 'rm -rf build' } }],
+        },
+      ],
+    });
+    const asked: PermissionMode[] = [];
+    const policy = (mode: PermissionMode) => {
+      asked.push(mode);
+      return 'allow' as const;
+    };
+    expect(
+      await s.host.answerExternalPermission?.(execute('ext_1', 'rm -rf build'), policy),
+    ).toEqual({ outcome: 'rejected', optionId: 'no', basis: 'rule', mode: 'auto' });
+    expect(asked).toEqual([]);
+    expect(await s.host.answerExternalPermission?.(execute('ext_2', 'ls'), policy)).toEqual({
+      outcome: 'allowed',
+      optionId: 'yes',
+      basis: 'mode',
+      mode: 'auto',
+    });
+    expect(answered(s.events())).toMatchObject([
+      { kind: 'execute', basis: 'rule', outcome: 'rejected', mode: 'auto' },
+      { kind: 'execute', basis: 'mode', outcome: 'allowed', mode: 'auto' },
+    ]);
+    expect(JSON.stringify(s.events())).not.toContain('rm -rf build');
+    s.settle({ outcome: 'cancelled' });
+  });
+
+  it.each([
+    ['accept_checks', 'accept_edits'],
+    ['legacy', 'auto'],
+    ['ask', 'ask'],
+  ] as const)('answers %s like %s', async (permissionMode, expected) => {
+    const s = await external({ permissionMode });
+    const asked: PermissionMode[] = [];
+    const answer = await s.host.answerExternalPermission?.(execute('ext_1', 'ls'), (mode) => {
+      asked.push(mode);
+      return 'allow';
+    });
+    expect(asked).toEqual([expected]);
+    expect(answer).toMatchObject({ outcome: 'allowed', basis: 'mode', mode: permissionMode });
+    s.settle({ outcome: 'cancelled' });
+  });
+
+  it('asks on the approval card, offering the conversation scope only when the agent offers allow_always', async () => {
+    const s = await external({ permissionMode: 'ask' });
+    const ask = () => 'ask' as const;
+    const first = s.host.answerExternalPermission?.(execute('ext_1', 'npm test'), ask);
+    expect((await s.resolve('approve')).tool?.allowScopes).toEqual(['once']);
+    expect(await first).toEqual({
+      outcome: 'allowed',
+      optionId: 'yes',
+      basis: 'person',
+      mode: 'ask',
+    });
+    const second = s.host.answerExternalPermission?.(execute('ext_2', 'npm test', always), ask);
+    expect((await s.resolve('approve', 'conversation')).tool?.allowScopes).toEqual([
+      'once',
+      'conversation',
+    ]);
+    expect(await second).toEqual({
+      outcome: 'allowed_always',
+      optionId: 'ever',
+      basis: 'person',
+      mode: 'ask',
+    });
+    const third = s.host.answerExternalPermission?.(execute('ext_3', 'npm publish', always), ask);
+    await s.resolve('reject');
+    expect(await third).toEqual({
+      outcome: 'rejected',
+      optionId: 'no',
+      basis: 'person',
+      mode: 'ask',
+    });
+    expect(answered(s.events()).map((payload) => payload.outcome)).toEqual([
+      'allowed',
+      'allowed_always',
+      'rejected',
+    ]);
+    expect(s.events().some((event) => event.type === 'tool.authorized')).toBe(false);
+    expect(JSON.stringify(s.events())).not.toContain('npm publish');
+    s.settle({ outcome: 'cancelled' });
+  });
+
+  it('answers cancelled, not a rejection by the person, when the card expires unanswered', async () => {
+    const s = await external({ permissionMode: 'ask' });
+    const waiting = s.host.answerExternalPermission?.(execute('ext_1', 'npm test'), () => 'ask');
+    await vi.waitFor(
+      () => {
+        if (!Object.values(s.projection().approvals).some((item) => item.status === 'pending'))
+          throw new Error('no approval is pending');
+      },
+      { timeout: 10_000 },
+    );
+    s.clock.advance(300_000);
+    expect(await waiting).toEqual({ outcome: 'cancelled' });
+    expect(answered(s.events())).toMatchObject([
+      { kind: 'execute', basis: 'mode', outcome: 'cancelled', mode: 'ask' },
+    ]);
+    expect(
+      s.events().flatMap((event) => (event.type === 'tool.blocked' ? [event.payload.reason] : [])),
+    ).toEqual(['tool_timeout']);
+    expect(s.events().find((event) => event.type === 'tool.blocked')?.payload).toMatchObject({
+      errorCode: 'TARGET_TERMINAL',
+    });
+    s.settle({ outcome: 'cancelled' });
+  });
+
+  it('spends a single exact ACP terminal approval in the prompt that obtained it', async () => {
+    const startExternalTerminal = terminalRunner();
+    const recordedArgs: unknown[] = [];
+    const s = await external({
+      permissionMode: 'ask',
+      deps: {
+        files: { available: () => false, execute: async () => ({}), startExternalTerminal },
+        evidence: {
+          admitTierB: () => false,
+          push: (ref) => {
+            if (ref.kind === 'tool_args') recordedArgs.push(ref.args);
+          },
+        },
+      },
+    });
+    const prompt = (): DecisionCancellation => ({ aborted: false, onCancel: () => () => {} });
+    const current = prompt();
+    const terminal = {
+      command: 'node',
+      args: ['fixture-script.js'],
+      cwd: 'nested',
+      env: { FIXTURE_VALUE: 'private-terminal-value' },
+    };
+    await expect(s.host.startExternalTerminal!(terminal, current)).rejects.toMatchObject({
+      code: 'TARGET_TERMINAL',
+    });
+    const permit = await s.host.prepareModelRequest();
+    await s.host.modelRequestDispatched?.(permit.modelCallId);
+    const permission = s.host.answerExternalPermission?.(
+      { ...execute('terminal-permission', terminal.command), terminal, rawInput: terminal },
+      () => 'ask',
+      current,
+    );
+    const recorded = await s.resolve('approve');
+    expect(await permission).toMatchObject({ outcome: 'allowed', basis: 'person' });
+    const mismatched: [ExternalTerminalRequest, DecisionCancellation][] = [
+      [{ ...terminal, cwd: '.' }, current],
+      [{ ...terminal, args: ['another.js'] }, current],
+      [{ ...terminal, env: {} }, current],
+      [terminal, prompt()],
+    ];
+    for (const [request, scope] of mismatched) {
+      await expect(s.host.startExternalTerminal!(request, scope)).rejects.toMatchObject({
+        code: 'ACP_TERMINAL_PERMISSION_REQUIRED',
+      });
+    }
+    const handle = await s.host.startExternalTerminal!(terminal, current);
+    await expect(handle.waitForExit()).resolves.toEqual(terminalExit);
+    await expect(s.host.startExternalTerminal!(terminal, current)).rejects.toMatchObject({
+      code: 'ACP_TERMINAL_PERMISSION_REQUIRED',
+    });
+    expect(startExternalTerminal).toHaveBeenCalledTimes(1);
+    expect(s.events().filter((event) => event.type === 'tool.authorized')).toMatchObject([
+      { payload: { approvalId: recorded.approvalId, basis: { kind: 'approval' } } },
+    ]);
+    await s.host.reportExternalTool?.({
+      toolCallId: 'terminal-permission',
+      kind: 'execute',
+      phase: 'started',
+      rawInput: terminal,
+    });
+    const { env: _env, ...evidence } = terminal;
+    expect(recordedArgs).toEqual([evidence, evidence]);
+    expect(JSON.stringify(s.events())).not.toMatch(/fixture-script|private-terminal-value/);
+    s.settle({ outcome: 'cancelled' });
+  });
+
+  it('allows a client terminal in auto unless a named command rule denies its arguments', async () => {
+    const startExternalTerminal = terminalRunner();
+    const s = await external({
+      permissionMode: 'auto',
+      rules: [
+        {
+          default: 'ask',
+          rules: [
+            { tool: 'run_command', action: 'deny', arguments: { command: 'node denied.js' } },
+          ],
+        },
+      ],
+      deps: { files: { available: () => false, execute: async () => ({}), startExternalTerminal } },
+    });
+    const permit = await s.host.prepareModelRequest();
+    await s.host.modelRequestDispatched?.(permit.modelCallId);
+    const current = { aborted: false, onCancel: () => () => {} };
+    const terminal = { command: 'node', cwd: '.', env: {} };
+    await expect(
+      s.host.startExternalTerminal!({ ...terminal, args: ['denied.js'] }, current),
+    ).rejects.toMatchObject({ code: 'CAPABILITY_DENIED' });
+    const allowed = await s.host.startExternalTerminal!(
+      { ...terminal, args: ['allowed.js'] },
+      current,
+    );
+    await expect(allowed.waitForExit()).resolves.toEqual(terminalExit);
+    expect(startExternalTerminal).toHaveBeenCalledTimes(1);
+    expect(s.events().some((event) => event.type === 'approval.requested')).toBe(false);
+    s.settle({ outcome: 'cancelled' });
+  });
+
+  it('honors an agent-required terminal approval in auto, including pending, declined and expired requests', async () => {
+    const startExternalTerminal = terminalRunner();
+    const s = await external({
+      permissionMode: 'auto',
+      deps: { files: { available: () => false, execute: async () => ({}), startExternalTerminal } },
+    });
+    const permit = await s.host.prepareModelRequest();
+    await s.host.modelRequestDispatched?.(permit.modelCallId);
+    const current = { aborted: false, onCancel: () => () => {} };
+    const declined = { command: 'node', args: ['declined.js'], cwd: '.', env: {} };
+    const ask = (id: string, terminal: ExternalTerminalRequest) =>
+      s.host.answerExternalPermission!(
+        { ...execute(id, terminal.command), terminal },
+        () => 'ask',
+        current,
+      );
+    const pending = ask('declined-command', declined);
+    await expect(s.host.startExternalTerminal!(declined, current)).rejects.toMatchObject({
+      code: 'ACP_TERMINAL_PERMISSION_REQUIRED',
+    });
+    await s.resolve('reject');
+    expect(await pending).toMatchObject({ outcome: 'rejected' });
+    await expect(s.host.startExternalTerminal!(declined, current)).rejects.toMatchObject({
+      code: 'CAPABILITY_DENIED',
+    });
+
+    const expired = { ...declined, args: ['expired.js'] };
+    const unanswered = ask('expired-command', expired);
+    await vi.waitFor(() => {
+      expect(s.events().filter((event) => event.type === 'approval.requested')).toHaveLength(2);
+    });
+    s.clock.advance(300_000);
+    expect(await unanswered).toEqual({ outcome: 'cancelled' });
+    await expect(s.host.startExternalTerminal!(expired, current)).rejects.toMatchObject({
+      code: 'CAPABILITY_DENIED',
+    });
+
+    const approved = { ...declined, args: ['approved.js'] };
+    const accepted = ask('approved-command', approved);
+    await s.resolve('approve');
+    expect(await accepted).toMatchObject({ outcome: 'allowed' });
+    await s.host.startExternalTerminal!(approved, current);
+    await expect(s.host.startExternalTerminal!(approved, current)).rejects.toMatchObject({
+      code: 'ACP_TERMINAL_PERMISSION_REQUIRED',
+    });
+    expect(startExternalTerminal).toHaveBeenCalledTimes(1);
+    s.settle({ outcome: 'cancelled' });
+  });
+
+  it("opens a card on the person's ask rule in auto, without consulting the mode", async () => {
+    const s = await external({
+      permissionMode: 'auto',
+      rules: [
+        {
+          default: 'ask',
+          rules: [{ tool: 'run_command', action: 'ask', arguments: { command: 'npm publish' } }],
+        },
+      ],
+    });
+    const asked: PermissionMode[] = [];
+    const policy = (mode: PermissionMode) => {
+      asked.push(mode);
+      return 'allow' as const;
+    };
+    const waiting = s.host.answerExternalPermission?.(execute('ext_1', 'npm publish'), policy);
+    expect((await s.resolve('approve')).tool?.allowScopes).toEqual(['once']);
+    expect(await waiting).toEqual({
+      outcome: 'allowed',
+      optionId: 'yes',
+      basis: 'person',
+      mode: 'auto',
+    });
+    expect(asked).toEqual([]);
+    const unanswered = s.host.answerExternalPermission?.(execute('ext_2', 'npm publish'), policy);
+    await vi.waitFor(
+      () => {
+        if (!Object.values(s.projection().approvals).some((item) => item.status === 'pending'))
+          throw new Error('no approval is pending');
+      },
+      { timeout: 10_000 },
+    );
+    s.clock.advance(300_000);
+    expect(await unanswered).toEqual({ outcome: 'cancelled' });
+    expect(answered(s.events())).toMatchObject([
+      { basis: 'person', outcome: 'allowed' },
+      { basis: 'rule', outcome: 'cancelled' },
+    ]);
+    expect(asked).toEqual([]);
+    s.settle({ outcome: 'cancelled' });
+  });
+
+  it('shows form elicitation as a question card in auto', async () => {
+    const s = await external({ permissionMode: 'auto' });
+    const waiting = s.host.askExternalQuestion?.({
+      key: 'login',
+      questions: [{ id: 'region', kind: 'text', prompt: 'Private region question' }],
+    });
+    const request = await vi.waitFor(
+      () => {
+        const event = s.events().find((item) => item.type === 'user_input.requested');
+        if (event?.type !== 'user_input.requested') throw new Error('no question card');
+        return event.payload;
+      },
+      { timeout: 10_000 },
+    );
+    expect(s.projection().status).toBe('awaiting_user');
+    expect(JSON.stringify(s.events())).not.toContain('Private region');
+    const answers = [{ questionId: 'region', text: 'eu' }];
+    expect(
+      s.coordinator.submit({
+        schemaVersion: '0.1',
+        commandId: 'answer',
+        runId: s.runId,
+        type: 'answer_user',
+        expectedControlRevision: s.projection().controlRevision,
+        payload: {
+          requestId: request.requestId,
+          executionId: s.input.executionId,
+          attemptNo: s.input.attemptNo,
+          schemaHash: request.schemaHash,
+          answers,
+        },
+      }).status,
+    ).toBe('applied');
+    expect(await waiting).toEqual({ outcome: 'answered', answers });
+    expect(s.events().some((event) => event.type === 'tool.requested')).toBe(false);
+    s.settle({ outcome: 'cancelled' });
+  });
+
+  it('takes the text of the last prompt as the answer and counts its usage once', async () => {
+    const s = await external();
+    expect(s.input.role.answer).not.toBe('final_reply');
+    await s.host.beforeExternalPrompt?.(true);
+    const permit = await s.host.prepareModelRequest();
+    await s.host.modelRequestDispatched?.(permit.modelCallId);
+    const usage = { inputTokens: 11, outputTokens: 7 };
+    await s.host.observe({
+      kind: 'model_completed',
+      modelCallId: permit.modelCallId,
+      text: 'The agent answer',
+      usage,
+    });
+    s.host.reportExternalTurn?.({ ...usage, totalTokens: 18 });
+    s.settle({ outcome: 'succeeded', finalTextModelCallId: permit.modelCallId });
+    const projection = await s.ended();
+    expect(projection.status).toBe('succeeded');
+    const written = s
+      .events()
+      .flatMap((event) => (event.type === 'artifact.version_created' ? [event.payload] : []));
+    expect(written.map((item) => s.store.getArtifactText(s.runId, item.artifactVersionId))).toEqual(
+      ['The agent answer'],
+    );
+    expect(usageTotals(projection)).toMatchObject({ requests: 1, outputTokens: 7, unknown: 0 });
+  });
+
+  it('admits claim reports only during the ACP prompt that offered the bridge tool', async () => {
+    const s = await external();
+    const claim = { name: 'report_claims', args: { claims: [] } };
+    expect(await s.host.invokeTool(claim)).toMatchObject({
+      ok: false,
+      error: { code: 'CAPABILITY_DENIED' },
+    });
+    const permit = await s.host.prepareModelRequest(undefined, { claimReportOffered: true });
+    await s.host.modelRequestDispatched?.(permit.modelCallId);
+    expect(s.projection().claimReportOffered).toBe(true);
+    expect(await s.host.invokeTool(claim)).toMatchObject({ ok: true });
+    await s.host.observe({
+      kind: 'model_completed',
+      modelCallId: permit.modelCallId,
+      text: 'ACP answer',
+      usage: { inputTokens: null, outputTokens: null },
+    });
+    expect(await s.host.invokeTool(claim)).toMatchObject({
+      ok: false,
+      error: { code: 'CAPABILITY_DENIED' },
+    });
+    s.settle({ outcome: 'succeeded', finalTextModelCallId: permit.modelCallId });
+    expect((await s.ended()).status).toBe('succeeded');
+  });
+
+  it('does not turn a failed ACP tool into a permission decision', async () => {
+    const s = await external();
+    await s.host.reportExternalTool?.({
+      toolCallId: 'ext_failed',
+      phase: 'finished',
+      kind: 'read',
+      outcome: 'failed',
+    });
+    const finished = s.events().find((event) => event.type === 'tool.finished');
+    expect(finished?.payload).toMatchObject({ error: 'tool_failed' });
+    expect(finished?.payload).not.toHaveProperty('errorCode');
+    expect(s.events().some((event) => event.type === 'tool.blocked')).toBe(false);
+    s.settle({ outcome: 'failed' });
+    await s.ended();
+  });
+
+  it('records agent-reported tools without their raw input, and an evidence failure changes nothing', async () => {
+    const pushed: EvidenceRef[] = [];
+    const s = await external({
+      deps: {
+        evidence: {
+          push: (ref) => {
+            pushed.push(ref);
+            throw new Error('evidence store is down');
+          },
+          admitTierB: () => false,
+        },
+      },
+    });
+    const rawInput = { command: 'cat /home/u/secret.txt', cwd: '/home/u' };
+    await s.host.reportExternalTool?.({
+      toolCallId: 'ext_1',
+      phase: 'requested',
+      kind: 'execute',
+      rawInput,
+    });
+    await s.host.reportExternalTool?.({ toolCallId: 'ext_1', phase: 'started', kind: 'execute' });
+    await s.host.reportExternalTool?.({
+      toolCallId: 'ext_1',
+      phase: 'finished',
+      kind: 'execute',
+      outcome: 'succeeded',
+      paths: ['/home/u/secret.txt'],
+    });
+    await s.host.reportExternalTool?.({ toolCallId: 'ext_2', phase: 'finished', kind: 'read' });
+    await s.host.reportExternalTool?.({ toolCallId: 'ext_3', phase: 'started', kind: 'edit' });
+    const tools = s.events().filter((event) => event.type.startsWith('tool.'));
+    expect(tools.slice(0, 3).map((event) => [event.type, event.payload])).toMatchObject([
+      ['tool.requested', { name: 'external_execute', validatedArgs: { kind: 'execute' } }],
+      ['tool.started', { management: 'driver_reported' }],
+      ['tool.finished', { error: null }],
+    ]);
+    expect(tools.map((event) => event.type)).toEqual([
+      'tool.requested',
+      'tool.started',
+      'tool.finished',
+      'tool.requested',
+      'tool.started',
+      'tool.finished',
+      'tool.requested',
+      'tool.started',
+    ]);
+    expect(JSON.stringify(s.events())).not.toMatch(/secret|\/home\/u/);
+    expect(pushed).toMatchObject([{ kind: 'tool_args', args: rawInput }]);
+    const permit = await s.host.prepareModelRequest();
+    await s.host.modelRequestDispatched?.(permit.modelCallId);
+    await s.host.observe({
+      kind: 'model_completed',
+      modelCallId: permit.modelCallId,
+      text: 'Done',
+      usage: { inputTokens: null, outputTokens: null },
+    });
+    s.settle({ outcome: 'succeeded', finalTextModelCallId: permit.modelCallId });
+    const projection = await s.ended();
+    expect(projection.status).toBe('succeeded');
+    expect(
+      Object.values(projection.effects).filter((effect) => effect.status === 'admitted'),
+    ).toEqual([]);
+  });
+
+  it('goes on when the restore point before a prompt cannot be taken', async () => {
+    const captured: unknown[][] = [];
+    const s = await external({
+      deps: {
+        files: {
+          available: () => false,
+          execute: async () => ({}),
+          captureDirectBoundary: async (...args) => {
+            captured.push(args);
+            throw new Error('git is unavailable');
+          },
+        },
+      },
+    });
+    await expect(s.host.beforeExternalPrompt?.(true)).resolves.toBeUndefined();
+    await expect(s.host.beforeExternalPrompt?.(false)).resolves.toBeUndefined();
+    expect(captured).toEqual([
+      [s.runId, s.input.executionId, true],
+      [s.runId, s.input.executionId, false],
+    ]);
+    expect(s.projection().executions[s.input.executionId]?.status).toBe('active');
+    s.settle({ outcome: 'cancelled' });
+  });
+
+  it('counts a follow-up directive as delivered only when its prompt is sent', async () => {
+    const s = await external();
+    const status = () => Object.values(s.projection().directives)[0]?.status;
+    expect(
+      s.coordinator.submit({
+        schemaVersion: '0.1',
+        runId: s.runId,
+        commandId: 'follow_up',
+        type: 'steer',
+        payload: {
+          targetExecutionId: s.input.executionId,
+          text: 'Also update the changelog.',
+          delivery: 'next_request',
+        },
+      }).status,
+    ).not.toBe('rejected');
+    expect(status()).toBe('queued');
+    const permit = await s.host.prepareModelRequest();
+    expect(permit.directives.map((directive) => directive.text)).toEqual([
+      'Also update the changelog.',
+    ]);
+    expect(status()).toBe('attached_to_request');
+    await s.host.modelRequestDispatched?.(permit.modelCallId);
+    expect(status()).toBe('delivered');
+    s.settle({ outcome: 'cancelled' });
+  });
+
+  it('starts an external role in the branch copy of an isolated Join', async () => {
+    const definition = linearCorral(['writer', 'left', 'right', 'after']);
+    for (const node of definition.nodes) {
+      if (node.type === 'agent' && node.invocation !== 'observer')
+        node.inputBindings = [{ kind: 'run_input', name: 'brief' }];
+      if (node.type === 'output')
+        node.inputBindings = [{ kind: 'task_output', name: 'draft', sourceNodeId: 'after' }];
+    }
+    const left = definition.nodes.find((node) => node.id === 'left');
+    const role = definition.roles.find((item) => left?.type === 'agent' && item.id === left.roleId);
+    if (!role) throw new Error('fixture role missing');
+    role.externalAgentId = 'fixture-agent';
+    definition.nodes.push({
+      id: 'gather',
+      type: 'join',
+      label: 'Gather',
+      policy: 'all',
+      branchWorktrees: 'isolated',
+    });
+    definition.controlEdges = [
+      ['writer', 'left'],
+      ['writer', 'right'],
+      ['left', 'gather'],
+      ['right', 'gather'],
+      ['gather', 'after'],
+      ['after', 'output'],
+    ].map(([source, target], index) => ({
+      id: `edge_${index}`,
+      source: source as string,
+      sourcePort: 'out',
+      target: target as string,
+      targetPort: 'in' as const,
+    }));
+    const unused = async (): Promise<never> => {
+      throw new Error('the Join is not reached');
+    };
+    const s = await external({
+      definition,
+      sessionId: 'session',
+      deps: {
+        files: {
+          available: () => true,
+          execute: async () => ({}),
+          worktreeScope: () => 'fixture',
+          createBranchWorktrees: async () => {},
+          sealBranchWorktrees: unused,
+          finishBranchJoin: unused,
+        },
+      },
+    });
+    expect(s.input.nodeId).toBe('left');
+    expect(s.input.workspaceRef).toMatchObject({ kind: 'run_arm_paddock' });
+    expect(s.projection().executions[s.input.executionId]?.status).toBe('active');
+    s.settle({ outcome: 'cancelled' });
   });
 });

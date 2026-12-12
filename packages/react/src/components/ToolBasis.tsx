@@ -17,6 +17,7 @@ const REASONS = new Set([
   'approval_declined',
   'mode_restricted',
   'trust_required',
+  'skipped_untrusted',
   'needs_working_copy',
   'invalid_arguments',
   'tool_refused',

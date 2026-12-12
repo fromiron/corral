@@ -1,6 +1,9 @@
 import {
   type BundleSource,
   canonicalJson,
+  type DirectPartialWrite,
+  type DirectSnapshotReason,
+  type RestorePointUnavailable,
   type RunResultBundle,
   TERMINAL_RUN_STATUSES,
   VerificationReport,
@@ -32,6 +35,7 @@ export interface RunEvidenceRow {
   end_tree: string | null;
   end_confirmed: number;
   direct_json: string | null;
+  owner_unconfirmed: number;
 }
 export async function retainedRunStart(db: Db, row: RunEvidenceRow, root: string | null) {
   if (!root || !row.start_tree) return null;
@@ -49,7 +53,11 @@ export async function retainedRunStart(db: Db, row: RunEvidenceRow, root: string
   return actual === row.start_tree ? actual : null;
 }
 
-type DirectPaths = { incomplete: boolean; files: JoinPath[] };
+export type DirectPaths = {
+  incomplete: boolean;
+  files: JoinPath[];
+  restorePointUnavailable?: RestorePointUnavailable;
+};
 export function readDirectObservations(db: Db, row: RunEvidenceRow): DirectPaths {
   const commands = db
     .prepare<
@@ -57,7 +65,7 @@ export function readDirectObservations(db: Db, row: RunEvidenceRow): DirectPaths
       {
         changes: string | null;
         confirmed: number | null;
-        unavailable: string | null;
+        unavailable: RestorePointUnavailable | null;
         identity: string | null;
       }
     >(`SELECT json_extract(c.owner_json,'$.directChanges') changes,
@@ -68,8 +76,10 @@ export function readDirectObservations(db: Db, row: RunEvidenceRow): DirectPaths
     .all(row.session_id, row.run_id);
   const paths = new Map<string, JoinPath>(),
     gaps = new Set<string>();
+  const unavailable = commands.find((c) => c.unavailable)?.unavailable;
+  if (unavailable) return { incomplete: true, files: [], restorePointUnavailable: unavailable };
   for (const c of commands) {
-    if (!c.changes || !c.confirmed || c.unavailable || c.identity !== row.original_id)
+    if (!c.changes || !c.confirmed || c.identity !== row.original_id)
       return { incomplete: true, files: [] };
     for (const entry of JSON.parse(c.changes) as JoinPath[]) {
       const prior = paths.get(entry.path);
@@ -85,6 +95,75 @@ export function readDirectObservations(db: Db, row: RunEvidenceRow): DirectPaths
   };
 }
 const order = (a: string, b: string) => Buffer.compare(Buffer.from(a), Buffer.from(b));
+export type DirectRunSnapshot =
+  | { kind: 'snapshot'; from: string; to: string; partial: DirectPartialWrite[] }
+  | { kind: 'unavailable'; reason: DirectSnapshotReason };
+export function readDirectRunSnapshot(
+  db: Db,
+  sessionId: string,
+  runId: string | null,
+): DirectRunSnapshot {
+  const commands = db
+    .prepare<
+      [string, string | null, string | null],
+      {
+        beforeTree: string;
+        afterTree: string | null;
+        createdAt: string;
+        updatedAt: string;
+        confirmed: number | null;
+        unavailable: RestorePointUnavailable | null;
+      }
+    >(`SELECT before_tree beforeTree,after_tree afterTree,created_at createdAt,updated_at updatedAt,
+    json_extract(report_json,'$.cleanupConfirmed') confirmed,json_extract(plan_json,'$.restorePointUnavailable') unavailable
+    FROM command_operations WHERE session_id=? AND (? IS NULL OR run_id=?)
+    AND json_extract(plan_json,'$.workspaceKind')='project_folder' ORDER BY rowid`)
+    .all(sessionId, runId, runId);
+  const first = commands[0],
+    last = commands.at(-1);
+  if (!first || !last) return { kind: 'unavailable', reason: 'no_command' };
+  const unavailable = commands.find((c) => c.unavailable)?.unavailable;
+  if (unavailable) return { kind: 'unavailable', reason: unavailable };
+  if (!last.confirmed || !last.afterTree) return { kind: 'unavailable', reason: 'not_confirmed' };
+  const writes = db
+    .prepare<
+      [string, string | null, string | null],
+      {
+        kind: 'write' | 'delete' | 'move';
+        path: string;
+        toPath: string | null;
+        beforeHash: string | null;
+        afterHash: string | null;
+        createdAt: string;
+        updatedAt: string;
+      }
+    >(`SELECT kind,path,to_path toPath,before_hash beforeHash,after_hash afterHash,created_at createdAt,updated_at updatedAt
+    FROM file_operations WHERE session_id=? AND (? IS NULL OR run_id=?) AND state='applied' AND workspace_ref_json IS NULL
+    ORDER BY created_at,rowid`)
+    .all(sessionId, runId, runId);
+  const before = new Map<string, string | null>(),
+    after = new Map<string, string | null>();
+  for (const w of writes) {
+    if (w.updatedAt <= first.createdAt) {
+      if (!before.has(w.path)) before.set(w.path, w.beforeHash);
+      if (w.toPath && !before.has(w.toPath)) before.set(w.toPath, null);
+    }
+    if (w.createdAt >= last.updatedAt) {
+      after.set(w.path, w.kind === 'write' ? w.afterHash : null);
+      if (w.toPath) after.set(w.toPath, w.afterHash);
+    }
+  }
+  const listed = (paths: Map<string, string | null>, at: DirectPartialWrite['at']) =>
+    [...paths]
+      .sort(([a], [b]) => order(a, b))
+      .map(([path, hash]): DirectPartialWrite => ({ path, at, hash }));
+  return {
+    kind: 'snapshot',
+    from: first.beforeTree,
+    to: last.afterTree,
+    partial: [...listed(before, 'before_first_command'), ...listed(after, 'after_last_command')],
+  };
+}
 export type TargetValidation<T> =
   | { status: 'current'; value: T }
   | { status: 'target_changed' | 'unavailable' };

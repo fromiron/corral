@@ -12,14 +12,14 @@ import {
   SequentialIdFactory,
 } from '@corral/testkit';
 import { expect, it, vi } from 'vitest';
-import { WorkspaceError, WorkspaceService } from '../src/files/service.ts';
+import { WorkspaceService } from '../src/files/service.ts';
 import { HarnessService } from '../src/harness/service.ts';
 import { PermissionSettings } from '../src/permission-settings.ts';
 
 const cases = [
-  { setting: 'trusted worktree', approvals: 0, questions: 1, trust: 0, total: 1 },
+  { setting: 'worktree', approvals: 0, questions: 1, trust: 0, total: 1 },
   { setting: 'direct folder', approvals: 0, questions: 1, trust: 0, total: 1 },
-  { setting: 'new project', approvals: 0, questions: 1, trust: 1, total: 2 },
+  { setting: 'new project', approvals: 0, questions: 1, trust: 0, total: 1 },
 ] as const;
 
 it.each(cases)(
@@ -59,17 +59,8 @@ it.each(cases)(
       const { sessionId } = created.session;
       const waits: string[] = [];
       await files.bind('default', repo);
-      if (expected.setting === 'new project') {
-        expect(files.sessionFiles(sessionId)).toEqual({ mode: 'none', reason: 'untrusted' });
-        try {
-          await files.createWorktree(sessionId, 'default');
-          throw new Error('untrusted worktree started');
-        } catch (error) {
-          if (!(error instanceof WorkspaceError) || error.code !== 'CAPABILITY_DENIED') throw error;
-          waits.push('trust');
-        }
-      }
-      await files.configure('default', { trusted: true });
+      if (expected.setting === 'new project')
+        expect(files.sessionFiles(sessionId)).toEqual({ mode: 'direct' });
       if (expected.setting !== 'direct folder') await files.createWorktree(sessionId, 'default');
       const definition = linearCorral(['writer']);
       definition.input = {
@@ -146,7 +137,7 @@ it.each(cases)(
       });
       const coordinator = new Coordinator({
         clock,
-        permissionDefaults: new PermissionSettings(db, files).defaults,
+        permissionDefaults: new PermissionSettings(db).defaults,
         timers: clock,
         ids,
         store,

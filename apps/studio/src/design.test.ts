@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { cn } from '@corral/react/components';
 import { describe, expect, it } from 'vitest';
 
@@ -19,7 +19,7 @@ function files(dir: string, ext: RegExp): string[] {
 
 const code = sources.flatMap((dir) => files(dir, /\.(tsx?|css)$/));
 const text = new Map(code.map((path) => [path, readFileSync(path, 'utf8')]));
-const where = (path: string) => relative(root, path);
+const where = (path: string) => relative(root, path).split(sep).join('/');
 /** Code that came from the design kit; rules for Corral's own call sites leave it as it is. */
 const kitPath = (path: string) =>
   /^packages\/react\/src\/(components\/(ui|agent|blocks|sidebar-app)\/|lib\/|hooks\/|icons\.ts$|tokens\.css$|components\/index\.ts$)/.test(

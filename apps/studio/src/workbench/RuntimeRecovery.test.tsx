@@ -44,9 +44,7 @@ function serverBlockers() {
 it('has a sentence in both catalogs for every blocker the server can send', () => {
   const blockers = serverBlockers();
   // The source still reads as this test expects it to.
-  expect(blockers).toEqual(
-    expect.arrayContaining(['already_resumed', 'checkpoint_corrupt', 'content_released']),
-  );
+  expect(blockers).toEqual(expect.arrayContaining(['already_resumed', 'checkpoint_corrupt']));
   for (const [locale, messages] of [
     ['en', en],
     ['ko', ko],
@@ -54,37 +52,6 @@ it('has a sentence in both catalogs for every blocker the server can send', () =
     const catalog = messages.RuntimeRecovery.blockers as Record<string, string>;
     const missing = blockers.filter((blocker) => !catalog[blocker]?.trim());
     expect({ locale, missing }).toEqual({ locale, missing: [] });
-  }
-});
-
-it('says why a checkpoint whose text was released cannot be continued', async () => {
-  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-  const checkpoint = {
-    checkpointId: 'checkpoint_1',
-    contextHash: 'a'.repeat(64),
-    tree: null,
-    runtime: 'pi-core',
-    createdAt: '2026-11-10T00:00:00Z',
-    ready: false,
-    blockers: ['content_released'],
-  } as unknown as RuntimeCheckpointView;
-  fixture.services = { workspaces: { runtimeCheckpoints: async () => [checkpoint] } };
-  for (const [locale, messages] of [
-    ['en', en],
-    ['ko', ko],
-  ] as const) {
-    const container = document.createElement('div');
-    const root = createRoot(container);
-    cleanups.push(async () => act(async () => root.unmount()));
-    await act(async () =>
-      root.render(
-        <IntlProvider locale={locale} messages={messages} timeZone="UTC">
-          <RuntimeRecovery runId="run_1" sessionId={null} />
-        </IntlProvider>,
-      ),
-    );
-    expect(container.textContent).toContain(messages.RuntimeRecovery.blockers.content_released);
-    expect(container.textContent).not.toContain('RuntimeRecovery.blockers');
   }
 });
 

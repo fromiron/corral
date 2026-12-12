@@ -9,7 +9,7 @@ import {
   fontWeights,
   Tooltip,
 } from '@corral/react/components';
-import { MessagesSquare } from '@corral/react/icons';
+import { MessagesSquare, Presentation } from '@corral/react/icons';
 import { useSearch } from '@tanstack/react-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -18,11 +18,10 @@ import { newCommandId } from '../../sessionActions.ts';
 import { ArchivedSessionNotice } from '../../workbench/ArchivedSessionNotice.tsx';
 import { sessionRunMode } from '../../workbench/autoChoice.ts';
 import { ChatView, placeChatRow } from '../../workbench/ChatView.tsx';
-import { MeetingContinue } from '../../workbench/MeetingContinue.tsx';
 import { MeetingHandoffLinks } from '../../workbench/MeetingHandoff.tsx';
 import {
   answerOrder,
-  continuedOrder,
+  limitLines,
   roundOrder,
   startedAnswer,
   stopLines,
@@ -54,9 +53,6 @@ import { MeetingMessage } from './MeetingMessage.tsx';
 
 type Round = MeetingView['rounds'][number];
 type Answer = Round['answers'][number];
-
-const lastContinue = (view: MeetingView) =>
-  view.rounds.findLast((round) => round.continued)?.commandId;
 
 const UNSETTLED = new Set(['waiting', 'running']);
 const sealed = (round: Round) =>
@@ -112,7 +108,8 @@ export function MeetingPage({
   const boardHeading = useRef<HTMLHeadingElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const focusCount = useRef(0);
-  const asking = useRef<string | null>(null);
+  const asking = useRef<{ key: string; commandId: string } | null>(null);
+  const [requestingMinutes, setRequestingMinutes] = useState(false);
   const showView = (next: 'chat' | 'board') => {
     if (next === 'board' && !board) setFreshFrom(seenCards);
     if (next === 'chat') setLinkOpen(false);
@@ -251,20 +248,26 @@ export function MeetingPage({
       gate?.focus({ preventScroll: true });
     });
   };
-  const askSecretary = async () => {
-    asking.current ??= newCommandId();
-    const commandId = asking.current;
+  const onSent = () => {
     setSent((count) => count + 1);
-    const result = await act(() =>
-      meetings.send(sessionId, {
-        kind: 'message',
-        text: t('summaryRequest'),
-        mentions: [SECRETARY_ID],
-        commandId,
-        mode,
-      }),
-    );
-    if (result?.ok) asking.current = null;
+    if (anchored) setDock({ sessionId, on: true });
+  };
+  const minutesDisabled = Boolean(active) || requestingMinutes || !view.rounds.length;
+  const askSecretary = async () => {
+    if (minutesDisabled) return;
+    const key = JSON.stringify([sessionId, mode, view.rounds.at(-1)?.roundId]);
+    if (asking.current?.key !== key) asking.current = { key, commandId: newCommandId() };
+    const { commandId } = asking.current;
+    setRequestingMinutes(true);
+    onSent();
+    try {
+      const result = await act(() =>
+        meetings.send(sessionId, { kind: 'request_minutes', commandId, mode }),
+      );
+      if (result?.ok) asking.current = null;
+    } finally {
+      setRequestingMinutes(false);
+    }
   };
   const minutesSummary = [
     [tb('pulse.candidate'), meetingCandidates(view).length],
@@ -308,20 +311,7 @@ export function MeetingPage({
           notes.raised.length > 0 ||
           Object.values(notes.counts).some((count) => count > 0));
       return [
-        ...(round.continued
-          ? [
-              {
-                id: `${round.roundId}:continued`,
-                order: continuedOrder(round, index),
-                content: (
-                  <p role="status" className="mb-5 text-caption text-muted-foreground">
-                    {t('continued')}
-                  </p>
-                ),
-              },
-            ]
-          : []),
-        ...(round.message === null
+        ...(round.message === null && round.selection?.reason !== 'request_minutes'
           ? []
           : [
               {
@@ -383,6 +373,37 @@ export function MeetingPage({
           : []),
       ];
     }),
+    ...limitLines(view).map(({ id, order, budget, chain }) => ({
+      id,
+      order,
+      content: budget ? (
+        <div
+          role="status"
+          className="mb-5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption"
+        >
+          <span className="text-muted-foreground">
+            {t(
+              budget.kind === 'total'
+                ? chain
+                  ? 'callAndMentionLimit'
+                  : 'callLimit'
+                : chain
+                  ? 'concurrentAndMentionLimit'
+                  : 'concurrentLimit',
+              { count: budget.limit },
+            )}
+          </span>
+          <Button variant="ghost" onClick={() => openBoard()}>
+            <Presentation />
+            {t('budgetBoard')}
+          </Button>
+        </div>
+      ) : (
+        <p role="status" className="mb-5 text-caption text-muted-foreground">
+          {t('chainLimit')}
+        </p>
+      ),
+    })),
     ...stopLines(view).map((stop) => ({
       id: `${stop.roundId}:stopped`,
       order: stop.order,
@@ -395,7 +416,12 @@ export function MeetingPage({
   ].sort((a, b) => a.order - b.order);
   return (
     <>
-      <MeetingActions session={session} board={board} onView={showView} />
+      <MeetingActions
+        session={session}
+        activeRoundId={active?.roundId ?? null}
+        board={board}
+        onView={showView}
+      />
       <div
         ref={stage}
         data-meeting-stage={board ? 'board' : 'chat'}
@@ -439,7 +465,7 @@ export function MeetingPage({
                     onChange={refresh}
                     link={trailLink}
                     onAskSecretary={view.rounds.length ? () => void askSecretary() : undefined}
-                    askDisabled={Boolean(active)}
+                    askDisabled={minutesDisabled}
                   />
                   <MeetingHandoffLinks sessionId={sessionId} meeting={view} onRediscuss={refresh} />
                 </>
@@ -465,31 +491,15 @@ export function MeetingPage({
             header={<ArchivedSessionNotice session={session} />}
             items={items}
             tray={
-              <>
-                {view.hold ? (
-                  <div data-pending-tray className="pb-4">
-                    <MeetingContinue
-                      // A hold is where the chain stopped and the continue before it: held again
-                      // at the same place after a continue, it is a new card with a new command.
-                      key={`${view.hold.after}/${lastContinue(view) ?? ''}`}
-                      hold={view.hold}
-                      continueChain={(commandId) =>
-                        meetings.continueChain(sessionId, { commandId })
-                      }
-                      onSettled={refresh}
-                    />
-                  </div>
-                ) : null}
-                {board ? null : (
-                  <DecisionStrip
-                    trail={trail}
-                    fresh={unseen}
-                    onJump={jump}
-                    onOpenBoard={() => openBoard()}
-                    onExpand={anchored && !railOpen ? dockRail : undefined}
-                  />
-                )}
-              </>
+              board ? null : (
+                <DecisionStrip
+                  trail={trail}
+                  fresh={unseen}
+                  onJump={jump}
+                  onOpenBoard={() => openBoard()}
+                  onExpand={anchored && !railOpen ? dockRail : undefined}
+                />
+              )
             }
             composer={
               <Composer
@@ -502,10 +512,9 @@ export function MeetingPage({
                   onStop: active
                     ? () => act(() => meetings.stop(sessionId, active.roundId))
                     : undefined,
-                  onSent: () => {
-                    setSent((count) => count + 1);
-                    if (anchored) setDock({ sessionId, on: true });
-                  },
+                  onSent,
+                  requestMinutes: askSecretary,
+                  minutesDisabled,
                   send: (request) => act(() => meetings.send(sessionId, request)),
                   sendQueued: () => act(() => meetings.sendQueued(sessionId)),
                   dropQueued: () => act(() => meetings.dropQueued(sessionId)),

@@ -30,7 +30,6 @@ vi.mock('../services.tsx', () => {
       bindingId: 'binding_1',
       projectId: 'project',
       path: '/folder',
-      trusted: true,
       missing: false,
       isGit: true,
       status: { branch: 'main', head: 'abc', changed: 0 },

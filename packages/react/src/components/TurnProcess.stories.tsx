@@ -269,7 +269,6 @@ export const ToolsAndDelegates: Story = {
     await userEvent.click(details);
     await expect(details).toHaveAttribute('aria-expanded', 'true');
     const card = canvas.getByRole('button', { name: /^read_document/ });
-    await userEvent.click(card);
     await expect(card).toHaveAttribute('aria-expanded', 'true');
     await waitFor(() => expect(canvas.getByText('Arguments')).toBeVisible());
     await expect(canvas.queryByText(ordinaryResponse)).toBeNull();

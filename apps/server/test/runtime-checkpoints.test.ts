@@ -266,25 +266,30 @@ it.each([false, true])(
         'after',
         4096,
       ).policy!;
-      const preview = (await restarted.runtimeCheckpoints(created.runId!))[0]!;
-      expect(preview.ready).toBe(false);
-      expect(preview.blockers).toContain('content_released');
+      expect(await restarted.runtimeCheckpoints(created.runId!)).toEqual([]);
       expect(restartedStore.getArtifactText(created.runId!, checkpoint!.contextRef)).toBeNull();
       expect(restartedStore.getArtifactText(created.runId!, checkpoint!.manifestRef)).toBeNull();
       for (const ref of previousBodies)
         if (ref) expect(restartedStore.getArtifactText(created.runId!, ref)).toBeNull();
+      expect(restarted.readCheckpointContext(created.runId!, checkpoint!.checkpointId)).toEqual({
+        checkpointId: checkpoint!.checkpointId,
+        executionId: checkpoint!.executionId,
+        attemptNo: checkpoint!.attemptNo,
+        contextBytes: checkpoint!.contextBytes,
+        bodyAvailable: false,
+      });
       const request = {
         commandId: 'continue_checkpoint',
         sourceRunId: created.runId!,
-        checkpointId: preview.checkpointId,
-        manifestHash: preview.manifestHash,
-        expectedSourceSeq: preview.sourceSeq,
+        checkpointId: checkpoint!.checkpointId,
+        manifestHash: checkpoint!.manifestHash,
+        expectedSourceSeq: restartedStore.getRun(created.runId!)!.projection.lastSeq,
       };
       const count = restarted.listRuns().length;
       const rejected = await restarted.resumeRuntime(request);
       expect(rejected.runId).toBeNull();
       expect(rejected.receipt.status).toBe('rejected');
-      expect(rejected.receipt.error?.message).toContain('released');
+      expect(rejected.receipt.error?.code).toBe('CAPABILITY_DENIED');
       expect(await restarted.resumeRuntime(request)).toEqual(rejected);
       expect(restarted.listRuns()).toHaveLength(count);
       expect(resumedStart).not.toHaveBeenCalled();

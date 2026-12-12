@@ -16,6 +16,7 @@ import {
   type AssistantMessage,
   type Context,
   createAssistantMessageEventStream,
+  getCurrentTools,
   type Message,
   type Model,
   normalizeContext,
@@ -59,6 +60,7 @@ import {
   withRequiredImages,
 } from './request-record.ts';
 import { managedRetryStream, streamedText } from './request-retry.ts';
+import { SessionHistory } from './session-history.ts';
 import {
   type AnswerAttachmentContent,
   corralToolResultContent,
@@ -68,6 +70,7 @@ import { normalizeUsage } from './usage.ts';
 import {
   adviseArguments,
   directiveText,
+  isClaimReportReply,
   parametersOf,
   parentQuestionsText,
   promptSections,
@@ -204,6 +207,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
     executionId = start.executionId;
     const head = { protocolVersion: PROTOCOL_VERSION, executionId: start.executionId };
     const advisor = start.assignment.kind === 'advisor';
+    const sessionHistory = new SessionHistory(start.conversation);
     const settle = (
       outcome: 'succeeded' | 'failed' | 'cancelled',
       error?: string,
@@ -213,6 +217,9 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
         type: 'settled',
         ...head,
         outcome,
+        ...(outcome === 'failed' && sessionHistory.failure
+          ? { contextPreparationFailed: sessionHistory.failure }
+          : {}),
         ...(error ? settledFailure(error) : {}),
         ...(finalTextModelCallId ? { finalTextModelCallId } : {}),
       });
@@ -273,6 +280,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
     let completionAccepted = false;
     let attemptedTools = false;
     let finalTextModelCallId: string | undefined;
+    let claimReplyModelCallId: string | undefined;
     const meter = new ContextMeter();
     let lastPrepared: Context | undefined;
     let measuredContext: ReturnType<typeof inspectContext> | null = null;
@@ -297,8 +305,8 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
       label: name,
       description: TOOL_TEXT[name],
       parameters: intents
-        ? withIntent(name, parametersOf(name, start), intentTools)
-        : parametersOf(name, start),
+        ? withIntent(name, parametersOf(name, start, 'provider'), intentTools)
+        : parametersOf(name, start, 'provider'),
       executionMode: 'sequential',
       ...(name === 'advise' ? { prepareArguments: adviseArguments as never } : {}),
       // Runs only after the host authorized this call; the host records tool.started.
@@ -377,15 +385,51 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
         const placed = new Set(directives.keys());
         const saved = await call({
           type: 'checkpoint_context',
-          value: checkpointContext(preparedContext, 'pi-core'),
+          ...checkpointContext(preparedContext, 'pi-core'),
         });
         if (saved.type !== 'runtime_checkpoint') throw new Error('runtime checkpoint refused');
-        preparedContext = pruneToolResults(preparedContext);
+        const restoredHistory = sessionHistory.restore(
+          normalizeContext({ messages: preparedContext.messages as Message[] }),
+        );
+        preparedContext = pruneToolResults({
+          ...preparedContext,
+          messages: restoredHistory.messages,
+        });
         const budget = contextBudgetLimitsFor(model);
         const hardLimit =
           model.contextWindow - (start.compaction?.reserveTokens ?? budget.requestHeadroom);
         const commandId = pendingCompaction;
         pendingCompaction = null;
+        const threshold = automaticCompactionThresholdFor({ hardLimit });
+        const sourceContext = normalizeContext({ messages: preparedContext.messages as Message[] });
+        const historyPlan = sessionHistory.plan(sourceContext, hardLimit);
+        let inputTokens = meter.measure(preparedContext, model).tokens;
+        if (
+          !commandId &&
+          !forceCompaction &&
+          inputTokens > threshold &&
+          getCurrentTools(preparedContext.messages).some((tool) => tool.name === 'report_claims')
+        ) {
+          const withoutClaimTool = {
+            ...preparedContext,
+            ...(preparedContext.tools
+              ? { tools: preparedContext.tools.filter((tool) => tool.name !== 'report_claims') }
+              : {}),
+            messages: preparedContext.messages.map((message) =>
+              message.role === 'system' && message.toolsAdded
+                ? {
+                    ...message,
+                    toolsAdded: message.toolsAdded.filter((tool) => tool.name !== 'report_claims'),
+                  }
+                : message,
+            ),
+          };
+          const withoutClaimToolTokens = meter.measure(withoutClaimTool, model).tokens;
+          if (withoutClaimToolTokens <= threshold) {
+            preparedContext = withoutClaimTool;
+            inputTokens = withoutClaimToolTokens;
+          }
+        }
         const beforeHash = createHash('sha256')
           .update(canonicalJson(JSON.parse(JSON.stringify(preparedContext.messages))))
           .digest('hex');
@@ -400,12 +444,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
             report: { ...owner, phase: 'started', beforeHash, modelCallIds: [] },
           });
         try {
-          if (
-            owner ||
-            forceCompaction ||
-            meter.measure(preparedContext, model).tokens >
-              automaticCompactionThresholdFor({ hardLimit })
-          ) {
+          if (owner || forceCompaction || historyPlan || inputTokens > threshold) {
             if (!owner) {
               owner = {
                 commandId: `compaction.${++automaticCompactions}.${start.executionId}`,
@@ -416,71 +455,75 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
                 report: { ...owner, phase: 'started', beforeHash, modelCallIds: [] },
               });
             }
-            const region = selectCompactableRange(
-              preparedContext.messages,
-              forceCompaction ? 0 : (start.compaction?.keepRecentTokens ?? budget.keepRecentTokens),
-            );
+            const region = historyPlan
+              ? null
+              : selectCompactableRange(
+                  preparedContext.messages,
+                  forceCompaction
+                    ? 0
+                    : (start.compaction?.keepRecentTokens ?? budget.keepRecentTokens),
+                );
             forceCompaction = false;
-            if (!region) throw new Error('context cannot fit without dropping required input');
-            const summaryRequestId = `request_${++logicalRequests}`;
-            const compacted = await summarizeRegion(
-              normalizeContext({ messages: preparedContext.messages as Message[] }),
-              region,
-              (summary) =>
-                managedRetryStream({
-                  model,
-                  signal: cancellation.signal,
-                  open: async (retryIndex, attemptSignal) => {
-                    const record = requestRecord(
-                      summary,
-                      'compaction',
-                      'pi-core',
-                      [],
-                      protectedSections,
+            if (!region && !historyPlan)
+              throw new Error('context cannot fit without dropping required input');
+            const complete = (summary: Context) => {
+              const summaryRequestId = `request_${++logicalRequests}`;
+              return managedRetryStream({
+                model,
+                signal: cancellation.signal,
+                open: async (retryIndex, attemptSignal) => {
+                  const record = requestRecord(
+                    summary,
+                    'compaction',
+                    'pi-core',
+                    [],
+                    protectedSections,
+                  );
+                  const grant = await call({
+                    type: 'prepare_request',
+                    logicalRequestId: summaryRequestId,
+                    retryIndex,
+                    record,
+                  });
+                  if (grant.type !== 'permit' || cancelled) throw new Error('compaction refused');
+                  summaryCalls.push(grant.modelCallId);
+                  try {
+                    return accountModelStream(
+                      await sendRequest(grant, model, summary, { signal: attemptSignal }, false),
+                      (response) => {
+                        port.send({
+                          type: 'observe',
+                          ...head,
+                          modelCallId: grant.modelCallId,
+                          text: textOf(response),
+                          ...normalizeUsage(response),
+                          ...(unfinished(response) ? { failed: true } : {}),
+                        });
+                      },
                     );
-                    const grant = await call({
-                      type: 'prepare_request',
-                      logicalRequestId: summaryRequestId,
-                      retryIndex,
-                      record,
+                  } catch (error) {
+                    port.send({
+                      type: 'observe',
+                      ...head,
+                      modelCallId: grant.modelCallId,
+                      text: '',
+                      usage: {
+                        inputTokens: null,
+                        outputTokens: null,
+                        cachedInputTokens: null,
+                        reasoningTokens: null,
+                      },
+                      rawUsage: null,
+                      failed: true,
                     });
-                    if (grant.type !== 'permit' || cancelled) throw new Error('compaction refused');
-                    summaryCalls.push(grant.modelCallId);
-                    try {
-                      return accountModelStream(
-                        await sendRequest(grant, model, summary, { signal: attemptSignal }, false),
-                        (response) => {
-                          port.send({
-                            type: 'observe',
-                            ...head,
-                            modelCallId: grant.modelCallId,
-                            text: textOf(response),
-                            ...normalizeUsage(response),
-                            ...(unfinished(response) ? { failed: true } : {}),
-                          });
-                        },
-                      );
-                    } catch (error) {
-                      port.send({
-                        type: 'observe',
-                        ...head,
-                        modelCallId: grant.modelCallId,
-                        text: '',
-                        usage: {
-                          inputTokens: null,
-                          outputTokens: null,
-                          cachedInputTokens: null,
-                          reasoningTokens: null,
-                        },
-                        rawUsage: null,
-                        failed: true,
-                      });
-                      throw error;
-                    }
-                  },
-                }).result(),
-              Date.now,
-            );
+                    throw error;
+                  }
+                },
+              }).result();
+            };
+            const compacted = historyPlan
+              ? await sessionHistory.compact(sourceContext, historyPlan, complete, Date.now)
+              : await summarizeRegion(sourceContext, region!, complete, Date.now);
             const currentState = await call({ type: 'get_protected_context' });
             if (currentState.type !== 'protected_context')
               throw new Error('protected context refused');
@@ -505,8 +548,11 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
             if (meter.measure(restored, model).tokens >= hardLimit)
               throw new Error('compacted context still exceeds model capacity');
             preparedContext = { ...preparedContext, messages: restored.messages };
-            await call({
+            const checkpoint =
+              historyPlan && typeof compacted.summary !== 'string' ? compacted.summary : undefined;
+            const confirmation = await call({
               type: 'compaction_report',
+              ...(checkpoint ? { summary: checkpoint } : {}),
               report: {
                 ...owner,
                 phase: 'completed',
@@ -517,6 +563,8 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
                 modelCallIds: summaryCalls,
               },
             });
+            if (confirmation.type !== 'ack') throw new Error('compaction report refused');
+            if (checkpoint) sessionHistory.accept(checkpoint);
             rebased = true;
           }
         } catch (error) {
@@ -533,7 +581,8 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
               },
             });
           // Only a manual compaction's failure leaves the request to go on uncompacted.
-          if (owner.trigger === 'automatic') throw error;
+          if (owner.trigger === 'automatic')
+            throw historyPlan && !cancelled ? sessionHistory.refuse() : error;
         }
         // Directives that arrived during preparation (a summary call, say) still go in now.
         preparedContext = withDirectives(preparedContext, placed);
@@ -544,6 +593,11 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
           type: 'prepare_request',
           logicalRequestId,
           retryIndex,
+          ...(getCurrentTools(preparedContext.messages).some(
+            (tool) => tool.name === 'report_claims',
+          )
+            ? { claimReportOffered: true }
+            : {}),
           presentQuestionIds: presentQuestionIds(
             protectedSections.find((section) => section.name === 'corral_state')?.text,
           ),
@@ -630,6 +684,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
       options?: SimpleStreamOptions,
       checkUserSources = true,
     ): ReturnType<StreamFn> {
+      sessionHistory.assertFits(context, !checkUserSources);
       const measured = inspectContext(context);
       const answers = checkUserSources ? requiredAnswers : [];
       if (checkUserSources) lastPrepared = context;
@@ -657,7 +712,12 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
         await unfencedSent;
       };
       const chosen = reasoningRequest(m, options, active?.reasoning);
-      const outputCap = active ? requestOutputCap(chosen.model, active.maxOutputTokens) : undefined;
+      const outputCap = active
+        ? requestOutputCap(
+            chosen.model,
+            Math.min(active.maxOutputTokens, sessionHistory.summaryOutputLimit ?? Infinity),
+          )
+        : undefined;
       const stream = deps.streamFn(chosen.model, normalizeContext(context), {
         ...chosen.options,
         maxRetries: 0,
@@ -901,12 +961,18 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
               start.tools.includes(part.name)
             ),
         );
+        const finalReply = start.role.answer === 'final_reply';
+        const hasText = Boolean(textOf(message).trim());
         finalTextModelCallId =
-          message.stopReason === 'stop' &&
-          textOf(message).trim() &&
-          (start.role.answer === 'final_reply' || !attemptedTools)
-            ? permit.modelCallId
+          message.stopReason === 'stop' && (finalReply || !attemptedTools)
+            ? hasText
+              ? permit.modelCallId
+              : finalReply && !message.content.some((part) => part.type === 'toolCall')
+                ? claimReplyModelCallId
+                : undefined
             : undefined;
+        claimReplyModelCallId =
+          finalReply && isClaimReportReply(message) ? permit.modelCallId : undefined;
         const { usage, rawUsage } = normalizeUsage(message);
         const cut =
           latest?.cut === true &&
@@ -983,7 +1049,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
     if (!cancelled && !completionAccepted && last?.stopReason === 'stop' && lastPrepared)
       await call({
         type: 'checkpoint_context',
-        value: checkpointContext({ messages: [...lastPrepared.messages, last] }, 'pi-core'),
+        ...checkpointContext({ messages: [...lastPrepared.messages, last] }, 'pi-core'),
       });
     if (pendingCompaction && !cancelled)
       await call({

@@ -254,17 +254,6 @@ it.each([
     'Public repository. Anyone can open captures uploaded here.',
     'This GitHub sign-in cannot push to the repository.',
   ],
-  [
-    'an untrusted project',
-    inspection({
-      visibility: null,
-      canPush: null,
-      branchState: 'unknown',
-      errorReason: 'untrusted_project',
-    }),
-    null,
-    'Trust the project source folder to upload captures.',
-  ],
 ])('checks again and reports %s apart from the visibility', async (_name, found, fact, refusal) => {
   const checkPrImages = vi.fn(async () => ({ config: SAME, inspection: found }));
   const f = await mount(SAME, { checkPrImages });

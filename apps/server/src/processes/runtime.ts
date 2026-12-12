@@ -179,11 +179,10 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
   }
 
   read(operationId: string, offset = 0, limit = 8192) {
-    const operation = this.operations.get(operationId);
-    if (!operation) return null;
+    if (!this.operations.has(operationId)) return null;
     if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid output offset');
-    if (!operation.output) return { text: '', nextOffset: 0, truncated: false };
-    const output = operation.report?.output ?? operation.output.snapshot();
+    const output = this.outputSnapshot(operationId);
+    if (!output) return { text: '', nextOffset: 0, truncated: false };
     const text = output.text.slice(offset, offset + Math.max(1, Math.min(8192, limit)));
     return {
       text,
@@ -191,6 +190,11 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
       bytes: output.bytes,
       truncated: output.truncated,
     };
+  }
+
+  outputSnapshot(operationId: string): CommandReport['output'] | undefined {
+    const operation = this.operations.get(operationId);
+    return operation?.report?.output ?? operation?.output?.snapshot();
   }
 
   /** The live process group leader, while the command runs. */

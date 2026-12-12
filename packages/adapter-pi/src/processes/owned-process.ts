@@ -8,16 +8,22 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import {
   confirmOwnedProcessCleanup,
+  type HostProcessReservation,
   registerOwnedProcessReservation,
+  reserveBackgroundProcessGroup,
   reserveHostProcessGroup,
 } from './capacity.ts';
 import { prepareWindowsCommand, resolveWindowsExecutable } from './windows-command.ts';
 
 export {
+  BackgroundProcessCapacityError,
+  backgroundProcessSlotsFree,
   confirmOwnedProcessCleanup,
   HostProcessCapacityError,
   type HostProcessReservation,
+  hasBackgroundProcessReservations,
   hasOwnedProcessReservations,
+  reserveBackgroundProcessGroup,
   reserveHostProcessGroup,
   restoreHostProcessGroupReservation,
 } from './capacity.ts';
@@ -75,8 +81,9 @@ export function spawnOwnedProcess(
   executable: string,
   args: readonly string[] = [],
   options: SpawnOptions = {},
+  reserve: () => HostProcessReservation = reserveHostProcessGroup,
 ): ChildProcess {
-  const reservation = reserveHostProcessGroup();
+  const reservation = reserve();
   try {
     const child = spawnUnmeteredOwnedProcess(executable, args, options);
     if (child.pid) registerOwnedProcessReservation(child.pid, reservation);
@@ -86,6 +93,14 @@ export function spawnOwnedProcess(
     reservation.releaseConfirmed();
     throw error;
   }
+}
+
+export function spawnBackgroundProcess(
+  executable: string,
+  args: readonly string[] = [],
+  options: SpawnOptions = {},
+): ChildProcess {
+  return spawnOwnedProcess(executable, args, options, reserveBackgroundProcessGroup);
 }
 
 function spawnUnmeteredOwnedProcess(

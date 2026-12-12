@@ -14,7 +14,7 @@ export function useRunHeadCarriesControls(): boolean {
 
 /**
  * The stop command (palette, `/stop`, its shortcut) as the session frame routes it: true when
- * the run tab head carrying the run's controls took it (it asks), false when the composer is
- * to ask, the conversation having been brought forward first if it had to be.
+ * the run tab head carrying the run's controls took it, false when the composer is to take
+ * it, the conversation having been brought forward first if it had to be.
  */
 export const StopCommandContext = createContext<(() => boolean) | null>(null);

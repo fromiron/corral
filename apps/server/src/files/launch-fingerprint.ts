@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
+import { constants, existsSync } from 'node:fs';
 import { access, open, realpath, stat } from 'node:fs/promises';
-import { delimiter, isAbsolute, join, relative, resolve } from 'node:path';
+import { delimiter, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
 import { canonicalJson, type RegisteredCheck } from '@corral/contracts';
 import { isolatedCheckLaunch } from './check-isolation.ts';
+import { git } from './git.ts';
 
 const LOCKFILES = [
   'package.json',
@@ -23,7 +24,7 @@ const missing = (error: unknown) =>
     (error as NodeJS.ErrnoException).code ?? '',
   );
 
-async function fileHash(path: string, maxBytes = 256 * 1024 * 1024) {
+export async function fileHash(path: string, maxBytes = 256 * 1024 * 1024) {
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const info = await handle.stat();
@@ -44,19 +45,22 @@ async function fileHash(path: string, maxBytes = 256 * 1024 * 1024) {
   }
 }
 
-async function executablePath(command: string, root: string) {
+export async function executablePath(
+  command: string,
+  root: string,
+  environment?: NodeJS.ProcessEnv,
+) {
+  const env = environment ?? process.env;
   const candidates =
     command.includes('/') || command.includes('\\') || isAbsolute(command)
       ? [resolve(root, command)]
-      : (process.env.PATH ?? '/usr/bin:/bin')
+      : (env.PATH ?? '/usr/bin:/bin')
           .split(delimiter)
           .filter(Boolean)
           .flatMap((directory) => {
-            const base = join(directory, command);
+            const base = environment ? resolve(root, directory, command) : join(directory, command);
             return process.platform === 'win32' && !/\.[A-Za-z]+$/.test(command)
-              ? (process.env.PATHEXT ?? '.EXE;.CMD;.BAT')
-                  .split(';')
-                  .map((ext) => base + ext.toLowerCase())
+              ? (env.PATHEXT ?? '.EXE;.CMD;.BAT').split(';').map((ext) => base + ext.toLowerCase())
               : [base];
           });
   for (const candidate of candidates) {
@@ -86,10 +90,7 @@ export async function launchFingerprint(
     }),
   );
   const files: Record<string, string | null> = {};
-  for (const name of new Set([
-    ...LOCKFILES,
-    ...command.argv.slice(1).filter((arg) => !arg.startsWith('-')),
-  ])) {
+  for (const name of launchInputs(command)) {
     const path = resolve(root, name);
     try {
       const resolved = await realpath(path);
@@ -112,6 +113,87 @@ export async function launchFingerprint(
       ...(external.length ? { external } : {}),
       nodeVersion: process.version,
     }),
+  };
+}
+
+const launchInputs = (command: RegisteredCheck) =>
+  new Set([...LOCKFILES, ...command.argv.slice(1).filter((arg) => !arg.startsWith('-'))]);
+const inTree = (path: string) => !isAbsolute(path) && /[\\/]/.test(path);
+
+const treePath = (name: string) => normalize(name).split(sep).filter(Boolean).join('/');
+
+async function treeHashes(directory: string, tree: string, names: Iterable<string>) {
+  const paths = new Map<string, string>();
+  for (const name of names) {
+    const path = treePath(name);
+    if (path && path !== '.' && path !== '..' && !path.startsWith('../')) paths.set(name, path);
+  }
+  const listed = paths.size
+    ? await git(directory, [
+        '--no-replace-objects',
+        '--literal-pathspecs',
+        'ls-tree',
+        '-z',
+        tree,
+        '--',
+        ...new Set(paths.values()),
+      ])
+    : null;
+  const entries = new Map<string, { mode: string; type: string; object: string }>();
+  for (const line of listed?.stdout.toString().split('\0') ?? []) {
+    const [, mode, type, object, path] = /^(\d{6}) (\w+) ([a-f0-9]+)\t(.*)$/s.exec(line) ?? [];
+    if (mode && type && object && path) entries.set(path, { mode, type, object });
+  }
+  const found = new Map<string, { mode: string; hash: string } | null>();
+  for (const [name, path] of paths) {
+    const entry = entries.get(path);
+    if (!entry) found.set(name, null);
+    else if (entry.mode === '120000') throw new Error('launch input is a link in the tree');
+    else if (entry.type === 'blob') {
+      const bytes = await git(directory, [
+        '--no-replace-objects',
+        'cat-file',
+        'blob',
+        entry.object,
+      ]);
+      found.set(name, {
+        mode: entry.mode,
+        hash: createHash('sha256').update(bytes.stdout).digest('hex'),
+      });
+    }
+  }
+  return found;
+}
+
+export async function treeLaunchFingerprint(
+  sourceDirectory: string,
+  tree: string,
+  revision: number,
+  command: RegisteredCheck,
+) {
+  const program = command.argv[0] as string;
+  const inputs = [...launchInputs(command)];
+  for (const name of inputs)
+    if (isAbsolute(name) && existsSync(name))
+      throw new Error('launch input is outside the worktree scope');
+  const found = await treeHashes(sourceDirectory, tree, [
+    ...inputs.filter((name) => !isAbsolute(name)),
+    ...(inTree(program) ? [program] : []),
+  ]);
+  const inside = found.get(program);
+  if (inTree(program) && inside?.mode !== '100755')
+    throw new Error('registered executable is unavailable');
+  const executable = inTree(program)
+    ? inside?.hash
+    : await fileHash(await executablePath(program, sourceDirectory));
+  const files: Record<string, string | null> = {};
+  for (const name of inputs) {
+    const entry = isAbsolute(name) ? null : found.get(name);
+    if (entry) files[name] = entry.hash;
+    else if (entry === null && LOCKFILES.includes(name)) files[name] = null;
+  }
+  return {
+    fingerprint: hash({ revision, command, executable, files, nodeVersion: process.version }),
   };
 }
 

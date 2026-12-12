@@ -6,7 +6,6 @@ import {
   type EmptyViewAction,
   fontWeights,
   Input,
-  Switch,
   TermHint,
   Textarea,
 } from '@corral/react/components';
@@ -99,7 +98,7 @@ export function useBinding(projectId: string | null) {
   return { binding: current?.binding, failed: current?.failed ?? null, reload };
 }
 
-/** The project's linked folder, its trust and checks (project page). */
+/** The project's linked folder and its checks (project page). */
 export function WorkFolderSection({ projectId }: { projectId: string }) {
   const t = useTranslations('Files');
   const { workspaces, mode } = useServices();
@@ -240,56 +239,41 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
               {t('unlink')}
             </Button>
           </section>
-          <div className="settings-row flex-col items-start gap-1">
-            <Switch
-              label={binding.isGit ? t('trust') : t('trustFolderSwitch')}
-              checked={binding.trusted}
-              onToggle={() =>
-                void act(() => workspaces.configure(projectId, { trusted: !binding.trusted }))
-              }
+          <section className="settings-surface flex flex-col gap-3">
+            <div>
+              <h3 className="text-subtitle" style={{ fontVariationSettings: fontWeights.semibold }}>
+                {t('checksHeading')}
+              </h3>
+              <p className="mt-1 text-caption text-muted-foreground">{t('checksHint')}</p>
+            </div>
+            <Textarea
+              rows={3}
+              value={checks ?? formatChecks(binding.verifyCommands)}
+              placeholder={t('checksPlaceholder')}
+              onChange={(e) => setChecks(e.target.value)}
+              spellCheck={false}
+              aria-label={t('checksHeading')}
+              className="font-mono"
             />
-            <p className="text-caption">{binding.isGit ? t('trustHint') : t('trustFolderHint')}</p>
-          </div>
-          {binding.trusted ? (
-            <section className="settings-surface flex flex-col gap-3">
-              <div>
-                <h3
-                  className="text-subtitle"
-                  style={{ fontVariationSettings: fontWeights.semibold }}
-                >
-                  {t('checksHeading')}
-                </h3>
-                <p className="mt-1 text-caption text-muted-foreground">{t('checksHint')}</p>
-              </div>
-              <Textarea
-                rows={3}
-                value={checks ?? formatChecks(binding.verifyCommands)}
-                placeholder={t('checksPlaceholder')}
-                onChange={(e) => setChecks(e.target.value)}
-                spellCheck={false}
-                aria-label={t('checksHeading')}
-                className="font-mono"
-              />
-              <Button
-                variant="tertiary"
-                type="button"
-                disabled={checks === null}
-                onClick={() =>
-                  void act(async () => {
-                    await workspaces.configure(projectId, {
-                      verifyCommands: parseChecks(checks ?? ''),
-                    });
-                    readSharedConfigAgain();
-                    setChecks((current) => (current === checks ? null : current));
-                  })
-                }
-                className="self-start"
-              >
-                {t('saveChecks')}
-              </Button>
-            </section>
-          ) : null}
-          {binding.trusted && mode === 'server' ? (
+            <Button
+              variant="tertiary"
+              type="button"
+              disabled={checks === null}
+              onClick={() =>
+                void act(async () => {
+                  await workspaces.configure(projectId, {
+                    verifyCommands: parseChecks(checks ?? ''),
+                  });
+                  readSharedConfigAgain();
+                  setChecks((current) => (current === checks ? null : current));
+                })
+              }
+              className="self-start"
+            >
+              {t('saveChecks')}
+            </Button>
+          </section>
+          {mode === 'server' ? (
             <section className="settings-surface flex flex-col gap-3">
               <h3 className="text-subtitle" style={{ fontVariationSettings: fontWeights.semibold }}>
                 {t('setupHeading')}
@@ -437,8 +421,8 @@ export function WorkingCopyPanel({
       setBusy(false);
     }
   };
-  // Without a copy this is an empty view with its one next step: link the folder, trust it,
-  // or make the copy.
+  // Without a copy this is an empty view with its one next step: link the folder or make the
+  // copy.
   if (!worktree) {
     const folderSettings = <Link {...navigation.link('workspace', projectId)} />;
     // The button names the commit the copy starts from. The one thing it cannot say is that
@@ -448,31 +432,29 @@ export function WorkingCopyPanel({
       ? { text: t('noFolder'), action: { label: t('openFolderSettings'), render: folderSettings } }
       : !binding.isGit
         ? { text: t('notGitCopy'), action: { label: tc('makeCopy'), disabled: true } }
-        : !binding.trusted
-          ? { text: t('notTrusted'), action: { label: t('openTrust'), render: folderSettings } }
-          : {
-              ...(left > 0 ? { text: t('createHint', { changed: left }) } : {}),
-              action: {
-                label: baseRef
-                  ? tc('makeCopy')
-                  : t('create', { head: binding.status?.head ?? 'HEAD' }),
-                before: (
-                  <GitBranchPicker
-                    key={sessionId}
-                    scope={{ kind: 'project', id: projectId }}
-                    value={baseRef}
-                    onChange={(ref) => {
-                      setSelectedBase({ sessionId, ref });
-                      setError(null);
-                    }}
-                    original
-                    disabled={busy}
-                  />
-                ),
-                disabled: busy,
-                onClick: () => void act(() => createFromBranch(workspaces, sessionId, baseRef)),
-              },
-            };
+        : {
+            ...(left > 0 ? { text: t('createHint', { changed: left }) } : {}),
+            action: {
+              label: baseRef
+                ? tc('makeCopy')
+                : t('create', { head: binding.status?.head ?? 'HEAD' }),
+              before: (
+                <GitBranchPicker
+                  key={sessionId}
+                  scope={{ kind: 'project', id: projectId }}
+                  value={baseRef}
+                  onChange={(ref) => {
+                    setSelectedBase({ sessionId, ref });
+                    setError(null);
+                  }}
+                  original
+                  disabled={busy}
+                />
+              ),
+              disabled: busy,
+              onClick: () => void act(() => createFromBranch(workspaces, sessionId, baseRef)),
+            },
+          };
     const view = {
       title: t('noCopyTitle'),
       titleAction: <TermHint term="paddock" firstLine />,

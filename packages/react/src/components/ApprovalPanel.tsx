@@ -34,6 +34,7 @@ import { RecipeStatusPanel, recipeStatusShown } from './RecipeStatusPanel.tsx';
 import {
   RequestAreaContext,
   RequestCardHead,
+  RequestPageContext,
   requestCard,
   useRequestOwner,
 } from './RequestCard.tsx';
@@ -226,6 +227,7 @@ export function ApprovalPanel({
   const artifacts = useStore(session, (s) => s.projection?.artifacts);
   const owner = useRequestOwner(session);
   const inArea = useContext(RequestAreaContext);
+  const page = useContext(RequestPageContext);
   const toolCalls = useStore(session, (s) => s.projection?.toolCalls);
   const nodes = useStore(session, (s) => s.definition?.nodes);
   const tTurn = useTranslations('Turn');
@@ -262,7 +264,8 @@ export function ApprovalPanel({
   // The criteria a decision about versions is judged by; a run limit and a tool call have none.
   const criteriaId = approvals.find((a) => !a.limit && !a.tool)?.criteriaVersionId;
   const criteria = useStore(session, (s) => (criteriaId ? s.artifactTexts[criteriaId] : undefined));
-  const [busy, setBusy] = useState(false);
+  const [sending, setBusy] = useState(false);
+  const busy = sending || Boolean(page?.held);
   const [refused, setRefused] = useState<Receipt | null>(null);
   const [toolPlans, setToolPlans] = useState<Record<string, ToolPermissionPlan | null>>({});
   const [checkPlans, setCheckPlans] = useState<Record<string, CheckPlan | null>>({});
@@ -462,6 +465,7 @@ export function ApprovalPanel({
     decision: 'approve' | 'reject',
     options?: { routeId?: string; scope?: 'conversation' },
   ) => {
+    if (busy) return;
     // Focus in this decision's card is handed on when the card leaves.
     handoff.current = document.activeElement?.closest(`[data-approval="${approvalId}"]`)
       ? handedFrom(approvalId)
@@ -668,6 +672,7 @@ export function ApprovalPanel({
             key={approval.approvalId}
             data-testid={`approval-${approval.approvalId}`}
             data-approval={approval.approvalId}
+            hidden={!!page && (page.kind !== 'approval' || page.id !== approval.approvalId)}
             role="article"
             {...(compact
               ? { 'aria-label': headingText(approval) }
@@ -704,6 +709,7 @@ export function ApprovalPanel({
             key={approval.approvalId}
             data-testid={`approval-${approval.approvalId}`}
             data-approval={approval.approvalId}
+            hidden={!!page && (page.kind !== 'approval' || page.id !== approval.approvalId)}
             role="article"
             // Named by its own title: several waiting cards are told apart.
             {...(compact
@@ -740,14 +746,7 @@ export function ApprovalPanel({
             )}
             <div className={compact ? 'flex min-w-0 flex-col gap-2 px-3 pb-2' : requestCard.body}>
               {approval.tool?.purpose === 'tool' ? (
-                <>
-                  <PermissionDetails plan={toolPlans[approval.tool.bodyRef]} />
-                  {approval.tool.restorePointUnavailable ? (
-                    <p data-no-restore-point="" className="text-warning">
-                      {t(`noRestorePoint.${approval.tool.restorePointUnavailable}`)}
-                    </p>
-                  ) : null}
-                </>
+                <PermissionDetails plan={toolPlans[approval.tool.bodyRef]} />
               ) : approval.tool ? (
                 <div className="flex min-w-0 flex-col gap-1">
                   {checkPlans[approval.tool.bodyRef] ? (
@@ -845,7 +844,7 @@ export function ApprovalPanel({
             ) : null}
           </AgentCard>
         ))}
-        {!readOnly && plain.length >= 2 ? (
+        {!page && !readOnly && plain.length >= 2 ? (
           <span className="flex justify-end">
             <Button
               variant="secondary"

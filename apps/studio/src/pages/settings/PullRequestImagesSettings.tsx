@@ -35,7 +35,13 @@ const configOf = (draft: Draft): PullRequestImagesConfig =>
           branch: draft.branch.trim(),
         };
 
-export function PullRequestImagesSettings({ projectId }: { projectId: string }) {
+export function PullRequestImagesSettings({
+  projectId,
+  onConfig,
+}: {
+  projectId: string;
+  onConfig?: (config: PullRequestImagesConfig) => void;
+}) {
   const t = useTranslations('PullRequestImages');
   const reasonText = useImageReason();
   const heading = useId();
@@ -69,6 +75,7 @@ export function PullRequestImagesSettings({ projectId }: { projectId: string }) 
     try {
       const result = await runTask(() => automation.savePrImages(projectId, configOf(next)));
       setSaved(result.config);
+      onConfig?.(result.config);
       setDraft(null);
       setInspection(result.config.mode === 'off' ? null : result.inspection);
       return true;
@@ -86,6 +93,7 @@ export function PullRequestImagesSettings({ projectId }: { projectId: string }) 
     try {
       const result = await runTask(() => automation.checkPrImages(projectId));
       setSaved(result.config);
+      onConfig?.(result.config);
       setInspection(result.config.mode === 'off' ? null : result.inspection);
     } catch (cause) {
       failure(cause);

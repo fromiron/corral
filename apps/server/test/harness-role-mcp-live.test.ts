@@ -97,7 +97,6 @@ async function setup(
     return result.body;
   };
   await call('/projects/default/workspace', { path: source }, 'PUT');
-  await call('/projects/default/workspace', { trusted: true }, 'PATCH');
   const config = await call('/harness/projects/default/mcp', {
     expectedRevision: 0,
     operationId: 'add-docs',
@@ -510,25 +509,6 @@ it.each(['stdio', 'http'] as const)(
   },
   120000,
 );
-
-it('one-flow refuses an untrusted folder before discovery and changes nothing', async () => {
-  const s = await setup(['researcher'], 'personal');
-  const input = await prepareAdd(s, addInput(s, 'untrusted_add'));
-  await s.call('/projects/default/workspace', { trusted: false }, 'PATCH');
-  let calls = 0;
-  s.fixture.delayTools(async () => {
-    calls++;
-  });
-  expect(await s.raw(addPath, input)).toMatchObject({
-    status: 403,
-    body: {
-      error: { code: 'REPOSITORY_TRUST_REQUIRED', recovery: { kind: 'review_repository_trust' } },
-    },
-  });
-  expect(calls).toBe(0);
-  expect((await s.call('/harness/projects/default/tools')).revision).toBe(1);
-  expect((await s.call('/harness/defaults/project/default')).revision).toBe(0);
-});
 
 it.each(['empty roles', 'sign in', 'no inventory'] as const)(
   'one-flow saves an honest incomplete result for %s',
@@ -962,7 +942,7 @@ it('one-flow makes the selected HTTP MCP callable from the direct folder and a P
 }, 120000);
 
 it.each(['working_copy', 'direct_folder'] as const)(
-  'one-flow starts reviewed repository stdio in the %s and records its content decision',
+  'one-flow runs repository stdio discovery unasked in the %s and leaves agent use to an accepted version',
   async (workspace) => {
     const s = await setup(['researcher'], 'personal');
     writeFileSync(
@@ -992,6 +972,7 @@ it.each(['working_copy', 'direct_folder'] as const)(
     const input = {
       ...base,
       sessionId,
+      roles: [...base.roles, { target: { kind: 'conversation_lead' }, allowTrustedNative: true }],
       draft: {
         name: 'Repository server',
         transport: 'stdio',
@@ -1001,63 +982,83 @@ it.each(['working_copy', 'direct_folder'] as const)(
         timeoutMs: 20000,
       },
     };
-    const saved = await s.call(addPath, await prepareAdd(s, input));
-    expect(saved).toMatchObject({
-      state: 'saved',
-      reason: 'needs_content_review',
-      discovery: { state: 'not_run', dispatched: false },
-    });
+    const preview = await s.call(addPath + '/preview', input);
+    expect(preview).toMatchObject({ workspace, needsContentReview: false });
+    const result = await s.call(addPath, { ...input, expectedState: preview.stateHash });
+    const name = 'mcp__' + result.serverId + '__echo';
     const status = await s.call('/projects/default/shared-config');
-    await s.call('/projects/default/shared-config/trust', { expectedHash: status.diskHash });
-    const resumed = {
-      ...input,
-      commandId: 'reviewed_inventory',
-      resumeOperationId: base.commandId,
-    };
-    const result = await s.call(addPath, await prepareAdd(s, resumed));
     expect(result).toMatchObject({
       state: 'usable',
-      serverId: saved.serverId,
+      workspace,
+      registration: { source: 'personal', created: true },
       discovery: {
+        state: 'listed',
         dispatched: true,
         contentEvidence: {
           source: 'repository',
-          digest: status.entries['mcp:' + saved.serverId].digest,
+          digest: status.entries['mcp:' + result.serverId].digest,
+          reviewRef: expect.stringMatching(/^unreviewed_/),
         },
       },
-      registration: { source: 'personal', created: false },
+      roles: [
+        { grantedTools: expect.arrayContaining([name]) },
+        { grantedTools: expect.arrayContaining([name]) },
+      ],
     });
     expect(existsSync(join(s.source, 'inventory-started'))).toBe(workspace === 'direct_folder');
     if (workspace === 'direct_folder') {
-      const name = 'mcp__' + result.serverId + '__echo';
-      s.fake.answerWith('Use the project tool.', { mcpCall: { name, args: {} } });
-      const run = await s.call('/runs', {
-        schemaVersion: '0.1',
-        commandId: 'direct_stdio',
-        corralId: s.corralId,
-        definitionRevision: 1,
-        sessionId,
-        mode: 'live',
-      });
-      const events: RunEvent[] = [];
-      cleanup.push(s.transport.subscribe(run.runId, 0, { onEvent: (e) => events.push(e) }));
-      const done = await waitForProjection(s.transport, run.runId, (p) =>
-        ['succeeded', 'failed', 'cancelled'].includes(p.status),
+      const use = async (commandId: string) => {
+        s.fake.answerWith('Use the project tool.', { mcpCall: { name, args: {} } });
+        const run = await s.call('/runs', {
+          schemaVersion: '0.1',
+          commandId,
+          corralId: s.corralId,
+          definitionRevision: 1,
+          sessionId,
+          mode: 'live',
+        });
+        const events: RunEvent[] = [];
+        cleanup.push(s.transport.subscribe(run.runId, 0, { onEvent: (e) => events.push(e) }));
+        const done = await waitForProjection(s.transport, run.runId, (p) =>
+          ['succeeded', 'failed', 'cancelled'].includes(p.status),
+        );
+        expect(done.status).toBe('succeeded');
+        const { executions } = await s.call('/runs/' + run.runId + '/registered-executions');
+        return { events: lifecycle(events, name), executions };
+      };
+      const unaccepted = await use('unaccepted_stdio');
+      expect(unaccepted.events).toEqual([]);
+      expect(unaccepted.executions).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            executionTrust: expect.objectContaining({
+              digest: result.discovery.contentEvidence.digest,
+              outcome: 'skipped_untrusted',
+              launchedCommand: null,
+            }),
+          }),
+        ]),
       );
-      expect(done.status).toBe('succeeded');
-      expect(lifecycle(events, name)).toEqual(
+      expect(existsSync(join(s.source, 'mcp-calls'))).toBe(false);
+      await s.call('/projects/default/shared-config/trust', { expectedHash: status.diskHash });
+      const accepted = await use('direct_stdio');
+      expect(accepted.events).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
             type: 'tool.authorized',
             payload: expect.objectContaining({
               basis: expect.any(Object),
-              contentEvidence: result.discovery.contentEvidence,
+              contentEvidence: {
+                source: 'repository',
+                digest: result.discovery.contentEvidence.digest,
+                reviewRef: expect.stringMatching(/^review_/),
+              },
             }),
           }),
         ]),
       );
       expect(existsSync(join(s.source, 'mcp-calls'))).toBe(true);
-      expect((await s.call('/runs/' + run.runId + '/registered-executions')).executions).toEqual(
+      expect(accepted.executions).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
             executionTrust: expect.objectContaining({
@@ -1242,7 +1243,7 @@ it('invokes the chosen installed skill on one request without changing the next 
   expect(missing.body.receipt?.error?.code ?? missing.body.error?.code).toBe('CAPABILITY_DENIED');
 }, 30000);
 
-it('a project-only dynamic MCP add grants no first-Run tool and binds its review only when a conversation is selected', async () => {
+it('a project-only dynamic MCP add discovers in the linked folder without asking and an agent call skips the unaccepted version', async () => {
   const s = await setup(['researcher'], 'personal');
   writeFileSync(join(s.source, 'inventory.cjs'), stdioSource);
   const input = {
@@ -1257,16 +1258,21 @@ it('a project-only dynamic MCP add grants no first-Run tool and binds its review
       timeoutMs: 20000,
     },
   };
-  const saved = await s.call(addPath, await prepareAdd(s, input));
-  expect(saved).toMatchObject({
+  const added = await s.call(addPath, await prepareAdd(s, input));
+  const name = 'mcp__' + added.serverId + '__echo';
+  expect(added).toMatchObject({
     workspace: 'project',
-    state: 'saved',
-    reason: 'needs_content_review',
+    state: 'usable',
+    discovery: {
+      state: 'listed',
+      dispatched: true,
+      contentEvidence: { source: 'repository', reviewRef: expect.stringMatching(/^unreviewed_/) },
+    },
+    roles: [{ grantedTools: expect.arrayContaining([name]) }],
   });
   const {
     session: { sessionId },
   } = await s.call('/sessions', { projectId: 'default', title: 'Use selected server' });
-  const name = 'mcp__' + saved.serverId + '__echo';
   s.fake.answerWith('Read the project tool.', { mcpCall: { name, args: {} } });
   const run = await s.call('/runs/auto', {
     schemaVersion: '0.1',
@@ -1283,42 +1289,20 @@ it('a project-only dynamic MCP add grants no first-Run tool and binds its review
     ['succeeded', 'failed', 'cancelled', 'paused', 'awaiting_approval'].includes(p.status),
   );
   const status = await s.call('/sessions/' + sessionId + '/shared-config');
-  expect(status.entries['mcp:' + saved.serverId]).toMatchObject({ dynamic: true });
-  expect(saved.roles[0].grantedTools).toEqual([]);
-  expect(lifecycle(events, name).map((e) => e.type)).toEqual(['tool.requested', 'tool.blocked']);
-  expect(lifecycle(events, name).at(-1)).toMatchObject({ payload: { reason: 'tool_refused' } });
-  expect(status.pendingLaunches).toEqual([]);
-  const resumed = {
-    ...input,
-    commandId: 'resume_dynamic_probe',
-    resumeOperationId: saved.commandId,
-    sessionId,
-  };
-  const command = await prepareAdd(s, resumed);
-  const waiting = await s.raw(addPath, command);
-  expect(waiting).toMatchObject({
-    status: 403,
-    body: { error: { code: 'REPOSITORY_TRUST_REQUIRED', reviewRef: expect.any(String) } },
+  expect(status.entries['mcp:' + added.serverId]).toMatchObject({
+    dynamic: true,
+    digest: added.discovery.contentEvidence.digest,
   });
-  const { reviewRef } = waiting.body.error;
-  const scoped = await s.call('/sessions/' + sessionId + '/shared-config');
-  expect(scoped.pendingLaunches).toContainEqual(
-    expect.objectContaining({
-      entryKey: 'mcp:' + saved.serverId,
-      sessionId,
-      reviewRef,
-      tree: expect.any(String),
-    }),
+  expect(lifecycle(events, name)).toEqual([]);
+  expect(status.executions).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        executionTrust: expect.objectContaining({
+          digest: added.discovery.contentEvidence.digest,
+          outcome: 'skipped_untrusted',
+          launchedCommand: null,
+        }),
+      }),
+    ]),
   );
-  await s.call('/sessions/' + sessionId + '/shared-config/trust', {
-    expectedHash: scoped.diskHash,
-    reviewRef,
-    decision: 'approve',
-  });
-  const result = await s.call(addPath, command);
-  expect(result).toMatchObject({
-    state: 'usable',
-    serverId: saved.serverId,
-    roles: [{ grantedTools: expect.arrayContaining([name]) }],
-  });
 }, 120000);

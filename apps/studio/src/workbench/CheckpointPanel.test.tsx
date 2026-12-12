@@ -10,6 +10,28 @@ import { CheckpointPanel } from './CheckpointPanel.tsx';
 const fixture = vi.hoisted(() => ({ services: {} }));
 vi.mock('../services.tsx', () => ({ useServices: () => fixture.services }));
 vi.mock('../pages/FilesViews.tsx', () => ({ WORKSPACE_CHANGED: 'workspace-changed' }));
+vi.mock('@tanstack/react-router', () => ({
+  Link: ({
+    children,
+    to,
+    search,
+    params,
+    ...rest
+  }: {
+    children?: unknown;
+    to: string;
+    search?: unknown;
+    params?: { sessionId?: string };
+  }) => (
+    <a
+      {...rest}
+      href={to.replace('$sessionId', params?.sessionId ?? '')}
+      data-search={JSON.stringify(search ?? null)}
+    >
+      {children as never}
+    </a>
+  ),
+}));
 
 it('shows checkpoint timestamps and source requests without merging identical trees', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -330,6 +352,68 @@ it.each([
     expect(container.querySelectorAll('[data-testid="checkpoint-lane"]')).toHaveLength(
       listed ? 1 : 0,
     );
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it('lists a restore preview’s files in the row the review uses, each opening the review at that file', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const item = {
+    checkpointId: 'saved',
+    kind: 'before_run',
+    target: 'working_copy',
+    state: 'ready',
+    tree: 'a'.repeat(40),
+    manifestHash: 'b'.repeat(64),
+    createdAt: '2026-10-27T00:00:00Z',
+    pinned: false,
+  };
+  fixture.services = {
+    mode: 'server',
+    workspaces: {
+      checkpoints: async () => ({ checkpoints: [item], restores: [] }),
+      planCheckpointRestore: async () => ({
+        checkpointId: item.checkpointId,
+        manifestHash: item.manifestHash,
+        expectedTree: 'c'.repeat(40),
+        targetTree: item.tree,
+        files: [
+          { path: 'src/gone.ts', status: 'deleted' },
+          { path: 'src/kept.ts', status: 'modified' },
+        ],
+      }),
+    },
+    repository: { getSession: async () => ({ entries: [] }) },
+  };
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={messages} timeZone="UTC">
+          <CheckpointPanel sessionId="session" />
+        </IntlProvider>,
+      ),
+    );
+    await act(async () =>
+      [...container.querySelectorAll('button')]
+        .find((button) => button.textContent === 'Preview restore')
+        ?.click(),
+    );
+    const rows = [...container.querySelectorAll('a[data-review-file]')];
+    expect(rows.map((row) => row.getAttribute('data-review-file'))).toEqual([
+      'src/gone.ts',
+      'src/kept.ts',
+    ]);
+    expect(rows[0]?.textContent).toContain('Deleted');
+    expect(rows[0]?.getAttribute('href')).toBe('/sessions/session');
+    expect(JSON.parse(rows[0]?.getAttribute('data-search') ?? 'null')).toEqual({
+      panel: 'changes',
+      review: true,
+      scope: 'session',
+      file: 'src/gone.ts',
+    });
   } finally {
     await act(async () => root.unmount());
   }

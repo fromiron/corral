@@ -10,7 +10,7 @@ import type {
 } from '@corral/contracts';
 
 export type BundleCheck = RunResultBundle['checks'][number];
-export type CheckTone = 'pass' | 'fail' | 'open' | 'running';
+export type CheckTone = 'pass' | 'fail' | 'open' | 'running' | 'waiting';
 export type IntegrationState = RunIntegrationReceipt['state'];
 
 export function checkTone(check: Pick<BundleCheck, 'state' | 'verdict'>): CheckTone {
@@ -66,12 +66,14 @@ export interface ResultSummary {
 
 function checkSummary(bundle: RunResultBundle): ResultSummary['checks'] {
   const ended = latestChecks(bundle.checks).filter((check) => check.matchesFinalTree);
-  if (!ended.length)
+  const queued = (tone: CheckTone) =>
+    bundle.checkQueue.filter((entry) => entry.state === tone).length;
+  if (!ended.length && !queued('running') && !queued('waiting'))
     return bundle.source && bundle.source !== 'none' && !bundle.sessionReview?.check
       ? 'none'
       : null;
-  for (const tone of ['fail', 'open', 'running', 'pass'] as const) {
-    const count = ended.filter((check) => checkTone(check) === tone).length;
+  for (const tone of ['fail', 'open', 'running', 'waiting', 'pass'] as const) {
+    const count = ended.filter((check) => checkTone(check) === tone).length + queued(tone);
     if (count) return { tone, count };
   }
   return null;
@@ -88,9 +90,7 @@ export function resultSummary(bundle: RunResultBundle): ResultSummary {
             deletions: changes.files.reduce((sum, file) => sum + (file.deletions ?? 0), 0),
             counted: true,
           }
-        : changes.kind === 'direct_commands'
-          ? { count: changes.files.length, additions: 0, deletions: 0, counted: false }
-          : null,
+        : null,
     checks: checkSummary(bundle),
     verdict: bundle.criteria.latestVerdict,
     criteria: bundle.criteria.rows.length,
@@ -103,8 +103,14 @@ export function resultSummary(bundle: RunResultBundle): ResultSummary {
 
 export function hasResult(bundle: RunResultBundle): boolean {
   return (
+    Boolean(
+      bundle.verdict &&
+        (bundle.verdict.unresolvedToolFailures ||
+          bundle.verdict.retriedBeforeSuccess ||
+          bundle.verdict.usageCompleteness === 'partial_unreported'),
+    ) ||
     bundle.changes.kind !== 'unavailable' ||
-    bundle.changes.reason !== 'no_workspace' ||
+    (bundle.changes.reason !== 'no_workspace' && bundle.changes.reason !== 'no_command') ||
     bundle.checks.length > 0 ||
     bundle.criteria.rows.length > 0 ||
     bundle.captures.length > 0 ||

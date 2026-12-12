@@ -12,7 +12,7 @@ export interface IterationRef {
   no: number;
 }
 
-export type StepOutcome = { ok: true } | { ok: false; reason: string };
+export type StepOutcome = { ok: true } | { ok: false; reason: string; automaticRetry?: false };
 
 /** Why a round that asked to repeat may end its Loop: its round cap or a stall. */
 export type LoopStop = 'cap_reached' | 'stalled';

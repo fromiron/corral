@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto';
-import { ReviewArtifact } from '@corral/contracts';
+import {
+  HashlineEditInput,
+  PreviewFileArgs,
+  ReviewArtifact,
+  RunCommandArgs,
+} from '@corral/contracts';
+import Ajv from 'ajv';
 import { expect, it } from 'vitest';
 import { assertImagePayload, assertProtectedPayload } from '../src/request-record.ts';
 import {
@@ -146,6 +152,37 @@ it('supplies the configured image profile and structured generator schema to the
     properties: { size: { enum: ['1024x1024', '1536x1024', '1024x1536'] } },
     additionalProperties: false,
   });
+});
+
+it('exports the same resource path constraints to providers without regex flags', () => {
+  const ajv = new Ajv({ unicodeRegExp: false });
+  const preview = ajv.compile(parametersOf('preview_file', start, 'provider'));
+  const command = ajv.compile(parametersOf('run_command', start, 'provider'));
+  const edit = ajv.compile(parametersOf('edit_hashline', start, 'provider'));
+  const paths = [
+    ['chapter/그림.png', true],
+    ['notes/🖼️.md', true],
+    ['/tmp/file', false],
+    ['a/../b', false],
+    ['a/./b', false],
+    ['a//b', false],
+    ['C:/file', false],
+    ['a\\b', false],
+    ['a\u0000b', false],
+    ['a\u009fb', false],
+  ] as const;
+  for (const [path, accepted] of paths) {
+    const previewArgs = { path };
+    const commandArgs = { command: 'check', cwd: path };
+    const editArgs = { version: 1, path, tag: 'abcd', ops: 'CUT 1.abcd' };
+    expect(PreviewFileArgs.safeParse(previewArgs).success, path).toBe(accepted);
+    expect(RunCommandArgs.safeParse(commandArgs).success, path).toBe(accepted);
+    expect(HashlineEditInput.safeParse(editArgs).success, path).toBe(accepted);
+    expect(preview(previewArgs), path).toBe(accepted);
+    expect(command(commandArgs), path).toBe(accepted);
+    expect(edit(editArgs), path).toBe(accepted);
+  }
+  expect(command({ command: 'check', cwd: '.' })).toBe(true);
 });
 
 it('describes update_plan as a plain checklist with no verification fields', () => {

@@ -1,6 +1,7 @@
 import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { VerificationReport } from '@corral/contracts';
 import Database from 'better-sqlite3';
 import { expect, it } from 'vitest';
 import { MIGRATIONS, openDatabase, recordSessionTriageActivity } from '../src/index.ts';
@@ -168,6 +169,61 @@ it('worktree cleanup receipts survive reapplying their storage step', () => {
           .prepare('SELECT command_id FROM worktree_cleanup_receipts ORDER BY command_id')
           .all(),
       ).toEqual([{ command_id: 'kept' }, { command_id: 'removed' }]);
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it('drops the output expiry from stored check reports, whose output is kept', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'corral-check-expiry-'));
+  const path = join(dir, 'workspace.db');
+  const at = '2026-11-01T00:00:00.000Z';
+  const report = {
+    verificationId: 'verification_old',
+    owner: { kind: 'manual', sessionId: 'session' },
+    sessionId: 'session',
+    commandId: 'unit',
+    configRevision: 1,
+    fingerprint: 'f'.repeat(64),
+    tree: 'a'.repeat(40),
+    state: 'completed',
+    verdict: 'pass',
+    exitCode: 0,
+    signal: null,
+    timedOut: false,
+    cleanupConfirmed: true,
+    targetUnchanged: null,
+    durationMs: 10,
+    startedAt: at,
+    endedAt: at,
+    retainUntil: '2026-11-08T00:00:00.000Z',
+    output: { text: 'KEPT OUTPUT', bytes: 11, hash: '0'.repeat(64), truncated: false },
+  };
+  try {
+    const db = openDatabase(path);
+    try {
+      const index = MIGRATIONS.findIndex((m) => m.name.endsWith('_check_output_kept'));
+      expect(index).toBeGreaterThan(0);
+      db.prepare(
+        `INSERT INTO verifications (id,session_id,command_id,command_json,tree,exit_code,signal,
+           timed_out,duration_ms,output_tail,state,started_at,ended_at,report_json)
+         VALUES (?,'session','unit','{}',?,0,NULL,0,10,'KEPT OUTPUT','passed',?,?,?)`,
+      ).run(report.verificationId, report.tree, at, at, JSON.stringify(report));
+      db.pragma(`user_version = ${index}`);
+    } finally {
+      db.close();
+    }
+    const reopened = openDatabase(path);
+    try {
+      const stored = reopened
+        .prepare('SELECT report_json FROM verifications WHERE id=?')
+        .pluck()
+        .get(report.verificationId) as string;
+      const { retainUntil: _dropped, ...kept } = report;
+      expect(VerificationReport.parse(JSON.parse(stored))).toEqual(kept);
     } finally {
       reopened.close();
     }

@@ -1,6 +1,7 @@
 import {
   type AgentStartInput,
   canonicalJson,
+  type EvidenceSink,
   type ImageAttachment,
   type MeetingConfig,
   MeetingRound,
@@ -13,6 +14,7 @@ import { FakeClock, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/te
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { describe, expect, it, vi } from 'vitest';
+import { checkpointReferences } from '../src/context-checkpoint.ts';
 import {
   Coordinator,
   createKeyValueCorralRepository,
@@ -81,6 +83,7 @@ async function fixture(
     /** Images stored in the meeting's session; every model reads images when given. */
     images?: ImageAttachment[];
     takeNotes?: MeetingServiceDeps['takeNotes'];
+    evidence?: EvidenceSink;
   } = {},
 ) {
   const { selectParticipants: chosen } = options;
@@ -101,6 +104,7 @@ async function fixture(
     reply: (_turn, input) => options.reply?.(input) ?? `${input.role.name} answers`,
   });
   const stored = options.images;
+  const runStore = new InMemoryRunStore();
   const coordinator = new Coordinator({
     ...(stored
       ? {
@@ -140,7 +144,8 @@ async function fixture(
           },
         }
       : {}),
-    store: new InMemoryRunStore(),
+    ...(options.evidence ? { evidence: options.evidence } : {}),
+    store: runStore,
     clock,
     timers: clock,
     ids: new SequentialIdFactory(),
@@ -245,6 +250,7 @@ async function fixture(
     });
   return {
     coordinator,
+    store: runStore,
     transport,
     repository,
     meetings,
@@ -264,6 +270,42 @@ async function viewOf(f: { meetings: MeetingService; sessionId: string }) {
   const view = await f.meetings.view(f.sessionId);
   if (!view) throw new Error('The meeting does not exist.');
   return view;
+}
+
+async function answeredTwice(evidence?: EvidenceSink) {
+  const f = await fixture({ persistent: true, ...(evidence ? { evidence } : {}) });
+  const settled = (round: number) => async () => {
+    const answers = (await f.meetings.view(f.sessionId))?.rounds[round]?.answers ?? [];
+    return (
+      answers.length > 0 &&
+      answers.every(
+        (answer) =>
+          answer.status === 'answered' && f.store.retainedArtifactBodies(answer.runId!) !== null,
+      )
+    );
+  };
+  for (const [round, text] of ['FIRST_CONTEXT', 'SECOND_CONTEXT'].entries()) {
+    await f.send(`context_${round}`, text);
+    await expect.poll(settled(round), { timeout: 10_000 }).toBe(true);
+  }
+  const view = await viewOf(f);
+  const record = (runId: string) =>
+    Object.values(f.store.getRun(runId)!.projection.runtimeCheckpoints ?? {}).at(-1)!;
+  return {
+    f,
+    runs: (round: number) => view.rounds[round]!.answers.map((answer) => answer.runId!),
+    context: (runId: string) =>
+      [record(runId).contextRef, record(runId).manifestRef].map((id) =>
+        f.store.getArtifactText(runId, id),
+      ),
+    contextBytes: (runId: string) => {
+      const { contextRef, manifestRef } = record(runId);
+      const context = f.store.getArtifactText(runId, contextRef)!;
+      return [
+        ...new Set([manifestRef, contextRef, ...checkpointReferences(JSON.parse(context))]),
+      ].reduce((sum, id) => sum + utf8ToBytes(f.store.getArtifactText(runId, id)!).length, 0);
+    },
+  };
 }
 
 describe('local meeting participant selection', () => {
@@ -357,6 +399,60 @@ describe('local meeting participant selection', () => {
     await f.meetings.idle(f.sessionId);
     expect(select).not.toHaveBeenCalled();
     expect(f.seen.map((input) => input.role.name)).toEqual(['Builder', 'Secretary']);
+  });
+
+  it('records a request for minutes without making the secretary instruction a person’s message', async () => {
+    const f = await fixture();
+    const action = { kind: 'request_minutes', commandId: 'minutes', mode: 'mock' } as const;
+    expect(await f.meetings.send(f.sessionId, action)).toMatchObject({
+      ok: false,
+      error: 'invalid',
+    });
+    await f.send('topic', '@Builder Can we ship?');
+    await f.meetings.idle(f.sessionId);
+    const receipt = await f.meetings.send(f.sessionId, action);
+    expect(receipt).toMatchObject({ ok: true, outcome: 'started' });
+    await f.meetings.idle(f.sessionId);
+    const reopened = f.service();
+    const view = MeetingView.parse(await reopened.view(f.sessionId));
+    expect(view.rounds[1]).toMatchObject({
+      kind: 'secretary',
+      message: null,
+      participantIds: [SECRETARY_ID],
+      selection: { strategy: 'explicit', reason: 'request_minutes' },
+    });
+    expect(f.seen.map(({ role }) => role.name)).toEqual(['Builder', 'Secretary']);
+    const prompt = brief(f.seen[1]);
+    expect(prompt).toContain('Person: @Builder Can we ship?');
+    expect(prompt.match(/Person: /g)).toHaveLength(1);
+    expect(prompt).toContain('Prepare meeting minutes');
+    expect(await reopened.send(f.sessionId, action)).toEqual(receipt);
+    expect(await reopened.send(f.sessionId, { ...action, mode: 'live' })).toMatchObject({
+      ok: false,
+      error: 'conflict',
+    });
+    expect(await f.send('minutes', 'Prepare meeting minutes', [SECRETARY_ID])).toMatchObject({
+      ok: false,
+      error: 'conflict',
+    });
+    expect(await reopened.send(f.sessionId, { ...action, commandId: 'topic' })).toMatchObject({
+      ok: false,
+      error: 'conflict',
+    });
+    const extra = { ...action, commandId: 'forged', text: 'Extra text', mentions: ['builder'] };
+    expect(await reopened.send(f.sessionId, extra)).toMatchObject({ ok: false, error: 'invalid' });
+    await f.send('follow', '@Builder What is left to test?');
+    await f.meetings.idle(f.sessionId);
+    expect(f.seen).toHaveLength(3);
+    expect(brief(f.seen[2])).not.toContain('Prepare meeting minutes');
+    await f.send('typed', 'Prepare meeting minutes', [SECRETARY_ID]);
+    await f.meetings.idle(f.sessionId);
+    expect((await viewOf(f)).rounds.at(-1)).toMatchObject({
+      kind: 'secretary',
+      message: 'Prepare meeting minutes',
+      selection: { reason: 'composer_recipients' },
+    });
+    expect(brief(f.seen.at(-1))).toContain('Person: Prepare meeting minutes');
   });
 
   it.each([null, ['foreign'], [SECRETARY_ID], ['tester', 'tester']])(
@@ -981,8 +1077,8 @@ describe('meeting messages', () => {
       expect(brief(input)).not.toContain(`${input.role.name} answers`);
     }
   });
-  // #205, docs/specs/api-contract.md "산출물 본문 수명": the meeting record keeps answers whose
-  // artifact body a later answer of the same participant released.
+  // #205, docs/specs/api-contract.md "산출물 본문 수명": the meeting record and the answer's
+  // artifact body both stay after the same participant answers again.
   it('keeps an earlier answer readable after the same participant answers again', async () => {
     let said = 0;
     const f = await fixture({ reply: (input) => `${input.role.name} answer ${++said}` });
@@ -1001,11 +1097,10 @@ describe('meeting messages', () => {
     await answered(1);
     const view = (await f.meetings.view(f.sessionId))!;
     const earlier = view.rounds[0]!.answers;
-    // The bodies really were released by the later answers.
     for (const answer of earlier) {
       const run = (await f.transport.getSnapshot(answer.runId!)).projection;
       const id = run.output!.artifactVersionIds[0]!;
-      expect(await f.transport.getArtifactText(answer.runId!, id)).toBeNull();
+      expect(await f.transport.getArtifactText(answer.runId!, id)).toBe(answer.text);
     }
     expect(earlier.map((a) => a.text)).toEqual(before.map((a) => a.text));
     expect(earlier.every((a) => a.status === 'answered' && /answer \d/.test(a.text ?? ''))).toBe(
@@ -1014,6 +1109,28 @@ describe('meeting messages', () => {
     expect(view.rounds[1]!.answers.every((a) => /answer \d/.test(a.text ?? ''))).toBe(true);
     // The meeting record is not a chat turn: the round prompt is never handed out as one.
     expect(f.coordinator.getConversationTurn(earlier[0]!.runId!)).toBeNull();
+  });
+
+  it('keeps only each participant’s latest context when the budget refuses the earlier ones', async () => {
+    const m = await answeredTwice();
+    for (const runId of m.runs(0)) expect(m.context(runId), runId).toEqual([null, null]);
+    for (const runId of m.runs(1)) expect(m.context(runId), runId).not.toContain(null);
+  });
+
+  it('asks the budget for an earlier context once a newer answer settles and keeps what it admits', async () => {
+    const asked: [string, string, number][] = [];
+    const m = await answeredTwice({
+      push: () => {},
+      admitTierB: (sessionId, runId, bytes) => {
+        asked.push([sessionId, runId, bytes]);
+        return true;
+      },
+    });
+    for (const runId of m.runs(0)) {
+      expect(m.context(runId), runId).not.toContain(null);
+      expect(asked).toContainEqual([m.f.sessionId, runId, m.contextBytes(runId)]);
+    }
+    for (const runId of m.runs(1)) expect(asked.map(([, id]) => id)).not.toContain(runId);
   });
 
   it('neutral participants carry dinner suggestions into ordinary follow-up questions', async () => {
@@ -1932,7 +2049,7 @@ it('a parallel answer completing before the first participant still schedules it
   expect(f.seen).toHaveLength(total);
 });
 
-describe('meeting mention chain hold', () => {
+describe('meeting mention chain limit', () => {
   /**
    * Architect and Builder call each other until `mentions` of their replies have mentioned
    * someone; Tester only acknowledges.
@@ -1956,7 +2073,24 @@ describe('meeting mention chain hold', () => {
       .slice(last + 1)
       .filter((round) => round.kind === 'mention' && round.message === null).length;
   };
-  it('stops before the ninth mention response and keeps the hold after a restart', async () => {
+  /** Where a chain stopped at its limit, and whose mentions it did not follow. */
+  const stops = (view: MeetingView) =>
+    view.rounds.flatMap((round) =>
+      round.chainLimit ? [{ roundId: round.roundId, ...round.chainLimit }] : [],
+    );
+  /** The rounds a message carried on: mention rounds answering a source before it. */
+  const carried = (view: MeetingView, message: string) => {
+    const at = view.rounds.findIndex((round) => round.message === message);
+    return view.rounds
+      .slice(at + 1)
+      .filter((round) => {
+        const source = view.rounds.findIndex((item) => item.roundId === round.replyTo?.roundId);
+        return source !== -1 && source < at;
+      })
+      .map((round) => ({ participantIds: round.participantIds, replyTo: round.replyTo }));
+  };
+
+  it('stops before the ninth mention response without asking, and its reason stays after a restart', async () => {
     const f = await pingPong(100);
     await f.send('c1', 'Go', ['architect']);
     await f.meetings.idle(f.sessionId);
@@ -1965,14 +2099,15 @@ describe('meeting mention chain hold', () => {
     expect(MeetingView.safeParse(view).success).toBe(true);
     expect(view.rounds).toHaveLength(9);
     expect(chainAfterLastMessage(view)).toBe(8);
-    expect(view.hold).toEqual({ kind: 'chain', after: view.rounds[8]?.roundId });
+    expect(stops(view)).toEqual([{ roundId: view.rounds[8]?.roundId, participantId: 'architect' }]);
+    expect(view).not.toHaveProperty('hold');
     expect(view.rounds.every((round) => !round.active)).toBe(true);
     const reopened = await viewOf({ meetings: f.service(), sessionId: f.sessionId });
-    expect(reopened.hold).toEqual(view.hold);
+    expect(stops(reopened)).toEqual(stops(view));
     expect(f.seen).toHaveLength(9);
   });
 
-  it('holds nothing while a chain stays at eight mention responses or fewer', async () => {
+  it('records nothing while a chain stays at eight mention responses or fewer', async () => {
     for (const [mentions, runs] of [
       [8, 9],
       [7, 8],
@@ -1982,27 +2117,50 @@ describe('meeting mention chain hold', () => {
       await f.meetings.idle(f.sessionId);
       expect(f.seen).toHaveLength(runs);
       const view = await viewOf(f);
-      expect(view.hold).toBeUndefined();
+      expect(stops(view)).toEqual([]);
       expect(chainAfterLastMessage(view)).toBe(mentions);
     }
   });
 
-  it('a person’s message clears the hold and the chain is counted again from it', async () => {
+  it('the person’s next message is answered, carries the held mention on, and the chain counts again from it', async () => {
     const f = await pingPong(100);
     await f.send('c1', 'Go', ['architect']);
     await f.meetings.idle(f.sessionId);
-    const first = (await viewOf(f)).hold;
-    expect(first).toBeDefined();
-    expect(await f.send('c2', 'Keep going', ['architect'])).toMatchObject({ ok: true });
+    const held = await viewOf(f);
+    const first = stops(held);
+    const sent = await f.send('c2', 'Keep going', ['architect']);
+    expect(sent).toMatchObject({ ok: true, outcome: 'started', roundId: expect.any(String) });
+    const posted = await viewOf(f);
+    expect(posted.rounds[9]).toMatchObject({
+      roundId: sent.ok ? sent.roundId : '',
+      message: 'Keep going',
+      participantIds: ['architect'],
+    });
+    expect(carried(posted, 'Keep going')).toEqual([
+      {
+        participantIds: ['builder'],
+        replyTo: { roundId: held.rounds[8]?.roundId, participantId: 'architect' },
+      },
+    ]);
     await f.meetings.idle(f.sessionId);
     expect(f.seen).toHaveLength(18);
+    expect(f.seen[9]?.role.name).toBe('Architect');
     const view = await viewOf(f);
+    const resumed = view.rounds[10];
+    const input = f.seen.find((item) => item.runId === resumed?.answers[0]?.runId);
+    expect(input?.role.name).toBe('Builder');
+    expect(brief(input)).toContain('@Builder your turn.');
+    expect(brief(input)).toContain('Keep going');
     expect(chainAfterLastMessage(view)).toBe(8);
-    expect(view.hold).toEqual({ kind: 'chain', after: view.rounds.at(-1)?.roundId });
-    expect(view.hold).not.toEqual(first);
+    // The first stop keeps its reason; the chain from the message stops again, later.
+    expect(stops(view)[0]).toEqual(first[0]);
+    expect(stops(view)).toHaveLength(2);
+    expect(
+      view.rounds.findIndex((round) => round.roundId === stops(view)[1]?.roundId),
+    ).toBeGreaterThan(9);
   });
 
-  it('continue follows every mention left unfollowed in the chain, and only the first round carries the command', async () => {
+  it('the next message carries on every mention the stopped chain left, earlier ones too', async () => {
     let replies = 0;
     const f = await fixture({
       reply: (input) => {
@@ -2017,29 +2175,34 @@ describe('meeting mention chain hold', () => {
     await f.send('c1', 'Go', ['architect']);
     await f.meetings.idle(f.sessionId);
     const held = await viewOf(f);
-    // Tester waited in the first mention round and answered only after the hold.
+    // Tester waited in the first mention round and answered only after the stop.
     expect(f.seen.map((input) => input.role.name).at(-1)).toBe('Tester');
     expect(f.seen).toHaveLength(10);
     const first = held.rounds[1];
     expect(first?.participantIds).toEqual(['builder', 'tester']);
-    // A later source does not replace the first hold.
-    expect(held.hold).toEqual({ kind: 'chain', after: held.rounds[8]?.roundId });
+    // A later source does not add a second stop.
+    expect(stops(held)).toEqual([{ roundId: held.rounds[8]?.roundId, participantId: 'architect' }]);
     expect(held.rounds).toHaveLength(9);
-    const resumed = await f.meetings.continueChain(f.sessionId, { commandId: 'k1' });
-    expect(resumed).toMatchObject({ ok: true, outcome: 'started' });
-    await f.meetings.idle(f.sessionId);
-    expect(f.seen).toHaveLength(12);
-    const view = await viewOf(f);
-    const added = view.rounds.slice(9);
-    expect(added.map((round) => round.replyTo)).toEqual([
-      { roundId: first?.roundId, participantId: 'tester' },
-      { roundId: held.rounds[8]?.roundId, participantId: 'architect' },
+    expect(await f.send('c2', 'Carry on', ['tester'])).toMatchObject({
+      ok: true,
+      outcome: 'started',
+    });
+    expect(carried(await viewOf(f), 'Carry on')).toEqual([
+      {
+        participantIds: ['architect'],
+        replyTo: { roundId: first?.roundId, participantId: 'tester' },
+      },
+      {
+        participantIds: ['builder'],
+        replyTo: { roundId: held.rounds[8]?.roundId, participantId: 'architect' },
+      },
     ]);
-    expect(added.map((round) => round.continued)).toEqual([true, undefined]);
-    expect(added[0]?.commandId).toBe('k1');
-    expect(added[1]?.commandId).not.toBe('k1');
-    expect(resumed).toMatchObject({ roundId: added[0]?.roundId });
-    expect(view.hold).toBeUndefined();
+    await f.meetings.idle(f.sessionId);
+    const view = await viewOf(f);
+    expect(
+      view.rounds.every((round) => round.answers.every((answer) => answer.status === 'answered')),
+    ).toBe(true);
+    expect(f.seen).toHaveLength(14);
   });
 
   it('a legacy rebuttal round does not count toward the chain', async () => {
@@ -2061,130 +2224,72 @@ describe('meeting mention chain hold', () => {
     expect(view.rounds.filter((round) => round.kind === 'rebuttal')).toHaveLength(1);
     expect(chainAfterLastMessage(view)).toBe(8);
     expect(f.seen).toHaveLength(10);
-    expect(view.hold).toEqual({ kind: 'chain', after: view.rounds.at(-1)?.roundId });
+    expect(stops(view).map((stop) => stop.roundId)).toEqual([view.rounds.at(-1)?.roundId]);
   });
 
-  it('a late stop of an earlier finished message keeps the hold', async () => {
+  it('a late stop of an earlier finished message still leaves the held mentions to the next message', async () => {
     const f = await pingPong(100);
     await f.send('c0', 'Hello', ['tester']);
     await f.meetings.idle(f.sessionId);
     await f.send('c1', 'Go', ['architect']);
     await f.meetings.idle(f.sessionId);
     const held = await viewOf(f);
-    expect(held.hold).toBeDefined();
+    expect(stops(held)).toHaveLength(1);
     expect(await f.meetings.stop(f.sessionId, held.rounds[0]?.roundId ?? '')).toMatchObject({
       ok: true,
     });
-    expect((await viewOf(f)).hold).toEqual(held.hold);
-    expect(await f.meetings.stop(f.sessionId, held.rounds[1]?.roundId ?? '')).toMatchObject({
-      ok: true,
-    });
-    expect((await viewOf(f)).hold).toBeUndefined();
+    await f.send('c2', 'Again', ['tester']);
+    expect(carried(await viewOf(f), 'Again')).toEqual([
+      {
+        participantIds: ['builder'],
+        replyTo: { roundId: held.rounds[9]?.roundId, participantId: 'architect' },
+      },
+    ]);
+    await f.meetings.idle(f.sessionId);
   });
 
-  it('continue resumes the held mention and counts eight again', async () => {
-    const f = await pingPong(10);
+  it('a stop of the stopped chain: the next message carries nothing on, and the reason stays', async () => {
+    const f = await pingPong(100);
     await f.send('c1', 'Go', ['architect']);
     await f.meetings.idle(f.sessionId);
     const held = await viewOf(f);
-    expect(held.hold).toBeDefined();
-    expect(f.seen.at(-1)?.role.name).toBe('Architect');
-    const resumed = await f.meetings.continueChain(f.sessionId, { commandId: 'k1' });
-    expect(resumed).toMatchObject({ ok: true, outcome: 'started' });
+    const first = stops(held);
+    expect(first).toHaveLength(1);
+    expect(await f.meetings.stop(f.sessionId, first[0]?.roundId ?? '')).toMatchObject({
+      ok: true,
+    });
+    await f.send('c2', 'New topic', ['tester']);
     await f.meetings.idle(f.sessionId);
-    expect(f.seen).toHaveLength(11);
-    expect(f.seen[9]?.role.name).toBe('Builder');
-    expect(brief(f.seen[9])).toContain('@Builder your turn.');
     const view = await viewOf(f);
-    expect(view.hold).toBeUndefined();
-    expect(view.rounds[9]).toMatchObject({
-      kind: 'mention',
-      message: null,
-      participantIds: ['builder'],
-      replyTo: { roundId: held.rounds[8]?.roundId, participantId: 'architect' },
-    });
-  });
-
-  it('continue sent again with the same command resumes only once', async () => {
-    const f = await pingPong(100);
-    await f.send('c1', 'Go', ['architect']);
-    await f.meetings.idle(f.sessionId);
-    const first = await f.meetings.continueChain(f.sessionId, { commandId: 'k1' });
-    expect(first).toMatchObject({ ok: true, outcome: 'started' });
-    await f.meetings.idle(f.sessionId);
-    expect(f.seen).toHaveLength(17);
-    const held = await viewOf(f);
-    expect(chainAfterLastMessage(held)).toBe(16);
-    expect(held.hold).toEqual({ kind: 'chain', after: held.rounds.at(-1)?.roundId });
-    expect(await f.meetings.continueChain(f.sessionId, { commandId: 'k1' })).toEqual(first);
-    await f.meetings.idle(f.sessionId);
-    const after = await viewOf(f);
-    expect(f.seen).toHaveLength(17);
-    expect(after.revision).toBe(held.revision);
-    expect(after.hold).toEqual(held.hold);
-  });
-
-  it('continue changes nothing when no chain is held', async () => {
-    const f = await pingPong(2);
-    expect(await f.meetings.continueChain(f.sessionId, { commandId: 'k0' })).toEqual({
-      ok: true,
-      outcome: 'updated',
-    });
-    await f.send('c1', 'Go', ['architect']);
-    await f.meetings.idle(f.sessionId);
-    const before = await viewOf(f);
-    expect(await f.meetings.continueChain(f.sessionId, { commandId: 'k1' })).toEqual({
-      ok: true,
-      outcome: 'updated',
-    });
-    await f.meetings.idle(f.sessionId);
-    const after = await viewOf(f);
-    expect(after.revision).toBe(before.revision);
-    expect(after.rounds).toEqual(before.rounds);
-    expect(f.seen).toHaveLength(3);
-    expect(await f.meetings.continueChain('session_missing', { commandId: 'k2' })).toMatchObject({
-      ok: false,
-      error: 'not_found',
-    });
-    expect(await f.meetings.continueChain(f.sessionId, { commandId: 'not an id!' })).toMatchObject({
-      ok: false,
-      error: 'invalid',
-    });
-  });
-
-  it('a different continue command after the hold was released does nothing', async () => {
-    const f = await pingPong(100);
-    await f.send('c1', 'Go', ['architect']);
-    await f.meetings.idle(f.sessionId);
-    expect((await viewOf(f)).hold).toBeDefined();
-    await f.send('c2', 'New topic', [SECRETARY_ID]);
-    await f.meetings.idle(f.sessionId);
-    const before = await viewOf(f);
-    expect(before.hold).toBeUndefined();
-    expect(await f.meetings.continueChain(f.sessionId, { commandId: 'k1' })).toEqual({
-      ok: true,
-      outcome: 'updated',
-    });
-    expect((await viewOf(f)).revision).toBe(before.revision);
+    expect(carried(view, 'New topic')).toEqual([]);
+    expect(stops(view)).toEqual(first);
     expect(f.seen).toHaveLength(10);
   });
 
-  it('stop clears the hold and continue then does nothing', async () => {
+  it('the same message sent again carries the held mentions on only once', async () => {
     const f = await pingPong(100);
     await f.send('c1', 'Go', ['architect']);
     await f.meetings.idle(f.sessionId);
-    const held = await viewOf(f);
-    expect(held.hold).toBeDefined();
-    expect(await f.meetings.stop(f.sessionId, held.hold?.after ?? '')).toMatchObject({
-      ok: true,
-    });
-    expect((await viewOf(f)).hold).toBeUndefined();
-    expect(await f.meetings.continueChain(f.sessionId, { commandId: 'k1' })).toEqual({
-      ok: true,
-      outcome: 'updated',
-    });
+    const first = await f.send('c2', 'Keep going', ['architect']);
+    const posted = await viewOf(f);
+    expect(await f.send('c2', 'Keep going', ['architect'])).toEqual(first);
+    expect(carried(await viewOf(f), 'Keep going')).toEqual(carried(posted, 'Keep going'));
     await f.meetings.idle(f.sessionId);
-    expect(f.seen).toHaveLength(9);
+    expect(carried(await viewOf(f), 'Keep going')).toHaveLength(1);
+    expect(f.seen).toHaveLength(18);
+  });
+
+  it('a message with no stopped chain carries nothing on', async () => {
+    const f = await pingPong(2);
+    await f.send('c1', 'Go', ['architect']);
+    await f.meetings.idle(f.sessionId);
+    expect(f.seen).toHaveLength(3);
+    await f.send('c2', 'Next', ['tester']);
+    await f.meetings.idle(f.sessionId);
+    const view = await viewOf(f);
+    expect(carried(view, 'Next')).toEqual([]);
+    expect(stops(view)).toEqual([]);
+    expect(f.seen).toHaveLength(4);
   });
 });
 

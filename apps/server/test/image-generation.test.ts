@@ -188,7 +188,7 @@ describe('configured image generation and immutable bytes (ABS-10)', () => {
       const store = new SqliteRunStore(db),
         clock = new FakeClock();
       const coordinator = new Coordinator({
-        permissionDefaults: () => ({ kind: 'worktree' }),
+        permissionDefaults: () => ({}),
         clock,
         timers: clock,
         store,

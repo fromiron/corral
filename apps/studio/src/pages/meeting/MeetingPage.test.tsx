@@ -240,14 +240,26 @@ async function mount(
     editQueued: vi.fn(async () => ({ ok: true, outcome: 'updated' })),
     board: undefined as undefined | ((...args: any[]) => Promise<unknown>),
   };
+  const session = {
+    sessionId: current.sessionId,
+    title: 'Review',
+    revision: 3,
+    ...sessionChange,
+  } as WorkSession;
+  const repository = {
+    getSession: vi.fn(
+      async (_sessionId: string): Promise<WorkSession | null> => ({
+        ...session,
+        revision: current.revision,
+      }),
+    ),
+    updateSession: vi.fn(async () => ({ ok: true })),
+  };
   services.current = {
     meetings,
     mode: 'browser',
     live: false,
-    repository: {
-      getSession: vi.fn(async () => ({ revision: current.revision })),
-      updateSession: vi.fn(async () => ({ ok: true })),
-    },
+    repository,
     ...extra,
   };
   // The page's toolbar portals into the top bar, which sits beside the page.
@@ -261,12 +273,6 @@ async function mount(
     await act(async () => root.unmount());
     container.remove();
   });
-  const session = {
-    sessionId: current.sessionId,
-    title: 'Review',
-    revision: 3,
-    ...sessionChange,
-  } as WorkSession;
   const render = () =>
     root.render(
       <TopbarSlotContext.Provider value={{ actions: toolbar, crumbs: null }}>
@@ -333,6 +339,7 @@ async function mount(
   return {
     container,
     meetings,
+    repository,
     button,
     box,
     type,
@@ -625,10 +632,57 @@ it('asking the secretary to summarise preserves the unsent draft', async () => {
   await f.type('Do not erase this question');
   await act(async () => f.button('summarise')?.click());
   expect(f.box.value).toBe('Do not erase this question');
-  expect(f.meetings.send).toHaveBeenCalledWith(
-    'session_1',
-    expect.objectContaining({ mentions: ['secretary'] }),
+  expect(f.meetings.send).toHaveBeenCalledWith('session_1', {
+    kind: 'request_minutes',
+    commandId: expect.any(String),
+    mode: expect.any(String),
+  });
+});
+
+it('distinguishes a minutes action from a typed message to the secretary, even with identical words', async () => {
+  const line = 'selection.reason.request_minutes';
+  const round = {
+    ...firstRound(),
+    kind: 'secretary' as const,
+    participantIds: ['secretary'],
+    answers: [answer('secretary', 'answered')],
+  };
+  await mount(
+    view({
+      rounds: [
+        { ...round, message: line },
+        {
+          ...round,
+          roundId: 'round_2',
+          commandId: 'ask',
+          message: null,
+          selection: { strategy: 'explicit', reason: 'request_minutes' },
+        },
+      ],
+    }),
   );
+  expect(timeline()?.textContent?.split(line)).toHaveLength(3);
+  expect(timeline()?.querySelectorAll('.chat-turn .sr-only')).toHaveLength(1);
+  expect(timeline()?.querySelector('.chat-turn p')?.textContent).toBe(line);
+});
+
+it('offers the same minutes action on the board and in the composer after replies finish', async () => {
+  const busy = await mount(
+    view({ rounds: [{ ...firstRound(), active: true, answers: [answer('p1', 'running')] }] }),
+  );
+  expect(busy.button('summarise')?.hasAttribute('disabled')).toBe(true);
+  await act(async () => busy.button('views.board')?.click());
+  expect(whiteboard()?.querySelector<HTMLButtonElement>('[data-gate-ask]')?.disabled).toBe(true);
+  await act(async () => busy.button('views.chat')?.click());
+  await busy.hide();
+  const ready = await mount(view());
+  ready.meetings.send.mockRejectedValueOnce(new Error('connection lost'));
+  await act(async () => ready.button('summarise')?.click());
+  await act(async () => ready.button('views.board')?.click());
+  await act(async () => whiteboard()?.querySelector<HTMLButtonElement>('[data-gate-ask]')?.click());
+  const first = ready.meetings.send.mock.calls[0]?.[1];
+  expect(first).toMatchObject({ kind: 'request_minutes' });
+  expect(ready.meetings.send.mock.calls[1]?.[1]).toEqual(first);
 });
 
 it('only explicitly attached evidence is sent, and a failed send preserves it', async () => {
@@ -1064,8 +1118,7 @@ it('keeps only the latest minutes error visible outside the collapsed panel with
   expect(f.button('retrySummary')).toBeDefined();
   await act(async () => f.button('retrySummary')?.click());
   expect(f.meetings.send.mock.calls.at(-1)?.[1]).toMatchObject({
-    kind: 'message',
-    mentions: ['secretary'],
+    kind: 'request_minutes',
   });
   // With no minutes to adopt, the next step is the composer's own request to the secretary.
   expect(f.button('summarise')?.hasAttribute('disabled')).toBe(false);
@@ -1141,11 +1194,11 @@ it('every send key sends to the meeting, Alt+Enter too, and an IME composition n
   expect(f.meetings.send).toHaveBeenCalledTimes(3);
   expect(f.box.value).toBe('한글');
   // One meaning, said by Send's own name: no key line repeats it, and there is no send menu
-  // (it would never open); its place beside Send is kept, so Send sits where a conversation's does.
+  // (it would never open). Send sits where a conversation's does.
   expect(f.container.querySelector('[data-slot="composer-keys"]')).toBeNull();
   expect(f.container.querySelector('[data-slot="composer-send-menu"]')).toBeNull();
   expect(f.button('sendMenu')).toBeUndefined();
-  expect(f.container.querySelector('[data-slot="composer-send-menu-place"]')).not.toBeNull();
+  expect(f.container.querySelector('[data-slot="composer-send-menu-place"]')).toBeNull();
   // Send says only its name: no description repeating it.
   expect(f.button('send')?.hasAttribute('aria-description')).toBe(false);
   // A meeting has no `/` command or `@` reference menu: its box is a plain text box, and
@@ -1199,22 +1252,45 @@ it('the recipients row sends to whoever the meeting picks or to the chosen, and 
   expect(last()).not.toHaveProperty('recipients');
 });
 
-it('restores an archived meeting from its notice or registered command without changing its draft', async () => {
-  const f = await mount(view({ revision: 9 }), { archivedAt: '2026-10-28T00:00:00Z' });
-  await f.type('Archived draft');
-  expect(f.container.textContent).toContain('archivedSending');
-  await act(async () => f.button('restoreSession')?.click());
-  const repository = services.current.repository as any;
-  expect(repository.updateSession).toHaveBeenCalledWith('session_1', {
-    archived: false,
-    expectedRevision: 9,
-  });
-  const restore = registeredCommands().find((command) => command.id === 'session:archive');
-  expect(restore?.title).toBe('restore');
-  await act(async () => restore?.run());
-  expect(repository.updateSession).toHaveBeenCalledTimes(2);
-  expect(f.box.value).toBe('Archived draft');
+it('retires an archive refusal when the meeting round finishes', async () => {
+  const f = await mount(view({ rounds: [{ ...firstRound(), active: true }] }));
+  const denied = { ok: false, error: 'run_active', message: 'Active round' };
+  f.repository.updateSession.mockResolvedValueOnce(denied);
+  const archive = must(
+    registeredCommands().find((command) => command.id === 'session:archive'),
+    'the archive command',
+  );
+  await act(async () => archive.run());
+  expect(f.container.textContent).toContain('archiveActive');
+  f.meetings.view.mockResolvedValue(view({ revision: 3 }));
+  await act(async () => must(f.button('stopRound'), 'the stop button').click());
+  expect(f.container.textContent).not.toContain('archiveActive');
 });
+
+it.each(['notice', 'command'])(
+  'restores an archived meeting from its %s without changing its draft',
+  async (entry) => {
+    const f = await mount(view({ revision: 9 }), { archivedAt: '2026-10-28T00:00:00Z' });
+    await f.type('Archived draft');
+    expect(f.container.textContent).toContain('archivedSending');
+    if (entry === 'notice') {
+      await act(async () => must(f.button('restoreSession'), 'the restore button').click());
+    } else {
+      const restore = must(
+        registeredCommands().find((command) => command.id === 'session:archive'),
+        'the restore command',
+      );
+      expect(restore.title).toBe('restore');
+      await act(async () => restore.run());
+    }
+    expect(f.repository.getSession).toHaveBeenCalledWith('session_1');
+    expect(f.repository.updateSession).toHaveBeenCalledExactlyOnceWith('session_1', {
+      archived: false,
+      expectedRevision: 9,
+    });
+    expect(f.box.value).toBe('Archived draft');
+  },
+);
 
 it('shows a readable failed-answer reason and keeps technical details collapsed and copyable', async () => {
   const round = view().rounds[0];
@@ -2124,7 +2200,7 @@ it('a blind round is one deck: sealed until all settle, then every answer side b
   expect(deck()?.dataset.layout).toBe('stack');
 });
 
-it('an answer lists the files it read; paths open only from a trusted folder', async () => {
+it('an answer lists the files it read; paths open only from a linked folder', async () => {
   const reading = view({
     rounds: [
       {
@@ -2147,7 +2223,7 @@ it('an answer lists the files it read; paths open only from a trusted folder', a
       extra: {
         mode: 'server',
         workspaces: {
-          binding: vi.fn(async () => ({ trusted: true, missing: false, isGit: true })),
+          binding: vi.fn(async () => ({ missing: false, isGit: true })),
           worktree: vi.fn(async () => null),
         },
       },

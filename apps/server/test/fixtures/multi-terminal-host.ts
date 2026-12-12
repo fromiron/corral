@@ -14,7 +14,6 @@ const files = new WorkspaceService({
 });
 try {
   await files.bind('default', join(root, 'original'));
-  await files.configure('default', { trusted: true });
   await files.createWorktree('terminal_session', 'default');
   const target = files.workspaceTarget('terminal_session');
   const views = [];

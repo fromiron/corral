@@ -7,7 +7,7 @@ import {
   TERMINAL_RUN_STATUSES,
   type ToolRuleMatch,
 } from '@corral/contracts';
-import { canReadArtifactBody, type RunProjection } from '@corral/core';
+import type { RunProjection } from '@corral/core';
 import type { StreamText } from './session.ts';
 
 // One execution's conversation, in commit order (roadmap UX-A3). Built only from committed
@@ -44,6 +44,7 @@ export type TranscriptEntry =
       open: boolean;
       /** What the request carried: the person's instructions and an advisor's advice. */
       directives: { directiveId: string; text: string; origin: 'user' | 'advice' | 'corral' }[];
+      checkpointId: string | null;
     }
   | {
       kind: 'reply';
@@ -54,8 +55,6 @@ export type TranscriptEntry =
       text: string;
       live: boolean;
       broken: boolean;
-      /** The recorded response exists, but its body is no longer retained for reading. */
-      bodyReleased: boolean;
     }
   | {
       kind: 'tool';
@@ -116,8 +115,16 @@ export function buildTranscript(
   const tools = new Map<string, Extract<TranscriptEntry, { kind: 'tool' }>>();
   const replies = new Map<string, Extract<TranscriptEntry, { kind: 'reply' }>>();
   let requests = 0;
+  let checkpointId: string | null = null;
   for (const event of events) {
     switch (event.type) {
+      case 'runtime.checkpoint_created':
+        if (event.payload.executionId === executionId && event.payload.attemptNo === own.attemptNo)
+          checkpointId = event.payload.checkpointId;
+        break;
+      case 'runtime.checkpoint_skipped':
+        if (event.payload.executionId === executionId) checkpointId = null;
+        break;
       case 'execution.created':
         if (event.payload.executionId !== executionId) break;
         entries.push({
@@ -166,11 +173,10 @@ export function buildTranscript(
             text: projection.directives[id]?.text ?? '',
             origin: projection.directives[id]?.origin ?? 'user',
           })),
+          checkpointId: event.payload.observedContextBytes ? call : checkpointId,
         });
         // The reply follows its request, streaming until model.finished brings the final text.
         const stream = streams[call];
-        const responseRef = projection.modelCalls[call]?.responseRef;
-        const bodyReleased = Boolean(responseRef && !canReadArtifactBody(projection, responseRef));
         const cut =
           !projection.modelCalls[call]?.finished &&
           (TERMINAL_RUN_STATUSES.has(projection.status) ||
@@ -180,13 +186,12 @@ export function buildTranscript(
           seq: event.runSeq,
           modelCallId: call,
           no: requests,
-          text: bodyReleased ? '' : (stream?.text ?? ''),
+          text: stream?.text ?? '',
           live: !projection.modelCalls[call]?.finished && !cut,
           broken: stream?.broken ?? false,
-          bodyReleased,
         };
         replies.set(call, reply);
-        if (!cut || reply.text || bodyReleased) entries.push(reply);
+        if (!cut || reply.text) entries.push(reply);
         break;
       }
       case 'tool.requested': {

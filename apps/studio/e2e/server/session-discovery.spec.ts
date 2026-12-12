@@ -1,4 +1,5 @@
 import {
+  globalSearchButton,
   newConversation,
   openConversationDetails,
   openSessionSearch,
@@ -60,6 +61,40 @@ test('settles a conversation with an attached paste and opens an editable invest
   ).toBeVisible({ timeout: 12_000 });
 });
 
+test('a second conversation never takes over an attachment-only draft, even after reload', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/');
+  await newConversation(page);
+  const first = page.url();
+  const box = requestBox(page);
+  await box.evaluate((input) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', 'Draft evidence. '.repeat(1600));
+    input.dispatchEvent(
+      new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }),
+    );
+  });
+  const attachment = page.getByText('pasted-text.txt', { exact: true });
+  await expect(attachment).toBeVisible();
+  await expect(box).toHaveValue('');
+  await page.reload();
+  await expect(attachment).toBeVisible();
+  await page
+    .getByTestId('app-sidebar')
+    .getByRole('link', { name: 'New conversation', exact: true })
+    .click();
+  await expect(page).not.toHaveURL(first);
+  await expect(box).toHaveValue('');
+  await expect(attachment).toHaveCount(0);
+  await page.goto(first);
+  await expect(attachment).toBeVisible();
+  await expect(box).toHaveValue('');
+  expect(corral.server.coordinator.listRuns()).toHaveLength(0);
+  expect(corral.errors).toEqual([]);
+});
+
 test('archived sessions run only after explicit sending and stay archived', async ({
   page,
   corral,
@@ -111,6 +146,69 @@ test.describe('sidebar triage outside a project', () => {
     second = Promise.withResolvers<void>();
     reached = Promise.withResolvers<void>();
     reachedSecond = Promise.withResolvers<void>();
+  });
+
+  test('rejects Sidebar archive during a Run without stopping it, then allows archive', async ({
+    page,
+    corral,
+  }, testInfo) => {
+    try {
+      await corral.open('/');
+      await newConversation(page);
+      const sessionPath = new URL(page.url()).pathname;
+      const endpoint = `${corral.server.url}/api/v1${sessionPath}`;
+      const sidebar = page.getByTestId('app-sidebar');
+      const row = sidebar.locator('[data-session-row]').filter({
+        has: page.locator(`a[href="${sessionPath}"]`),
+      });
+      const archive = async () => {
+        await row.locator('[data-session-menu]').click();
+        const mutation = page.waitForResponse(
+          (response) => response.url() === endpoint && response.request().method() === 'PATCH',
+        );
+        await page.getByRole('menuitem', { name: 'Archive', exact: true }).click();
+        return mutation;
+      };
+      const readSession = async () => (await (await page.request.get(endpoint)).json()).archivedAt;
+      await requestBox(page).fill('Keep this Run active');
+      await page.getByRole('button', { name: 'Send', exact: true }).click();
+      await reached.promise;
+      const reply = await archive();
+      expect(reply.status()).toBe(409);
+      expect(await reply.json()).toMatchObject({ error: { code: 'RUN_ALREADY_ACTIVE' } });
+      expect(await readSession()).toBeNull();
+      const denial = sidebar.getByRole('alert').filter({
+        hasText: 'This conversation still has active work. Wait for it to finish before archiving.',
+      });
+      await expect(denial).toBeVisible();
+      expect(corral.server.coordinator.listRuns()[0]?.status).toBe('running');
+      await sidebar.screenshot({ path: testInfo.outputPath('active-archive-denied.png') });
+      first.resolve();
+      await reachedSecond.promise;
+      second.resolve();
+      await expect.poll(() => corral.server.coordinator.listRuns()[0]?.status).toBe('succeeded');
+      await expect(denial).toHaveCount(0);
+      await sidebar.screenshot({ path: testInfo.outputPath('completed-archive-ready.png') });
+      const branch = page.getByRole('button', { name: 'Edit in a branch', exact: true });
+      await expect(branch).toHaveCount(1);
+      expect((await archive()).ok()).toBe(true);
+      await expect.poll(readSession).toBeTruthy();
+      await expect(denial).toHaveCount(0);
+      await expect(row).toHaveCount(0);
+      const restore = page.getByRole('button', { name: 'Restore conversation', exact: true });
+      await expect(restore).toBeVisible();
+      await expect(branch).toHaveCount(0);
+      await restore.press('Enter');
+      await expect.poll(readSession).toBeNull();
+      await expect(branch).toHaveCount(1);
+      // Chromium also reports the deliberate HTTP refusal as a resource error.
+      expect(corral.errors).toEqual([
+        'Failed to load resource: the server responded with a status of 409 (Conflict)',
+      ]);
+    } finally {
+      first.resolve();
+      second.resolve();
+    }
   });
 
   test('stays settled while its running Run goes on, and comes back when that Run fails', async ({
@@ -196,9 +294,9 @@ test('search scopes lead to explicit private search and group matching entries b
     'true',
   );
   await palette
-    .getByRole('option', { name: 'Search messages and results for “moonstone”', exact: true })
+    .getByRole('option', { name: 'Search all projects for “moonstone”', exact: true })
     .click();
-  const dialog = page.getByRole('dialog', { name: 'Search conversations and results' });
+  const dialog = page.getByRole('dialog', { name: 'All projects · Conversations and results' });
   await expect(dialog).toBeVisible();
   // The palette's chips showed the chosen scope; this search covers every project, and its
   // status line names what it searched (workbench.md: "고른 범위를 표시하고 … 세션·결과 검색은
@@ -239,7 +337,7 @@ test('primary icon controls expose tooltips on hover and keyboard focus', async 
       page.getByRole('banner').getByRole('button', { name: /Actions for/ }),
       /Actions for New conversation/,
     ],
-    [page.getByRole('banner').getByRole('button', { name: 'Search', exact: true }), /Search/],
+    [globalSearchButton(page), /Commands and global search/],
     [page.getByRole('button', { name: 'Attachments', exact: true }), /Attachments/],
   ] as const;
   for (const [control, name] of controls) {

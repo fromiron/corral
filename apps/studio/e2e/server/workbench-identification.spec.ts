@@ -185,6 +185,53 @@ test.describe('model identification', () => {
   }
 });
 
+test('the project filter announces the switch to a wider search before Enter', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/projects/default');
+  await page.evaluate(async () => {
+    const { csrfToken } = await (await fetch('/api/v1/session')).json();
+    const post = async (path: string, body: unknown) => {
+      const response = await fetch('/api/v1/' + path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) throw Error('Search fixture failed: ' + response.status);
+      return response.json();
+    };
+    const { project } = await post('projects', { name: 'Orion' });
+    await post('sessions', { projectId: project.projectId, title: 'Release calendar' });
+  });
+  await page.reload();
+  const { palette, input } = await openSessionSearch(page);
+  await input.fill('Release calendar');
+  const scope = palette.getByRole('group', { name: 'Find conversations in' });
+  await expect(scope.getByRole('button', { name: 'My project', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(palette.getByRole('option')).toHaveCount(1);
+  await expect(
+    palette.getByRole('option', {
+      name: 'Search all projects for “Release calendar”',
+      exact: true,
+    }),
+  ).toBeVisible();
+  await input.press('Enter');
+  const all = page.getByRole('dialog', {
+    name: 'All projects · Conversations and results',
+    exact: true,
+  });
+  await expect(all.getByRole('heading', { name: 'Release calendar', exact: true })).toBeVisible();
+  await expect(all.getByRole('status')).toHaveText('Metadata · 1 match');
+  await expect(
+    all.getByRole('switch', { name: 'Include private messages and results' }),
+  ).not.toBeChecked();
+  expect(corral.errors).toEqual([]);
+});
+
 test('list filtering is named separately from private text search', async ({ page, corral }) => {
   await corral.open('/projects/default');
   // The sidebar's search field finds sessions by title and purpose in the palette; the search of
@@ -192,14 +239,14 @@ test('list filtering is named separately from private text search', async ({ pag
   const { palette, input } = await openSessionSearch(page);
   await input.fill('no-match-for-this-filter');
   const textSearch = palette.getByRole('option', {
-    name: 'Search messages and results for “no-match-for-this-filter”',
+    name: 'Search all projects for “no-match-for-this-filter”',
     exact: true,
   });
   await expect(palette.getByRole('option')).toHaveCount(1);
   await expect(textSearch).toBeVisible();
   await textSearch.click();
   const dialog = page.getByRole('dialog', {
-    name: 'Search conversations and results',
+    name: 'All projects · Conversations and results',
     exact: true,
   });
   await expect(dialog.getByRole('textbox', { name: 'Search text' })).toHaveValue(

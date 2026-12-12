@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { SessionSearchResult } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import { linearCorral } from '@corral/testkit';
 import type { Page } from '@playwright/test';
@@ -211,7 +212,6 @@ for (const locale of ['en', 'ko'] as const) {
         await setup.click();
         await expect(page).toHaveURL(/panel=changes/);
         expect((await api(page, `/sessions/${session.sessionId}/worktree`)).worktree).toBeNull();
-        expect((await api(page, '/projects/default/workspace')).binding.trusted).toBe(false);
       } finally {
         rmSync(folder, { recursive: true, force: true });
       }
@@ -265,29 +265,35 @@ for (const locale of ['en', 'ko'] as const) {
         );
         await expect(dialog.locator('mark')).toHaveCount(0);
         await dialog.getByRole('switch', { name: m.SessionSearch.private }).click();
-        // Run #2's success released Run #1's bodies and the search rows made from them
-        // (api-contract.md, 산출물 본문 수명), so one original-case body is found, Run #2's.
-        await expect(dialog.locator('mark')).toHaveText(['ＮｅＥｄＬｅ']);
+        // Both settled runs keep their step results (api-contract.md, 산출물 본문 수명).
         const found = dialog.getByRole('link').filter({ hasText: 'Original ﬃ ＮｅＥｄＬｅ CASE.' });
-        await expect(found).toHaveCount(1);
-        await expect(found).toContainText(`${locale === 'en' ? 'Run' : '실행'} #2`);
-        const target = new URL((await found.getAttribute('href')) ?? '', page.url());
-        expect(target.searchParams.has('result')).toBe(true);
-        expect(target.searchParams.has('run')).toBe(true);
-        const search = await api(page, '/sessions/search', {
+        await expect(found).toHaveCount(2);
+        await expect(found.locator('mark')).toHaveText(['ＮｅＥｄＬｅ', 'ＮｅＥｄＬｅ']);
+        const runLabel = locale === 'en' ? 'Run' : '실행';
+        const search: SessionSearchResult = await api(page, '/sessions/search', {
           query: 'needle',
           includeTranscript: true,
         });
-        expect(search.hits.map((item: { runNumber: number }) => item.runNumber)).toEqual([2]);
-        const hit = search.hits[0];
-        const source = (hit.sources ?? [hit]).find(
-          (item: { artifactVersionId: string | null }) => item.artifactVersionId,
-        );
-        const projection = corral.server.coordinator.getSnapshot(hit.runId).projection;
-        // The body found is the first step's result, not the run's default result.
-        expect(source.artifactVersionId).not.toBe(runResults(projection).defaultId);
+        expect(search.hits.map((hit) => hit.runNumber)).toEqual([2, 1]);
+        for (const hit of search.hits) {
+          const source = (hit.sources ?? [hit]).find((item) => item.artifactVersionId);
+          if (!hit.runId || !source?.artifactVersionId)
+            throw new Error('The search hit must identify its exact run and artifact');
+          const link = found.filter({ hasText: `${runLabel} #${hit.runNumber}` });
+          await expect(link).toHaveCount(1);
+          const target = new URL((await link.getAttribute('href')) ?? '', page.url());
+          expect(target.searchParams.get('run')).toBe(hit.runId);
+          expect(target.searchParams.get('result')).toBe(source.artifactVersionId);
+          const projection = corral.server.coordinator.getSnapshot(hit.runId).projection;
+          expect(projection.artifacts[source.artifactVersionId]).toBeDefined();
+          // The match is the first step's result, not the run's default result.
+          expect(source.artifactVersionId).not.toBe(runResults(projection).defaultId);
+        }
         await dialog.screenshot({ path: test.info().outputPath(`search-${locale}.png`) });
-        await dialog.locator(`a[href*="${source.artifactVersionId}"]`).click();
+        await found.filter({ hasText: `${runLabel} #1` }).click();
+        await expect(page).toHaveURL(
+          (url) => url.searchParams.get('run') === search.hits[1]?.runId,
+        );
         await expect(page.getByTestId('result-body')).toContainText(
           'Original ﬃ ＮｅＥｄＬｅ CASE.',
         );

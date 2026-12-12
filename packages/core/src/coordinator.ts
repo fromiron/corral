@@ -1,10 +1,12 @@
 import type {
+  EvidenceRef,
+  EvidenceSink,
   LoopRoundStart,
   McpChallenge,
   RecoveryDecision,
   RecoveryOf,
   RecoveryReason,
-  RecoveryTrigger,
+  RuntimeCheckpointContext,
   StepStart,
   TransientInterruption,
 } from '@corral/contracts';
@@ -34,7 +36,6 @@ import {
   CompactionReport,
   type ContextCheckpointV2,
   type ContinuedConversation,
-  type ConversationTurn,
   CorralDefinition,
   CreateRunRequest,
   currentAutoReasoning,
@@ -48,6 +49,9 @@ import {
   ExtensionUiNotice,
   ExtensionUiRequest,
   type ExtensionUiResult,
+  type ExternalTerminalExecution,
+  type ExternalTerminalHandle,
+  type ExternalTerminalRequest,
   GenerateImageArgs,
   type HarnessBindingRef,
   HarnessReport,
@@ -137,6 +141,7 @@ import {
   type ToolPermissionPlan,
   type ToolProposal,
   type ToolRuleMatch,
+  type UserAnswers,
   UserInputRequest,
   VerificationReport,
   validUserAnswers,
@@ -144,6 +149,7 @@ import {
   WorkPlanUpdate,
   type WorkspaceRef,
 } from '@corral/contracts';
+import { sessionBoundResources } from '@corral/pi-runtime-port/budget';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import {
@@ -178,6 +184,9 @@ import {
   canReadArtifactBody,
   canReleaseArtifactBodies,
   defaultEvidenceIds,
+  isTierBBody,
+  openQuestionBodies,
+  responseIds,
   stepResult,
   stepResultIds,
 } from './artifact-retention.ts';
@@ -199,15 +208,28 @@ import {
   decodeContextCheckpoint,
   encodeContextCheckpoint,
 } from './context-checkpoint.ts';
+import {
+  boundedConversationCopy,
+  captureConversationFiles,
+  prepareSessionWindow,
+  saveWindowSummary,
+} from './context-window-plan.ts';
 import { ConversationGoals, type GoalStore, type GoalWork } from './conversation-goal.ts';
 import { ConversationGrants, grantDisplaySummary, sameGrantKey } from './conversation-grants.ts';
 import { definitionHash } from './definition-hash.ts';
 import { adaptDesignReview } from './design-review.ts';
 import { withEditingMode } from './editing-mode.ts';
+import {
+  type ExternalRules,
+  externalApprovalRefusal,
+  externalHost,
+  externalRulesOf,
+} from './external-driver.ts';
 import { carriedSources, forkPlan, forkSteps } from './fork.ts';
 import { generatedImageInputs } from './generated-image-inputs.ts';
 import { SESSION_CONVERSATION } from './history.ts';
 import { LogicalDeadline, NO_PROGRESS_TURNS } from './limits.ts';
+import type { MeetingBudgets } from './meeting-budget.ts';
 import { revisedMeetingCriteria } from './meeting-criteria.ts';
 import { piModelProfiles, routerModelProfile, runModelProfiles } from './model-profiles.ts';
 import {
@@ -249,6 +271,7 @@ import {
   interruptedWork,
   type RestartContinuations,
 } from './restart-continuation.ts';
+import * as retry from './retry-eligibility.ts';
 import { recipeAttempts } from './review-recipe.ts';
 import { planRun, type RunPlan } from './run-plan.ts';
 import { type RunStats, runStats } from './run-stats.ts';
@@ -359,6 +382,7 @@ type EventDraft = {
         : T extends 'tool.finished'
           ?
               | { error: ToolFinishedReason; errorCode: CommandError['code'] }
+              | { error: 'tool_failed'; errorCode?: never }
               | { error: null; errorCode?: never }
           : unknown);
     actor?: Actor;
@@ -503,13 +527,12 @@ export interface FileTools {
    * it is a writing agent run or an unconfirmed owner, so a read-only run, on its own snapshot,
    * does not hold a restore; without sharing it is the copy's one writer.
    */
+  setupEnvironment?(sessionId: string): EventPayload<'run.started'>['environment'];
   unsafeWorktreeOwner?(sessionId: string): CommandError['owner'];
   /** This host shares the Paddock (workbench.md 공유 개발 모드). */
   readonly sharedDevelopment?: boolean;
-  trustedCheckFingerprints?(
-    selection: NonNullable<EffectiveHarnessSnapshot['projectTools']>,
-  ): string[];
   grantTargetIdentity?(sessionId: string): string | null;
+  captureDirectBoundary?(runId: string, executionId: string, first: boolean): Promise<void>;
   ownedWorktree?(runId: string, workspaceRef?: WorkspaceRef): string | null;
   resolvePreviewService?(runId: string, id: string): PreviewServiceRegistration;
   runPreviewService?(
@@ -529,6 +552,11 @@ export interface FileTools {
     secret?: OneShotCommandEnvironment,
     authorizeDispatch?: () => void,
   ): Promise<CommandReport>;
+  startExternalTerminal?(
+    input: ExternalTerminalExecution,
+    cancellation: ToolCancellation,
+    authorizeDispatch: (plan: CommandPlan) => void,
+  ): Promise<ExternalTerminalHandle>;
   runStartFiles?(runId: string): RuntimeFiles | null;
   /** null when the run works in a folder that file checkpoints do not cover. */
   captureRuntimeFiles?(
@@ -638,8 +666,9 @@ function toolReasonForCode(
     case 'CAPABILITY_DENIED':
     case 'SCHEMA_INVALID':
     case 'LIMIT_REACHED':
-    case 'REPOSITORY_TRUST_REQUIRED':
       return 'tool_refused';
+    case 'REPOSITORY_TRUST_REQUIRED':
+      return 'skipped_untrusted';
     default:
       return 'tool_failed';
   }
@@ -647,8 +676,7 @@ function toolReasonForCode(
 
 function blockedReason(code: CommandError['code']): ToolBlockedReason {
   if (code === 'SCHEMA_INVALID') return 'invalid_arguments';
-  if (code === 'REPOSITORY_TRUST_REQUIRED' || code === 'MCP_TRUSTED_NATIVE_REQUIRED')
-    return 'trust_required';
+  if (code === 'MCP_TRUSTED_NATIVE_REQUIRED') return 'trust_required';
   return toolReasonForCode(code);
 }
 
@@ -754,6 +782,7 @@ export interface CoordinatorDeps {
   decisions?: DecisionPolicy;
   /** Names this backend process in `run.interrupted` when it recovers older runs. */
   sessionId?: string;
+  meetingBudgets?: MeetingBudgets;
   corrals?: DefinitionSource;
   /** Installation hard caps. Defaults to product contract §9. */
   policy?: InstallationPolicy;
@@ -768,12 +797,14 @@ export interface CoordinatorDeps {
    * Runs a previous process left open and recovery closes are not reported.
    */
   onRunEnded?: (runId: string) => void;
+  onRunStarted?: (runId: string) => void;
   /**
    * Told once per commit, after it, when this process sees directives of the run expire unread,
    * with the committed projection. A host reads what to carry over from it (features/reins.md,
    * "읽히지 못한 지시의 넘겨받기").
    */
   onDirectivesExpired?: (runId: string, projection: RunProjection) => void;
+  evidence?: EvidenceSink;
 }
 
 /** Resolves immutable, trusted revisions without importing extension code. */
@@ -806,6 +837,11 @@ export interface HarnessResolver {
   projectChecks?(
     sessionId: string,
     checkIds: string[],
+  ): NonNullable<EffectiveHarnessSnapshot['projectTools']>;
+  externalMcpSelection?(
+    definition: CorralDefinition,
+    role: AgentRole,
+    sessionId: string,
   ): NonNullable<EffectiveHarnessSnapshot['projectTools']>;
   checkMcpTool?(
     input: AgentStartInput,
@@ -884,6 +920,7 @@ interface LiveRun {
   preparingSplits: Set<string>;
   applyingJoins: Map<string, Promise<void>>;
   stepWorkspaces: Map<string, WorkspaceRef>;
+  externalRules: Map<string, ExternalRules>;
   recipes: Map<string, RecipeRun>;
   runId: string;
   snapshot: RunSnapshot;
@@ -984,6 +1021,7 @@ interface LiveRun {
   toolOutcomes: Map<string, Set<Promise<ToolOutcome>>>;
   /** Native effects started by the MCP extension, still awaiting their own completion. */
   openMcpCalls?: Map<string, string>;
+  unsentModelCalls?: Set<string>;
   /** The run's advisors (features/advisor.md); empty when the definition has none. */
   advisors: AdvisorRuntime;
   repeatedCalls?: Map<string, RepeatedCalls>;
@@ -1066,7 +1104,7 @@ interface PendingUserInput {
   input: AgentStartInput;
   request: UserInputRequest;
   schemaHash: string;
-  tool: ToolFrame;
+  tool: UserInputFrame;
   finish(result: Record<string, unknown>): void;
 }
 
@@ -1213,6 +1251,8 @@ interface PreparedExecution {
   drafts: EventDraft[];
 }
 
+type UserInputFrame = Pick<ToolFrame, 'opening' | 'closing' | 'parentCancellation'>;
+
 interface ToolFrame {
   requestBoundary?: CommandExecution['requestBoundary'];
   requestCurrent?: () => boolean;
@@ -1274,9 +1314,11 @@ export class Coordinator {
   private readonly gates: AdmissionGates;
   private readonly observers: readonly AdmissionObserver[];
   private readonly onRunEnded: ((runId: string) => void) | undefined;
+  private readonly onRunStarted: ((runId: string) => void) | undefined;
   private readonly onDirectivesExpired:
     | ((runId: string, projection: RunProjection) => void)
     | undefined;
+  private readonly meetingBudgets: MeetingBudgets | undefined;
   private readonly corrals: DefinitionSource | undefined;
   private readonly sessionId: string;
   private readonly policy: InstallationPolicy;
@@ -1294,13 +1336,14 @@ export class Coordinator {
   private readonly harnesses: HarnessResolver | undefined;
   private readonly runtimeRecovery: CoordinatorDeps['runtimeRecovery'];
   private readonly continuations: RestartContinuations | undefined;
+  private readonly evidence: EvidenceSink;
   private readonly branchReservationHash: CoordinatorDeps['branchReservationHash'];
   private readonly preparingBranches = new Map<
     string,
     { hash: string; result: Promise<StartRunResult> }
   >();
   private secretRequestsClosed = false;
-  private readonly secretValues = new Map<string, Record<string, string>>();
+  private readonly secretValues = new Map<string, Map<string, KeptSecret>>();
   private readonly live = new Map<string, LiveRun>();
   private readonly codemodeWorkers = new Map<string, { runId: string; executionId: string }>();
   private readonly subscribers = new Set<Subscriber>();
@@ -1342,6 +1385,7 @@ export class Coordinator {
     this.modelAttempts = deps.modelAttempts;
     this.runner = deps.runner ?? new SequentialPlanRunner();
     this.decisions = deps.decisions;
+    this.meetingBudgets = deps.meetingBudgets;
     this.corrals = deps.corrals;
     this.sessionId = deps.sessionId ?? 'backend_local';
     this.policy = deps.policy ?? SPEC_HARD_CAPS;
@@ -1359,10 +1403,12 @@ export class Coordinator {
     this.harnesses = deps.harnesses;
     this.runtimeRecovery = deps.runtimeRecovery;
     this.continuations = deps.continuations;
+    this.evidence = deps.evidence ?? { push: () => {}, admitTierB: () => false };
     this.branchReservationHash = deps.branchReservationHash;
     this.gates = resolveGates(deps.admission);
     this.observers = deps.admission?.observers ?? [];
     this.onRunEnded = deps.onRunEnded;
+    this.onRunStarted = deps.onRunStarted;
     if (deps.goalStore) this.goals = new ConversationGoals(deps.goalStore, this.clock);
     this.onDirectivesExpired = deps.onDirectivesExpired;
     this.recover();
@@ -1654,6 +1700,7 @@ export class Coordinator {
     const source = this.store.getRun(runId);
     if (!source) throw new ToolRefusal('TARGET_NOT_FOUND', 'no such Run');
     const pending = this.continuations?.pending(runId)[0];
+    if (!pending && this.store.retainedArtifactBodies(runId) !== null) return [];
     const reason = pending ? this.continuationRefusal(source, pending) : null;
     const views: RuntimeCheckpointView[] = [];
     for (const record of Object.values(source.projection.runtimeCheckpoints ?? {}).reverse()) {
@@ -1679,17 +1726,71 @@ export class Coordinator {
           createdAt: source.snapshot.startedAt,
           runtime: 'pi-core',
           ready: false,
-          blockers: [
-            canReleaseArtifactBodies(source.projection) &&
-            !this.store.getArtifactText(runId, record.contextRef)
-              ? 'content_released'
-              : 'checkpoint_corrupt',
-          ],
+          blockers: ['checkpoint_corrupt'],
           limits: null,
         });
       }
     }
     return views;
+  }
+
+  readCheckpointContext(runId: string, checkpointId: string): RuntimeCheckpointContext {
+    const run = this.store.getRun(runId);
+    const call = run?.projection.modelCalls[checkpointId];
+    const observation = call?.observedContext;
+    const execution = call && run?.projection.executions[call.executionId];
+    if (observation && execution) {
+      const head = {
+        checkpointId,
+        executionId: execution.executionId,
+        attemptNo: execution.attemptNo,
+        contextBytes: observation.bytes,
+      };
+      const ref = observedContextRef(checkpointId);
+      let raw = this.store.getArtifactText(runId, ref);
+      if (raw === null && this.live.has(runId)) {
+        this.flushRuntimeContexts(runId);
+        raw = this.store.getArtifactText(runId, ref);
+      }
+      if (raw === null) return { ...head, bodyAvailable: false };
+      const state = decodeContextCheckpoint(JSON.parse(raw), (ref) =>
+        this.store.getArtifactText(runId, ref),
+      );
+      return {
+        ...head,
+        bodyAvailable: true,
+        eventSeq: observation.seq,
+        createdAt: observation.at,
+        context: readableCheckpoint(state),
+      };
+    }
+    const record = run?.projection.runtimeCheckpoints?.[checkpointId];
+    if (!record) throw new ToolRefusal('TARGET_NOT_FOUND', 'no runtime checkpoint in this Run');
+    const head = {
+      checkpointId,
+      executionId: record.executionId,
+      attemptNo: record.attemptNo,
+      contextBytes: record.contextBytes,
+    };
+    let loaded: ReturnType<Coordinator['loadRuntimeCheckpoint']>;
+    try {
+      loaded = this.loadRuntimeCheckpoint(runId, checkpointId);
+    } catch (error) {
+      if (error instanceof ToolRefusal && error.code === 'REVISION_CONFLICT') throw error;
+      return { ...head, bodyAvailable: false };
+    }
+    const { manifest, state } = loaded;
+    return {
+      ...head,
+      bodyAvailable: true,
+      eventSeq: manifest.eventSeq,
+      createdAt: manifest.createdAt,
+      context: readableCheckpoint(state),
+    };
+  }
+
+  hasLiveRuns(): boolean {
+    return this.live.size > 0;
   }
 
   resumeInterruptedRun(request: {
@@ -1719,6 +1820,8 @@ export class Coordinator {
     const source = this.store.getRun(sourceRunId);
     let decision = this.continuations?.read(sourceRunId);
     if (!source || !decision) return refuse('TARGET_NOT_FOUND');
+    if (request.checkpointId && source.projection.modelCalls[request.checkpointId]?.observedContext)
+      return refuse('CAPABILITY_DENIED');
     if (
       request.checkpointId &&
       source.projection.runtimeCheckpoints?.[request.checkpointId]?.manifestHash !==
@@ -1773,6 +1876,13 @@ export class Coordinator {
     };
     try {
       return await this.withFileRestore(async () => {
+        if (this.store.retainedArtifactBodies(request.sourceRunId) !== null)
+          return refuse('CAPABILITY_DENIED', 'a settled run keeps its checkpoints as a record');
+        if (
+          this.store.getRun(request.sourceRunId)?.projection.modelCalls[request.checkpointId]
+            ?.observedContext
+        )
+          return refuse('CAPABILITY_DENIED', 'the request context is for observation only');
         const recovery = this.loadRuntimeCheckpoint(request.sourceRunId, request.checkpointId);
         if (
           recovery.record.manifestHash !== request.manifestHash ||
@@ -2340,8 +2450,8 @@ export class Coordinator {
     }
   }
 
-  inheritedWorktreePermission(personal: PermissionMode | null): ResolvedPermissionMode {
-    return resolvePermissionMode({ kind: 'worktree', personal });
+  inheritedPermission(personal: PermissionMode | null): ResolvedPermissionMode {
+    return resolvePermissionMode({ personal });
   }
 
   resolvePermissionMode(
@@ -2350,9 +2460,7 @@ export class Coordinator {
     plannedWorktree = false,
   ): ResolvedPermissionMode {
     return resolvePermissionMode(
-      this.permissionDefaults?.(sessionId, plannedWorktree) ?? {
-        kind: sessionId ? 'unavailable' : 'sessionless',
-      },
+      this.permissionDefaults?.(sessionId, plannedWorktree) ?? {},
       request,
     );
   }
@@ -2532,7 +2640,6 @@ export class Coordinator {
     const meeting = 'meeting' in request ? request.meeting : undefined;
     let meetingContext: RuntimeCheckpointState | undefined;
     if (meeting) {
-      // only a read-only, single-answer Run in its own meeting is exempt from limits.
       const parsed = CorralDefinition.safeParse(resolved.definition);
       if (
         !parsed.success ||
@@ -2824,7 +2931,13 @@ export class Coordinator {
       through && sessionId && !handoffPacket
         ? this.sessionConversation(sessionId, through.runId, targetState)
         : initialDraft
-          ? this.boundedConversation(lastDraftTurn.runId, [...draftTurns!], 0)
+          ? this.boundedConversation(
+              lastDraftTurn.runId,
+              [...draftTurns!],
+              0,
+              undefined,
+              targetState?.model,
+            )
           : inheritedConversation;
     if (conversation && 'error' in conversation) return refuse(conversation.error);
     const images: ImageInput[] = [];
@@ -2900,6 +3013,7 @@ export class Coordinator {
             ].includes(tool),
         );
     const harnesses: Record<string, EffectiveHarnessSnapshot> = {};
+    const externalMcpSelections: NonNullable<RunSnapshot['externalMcpSelections']> = {};
     const imageProfiles: Record<string, ImageGenerationProfile> = {};
     for (const role of planned.definition.roles) {
       if (!role.allowedWorkTools.includes('generate_image')) continue;
@@ -2952,6 +3066,19 @@ export class Coordinator {
         )
           role.harness = { ...sessionHarness };
     }
+    const externalRules = new Map<string, ExternalRules>();
+    const resolver = this.harnesses;
+    if (sessionHarness && resolver && request.mode === 'live')
+      for (const role of planned.definition.roles)
+        if (role.externalAgentId)
+          externalRules.set(
+            role.id,
+            externalRulesOf(() =>
+              resolver.resolve(sessionHarness, planned.definition, role.id, {
+                ...(request.sessionId ? { sessionId: request.sessionId } : {}),
+              }),
+            ),
+          );
     invokedSkill ??= continuation?.source.snapshot.invokedSkill;
     const skillNode = invokedSkill
       ? planned.definition.nodes.find(
@@ -2993,6 +3120,27 @@ export class Coordinator {
           )
         )
           role.skills = [...skills, invokedSkill];
+      }
+      if (role.externalAgentId && role.mcpTools?.length) {
+        if (reviewOnly || !request.sessionId || !resolver?.externalMcpSelection)
+          return refuse({
+            code: 'CAPABILITY_DENIED',
+            message: 'ACP MCP requires a project session',
+          });
+        try {
+          externalMcpSelections[role.id] = resolver.externalMcpSelection(
+            planned.definition,
+            role,
+            request.sessionId,
+          );
+        } catch (error) {
+          if (error instanceof Error && error.name === 'SqliteError') throw error;
+          return refuse({
+            code: 'CAPABILITY_DENIED',
+            message: `ACP MCP selection is unavailable for role ${role.id}`,
+          });
+        }
+        continue;
       }
       if (!needsHarness(role)) continue;
       // With no resolver (the browser demo), a mock run treats a skills-only role as having none.
@@ -3227,23 +3375,7 @@ export class Coordinator {
         writesFiles,
         continuation?.work.sourceRunId,
       );
-    let trustedCheckFingerprints: string[] = [];
     try {
-      if (permissionMode === 'accept_checks') {
-        const selections = [checks, ...Object.values(harnesses).map((h) => h.projectTools)];
-        trustedCheckFingerprints = [
-          ...new Set(
-            selections.flatMap((s) =>
-              s?.checkIds.length ? (this.files?.trustedCheckFingerprints?.(s) ?? []) : [],
-            ),
-          ),
-        ];
-      }
-      const policySource = forkSource ?? recovery?.source ?? branch?.source;
-      if (policySource)
-        trustedCheckFingerprints = trustedCheckFingerprints.filter((fingerprint) =>
-          policySource.snapshot.trustedCheckFingerprints?.includes(fingerprint),
-        );
       if (!continuation) acquireFiles();
     } catch (error) {
       return refuse(
@@ -3270,7 +3402,6 @@ export class Coordinator {
         : {}),
       ...(invocation ? { invokedSkill: invocation } : {}),
       ...(meetingHandoff ? { meetingHandoff } : {}),
-      ...(trustedCheckFingerprints.length ? { trustedCheckFingerprints } : {}),
       ...(sharedOutriderNodeIds?.length ? { sharedOutriderNodeIds } : {}),
       ...(artifactReviewNodeIds?.length ? { artifactReviewNodeIds } : {}),
       ...(Object.keys(requiredReviewSources).length ? { requiredReviewSources } : {}),
@@ -3322,6 +3453,7 @@ export class Coordinator {
       permissionModeSource: permission.source,
       models,
       ...(Object.keys(harnesses).length ? { harnesses } : {}),
+      ...(Object.keys(externalMcpSelections).length ? { externalMcpSelections } : {}),
       ...(checks ? { checks } : {}),
       ...(Object.keys(imageProfiles).length ? { imageProfiles } : {}),
       ...('autoRoute' in request && request.autoRoute ? { autoRoute: request.autoRoute } : {}),
@@ -3343,6 +3475,7 @@ export class Coordinator {
       preparingSplits: new Set(),
       applyingJoins: new Map(),
       stepWorkspaces: new Map(),
+      externalRules,
       handles: new Map(),
       rounds: new Map(),
       recipes: new Map(),
@@ -3390,6 +3523,9 @@ export class Coordinator {
       advisors: advisorRuntime(planned.plan.advisors),
     };
 
+    const environment = request.sessionId
+      ? this.files?.setupEnvironment?.(request.sessionId)
+      : undefined;
     const { events, projection } = this.prepare(run, [
       {
         type: 'run.started',
@@ -3400,9 +3536,6 @@ export class Coordinator {
           definitionHash: snapshot.definitionHash,
           inputHash: hashOf(definition.input),
           mode: request.mode,
-          ...(snapshot.trustedCheckFingerprints
-            ? { trustedCheckFingerprints: snapshot.trustedCheckFingerprints }
-            : {}),
           permissionMode: snapshot.permissionMode,
           permissionModeSource: snapshot.permissionModeSource,
           modelProfiles: Object.values(models),
@@ -3410,6 +3543,7 @@ export class Coordinator {
           criteriaVersionId: snapshot.criteriaVersionId,
           ...(snapshot.harnesses ? { harnesses: snapshot.harnesses } : {}),
           ...(snapshot.checks ? { checks: snapshot.checks } : {}),
+          ...(environment ? { environment } : {}),
           ...(snapshot.imageProfiles ? { imageProfiles: snapshot.imageProfiles } : {}),
           ...(request.startFrom ? { startedFrom: request.startFrom } : {}),
           ...(forkFrom && carried
@@ -3556,6 +3690,11 @@ export class Coordinator {
     }
     if (continuation) run.continuationInputs = continuationInputs(continuation.work);
     this.live.set(runId, run);
+    const becameLive = this.onRunStarted;
+    if (becameLive)
+      void Promise.resolve()
+        .then(() => becameLive(runId))
+        .catch(() => undefined);
     this.publish(run, projection);
     this.schedule(run, async () => {
       await this.files?.prepareRun?.(runId, continuation?.mode === 'fresh');
@@ -4009,7 +4148,7 @@ export class Coordinator {
     if (!TERMINAL_RUN_STATUSES.has(through.projection.status))
       return notFound(`run ${throughRunId} has not ended`);
     const { turns, omitted, handoff } = this.sessionTurns(sessionId, throughRunId, false, expected);
-    return this.boundedConversation(throughRunId, turns, omitted, handoff);
+    return this.boundedConversation(throughRunId, turns, omitted, handoff, expected?.model);
   }
 
   private boundedConversation(
@@ -4017,53 +4156,17 @@ export class Coordinator {
     turns: StoredConversationTurn[],
     omitted: number,
     handoff?: ContinuedConversation['handoff'],
+    model?: ModelProfileSnapshot,
   ) {
-    const packet = handoff ? this.continuedHandoff(handoff) : null;
-    if (handoff && (!packet || packet.metadata.byteCount > this.policy.maxArtifactBytes))
-      return {
-        error: {
-          code: 'CAPABILITY_DENIED' as const,
-          message: 'the conversation handoff is unavailable at this budget',
-        },
-      };
-    const bytes = (turn: ConversationTurn) =>
-      utf8ToBytes(turn.request).length + (turn.answer ? utf8ToBytes(turn.answer).length : 0);
-    const cap = this.policy.maxArtifactBytes - (packet?.metadata.byteCount ?? 0);
-    let total = turns.reduce((sum, turn) => sum + bytes(turn), 0);
-    let omittedTurns = omitted;
-    while (turns.length && total > cap) {
-      const oldest = turns[0]!;
-      if (
-        turns.length === 1 &&
-        oldest.answer !== null &&
-        utf8ToBytes(oldest.request).length <= cap
-      ) {
-        // The newest turn alone is too large: keep the request, name the missing answer.
-        total -= bytes(oldest);
-        oldest.answer = null;
-        oldest.answerOmitted = true;
-        oldest.artifactVersionId = null;
-        total += bytes(oldest);
-        continue;
-      }
-      total -= bytes(oldest);
-      turns.shift();
-      omittedTurns += 1;
-    }
-    const conversation: SessionConversation = {
-      turns: turns.map(({ artifactVersionId: _id, ...turn }) => turn),
-      omittedTurns,
-    };
-    return {
-      conversation,
-      provenance: {
-        throughRunId,
-        turns: turns.map(({ runId, artifactVersionId }) => ({ runId, artifactVersionId })),
-        omittedTurns,
-        contextHash: hashOf(conversation),
-        ...(handoff ? { handoff } : {}),
-      },
-    };
+    return boundedConversationCopy({
+      throughRunId,
+      turns,
+      omitted,
+      handoff,
+      model,
+      maxBytes: this.policy.maxArtifactBytes,
+      handoffBytes: handoff ? this.continuedHandoff(handoff)?.metadata.byteCount : undefined,
+    });
   }
 
   /**
@@ -4586,7 +4689,7 @@ export class Coordinator {
     }
     this.wake(run);
     const ids = [...affected];
-    // The adapter forces shutdown after 10s, then has 10s to confirm process exit.
+    // Adapters must stop and confirm their workers within this outer deadline.
     const cancelTimeout = this.timers.after(10_000, () => {
       const unsettled = ids.filter((id) => {
         const execution = run.projection.executions[id];
@@ -5493,7 +5596,7 @@ export class Coordinator {
   }
 
   private countRepeatedCall(run: LiveRun, executionId: string, proposal: ToolProposal): number {
-    if (proposal.name === 'await_tasks') return 0;
+    if (proposal.name === 'await_tasks' || proposal.name === 'report_claims') return 0;
     const key = hashOf({ name: proposal.name, args: proposal.args });
     run.repeatedCalls ??= new Map();
     const previous = run.repeatedCalls.get(executionId);
@@ -6172,7 +6275,9 @@ export class Coordinator {
   }
 
   getArtifactText(runId: string, artifactVersionId: string): string | null {
-    return canReadArtifactBody(this.projectionOf(runId), artifactVersionId)
+    const projection = this.projectionOf(runId);
+    const events = projection?.status === 'interrupted' ? this.store.readEvents(runId, 0) : [];
+    return canReadArtifactBody(projection, artifactVersionId, events)
       ? this.store.getArtifactText(runId, artifactVersionId)
       : null;
   }
@@ -6225,75 +6330,39 @@ export class Coordinator {
     };
   }
 
-  /** Called inside the same transaction as settlement. Retain relation facts, not old bodies. */
   private releaseSettledBodies(runId?: string) {
-    const summaries = this.store.listRuns();
-    const current = runId ? this.store.getRun(runId) : null;
-    const sweepsSession =
-      !!current?.sessionId && !current.snapshot.providerHandoff && !isAsideRun(current.snapshot);
-    const candidates = summaries
+    const summaries = runId ? [] : this.store.listRuns();
+    const runIds = runId ? [runId] : summaries.map((summary) => summary.runId);
+    const candidates = runIds
+      .map((id) => this.store.getRun(id))
       .filter(
-        (summary) =>
-          !runId ||
-          summary.runId === runId ||
-          (sweepsSession && summary.sessionId === current?.sessionId),
-      )
-      .map((summary) => this.store.getRun(summary.runId)!)
-      .filter(
-        (run) =>
+        (run): run is StoredRun =>
+          !!run &&
           canReleaseArtifactBodies(run.projection) &&
           this.continuations?.read(run.runId)?.status !== 'pending',
       );
     // Capture conversation and meeting answers before any source/final body is released.
     for (const run of candidates)
-      if (!this.store.getConversationTurn(run.runId))
+      if (!this.store.getConversationTurn(run.runId)) {
+        captureConversationFiles(this.store, run);
         this.store.putConversationTurn(
           run.runId,
           run.snapshot.meeting
             ? this.meetingConversationTurn(run)
             : this.primaryConversationTurn(run),
         );
+      }
     const changes: { runId: string; events: RunEvent[]; projection: RunProjection }[] = [];
-    const ordinary = summaries.filter((summary) => !isAsideRun(summary));
+    const meetingsBySession = new Map<StoredRun['sessionId'], StoredRun[]>();
     for (const run of candidates) {
-      const latest = run.sessionId
-        ? ordinary.find((summary) => {
-            if (summary.sessionId !== run.sessionId || summary.status !== 'succeeded') return false;
-            const candidate = this.store.getRun(summary.runId);
-            return (
-              (!candidate?.snapshot.providerHandoff || summary.runId === run.runId) &&
-              candidate?.snapshot.meeting?.participantId === run.snapshot.meeting?.participantId &&
-              !!candidate?.projection.output?.artifactVersionIds.length
-            );
-          })
-        : null;
-      const branched = this.store.hasForkBranch?.(run.runId) === true;
-      const superseded = !branched && !!latest && latest.runId !== run.runId;
-      // Step results stay so the run can be forked, until a later run of its session succeeds.
-      const later = summaries
-        .slice(
-          0,
-          Math.max(
-            summaries.findIndex((summary) => summary.runId === run.runId),
-            0,
-          ),
-        )
-        .filter((summary) => !isAsideRun(summary));
-      const stepsSuperseded =
-        !branched &&
-        (!!run.snapshot.meeting ||
-          (!!run.sessionId &&
-            later.some(
-              (summary) =>
-                summary.sessionId === run.sessionId &&
-                summary.status === 'succeeded' &&
-                !this.store.getRun(summary.runId)?.snapshot.providerHandoff,
-            )));
+      const before = this.store.retainedArtifactBodies(run.runId);
+      if (before === null) this.flushRuntimeContexts(run.runId);
       const retained = [
         ...new Set([
           ...defaultEvidenceIds(run.projection),
-          ...(superseded ? [] : (run.projection.output?.artifactVersionIds ?? [])),
-          ...(stepsSuperseded ? [] : stepResultIds(run.projection)),
+          ...(run.projection.output?.artifactVersionIds ?? []),
+          ...stepResultIds(run.projection),
+          ...responseIds(run.projection),
         ]),
       ].filter((id) => run.projection.artifacts[id]?.bodyAvailable !== false);
       const released = Object.keys(run.projection.artifacts).filter(
@@ -6303,10 +6372,7 @@ export class Coordinator {
         const prepared = this.prepare(run, [
           {
             type: 'artifact.content_released',
-            payload: {
-              artifactVersionIds: released,
-              reason: superseded ? 'superseded' : 'run_settled',
-            },
+            payload: { artifactVersionIds: released, reason: 'run_settled' },
           },
         ]);
         this.write(run.runId, prepared.events, prepared.projection);
@@ -6314,20 +6380,137 @@ export class Coordinator {
       }
       const operational: string[] = [];
       if (run.snapshot.providerHandoff) operational.push(PROVIDER_HANDOFF);
-      // A meeting participant owns one current context for its next turn, never a checkpoint archive.
-      if (run.snapshot.meeting && !superseded) {
-        const checkpoint = Object.values(run.projection.runtimeCheckpoints ?? {}).at(-1);
-        if (checkpoint) {
-          operational.push(checkpoint.manifestRef, checkpoint.contextRef);
-          const context = this.store.getArtifactText(run.runId, checkpoint.contextRef);
-          if (context) operational.push(...checkpointReferences(JSON.parse(context)));
-        }
-      }
+      const [latest, earlier] =
+        before === null && run.snapshot.meeting
+          ? this.latestMeetingContexts(run, meetingsBySession, runId ? undefined : summaries)
+          : [];
+      const holdsContext = latest?.runId === run.runId;
+      if (holdsContext) operational.push(...this.meetingContextBodies(run));
       // An interrupted reply stays readable as private partial output (workbench contract).
       operational.push(...partialOutputRefs(this.store, run.runId, run.projection));
-      this.store.retainArtifactBodies(run.runId, [...retained, ...operational]);
+      if (run.projection.status === 'interrupted')
+        operational.push(
+          ...openQuestionBodies(this.store.readEvents(run.runId, 0), run.projection),
+        );
+      this.store.retainArtifactBodies(run.runId, [
+        ...retained,
+        ...this.keptTierB(run, before, operational),
+        ...operational,
+      ]);
+      if (holdsContext && earlier) this.releaseEarlierMeetingContext(earlier);
     }
     return changes;
+  }
+
+  private latestMeetingContexts(
+    run: StoredRun,
+    meetingsBySession: Map<StoredRun['sessionId'], StoredRun[]>,
+    summaries?: readonly RunSummary[],
+  ): StoredRun[] {
+    const meeting = run.snapshot.meeting!;
+    let candidates: Iterable<StoredRun>;
+    if (summaries) {
+      let cached = meetingsBySession.get(run.sessionId);
+      if (!cached) {
+        cached = Array.from(this.meetingContextsInSession(run.sessionId, summaries));
+        meetingsBySession.set(run.sessionId, cached);
+      }
+      candidates = cached;
+    } else candidates = this.meetingContextsInSession(run.sessionId, this.store.listRuns());
+    const found: StoredRun[] = [];
+    for (const candidate of candidates) {
+      if (
+        candidate.snapshot.meeting?.sessionId === meeting.sessionId &&
+        candidate.snapshot.meeting.participantId === meeting.participantId
+      ) {
+        found.push(candidate);
+        if (found.length === 2) break;
+      }
+    }
+    return found;
+  }
+
+  private *meetingContextsInSession(
+    sessionId: StoredRun['sessionId'],
+    summaries: readonly RunSummary[],
+  ) {
+    for (const summary of summaries) {
+      if (summary.sessionId !== sessionId || summary.status !== 'succeeded') continue;
+      const candidate = this.store.getRun(summary.runId);
+      if (
+        candidate?.snapshot.meeting &&
+        Object.keys(candidate.projection.runtimeCheckpoints ?? {}).length
+      )
+        yield candidate;
+    }
+  }
+
+  private meetingContextBodies(run: StoredRun): string[] {
+    const checkpoint = Object.values(run.projection.runtimeCheckpoints ?? {}).at(-1);
+    if (!checkpoint) return [];
+    const context = this.store.getArtifactText(run.runId, checkpoint.contextRef);
+    return [
+      checkpoint.manifestRef,
+      checkpoint.contextRef,
+      ...(context ? checkpointReferences(JSON.parse(context)) : []),
+    ];
+  }
+
+  private releaseEarlierMeetingContext(run: StoredRun) {
+    const kept = this.store.retainedArtifactBodies(run.runId);
+    if (!kept) return;
+    const context = new Set(
+      this.meetingContextBodies(run).filter((id) => isTierBBody(id) && kept.includes(id)),
+    );
+    const bodies = this.store.listTierBBodies(run.runId).filter((body) => context.has(body.id));
+    if (!bodies.length || this.admitTierB(run, bodies)) return;
+    this.store.retainArtifactBodies(
+      run.runId,
+      kept.filter((id) => !context.has(id)),
+    );
+  }
+
+  private keptTierB(
+    run: StoredRun,
+    before: readonly string[] | null,
+    operational: readonly string[],
+  ): string[] {
+    if (before !== null) return before.filter(isTierBBody);
+    const bodies = this.store
+      .listTierBBodies(run.runId)
+      .filter((body) => !operational.includes(body.id));
+    return this.admitTierB(run, bodies) ? bodies.map((body) => body.id) : [];
+  }
+
+  private admitTierB(run: StoredRun, bodies: readonly { id: string; bytes: number }[]): boolean {
+    if (!bodies.length || !run.sessionId) return false;
+    try {
+      return (
+        this.evidence.admitTierB(
+          run.sessionId,
+          run.runId,
+          bodies.reduce((sum, body) => sum + body.bytes, 0),
+        ) === true
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  private flushRuntimeContexts(runId: string) {
+    try {
+      this.evidence.flushRuntimeContexts?.(runId);
+    } catch {
+      return;
+    }
+  }
+
+  private pushEvidence(ref: EvidenceRef) {
+    try {
+      this.evidence.push(ref);
+    } catch {
+      return;
+    }
   }
 
   /** Delivers every event after `afterSeq` exactly once, in order, then follows live commits. */
@@ -6429,18 +6612,18 @@ export class Coordinator {
     }
   }
 
+  private followStoredLog(run: LiveRun) {
+    if (!TERMINAL_RUN_STATUSES.has(run.projection.status)) return;
+    const stored = this.store.getRun(run.runId);
+    if (stored && stored.projection.lastSeq > run.projection.lastSeq)
+      run.projection = stored.projection;
+  }
+
   /** Commits drafts (plus `extra` writes) atomically, then updates readers. */
   private commit(run: LiveRun, drafts: EventDraft[], extra?: (events: RunEvent[]) => void) {
-    // Settled hosts can still reconcile usage after another Run released their bodies.
-    // Rebase that terminal closure on the committed metadata before assigning sequences.
-    if (TERMINAL_RUN_STATUSES.has(run.projection.status)) {
-      const stored = this.store.getRun(run.runId);
-      if (stored && stored.projection.lastSeq > run.projection.lastSeq)
-        run.projection = stored.projection;
-    }
+    this.followStoredLog(run);
     const { events, projection } = this.prepare(run, drafts);
     let committedProjection = projection;
-    let releases: ReturnType<Coordinator['releaseSettledBodies']> = [];
     const minted: StoredConversationGrant[] = [];
     this.persist(() => {
       this.write(run.runId, events, projection);
@@ -6478,19 +6661,15 @@ export class Coordinator {
         }
       }
       extra?.(events);
-      if (canReleaseArtifactBodies(projection)) releases = this.releaseSettledBodies(run.runId);
-      const own = releases.find((change) => change.runId === run.runId);
+      const own = canReleaseArtifactBodies(projection)
+        ? this.releaseSettledBodies(run.runId)[0]
+        : undefined;
       if (own) {
         committedProjection = own.projection;
         events.push(...own.events);
       }
     });
     this.publish(run, committedProjection);
-    for (const released of releases)
-      if (released.runId !== run.runId)
-        for (const subscriber of this.subscribers)
-          if (subscriber.runId === released.runId)
-            void Promise.resolve().then(() => this.pump(subscriber));
     notifyObservers(this.observers, committedProjection, events, () => this.observerContext(run));
     this.observeForAdvisors(run, events);
     for (const grant of minted) this.coverConversationApprovals(grant);
@@ -6627,7 +6806,7 @@ export class Coordinator {
     run: LiveRun,
     reason: string,
     defaultEventId?: string,
-    interruption?: TransientInterruption,
+    interruption?: retry.InterruptedExecution,
   ) {
     const status = run.projection.status;
     if (TERMINAL_RUN_STATUSES.has(status)) return;
@@ -6703,7 +6882,7 @@ export class Coordinator {
             type: 'run.interrupted',
             payload: { previousStatus: status, backendSessionId: this.sessionId },
           },
-          runState(status, 'interrupted', interruption),
+          runState(status, 'interrupted', interruption.kind),
         );
         const finish = this.finishRun(run, drafts, () =>
           this.captureInterruption(source, interruption),
@@ -6724,7 +6903,7 @@ export class Coordinator {
     }
   }
 
-  private captureInterruption(source: StoredRun, trigger: RecoveryTrigger) {
+  private captureInterruption(source: StoredRun, trigger: retry.RecoveryOrigin) {
     this.continuations!.capture(
       interruptedWork(source, this.store.readEvents(source.runId, 0), trigger, this.clock.nowIso()),
       source,
@@ -6748,7 +6927,7 @@ export class Coordinator {
   private scheduleContinuation(sourceRunId: string) {
     this.continuations?.dispatch({
       sourceRunId,
-      run: async () => this.continueInterruptedRun(sourceRunId),
+      run: async () => this.continueInterruptedRun(sourceRunId, undefined, true),
     });
   }
 
@@ -6774,13 +6953,13 @@ export class Coordinator {
     );
   }
 
-  private continueInterruptedRun(sourceRunId: string, checkpointId?: string) {
+  private continueInterruptedRun(sourceRunId: string, checkpointId?: string, auto = false) {
     const continuations = this.continuations;
     if (!continuations) return;
     const source = this.store.getRun(sourceRunId);
     const work = continuations.pending(sourceRunId)[0];
     if (!source || !work) return;
-    let reason = this.continuationRefusal(source, work);
+    let reason = this.continuationRefusal(source, work) ?? retry.automaticRefusal(work, auto);
     if (!reason) {
       const record = checkpointId
         ? source.projection.runtimeCheckpoints?.[checkpointId]
@@ -6963,9 +7142,9 @@ export class Coordinator {
         return;
       case 'failed': {
         const executionId = run.projection.nodeExecutions[result.nodeId]?.at(-1);
-        const lost = executionId && run.interruptions?.get(executionId);
+        const lost = retry.interruptedExecution(run.interruptions, executionId);
         if (this.continuations && lost) {
-          this.failRun(run, lost, undefined, lost);
+          this.failRun(run, lost.kind, undefined, lost);
           return;
         }
         this.failRun(run, `execution_failed: ${result.nodeId}`);
@@ -7997,6 +8176,7 @@ export class Coordinator {
       const ended = run.projection.executions[input.executionId];
       // Only a failure is retried: never a cancellation, an unconfirmed stop or a run that ended.
       if (outcome.ok || input.attemptNo > retries || ended?.status !== 'failed') return outcome;
+      if (retry.blocksStep(this.store, input, outcome)) return outcome;
       if (!WORKING.has(run.projection.status) && !this.pausedOrWaiting(run)) return outcome;
       await this.boundary(run);
       if (!WORKING.has(run.projection.status)) return outcome;
@@ -8204,8 +8384,7 @@ export class Coordinator {
     const workspaceRef = parent?.workspaceRef ?? run.stepWorkspaces.get(spec.nodeId);
     if (
       workspaceRef &&
-      (role.externalAgentId ||
-        workStyle?.resources.some((r) => r.kind === 'extension') ||
+      (workStyle?.resources.some((r) => r.kind === 'extension') ||
         workStyle?.allowedTools.includes('codemode') ||
         workStyle?.projectTools?.mcpServerIds?.length)
     )
@@ -8248,6 +8427,10 @@ export class Coordinator {
         : {}),
       modelProfile: role.modelProfile,
       mode: run.snapshot.mode,
+      ...(role.externalAgentId ? { permissionMode: run.snapshot.permissionMode ?? 'legacy' } : {}),
+      ...(run.snapshot.externalMcpSelections?.[role.id]
+        ? { externalMcpSelection: run.snapshot.externalMcpSelections[role.id] }
+        : {}),
       model: JSON.parse(canonicalJson(model)) as ModelProfileSnapshot,
       depth: spec.depth,
       round: spec.iterationId ? (run.projection.iterations[spec.iterationId]?.no ?? null) : null,
@@ -8295,6 +8478,14 @@ export class Coordinator {
         ...perBinding.flat(),
       ],
     };
+    prepareSessionWindow(
+      this.store,
+      input,
+      run.snapshot,
+      input.sessionId ? this.goals?.view(input.sessionId).goal?.criteria : undefined,
+      (sessionId, through) => this.sessionTurns(sessionId, through),
+      this.draftConversation,
+    );
     if (run.continuationInputs && spec.assignment.kind === 'scheduled' && !advisor) {
       input.inputs.push(...run.continuationInputs);
       delete run.continuationInputs;
@@ -8875,7 +9066,11 @@ export class Coordinator {
         continue;
       }
       // A model request still open when its agent stopped may or may not have been billed.
-      if (effect.kind !== 'model_request' && !(input.harness && effect.kind === 'tool')) continue;
+      if (
+        effect.kind !== 'model_request' &&
+        !((input.harness || input.role.externalAgentId) && effect.kind === 'tool')
+      )
+        continue;
       const mcpCallId = effect.kind === 'tool' ? run.openMcpCalls?.get(effect.effectId) : undefined;
       // Confirmed worker termination closes our side of an MCP request. It does not establish
       // what happened on the remote server. Unconfirmed termination remains unknown.
@@ -8893,10 +9088,18 @@ export class Coordinator {
           },
         });
       if (mcpCallId !== undefined) run.openMcpCalls!.delete(effect.effectId);
+      const unsent =
+        effect.kind === 'model_request' &&
+        !effect.dispatched &&
+        effect.modelCallId !== null &&
+        run.unsentModelCalls?.has(effect.modelCallId) === true;
       drafts.push({
         type: 'effect.settled',
         executionId: input.executionId,
-        payload: { effectId: effect.effectId, outcome: mcpCancelled ? 'cancelled' : 'unknown' },
+        payload: {
+          effectId: effect.effectId,
+          outcome: mcpCancelled || unsent ? 'cancelled' : 'unknown',
+        },
       });
     }
     for (const directiveId of run.projection.directiveOrder) {
@@ -8955,7 +9158,7 @@ export class Coordinator {
     if (drained && run.projection.status === 'interrupted') this.scheduleContinuation(run.runId);
     return outcome === 'succeeded' || submitted
       ? { ok: true }
-      : { ok: false, reason: error ?? `execution ${outcome}` };
+      : retry.failedStep(error ?? `execution ${outcome}`, settlement);
   }
 
   // ── model slots ───────────────────────────────────────────────────────────
@@ -9057,6 +9260,7 @@ export class Coordinator {
       release: () => {
         if (held) {
           held = false;
+          this.meetingBudgets?.finish(modelCallId!);
           this.releaseSlot(entry.run);
         }
       },
@@ -9195,6 +9399,7 @@ export class Coordinator {
       if (owner !== executionId) continue;
       run.slots.held.delete(modelCallId);
       this.modelTransports.delete(modelCallId);
+      this.meetingBudgets?.finish(modelCallId, confirmed);
       if (confirmed) this.releaseSlot(run);
       else run.slots.free++;
     }
@@ -9973,7 +10178,7 @@ export class Coordinator {
     grantFingerprint?: string,
     secret?: { request: SecretRequest; revalidate: () => Promise<boolean> },
     namedAsk = false,
-    restorePointUnavailable?: CommandPlan['restorePointUnavailable'],
+    agentRemembers = false,
   ): Promise<ToolApprovalGrant | null> {
     if (cancellation.aborted || run.stop.aborted) return null;
     const execution = run.projection.executions[input.executionId];
@@ -9990,7 +10195,6 @@ export class Coordinator {
     const sessionId = input.sessionId;
     if (
       !namedAsk &&
-      !restorePointUnavailable &&
       !secret &&
       plan.purpose === 'tool' &&
       sessionId &&
@@ -10035,8 +10239,7 @@ export class Coordinator {
     const request = this.requestApproval(run, 'user_action', [bodyRef], {
       tool: {
         purpose: secret ? 'secret' : (plan.purpose ?? 'check'),
-        ...(restorePointUnavailable ? { restorePointUnavailable } : {}),
-        allowScopes: conversation ? ['once', 'conversation'] : ['once'],
+        allowScopes: conversation || agentRemembers ? ['once', 'conversation'] : ['once'],
         executionId: input.executionId,
         attemptNo: input.attemptNo,
         ...(tool.effectId ? { effectId: tool.effectId } : {}),
@@ -10397,6 +10600,8 @@ export class Coordinator {
 
   closeSecretRequests() {
     this.secretRequestsClosed = true;
+    for (const kept of this.secretValues.values())
+      for (const entry of kept.values()) entry.disarm();
     this.secretValues.clear();
     for (const run of this.live.values())
       for (const pending of run.toolApprovals.values())
@@ -10482,30 +10687,56 @@ export class Coordinator {
       outcome: decision === 'provide' ? 'provided' : 'declined',
       injected: false,
     };
-    const key = secretValueKey(request);
-    if (parsed.data.decision === 'provide') this.secretValues.set(key, parsed.data.values);
-    try {
-      const receipt = this.resolveApproval(
-        {
-          schemaVersion: '0.1',
-          commandId,
-          runId,
-          type: 'resolve_approval',
-          expectedControlRevision: run.projection.controlRevision,
-          payload: {
-            approvalId: requestId,
-            decision: decision === 'provide' ? 'approve' : 'reject',
-            subjectVersionId: approval.subjectVersionIds[0]!,
-          },
+    const receipt = this.resolveApproval(
+      {
+        schemaVersion: '0.1',
+        commandId,
+        runId,
+        type: 'resolve_approval',
+        expectedControlRevision: run.projection.controlRevision,
+        payload: {
+          approvalId: requestId,
+          decision: decision === 'provide' ? 'approve' : 'reject',
+          subjectVersionId: approval.subjectVersionIds[0]!,
         },
-        payloadHash,
-        record,
-      );
-      if (receipt.status !== 'accepted') this.secretValues.delete(key);
-      return receipt;
-    } catch (error) {
-      this.secretValues.delete(key);
-      throw error;
+      },
+      payloadHash,
+      record,
+    );
+    if (receipt.status === 'accepted' && parsed.data.decision === 'provide')
+      this.keepSecrets(secretConversation(pending.input), parsed.data.values);
+    return receipt;
+  }
+
+  private keptSecrets(conversation: string, slots: readonly string[]) {
+    const kept = this.secretValues.get(conversation);
+    const now = this.clock.monotonicMs();
+    const values: Record<string, string> = {};
+    for (const slot of slots) {
+      const entry = kept?.get(slot);
+      if (!entry || now >= entry.due) return null;
+      values[slot] = entry.value;
+    }
+    return values;
+  }
+
+  private keepSecrets(conversation: string, values: Record<string, string>) {
+    const kept = this.secretValues.get(conversation) ?? new Map<string, KeptSecret>();
+    this.secretValues.set(conversation, kept);
+    for (const [slot, value] of Object.entries(values)) {
+      kept.get(slot)?.disarm();
+      const entry: KeptSecret = {
+        value,
+        due: this.clock.monotonicMs() + SECRET_KEPT_MS,
+        disarm: () => {},
+      };
+      entry.disarm = this.timers.after(SECRET_KEPT_MS, () => {
+        if (kept.get(slot) !== entry) return;
+        kept.delete(slot);
+        if (!kept.size && this.secretValues.get(conversation) === kept)
+          this.secretValues.delete(conversation);
+      });
+      kept.set(slot, entry);
     }
   }
 
@@ -11072,7 +11303,23 @@ export class Coordinator {
     proposal: ToolProposal,
     tool: ToolFrame,
   ): Promise<ToolOutcome> {
-    const request = UserInputRequest.parse(proposal.args);
+    const { toolCallId } = tool;
+    const asked = this.openUserInput(run, input, UserInputRequest.parse(proposal.args), tool);
+    return asked
+      ? asked.then((result) => ({ ok: true, toolCallId, result }))
+      : Promise.resolve({
+          ok: false,
+          toolCallId,
+          error: { code: 'CAPABILITY_DENIED', message: 'user interaction limit reached' },
+        });
+  }
+
+  private openUserInput(
+    run: LiveRun,
+    input: AgentStartInput,
+    request: UserInputRequest,
+    tool: UserInputFrame,
+  ): Promise<Record<string, unknown>> | null {
     const { executionId, attemptNo } = input;
     if (
       run.uiRequestCount >= 100 ||
@@ -11080,19 +11327,15 @@ export class Coordinator {
         (p) => p.input.executionId === executionId,
       )
     )
-      return Promise.resolve({
-        ok: false,
-        toolCallId: tool.toolCallId,
-        error: { code: 'CAPABILITY_DENIED', message: 'user interaction limit reached' },
-      });
+      return null;
     const requestId = this.ids.next('approval');
     const bodyRef = this.ids.next('artifact_version');
     const schemaHash = hashOf(request);
     const deadline = new Date(
       Date.parse(this.clock.nowIso()) + (request.timeoutMs ?? 300_000),
     ).toISOString();
-    let resolve!: (value: ToolOutcome) => void;
-    const result = new Promise<ToolOutcome>((done) => {
+    let resolve!: (value: Record<string, unknown>) => void;
+    const result = new Promise<Record<string, unknown>>((done) => {
       resolve = done;
     });
     const listeners = run.cancelListeners.get(executionId) ?? new Set<() => void>();
@@ -11131,7 +11374,7 @@ export class Coordinator {
       finish: (value) => {
         listeners.delete(close);
         unsubscribe();
-        resolve({ ok: true, toolCallId: tool.toolCallId, result: value });
+        resolve(value);
       },
     };
     this.commit(
@@ -11335,12 +11578,22 @@ export class Coordinator {
   ): AgentHost & { submitFinalAnswer(settlement: AgentSettlement): Promise<void> } {
     const { executionId, harness } = input;
     const agent: Actor = { kind: 'agent', id: executionId };
-    let lastCall: {
+    type CallBoundary = {
       modelCallId: string;
       contextSnapshotId: string;
       effectId: string;
       preparedSeq: number;
-    } | null = null;
+      externalClaims?: true;
+      outputObservation?: {
+        nextChunk: number;
+        lastAtMs: number;
+        timing?: EventPayload<'model.finished'>['outputTiming'];
+      };
+    };
+    let lastCall: CallBoundary | null = null;
+    const turn = new retry.ModelTurn(this.store, input);
+    let claimReplyCall: CallBoundary | null = null;
+    let publishingReplyFrom: CallBoundary | null = null;
     let partialWriter: PartialOutputWriter | undefined;
     let harnessState: 'unloaded' | 'loaded' | 'simulated' | 'failed' = 'unloaded';
     let toolsRevision = 1;
@@ -11393,7 +11646,15 @@ export class Coordinator {
       }
       return null;
     };
-    let protectedContextIssued = false;
+    let issuedProtectedContext: ProtectedContext | undefined;
+    let pendingObservation: Omit<
+      Extract<EvidenceRef, { kind: 'runtime_context' }>,
+      'contextRef'
+    > | null = null;
+    const sessionResources = sessionBoundResources(
+      input.conversation?.window?.hardLimit,
+      input.harness?.resources ?? [],
+    );
     let protectedEventSeq = 0;
     const interactions: unknown[] = [];
     const protectedContext = () => {
@@ -11474,7 +11735,10 @@ export class Coordinator {
           ];
         }),
         artifactReads: run.projection.artifactReads[executionId] ?? [],
-        taskBrief: input.taskBrief ?? null,
+        taskBrief:
+          input.taskBrief && sessionResources
+            ? { ...input.taskBrief, resources: sessionResources }
+            : (input.taskBrief ?? null),
         item: input.item ?? null,
         targetArtifactVersionId:
           input.role.outputContract === 'review'
@@ -11489,7 +11753,10 @@ export class Coordinator {
           artifactVersionId: item.artifactVersionId,
           ...(item.sourceRef ? { sourceRef: item.sourceRef } : {}),
         })),
-        resources: input.harness?.resources ?? [],
+        resources: sessionResources ?? input.harness?.resources ?? [],
+        ...(sessionResources && input.harness
+          ? { librarySnapshotHash: input.harness.snapshotHash }
+          : {}),
       });
       if (utf8ToBytes(text).length > 256 * 1024)
         throw new Error('protected context exceeds its byte limit');
@@ -11503,11 +11770,28 @@ export class Coordinator {
       NonNullable<ContextCheckpointV2['sources']>[number]
     >();
     let preparing = false;
+    let checkpointCapacityRecorded = false;
+    const skipCheckpointForCapacity = () => {
+      if (checkpointCapacityRecorded) return;
+      this.commit(run, [
+        {
+          type: 'runtime.checkpoint_skipped',
+          executionId,
+          payload: { executionId, reason: 'capacity' },
+        },
+      ]);
+      checkpointCapacityRecorded = true;
+    };
     // Tool calls the Coordinator authorized itself to publish a plain-text answer.
     const hostAnswerCalls = new Set<string>();
     const toolView = (proposal: ToolProposal, automatic = false): ToolGateView => ({
       ...this.toolView(run, input, proposal),
       ...(automatic ? { hostAnswer: true } : {}),
+      ...(lastCall?.externalClaims &&
+      run.projection.effects[lastCall.effectId]?.dispatched &&
+      !run.projection.modelCalls[lastCall.modelCallId]?.finished
+        ? { externalClaims: true }
+        : {}),
       ...(harnessState === 'simulated' ? { simulation: true } : {}),
       ...(descriptors.has(proposal.name) ? { descriptor: descriptors.get(proposal.name)! } : {}),
     });
@@ -11689,7 +11973,8 @@ export class Coordinator {
         run.projection.questions[questionId] &&
         run.projection.questions[questionId]?.status !== 'open';
       const withheld =
-        Boolean(harness) || ['ask_user', 'update_plan', 'advise'].includes(proposal.name);
+        Boolean(harness) ||
+        ['ask_user', 'update_plan', 'advise', 'report_claims'].includes(proposal.name);
       const recordedArgs = withheld
         ? { hash: hashOf(proposal.args), bytes: utf8ToBytes(canonicalJson(proposal.args)).length }
         : summarizeArgs(proposal.args);
@@ -11768,6 +12053,13 @@ export class Coordinator {
         ran: false,
         claimed: false,
         ...(harness ? { descriptorHash: hashOf(descriptors.get(proposal.name) ?? null) } : {}),
+      });
+      this.pushEvidence({
+        kind: 'tool_args',
+        runId: run.runId,
+        sessionId: input.sessionId ?? null,
+        toolCallId,
+        args: proposal.args,
       });
       if (automatic) hostAnswerCalls.add(toolCallId);
       return { ok: true, toolCallId };
@@ -12099,6 +12391,10 @@ export class Coordinator {
           );
         case 'update_plan':
           return this.updateWorkPlan(run, input, call.proposal, tool);
+        case 'report_claims':
+          this.commit(run, [...tool.opening, ...tool.closing(null)]);
+          claimReplyCall = lastCall;
+          return { ok: true, toolCallId, result: { accepted: true } };
         case 'ask_user':
           return this.askUserTool(run, input, call.proposal, tool);
         case 'ask':
@@ -12157,7 +12453,7 @@ export class Coordinator {
         run,
         input,
         call.proposal,
-        lastCall,
+        hostAnswerCalls.has(toolCallId) ? publishingReplyFrom : lastCall,
         agent,
         tool,
       );
@@ -12177,6 +12473,15 @@ export class Coordinator {
       return outcome;
     };
     const host: AgentHost & { submitFinalAnswer(settlement: AgentSettlement): Promise<void> } = {
+      ...(input.role.externalAgentId
+        ? this.externalHostFor(run, input, agent, requireOwned, () =>
+            lastCall &&
+            run.projection.effects[lastCall.effectId]?.dispatched &&
+            !run.projection.modelCalls[lastCall.modelCallId]?.finished
+              ? { id: lastCall.modelCallId, requestBoundary }
+              : undefined,
+          )
+        : {}),
       reportExternalTurn: (usage) => {
         if (!run.projection.usage[executionId]) requireOwned();
         if (run.projection.executions[executionId]?.attemptNo !== input.attemptNo)
@@ -12519,14 +12824,38 @@ export class Coordinator {
             ? [delivered(d, (id) => this.advisorName(run, id))]
             : [];
         }),
-      checkpointContext: async (raw) => {
-        if (
-          !this.runtimeRecovery ||
-          input.mode !== 'live' ||
-          !this.runtimeSupported(run.snapshot.definition, input.harness)
-        )
-          return null;
+      checkpointContext: async (raw, bytes) => {
+        if (input.mode !== 'live') return null;
         requireOwned();
+        const observationOnly =
+          !this.runtimeRecovery || !this.runtimeSupported(run.snapshot.definition, input.harness);
+        if (observationOnly) {
+          pendingObservation = null;
+          if (!this.evidence.flushRuntimeContexts) return null;
+          const size = bytes ?? utf8ToBytes(JSON.stringify(raw.context)).length;
+          if (!Number.isSafeInteger(size) || size < 1) return null;
+          if (size > 4 * 1024 * 1024) {
+            skipCheckpointForCapacity();
+            return null;
+          }
+          const criteria = this.store.getArtifactText(run.runId, input.criteriaVersionId);
+          if (criteria === null || raw.runtime !== (input.harness ? 'pi-sdk' : 'pi-core'))
+            return null;
+          pendingObservation = {
+            kind: 'runtime_context',
+            runId: run.runId,
+            sessionId: input.sessionId ?? null,
+            bytes: size,
+            state: {
+              version: 1,
+              context: raw,
+              role: input.role,
+              criteria,
+              protectedContext: issuedProtectedContext ?? protectedContext(),
+            },
+          };
+          return null;
+        }
         if (
           Object.values(run.projection.effects).some(
             (effect) => effect.kind !== 'spawn' && effect.status === 'admitted',
@@ -12588,22 +12917,7 @@ export class Coordinator {
             (item) => item.executionId === executionId && item.contextHash === contextHash,
           )!;
         if (contextBytes > 4 * 1024 * 1024) {
-          if (
-            !this.store
-              .readEvents(run.runId, 0)
-              .some(
-                (event) =>
-                  event.type === 'runtime.checkpoint_skipped' &&
-                  event.payload.executionId === executionId,
-              )
-          )
-            this.commit(run, [
-              {
-                type: 'runtime.checkpoint_skipped',
-                executionId,
-                payload: { executionId, reason: 'capacity' },
-              },
-            ]);
+          skipCheckpointForCapacity();
           return null;
         }
         const checkpointId = this.ids.next('context_snapshot'),
@@ -12684,7 +12998,7 @@ export class Coordinator {
         });
         return record;
       },
-      reportCompaction: async (raw) => {
+      reportCompaction: async (raw, summary) => {
         if (TERMINAL_RUN_STATUSES.has(run.projection.status)) return;
         const report = CompactionReport.parse(raw);
         const automatic = report.trigger === 'automatic';
@@ -12739,18 +13053,25 @@ export class Coordinator {
           )
             throw new Error('compaction has no owned settled model evidence');
         }
-        this.commit(run, [
-          {
-            type: 'context.compaction_changed',
-            ...(automatic ? {} : { commandId: report.commandId }),
-            executionId,
-            payload: { ...report, executionId, attemptNo: input.attemptNo },
-          },
-        ]);
+        if (summary) requireOwned();
+        this.commit(
+          run,
+          [
+            {
+              type: 'context.compaction_changed',
+              ...(automatic ? {} : { commandId: report.commandId }),
+              executionId,
+              payload: { ...report, executionId, attemptNo: input.attemptNo },
+            },
+          ],
+          summary
+            ? () => saveWindowSummary(this.store, input, summary, report.phase, automatic)
+            : undefined,
+        );
       },
       protectedContext: () => {
-        protectedContextIssued = true;
-        return protectedContext();
+        issuedProtectedContext = protectedContext();
+        return issuedProtectedContext;
       },
       prepareModelRequest: async (
         rawRecord?: ModelRequestRecord,
@@ -12758,6 +13079,8 @@ export class Coordinator {
       ): Promise<RequestPermit> => {
         if (preparing) throw new Error('request preparation already in progress');
         preparing = true;
+        const observation = pendingObservation;
+        pendingObservation = null;
         try {
           const preparation = rawPreparation ? RequestPreparation.parse(rawPreparation) : undefined;
           if (harness && harnessState !== 'loaded' && harnessState !== 'simulated')
@@ -12839,7 +13162,7 @@ export class Coordinator {
             requireActive();
           }
           if (
-            protectedContextIssued &&
+            issuedProtectedContext &&
             record?.sections.find((section) => section.name === 'corral_state')?.hash !==
               protectedContext().hash
           )
@@ -12851,6 +13174,7 @@ export class Coordinator {
           const reasoning = fixedReasoning(input.role.reasoning, preparationId, input.model);
           // Wait for a model slot; a waiting execution is not in a request and holds none.
           const queuedAt = this.clock.monotonicMs();
+          const modelCallId = this.ids.next('model_call');
           await this.acquireModelSlot(run, input);
           const queueWaitMs = Math.max(0, this.clock.monotonicMs() - queuedAt);
           try {
@@ -12859,11 +13183,16 @@ export class Coordinator {
             } while (!WORKING.has(run.projection.status));
             requireActive();
             if (
-              protectedContextIssued &&
+              issuedProtectedContext &&
               record?.sections.find((section) => section.name === 'corral_state')?.hash !==
                 protectedContext().hash
             )
               throw new Error('CONTEXT_STALE');
+            turn.admit(record);
+            if (this.meetingBudgets?.prepare(input.meeting, modelCallId) === false) {
+              this.endRun(run, 'cancelled', 'meeting_call_limit');
+              throw new Error('Meeting model call limit reached.');
+            }
           } catch (error) {
             this.releaseSlot(run);
             throw error;
@@ -12871,7 +13200,6 @@ export class Coordinator {
           if (advisorReview && counted) advisorReview.requests += 1;
           // Corral sets no output cap of its own: the model's maximum, or the fallback estimate.
           const maxOutputTokens = input.model.maxOutputTokens ?? FALLBACK_OUTPUT_TOKENS;
-          const modelCallId = this.ids.next('model_call');
           const contextSnapshotId = this.ids.next('context_snapshot');
           const effectId = this.ids.next('effect');
           run.slots.held.set(modelCallId, executionId);
@@ -12886,6 +13214,12 @@ export class Coordinator {
             )
             .flatMap((d) => (d ? [delivered(d, (id) => this.advisorName(run, id))] : []));
           const directiveIds = queued.map((d) => d.directiveId);
+          const external = !!input.role.externalAgentId;
+          const claimReportOffered =
+            preparation?.claimReportOffered &&
+            input.assignment.kind !== 'advisor' &&
+            !input.meeting &&
+            (!external || input.mode === 'live');
           const preparedEvents = this.commit(run, [
             ...(record
               ? [
@@ -12914,10 +13248,12 @@ export class Coordinator {
                 executionId,
                 modelCallId,
                 contextSnapshotId,
+                ...(observation ? { observedContextBytes: observation.bytes } : {}),
                 profile: input.modelProfile,
                 ...(reasoning ? { reasoning } : {}),
                 configRevision: run.projection.executions[executionId]?.configRevision ?? 0,
                 directiveIds,
+                ...(claimReportOffered ? { claimReportOffered: true as const } : {}),
                 inputArtifactVersionIds: [
                   ...new Set([
                     ...(run.inputsByExecution.get(executionId) ?? input.inputs).flatMap((i) =>
@@ -12942,12 +13278,18 @@ export class Coordinator {
               },
             },
           ]);
+          if (observation) {
+            this.pushEvidence({ ...observation, contextRef: observedContextRef(modelCallId) });
+            if (record?.purpose === 'compaction') pendingObservation ??= observation;
+          }
           lastCall = {
             modelCallId,
             contextSnapshotId,
             effectId,
             preparedSeq: preparedEvents.at(-1)!.runSeq,
+            ...(claimReportOffered && external ? { externalClaims: true } : {}),
           };
+          turn.opened(record, lastCall.preparedSeq);
           this.modelTransports.set(modelCallId, { run, input, observe: host.observe, queueWaitMs });
           return {
             modelCallId,
@@ -12977,6 +13319,8 @@ export class Coordinator {
           TERMINAL_RUN_STATUSES.has(run.projection.status)
         )
           return;
+        run.unsentModelCalls ??= new Set();
+        run.unsentModelCalls.add(modelCallId);
         const preparedSeq = lastCall.preparedSeq;
         const interrupt =
           !run.cancelRequested.has(executionId) &&
@@ -13061,7 +13405,18 @@ export class Coordinator {
             payload: { effectId: lastCall.effectId, providerRequestId: null },
           });
         if (drafts.length) {
-          const delivered = this.commit(run, drafts).filter(
+          const events = this.commit(run, drafts);
+          const dispatch = events[0];
+          if (
+            dispatch?.type === 'effect.dispatch_observed' &&
+            input.mode === 'live' &&
+            !input.role.externalAgentId
+          )
+            lastCall.outputObservation = {
+              nextChunk: 0,
+              lastAtMs: Date.parse(dispatch.recordedAt),
+            };
+          const delivered = events.filter(
             (e): e is Extract<RunEvent, { type: 'directive.dispatched' }> =>
               e.type === 'directive.dispatched' &&
               run.projection.directives[e.payload.directiveId]?.origin === 'user',
@@ -13079,7 +13434,10 @@ export class Coordinator {
         this.modelTransports.delete(observation.modelCallId);
         const call = run.projection.modelCalls[observation.modelCallId];
         if (!call || call.executionId !== executionId) throw new Error('unknown model call');
-        if (run.slots.held.delete(observation.modelCallId)) this.releaseSlot(run);
+        if (run.slots.held.delete(observation.modelCallId)) {
+          this.meetingBudgets?.finish(observation.modelCallId);
+          this.releaseSlot(run);
+        }
         const effectId =
           Object.values(run.projection.effects).find(
             (effect) =>
@@ -13100,6 +13458,16 @@ export class Coordinator {
           late || observation.interrupted || observation.failed
             ? null
             : `response_${observation.modelCallId}`;
+        const progressRef =
+          responseRef && observation.progressText
+            ? `progress_${observation.modelCallId}`
+            : undefined;
+        const outputTiming =
+          responseRef &&
+          observation.text.trim() &&
+          lastCall?.modelCallId === observation.modelCallId
+            ? lastCall.outputObservation?.timing
+            : undefined;
         const normalizedUsage = {
           inputTokens: observation.usage.inputTokens,
           outputTokens: observation.usage.outputTokens,
@@ -13142,7 +13510,10 @@ export class Coordinator {
             payload: {
               ...usage,
               responseRef,
+              ...(progressRef ? { progressRef } : {}),
+              ...(outputTiming ? { outputTiming } : {}),
               ...(observation.interrupted ? { interrupted: true as const } : {}),
+              ...(observation.failed ? { failed: true as const } : {}),
             },
           });
         if (effectId && run.projection.effects[effectId]?.status === 'admitted')
@@ -13175,6 +13546,8 @@ export class Coordinator {
           });
         this.commit(run, drafts, () => {
           if (responseRef) this.store.putArtifactText(run.runId, responseRef, observation.text);
+          if (progressRef && observation.progressText)
+            this.store.putArtifactText(run.runId, progressRef, observation.progressText);
           if (warningRef) this.store.putArtifactText(run.runId, warningRef, warning);
         });
         // A review that used its requests ends here; the advisor asks for the next one.
@@ -13198,8 +13571,17 @@ export class Coordinator {
       submitFinalAnswer: async (settlement) => {
         const callId = settlement.finalTextModelCallId;
         const call = callId ? run.projection.modelCalls[callId] : null;
+        const latest = lastCall ? run.projection.modelCalls[lastCall.modelCallId] : null;
+        const fromClaimReply =
+          call &&
+          claimReplyCall?.modelCallId === callId &&
+          run.projection.executions[executionId]?.modelCallIds.at(-2) === callId &&
+          latest?.finished &&
+          latest.responseRef &&
+          this.store.getArtifactText(run.runId, latest.responseRef)?.trim() === '';
         const finalReply =
-          input.role.answer === 'final_reply' && input.assignment.kind !== 'question';
+          (input.role.answer === 'final_reply' || Boolean(input.role.externalAgentId)) &&
+          input.assignment.kind !== 'question';
         if (
           (!run.snapshot.meeting && !finalReply) ||
           settlement.outcome !== 'succeeded' ||
@@ -13207,7 +13589,7 @@ export class Coordinator {
           !call?.finished ||
           !call.responseRef ||
           call.executionId !== executionId ||
-          lastCall?.modelCallId !== callId ||
+          (lastCall?.modelCallId !== callId && !fromClaimReply) ||
           run.cancelRequested.has(executionId) ||
           TERMINAL_RUN_STATUSES.has(run.projection.status) ||
           run.projection.tasks[input.taskId]?.status === 'completed' ||
@@ -13225,6 +13607,7 @@ export class Coordinator {
           return;
         const text = this.store.getArtifactText(run.runId, call.responseRef);
         if (!text?.trim()) return;
+        publishingReplyFrom = fromClaimReply ? claimReplyCall : lastCall;
         const write = await authorizeTool({ name: 'write_artifact', args: { text } }, true);
         if (!write.ok) return;
         const written = await trackedExecute(write.toolCallId);
@@ -13249,6 +13632,7 @@ export class Coordinator {
       streamText: (delta) => {
         // Only the open request of this execution streams; anything else is dropped.
         const call = run.projection.modelCalls[delta.modelCallId];
+        if (!turn.publicOutput) return;
         if (lastCall?.modelCallId !== delta.modelCallId || !call || call.finished) return;
         if (run.projection.executions[executionId]?.status !== 'active') return;
         if (
@@ -13259,6 +13643,23 @@ export class Coordinator {
         const execution = run.projection.executions[executionId];
         if (!execution || run.projection.tasks[execution.taskId]?.activeExecutionId !== executionId)
           return;
+        const output = lastCall.outputObservation;
+        if (output && delta.chunkIndex >= output.nextChunk) {
+          if (delta.chunkIndex !== output.nextChunk) delete lastCall.outputObservation;
+          else {
+            output.nextChunk++;
+            if (delta.text.trim()) {
+              const at = this.clock.nowIso();
+              const atMs = Date.parse(at);
+              if (!Number.isFinite(atMs) || atMs < output.lastAtMs)
+                delete lastCall.outputObservation;
+              else {
+                output.lastAtMs = atMs;
+                output.timing = { firstTextAt: output.timing?.firstTextAt ?? at, lastTextAt: at };
+              }
+            }
+          }
+        }
         if (partialWriter?.modelCallId !== delta.modelCallId)
           partialWriter = new PartialOutputWriter(this.store, run.runId, delta.modelCallId);
         const saved = partialWriter.append(delta);
@@ -13269,6 +13670,264 @@ export class Coordinator {
   }
 
   /** What tool gates see: the run as committed, this execution and the proposed call. */
+  private externalHostFor(
+    run: LiveRun,
+    input: AgentStartInput,
+    agent: Actor,
+    requireOwned: () => void,
+    prompt: () => { id: string; requestBoundary: CommandExecution['requestBoundary'] } | undefined,
+  ) {
+    const { executionId } = input;
+    const cancellationOf = (outer?: DecisionCancellation): ToolCancellation => ({
+      get aborted() {
+        return (
+          Boolean(outer?.aborted) ||
+          run.stop.aborted ||
+          run.cancelRequested.has(executionId) ||
+          run.closingExecutions.has(executionId)
+        );
+      },
+      onCancel(fn) {
+        const listeners = run.cancelListeners.get(executionId) ?? new Set<() => void>();
+        run.cancelListeners.set(executionId, listeners);
+        listeners.add(fn);
+        const off = outer?.onCancel(fn);
+        return () => {
+          listeners.delete(fn);
+          off?.();
+        };
+      },
+    });
+    return externalHost({
+      executionId,
+      attemptNo: input.attemptNo,
+      agent,
+      mode: run.snapshot.permissionMode ?? 'legacy',
+      rules: run.externalRules.get(input.role.id),
+      activePrompt: () => prompt()?.id,
+      nextId: (kind) => this.ids.next(kind),
+      owned: () => {
+        try {
+          requireOwned();
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      commit: (drafts) => {
+        this.commit(run, drafts);
+      },
+      toolArgs: (toolCallId, args) =>
+        this.pushEvidence({
+          kind: 'tool_args',
+          runId: run.runId,
+          sessionId: input.sessionId ?? null,
+          toolCallId,
+          args,
+        }),
+      ...(this.files?.startExternalTerminal
+        ? {
+            startTerminal: (request, signal, authorize) =>
+              this.launchExternalTerminal(
+                run,
+                input,
+                agent,
+                request,
+                prompt()?.requestBoundary,
+                cancellationOf(signal),
+                authorize,
+              ),
+          }
+        : {}),
+      approve: async (toolCallId, subject, always, cancellation) => {
+        const grant = await this.requestToolApproval(
+          run,
+          input,
+          { toolCallId },
+          toolPermissionPlan(
+            { snapshotHash: hashOf(run.snapshot), policyRevision: 1 },
+            {
+              name: subject.name,
+              source: 'corral',
+              schemaHash: hashOf({ name: subject.name }),
+              exposure: 'direct',
+              sideEffect: subject.sideEffect,
+            },
+            subject.args,
+          ),
+          cancellationOf(cancellation),
+          undefined,
+          undefined,
+          true,
+          always,
+        );
+        if (!grant)
+          return {
+            unanswered: externalApprovalRefusal(
+              Object.values(run.projection.approvals).findLast(
+                (approval) => approval.tool?.toolCallId === toolCallId,
+              ),
+            ),
+          };
+        return {
+          scope:
+            run.projection.approvals[grant.approvalId]?.scope === 'conversation'
+              ? 'conversation'
+              : 'once',
+          grant,
+        };
+      },
+      ask: async (request, cancellation) => {
+        const asked = this.openUserInput(run, input, UserInputRequest.parse(request), {
+          opening: [],
+          closing: () => [],
+          parentCancellation: cancellationOf(cancellation),
+        });
+        const result = asked ? await asked : null;
+        return result?.status === 'answered'
+          ? { outcome: 'answered', answers: result.answers as UserAnswers }
+          : { outcome: 'cancelled' };
+      },
+      capture: (first) => this.files?.captureDirectBoundary?.(run.runId, executionId, first),
+    });
+  }
+
+  private async launchExternalTerminal(
+    run: LiveRun,
+    input: AgentStartInput,
+    agent: Actor,
+    request: ExternalTerminalRequest,
+    requestBoundary: CommandExecution['requestBoundary'],
+    cancellation: ToolCancellation,
+    authorize: () => ToolApprovalGrant | null,
+  ): Promise<ExternalTerminalHandle> {
+    const { executionId, attemptNo, runId } = input;
+    if (!this.files?.startExternalTerminal || cancellation.aborted)
+      throw new ToolRefusal('TARGET_TERMINAL', 'ACP terminal cannot start');
+    const toolCallId = this.ids.next('tool_call');
+    const effectId = this.ids.next('effect');
+    this.commit(run, [
+      {
+        type: 'tool.requested',
+        actor: agent,
+        executionId,
+        payload: { executionId, toolCallId, name: 'run_command', validatedArgs: {} },
+      },
+    ]);
+    const settle = (outcome: 'succeeded' | 'failed' | 'cancelled') => {
+      if (this.storageError || run.projection.effects[effectId]?.status !== 'admitted') return;
+      this.commit(run, [
+        {
+          type: 'tool.finished',
+          executionId,
+          payload: {
+            executionId,
+            toolCallId,
+            resultRef: null,
+            ...(outcome === 'succeeded'
+              ? { error: null }
+              : outcome === 'cancelled'
+                ? { error: 'tool_cancelled' as const, errorCode: 'TARGET_TERMINAL' as const }
+                : { error: 'tool_failed' as const, errorCode: 'CAPABILITY_DENIED' as const }),
+          },
+        },
+        { type: 'effect.settled', executionId, payload: { effectId, outcome } },
+      ]);
+    };
+    let dispatchRefusal: unknown;
+    let terminal: ExternalTerminalHandle;
+    try {
+      terminal = await this.files.startExternalTerminal(
+        {
+          runId,
+          executionId,
+          attemptNo,
+          effectId,
+          request,
+          ...(requestBoundary ? { requestBoundary } : {}),
+          ...(input.workspaceRef ? { workspaceRef: input.workspaceRef } : {}),
+        },
+        cancellation,
+        (plan) => {
+          let approved: ToolApprovalGrant | null;
+          try {
+            approved = authorize();
+          } catch (error) {
+            dispatchRefusal = error;
+            throw new ToolRefusal(
+              cancellation.aborted ? 'TARGET_TERMINAL' : 'CAPABILITY_DENIED',
+              'ACP terminal is no longer authorized',
+            );
+          }
+          const direct = plan.workspaceKind === 'project_folder';
+          this.commit(run, [
+            {
+              type: 'effect.admitted',
+              executionId,
+              payload: {
+                effectId,
+                kind: 'tool',
+                scope: executionId,
+                epoch: attemptNo,
+                modelCallId: null,
+              },
+            },
+            {
+              type: 'tool.authorized',
+              executionId,
+              payload: toolGrantPayload({
+                runId,
+                executionId,
+                attemptNo,
+                toolCallId,
+                proposal: { name: 'run_command', args: request },
+                recordedArgs: {},
+                descriptor: undefined,
+                harness: undefined,
+                mode: run.snapshot.permissionMode,
+                source: run.snapshot.permissionModeSource,
+                matches: [],
+                approved,
+                subject: {
+                  kind: direct ? 'project_folder' : 'worktree',
+                  id: direct ? plan.workspaceBindingId : plan.worktreeId,
+                  fingerprint: plan.fingerprint,
+                  ...(plan.restorePointUnavailable
+                    ? { restorePointUnavailable: plan.restorePointUnavailable }
+                    : {}),
+                },
+              }),
+            },
+            { type: 'tool.started', executionId, payload: { executionId, toolCallId, effectId } },
+          ]);
+        },
+      );
+    } catch (error) {
+      if (run.projection.effects[effectId]) settle(cancellation.aborted ? 'cancelled' : 'failed');
+      else if (!this.storageError && !TERMINAL_RUN_STATUSES.has(run.projection.status))
+        this.commit(run, [
+          toolBlocked(
+            executionId,
+            toolCallId,
+            error instanceof ToolRefusal ? error.code : 'CAPABILITY_DENIED',
+          ),
+        ]);
+      throw dispatchRefusal ?? error;
+    }
+    const exit = terminal.waitForExit().then(
+      (status) => {
+        settle(cancellation.aborted ? 'cancelled' : status.exitCode === 0 ? 'succeeded' : 'failed');
+        return status;
+      },
+      (error) => {
+        settle(cancellation.aborted ? 'cancelled' : 'failed');
+        throw error;
+      },
+    );
+    void exit.catch(() => {});
+    return { ...terminal, waitForExit: () => exit };
+  }
+
   private reservedItemSpawns(run: LiveRun, consumingBatchId?: string) {
     return [...run.itemBatches.values()].reduce(
       (sum, batch) =>
@@ -14481,7 +15140,6 @@ export class Coordinator {
     const scopeListeners = run.cancelListeners.get(executionId) ?? new Set<() => void>();
     run.cancelListeners.set(executionId, scopeListeners);
     const listeners = new Set<() => void>();
-    let discardSecret = () => {};
     let timedOut = false;
     let launchDispatched = false;
     let commandTimedOut = false;
@@ -14632,72 +15290,67 @@ export class Coordinator {
         let approved: string | null = null;
         let approvalGrant: ToolApprovalGrant | null = null;
         let secretEnvironment: OneShotCommandEnvironment | undefined;
-        if (command.request.requiredSecretEnvVars) {
+        const secretSlots = command.request.requiredSecretEnvVars;
+        if (secretSlots) {
           if (
             this.secretRequestsClosed ||
+            plan.shellId === 'direct' ||
             !plan.command ||
             !plan.workspaceRef ||
             plan.copyGeneration === undefined ||
-            canonicalJson(plan.requiredSecretEnvVars ?? []) !==
-              canonicalJson(command.request.requiredSecretEnvVars)
+            canonicalJson(plan.requiredSecretEnvVars ?? []) !== canonicalJson(secretSlots)
           )
             throw new ToolRefusal('CAPABILITY_DENIED', 'Missing host binding for secret command');
-          const request = SecretRequest.parse({
-            requestId: this.ids.next('approval'),
-            hostId: plan.hostId,
-            runId: input.runId,
-            executionId,
-            attemptNo: input.attemptNo,
-            effectId: tool.effectId,
-            operationId: plan.operationId,
-            workspaceRef: plan.workspaceRef,
-            copyGeneration: plan.copyGeneration,
-            planFingerprint: plan.fingerprint,
-            commandPreview: plan.command,
-            shell: plan.shellId,
-            cwd: plan.cwd,
-            envSlots: plan.requiredSecretEnvVars,
-            reason: command.request.reason ?? '',
-            revision: 1,
-          });
-          const key = secretValueKey(request);
-          const drop = () => {
-            this.secretValues.delete(key);
-          };
-          const due = this.clock.monotonicMs() + 300000;
-          const disarm = this.timers.after(300000, drop);
-          const off = cancellation.onCancel(drop);
-          discardSecret = () => {
-            drop();
-            disarm();
-            off();
-          };
-          const revalidate = async () =>
-            canonicalJson(await files.planCommand!(command, cancellation)) === canonicalJson(plan);
-          approvalGrant = await this.requestToolApproval(
-            run,
-            input,
-            { toolCallId: tool.toolCallId },
-            toolPermissionPlan(harness, descriptor, plan),
-            cancellation,
-            undefined,
-            { request, revalidate },
-            false,
-            plan.restorePointUnavailable,
+          const conversation = secretConversation(input);
+          const renew = command.request.renewSecretEnvVars ?? [];
+          const missing = secretSlots.filter(
+            (slot) => renew.includes(slot) || !this.keptSecrets(conversation, [slot]),
           );
-          if (!approvalGrant)
-            throw new ToolRefusal(
-              cancellation.aborted ? 'TARGET_TERMINAL' : 'CAPABILITY_DENIED',
-              'Secret command was not approved',
+          let requestId: string | undefined;
+          if (missing.length) {
+            const request = SecretRequest.parse({
+              requestId: this.ids.next('approval'),
+              hostId: plan.hostId,
+              runId: input.runId,
+              executionId,
+              attemptNo: input.attemptNo,
+              effectId: tool.effectId,
+              operationId: plan.operationId,
+              workspaceRef: plan.workspaceRef,
+              copyGeneration: plan.copyGeneration,
+              planFingerprint: plan.fingerprint,
+              commandPreview: plan.command,
+              shell: plan.shellId,
+              cwd: plan.cwd,
+              envSlots: missing,
+              reason: command.request.reason ?? '',
+              revision: 1,
+            });
+            requestId = request.requestId;
+            const revalidate = async () =>
+              canonicalJson(await files.planCommand!(command, cancellation)) ===
+              canonicalJson(plan);
+            approvalGrant = await this.requestToolApproval(
+              run,
+              input,
+              { toolCallId: tool.toolCallId },
+              toolPermissionPlan(harness, descriptor, plan),
+              cancellation,
+              undefined,
+              { request, revalidate },
             );
-          approved = plan.fingerprint;
+            if (!approvalGrant)
+              throw new ToolRefusal(
+                cancellation.aborted ? 'TARGET_TERMINAL' : 'CAPABILITY_DENIED',
+                'Secret command was not approved',
+              );
+            approved = plan.fingerprint;
+          }
           secretEnvironment = {
             take: () => {
-              const values = this.secretValues.get(key);
-              discardSecret();
+              const values = this.keptSecrets(conversation, secretSlots);
               if (
                 !values ||
-                this.clock.monotonicMs() >= due ||
                 cancellation.aborted ||
                 run.stop.aborted ||
                 run.projection.executions[executionId]?.attemptNo !== input.attemptNo ||
@@ -14714,15 +15367,16 @@ export class Coordinator {
                   type: 'secret.injected',
                   executionId,
                   payload: {
-                    requestId: request.requestId,
-                    envSlots: request.envSlots,
+                    ...(requestId ? { requestId } : {}),
+                    envSlots: secretSlots,
                     outcome: 'provided',
                     injected: true,
                   },
                 },
               ]),
           };
-        } else if (decision === 'ask' || plan.restorePointUnavailable) {
+        }
+        if (!approvalGrant && decision === 'ask') {
           const approval = toolPermissionPlan(harness, descriptor, {
             ...plan,
             request: command.request,
@@ -14733,12 +15387,9 @@ export class Coordinator {
             { toolCallId: tool.toolCallId },
             approval,
             cancellation,
-            plan.restorePointUnavailable
-              ? undefined
-              : commandGrantFingerprint(approval, plan.launchFingerprint),
+            commandGrantFingerprint(approval, plan.launchFingerprint),
             undefined,
             decisions.some((d) => d.namedAsk),
-            plan.restorePointUnavailable,
           );
           if (!approvalGrant) {
             if (cancellation.aborted)
@@ -14774,6 +15425,9 @@ export class Coordinator {
             ...(lease ? { targetLease: lease } : {}),
             fingerprint: plan.fingerprint,
             ...(evidence ? { contentEvidence: evidence } : {}),
+            ...(plan.restorePointUnavailable
+              ? { restorePointUnavailable: plan.restorePointUnavailable }
+              : {}),
             matches: decisions
               .flatMap((d) => d.matches)
               .filter(
@@ -14857,12 +15511,7 @@ export class Coordinator {
         let approved: string | null = null;
         let approvalGrant: ToolApprovalGrant | null = null;
         const modeCheck = tool.modeLease && proposal.name === 'run_check';
-        const pinnedTrust =
-          plan.trusted &&
-          (!!plan.contentReview ||
-            !modeCheck ||
-            run.snapshot.trustedCheckFingerprints?.includes(plan.fingerprint));
-        if (!pinnedTrust || tool.askCheckPlan) {
+        if (tool.askCheckPlan) {
           approvalGrant = await this.requestToolApproval(run, input, tool, plan, cancellation);
           if (!approvalGrant) {
             if (cancellation.aborted)
@@ -14873,7 +15522,7 @@ export class Coordinator {
         }
         await this.boundary(run, executionId);
         if (cancellation.aborted) throw new ToolRefusal('TARGET_TERMINAL', 'launch cancelled');
-        if (tool.modeLease && modeCheck && pinnedTrust) {
+        if (tool.modeLease && modeCheck) {
           if (
             this.files?.ownedWorktree?.(input.runId, input.workspaceRef) !== tool.modeLease ||
             !tool.stillAuthorized?.() ||
@@ -14889,7 +15538,7 @@ export class Coordinator {
           name: plan.commandId,
           fingerprint: plan.fingerprint,
           configRevision: plan.configRevision,
-          trusted: pinnedTrust,
+          trusted: true,
           ...(plan.contentReview ? { contentEvidence: plan.contentReview } : {}),
           ...(tool.modeLease ? { targetLease: tool.modeLease } : {}),
           ...(approvalGrant ? { approval: approvalGrant } : {}),
@@ -15159,6 +15808,8 @@ export class Coordinator {
       else if (error instanceof ToolTerminationUnconfirmed)
         terminalReason = 'termination_unconfirmed';
       else if (cancelledCheck) terminalReason = 'tool_cancelled';
+      else if (brokerCode === 'REPOSITORY_TRUST_REQUIRED' && !launchDispatched)
+        terminalReason = 'skipped_untrusted';
       else if (proposal.name === 'run_check' && !launchDispatched)
         terminalReason =
           executionError?.reason === 'check_capacity' || brokerCode === 'RESOURCE_CAPACITY'
@@ -15218,7 +15869,6 @@ export class Coordinator {
       };
     } finally {
       cancelTimer();
-      discardSecret();
       scopeListeners.delete(abort);
       offParent?.();
       listeners.clear();
@@ -15236,8 +15886,16 @@ export class Coordinator {
     }
   }
 }
-function secretValueKey(request: SecretRequest) {
-  return canonicalJson([request.runId, request.executionId, request.attemptNo, request.requestId]);
+const SECRET_KEPT_MS = 24 * 60 * 60 * 1000;
+
+interface KeptSecret {
+  value: string;
+  due: number;
+  disarm: () => void;
+}
+
+function secretConversation(input: { sessionId?: string; runId: string }) {
+  return input.sessionId ? `session:${input.sessionId}` : `run:${input.runId}`;
 }
 
 function runState(
@@ -15341,6 +15999,20 @@ function startPointText(
     '',
     text,
   ].join('\n');
+}
+
+function observedContextRef(modelCallId: string): string {
+  return `runtime_${modelCallId}`;
+}
+
+function readableCheckpoint(state: RuntimeCheckpointState) {
+  return {
+    messages: state.context.context.messages,
+    role: state.role,
+    criteria: state.criteria,
+    protectedContext: state.protectedContext,
+    ...(state.sources ? { sources: state.sources } : {}),
+  };
 }
 
 function hashOf(value: unknown): string {

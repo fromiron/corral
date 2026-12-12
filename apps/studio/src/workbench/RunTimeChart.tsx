@@ -49,12 +49,28 @@ interface TimeChartProps {
   selected: string | undefined;
   onSelect: (executionId: string) => void;
   replayAt?: number;
+  group?: 'agents' | 'tasks';
 }
 
 /** The run's observed time, by agent (swimlanes of executions) or by task (actual intervals). */
 export function RunTimeChart(props: TimeChartProps) {
   const t = useTranslations('RunMonitor');
   const [view, setView] = useState('agents');
+  const nameOf = useAgentName(props.definition);
+  const titles = useMemo(() => timelineTaskTitles(props.events, nameOf), [props.events, nameOf]);
+  if (props.group === 'agents') return <AgentTimeline {...props} titles={titles} />;
+  if (props.group === 'tasks')
+    return (
+      <RunTaskTimeline
+        events={props.events}
+        projection={props.projection}
+        replayAt={props.replayAt}
+        nameOf={nameOf}
+        titles={titles}
+        selected={props.selected}
+        onSelect={props.onSelect}
+      />
+    );
   return (
     <Tabs value={view} onValueChange={setView}>
       <div className="px-3 pt-3">
@@ -64,13 +80,15 @@ export function RunTimeChart(props: TimeChartProps) {
         </TabsList>
       </div>
       <TabPanel value="agents">
-        <AgentTimeline {...props} />
+        <AgentTimeline {...props} titles={titles} />
       </TabPanel>
       <TabPanel value="tasks">
         <RunTaskTimeline
           events={props.events}
           projection={props.projection}
-          definition={props.definition}
+          replayAt={props.replayAt}
+          nameOf={nameOf}
+          titles={titles}
           selected={props.selected}
           onSelect={props.onSelect}
         />
@@ -93,7 +111,8 @@ function AgentTimeline({
   selected,
   onSelect,
   replayAt,
-}: TimeChartProps) {
+  titles,
+}: TimeChartProps & { titles: ReadonlyMap<string, string> }) {
   const t = useTranslations('RunMonitor');
   const lanesText = useTranslations('RunMonitor.lanes');
   const status = usePresenceWord();
@@ -166,6 +185,8 @@ function AgentTimeline({
         name,
         ...(model ? { model } : {}),
         tasks: lane.map((row) => {
+          const title = titles.get(row.taskId);
+          const output = created.get(row.executionId)?.join(', ');
           const round = row.iterationId ? projection?.iterations[row.iterationId]?.no : null;
           const used = [...new Set((tools.get(row.executionId) ?? []).map((tool) => tool.name))];
           const marks = toolMarks(used).slice(0, 3);
@@ -175,8 +196,10 @@ function AgentTimeline({
           return {
             id: row.executionId,
             label: [
+              title,
               round ? t('iteration', { number: round }) : null,
-              created.get(row.executionId)?.join(', ') || name,
+              output === title ? null : output,
+              !title && !output ? name : null,
               row.attemptNo > 1 ? t('attempt', { number: row.attemptNo }) : null,
             ]
               .filter(Boolean)
@@ -263,6 +286,7 @@ function AgentTimeline({
   }, [
     rows,
     tools,
+    titles,
     created,
     authors,
     events,
@@ -336,6 +360,26 @@ function AgentTimeline({
       ) : null}
     </section>
   );
+}
+
+function timelineTaskTitles(events: readonly RunEvent[], nameOf: (id: string) => string) {
+  const groups = new Map<string, { taskId: string; label?: string | undefined }[]>();
+  for (const event of events) {
+    if (event.type !== 'task.created') continue;
+    const task = event.payload;
+    const name = task.label?.trim() ? task.label : nameOf(task.nodeId);
+    const siblings = groups.get(name);
+    if (siblings) siblings.push(task);
+    else groups.set(name, [task]);
+  }
+  const titles = new Map<string, string>();
+  for (const [name, siblings] of groups) {
+    for (const [index, task] of siblings.entries()) {
+      if (siblings.length > 1) titles.set(task.taskId, `${index + 1}. ${name}`);
+      else if (task.label?.trim()) titles.set(task.taskId, name);
+    }
+  }
+  return titles;
 }
 
 /** Every observed use of an artifact version by an execution, in record order. */

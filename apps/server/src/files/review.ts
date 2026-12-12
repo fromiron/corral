@@ -3,6 +3,7 @@ import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promi
 import { basename, dirname, join } from 'node:path';
 import type { Clock, ReviewDecisionRequest } from '@corral/contracts';
 import { type Db, publishedWorkSessions } from '@corral/storage-sqlite';
+import { SHOWN_VERIFICATION } from '../background-checks/queue-read.ts';
 import { effectiveReviewDecisions } from './effective-review-decisions.ts';
 import { observeOriginal, recordIntegrationBaseline } from './integration-files.ts';
 import { ResultRefusal } from './run-result-bundle.ts';
@@ -85,7 +86,7 @@ v AS (
   SELECT session_id, started_at AS at, json_extract(command_json, '$.name') AS name,
     json_extract(report_json, '$.state') AS state, json_extract(report_json, '$.verdict') AS verdict,
     ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY started_at DESC, rowid DESC) AS n
-  FROM verifications WHERE session_id IN (SELECT id FROM s)
+  FROM verifications WHERE session_id IN (SELECT id FROM s) AND ${SHOWN_VERIFICATION}
 ),
 d AS (
   SELECT session_id, created_at AS at, decision,

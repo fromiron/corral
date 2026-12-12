@@ -169,7 +169,8 @@ test('an imported team with a Loop validates and runs through its review and app
   page,
 }) => {
   const errors = await trackErrors(page);
-  // Short simulated replies: the team makes about thirty model requests over two rounds.
+  // About thirty simulated requests, plus a cold dev build. Check progress per stage.
+  test.setTimeout(90_000);
   await page.goto('/?delay=50');
   await openLibraryTeams(page);
   await page
@@ -183,10 +184,17 @@ test('an imported team with a Loop validates and runs through its review and app
   await expect(edges(page).filter({ hasText: /^(delegates|asks)$/ })).toHaveCount(3);
   await expect(noProblems(page)).toBeVisible();
 
-  // Two review rounds, then the person approves the decision and the final output.
-  await startTestRun(page);
+  // Both reviews must complete before the person approves the decision and the final output.
+  const run = await startTestRun(page);
+  // When history loads, the loop groups earlier executions and follows the latest round.
+  await expect(run.getByText(/Round [12]$/).first()).toBeVisible({ timeout: 15_000 });
+  await expect(run.getByText(/Round 2$/).first()).toBeVisible({ timeout: 15_000 });
   const decision = page.locator('[data-testid^="approval-"]').filter({ hasText: 'Your decision' });
   await expect(decision).toBeVisible({ timeout: 15_000 });
+  await expect(run.getByTestId('loop-group-review_loop')).toContainText(
+    '2 observed rounds · max 2',
+  );
+  await expect(run.getByText('review v2 · Round 2', { exact: true })).toBeVisible();
   await decision.getByRole('button', { name: 'Continue with this version' }).click();
   const final = page.locator('[data-testid^="approval-"]').filter({ hasText: 'Final output' });
   await expect(final).toBeVisible();

@@ -79,7 +79,6 @@ async function setup(shares: boolean, io?: MutationIo) {
   });
   await service.bind('default', original);
   await service.configure('default', {
-    trusted: true,
     verifyCommands: [
       {
         id: 'check',
@@ -219,7 +218,22 @@ describe('a local host shares the Paddock', () => {
     ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
   });
 
-  it('a run cancelled while writing: confirmed lets the next effect in, unconfirmed holds new effects naming it until recovery', async () => {
+  /** A run as the coordinator admits it: its copy access, then its result target and start. */
+  const admit = async (s: Awaited<ReturnType<typeof setup>>, runId: string) => {
+    s.run(runId);
+    s.service.acquireRun(runId, 's1', true);
+    s.service.recordRunTarget(runId, 's1');
+    await s.service.prepareRun(runId);
+  };
+  const authors = async (s: Awaited<ReturnType<typeof setup>>, runId: string) =>
+    Object.fromEntries(
+      (await s.service.changes('s1', { kind: 'run', runId }, () => false)).files.map((f) => [
+        f.path,
+        f.provenance,
+      ]),
+    );
+
+  it('a run whose end is unconfirmed holds nothing: the next run writes, a save lands, the overlap is unknown, and restore waits for recovery', async () => {
     const s = await setup(true);
     s.run('confirmed');
     s.service.acquireRun('confirmed', 's1', true);
@@ -230,31 +244,56 @@ describe('a local host shares the Paddock', () => {
     s.run('unconfirmed');
     s.service.acquireRun('unconfirmed', 's1', true);
     s.service.releaseRun('unconfirmed', false);
-    await expect(
-      s.service.changeDocument('s1', s.save('while_unconfirmed', 'two\n', 'three\n')),
-    ).rejects.toMatchObject({ owner: { kind: 'run', id: 'unconfirmed', state: 'uncertain' } });
-    s.service.confirmWorkerRecovery();
     expect(
-      await s.service.changeDocument('s1', s.save('after_recovery', 'two\n', 'three\n')),
+      await s.service.changeDocument('s1', s.save('while_unconfirmed', 'two\n', 'three\n')),
     ).toMatchObject({ state: 'succeeded' });
+    await admit(s, 'next');
+    writeFileSync(join(s.path, 'b.txt'), 'written beside the unconfirmed run\n');
+    expect(await authors(s, 'next')).toEqual({ 'b.txt': 'unknown' });
+    s.service.releaseRun('next', true);
+    expect(s.service.unsafeWorktreeOwner('s1')).toMatchObject({
+      kind: 'run',
+      id: 'unconfirmed',
+      state: 'uncertain',
+    });
+    s.service.confirmWorkerRecovery();
+    expect(s.service.hasUnsafeWorktreeOwner('s1')).toBe(false);
+    await admit(s, 'after_recovery');
+    writeFileSync(join(s.path, 'c.txt'), 'after recovery\n');
+    expect(await authors(s, 'after_recovery')).toEqual({ 'c.txt': 'external_observed' });
   });
 
-  it('after a restart an owner stays unconfirmed, holding new effects and named, until its own reconcile settles it', async () => {
+  it('after a restart an unconfirmed task holds neither a save nor the next run, and is settled on its own once its process is gone', async () => {
     const s = await setup(true);
     const ops = new WorkbenchOperations(s.db, s.clock);
-    ops.admit({ operationId: 'dev', target: s.target, kind: 'task', requestHash: 'dev' }, s.path, {
-      script: 'serve',
-      command: 'node server.cjs',
-      packageManager: 'npm',
-    });
+    const task = { script: 'serve', command: 'node server.cjs', packageManager: 'npm' };
+    ops.admit(
+      { operationId: 'dev', target: s.target, kind: 'task', requestHash: 'dev' },
+      s.path,
+      task,
+    );
     await s.restart();
-    await expect(s.service.changeDocument('s1', s.save('after_restart'))).rejects.toMatchObject({
-      owner: { kind: 'task', id: 'dev', sessionId: 's1', state: 'uncertain' },
-    });
-    ops.reconcile('dev', ['task'], 'cancelled', { cleanupConfirmed: true });
-    expect(await s.service.changeDocument('s1', s.save('after_reconcile'))).toMatchObject({
+    expect(await s.service.changeDocument('s1', s.save('after_restart'))).toMatchObject({
       state: 'succeeded',
     });
+    await admit(s, 'beside');
+    writeFileSync(join(s.path, 'b.txt'), 'beside the task\n');
+    expect(await authors(s, 'beside')).toEqual({ 'b.txt': 'unknown' });
+    s.service.releaseRun('beside', true);
+    ops.updatePending('dev', { ...task, pid: 2_147_000_000 });
+    await admit(s, 'after_gone');
+    expect(ops.get('dev')?.state).toBe('cancelled');
+    writeFileSync(join(s.path, 'c.txt'), 'after the task is gone\n');
+    expect(await authors(s, 'after_gone')).toEqual({ 'c.txt': 'external_observed' });
+  });
+
+  it("runs a person's check while an owner's end is unconfirmed", async () => {
+    const s = await setup(true);
+    s.run('unconfirmed');
+    s.service.acquireRun('unconfirmed', 's1', true);
+    s.service.releaseRun('unconfirmed', false);
+    const id = await s.service.verify('s1', 'default', 'check');
+    expect(await s.service.waitVerification(id)).toMatchObject({ exitCode: 0 });
   });
 
   it('runs an approved command when a person saved between its plan and its launch', async () => {
@@ -965,7 +1004,60 @@ it('an isolated any Join records arm one as the winner and retains both final re
   ).toHaveLength(2);
 });
 
-it('reuses the arm across a retry, delegated executions and two Loop rounds', async () => {
+it('does not retry an isolated step after a write and keeps the edit in the failed arm', async () => {
+  const s = await setup(true);
+  const d = crew();
+  const a1 = d.nodes.find((n) => n.id === 'a1');
+  if (a1?.type !== 'agent' || a1.invocation === 'observer') throw new Error('writer missing');
+  a1.retry = { maxAttempts: 1 };
+  const content = 'saved before interruption';
+  const agents = new ScriptedAgentAdapter({
+    turns: 1,
+    script: async (input, host) => {
+      if (input.nodeId !== 'a1' || input.attemptNo !== 1) return null;
+      const write = await host.invokeTool({
+        name: 'write_file',
+        args: { path: 'carry', text: content },
+      });
+      if (!write.ok) throw new Error(write.error.message);
+      return { outcome: 'failed', error: 'failed after saving' };
+    },
+  });
+  const { runId, transport } = await crewRun(s, agents, d);
+  const view = await waitForProjection(
+    transport,
+    runId,
+    (p) => p.status === 'succeeded' || p.status === 'failed',
+  );
+  expect(view.status).toBe('failed');
+  expect(view.nodeExecutions.a1).toHaveLength(1);
+  const [writer] = view.nodeExecutions.a1 ?? [];
+  const execution = writer ? view.executions[writer] : undefined;
+  expect(execution?.error).toBe('failed after saving');
+  const arm = execution?.workspaceRef;
+  if (arm?.kind !== 'run_arm_paddock') throw new Error('writer arm missing');
+  expect(existsSync(join(s.path, 'carry'))).toBe(false);
+  await vi.waitFor(
+    async () => {
+      const record = s.db
+        .prepare(
+          'SELECT path,commit_hash FROM run_branch_worktrees WHERE run_id=? AND split_id=? AND arm_index=?',
+        )
+        .get(runId, arm.splitActivationId, arm.armIndex) as
+        | { path: string; commit_hash: string | null }
+        | undefined;
+      if (!record) throw new Error('failed arm was not preserved');
+      expect(
+        record.commit_hash
+          ? await git.gitText(s.path, ['show', `${record.commit_hash}:carry`])
+          : readFileSync(join(record.path, 'carry'), 'utf8'),
+      ).toBe(content);
+    },
+    { timeout: 5_000 },
+  );
+});
+
+it('reuses the arm across an effect-free retry, delegated executions and two Loop rounds', async () => {
   const s = await setup(true);
   const d = crew();
   for (const node of d.nodes) if (node.id === 'a1' || node.id === 'a2') node.parentId = 'loop';
@@ -1022,16 +1114,17 @@ it('reuses the arm across a retry, delegated executions and two Loop rounds', as
     { id: 'next', source: 'loop', sourcePort: 'next', target: 'gather', targetPort: 'in' },
   );
   const seen: { node: string; text: unknown }[] = [];
+  const content = 'written on retry';
   const agents = new ScriptedAgentAdapter({
     turns: 1,
     script: async (input, host) => {
-      if (input.nodeId === 'a1' && input.round === 1 && input.attemptNo === 1) {
+      if (input.nodeId === 'a1' && input.round === 1) {
+        if (input.attemptNo === 1) return { outcome: 'failed', error: 'retry requested' };
         const write = await host.invokeTool({
           name: 'write_file',
-          args: { path: 'carry', text: 'first attempt' },
+          args: { path: 'carry', text: content },
         });
         if (!write.ok) throw new Error(write.error.message);
-        return { outcome: 'failed', error: 'retry requested' };
       }
       if (input.nodeId === 'helper' || input.nodeId === 'a1' || input.nodeId === 'a2') {
         const read = await host.invokeTool({ name: 'read_file', args: { path: 'carry' } });
@@ -1052,9 +1145,12 @@ it('reuses the arm across a retry, delegated executions and two Loop rounds', as
   expect(view.loopIterations.loop).toHaveLength(2);
   expect(view.nodeExecutions.a1).toHaveLength(3);
   expect(seen.filter((x) => x.node === 'helper')).toHaveLength(2);
-  expect(seen.every((x) => x.text === 'first attempt')).toBe(true);
-  const arm = view.executions[view.nodeExecutions.a1![0]!]!.workspaceRef;
-  for (const id of [...view.nodeExecutions.a2!, ...view.nodeExecutions.helper!])
+  expect(seen.every((x) => x.text === content)).toBe(true);
+  const attempts = view.nodeExecutions.a1 ?? [];
+  const [first] = attempts;
+  const arm = first ? view.executions[first]?.workspaceRef : undefined;
+  expect(arm?.kind).toBe('run_arm_paddock');
+  for (const id of [...attempts, ...view.nodeExecutions.a2!, ...view.nodeExecutions.helper!])
     expect(view.executions[id]?.workspaceRef).toEqual(arm);
   expect(Object.values(view.workflowDefaults ?? {})).toMatchObject([
     { site: 'isolated_join', applyState: 'applied' },
@@ -1198,7 +1294,7 @@ it('preserves a file created at the install path and records a partial Join', as
 });
 
 it.skipIf(!isolatedChecksAvailable())(
-  'runs a confined foreground command in its isolated arm',
+  'runs foreground commands and ACP terminals in the isolated arm',
   async () => {
     const { s } = await split(2);
     const arms = s.db.prepare('SELECT path FROM run_branch_worktrees ORDER BY arm_index').all() as {
@@ -1236,6 +1332,22 @@ it.skipIf(!isolatedChecksAvailable())(
     expect(readFileSync(store, 'utf8')).toBe('from setup');
     for (const path of [s.path, arms[1]!.path])
       expect(existsSync(join(path, 'sub/result'))).toBe(false);
+    const terminal = await s.service.startExternalTerminal(
+      {
+        ...input,
+        effectId: 'terminal',
+        request: {
+          command: '/usr/bin/printenv',
+          args: ['CORRAL_ACP_FIXTURE'],
+          cwd: 'sub',
+          env: { CORRAL_ACP_FIXTURE: 'terminal-armed-fixture' },
+        },
+      },
+      live(),
+      () => {},
+    );
+    await expect(terminal.waitForExit()).resolves.toEqual({ exitCode: 0, signal: null });
+    expect(terminal.output()).toMatchObject({ output: '[redacted]\n' });
   },
 );
 

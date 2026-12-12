@@ -98,14 +98,17 @@ export function SessionDeletionDialog({
     }
   };
   const remove = async () => {
-    if (!seen) return;
+    if (!seen || seen.summary.workingCopy?.lossConfirmation === null) return;
     setBusy(true);
     setError(null);
     try {
       await sessionDeletion.delete(sessionId, {
         expectedRevision: seen.summary.revision,
         ...(seen.summary.workingCopy
-          ? { copyGeneration: seen.summary.workingCopy.copyGeneration }
+          ? {
+              copyGeneration: seen.summary.workingCopy.copyGeneration,
+              lossConfirmation: seen.summary.workingCopy.lossConfirmation,
+            }
           : {}),
       });
       await finish();
@@ -201,7 +204,7 @@ export function SessionDeletionDialog({
           <Button
             variant="primary"
             tone="destructive"
-            disabled={busy || !seen || held || unfinished > 0}
+            disabled={busy || !seen || held || unfinished > 0 || plan?.lossConfirmation === null}
             onClick={() => void remove()}
           >
             {t('deleteConfirm')}
@@ -233,7 +236,9 @@ function CopyLosses({
           {files('removalHeld', { what: [...new Set(plan.owners.map(owner))].join(', ') })}
         </li>
       ) : null}
-      {git === null ? (
+      {plan.lossConfirmation === null ? (
+        <li className="text-warning">{files('removalUnavailable')}</li>
+      ) : git === null ? (
         <li className="text-warning">{files('removalGitUnknown')}</li>
       ) : git.staged + git.unstaged + git.untracked + git.unmerged > 0 ? (
         <li className="text-warning">

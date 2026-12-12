@@ -164,11 +164,7 @@ it('notification destinations accept identities only, without URLs or host selec
     { ...target, kind: 'unknown' },
   ])
     expect(notificationTarget(value)).toBeNull();
-  expect(notificationTarget({ kind: 'queued', sessionId: 'session_a', runId: null })).toEqual({
-    kind: 'queued',
-    sessionId: 'session_a',
-    runId: null,
-  });
+  expect(notificationTarget({ kind: 'queued', sessionId: 'session_a', runId: null })).toBeNull();
   expect(
     notificationTarget({ kind: 'uncertain_write', sessionId: 'session_a', runId: null }),
   ).toEqual({
@@ -192,7 +188,7 @@ it('terminal notifications require an exact terminal identity and do not accept 
     { ...target, terminalId: '../other' },
     { ...target, terminalId: 'https://example.test' },
     { ...target, runId: 'run_a' },
-    { ...target, kind: 'queued' },
+    { ...target, kind: 'uncertain_write' },
   ])
     expect(notificationTarget(value)).toBeNull();
 });

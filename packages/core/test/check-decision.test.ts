@@ -84,7 +84,6 @@ function runtime(
   script: Record<string, Outcome[]>,
   options: {
     sessionId?: string | null;
-    trusted?: boolean;
     files?: Partial<NonNullable<CoordinatorDeps['files']>>;
     projectChecks?: (sessionId: string, checkIds: string[]) => unknown;
     definition?: CorralDefinition;
@@ -132,7 +131,6 @@ function runtime(
         durationMs: 1,
         startedAt: '2026-10-18T00:00:00.000Z',
         endedAt: '2026-10-18T00:00:00.001Z',
-        retainUntil: '2026-10-25T00:00:00.000Z',
         output: { text: outcome, bytes: 1, hash: 'e'.repeat(64), truncated: false },
       };
       return { ...report, stale: outcome === 'stale' };
@@ -183,7 +181,6 @@ function runtime(
         configRevision: 1,
         fingerprint: 'd'.repeat(64),
         tree: '1'.repeat(40),
-        trusted: options.trusted ?? true,
       }),
       runCheck,
       ...options.files,
@@ -290,15 +287,17 @@ describe('check decision', () => {
     },
   );
 
-  it('asks before launching an untrusted check, as for any check', async () => {
-    const s = runtime({}, { trusted: false });
+  it('launches a saved check without a launch approval', async () => {
+    const s = runtime({});
     const runId = await started(s);
-    const waiting = await waitForProjection(s.transport, runId, (p) => pending(p) !== null);
-    const launch = pending(waiting);
-    expect(launch?.tool).toMatchObject({
-      purpose: 'check',
-      executionId: attempts(waiting, 'check')[0]?.executionId,
-    });
+    const final = await waitForProjection(
+      s.transport,
+      runId,
+      (p) => finished(p) || pending(p) !== null,
+    );
+    expect(pending(final)).toBeNull();
+    expect(final.status).toBe('succeeded');
+    expect(s.runCheck).toHaveBeenCalledTimes(2);
   });
 
   it('refuses to start without a session, its working copy, an unregistered check or a check runner', () => {

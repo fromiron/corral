@@ -382,6 +382,15 @@ export function isWorkAgent(node: CorralNode | undefined): node is WorkAgentNode
   return node?.type === 'agent' && node.invocation !== 'observer';
 }
 
+export function isCrewFlow(definition: Pick<CorralDefinition, 'nodes'>): boolean {
+  return (
+    definition.nodes.filter(
+      (node) =>
+        node.type !== 'output' && (node.type !== 'agent' || node.invocation === 'scheduled'),
+    ).length > 1
+  );
+}
+
 /** Named ports of the port table; a router adds one port per route id. */
 export const SourcePort = z.enum([
   'out',

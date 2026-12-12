@@ -5,7 +5,7 @@ import {
   TextAttachment,
   TextAttachments,
 } from './attachments.ts';
-import { AutoRoute } from './auto-team.ts';
+import { AutoModelChoice, AutoRoute } from './auto-team.ts';
 import { CorralDefinition, RunInput } from './definition.ts';
 import { ContentHash, ExtensionUiValue, HarnessOverrides, PermissionMode } from './harness.ts';
 import { Identifier, SchemaVersion } from './ids.ts';
@@ -289,6 +289,22 @@ export const RunReferences = z
       ImageAttachments.safeParse(refs.filter((ref) => ref.kind === 'image_attachment')).success,
     'invalid attachment count or duplicates',
   );
+
+const CompareLaunchFields = z.strictObject({
+  commandId: Identifier,
+  prompt: z.string().trim().min(1).max(20_000),
+  mode: z.enum(['mock', 'live']),
+  permissionMode: PermissionMode.optional(),
+  references: RunReferences.refine(
+    (refs) => refs.every((ref) => ref.kind !== 'role'),
+    'a comparison takes no role reference',
+  ).optional(),
+});
+export const CompareLaunchRequest = z.union([
+  CompareLaunchFields.extend({ modelProfiles: z.array(Identifier).min(2) }),
+  CompareLaunchFields.extend({ choices: z.array(AutoModelChoice).min(2) }),
+]);
+export type CompareLaunchRequest = z.infer<typeof CompareLaunchRequest>;
 
 export const StartRunRequest = z.strictObject({
   permissionMode: PermissionMode.optional(),

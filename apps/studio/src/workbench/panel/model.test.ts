@@ -38,6 +38,19 @@ const EMPTY = shape(EMPTY_PANEL);
 const memoryOf = { tabs: [files, run('run_1')], selected: 'run:run_1' as const, open: true };
 
 describe('opening tabs (여는 길)', () => {
+  it('opens explicit Review addresses on a narrow screen without restoring drawers for ordinary history', () => {
+    const review = { panel: 'changes', review: true } as const;
+    const closedMemory = { ...memoryOf, open: false };
+    const presentation = (event: PanelEvent) =>
+      reducePanel(EMPTY_PANEL, event, narrow()).state.presentation;
+    expect(presentation(enter(review, closedMemory, 'address'))).toBe('drawer');
+    expect(presentation({ type: 'follow', search: review, source: 'outside' })).toBe('drawer');
+    expect(presentation(enter(review, closedMemory, 'history'))).toBe('withdrawn');
+    expect(presentation({ type: 'history', search: review })).toBe('withdrawn');
+    expect(presentation(enter({ panel: 'changes' }, closedMemory, 'address'))).toBe('withdrawn');
+    expect(presentation(enter({}, memoryOf, 'address'))).toBe('withdrawn');
+  });
+
   it('opens a closed tab at the right end and selects it', () => {
     const { state } = reducePanel(withTabs('beside'), way({ panel: 'changes' }), ctx());
     expect(ids(state)).toEqual([files, run('run_1'), changes]);
@@ -62,6 +75,23 @@ describe('opening tabs (여는 길)', () => {
     expect(ids(state)).toEqual([run('run_1'), run('run_2')]);
   });
 
+  it('follows an active run but keeps an explicitly selected past run when a newer run arrives', () => {
+    const selected = reducePanel(
+      EMPTY_PANEL,
+      way({ panel: 'run' }),
+      ctx({ currentRunId: 'run_1' }),
+    );
+    expect(selected.address).toEqual({ panel: 'run', run: 'run_1', followRun: true });
+    const followed = reducePanel(selected.state, context, ctx({ currentRunId: 'run_2' }));
+    expect(followed.address).toEqual({ panel: 'run', run: 'run_2', followRun: true });
+    const pinned = reducePanel(followed.state, runLink('run_1'), ctx({ currentRunId: 'run_2' }));
+    const newContext = ctx({ runIds: ['run_1', 'run_2', 'run_3'], currentRunId: 'run_3' });
+    expect(reducePanel(pinned.state, context, newContext).address).toEqual({
+      panel: 'run',
+      run: 'run_1',
+    });
+  });
+
   it('opens 파일 and 변경 by an opening way even without a folder', () => {
     const { state } = reducePanel(
       EMPTY_PANEL,
@@ -72,10 +102,12 @@ describe('opening tabs (여는 길)', () => {
     expect(state.presentation).toBe('beside');
   });
 
-  it('leaves the panel exactly as it is for panel=run in a conversation without runs', () => {
+  it('reports no runs without moving existing tabs or changing the address', () => {
     const before = withTabs('beside');
     const result = reducePanel(before, way({ panel: 'run' }), ctx({ runIds: [] }));
-    expect(result.state).toBe(before);
+    expect(shape(result.state)).toEqual(shape(before));
+    expect(result.state.noRun).toBe(true);
+    expect(result.address).toEqual({ panel: 'run', run: 'run_1' });
     expect(result.history).toBeNull();
   });
 
@@ -448,8 +480,10 @@ describe('the table of room and panel states', () => {
         enter(panelAddress(row), rememberedPanel(row), 'address'),
         ctx({ room }),
       ).state;
+      const byAddress = room ? 'beside' : 'withdrawn';
+      // 넓힘 comes back only for a run tab, whose address carries `trace`.
       expect(reloaded.presentation).toBe(
-        from === 'closed' ? 'closed' : room ? 'beside' : 'withdrawn',
+        from === 'closed' ? 'closed' : from === 'maximized' ? 'maximized' : byAddress,
       );
       expect(ids(reloaded)).toEqual([files, run('run_1')]);
       expect(reloaded.selected).toBe('run:run_1');
@@ -458,7 +492,10 @@ describe('the table of room and panel states', () => {
         enter({}, rememberedPanel(row), 'address'),
         ctx({ room }),
       ).state;
-      expect(shape(restored)).toEqual(shape(reloaded));
+      expect(shape(restored)).toEqual({
+        ...shape(reloaded),
+        presentation: from === 'closed' ? 'closed' : byAddress,
+      });
     },
   );
 
@@ -466,8 +503,8 @@ describe('the table of room and panel states', () => {
     ['closed', true, 'beside'],
     ['closed', false, 'withdrawn'],
     ['beside', true, 'beside'],
-    ['maximized', true, 'maximized'],
-    ['maximized', false, 'maximized'],
+    ['maximized', true, 'beside'],
+    ['maximized', false, 'withdrawn'],
     ['drawer', false, 'drawer'],
     ['withdrawn', false, 'withdrawn'],
   ])(
@@ -629,13 +666,14 @@ describe('entering with panel=run before the run list is known', () => {
     expect(result.history).toBeNull();
   });
 
-  it('opens the newest run’s tab with the opening column once the list answers (an in-app link)', () => {
+  it('follows the current run with the opening column once the list answers (an in-app link)', () => {
     const waiting = reducePanel(EMPTY_PANEL, enter({ panel: 'run' }, memory), unlisted()).state;
     const result = reducePanel(waiting, context, narrow());
     expect(ids(result.state)).toEqual([files, run('run_2')]);
     expect(result.state.selected).toBe('run:run_2');
     expect(result.state.presentation).toBe('drawer');
-    expect(result.address).toEqual({ panel: 'run', run: 'run_2' });
+    expect(result.state.followRun).toBe(true);
+    expect(result.address).toEqual({ panel: 'run', run: 'run_2', followRun: true });
     expect(result.history).toBe('replace');
   });
 
@@ -750,14 +788,15 @@ describe('following an address inside the conversation', () => {
     expect(result.bringForward).toBe(false);
   });
 
-  it('leaves the panel exactly as it is for panel=run in a conversation without runs', () => {
+  it('reports no runs after following a link without losing the selected files tab', () => {
     const before = panel({ tabs: [files], selected: 'files', presentation: 'beside' });
     const result = reducePanel(
       before,
       { type: 'follow', search: { panel: 'run' }, source: 'in-app' },
       ctx({ runIds: [] }),
     );
-    expect(result.state).toBe(before);
+    expect(shape(result.state)).toEqual(shape(before));
+    expect(result.state.noRun).toBe(true);
     expect(result.address).toEqual({ panel: 'files' });
   });
 
@@ -788,10 +827,13 @@ describe('Back and Forward', () => {
     expect(reducePanel(before, { type: 'history', search: {} }, ctx()).state).toBe(before);
   });
 
-  it('leaves the panel exactly as it is for panel=run without runs or before the list is known', () => {
+  it('reports an empty run list but not a list that has not answered, without moving tabs', () => {
     const before = panel({ tabs: [files], selected: 'files', presentation: 'beside' });
     const back: PanelEvent = { type: 'history', search: { panel: 'run' } };
-    expect(reducePanel(before, back, ctx({ runIds: [] })).state).toBe(before);
+    const empty = reducePanel(before, back, ctx({ runIds: [] }));
+    expect(shape(empty.state)).toEqual(shape(before));
+    expect(empty.state.noRun).toBe(true);
+    expect(empty.address).toEqual({ panel: 'files' });
     expect(reducePanel(before, back, unlisted()).state).toBe(before);
   });
 
@@ -1212,8 +1254,11 @@ describe('dropping a confirmation the run tab head asked', () => {
       true,
     );
     expect(
-      reducePanel(head, { type: 'history', search: { panel: 'run', run: 'run_1' } }, ctx())
-        .dropHeadConfirmation,
+      reducePanel(
+        head,
+        { type: 'history', search: { panel: 'run', run: 'run_1', trace: true } },
+        ctx(),
+      ).dropHeadConfirmation,
     ).toBe(false);
     expect(
       reducePanel(withTabs('beside'), { type: 'select', key: 'files' }, ctx()).dropHeadConfirmation,
@@ -1243,5 +1288,108 @@ describe('what the frame shows', () => {
     ['drawer', false],
   ])('the conversation can be operated in %s: %s', (presentation, operable) => {
     expect(conversationOperable(presentation)).toBe(operable);
+  });
+});
+
+describe('trace: a run tab over the conversation (트레이스)', () => {
+  const trace = (runId: string) => way({ panel: 'run', run: runId, trace: true });
+  const traceAddress = { panel: 'run', run: 'run_1', trace: true } as const;
+
+  it.each<[Presentation, boolean]>([
+    ['closed', true],
+    ['closed', false],
+    ['beside', true],
+    ['drawer', false],
+    ['withdrawn', false],
+  ])('maximizes the run tab from %s (room: %s) and adds a history entry', (from, room) => {
+    const result = reducePanel(
+      withTabs(from, { selected: 'files' }),
+      trace('run_1'),
+      ctx({ room }),
+    );
+    expect(result.state.presentation).toBe('maximized');
+    expect(result.state.selected).toBe('run:run_1');
+    expect(result.history).toBe('push');
+    expect(result.address).toEqual(traceAddress);
+  });
+
+  it('opens the run tab when it is not open', () => {
+    const { state } = reducePanel(EMPTY_PANEL, trace('run_2'), narrow());
+    expect(shape(state)).toEqual({
+      tabs: [run('run_2')],
+      selected: 'run:run_2',
+      presentation: 'maximized',
+    });
+  });
+
+  it('ignores trace on a target that is not a run', () => {
+    const target = { panel: 'files', trace: true } as const;
+    expect(reducePanel(withTabs('closed'), way(target), ctx()).state.presentation).toBe('beside');
+  });
+
+  it('writes trace only while the maximized tab is a run tab', () => {
+    const onFiles = withTabs('maximized', { selected: 'files' });
+    expect(panelAddress(onFiles)).toEqual({ panel: 'files' });
+    const chosen = reducePanel(onFiles, { type: 'select', key: 'run:run_1' }, ctx());
+    expect(chosen.state.presentation).toBe('maximized');
+    expect(chosen.address).toEqual(traceAddress);
+    expect(panelAddress(withTabs('beside'))).toEqual({ panel: 'run', run: 'run_1' });
+  });
+
+  it.each(['link', 'address', 'history'] as const)(
+    'enters maximized from an address with trace (%s), room or not',
+    (via) => {
+      for (const context of [ctx(), narrow()]) {
+        const { state, address } = reducePanel(
+          EMPTY_PANEL,
+          enter(traceAddress, null, via),
+          context,
+        );
+        expect(state.presentation).toBe('maximized');
+        expect(state.selected).toBe('run:run_1');
+        expect(address).toEqual(traceAddress);
+      }
+    },
+  );
+
+  it('does not remember the trace: entering without an address restores 옆', () => {
+    expect(reducePanel(EMPTY_PANEL, enter({}, memoryOf), ctx()).state.presentation).toBe('beside');
+  });
+
+  it('opens the newest run in trace when the address does not name a run and the list arrives later', () => {
+    const { state } = reducePanel(
+      EMPTY_PANEL,
+      enter({ panel: 'run', trace: true }, null, 'address'),
+      unlisted({ room: false }),
+    );
+    const loaded = reducePanel(state, { type: 'context' }, narrow());
+    expect(loaded.state.presentation).toBe('maximized');
+    expect(loaded.state.followRun).toBe(true);
+    expect(loaded.address).toEqual({ panel: 'run', run: 'run_2', trace: true, followRun: true });
+  });
+
+  it('follows trace in and out on Back and Forward, for run tabs only', () => {
+    const back = { type: 'history', search: { panel: 'run', run: 'run_1' } } as const;
+    expect(reducePanel(withTabs('maximized'), back, ctx()).state.presentation).toBe('beside');
+    expect(reducePanel(withTabs('maximized'), back, narrow()).state.presentation).toBe('withdrawn');
+    const forward = { type: 'history', search: traceAddress } as const;
+    expect(reducePanel(withTabs('beside'), forward, ctx()).state.presentation).toBe('maximized');
+    expect(reducePanel(withTabs('closed'), forward, narrow()).state.presentation).toBe('maximized');
+    const filesMax = withTabs('maximized', { selected: 'files' });
+    const toFiles = { type: 'history', search: { panel: 'files' } } as const;
+    expect(reducePanel(filesMax, toFiles, ctx()).state.presentation).toBe('maximized');
+  });
+
+  it('maximizes for a followed address with trace', () => {
+    const outside = { type: 'follow', search: traceAddress, source: 'outside' } as const;
+    expect(reducePanel(withTabs('closed'), outside, narrow()).state.presentation).toBe('maximized');
+    const inApp = { type: 'follow', search: traceAddress, source: 'in-app' } as const;
+    expect(reducePanel(withTabs('beside'), inApp, ctx()).state.presentation).toBe('maximized');
+  });
+
+  it('releases the trace when the conversation comes forward, dropping trace from the address', () => {
+    const result = reducePanel(withTabs('maximized'), { type: 'bringForward' }, ctx());
+    expect(result.state.presentation).toBe('beside');
+    expect(result.address).toEqual({ panel: 'run', run: 'run_1' });
   });
 });

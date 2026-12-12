@@ -22,7 +22,6 @@ const reasons = {
   branch_moved: 'changed',
   operation_changed: 'changed',
   remote_refused: 'changed',
-  head_not_pushed: 'notPushed',
   not_mergeable: 'notMergeable',
   checks_not_passed: 'checks',
   branch_is_base: 'child',

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MIGRATIONS, migrate, openDatabase, SqliteProjectToolStore } from '@corral/storage-sqlite';
 import { FakeClock } from '@corral/testkit';
-import { afterAll, afterEach, expect, test } from 'vitest';
+import { afterAll, afterEach, expect, test, vi } from 'vitest';
 import { inspectConfig } from '../src/repo-config/inspect.ts';
 import { SharedConfig } from '../src/repo-config/service.ts';
 
@@ -186,6 +186,75 @@ test('one scenario review covers its resolved service and detects a change to it
     expect(() => shared.trust('default', root, review.diskHash!)).toThrow(/changed/i);
   } finally {
     rmSync(script, { force: true });
+    db.close();
+  }
+});
+
+test('a launch record keeps a bounded diff per changed text input and says why a binary input has none', async () => {
+  mkdirSync(folder);
+  const db = openDatabase(':memory:');
+  const scripts = ['a.cjs', 'b.cjs', 'c.cjs'];
+  try {
+    const shared = new SharedConfig(db, new SqliteProjectToolStore(db, new FakeClock()));
+    const check = {
+      id: 'all',
+      name: 'All',
+      argv: ['sh', '-c', 'node a.cjs; node b.cjs; node c.cjs; node tool.bin'],
+      timeoutMs: 1000,
+    };
+    writeFileSync(join(folder, 'checks.json'), JSON.stringify([check]));
+    const write = (version: number) => {
+      for (const script of scripts)
+        writeFileSync(
+          join(root, script),
+          Array.from({ length: 1500 }, (_, line) => `console.log(${version}, ${line});\n`).join(''),
+        );
+      writeFileSync(join(root, 'tool.bin'), Buffer.from([0, 1, version]));
+      shared.trust('default', root, shared.status('default', root).diskHash!);
+    };
+    write(1);
+    write(2);
+    const scope = shared.projectScope('default', root)!;
+    const owner = { runId: 'run_1', executionId: 'exec_1', attemptNo: 1, effectId: 'all_1' };
+    const evidence = shared.execution(scope, 'check', check.id, check, check.argv, { owner })!;
+    shared.decisions.record(scope, 'record_1', null, { ...evidence, owner, commandId: check.id });
+    const changed = await vi.waitFor(
+      () => {
+        const [record] = shared.decisions.records({ runId: 'run_1' });
+        const inputs = record!.executionTrust.changedInputs!;
+        expect(inputs.map((input) => input.path)).toEqual([...scripts, 'tool.bin']);
+        expect(
+          inputs.every((input) => 'diff' in input || 'truncated' in input || 'noDiff' in input),
+        ).toBe(true);
+        return inputs;
+      },
+      { timeout: 10_000 },
+    );
+    const [a, b, c, binary] = changed;
+    expect(a).toMatchObject({
+      truncated: true,
+      diff: expect.stringMatching(
+        /^--- a\/a\.cjs\n\+\+\+ b\/a\.cjs\n@@ -1,1500 \+1,1500 @@\n-console\.log\(1, 0\);\n/,
+      ),
+    });
+    expect(a!.diff!.length).toBeLessThanOrEqual(12_000);
+    expect(a!.diff!.endsWith('\n')).toBe(true);
+    expect(b).toMatchObject({ truncated: true, diff: expect.stringMatching(/^--- a\/b\.cjs\n/) });
+    expect(a!.diff!.length + b!.diff!.length).toBeLessThanOrEqual(24_000);
+    expect(c).toEqual({
+      path: 'c.cjs',
+      previousHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+      currentHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+      truncated: true,
+    });
+    expect(binary).toEqual({
+      path: 'tool.bin',
+      previousHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+      currentHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+      noDiff: 'binary',
+    });
+  } finally {
+    for (const script of [...scripts, 'tool.bin']) rmSync(join(root, script), { force: true });
     db.close();
   }
 });

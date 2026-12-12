@@ -16,6 +16,7 @@ export interface Preferences {
   sidebarWidth: number;
   /** Enter sends and Shift+Enter adds a line, or Ctrl/⌘+Enter sends and Enter adds a line. */
   sendKey: 'enter' | 'mod-enter';
+  followUp: 'join' | 'queue';
   /** Desktop app: a system notification when something needs the person (off by default). */
   notify: boolean;
   chatDensity: ChatDensity;
@@ -30,6 +31,7 @@ const defaults: Preferences = {
   sidebarOpen: true,
   sidebarWidth: 256,
   sendKey: 'enter',
+  followUp: 'join',
   notify: false,
   chatDensity: 'basic',
   density: 'default',
@@ -49,6 +51,7 @@ export function parsePreferences(raw: string | null): Preferences {
           ? Math.min(420, Math.max(220, value.sidebarWidth))
           : 256,
       sendKey: value.sendKey === 'mod-enter' ? 'mod-enter' : 'enter',
+      followUp: value.followUp === 'queue' ? 'queue' : 'join',
       notify: value.notify === true,
       chatDensity:
         value.chatDensity === 'results' || value.chatDensity === 'detailed'
@@ -70,6 +73,13 @@ function read(): Preferences {
 }
 
 export const preferences = createStore<Preferences>(() => read());
+export function syncSendPreferences(event: StorageEvent) {
+  if (event.key !== PREFERENCES_KEY && event.key !== null) return;
+  const { sendKey, followUp } = read();
+  const current = preferences.getState();
+  if (current.sendKey !== sendKey || current.followUp !== followUp)
+    preferences.setState({ sendKey, followUp });
+}
 export const usePreferences = () => useStore(preferences);
 
 export function changePreferences(patch: Partial<Omit<Preferences, 'version'>>) {

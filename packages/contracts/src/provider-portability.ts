@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AgentPreset } from './acp-registry.ts';
 import { ContentHash } from './harness.ts';
 import { Identifier } from './ids.ts';
 
@@ -45,6 +46,7 @@ export const ProviderContinuationTarget = z.strictObject({
   label: z.string().min(1).max(200),
   nodeId: Identifier,
   providerId: Identifier.optional(),
+  externalAgentPreset: AgentPreset.optional(),
 });
 export type ProviderContinuationTarget = z.infer<typeof ProviderContinuationTarget>;
 

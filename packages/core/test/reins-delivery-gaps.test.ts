@@ -403,6 +403,24 @@ describe('a target that ends before it reads the directive', () => {
     expect(s.events().filter((e) => e.type === 'directive.dispatched')).toHaveLength(0);
   });
 
+  it.each([
+    ['confirmed unsent', true, 'cancelled'],
+    ['never confirmed either way', false, 'unknown'],
+  ] as const)(
+    'settles a request %s as %s when its agent fails',
+    async (_case, confirmed, outcome) => {
+      const s = setup();
+      const writer = await s.agent(0);
+      const permit = await writer.host.prepareModelRequest();
+      if (confirmed)
+        await writer.host.modelRequestNotDispatched?.(permit.modelCallId, 'adapter_refused');
+      writer.settle({ outcome: 'failed', error: 'the model request failed: AUTH' });
+      const done = await waitForProjection(s.transport, s.runId, (p) => p.status === 'failed');
+      const effect = Object.values(done.effects).find((e) => e.modelCallId === permit.modelCallId);
+      expect(effect).toMatchObject({ status: 'settled', outcome });
+    },
+  );
+
   it('keeps an ordinary interrupt claimed for the successor and ignores a late refusal of its old call', async () => {
     const s = setup({ interrupts: true });
     const { input, host } = await s.agent(0);

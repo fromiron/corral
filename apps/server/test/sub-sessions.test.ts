@@ -136,7 +136,6 @@ async function setup(
   const repository = new RestCorralRepository(options);
   const workspaces = new WorkspacesApi(options);
   await workspaces.bind('default', original);
-  await workspaces.configure('default', { trusted: true });
   const created = await repository.createSession({ projectId: 'default', title: 'Login work' });
   assert(created.ok);
   const parent = created.session.sessionId;
@@ -381,6 +380,187 @@ it('starts two different model runs with one exact prompt, independent copies an
   expect((await s.post(path, { ...input, prompt: 'Different request' })).status).toBe(409);
 });
 
+type Served = Pick<Awaited<ReturnType<typeof setup>>, 'call' | 'server'>;
+const attemptGroups = async (s: Served, sessionId: string) =>
+  (await s.call(`${s.server.url}/api/v1/sessions/${sessionId}/attempt-groups`)).json();
+const ended = (s: Served, runId: string) =>
+  waitForProjection(new InProcessTransport(s.server.coordinator), runId, (p) =>
+    ['succeeded', 'failed', 'cancelled'].includes(p.status),
+  );
+
+it('starts one run per chosen model, a repeated model included, and reads them back as one attempt group', async () => {
+  const s = await setup();
+  await s.workspaces.createWorktree(s.parent);
+  const path = `/sessions/${s.parent}/compare-launch`;
+  const input = {
+    commandId: 'compare_three',
+    prompt: 'Fix the rounding bug.',
+    modelProfiles: ['model-a', 'model-a', 'model-b'],
+    mode: 'mock',
+  };
+  const opened = await s.post(path, input);
+  expect(opened.status, await opened.clone().text()).toBe(201);
+  const sides = (await opened.json()).sides as {
+    sessionId: string;
+    runId: string;
+    modelProfile: string;
+  }[];
+  expect(sides.map((side) => side.modelProfile)).toEqual(input.modelProfiles);
+  expect(new Set(sides.map((side) => side.sessionId)).size).toBe(3);
+  expect(new Set(sides.map((side) => side.runId)).size).toBe(3);
+  for (const [index, side] of sides.entries()) {
+    expect(side.runId).toMatch(/^run_/);
+    expect((await s.repository.getSession(side.sessionId))?.comparisonOrigin).toMatchObject({
+      commandId: input.commandId,
+      side: index,
+      modelProfile: input.modelProfiles[index],
+    });
+  }
+  const groups = await attemptGroups(s, s.parent);
+  expect(groups).toEqual([
+    {
+      groupId: 'multi_model:compare_three',
+      origin: 'multi_model',
+      relation: 'alternatives',
+      createdAt: expect.any(String),
+      requestHash: createHash('sha256').update(input.prompt).digest('hex'),
+      startTree: expect.stringMatching(/^[0-9a-f]{40}$/),
+      members: sides.map((side, index) => ({
+        index,
+        sessionId: side.sessionId,
+        runId: side.runId,
+        modelProfile: side.modelProfile,
+        status: 'started',
+        error: null,
+      })),
+    },
+  ]);
+  expect(await attemptGroups(s, sides[1]!.sessionId)).toEqual(groups);
+  await ended(s, sides[2]!.runId);
+  const bundle = await s.workspaces.runResultBundle?.(sides[2]!.sessionId, sides[2]!.runId);
+  expect(bundle?.group).toEqual({
+    groupId: 'multi_model:compare_three',
+    origin: 'multi_model',
+    index: 2,
+  });
+  expect((await (await s.post(path, input)).json()).sides).toEqual(sides);
+  expect((await s.call(`${s.server.url}/api/v1/sessions/none/attempt-groups`)).status).toBe(404);
+});
+
+it('sends the references to every side, copies an image into each sub-session and refuses a role reference', async () => {
+  const s = await setup({ turns: 1 }, true, new FakeClock());
+  const path = `/sessions/${s.parent}/compare-launch`;
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4AWP4z8DwHwAFAAH/e+m+7wAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  const image = await s.workspaces.uploadImage(s.parent, 'dot.png', new Blob([png]));
+  const note = {
+    kind: 'text_attachment' as const,
+    name: 'note.txt',
+    mime: 'text/plain' as const,
+    text: 'Attached note',
+    bytes: 13,
+    sha256: createHash('sha256').update('Attached note').digest('hex'),
+  };
+  const body = {
+    commandId: 'compare_references',
+    prompt: 'Describe the picture.',
+    modelProfiles: ['model-a', 'model-b'],
+    mode: 'live',
+    references: [note, image, { kind: 'file', path: 'a.txt' }],
+  };
+  const role = await s.post(path, {
+    ...body,
+    commandId: 'compare_role',
+    references: [{ kind: 'role', roleId: 'writer_role' }],
+  });
+  expect(role.status).toBe(400);
+  const absent = await s.post(path, {
+    ...body,
+    commandId: 'compare_absent_image',
+    references: [{ ...image, imageId: `image_${'f'.repeat(64)}` }],
+  });
+  expect(absent.status).toBe(404);
+  expect((await s.repository.listSessions('default')).map((row) => row.sessionId)).toEqual([
+    s.parent,
+  ]);
+  const opened = await s.post(path, body);
+  expect(opened.status, await opened.clone().text()).toBe(201);
+  const { sides } = await opened.json();
+  expect(sides).toHaveLength(2);
+  for (const side of sides) {
+    expect(side.error ?? null).toBeNull();
+    const snapshot = s.server.coordinator.getRunSnapshot(side.runId);
+    expect(snapshot?.definition.input.images).toEqual([image]);
+    expect(snapshot?.definition.input.brief).toContain('Attached note');
+    expect(snapshot?.definition.input.brief).toContain('- file a.txt');
+    const read = await s.call(
+      `${s.server.url}/api/v1/sessions/${side.sessionId}/images/${image.imageId}`,
+    );
+    expect(read.status).toBe(200);
+  }
+});
+
+it('keeps a side that could not start, with its reason, when the attempt group is read again', async () => {
+  const s = await setup();
+  await s.workspaces.createWorktree(s.parent);
+  const prepare = vi.spyOn(WorkspaceService.prototype, 'prepareComparisonCopy');
+  prepare.mockRejectedValueOnce(new ToolRefusal('CAPABILITY_DENIED', 'the setup command failed'));
+  try {
+    const path = `/sessions/${s.parent}/compare-launch`;
+    const body = {
+      commandId: 'compare_refused',
+      prompt: 'Try it three ways.',
+      modelProfiles: ['model-a', 'model-b', 'model-a'],
+      mode: 'mock',
+    };
+    const receipt = await (await s.post(path, body)).json();
+    expect(receipt.groupId).toBe('multi_model:compare_refused');
+    const sides = receipt.sides as {
+      sessionId: string;
+      runId: string | null;
+      modelProfile: string;
+    }[];
+    expect(sides.filter((side) => !side.runId)).toHaveLength(1);
+    const expected = [
+      {
+        groupId: receipt.groupId,
+        origin: 'multi_model',
+        members: sides.map((side, index) => ({
+          index,
+          sessionId: side.sessionId,
+          runId: side.runId,
+          modelProfile: side.modelProfile,
+          status: side.runId ? 'started' : 'not_started',
+          error: side.runId
+            ? null
+            : { code: 'CAPABILITY_DENIED', message: 'the setup command failed' },
+        })),
+      },
+    ];
+    expect(await attemptGroups(s, s.parent)).toMatchObject(expected);
+    for (const side of sides) if (side.runId) await ended(s, side.runId);
+    await s.restart();
+    expect(await attemptGroups(s, s.parent)).toMatchObject(expected);
+    const replay = await (await s.post(path, body)).json();
+    expect(replay.groupId).toBe(receipt.groupId);
+    const retried = replay.sides as { runId: string | null }[];
+    for (const [i, side] of sides.entries())
+      if (side.runId) expect(retried[i]?.runId).toBe(side.runId);
+    expect(retried.every((side) => side.runId)).toBe(true);
+    const [group] = await attemptGroups(s, s.parent);
+    expect(group.members.map((member: { status: string }) => member.status)).toEqual([
+      'started',
+      'started',
+      'started',
+    ]);
+    expect(group.members.every((member: { error: unknown }) => member.error === null)).toBe(true);
+  } finally {
+    prepare.mockRestore();
+  }
+});
+
 it('branches from committed files without a parent Paddock and refuses both starts if setup fails', async () => {
   const s = await setup();
   writeFileSync(join(s.original, 'a.txt'), 'the original folder has uncommitted changes\n');
@@ -392,7 +572,11 @@ it('branches from committed files without a parent Paddock and refuses both star
     mode: 'mock',
   });
   expect(response.status).toBe(201);
-  const { sides } = await response.json();
+  const { groupId, sides } = await response.json();
+  expect(groupId).toBe('multi_model:compare_setup_refused');
+  expect(
+    (await attemptGroups(s, s.parent)).map((group: { groupId: string }) => group.groupId),
+  ).toEqual([groupId]);
   expect(sides).toHaveLength(2);
   for (const side of sides) {
     expect(side).toMatchObject({ runId: null, error: { code: 'CAPABILITY_DENIED' } });
@@ -417,6 +601,7 @@ it('refuses an unavailable comparison model before either session or setup is cr
     mode: 'live',
   });
   expect(response.ok).toBe(false);
+  expect(await attemptGroups(s, s.parent)).toEqual([]);
   expect(await response.json()).toMatchObject({
     error: { message: expect.stringContaining('unknown-profile') },
   });
@@ -495,7 +680,7 @@ it.each([undefined, 'ask', 'accept_edits'] as const)(
   },
 );
 
-it('checks an outstanding comparison model against its sibling Run after both bindings change', async () => {
+it("starts an outstanding comparison side on the model its profile names now, its sibling's model included", async () => {
   const s = await setup(undefined, true);
   const prepare = vi.spyOn(WorkspaceService.prototype, 'prepareComparisonCopy');
   prepare.mockRejectedValueOnce(new ToolRefusal('CAPABILITY_DENIED', 'setup can be retried'));
@@ -533,17 +718,9 @@ it('checks an outstanding comparison model against its sibling Run after both bi
       { ...firstProfile, model: secondProfile.model },
       { ...secondProfile, model: firstProfile.model },
     ]);
-    prepare.mockClear();
-    const refused = (await (await s.post(path, body)).json()).sides;
-    for (const [index, side] of first.entries()) {
-      expect(refused[index]).toMatchObject(
-        side.runId ? { runId: side.runId } : { runId: null, error: { code: 'SCHEMA_INVALID' } },
-      );
-    }
-    expect(prepare).not.toHaveBeenCalled();
-    expect(s.server.coordinator.listRuns()).toHaveLength(1);
-    await configure(FAKE_PROFILES);
     const retried = (await (await s.post(path, body)).json()).sides;
+    for (const [index, side] of first.entries())
+      if (side.runId) expect(retried[index]).toMatchObject({ runId: side.runId });
     for (const side of retried)
       expect(s.server.coordinator.getRunSnapshot(side.runId)).toMatchObject({
         permissionMode: 'accept_edits',
@@ -551,6 +728,11 @@ it('checks an outstanding comparison model against its sibling Run after both bi
       });
     expect(retried.every((side: { runId: string | null }) => side.runId)).toBe(true);
     expect(s.server.coordinator.listRuns()).toHaveLength(2);
+    const models = retried.map(
+      (side: { runId: string; modelProfile: string }) =>
+        s.server.coordinator.getRunSnapshot(side.runId)?.models[side.modelProfile]?.modelId,
+    );
+    expect(models[0]).toBe(models[1]);
   } finally {
     prepare.mockRestore();
   }
@@ -686,7 +868,12 @@ it('reads what a merge into the parent would take', async () => {
   git(c, 'add', 'e.txt');
   git(c, 'commit', '-qm', 'sub commit');
   expect(await (await s.parentMerge(sessionId)).json()).toMatchObject({ commits: 1 });
-  await s.workspaces.removeWorktree(s.parent);
+  const removal = await s.workspaces.removalPlan(s.parent);
+  await s.workspaces.removeWorktree(
+    s.parent,
+    removal.copyGeneration,
+    removal.lossConfirmation ?? undefined,
+  );
   expect(await (await s.parentMerge(sessionId)).json()).toMatchObject({
     commits: null,
     parentPaddock: false,
@@ -1029,6 +1216,17 @@ describe('fork with the files from then', () => {
       nodeId: 'b',
       files: { checkpointId: start?.files?.checkpointId, tree: start?.files?.tree },
     });
+    expect(await attemptGroups(s, sessionId)).toMatchObject([
+      {
+        groupId: `fork:${origin.runId}`,
+        origin: 'fork',
+        relation: 'alternatives',
+        members: [
+          { index: 0, sessionId: s.parent, runId: origin.runId, status: 'started' },
+          { index: 1, sessionId, runId, status: 'started' },
+        ],
+      },
+    ]);
     const [copy] = done.forkedFrom?.carried[0]?.artifactVersionIds ?? [];
     expect(copy).not.toBe(received[0]);
     expect(s.server.coordinator.getArtifactText(runId, copy ?? '')).toBe(
@@ -1184,14 +1382,52 @@ describe('fork with the files from then', () => {
     const body = () => s.server.coordinator.getArtifactText(origin.runId, answer ?? '');
     await s.runIn(s.parent, 'later_1');
     expect(typeof body()).toBe('string');
-    const session2 = await s.repository.getSession(sessionId);
     const removal = await s.repository.deletionPreview(sessionId);
+    assert(removal.workingCopy?.lossConfirmation);
     await s.repository.deleteSession(sessionId, {
-      expectedRevision: session2?.revision ?? 0,
-      ...(removal.workingCopy ? { copyGeneration: removal.workingCopy.copyGeneration } : {}),
+      expectedRevision: removal.revision,
+      copyGeneration: removal.workingCopy.copyGeneration,
+      lossConfirmation: removal.workingCopy.lossConfirmation,
     });
     await s.runIn(s.parent, 'later_2');
-    expect(body()).toBeNull();
+    expect(typeof body()).toBe('string');
+  });
+
+  it('reads a request run again twice back as three repeats of one attempt group', async () => {
+    const s = await forkSetup();
+    await s.workspaces.createWorktree(s.parent);
+    const origin = await s.runIn(s.parent, 'origin_run');
+    s.stopWriting();
+    const again = async (commandId: string, sourceRunId: string) => {
+      const point = { sourceRunId, requestStart: true as const };
+      const preview = await s.workspaces.branchPreview(point);
+      const started = await s.workspaces.branchMessage({
+        ...point,
+        commandId,
+        expectedHash: preview.hash,
+        title: `Again ${commandId}`,
+      });
+      await s.finished(started.runId ?? '');
+      return { sessionId: started.sessionId ?? '', runId: started.runId ?? '' };
+    };
+    const first = await again('again_1', origin.runId);
+    const second = await again('again_2', first.runId);
+    const expected = [
+      {
+        origin: 'rerun',
+        relation: 'repeats',
+        members: [
+          { index: 0, sessionId: s.parent, runId: origin.runId, status: 'started', error: null },
+          { index: 1, ...first, status: 'started', error: null },
+          { index: 2, ...second, status: 'started', error: null },
+        ],
+      },
+    ];
+    expect(await attemptGroups(s, s.parent)).toMatchObject(expected);
+    expect(await attemptGroups(s, second.sessionId)).toMatchObject(expected);
+    expect(
+      (await s.workspaces.runResultBundle?.(second.sessionId, second.runId))?.group,
+    ).toMatchObject({ origin: 'rerun', index: 2 });
   });
 
   it('starts no rerun when the branch copy no longer holds the files from then', async () => {
@@ -1336,7 +1572,7 @@ describe('fork with the files from then', () => {
     expect(git(s.original, 'status', '--porcelain')).toBe('');
   });
 
-  it('keeps the origin bodies while its branch conversation exists, and releases them after it is deleted', async () => {
+  it('keeps the origin bodies while its branch conversation exists and after it is deleted', async () => {
     const s = await forkSetup();
     await s.workspaces.createWorktree(s.parent);
     const origin = await s.runIn(s.parent, 'origin_run');
@@ -1355,16 +1591,17 @@ describe('fork with the files from then', () => {
     await s.runIn(s.parent, 'later_1');
     expect(bodies().every((text) => typeof text === 'string' && text.length > 0)).toBe(true);
 
-    const session = await s.repository.getSession(sessionId);
     const preview = await s.repository.deletionPreview(sessionId);
+    assert(preview.workingCopy?.lossConfirmation);
     await s.repository.deleteSession(sessionId, {
-      expectedRevision: session?.revision ?? 0,
-      ...(preview.workingCopy ? { copyGeneration: preview.workingCopy.copyGeneration } : {}),
+      expectedRevision: preview.revision,
+      copyGeneration: preview.workingCopy.copyGeneration,
+      lossConfirmation: preview.workingCopy.lossConfirmation,
     });
     expect(await s.repository.getSession(sessionId)).toBeNull();
     expect(bodies().every((text) => typeof text === 'string')).toBe(true);
     await s.runIn(s.parent, 'later_2');
-    expect(bodies()).toEqual([null, null]);
+    expect(bodies().every((text) => typeof text === 'string' && text.length > 0)).toBe(true);
   });
 });
 
@@ -1876,7 +2113,7 @@ describe('conversation branch drafts', () => {
     }
   });
 
-  it('opens a fileless draft and refuses a trusted non-Git direct folder without sharing it', async () => {
+  it('opens a fileless draft and refuses a non-Git direct folder without sharing it', async () => {
     const s = await fixture();
     const project = await s.repository.createProject({ name: 'Text only' });
     assert(project.ok);
@@ -1900,13 +2137,10 @@ describe('conversation branch drafts', () => {
     const folder = join(s.root, 'non-git');
     mkdirSync(folder);
     await s.workspaces.bind(project.project.projectId, folder);
-    expect(await s.points(id, run)).toEqual({
-      status: 200,
-      body: { request: null, answer: null },
+    expect(await s.points(id, run)).toMatchObject({
+      status: 403,
+      body: { error: { code: 'CAPABILITY_DENIED' } },
     });
-    const untrusted = await s.draft(id, 'untrusted', anchor);
-    expect((await untrusted.json()).error.code).toBe('REPOSITORY_TRUST_REQUIRED');
-    await s.workspaces.configure(project.project.projectId, { trusted: true });
     const denied = await s.draft(id, 'no_independent_copy', anchor);
     expect((await denied.json()).error.code).toBe('CAPABILITY_DENIED');
     expect(await s.repository.listSessions(project.project.projectId)).toHaveLength(2);
@@ -2035,7 +2269,6 @@ describe('conversation branch drafts', () => {
           .ok,
       ).toBe(true);
       await s.workspaces.bind('default', folder);
-      await s.workspaces.configure('default', { trusted: true });
       const marker = join(folder, '.corral', 'private-fixture');
       writeFileSync(marker, 'private marker unique to the capture test');
       writeFileSync(join(folder, 'eligible.txt'), 'new project file');
@@ -2117,7 +2350,23 @@ describe('conversation branch drafts', () => {
       interrupted.mockRestore();
     }
     await s.restart();
+    const separateFile = join(s.copy(child), 'separate.txt');
+    writeFileSync(separateFile, 'files saved outside draft preparation');
+    expect((await s.draft(s.parent, 'interrupted_copy', anchor)).status).toBe(409);
+    expect(readFileSync(separateFile, 'utf8')).toBe('files saved outside draft preparation');
+    renameSync(separateFile, join(s.root, 'separate.txt'));
     writeFileSync(join(s.original, 'a.txt'), 'parent edited after opening');
+    const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+    try {
+      db.exec(`CREATE TRIGGER stop_before_publication BEFORE UPDATE OF ready ON conversation_branch_drafts
+        WHEN NEW.ready=1 BEGIN SELECT RAISE(ABORT, 'interrupted publication'); END`);
+      expect((await s.draft(s.parent, 'interrupted_copy', anchor)).ok).toBe(false);
+      expect(readFileSync(join(s.copy(child), 'a.txt'), 'utf8')).toBe('frozen before interruption');
+      expect((await s.get('/sessions/' + child)).status).toBe(404);
+      db.exec('DROP TRIGGER stop_before_publication');
+    } finally {
+      db.close();
+    }
     const [one, two] = await Promise.all([
       s.draft(s.parent, 'interrupted_copy', anchor),
       s.draft(s.parent, 'interrupted_copy', anchor),
@@ -2130,12 +2379,14 @@ describe('conversation branch drafts', () => {
     expect((await s.draft(s.parent, 'interrupted_copy', anchor)).status).toBe(200);
     expect(readFileSync(join(s.copy(child), 'a.txt'), 'utf8')).toBe('after publication');
     const deletion = await s.get('/sessions/' + child + '/deletion');
+    expect(deletion.body.workingCopy.lossConfirmation).toEqual(expect.any(String));
     const deleted = await s.call(s.server.url + '/api/v1/sessions/' + child, {
       method: 'DELETE',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         expectedRevision: deletion.body.revision,
         copyGeneration: deletion.body.workingCopy.copyGeneration,
+        lossConfirmation: deletion.body.workingCopy.lossConfirmation,
       }),
     });
     expect(deleted.status).toBe(204);

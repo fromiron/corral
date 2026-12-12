@@ -291,6 +291,7 @@ it('drafts, pushes with the Git command and opens the PR at the drafted head', a
       repository: 'acme/widgets',
       mergeBase: null,
       source: 'model',
+      blockDigest: 'd'.repeat(64),
     };
   });
   const gitChange = vi.fn(async (_s: string, command: { operationId: string }) => ({
@@ -339,8 +340,14 @@ it('drafts, pushes with the Git command and opens the PR at the drafted head', a
   );
   expect(openPullRequest).toHaveBeenCalledWith(
     's1',
-    expect.objectContaining({ title: 'Fix the login check', body: '## Summary', head }),
+    expect.objectContaining({
+      title: 'Fix the login check',
+      body: '## Summary',
+      head,
+      blockDigest: 'd'.repeat(64),
+    }),
   );
+  expect(pullRequestDraft.mock.calls[0]?.[1]).toMatchObject({ via: 'dialog' });
   expect(f.pullRequest.mock.calls.at(-1)?.[1]).toBe(true);
   expect(signals[0]?.aborted).toBe(false);
 });
@@ -641,7 +648,6 @@ it('keeps a box the person cleared clear when the heading leaves and comes back'
 it.each([
   ['uncommitted', 'PullRequests.dialog.captures.unavailable.uncommitted'],
   ['base_differs', 'PullRequests.dialog.captures.unavailable.base_differs'],
-  ['untrusted_project', 'PullRequestImages.reasons.untrusted_project(owner/name,gh auth login)'],
 ])('says in one line why %s captures are left out', async (reason, line) => {
   const f = await openWithCaptures(
     proofImages({ unavailableReason: reason, eligiblePairs: [], consentFingerprint: null }),
@@ -690,7 +696,6 @@ it.each([
 
 it.each([
   ['no_push_permission', 'PullRequestImages.reasons.no_push_permission(owner/name,gh auth login)'],
-  ['untrusted_project', 'PullRequestImages.reasons.untrusted_project(owner/name,gh auth login)'],
   ['uncommitted', 'PullRequests.dialog.captures.unavailable.uncommitted'],
   ['base_differs', 'PullRequests.dialog.captures.unavailable.base_differs'],
 ])(
@@ -1383,6 +1388,44 @@ const watchSetting = (extra: Partial<PullRequestCommentWatch> = {}): PullRequest
 });
 const currentWatch = (node: Element | null | undefined) =>
   node?.querySelector<HTMLElement>('[role="switch"]');
+
+it('offers the evidence block once on a PR without markers and marks a removed, denied or CI-rerunning block', async () => {
+  const addPullRequestEvidenceBlock = vi.fn(async () => ({ state: 'written' as const }));
+  const bare = await render(
+    { ...open, evidenceBlock: { state: 'no_markers', headSha: PR_HEAD } },
+    { addPullRequestEvidenceBlock },
+  );
+  const add = [...(bare.row()?.querySelectorAll('button') ?? [])].filter(
+    (button) => button.textContent === 'PullRequests.addEvidenceBlock',
+  );
+  expect(add).toHaveLength(1);
+  expect(bare.row()?.querySelector('[data-evidence-block]')).toBeNull();
+  await act(async () => add[0]?.click());
+  await settle();
+  expect(addPullRequestEvidenceBlock.mock.calls).toEqual([['s1', 12]]);
+  expect(document.querySelector('[role="dialog"], [role="alertdialog"]')).toBeNull();
+
+  for (const state of ['section_removed', 'body_write_denied', 'edited_listener'] as const) {
+    const f = await render(
+      { ...open, evidenceBlock: { state, headSha: PR_HEAD } },
+      { addPullRequestEvidenceBlock },
+    );
+    expect(f.row()?.querySelector(`[data-evidence-block="${state}"]`)?.textContent).toBe(
+      `PullRequests.bodyState.${state}`,
+    );
+    expect(f.row()?.textContent).not.toContain('PullRequests.addEvidenceBlock');
+    expect(f.row()?.querySelector('[data-evidence-block]')?.className).not.toMatch(
+      /danger|destructive/,
+    );
+  }
+  const written = await render(
+    { ...open, evidenceBlock: { state: 'written', headSha: PR_HEAD } },
+    { addPullRequestEvidenceBlock },
+  );
+  expect(written.row()?.querySelector('[data-evidence-block]')).toBeNull();
+  expect(written.row()?.textContent).not.toContain('PullRequests.addEvidenceBlock');
+  expect(addPullRequestEvidenceBlock).toHaveBeenCalledTimes(1);
+});
 
 it('shows the confirmed comment watch at the PR, locks pending changes and resumes after a stop', async () => {
   let value = watchSetting({ stopReason: 'comment_limit' });

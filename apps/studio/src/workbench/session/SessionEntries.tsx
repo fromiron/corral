@@ -1,5 +1,11 @@
 import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
-import type { DirectiveView, RunSummary, SessionEntry, SessionEntryDismissal } from '@corral/core';
+import {
+  type DirectiveView,
+  type RunSummary,
+  readAnswerRequest,
+  type SessionEntry,
+  type SessionEntryDismissal,
+} from '@corral/core';
 import { runPresence } from '@corral/react';
 import {
   Button,
@@ -12,10 +18,11 @@ import {
   Skeleton,
   Tooltip,
 } from '@corral/react/components';
-import { PanelRight, Pencil, Settings } from '@corral/react/icons';
+import { ChevronRight, Pencil, Settings } from '@corral/react/icons';
 import type { ReactNode } from 'react';
 import { useFormatter, useNow, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
+import { anchorBrief } from '../briefAnchor.ts';
 import { isPageNote, noteScreenshotHash } from '../browser/noteChips.ts';
 import { SentNotes } from '../browser/SentNotes.tsx';
 import { InstructionHarnessActions } from '../HarnessActions.tsx';
@@ -82,7 +89,17 @@ export function EntryCard({
   const tq = useTranslations('Reasoning');
   const format = useFormatter();
   const now = useNow();
-  const run = entry.runId ? runs.find((r) => r.runId === entry.runId) : undefined;
+  const runIndex = (id: string | null) => (id ? runs.findIndex((run) => run.runId === id) : -1);
+  const index = runIndex(entry.runId);
+  const run = runs[index];
+  const destinationNumber = (entry.steering ? runIndex(entry.steering.runId) : index) + 1;
+  const sentFromQueue = entry.intent === 'queue' && entry.state === 'sent' && entry.steering;
+  const speaker =
+    entry.intent === 'next' ||
+    sentFromQueue ||
+    (entry.intent === 'queue' && entry.state === 'started')
+      ? t('you')
+      : t('youAsked', { intent: t(`intent.${entry.intent}`) });
   const resend = () =>
     window.dispatchEvent(
       new CustomEvent(RESEND_REQUEST, { detail: { sessionId, entryId: entry.entryId } }),
@@ -99,6 +116,7 @@ export function EntryCard({
   // A started carried request right under the instruction it came from belongs to it: that
   // message edits and branches it (features/composer-flow.md).
   const request = steer?.kind === 'carriedStarted' && carried && carriedHere ? carried : entry;
+  const reply = readAnswerRequest(entry.text, entry.answerLayout);
   const requestRun = request.runId ? runs.find((r) => r.runId === request.runId) : undefined;
   // The time alone on the day it was sent; the date joins it afterwards and in the tooltip.
   const created = new Date(entry.createdAt);
@@ -148,7 +166,7 @@ export function EntryCard({
     run && entry.intent !== 'steer' ? (
       <RunCard
         run={run}
-        number={runs.findIndex((item) => item.runId === run.runId) + 1}
+        number={index + 1}
         nested
         runs={runs}
         artifactMetadataVersion={artifactMetadataVersion}
@@ -254,6 +272,7 @@ export function EntryCard({
               sessionId={sessionId}
               entry={entry}
               steer={steer}
+              destinationNumber={destinationNumber}
               sourceShown={sourceShown}
               resendDropped={resendDropped}
               canResend={canResend}
@@ -262,7 +281,22 @@ export function EntryCard({
             />
           }
         >
-          <MessageBody text={entry.text} copy={false} />
+          {reply ? (
+            reply.map(({ question, answer, end }) => (
+              <div key={end} data-testid="recovered-answer" className="flex min-w-0 flex-col gap-2">
+                <blockquote className="text-muted-foreground">
+                  <p className="text-caption">{tm('agentAsked')}</p>
+                  <p className="whitespace-pre-wrap wrap-anywhere text-body">{question}</p>
+                </blockquote>
+                <div>
+                  <p className="text-caption text-muted-foreground">{tm('myAnswer')}</p>
+                  <MessageBody text={answer} copy={false} />
+                </div>
+              </div>
+            ))
+          ) : (
+            <MessageBody text={entry.text} copy={false} />
+          )}
           {attachments?.length ? (
             <SentQuotes attachments={attachments} owner={entry.entryId} />
           ) : null}
@@ -278,10 +312,7 @@ export function EntryCard({
             <ImageAttachmentList sessionId={sessionId} images={otherImages} />
           ) : null}
           <span className="sr-only">
-            {entry.intent === 'next'
-              ? t('you')
-              : t('youAsked', { intent: t(`intent.${entry.intent}`) })}{' '}
-            · {t(`state.${entry.state}`)}
+            {sentFromQueue ? speaker : `${speaker} · ${t(`state.${entry.state}`)}`}
           </span>
         </ChatMessage>
       </div>
@@ -338,6 +369,7 @@ export function RunCard({
   const { harnesses } = useServices();
   const t = useTranslations('Sessions');
   const ended = TERMINAL_RUN_STATUSES.has(run.status);
+  const sessionId = run.sessionId ?? null;
   const name = number > 0 ? t('runNumber', { number }) : run.runId;
   const result = useRunResult(ended ? (run.sessionId ?? null) : null, run.runId, run.status);
   return (
@@ -357,6 +389,7 @@ export function RunCard({
         changesBelow={countsChangedFiles(result)}
         artifactMetadataVersion={artifactMetadataVersion}
         onOpenArtifact={(result) => onPanel('run', { run: run.runId, view: 'results', result })}
+        onPanel={onPanel}
         {...(harnesses
           ? {
               readSkillBody: (key) =>
@@ -369,24 +402,30 @@ export function RunCard({
             <Button
               variant="ghost"
               data-testid="turn-run"
+              data-history-run={run.runId}
+              className="gap-1 px-1"
               onClick={() => onPanel('run', { run: run.runId, view: 'run' })}
             >
-              {/* The same mark on every link that opens beside the conversation. */}
-              <PanelRight />
               <span className="tabular-nums">{name}</span>
+              <ChevronRight className="size-3.5" />
             </Button>
           </Tooltip>
         }
       />
-      {ended && run.sessionId ? (
+      {ended && sessionId ? (
         <RunResult
           result={result}
-          sessionId={run.sessionId}
+          sessionId={sessionId}
           runId={run.runId}
           held={runs.some((item) => !TERMINAL_RUN_STATUSES.has(item.status))}
           runNumber={(runId) => runs.findIndex((item) => item.runId === runId) + 1 || undefined}
-          onOpenBrief={() => onPanel('changes', { brief: true })}
+          onOpenBrief={(criterion) => {
+            anchorBrief(sessionId, criterion);
+            onPanel('changes', { brief: true });
+          }}
           onOpenPanel={(panel) => onPanel(panel)}
+          onOpenChanges={(review) => onPanel('changes', { review: true, ...review })}
+          onInspect={() => onPanel('run', { run: run.runId, trace: true })}
         />
       ) : null}
     </section>

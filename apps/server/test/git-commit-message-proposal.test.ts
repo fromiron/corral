@@ -77,7 +77,6 @@ async function setup(live = true, modelProfiles: readonly ProfileConfig[] = FAKE
   const api = new WorkspacesApi(options),
     repo = new RestCorralRepository(options);
   await api.bind('default', original);
-  await api.configure('default', { trusted: true });
   const created = await repo.createSession({ projectId: 'default', title: 'Commit' });
   assert(created.ok);
   const sid = created.session.sessionId;
@@ -468,8 +467,6 @@ it('erases a deleted conversation’s proposals and discards a model reply that 
   const done = await s.request('done_proposal');
   s.fake.replyText(answer);
   expect((await s.propose(done)).status).toBe(200);
-  const session = await s.repo.getSession(s.sid);
-  assert(session);
   const pending = { ...done, operationId: 'pending_proposal' };
   const gate = s.delayed();
   const late = s.propose(pending);
@@ -477,9 +474,13 @@ it('erases a deleted conversation’s proposals and discards a model reply that 
     expect(await Promise.race([gate.entered.wait().then(() => true), late.then(() => false)])).toBe(
       true,
     );
+    const deletion = await s.repo.deletionPreview(s.sid);
+    assert(deletion.workingCopy?.lossConfirmation);
+    expect(deletion.workingCopy.copyGeneration).toBe(done.target.copyGeneration);
     await s.repo.deleteSession(s.sid, {
-      expectedRevision: session.revision,
-      copyGeneration: done.target.copyGeneration,
+      expectedRevision: deletion.revision,
+      copyGeneration: deletion.workingCopy.copyGeneration,
+      lossConfirmation: deletion.workingCopy.lossConfirmation,
     });
   } finally {
     gate.release.open();

@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { compareSearch } from '../../compareEntry.ts';
 import {
   patchSessionSearch,
   reviewSessionSearch,
@@ -9,6 +10,50 @@ import {
   validateRunSearch,
   validateSessionSearch,
 } from './routes.ts';
+
+it('preserves a direct comparison and its origin through a file, pair, and Trace reload', () => {
+  const compare = {
+    originSessionId: 'session_start',
+    sourceRunIds: ['run_a', 'run_b', 'run_c'],
+    pickedRunIds: ['run_c', 'run_a'],
+    diffMode: true,
+    filterQuery: '한글 & +',
+  };
+  const direct = { session: 'session_start', runs: 'run_a,run_b,run_c', compare };
+  expect(compareSearch(direct)).toEqual(direct);
+  expect(compareSearch({ ...direct, runs: 'run_a,run_other' })).toEqual({
+    session: 'session_start',
+    runs: 'run_a,run_other',
+  });
+  expect(compareSearch({ ...direct, session: 'session_other' })).toEqual({
+    session: 'session_other',
+    runs: direct.runs,
+  });
+  for (const review of [
+    { scope: 'run' as const, runId: 'run_a', file: 'two words.ts', compare },
+    { scope: 'runs' as const, runId: 'run_c', otherRunId: 'run_a', compare },
+  ]) {
+    const routed = reviewSessionSearch(validateReviewSearch(review));
+    expect(validateSessionSearch({ ...routed })).toEqual({
+      panel: 'changes',
+      review: true,
+      ...review,
+    });
+  }
+  expect(validateSessionSearch({ panel: 'run', run: 'run_a', trace: true, compare })).toEqual({
+    panel: 'run',
+    run: 'run_a',
+    trace: true,
+    compare,
+  });
+  expect(
+    validateReviewSearch({
+      scope: 'run',
+      runId: 'run_a',
+      compare: { ...compare, pickedRunIds: ['unknown'] },
+    }),
+  ).toEqual({ scope: 'run', runId: 'run_a' });
+});
 
 it('Git is a separate session pane and keeps its project/session identity', () => {
   expect(validateSessionSearch({ panel: 'git' })).toEqual({ panel: 'git' });
@@ -94,6 +139,14 @@ it('existing graph, run and review validators preserve accepted values and rejec
     validateReviewSearch({ scope: 'run', runId: 'run_a', file: 'src/a.ts', settings: 'general' }),
   ).toEqual({ scope: 'run', runId: 'run_a', file: 'src/a.ts' });
   expect(validateReviewSearch({ scope: 'unknown', runId: false, file: [] })).toEqual({});
+  expect(
+    validateReviewSearch({ scope: 'call', runId: 'run_a', toolCallId: 'call_1', file: 'a.ts' }),
+  ).toEqual({ scope: 'call', runId: 'run_a', toolCallId: 'call_1', file: 'a.ts' });
+  expect(validateReviewSearch({ scope: 'runs', runId: 'run_a', otherRunId: 'run_b' })).toEqual({
+    scope: 'runs',
+    runId: 'run_a',
+    otherRunId: 'run_b',
+  });
   expect(
     validateEditorSearch({ fromRun: 'run_a', fromVersion: 'v1', fromSession: 'session_a' }),
   ).toEqual({ fromRun: 'run_a', fromVersion: 'v1', fromSession: 'session_a' });

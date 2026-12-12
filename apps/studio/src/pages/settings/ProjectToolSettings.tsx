@@ -130,7 +130,6 @@ export function ProjectToolSettings({
       >
         {t('projectTools')}
       </h3>
-      <p className="text-caption text-muted-foreground">{t('checkTrustHint')}</p>
       {busy || notice ? (
         <p role="status" className="text-body">
           {busy ? t('busy') : notice}
@@ -175,21 +174,6 @@ export function ProjectToolSettings({
                   unread={Boolean(unread[`${kind}:${tool.id}`])}
                   busy={busy}
                   onRead={() => inspect(kind, tool.id)}
-                  onTrust={(launch) =>
-                    void work(async () => {
-                      const saved = await api.trustProjectTool(
-                        projectId,
-                        kind,
-                        tool.id,
-                        launch.fingerprint,
-                        !launch.trustedAt,
-                      );
-                      setLaunches((current) => ({
-                        ...current,
-                        [`${kind}:${tool.id}`]: { ...launch, ...saved },
-                      }));
-                    })
-                  }
                   {...(kind === 'lsp' && 'languageIds' in tool
                     ? {
                         onEdit: () => {
@@ -307,7 +291,6 @@ function ToolRow({
   unread,
   busy,
   onRead,
-  onTrust,
   onEdit,
   onRemove,
 }: {
@@ -317,7 +300,6 @@ function ToolRow({
   unread: boolean;
   busy: boolean;
   onRead: () => void;
-  onTrust: (launch: Launch) => void;
   onEdit?: () => void;
   onRemove?: () => void;
 }) {
@@ -346,11 +328,7 @@ function ToolRow({
         </p>
       )}
       <SettingsRowActions>
-        {launch ? (
-          <Button variant="tertiary" size="compact" disabled={busy} onClick={() => onTrust(launch)}>
-            {t(launch.trustedAt ? 'revokeCheckTrust' : 'trustCheck')}
-          </Button>
-        ) : unread ? (
+        {!launch && unread ? (
           <Button variant="tertiary" size="compact" disabled={busy} onClick={onRead}>
             {t('readLaunchAgain')}
           </Button>

@@ -307,13 +307,11 @@ function ConnectionChoice({
       (error: unknown) => {
         if (!current) return;
         const reason = error instanceof Error ? error.message : '';
-        if (reason === 'Choose an existing session working copy to test this server.') {
-          record('copy');
-        } else if (reason === 'trust the repository before inspecting tools') {
-          record('trust');
-        } else {
-          record('unknown');
-        }
+        record(
+          reason === 'Choose an existing session working copy to test this server.'
+            ? 'copy'
+            : 'unknown',
+        );
         setProbe(null);
       },
     );

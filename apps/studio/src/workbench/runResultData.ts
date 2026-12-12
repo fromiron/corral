@@ -1,4 +1,5 @@
 import { useServices } from '../services.tsx';
+import { checksOpen, checkTurns, useCheckTurn } from './backgroundChecks.ts';
 import { serverResult, useWorkspaceReading } from './workspaceReading.ts';
 
 export function useRunResultBundle(
@@ -7,10 +8,18 @@ export function useRunResultBundle(
   revision: string | number = 0,
 ) {
   const { workspaces } = useServices();
-  return useWorkspaceReading(['result-bundle', sessionId ?? '', runId], revision, () =>
-    sessionId
-      ? serverResult(workspaces?.runResultBundle?.(sessionId, runId))
-      : Promise.resolve(null),
+  const checks = JSON.stringify([sessionId, runId]);
+  const turn = useCheckTurn(checks);
+  return useWorkspaceReading(
+    ['result-bundle', sessionId ?? '', runId],
+    `${revision}:${turn}`,
+    () =>
+      sessionId
+        ? serverResult(workspaces?.runResultBundle?.(sessionId, runId)).then((bundle) => {
+            checkTurns.note(checks, checksOpen(bundle));
+            return bundle;
+          })
+        : Promise.resolve(null),
   );
 }
 

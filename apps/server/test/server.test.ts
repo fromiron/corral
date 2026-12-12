@@ -21,7 +21,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import researchTeam from '../../../examples/research-team.corral.json' with { type: 'json' };
 import { type CorralServer, startCorralServer } from '../src/index.ts';
 import { InputRegistry } from '../src/inputs.ts';
-import { recordedRuns, testingSection } from '../src/pull-requests/evidence.ts';
+import { recordedRuns, recordedTesting } from '../src/pull-requests/evidence.ts';
 
 const TOKEN = 'test-bootstrap-token-0123456789abcdef';
 const servers: CorralServer[] = [];
@@ -1172,7 +1172,6 @@ describe('REST: Corrals and runs', () => {
       return response;
     };
     await write('/projects/default/workspace', 'PUT', { path: original });
-    await write('/projects/default/workspace', 'PATCH', { trusted: true });
     const sessions: string[] = [];
     for (const title of ['Writer and reader', 'Independent writer']) {
       const result = await rest.createSession({ projectId: 'default', title });
@@ -1728,7 +1727,7 @@ describe('SSE event stream', () => {
     expect(response.status).toBe(404);
   });
 
-  it('serves current final results and metadata while releasing completed internal responses', async () => {
+  it('serves final results, completed responses and metadata after the run settles', async () => {
     const { server, call, runId, final } = await finishedRun();
     const versionId = final.output?.artifactVersionIds[0] ?? '';
     const text = await call(`${server.url}/api/v1/runs/${runId}/artifact-versions/${versionId}`);
@@ -1738,7 +1737,7 @@ describe('SSE event stream', () => {
       `${server.url}/api/v1/runs/${runId}/artifact-versions/${modelCall?.responseRef}`,
     );
     expect(responseText.status).toBe(200);
-    expect(await responseText.json()).toMatchObject({ text: null, bodyAvailable: false });
+    expect((await responseText.json()).text).toContain('writer (writer) turn 1');
     expect(modelCall?.responseRef).toBeTruthy();
     const snapshot = await (await call(`${server.url}/api/v1/runs/${runId}/snapshot`)).json();
     const committed = server.coordinator.getSnapshot(runId);
@@ -2135,6 +2134,50 @@ describe('work folders and file changes', () => {
     return dir;
   }
 
+  it('reports unavailable run changes for an unlinked conversation', async () => {
+    const server = await start();
+    const { call } = await browser(server);
+    const options = { baseUrl: server.url, fetch: call };
+    const rest = new RestCorralRepository(options);
+    const transport = new HttpSseTransport(options);
+    const owner = await rest.createSession({ projectId: 'default', title: 'Unlinked' });
+    const other = await rest.createSession({ projectId: 'default', title: 'Other unlinked' });
+    const team = await rest.save({
+      definition: linearCorral(['worker']),
+      expectedDefinitionRevision: null,
+    });
+    if (!owner.ok || !other.ok || !team.ok) throw new Error('Unable to create test data');
+    const { sessionId } = owner.session;
+    const run = await transport.startRun({
+      schemaVersion: '0.1',
+      commandId: 'cmd_unlinked_run_changes',
+      corralId: team.record.corralId,
+      definitionRevision: 1,
+      input: { brief: 'Describe the measured result.', criteria: ['Cite sources.'] },
+      mode: 'mock',
+      sessionId,
+    });
+    if (!run.runId) throw new Error('Unable to start test run');
+    await waitForProjection(transport, run.runId, (p) => p.status === 'succeeded');
+    const base = `${server.url}/api/v1/sessions`;
+    const ownChanges = await call(`${base}/${sessionId}/changes?scope=run&runId=${run.runId}`);
+    expect(ownChanges.status).toBe(200);
+    expect(await ownChanges.json()).toMatchObject({
+      from: null,
+      to: null,
+      files: [],
+      unavailable: 'no_workspace',
+    });
+    for (const response of [
+      await call(`${base}/${other.session.sessionId}/changes?scope=run&runId=${run.runId}`),
+      await call(`${base}/${sessionId}/changes?scope=run&runId=run_unknown`),
+      await call(`${base}/${sessionId}/changes?scope=session`),
+    ]) {
+      expect(response.status).toBe(404);
+      expect(await response.json()).toMatchObject({ error: { code: 'TARGET_NOT_FOUND' } });
+    }
+  });
+
   it('links, copies, lets a run write through the broker, and compares', async () => {
     const original = repo();
     let replies = 0;
@@ -2162,15 +2205,12 @@ describe('work folders and file changes', () => {
     };
     const linked = await json('/projects/default/workspace', 'PUT', { path: original });
     expect(linked.status).toBe(201);
-    expect(linked.body.binding).toMatchObject({ isGit: true, trusted: false });
+    expect(linked.body.binding).toMatchObject({ isGit: true });
     expect(linked.body.binding.status.changed).toBe(1);
 
     const session = await rest.createSession({ projectId: 'default', title: 'Files' });
     if (!session.ok) throw new Error(session.message);
     const sessionId = session.session.sessionId;
-    // No copy before the person trusts the repository.
-    expect((await json(`/sessions/${sessionId}/worktree`, 'POST')).status).toBe(403);
-    await json('/projects/default/workspace', 'PATCH', { trusted: true });
     const copy = await json(`/sessions/${sessionId}/worktree`, 'POST');
     expect(copy.status).toBe(201);
 
@@ -2242,6 +2282,12 @@ describe('work folders and file changes', () => {
       [second, 'applied'],
       [first, 'applied'],
     ]);
+    const oneRun = await json(`/sessions/${sessionId}/file-operations?runId=${first}`);
+    expect(oneRun.body).toEqual([ops.body[1]]);
+    const crossCall = await json(
+      `/sessions/${sessionId}/file-operations?runId=${second}&toolCallId=${ops.body[1].tool_call_id}`,
+    );
+    expect(crossCall.body).toEqual([]);
 
     // Since the last review: nothing until something changes.
     expect((await json(`/sessions/${sessionId}/reviewed`, 'POST')).status).toBe(204);
@@ -2294,12 +2340,12 @@ describe('work folders and file changes', () => {
       owner: { kind: 'manual', sessionId },
     });
     // The PR evidence reads these same records: a finished check is this commit's result.
-    const testing = testingSection(
-      { registered: [], runsNewestFirst: recordedRuns(reports), decision: null },
+    const testing = recordedTesting(
+      { registered: [], runsNewestFirst: recordedRuns(reports) },
       reports[0].tree,
     );
-    expect(testing).toContain('- Exists: passed');
-    expect(testing).toContain('- Fails: failed');
+    expect(testing.checks).toContainEqual({ label: 'Exists', verdict: 'passed', elsewhere: null });
+    expect(testing.checks).toContainEqual({ label: 'Fails', verdict: 'failed', elsewhere: null });
     await json('/projects/default/workspace', 'PATCH', {
       verifyCommands: [
         {
@@ -2468,8 +2514,7 @@ describe('fork and breakpoints', () => {
     expect(forked.nodeExecutions.a).toBeUndefined();
     const copy = forked.forkedFrom?.carried[0]?.artifactVersionIds[0] ?? '';
     expect(await transport.getArtifactText(fork.runId ?? '', copy)).toBe(aText);
-    // The source's step results ended with the fork's success.
-    expect(await transport.getArtifactText(runId, aVersion)).toBeNull();
+    expect(await transport.getArtifactText(runId, aVersion)).toBe(aText);
   });
 });
 
@@ -2589,7 +2634,6 @@ it('searches a directly linked non-Git folder and opens the current file over th
   const api = new WorkspacesApi(opts);
   const folder = tempWorkspace();
   const binding = await api.bind('default', folder);
-  await api.configure('default', { trusted: true });
   const made = await new RestCorralRepository(opts).createSession({
     projectId: 'default',
     title: 'Direct search',

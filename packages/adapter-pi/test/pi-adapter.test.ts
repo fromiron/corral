@@ -4,6 +4,7 @@ import {
   directiveWithAttachments,
   type RunProjection,
   resolveProfileContext,
+  usageTotals,
   waitForProjection,
 } from '@corral/core';
 import { collaborationCorral, Gate, linearCorral } from '@corral/testkit';
@@ -84,6 +85,24 @@ describe('Pi adapter under the Coordinator', () => {
         expect.objectContaining({ name: 'corral_safety', source: 'corral', version: 1 }),
       ]),
     });
+  });
+
+  it('fails a run whose sign-in cannot be used as an authentication failure, with nothing sent', async () => {
+    const { transport, faux } = liveRuntime(writeThenSubmit('Never written.'), {
+      credentials: async () => {
+        throw new Error('sign-in to OpenAI failed; sign in again');
+      },
+    });
+    const { runId } = await liveRun(transport);
+    const final = await waitForProjection(transport, runId, settled);
+    expect(final.status).toBe('failed');
+    expect(Object.values(final.executions).map((e) => e.error)).toEqual([
+      'the model request failed: AUTH',
+    ]);
+    const requests = Object.values(final.effects).filter((e) => e.kind === 'model_request');
+    expect(requests.map((e) => [e.dispatched, e.outcome])).toEqual([[false, 'cancelled']]);
+    expect(usageTotals(final)).toMatchObject({ requests: 1, unknown: 0 });
+    expect(faux.state.callCount).toBe(0);
   });
 
   it('a steer sent during request 1 reaches request 2 only', async () => {
@@ -397,7 +416,7 @@ describe('Pi adapter under the Coordinator', () => {
     ).toBe(false);
   });
 
-  it('offers a role only the tools it may use', async () => {
+  it('offers permitted tools and the optional claim report', async () => {
     const offered: string[][] = [];
     const { transport } = liveRuntime([
       (context) => {
@@ -409,7 +428,7 @@ describe('Pi adapter under the Coordinator', () => {
       for (const role of d.roles) role.allowedWorkTools = [];
     });
     await waitForProjection(transport, runId, settled);
-    expect(offered).toEqual([['submit_result']]);
+    expect(offered).toEqual([['report_claims', 'submit_result']]);
   });
 
   it('keeps shell unavailable without a trusted harness while supporting the selected hashline syntax', async () => {
@@ -443,7 +462,7 @@ describe('Pi adapter under the Coordinator', () => {
       for (const role of definition.roles) role.allowedWorkTools = ['search', 'read_document'];
     });
     await waitForProjection(transport, runId, settled);
-    expect(offered).toEqual([['search', 'read_document', 'submit_result']]);
+    expect(offered).toEqual([['search', 'read_document', 'report_claims', 'submit_result']]);
   });
 
   it('the model sees only Corral tools: no shell or code tool exists', async () => {
@@ -456,7 +475,7 @@ describe('Pi adapter under the Coordinator', () => {
     ]);
     const { runId } = await liveRun(transport);
     await waitForProjection(transport, runId, settled);
-    expect(offered).toEqual([['write_artifact', 'submit_result']]);
+    expect(offered).toEqual([['write_artifact', 'report_claims', 'submit_result']]);
   });
 
   it('streams text to live subscribers and records normalized usage once per request', async () => {
@@ -607,13 +626,14 @@ describe('worker lifecycle and protocol checks', () => {
     expect(result).toEqual({
       outcome: 'failed',
       error: 'the model worker reported a request failure',
+      automaticRetry: false,
     });
     expect(JSON.stringify(result)).not.toMatch(/opaque-provider-secret|private-user-text|\/home\//);
   });
 
   it.each([
-    ['Connection error.', 'TRANSPORT'],
-    ['fetch failed', 'TRANSPORT'],
+    ['Connection error.', 'CONNECTION_LOST'],
+    ['fetch failed', 'CONNECTION_LOST'],
     [
       JSON.stringify({
         code: 'SERVER',
@@ -676,6 +696,7 @@ describe('worker lifecycle and protocol checks', () => {
     expect(result).toEqual({
       outcome: 'failed',
       error: `the model request failed: ${cause}`,
+      automaticRetry: false,
     });
     expect(JSON.stringify(result)).not.toMatch(/opaque-provider-secret|private-user-text|\/home\//);
   });
@@ -831,6 +852,13 @@ describe('worker lifecycle and protocol checks', () => {
       const handle = await adapter.start(startInput(), recordingHost().host);
       pair.worker.send({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
       await tick();
+      pair.worker.send({
+        type: 'request_dispatched',
+        protocolVersion: PROTOCOL_VERSION,
+        executionId: 'exec_1',
+        modelCallId: 'call_1',
+      });
+      await tick();
       exit(9, confirmed, 'host_slot_lost');
       const settlement = await handle.waitForSettlement();
       if (confirmed) expect(settlement.interruption?.kind).toBe('host_slot_lost');
@@ -839,29 +867,43 @@ describe('worker lifecycle and protocol checks', () => {
     },
   );
 
-  it('reports a cut stream after the model transport dispatched and the worker exited', async () => {
-    const { adapter, worker } = scriptedWorker();
-    const handle = await adapter.start(startInput(), recordingHost().host);
-    worker.send({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
-    await tick();
-    worker.send({
-      type: 'request_dispatched',
-      protocolVersion: PROTOCOL_VERSION,
-      executionId: 'exec_1',
-      modelCallId: 'call_1',
-    });
-    worker.send({
-      type: 'settled',
-      protocolVersion: PROTOCOL_VERSION,
-      executionId: 'exec_1',
-      outcome: 'failed',
-      error: 'Stream ended without finish_reason',
-      failure: { code: 'UNKNOWN', status: 200, resetAt: null, cause: 'no_answer' },
-    });
-    await tick();
-    worker.kill();
-    expect((await handle.waitForSettlement()).interruption?.kind).toBe('provider_stream_cut');
-  });
+  it.each([true, false])(
+    'only treats an unfinished HTTP 200 response as a cut stream after a public chunk (chunk=%s)',
+    async (chunk) => {
+      const { adapter, worker } = scriptedWorker();
+      const handle = await adapter.start(startInput(), recordingHost().host);
+      worker.send({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+      await tick();
+      worker.send({
+        type: 'request_dispatched',
+        protocolVersion: PROTOCOL_VERSION,
+        executionId: 'exec_1',
+        modelCallId: 'call_1',
+      });
+      if (chunk)
+        worker.send({
+          type: 'stream',
+          protocolVersion: PROTOCOL_VERSION,
+          executionId: 'exec_1',
+          modelCallId: 'call_1',
+          chunkIndex: 0,
+          text: 'Public first words',
+        });
+      worker.send({
+        type: 'settled',
+        protocolVersion: PROTOCOL_VERSION,
+        executionId: 'exec_1',
+        outcome: 'failed',
+        error: 'Stream ended without finish_reason',
+        failure: { code: 'UNKNOWN', status: 200, resetAt: null, cause: 'no_answer' },
+      });
+      await tick();
+      worker.kill();
+      const settled = await handle.waitForSettlement();
+      expect(settled.interruption?.kind).toBe(chunk ? 'provider_stream_cut' : undefined);
+      expect(settled.automaticRetry).toBe(false);
+    },
+  );
 
   it('fails, not cut, when the connection was refused before any response', async () => {
     const { adapter, worker } = scriptedWorker();
@@ -898,7 +940,7 @@ describe('worker lifecycle and protocol checks', () => {
     expect(await handle.waitForSettlement()).toEqual({
       outcome: 'failed',
       error: 'the model worker stopped unexpectedly (exit 0)',
-      interruption: { kind: 'adapter_worker_lost' },
+      automaticRetry: false,
     });
   });
 

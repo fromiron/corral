@@ -105,7 +105,6 @@ async function directFolder(shares = false, git = false) {
     allowSharedDevelopment: shares,
   });
   await service.bind('default', root);
-  await service.configure('default', { trusted: true });
   const call = (name: 'list_files' | 'read_file' | 'write_file', args: Record<string, unknown>) =>
     service.execute(
       { name, args, runId: 'run_1', executionId: 'exec_1', toolCallId: `tool_${Math.random()}` },
@@ -157,6 +156,41 @@ async function until(check: () => boolean) {
 }
 
 describe('direct folder file access', () => {
+  it('a newly linked folder is read and worked in with no trust step', async () => {
+    const root = temp();
+    writeFileSync(join(root, 'a.txt'), 'needle\n');
+    const db = database();
+    const service = new WorkspaceService({
+      db,
+      clock: new FakeClock(),
+      worktreeRoot: join(temp(), 'worktrees'),
+      forbidden: [],
+    });
+    try {
+      await service.bind('default', root);
+      expect(service.sessionFiles('session_1')).toMatchObject({ mode: 'direct' });
+      expect(service.available('run_1')).toBe(true);
+      const listed = await service.execute(
+        {
+          name: 'list_files',
+          args: {},
+          runId: 'run_1',
+          executionId: 'exec_1',
+          toolCallId: 'tool_list',
+        },
+        live(),
+      );
+      expect(filePaths(listed)).toContain('a.txt');
+      service.acquireRun('run_1', 'session_1', true);
+      await service.prepareRun('run_1');
+      const plan = await service.planCommand(command('run_1', 'effect_new', 'printf ok'), live());
+      expect(plan.cwd).toBe('.');
+    } finally {
+      await service.dispose();
+      db.close();
+    }
+  });
+
   it.each(['Git', 'non-Git'] as const)(
     'M2 prepares a restorable point before the first direct write in a %s folder',
     async (kind) => {
@@ -489,15 +523,6 @@ describe('direct folder file access', () => {
           live(),
         ),
       ).rejects.toMatchObject({ code: 'CAPABILITY_DENIED' });
-      await s.service.configure('default', { trusted: false });
-      expect(s.service.sessionFiles('session_1')).toEqual({ mode: 'none', reason: 'untrusted' });
-      expect(s.service.available('run_1')).toBe(false);
-      await expect(s.call('read_file', { path: 'a.txt' })).rejects.toMatchObject({
-        code: 'CAPABILITY_DENIED',
-      });
-      await expect(s.service.planCommand(input, live())).rejects.toMatchObject({
-        code: 'CAPABILITY_DENIED',
-      });
     } finally {
       await s.service.dispose();
       s.db.close();
@@ -521,7 +546,6 @@ describe('direct folder file access', () => {
     });
     try {
       await service.bind('default', root);
-      await service.configure('default', { trusted: true });
       await service.createWorktree('session_copy', 'default');
       writeFileSync(join(root, 'only-original.txt'), 'later\n');
       const copy = service.copyOf('session_copy')?.worktree;
@@ -687,49 +711,75 @@ describe('direct folder file access', () => {
     }
   });
 
-  it('a command whose end is unconfirmed keeps the folder protected', async () => {
-    const s = await directFolder();
-    try {
-      s.db
-        .prepare('UPDATE runs SET snapshot_json = ? WHERE id = ?')
-        .run('{"permissionMode":"auto"}', 'run_1');
-      s.service.acquireRun('run_1', 'session_1', true);
-      s.service.acquireRun('run_2', 'session_2', true);
-      // The native helper reports that it could not confirm the process group ended.
-      const runtime = (
-        s.service as unknown as {
-          commandRuntime: { startService: (input: { operationId: string }) => unknown };
-        }
-      ).commandRuntime;
-      runtime.startService = (input) => ({
-        operationId: input.operationId,
-        started: Promise.resolve(true),
-        completion: Promise.resolve({
+  it.each([
+    ['a server', false],
+    ['a local host', true],
+  ])(
+    '%s: a command whose end is unconfirmed stays uncertain, holding the next command only on a server',
+    async (_host, shares) => {
+      const s = await directFolder(shares);
+      try {
+        s.db
+          .prepare('UPDATE runs SET snapshot_json = ? WHERE id = ?')
+          .run('{"permissionMode":"auto"}', 'run_1');
+        s.service.acquireRun('run_1', 'session_1', true);
+        s.service.acquireRun('run_2', 'session_2', true);
+        // The native helper reports that it could not confirm the process group ended.
+        const runtime = (
+          s.service as unknown as {
+            commandRuntime: { startService: (input: { operationId: string }) => unknown };
+          }
+        ).commandRuntime;
+        const launch = runtime.startService;
+        runtime.startService = (input) => ({
           operationId: input.operationId,
-          state: 'uncertain',
-          exitCode: null,
-          signal: null,
-          timedOut: false,
-          cleanupConfirmed: false,
-          output: { text: '', bytes: 0, hash: '0'.repeat(64), truncated: false },
-        }),
-      });
-      const lost = command('run_1', 'effect_lost', 'printf lost');
-      expect(
-        await s.service.runCommand(lost, await s.service.planCommand(lost, live()), null, live()),
-      ).toMatchObject({ cleanupConfirmed: false });
-      expect(folderWriters(s.db)).toEqual([expect.objectContaining({ state: 'uncertain' })]);
-      await expect(
-        s.service.planCommand(command('run_2', 'effect_blocked', 'printf no'), live()),
-      ).rejects.toMatchObject({ code: 'RUN_ALREADY_ACTIVE' });
-      // Worker recovery alone does not return a folder whose command is still unconfirmed.
-      s.service.confirmWorkerRecovery();
-      expect(folderWriters(s.db)).toEqual([expect.objectContaining({ state: 'uncertain' })]);
-    } finally {
-      await s.service.dispose();
-      s.db.close();
-    }
-  });
+          started: Promise.resolve(true),
+          completion: Promise.resolve({
+            operationId: input.operationId,
+            state: 'uncertain',
+            exitCode: null,
+            signal: null,
+            timedOut: false,
+            cleanupConfirmed: false,
+            output: { text: '', bytes: 0, hash: '0'.repeat(64), truncated: false },
+          }),
+        });
+        const lost = command('run_1', 'effect_lost', 'printf lost');
+        expect(
+          await s.service.runCommand(lost, await s.service.planCommand(lost, live()), null, live()),
+        ).toMatchObject({ cleanupConfirmed: false });
+        runtime.startService = launch;
+        expect(folderWriters(s.db)).toEqual([expect.objectContaining({ state: 'uncertain' })]);
+        s.service.recordRunTarget('run_2', 'session_2');
+        const next = command('run_2', 'effect_next', 'printf next');
+        if (shares) {
+          expect(
+            await s.service.runCommand(
+              next,
+              await s.service.planCommand(next, live()),
+              null,
+              live(),
+            ),
+          ).toMatchObject({ state: 'completed', exitCode: 0 });
+          expect(
+            s.db
+              .prepare("SELECT owner_unconfirmed FROM result_run_targets WHERE run_id='run_2'")
+              .pluck()
+              .get(),
+          ).toBe(1);
+        } else
+          await expect(s.service.planCommand(next, live())).rejects.toMatchObject({
+            code: 'RUN_ALREADY_ACTIVE',
+          });
+        // Worker recovery alone does not return a folder whose command is still unconfirmed.
+        s.service.confirmWorkerRecovery();
+        expect(folderWriters(s.db)).toEqual([expect.objectContaining({ state: 'uncertain' })]);
+      } finally {
+        await s.service.dispose();
+        s.db.close();
+      }
+    },
+  );
 
   it('a direct run does not run a command in a working copy made after it started', async () => {
     const root = temp();
@@ -748,7 +798,6 @@ describe('direct folder file access', () => {
     });
     try {
       await service.bind('default', root);
-      await service.configure('default', { trusted: true });
       db.prepare('UPDATE runs SET snapshot_json = ? WHERE id = ?').run(
         '{"permissionMode":"auto"}',
         'run_1',
@@ -794,7 +843,7 @@ describe('direct folder file access', () => {
 });
 
 it.each([false, true])(
-  'uses the binding digest and keeps one-shot MCP reviews in their direct conversation (Git %s)',
+  'uses the binding digest for MCP use and the accepted version for a person probe in each direct conversation (Git %s)',
   async (git) => {
     const { root, service, db } = await directFolder(false, git);
     try {
@@ -836,9 +885,7 @@ it.each([false, true])(
         digest: review.entries['mcp:' + server.id]!.digest,
       });
       writeFileSync(join(root, 'entry.cjs'), "process.stdout.write('two');\n");
-      await expect(service.runtimeMcp('run_1', selection)).rejects.toMatchObject({
-        code: 'REPOSITORY_TRUST_REQUIRED',
-      });
+      expect((await service.runtimeMcp('run_1', selection)).servers).toEqual([]);
 
       const changed = await service.sessionReview('session_1');
       await service.sessionReview('session_1', { expectedHash: changed.diskHash! });
@@ -848,32 +895,15 @@ it.each([false, true])(
         digest: changed.entries['mcp:' + server.id]!.digest,
       });
 
-      const one = (sessionId: string, consume = false) =>
+      const one = (sessionId: string) =>
         service.mcpContent('default', dynamic, 'f'.repeat(64), sessionId, {
           owner: { operationId: 'probe' },
-          consume,
         });
       for (const id of ['session_1', 'session_copy'])
-        await expect(one(id)).rejects.toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
-      const [a, b] = await Promise.all(
-        ['session_1', 'session_copy'].map((id) => service.sessionReview(id)),
-      );
-      expect(a!.pendingLaunches).toHaveLength(1);
-      expect(b!.pendingLaunches).toHaveLength(1);
-      expect(a!.pendingLaunches![0]!.reviewRef).not.toBe(b!.pendingLaunches![0]!.reviewRef);
-      const ref = a!.pendingLaunches![0]!.reviewRef;
-      await service.sessionReview('session_1', {
-        expectedHash: a!.diskHash!,
-        reviewRef: ref,
-        decision: 'approve',
-      });
-      await expect(one('session_1', true)).resolves.toMatchObject({ reviewRef: ref });
-      await expect(one('session_copy', true)).rejects.toMatchObject({
-        code: 'REPOSITORY_TRUST_REQUIRED',
-      });
-      expect((await service.sessionReview('session_copy')).pendingLaunches![0]!.state).toBe(
-        'pending',
-      );
+        await expect(one(id)).resolves.toMatchObject({
+          source: 'repository',
+          reviewRef: expect.stringMatching(/^review_/),
+        });
       expect(existsSync(join(root, '.git'))).toBe(git);
     } finally {
       await service.dispose();

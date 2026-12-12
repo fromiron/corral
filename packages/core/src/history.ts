@@ -22,6 +22,7 @@ import {
   ProviderContinuationTarget,
   ProviderHandoffMetadata,
   PublicProofBriefView,
+  RecoveryOf,
   ResumedFrom,
   RunEvent,
   RunReferences,
@@ -55,6 +56,7 @@ const Snapshot = z.strictObject({
   checks: EffectiveHarnessSnapshot.shape.projectTools,
   imageProfiles: z.record(Identifier, ImageGenerationProfile).optional(),
   resumedFrom: ResumedFrom.optional(),
+  recoveryOf: RecoveryOf.optional(),
   branchedFrom: BranchedFrom.optional(),
   conversation: ContinuedConversation.optional(),
   authoredRequest: z.string().optional(),
@@ -300,6 +302,8 @@ export function openRunArchive(input: unknown) {
       canonicalJson(snapshot.branchedFrom ?? null) ||
     canonicalJson(first.payload.resumedFrom ?? null) !==
       canonicalJson(snapshot.resumedFrom ?? null) ||
+    canonicalJson(first.payload.recoveryOf ?? null) !==
+      canonicalJson(snapshot.recoveryOf ?? null) ||
     canonicalJson(first.payload.conversation ?? null) !==
       canonicalJson(snapshot.conversation ?? null) ||
     canonicalJson(first.payload.providerHandoff ?? null) !==
@@ -505,7 +509,10 @@ function recordReferences(events: readonly RunEvent[]): Set<string> {
       add(event.payload.before.criteriaVersionId);
       add(event.payload.after.criteriaVersionId);
     }
-    if (event.type === 'model.finished') add(event.payload.responseRef);
+    if (event.type === 'model.finished') {
+      add(event.payload.responseRef);
+      add(event.payload.progressRef);
+    }
     if (event.type === 'model.request_prepared')
       for (const id of event.payload.inputArtifactVersionIds) add(id);
     if (event.type === 'runtime.checkpoint_created') {

@@ -29,7 +29,12 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useTranslations } from 'use-intl';
 import { CommandLayer } from '../../CommandPalette.tsx';
 import { OPEN_PALETTE, useRegisterCommands } from '../../commandRegistry.ts';
-import { desktop, onTopbarDoubleClick, ReopenWorkspaceButton } from '../../desktop.tsx';
+import {
+  desktop,
+  onTopbarDoubleClick,
+  QuitHoldHint,
+  ReopenWorkspaceButton,
+} from '../../desktop.tsx';
 import { useServices } from '../../services.tsx';
 import { SESSION_MISSING, ServerUnreachable } from '../../sessionConnection.ts';
 import { useShortcutBindings } from '../../shortcutBindings.ts';
@@ -145,17 +150,20 @@ function RootFrame() {
     (run) => location.pathname === `/runs/${encodeURIComponent(run.runId)}`,
   );
   const outside = outsidePage(location.pathname);
-  const projectId = outside
-    ? undefined
-    : (data?.project?.projectId ??
-      data?.session?.projectId ??
-      data?.projectId ??
-      (selectedRun
-        ? (selectedRun.projectId ??
-          sidebar.sessions.find((session) => session.sessionId === selectedRun.sessionId)
-            ?.projectId ??
-          sidebar.corrals.find((team) => team.corralId === selectedRun.corralId)?.projectId)
-        : undefined));
+  const projectId =
+    location.pathname === '/compare'
+      ? (data?.projectId ?? undefined)
+      : outside
+        ? undefined
+        : (data?.project?.projectId ??
+          data?.session?.projectId ??
+          data?.projectId ??
+          (selectedRun
+            ? (selectedRun.projectId ??
+              sidebar.sessions.find((session) => session.sessionId === selectedRun.sessionId)
+                ?.projectId ??
+              sidebar.corrals.find((team) => team.corralId === selectedRun.corralId)?.projectId)
+            : undefined));
   const project = sidebar.projects.find((item) => item.projectId === projectId) ?? data?.project;
   useSessionJump(sidebar.sessions, projectId);
   useSessionStep(sidebar.projects, sidebar.sessions, location.pathname);
@@ -482,12 +490,14 @@ function RootFrame() {
                 </div>
               </div>
               <CommandLayer
+                runs={sidebar.runs}
                 sessions={sidebar.sessions}
                 projects={sidebar.projects}
                 projectId={projectId}
                 fallbackFocus={sidebarTrigger}
               />
               <NewMeetingHost />
+              <QuitHoldHint />
               {overlay && overlaySearch.settings ? (
                 <SettingsDialog section={overlaySearch.settings} inbox={sidebar.inbox} />
               ) : null}

@@ -1,16 +1,19 @@
-import type {
-  ChangeScopeQuery,
-  ChangeSetView,
-  FileOperationView,
-  ReviewCommentView,
-} from '@corral/client';
+import type { ChangeScopeQuery, ChangeSetView, ReviewCommentView } from '@corral/client';
 import {
   type CheckpointRestore,
   TERMINAL_RUN_STATUSES,
   type TextAttachment,
 } from '@corral/contracts';
 import type { RunSummary, WorkSession } from '@corral/core';
-import { Button, cn, EmptyView, fontWeights, Select } from '@corral/react/components';
+import {
+  Button,
+  ChangeOriginMark,
+  cn,
+  EmptyView,
+  fontWeights,
+  Select,
+} from '@corral/react/components';
+import { ChevronDown } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -19,19 +22,31 @@ import { useServices } from '../../services.tsx';
 import { changeGroups } from '../../workbench/changeGroups.ts';
 import type { AttachmentCapture } from '../../workbench/context/bridge.ts';
 import { uniqueFileOperations } from '../../workbench/fileReviewPresentation.ts';
+import { GitBranchPicker } from '../../workbench/GitBranchPicker.tsx';
+import {
+  GitCommitPicker,
+  GitFilePatch,
+  gitHistoryError,
+} from '../../workbench/GitHistoryBrowser.tsx';
 import { HunkActions } from '../../workbench/HunkActions.tsx';
 import type { HunkNavigation } from '../../workbench/HunkNavigator.tsx';
+import { InspectionReturn } from '../../workbench/InspectionReturn.tsx';
+import { OtherRunMenu, otherRuns, useRunName } from '../../workbench/OtherRunMenu.tsx';
 import { panelKey } from '../../workbench/panels/registry.ts';
 import type { ReviewSearch } from '../../workbench/panels/routes.ts';
+import { useReading } from '../../workbench/reading.ts';
 import { useReviewMarks } from '../../workbench/reviewMarks.ts';
 import { reveal, reviewMoveFor, stepIndex } from '../../workbench/reviewNavigation.ts';
+import { isAbsent } from '../../workbench/runResult.ts';
+import { inspectionTarget } from '../../workbench/traceInspection.ts';
 import { WORKSPACE_CHANGED } from '../../workbench/workspaceEvents.ts';
+import { serverResult } from '../../workbench/workspaceReading.ts';
 import { useBinding } from '../FilesViews.tsx';
-import { WorkbenchLayout } from '../Workbench.tsx';
+import { useRemembered, WorkbenchLayout } from '../Workbench.tsx';
 import { CommentsPanel } from './CommentsPanel.tsx';
 import { type ComparisonJump, ComparisonSearch } from './ComparisonSearch.tsx';
 import { DecisionPanel } from './DecisionPanel.tsx';
-import { changeMark, FileDiff, FileList, foldedFile, ProvenanceMark } from './FileDiff.tsx';
+import { changeMark, FileDiff, FileList, foldedFile } from './FileDiff.tsx';
 import { LspProposals } from './LspProposals.tsx';
 
 export { Checks } from '../../workbench/ChecksView.tsx';
@@ -56,13 +71,58 @@ function useThreeColumns(element: HTMLElement | null) {
 }
 
 type ReviewScope = ChangeScopeQuery;
+type GitRange = { kind: 'commit' | 'branch'; target: string };
 
-const scopeFromSearch = (search: { scope?: string; runId?: string }): ReviewScope =>
-  search.scope === 'run' && search.runId
-    ? { kind: 'run', runId: search.runId }
-    : search.scope === 'review'
-      ? { kind: 'review' }
-      : { kind: 'session' };
+type ReadError =
+  | { kind: 'git'; reason: ReturnType<typeof gitHistoryError> }
+  | { kind: 'workspace'; message: string };
+type GitPage = { readFor: string; from: string; to: string; offset: number };
+
+function gitBasis(scope: ReviewScope | null) {
+  if (scope?.kind === 'commit') return { commit: scope.commit };
+  if (scope?.kind === 'branch') return { baseRef: scope.baseRef };
+  return null;
+}
+
+const NO_COMPARISON = new Set(['other_project', 'other_store', 'no_end_snapshot']);
+
+function scopeFromSearch(search: ReviewSearch, git: GitRange): ReviewScope | null {
+  const { scope, runId, toolCallId, otherRunId } = search;
+  if (scope === 'git')
+    return !git.target
+      ? null
+      : git.kind === 'commit'
+        ? { kind: 'commit', commit: git.target }
+        : { kind: 'branch', baseRef: git.target };
+  if (scope === 'runs') return runId && otherRunId ? { kind: 'runs', runId, otherRunId } : null;
+  if (scope === 'call' && runId && toolCallId) return { kind: 'call', runId, toolCallId };
+  if (scope === 'run' && runId) return { kind: 'run', runId };
+  return scope === 'review' ? { kind: 'review' } : { kind: 'session' };
+}
+
+function OtherRunName({
+  sessionId,
+  runId,
+  other,
+}: {
+  sessionId: string;
+  runId: string;
+  other: string;
+}) {
+  const services = useServices();
+  const runName = useRunName();
+  const read = useReading(`other-run\n${sessionId}\n${runId}`, other, () =>
+    otherRuns(services, sessionId, runId),
+  );
+  const groups = read.state === 'ready' ? (read.value?.groups ?? []) : [];
+  const group = groups.find((item) => item.runs.some((run) => run.runId === other));
+  const run = group?.runs.find((item) => item.runId === other);
+  return (
+    <span className="truncate">
+      {run ? [group?.title, runName(run)].filter(Boolean).join(' · ') : null}
+    </span>
+  );
+}
 
 export function ReviewContent({
   session,
@@ -98,20 +158,66 @@ export function ReviewContent({
   const tr = useTranslations('Review');
   const tw = useTranslations('Workbench');
   const ts = useTranslations('Sessions');
+  const tc = useTranslations('ReviewScope');
+  const tg = useTranslations('Git');
   const services = useServices();
   const { workspaces, transport, mode } = services;
   const current = useRef({ services, session });
   current.current = { services, session };
-  const scope = scopeFromSearch(search);
-  const scopeKey = scope.kind === 'run' ? `run:${scope.runId}` : scope.kind;
+  const [gitRange, setGitRange] = useState<GitRange & { sessionId: string }>({
+    sessionId: session.sessionId,
+    kind: 'commit',
+    target: '',
+  });
+  const git: GitRange =
+    gitRange.sessionId === session.sessionId ? gitRange : { kind: 'commit', target: '' };
+  const scope = scopeFromSearch(search, git);
+  const basis = gitBasis(scope);
+  const [ignoreWhitespace, setIgnoreWhitespace] = useState(false);
+  const [wrap, setWrap] = useRemembered('corral.git.wrap', true);
+  const own =
+    scope?.kind === 'session' ||
+    scope?.kind === 'review' ||
+    scope?.kind === 'run' ||
+    scope?.kind === 'call';
+  const rangeValue =
+    search.scope === 'git'
+      ? git.kind
+      : search.scope === 'runs'
+        ? 'runs'
+        : scope?.kind === 'run'
+          ? `run:${scope.runId}`
+          : scope?.kind === 'call'
+            ? `call:${scope.runId}:${scope.toolCallId}`
+            : (scope?.kind ?? 'session');
+  const scopeKey = !scope
+    ? `${rangeValue}:`
+    : scope.kind === 'commit'
+      ? `commit:${scope.commit}:${ignoreWhitespace}`
+      : scope.kind === 'branch'
+        ? `branch:${scope.baseRef}:${ignoreWhitespace}`
+        : scope.kind === 'runs'
+          ? `runs:${scope.runId}:${scope.otherRunId}`
+          : rangeValue;
+  const scopeNow = useRef(scope);
+  scopeNow.current = scope;
   const readFor = `${session.sessionId}\n${scopeKey}`;
-  const [loadedChanges, setChanges] = useState<{ readFor: string; changes: ChangeSetView } | null>(
-    null,
-  );
+  const [loadedChanges, setChanges] = useState<{
+    readFor: string;
+    changes: ChangeSetView;
+    nextOffset?: number | null;
+  } | null>(null);
+  const [gitPage, setGitPage] = useState<GitPage | null>(null);
+  const page = gitPage?.readFor === readFor ? gitPage : null;
+  const gitScope = { kind: 'session' as const, id: session.sessionId };
   const changes = loadedChanges?.readFor === readFor ? loadedChanges.changes : null;
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ReadError | null>(null);
   const [noCopy, setNoCopy] = useState(false);
-  const [copyRead, setCopyRead] = useState<{ sessionId: string; read: boolean } | null>(null);
+  const [copyRead, setCopyRead] = useState<{
+    sessionId: string;
+    read: boolean;
+    copy: boolean;
+  } | null>(null);
   const [loadedRuns, setRuns] = useState<{ sessionId: string; runs: RunSummary[] }>({
     sessionId: '',
     runs: [],
@@ -136,6 +242,8 @@ export function ReviewContent({
     setSeen({ shown, copyChanged });
   }
   const { binding, failed: folderFailed } = useBinding(session.projectId);
+  const folderPending = binding === undefined && folderFailed === null;
+  const hasNoFolder = binding === null;
   const [loadedComments, setComments] = useState<{
     sessionId: string;
     comments: ReviewCommentView[];
@@ -187,45 +295,116 @@ export function ReviewContent({
       setError(null);
       setNoCopy(false);
     }
-    const chosen = scopeFromSearch({
-      scope: scopeKey.split(':')[0],
-      runId: scopeKey.split(':')[1],
-    });
+    const chosen = scopeNow.current;
+    const git = gitBasis(chosen);
     const sessionId = session.sessionId;
     void (async () => {
-      const copy = await workspaces.worktree(sessionId).catch(() => null);
-      if (live) setCopyRead({ sessionId, read: Boolean(copy?.reviewed) });
-      if (!copy || copy.missing) {
-        if (live) {
+      const copy = await workspaces.worktree(sessionId).catch(() => undefined);
+      if (!live) return;
+      const hasCopy = Boolean(copy && !copy.missing);
+      setCopyRead({ sessionId, read: Boolean(copy?.reviewed), copy: hasCopy });
+      if (!chosen) return;
+      if (copy === null && (chosen.kind === 'session' || chosen.kind === 'review')) {
+        if (folderPending) return;
+        if (hasNoFolder) {
+          setChanges(null);
           setError(null);
           setNoCopy(true);
+          return;
         }
-        return;
       }
-      const result = await (chosen.kind === 'session'
-        ? workspaces.changes(session.sessionId, chosen, 'run')
-        : workspaces.changes(session.sessionId, chosen));
-      if (!live) return;
-      setError(null);
-      setNoCopy(false);
-      setChanges((shown) =>
-        shown?.readFor === key && sameChanges(shown.changes, result)
-          ? shown
-          : { readFor: key, changes: result },
-      );
-    })().catch(
-      (failure: unknown) =>
-        live && setError(failure instanceof Error ? failure.message : String(failure)),
-    );
+      try {
+        if (git) {
+          const result = await serverResult(
+            workspaces.gitComparison?.(
+              { kind: 'session', id: sessionId },
+              {
+                ...git,
+                ignoreWhitespace,
+                ...(page ? { from: page.from, to: page.to, offset: page.offset } : {}),
+              },
+            ),
+          );
+          if (!live || result.kind !== 'files') return;
+          setError(null);
+          setNoCopy(false);
+          const files = result.files.map((file) => ({
+            ...file,
+            provenance: 'external_observed' as const,
+            beforeBlob: null,
+            afterBlob: null,
+          }));
+          setChanges((prior) => {
+            const earlier = page && prior?.readFor === key ? prior.changes.files : [];
+            const earlierPaths = new Set(earlier.map((file) => file.path));
+            return {
+              readFor: key,
+              nextOffset: result.nextOffset,
+              changes: {
+                from: result.from,
+                to: result.to,
+                unavailable: null,
+                files: [...earlier, ...files.filter((file) => !earlierPaths.has(file.path))],
+              },
+            };
+          });
+          return;
+        }
+        const result = await (chosen.kind === 'session'
+          ? workspaces.changes(sessionId, chosen, 'run')
+          : workspaces.changes(sessionId, chosen));
+        if (!live) return;
+        setError(null);
+        setNoCopy(false);
+        setChanges((shown) =>
+          shown?.readFor === key && sameChanges(shown.changes, result)
+            ? shown
+            : { readFor: key, changes: result },
+        );
+      } catch (failure) {
+        if (!live) return;
+        const nothingKept = !git && !hasCopy && (isAbsent(failure) || mode === 'browser');
+        setNoCopy(nothingKept);
+        setError(
+          nothingKept
+            ? null
+            : git
+              ? { kind: 'git', reason: gitHistoryError(failure) }
+              : {
+                  kind: 'workspace',
+                  message: failure instanceof Error ? failure.message : String(failure),
+                },
+        );
+      }
+    })();
     return () => {
       live = false;
     };
-  }, [workspaces, session.sessionId, scopeKey, version]);
+  }, [
+    workspaces,
+    session.sessionId,
+    scopeKey,
+    version,
+    mode,
+    ignoreWhitespace,
+    page,
+    folderPending,
+    hasNoFolder,
+  ]);
+  const refreshGit = () => {
+    setChanges(null);
+    setGitPage(null);
+    setVersion((value) => value + 1);
+  };
+  const nextGitOffset = loadedChanges?.readFor === readFor ? loadedChanges.nextOffset : null;
 
   const listed = changes && !changes.unavailable ? changes.files : [];
   const groups = changeGroups(changes, foldedFile);
   const first = groups?.[0]?.files[0] ?? listed.find((f) => !foldedFile(f)) ?? listed[0];
-  const selected = search.file ?? first?.path ?? null;
+  const selected =
+    basis && search.file && !listed.some((file) => file.path === search.file)
+      ? (first?.path ?? null)
+      : (search.file ?? first?.path ?? null);
   const [hunkSaid, setHunkSaid] = useState<{
     path: string;
     state: CheckpointRestore['state'];
@@ -233,49 +412,166 @@ export function ReviewContent({
   if (hunkSaid && hunkSaid.path !== selected) setHunkSaid(null);
   const choose = (file: string) => onSearch({ file });
   const [jump, setJump] = useState<ComparisonJump | null>(null);
-  const setScope = (value: string) => {
-    const [kind, runId] = value.split(':');
-    onSearch({
-      scope: kind as 'session' | 'review' | 'run',
-      runId,
-      file: undefined,
-    });
-  };
   const numbered = runs.toReversed().sort((a, b) => a.startedAt.localeCompare(b.startedAt));
   const runNumber = (runId: string) => numbered.findIndex((run) => run.runId === runId) + 1;
-  const sinceRead = copyRead?.sessionId === session.sessionId && copyRead.read;
+  const thisRun =
+    search.scope !== 'git' &&
+    search.scope !== 'session' &&
+    search.scope !== 'review' &&
+    search.runId
+      ? search.runId
+      : numbered.findLast((run) => TERMINAL_RUN_STATUSES.has(run.status))?.runId;
+  const setScope = (value: string) => {
+    if (value === rangeValue) return;
+    setGitPage(null);
+    const cleared = { toolCallId: undefined, otherRunId: undefined, file: undefined };
+    if (value === 'commit' || value === 'branch') {
+      setGitRange({ sessionId: session.sessionId, kind: value, target: '' });
+      onSearch({ scope: 'git', runId: undefined, ...cleared });
+    } else if (value === 'runs') onSearch({ scope: 'runs', runId: thisRun, ...cleared });
+    else if (value.startsWith('run:'))
+      onSearch({ scope: 'run', runId: value.slice(4), ...cleared });
+    else onSearch({ scope: value as 'session' | 'review', runId: undefined, ...cleared });
+  };
+  const copyKnown = copyRead?.sessionId === session.sessionId ? copyRead : null;
+  const sinceRead = Boolean(copyKnown?.read);
+  const gitShown =
+    (Boolean(copyKnown?.copy) && Boolean(workspaces?.gitCommits)) || search.scope === 'git';
   const trees =
     changes?.from && changes.to
       ? t('compareRange', { from: changes.from.slice(0, 8), to: changes.to.slice(0, 8) })
       : undefined;
-  const ranges = [
-    { value: 'session', label: t('scopes.session') },
-    ...(sinceRead || scope.kind === 'review'
-      ? [{ value: 'review', label: t('scopes.review') }]
+  const runLabel = (runId: string) =>
+    runNumber(runId) ? tw('runNumber', { number: runNumber(runId) }) : tr('selectedRun');
+  const conversation = tc('conversation');
+  const ranges: {
+    value: string;
+    label: string;
+    triggerLabel?: string;
+    group?: string;
+    separatorBefore?: boolean;
+    disabled?: boolean;
+  }[] = [
+    { value: 'session', label: t('scopes.session'), group: conversation },
+    ...(sinceRead || scope?.kind === 'review'
+      ? [{ value: 'review', label: t('scopes.review'), group: conversation }]
       : []),
-    ...(scope.kind === 'run'
+    ...(scope?.kind === 'run'
+      ? [{ value: rangeValue, label: runLabel(scope.runId), group: conversation }]
+      : []),
+    ...(scope?.kind === 'call'
       ? [
           {
-            value: scopeKey,
-            label: runNumber(scope.runId)
-              ? tw('runNumber', { number: runNumber(scope.runId) })
-              : tr('selectedRun'),
+            value: rangeValue,
+            label: tc('call'),
+            triggerLabel: `${runLabel(scope.runId)} · ${tc('call')}`,
+            group: conversation,
           },
         ]
       : []),
-  ].map((option) =>
-    option.value === scopeKey && trees
-      ? { ...option, hint: <span className="font-mono">{trees}</span> }
-      : option,
-  );
+    ...(gitShown
+      ? [
+          { value: 'commit', label: tc('commit'), group: tc('git') },
+          { value: 'branch', label: tc('branch'), group: tc('git') },
+        ]
+      : []),
+    ...(thisRun || search.scope === 'runs'
+      ? [
+          {
+            value: 'runs',
+            label: tc('otherRun'),
+            ...(search.scope === 'runs' && thisRun ? { triggerLabel: runLabel(thisRun) } : {}),
+            separatorBefore: true,
+          },
+        ]
+      : []),
+  ];
   const range = (
-    <Select
-      variant="chip"
-      label={t('scope')}
-      value={scopeKey}
-      onValueChange={setScope}
-      options={ranges}
-    />
+    <>
+      {search.scope === 'call' && search.runId && search.toolCallId ? (
+        <InspectionReturn
+          target={inspectionTarget('call', session.sessionId, search.runId, search.toolCallId)}
+          to="trace"
+        />
+      ) : null}
+      {search.compare ? (
+        <InspectionReturn
+          target={inspectionTarget('review', session.sessionId)}
+          to="comparison"
+          compare={search.compare}
+        />
+      ) : null}
+      <Select
+        variant="chip"
+        label={t('scope')}
+        value={rangeValue}
+        onValueChange={setScope}
+        options={ranges.map((option) =>
+          option.value === rangeValue && trees
+            ? { ...option, hint: <span className="font-mono">{trees}</span> }
+            : option,
+        )}
+      />
+      {search.scope === 'git' && git.kind === 'commit' ? (
+        <GitCommitPicker
+          key={session.sessionId}
+          scope={gitScope}
+          value={git.target}
+          onChange={(target) => {
+            setGitPage(null);
+            setGitRange({ sessionId: session.sessionId, kind: 'commit', target });
+            onSearch({ file: undefined });
+          }}
+        />
+      ) : null}
+      {search.scope === 'git' && git.kind === 'branch' ? (
+        <GitBranchPicker
+          key={session.sessionId}
+          scope={gitScope}
+          value={git.target}
+          onChange={(target) => {
+            setGitPage(null);
+            setGitRange({ sessionId: session.sessionId, kind: 'branch', target });
+            onSearch({ file: undefined });
+          }}
+        />
+      ) : null}
+      {search.scope === 'git' ? (
+        <>
+          <Button
+            variant="ghost"
+            aria-pressed={ignoreWhitespace}
+            onClick={() => {
+              setGitPage(null);
+              setIgnoreWhitespace(!ignoreWhitespace);
+            }}
+          >
+            {tg('history.whitespace')}
+          </Button>
+          <Button variant="ghost" aria-pressed={wrap} onClick={() => setWrap(!wrap)}>
+            {tg('history.wrap')}
+          </Button>
+        </>
+      ) : null}
+      {search.scope === 'runs' && thisRun ? (
+        <OtherRunMenu
+          sessionId={session.sessionId}
+          runId={thisRun}
+          align="start"
+          onChoose={(otherRunId) => onSearch({ otherRunId, file: undefined })}
+          trigger={
+            <Button variant="ghost" aria-label={tc('otherRun')} className="min-w-0 max-w-full" />
+          }
+        >
+          {search.otherRunId ? (
+            <OtherRunName sessionId={session.sessionId} runId={thisRun} other={search.otherRunId} />
+          ) : (
+            tc('otherRun')
+          )}
+          <ChevronDown aria-hidden className="shrink-0 text-muted-foreground" />
+        </OtherRunMenu>
+      ) : null}
+    </>
   );
 
   const fileNav = useRef<HTMLElement>(null);
@@ -320,21 +616,43 @@ export function ReviewContent({
   const shownFile = listed.find((f) => f.path === selected);
   const headMark =
     !wide && listFolded && shownFile && shownFile.provenance !== 'managed_agent' ? (
-      <ProvenanceMark provenance={shownFile.provenance} />
+      <ChangeOriginMark provenance={shownFile.provenance} />
     ) : undefined;
   const active = runs.some((run) => !TERMINAL_RUN_STATUSES.has(run.status));
   const drafts = comments.filter((comment) => comment.state === 'draft').length;
   const [composing, setComposing] = useState(false);
+  if (
+    rangeSlot !== undefined &&
+    scope?.kind === 'session' &&
+    copyKnown &&
+    !copyKnown.copy &&
+    changes?.unavailable === 'no_command' &&
+    !changes.files.length &&
+    loadedRuns.sessionId === session.sessionId &&
+    !runsLost &&
+    !runs.length &&
+    !comments.length &&
+    !error
+  )
+    return null;
   const noFiles = Boolean(changes) && (Boolean(changes?.unavailable) || !changes?.files.length);
+  const pinned = Boolean(changes?.from && changes.to);
+  const hashOnly = shownFile && !pinned ? (shownFile.afterBlob ?? shownFile.beforeBlob) : null;
   const idle = !changes
     ? null
     : changes.unavailable
-      ? t('noBaseline')
+      ? NO_COMPARISON.has(changes.unavailable)
+        ? tc('noFileCompare', { reason: tc(`reason.${changes.unavailable}`) })
+        : scope?.kind === 'run' || scope?.kind === 'call'
+          ? t('noBaseline')
+          : tc('fileEvidenceUnavailable')
       : changes.files.length === 0
-        ? scope.kind === 'run'
+        ? scope?.kind === 'run' || scope?.kind === 'call'
           ? t('runChangedNothing')
           : t('nothingChanged')
-        : t('chooseFile');
+        : hashOnly
+          ? tc('hashOnly', { hash: hashOnly.slice(0, 8) })
+          : t('chooseFile');
   return (
     <WorkbenchLayout
       key={panelKey(services, {
@@ -347,7 +665,7 @@ export function ReviewContent({
           ref={setRoot}
           className="@container/review flex h-full min-h-0 min-w-0 flex-1 flex-col"
         >
-          {rangeSlot ? createPortal(range, rangeSlot) : null}
+          {rangeSlot && !noCopy ? createPortal(range, rangeSlot) : null}
           {rangeSlot === undefined ? (
             <header className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border px-3 py-2">
               {range}
@@ -358,7 +676,7 @@ export function ReviewContent({
               {ts('connectionLost')}
             </p>
           ) : null}
-          {noCopy ? (
+          {noCopy && rangeSlot !== undefined ? null : noCopy ? (
             <section
               data-testid="review-empty"
               className="mx-auto flex max-w-lg flex-col items-start gap-3 p-8"
@@ -403,9 +721,12 @@ export function ReviewContent({
               role="alert"
               className="flex flex-wrap items-center gap-2 p-3 text-body text-destructive"
             >
-              {t('failed', { message: error })}
-              <Button variant="tertiary" onClick={() => setVersion((n) => n + 1)}>
-                {t('retry')}
+              {error.kind === 'git' ? tg(error.reason) : t('failed', { message: error.message })}
+              <Button
+                variant="tertiary"
+                onClick={error.kind === 'git' ? refreshGit : () => setVersion((n) => n + 1)}
+              >
+                {error.kind === 'git' ? tg('refresh') : t('retry')}
               </Button>
             </div>
           ) : null}
@@ -413,7 +734,9 @@ export function ReviewContent({
             className={cn(
               noCopy || error ? 'hidden' : 'grid',
               'min-h-0 flex-1 auto-rows-max grid-cols-1 content-start overflow-auto',
-              '@min-[880px]/review:grid-cols-[13rem_minmax(0,1fr)_17.5rem]',
+              own
+                ? '@min-[880px]/review:grid-cols-[13rem_minmax(0,1fr)_17.5rem]'
+                : '@min-[880px]/review:grid-cols-[13rem_minmax(0,1fr)]',
               '@min-[880px]/review:grid-rows-[minmax(0,1fr)] @min-[880px]/review:content-stretch @min-[880px]/review:overflow-hidden',
             )}
           >
@@ -425,7 +748,7 @@ export function ReviewContent({
                 '@min-[880px]/review:border-r @min-[880px]/review:border-b-0',
               )}
             >
-              {mode === 'server' && workspaces && changes?.from && changes.to ? (
+              {mode === 'server' && workspaces && own && changes?.from && changes.to ? (
                 <ComparisonSearch
                   sessionId={session.sessionId}
                   from={changes.from}
@@ -454,14 +777,43 @@ export function ReviewContent({
                 onChoose={choose}
                 collapsed={listFolded}
                 onFold={(collapsed) => setFold({ file: selected, collapsed })}
-                sinceRead={scope.kind === 'review'}
+                sinceRead={scope?.kind === 'review'}
               />
+              {nextGitOffset != null && changes?.from && changes.to ? (
+                <Button
+                  variant="tertiary"
+                  onClick={() =>
+                    setGitPage({
+                      readFor,
+                      from: changes.from!,
+                      to: changes.to!,
+                      offset: nextGitOffset,
+                    })
+                  }
+                >
+                  {tg('history.more')}
+                </Button>
+              ) : null}
             </nav>
             <section
               aria-label={selected ?? t('chooseFile')}
               className={cn('flex min-h-0 min-w-0 flex-col', '@min-[880px]/review:overflow-hidden')}
             >
-              {selected && changes?.from && changes.to ? (
+              {basis && selected && changes?.from && changes.to ? (
+                <GitFilePatch
+                  scope={gitScope}
+                  query={{
+                    ...basis,
+                    path: selected,
+                    from: changes.from,
+                    to: changes.to,
+                    ignoreWhitespace,
+                  }}
+                  revision={version}
+                  wrap={wrap}
+                  onRefresh={refreshGit}
+                />
+              ) : selected && changes?.from && changes.to ? (
                 <FileDiff
                   fill
                   path={selected}
@@ -483,20 +835,29 @@ export function ReviewContent({
                   mark={changeMark(reviewed, shownFile)}
                   pathMark={headMark}
                   navigation={hunkNav}
-                  comments={comments.filter(
-                    (c) => c.from === changes.from && c.to === changes.to && c.path === selected,
-                  )}
-                  commentSlot={commentSlot}
-                  onComposing={setComposing}
-                  onComment={async (comment) => {
-                    await workspaces?.addComment(session.sessionId, {
-                      ...comment,
-                      from: changes.from as string,
-                      to: changes.to as string,
-                      path: selected,
-                    });
-                    await reloadComments();
-                  }}
+                  comments={
+                    own
+                      ? comments.filter(
+                          (c) =>
+                            c.from === changes.from && c.to === changes.to && c.path === selected,
+                        )
+                      : []
+                  }
+                  {...(own
+                    ? {
+                        commentSlot,
+                        onComposing: setComposing,
+                        onComment: async (comment) => {
+                          await workspaces?.addComment(session.sessionId, {
+                            ...comment,
+                            from: changes.from as string,
+                            to: changes.to as string,
+                            path: selected,
+                          });
+                          await reloadComments();
+                        },
+                      }
+                    : {})}
                 />
               ) : idle ? (
                 <EmptyView
@@ -504,110 +865,123 @@ export function ReviewContent({
                   title={idle}
                   className="m-3"
                 />
-              ) : (
+              ) : scope ? (
                 <p className="m-auto px-6 py-10 text-center text-caption text-muted-foreground">
                   {t('preparing')}
                 </p>
-              )}
-            </section>
-            <aside
-              aria-label={tr('decisionArea')}
-              className={cn(
-                'flex min-w-0 flex-col gap-3 border-t border-border p-3',
-                '@min-[640px]/review:grid @min-[640px]/review:grid-cols-2 @min-[640px]/review:items-start @min-[640px]/review:gap-x-6',
-                '@min-[880px]/review:flex @min-[880px]/review:items-stretch @min-[880px]/review:overflow-auto @min-[880px]/review:border-t-0 @min-[880px]/review:border-l',
-              )}
-            >
-              {scope.kind === 'session' && changes?.from && changes.to ? (
-                <DecisionPanel
-                  key={`decision:${session.sessionId}`}
-                  sessionId={session.sessionId}
-                  from={changes.from}
-                  to={changes.to}
-                  expectedCopyGeneration={changes.reviewComparison?.copyGeneration}
-                  expectedComparison={changes.reviewComparison?.origin}
-                  onConflict={() => setVersion((value) => value + 1)}
-                  changed={version}
-                  linked={Boolean(binding)}
-                  review={Boolean(session.reviewPrOrigin)}
-                  folderFailed={folderFailed}
-                  active={active}
-                  runId={numbered.findLast((run) => TERMINAL_RUN_STATUSES.has(run.status))?.runId}
-                  runNumber={(runId) => runNumber(runId) || undefined}
-                  primary={drafts === 0 && !composing}
-                  judged={listed.length > 0}
-                  barSlot={wide ? undefined : decisionSlot}
-                  detailsClassName="@min-[640px]/review:col-start-2"
-                />
               ) : null}
-              <CommentsPanel
-                key={`comments:${session.sessionId}`}
-                session={session}
-                runs={runs}
-                runsReady={loadedRuns.sessionId === session.sessionId && !runsLost}
-                comments={comments}
-                current={changes}
-                composer={<div ref={setCommentSlot} className="empty:hidden" />}
-                stepBack={composing}
-                sendSlot={wide ? undefined : sendSlot}
-                className="@min-[640px]/review:col-start-1 @min-[640px]/review:row-span-2 @min-[640px]/review:row-start-1"
-                onChange={async () => {
-                  refreshRuns();
-                  await reloadComments();
-                  await onSessionChange?.();
-                }}
-              />
-              <div
+            </section>
+            {own ? (
+              <aside
+                aria-label={tr('decisionArea')}
                 className={cn(
-                  'flex min-w-0 flex-col gap-3 empty:hidden @min-[640px]/review:col-start-2',
-                  '@min-[640px]/review:[&>*:first-child]:border-t-0 @min-[640px]/review:[&>*:first-child]:pt-0',
-                  '@min-[880px]/review:[&>*:first-child]:border-t @min-[880px]/review:[&>*:first-child]:pt-3',
+                  'flex min-w-0 flex-col gap-3 border-t border-border p-3',
+                  '@min-[640px]/review:grid @min-[640px]/review:grid-cols-2 @min-[640px]/review:items-start @min-[640px]/review:gap-x-6',
+                  '@min-[880px]/review:flex @min-[880px]/review:items-stretch @min-[880px]/review:overflow-auto @min-[880px]/review:border-t-0 @min-[880px]/review:border-l',
                 )}
               >
-                {selected && changes?.from && changes.to ? (
-                  <HunkActions
-                    key={`${session.sessionId}:${selected}:${changes.from}:${changes.to}`}
+                {scope?.kind === 'session' && changes?.from && changes.to ? (
+                  <DecisionPanel
+                    key={`decision:${session.sessionId}`}
                     sessionId={session.sessionId}
-                    projectId={session.projectId}
                     from={changes.from}
                     to={changes.to}
-                    path={selected}
+                    expectedCopyGeneration={changes.reviewComparison?.copyGeneration}
+                    expectedComparison={changes.reviewComparison?.origin}
+                    onConflict={() => setVersion((value) => value + 1)}
+                    changed={version}
+                    linked={Boolean(binding)}
+                    review={Boolean(session.reviewPrOrigin)}
+                    folderFailed={folderFailed}
                     active={active}
-                    said={hunkSaid?.path === selected ? hunkSaid.state : null}
-                    onResult={(state) => setHunkSaid(state ? { path: selected, state } : null)}
-                    onApplied={() => setVersion((value) => value + 1)}
-                    onAttach={onAttach}
+                    runId={numbered.findLast((run) => TERMINAL_RUN_STATUSES.has(run.status))?.runId}
+                    runNumber={(runId) => runNumber(runId) || undefined}
+                    primary={drafts === 0 && !composing}
+                    judged={listed.length > 0}
+                    barSlot={wide ? undefined : decisionSlot}
+                    detailsClassName="@min-[640px]/review:col-start-2"
                   />
                 ) : null}
-                {workspaces && mode === 'server' ? (
-                  <LspProposals
-                    key={`lsp:${session.sessionId}`}
-                    api={workspaces}
-                    sessionId={session.sessionId}
-                    version={version}
-                    onApplied={() => setVersion((current) => current + 1)}
-                    renderFile={(proposal, file) => (
-                      <FileDiff
-                        path={file.path}
-                        loadKey={`${proposal.hash}:${file.path}`}
-                        load={async () => ({
-                          before: { kind: 'text', text: file.before },
-                          after: { kind: 'text', text: file.after },
-                        })}
-                        mark={{
-                          pressed: reviewed.has(`proposal:${proposal.hash}:${file.path}`),
-                          toggle: () => reviewed.toggle(`proposal:${proposal.hash}:${file.path}`),
-                        }}
-                        comments={[]}
-                      />
-                    )}
-                  />
-                ) : null}
-                <Operations sessionId={session.sessionId} />
-              </div>
-            </aside>
+                <CommentsPanel
+                  key={`comments:${session.sessionId}`}
+                  session={session}
+                  runs={runs}
+                  runsReady={loadedRuns.sessionId === session.sessionId && !runsLost}
+                  comments={comments}
+                  current={changes}
+                  composer={<div ref={setCommentSlot} className="empty:hidden" />}
+                  stepBack={composing}
+                  sendSlot={wide ? undefined : sendSlot}
+                  className="@min-[640px]/review:col-start-1 @min-[640px]/review:row-span-2 @min-[640px]/review:row-start-1"
+                  onChange={async () => {
+                    refreshRuns();
+                    await reloadComments();
+                    await onSessionChange?.();
+                  }}
+                />
+                <div
+                  className={cn(
+                    'flex min-w-0 flex-col gap-3 empty:hidden @min-[640px]/review:col-start-2',
+                    '@min-[640px]/review:[&>*:first-child]:border-t-0 @min-[640px]/review:[&>*:first-child]:pt-0',
+                    '@min-[880px]/review:[&>*:first-child]:border-t @min-[880px]/review:[&>*:first-child]:pt-3',
+                  )}
+                >
+                  {selected && changes?.from && changes.to ? (
+                    <HunkActions
+                      key={`${session.sessionId}:${selected}:${changes.from}:${changes.to}`}
+                      sessionId={session.sessionId}
+                      projectId={session.projectId}
+                      from={changes.from}
+                      to={changes.to}
+                      path={selected}
+                      active={active}
+                      said={hunkSaid?.path === selected ? hunkSaid.state : null}
+                      onResult={(state) => setHunkSaid(state ? { path: selected, state } : null)}
+                      onApplied={() => setVersion((value) => value + 1)}
+                      onAttach={onAttach}
+                    />
+                  ) : null}
+                  {workspaces && mode === 'server' ? (
+                    <LspProposals
+                      key={`lsp:${session.sessionId}`}
+                      api={workspaces}
+                      sessionId={session.sessionId}
+                      version={version}
+                      onApplied={() => setVersion((current) => current + 1)}
+                      renderFile={(proposal, file) => (
+                        <FileDiff
+                          path={file.path}
+                          loadKey={`${proposal.hash}:${file.path}`}
+                          load={async () => ({
+                            before: { kind: 'text', text: file.before },
+                            after: { kind: 'text', text: file.after },
+                          })}
+                          mark={{
+                            pressed: reviewed.has(`proposal:${proposal.hash}:${file.path}`),
+                            toggle: () => reviewed.toggle(`proposal:${proposal.hash}:${file.path}`),
+                          }}
+                          comments={[]}
+                        />
+                      )}
+                    />
+                  ) : null}
+                  {shown && (
+                    <Operations
+                      key={readFor}
+                      session={session}
+                      runNumber={runNumber}
+                      runId={
+                        scope?.kind === 'run' || scope?.kind === 'call' ? scope.runId : undefined
+                      }
+                      toolCallId={scope?.kind === 'call' ? scope.toolCallId : undefined}
+                      version={version}
+                    />
+                  )}
+                </div>
+              </aside>
+            ) : null}
           </div>
-          {!wide && !noCopy && !error ? (
+          {!wide && own && !noCopy && !error ? (
             <div
               data-testid="review-actions"
               className="hidden shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-t border-border bg-background px-3 py-2 has-[button]:flex"
@@ -626,42 +1000,46 @@ function sameChanges(a: ChangeSetView, b: ChangeSetView) {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-function Operations({ sessionId }: { sessionId: string }) {
+function Operations({
+  session,
+  runNumber,
+  runId,
+  toolCallId,
+  version,
+}: {
+  session: WorkSession;
+  runNumber: (runId: string) => number;
+  runId?: string | undefined;
+  toolCallId?: string | undefined;
+  version: number;
+}) {
   const t = useTranslations('Files');
+  const ts = useTranslations('Sessions');
+  const tr = useTranslations('RunResult');
   const format = useFormatter();
-  const { workspaces, repository } = useServices();
-  const [ops, setOps] = useState<FileOperationView[]>([]);
-  const [requests, setRequests] = useState<Record<string, string>>({});
-  useEffect(() => {
-    let current = true;
-    void workspaces?.fileOperations(sessionId).then(
-      (items) => {
-        if (current) setOps(uniqueFileOperations(items));
-      },
-      () => {
-        if (current) setOps([]);
-      },
-    );
-    void repository.getSession(sessionId).then(
-      (session) => {
-        if (current)
-          setRequests(
-            Object.fromEntries(
-              session?.entries.flatMap((entry) =>
-                entry.runId && entry.intent !== 'steer' ? [[entry.runId, entry.text]] : [],
-              ) ?? [],
-            ),
-          );
-      },
-      () => {
-        if (current) setRequests({});
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [workspaces, repository, sessionId]);
-  if (ops.length === 0) return null;
+  const { workspaces } = useServices();
+  const [limit, setLimit] = useState(50);
+  const read = useReading(
+    JSON.stringify([session.sessionId, runId, toolCallId]),
+    String(version),
+    async () =>
+      uniqueFileOperations(
+        (await workspaces?.fileOperations(
+          session.sessionId,
+          runId ? { runId, ...(toolCallId ? { toolCallId } : {}) } : undefined,
+        )) ?? [],
+      ),
+    () => true,
+  );
+  const requests = new Map(
+    session.entries.flatMap((entry) =>
+      entry.runId && entry.intent !== 'steer' ? [[entry.runId, entry.text] as const] : [],
+    ),
+  );
+  const shown = (read.state === 'failed' ? [] : (read.value ?? [])).filter(
+    (op) => (!runId || op.run_id === runId) && (!toolCallId || op.tool_call_id === toolCallId),
+  );
+  if (shown.length === 0) return null;
   return (
     <section
       aria-labelledby="ops-heading"
@@ -671,7 +1049,7 @@ function Operations({ sessionId }: { sessionId: string }) {
         {t('operations')}
       </h3>
       <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-caption">
-        {ops.slice(0, 50).map((op) => (
+        {shown.slice(0, limit).map((op) => (
           <li
             key={op.id}
             className={op.state === 'uncertain' ? 'text-warning' : 'text-muted-foreground'}
@@ -687,7 +1065,10 @@ function Operations({ sessionId }: { sessionId: string }) {
                 })}
               </time>
               {' · '}
-              {requests[op.run_id] ?? op.run_id}
+              {requests.get(op.run_id) ||
+                (runNumber(op.run_id)
+                  ? ts('runNumber', { number: runNumber(op.run_id) })
+                  : t('run'))}
             </p>
             <details>
               <summary>{t('operationDetails')}</summary>
@@ -699,6 +1080,11 @@ function Operations({ sessionId }: { sessionId: string }) {
           </li>
         ))}
       </ul>
+      {shown.length > limit && (
+        <Button variant="ghost" onClick={() => setLimit(shown.length)}>
+          {tr('more', { count: shown.length - limit })}
+        </Button>
+      )}
     </section>
   );
 }

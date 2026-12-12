@@ -253,7 +253,10 @@ test.describe('active work and credentials', () => {
       const asked = page.locator('[data-pending-tray]').getByRole('form', {
         name: 'Waiting for you',
       });
-      await expect(asked).toBeAttached();
+      // The modal deliberately hides the background from the accessibility tree.
+      const waiting = page.locator(`[data-run-response="${runId}"] [data-question] form`);
+      await expect(waiting).toBeAttached();
+      await expect(asked).toHaveCount(0);
       await expect(key).toBeFocused();
       await expect(key).toHaveValue('fixture-secret');
       expect(await original?.evaluate((node) => node.isConnected)).toBe(true);

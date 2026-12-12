@@ -1,6 +1,7 @@
 import { ApiError } from '@corral/client';
 import type { useNavigate } from '@tanstack/react-router';
 import type { useTranslations } from 'use-intl';
+import { projectsChanged } from '../projects.ts';
 import type { ProjectAutomationClient } from './automation.ts';
 
 export async function openPrReview(
@@ -14,6 +15,7 @@ export async function openPrReview(
     commandId: `review_${crypto.randomUUID().replaceAll('-', '')}`,
     number,
   });
+  projectsChanged();
   onOpened?.();
   await navigate({
     to: '/sessions/$sessionId',
@@ -39,8 +41,6 @@ export function prReviewFailure(
       return t('prReviewFork');
     if (code === 'CAPABILITY_DENIED' && message.includes('GitHub origin'))
       return t('prReviewNotGithub', { remote: 'origin' });
-    if (code === 'CAPABILITY_DENIED' && message.includes('Trust the project'))
-      return t('prReviewUntrusted');
     if (code === 'TARGET_NOT_FOUND')
       return message.includes('project folder')
         ? t('prReviewNoFolder')

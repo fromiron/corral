@@ -1,4 +1,6 @@
 import type { WorkSession } from '@corral/core';
+import { readCrewMode } from './crewSelection.ts';
+import { readComposerDraft } from './sessionDraft.ts';
 
 // The project's "new conversation" details (name, purpose, team, completion criteria),
 // remembered in this browser until a conversation starts with them.
@@ -6,7 +8,7 @@ import type { WorkSession } from '@corral/core';
 export interface NewSessionDraft {
   title: string;
   objective: string;
-  /** A saved Corral's id, `template:<id>` for a suggested team, or '' for auto. */
+  /** A saved Corral's id, `template:<id>`, `auto:` for automatic Crew, or '' for no Crew. */
   corralId: string;
   /** Completion criteria as typed, one per line; trimmed and filtered only when sent. */
   criteria: string;
@@ -49,13 +51,22 @@ export function latestEmptySession<T extends WorkSession>(sessions: readonly T[]
       !session.objective.trim() &&
       !session.criteria?.length &&
       session.corralId === null &&
+      readCrewMode(session.sessionId) === 'none' &&
       !session.archivedAt &&
       !session.triage?.settled &&
       !session.meeting &&
-      !session.parentSessionId,
+      !session.parentSessionId &&
+      !hasDraft(session.sessionId),
   );
   return empty.reduce<T | null>(
     (latest, session) => (!latest || session.updatedAt > latest.updatedAt ? session : latest),
     null,
+  );
+}
+
+function hasDraft(sessionId: string) {
+  const draft = readComposerDraft(sessionId);
+  return Boolean(
+    draft.text || draft.attachments?.length || draft.images?.length || draft.references.length,
   );
 }

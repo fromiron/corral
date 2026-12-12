@@ -12,6 +12,8 @@ import { dirname } from 'node:path';
 import type { CatalogDiscovery } from '@corral/adapter-acp';
 import {
   AcpConfigOption,
+  type AcpProtocolPreference,
+  AcpProtocolVersion,
   CatalogAttemptFailure,
   CatalogWarning,
   ConfirmedSetting,
@@ -26,6 +28,7 @@ const Reported = z.strictObject({
   state: z.enum(['reported', 'unsupported']),
   observedAt: z.iso.datetime(),
   agentVersion: z.string().max(64).nullable(),
+  protocolVersion: AcpProtocolVersion.optional(),
   modelConfigId: z.string().max(100).nullable(),
   defaultModelId: z.string().max(200).nullable(),
   models: z.array(ExternalAgentCatalogModel).max(200),
@@ -48,9 +51,22 @@ export const catalogKey = (scope: {
   executable: string;
   args: readonly string[];
   binding: string;
+  protocolPreference?: AcpProtocolPreference | undefined;
+  environment?: readonly { name: string; value: string | null }[] | undefined;
 }) =>
   createHash('sha256')
-    .update(JSON.stringify([scope.workspace, scope.executable, scope.args, scope.binding]))
+    .update(
+      JSON.stringify([
+        scope.workspace,
+        scope.executable,
+        scope.args,
+        scope.binding,
+        ...(scope.environment?.length ? [scope.environment] : []),
+        ...(scope.protocolPreference && scope.protocolPreference !== 'v1'
+          ? [scope.protocolPreference]
+          : []),
+      ]),
+    )
     .digest('hex');
 
 const LOCK_STALE_MS = 10_000;
@@ -140,6 +156,7 @@ export class ExternalAgentCatalogCache {
               state: result.status,
               observedAt: at,
               agentVersion: result.agentVersion,
+              protocolVersion: result.protocolVersion,
               modelConfigId: result.modelConfigId,
               defaultModelId: result.defaultModelId,
               models: result.models,
@@ -169,6 +186,9 @@ export class ExternalAgentCatalogCache {
 export function observedOf(agent: ExternalAgent, entry: Entry | null): ExternalAgentObserved {
   const reported = entry?.reported ?? null;
   const failure = entry?.failure ?? null;
+  const protocolVersion =
+    reported?.protocolVersion ??
+    (reported && (agent.protocolPreference ?? 'v1') === 'v1' ? 1 : null);
   return {
     binary:
       agent.probeState === 'not_checked'
@@ -188,6 +208,7 @@ export function observedOf(agent: ExternalAgent, entry: Entry | null): ExternalA
       state: failure ? 'failed' : (reported?.state ?? 'not_queried'),
       observedAt: reported?.observedAt ?? null,
       agentVersion: reported?.agentVersion ?? null,
+      protocolVersion,
       modelConfigId: reported?.modelConfigId ?? null,
       defaultModelId: reported?.defaultModelId ?? null,
       models: reported?.models ?? [],

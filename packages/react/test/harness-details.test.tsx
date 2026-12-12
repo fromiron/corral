@@ -116,6 +116,28 @@ it('shows the pinned resource and unmanaged call evidence, and leaves each reque
         management: 'unmanaged_native',
       },
     },
+    ...(['read', 'execute'] as const).flatMap((kind, index) => [
+      {
+        type: 'tool.requested',
+        executionId: 'exec_1',
+        payload: {
+          executionId: 'exec_1',
+          toolCallId: `tool_acp_${index}`,
+          name: `external_${kind}`,
+          validatedArgs: { kind },
+        },
+      },
+      {
+        type: 'tool.started',
+        executionId: 'exec_1',
+        payload: {
+          executionId: 'exec_1',
+          toolCallId: `tool_acp_${index}`,
+          effectId: `effect_acp_${index}`,
+          management: 'driver_reported',
+        },
+      },
+    ]),
   ].map((event, i) =>
     RunEvent.parse({ ...envelope, eventId: `event_${i}`, runSeq: i + 1, ...event }),
   );
@@ -149,6 +171,11 @@ it('shows the pinned resource and unmanaged call evidence, and leaves each reque
   expect(screen.queryByText('1'.repeat(64))).toBeNull();
   expect(screen.queryByText(/Model requests/)).toBeNull();
   expect(screen.getByText(/echo.*Unmanaged native/)).toBeInTheDocument();
+  const reported = screen.getAllByText(messages.Harness.agentReported);
+  expect(reported).toHaveLength(1);
+  const rows = within(reported[0]!.closest('details')!).getAllByRole('listitem');
+  expect(rows.map((row) => row.textContent)).toEqual(['read · exec_1', 'execute · exec_1']);
+  expect(screen.queryByText(/external_read.*Unmanaged native/)).toBeNull();
   expect(screen.getByText('Run · one-time · r3')).toBeInTheDocument();
   expect(screen.getByText('MCP connections: issues')).toBeInTheDocument();
   expect(screen.getByText('Allowed tool names: echo, mcp__issues__search')).toBeInTheDocument();

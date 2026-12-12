@@ -70,10 +70,6 @@ test('session file preview isolates cookies, reads refreshed assets and closes i
     const folder = await openFolderSettings(page);
     await folder.getByLabel('Path on this computer').fill(original);
     await folder.getByRole('button', { name: 'Link folder' }).click();
-    const trust = folder.getByRole('switch', { name: /Trust this repository/ });
-    await expect(trust).toBeVisible();
-    await trust.click();
-    await expect(trust).toBeChecked();
     await closeSettings(page);
     await newConversation(page);
     await expect(page).toHaveURL(/\/sessions\/session_/);
@@ -154,7 +150,7 @@ test.describe('run-owned previews', () => {
     let previewUrl = '';
     const tool = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
       fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: 'toolUse' });
-    // the session's lead works in the built-in work style of a trusted folder, so it
+    // the session's lead works in the built-in work style of a linked folder, so it
     // can preview without a chosen work style, and it answers with its final reply.
     corral.fake?.setResponses([
       tool('preview_file', { path: 'index.html' }),
@@ -222,9 +218,6 @@ test.describe('run-owned previews', () => {
       const folder = await openFolderSettings(page);
       await folder.getByLabel('Path on this computer').fill(original);
       await folder.getByRole('button', { name: 'Link folder' }).click();
-      const trust = folder.getByRole('switch', { name: /Trust this repository/ });
-      await trust.click();
-      await expect(trust).toBeChecked();
       await closeSettings(page);
       await newConversation(page);
       await expect(page).toHaveURL(/\/sessions\/session_/);

@@ -2,7 +2,8 @@ import type { AutoModelChoice } from '@corral/contracts';
 import type { CorralSummary } from '@corral/core';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useRef, useState } from 'react';
-import { expect, fn, within } from 'storybook/test';
+import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
+import { savedCrew } from '../../../../apps/studio/src/workbench/crewSelection.ts';
 import { AdvisorControl } from '../../../../apps/studio/src/workbench/session/composer/AdvisorControl.tsx';
 import {
   ComposerCard,
@@ -16,10 +17,8 @@ import {
 import type { ProfileInfo } from '../../../../apps/studio/src/workbench/useModels.ts';
 import { OverviewStoryRouter } from '../../../../apps/studio/src/workbench/widgets/OverviewWidgets.story-fixture.tsx';
 
-// composer-flow.md "화면 틀": the tool line keeps one line's height whatever it holds. Short of
-// room the key hint leaves whole, then what was not chosen gives its name up for a mark, then the
-// model's name is cut: the icon buttons keep their square, and the chip gives way before a chosen
-// permission is cut, down to a stub that clips its own marks.
+// composer-flow.md "화면 틀" and "전송": shortcuts appear on demand. The model can shrink,
+// but icon buttons keep their square and a chosen permission keeps its name.
 
 const LONG = 'provider-a/reasoning-model-2026-10-preview-with-long-context';
 
@@ -37,11 +36,9 @@ function profilesNamed(label: string): ProfileInfo[] {
 
 const target: SendTarget = {
   badge: null,
-  row: 'noTarget',
-  keys: { send: 'queue', interrupt: 'queue', queue: 'queue' },
   meaning: 'Next request',
   menu: null,
-  sendDisabled: true,
+  sendDisabled: false,
   send: () => {},
 };
 
@@ -92,15 +89,13 @@ function ToolLine({
               <TeamChoice
                 projectId="project"
                 team={corral}
-                teamMode="none"
+                selection={corral ? savedCrew(corral.corralId) : 'none'}
                 corrals={corral ? [corral] : []}
-                isAuto={false}
                 policyChosen={policy !== undefined}
                 disabled={false}
                 open={false}
                 onOpenChange={() => {}}
-                onTeamMode={() => {}}
-                onTeam={() => {}}
+                onSelect={() => {}}
               />
               <AdvisorControl
                 value={null}
@@ -122,6 +117,7 @@ function ToolLine({
               intent="next"
               showModel
               browserMode={false}
+              externalAgents={false}
               autoChoice={choice}
               profiles={profiles}
               busy={false}
@@ -168,21 +164,21 @@ function parts(canvasElement: HTMLElement) {
     advisor: canvasElement.querySelector('[data-slot="composer-advisor"]')?.getBoundingClientRect(),
     model: model.getBoundingClientRect(),
     name: model.querySelector<HTMLElement>('[data-slot="model-picker-name"]'),
-    hint: canvasElement.querySelector('[data-slot="composer-keys"]')?.getBoundingClientRect(),
+    send: canvas.getByRole('button', { name: 'Send' }),
   };
 }
 
-/** Each icon button keeps its square, and the hint that cannot show whole takes no width. */
+/** The keyboard shortcut never competes for space with the visible controls. */
 function expectNeighboursHold(canvasElement: HTMLElement) {
   expect(window.matchMedia('(min-width: 40rem)').matches).toBe(true);
-  const { attach, advisor, model, name, hint } = parts(canvasElement);
+  const { attach, advisor, model, name, send } = parts(canvasElement);
   expect(attach.width).toBeCloseTo(attach.height, 0);
   expect(advisor?.width).toBeCloseTo(advisor?.height ?? 0, 0);
   expect(model.height).toBeLessThanOrEqual(attach.height);
   expect(name?.title).toBe(LONG);
-  // The name is cut, so the hint has given its room up entirely.
   expect(name?.scrollWidth).toBeGreaterThan(name?.clientWidth ?? 0);
-  expect(hint?.width ?? -1).toBeLessThan(1);
+  expect(canvasElement).not.toHaveTextContent(/Enter|↵/);
+  expect(send.getBoundingClientRect().top).toBeCloseTo(attach.top, 0);
   return { name };
 }
 
@@ -233,15 +229,20 @@ export const ChosenPolicyKeepsItsName: Story = {
 export const ShortNameShowsTheHint: Story = {
   args: { name: 'Model A' },
   play: async ({ canvasElement }) => {
-    const { attach, name, hint } = parts(canvasElement);
+    const { attach, name, send } = parts(canvasElement);
     expect(attach.width).toBeCloseTo(attach.height, 0);
     expect(name?.scrollWidth).toBeLessThanOrEqual(name?.clientWidth ?? 0);
-    expect(hint?.width ?? 0).toBeGreaterThan(20);
-    // The hint sits whole on its first line, inside its box.
-    const keys = canvasElement.querySelector('[data-slot="composer-keys-hint"]');
-    const shown = keys?.getBoundingClientRect();
-    expect(shown?.top).toBeCloseTo(hint?.top ?? -1, 0);
-    expect(shown?.right ?? 0).toBeLessThanOrEqual((hint?.right ?? 0) + 0.5);
+    expect(send).toBeDisabled();
+    await userEvent.type(within(canvasElement).getByRole('textbox', { name: 'Request' }), 'Ask');
+    expect(send).toBeEnabled();
+    expect(send).toHaveAccessibleDescription('Next request');
+    expect(canvasElement).not.toHaveTextContent(/Enter|↵/);
+    await userEvent.hover(send);
+    const tip = await within(canvasElement.ownerDocument.body).findByRole('tooltip');
+    expect(tip).toHaveTextContent('Next request');
+    await waitFor(() => expect(within(tip).getByText('Enter')).toBeVisible());
+    await userEvent.unhover(send);
+    await waitFor(() => expect(tip).not.toBeInTheDocument());
   },
 };
 

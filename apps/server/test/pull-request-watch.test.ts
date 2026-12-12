@@ -1,19 +1,38 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PullRequestWakeEvent } from '@corral/contracts';
-import type { NewSessionEntry, SessionResult, WorkSession } from '@corral/core';
+import {
+  DEFAULT_PR_BODY_SETTINGS,
+  OBSERVATION_KEYS,
+  PR_BLOCK_START,
+  type PrBlockInput,
+  type PrBodySettings,
+  PullRequestWakeEvent,
+  type RunResultBundle,
+} from '@corral/contracts';
+import {
+  type NewSessionEntry,
+  renderPrBlock,
+  type SessionResult,
+  type WorkSession,
+} from '@corral/core';
 import { type Db, MIGRATIONS, openDatabase, SqliteCorralRepository } from '@corral/storage-sqlite';
 import { FakeClock, Gate } from '@corral/testkit';
 import { expect, it, vi } from 'vitest';
+import { PrBlockInputs } from '../src/pull-requests/block-inputs.ts';
+import { PrBodyWriter } from '../src/pull-requests/body.ts';
+import type { RecordedChecks } from '../src/pull-requests/evidence.ts';
+import type { GhResult } from '../src/pull-requests/gh.ts';
 import {
   PullRequestWatcher,
+  type PullRequestWatcherDeps,
   readWatchedPullRequest,
   type WatchedPr,
 } from '../src/pull-requests/watch.ts';
 import { SessionSearch } from '../src/session-search.ts';
 import { SessionTriage } from '../src/session-triage.ts';
+import { drawn, scriptedBlock } from './fixtures/pr-block.ts';
 
 // docs/specs/features/pull-requests.md 감시·깨우기·확인 필요, with a real store and fake timers.
 
@@ -53,6 +72,7 @@ async function setup(
     startedFirst?: boolean;
     db?: Db;
     sessionId?: string;
+    body?: PullRequestWatcherDeps['body'];
   } = {},
 ) {
   const db = options.db ?? openDatabase(':memory:');
@@ -119,6 +139,7 @@ async function setup(
     },
     branch: async () => branch,
     queued,
+    ...(options.body ? { body: options.body } : {}),
   });
   const sweep = async () => {
     const fire = timers.shift();
@@ -168,7 +189,7 @@ it('arms no sweep while nothing is watched', async () => {
   expect(f.timers).toHaveLength(0);
 });
 
-it('keeps legacy wake limits, Inbox attention and the queued wake on the first background refresh after migration', async () => {
+it('fills a legacy watch and keeps its queued wake on the first background refresh after migration, dropping the retired wake limit', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'corral-pr-watch-migration-'));
   const path = join(directory, 'state.db');
   const Database = createRequire(import.meta.resolve('@corral/storage-sqlite'))(
@@ -207,25 +228,29 @@ it('keeps legacy wake limits, Inbox attention and the queued wake on the first b
       entry.entryId,
       '2026-11-24T00:00:00.000Z',
     );
+    db.prepare(`INSERT INTO pull_request_wake_events (session_id, number, at, outcome, reason,
+      head_sha, next_head_sha, changes_json, checks_json, entry_id)
+      VALUES (?, 12, '2026-11-24T00:00:00.000Z', 'skipped', 'wake_limit', ?, NULL, '["checks_failed"]', '["test"]', NULL)`).run(
+      legacy.sessionId,
+      HEAD_A,
+    );
     legacy.watcher.close();
     db.close();
 
     db = openDatabase(path);
-    const watch = db.prepare(
-      'SELECT wakes,needs,pending_entry,started_at,copy_generation,repository,associated_head_sha FROM pull_request_watches WHERE session_id=?',
-    );
+    const watch = db.prepare('SELECT * FROM pull_request_watches WHERE session_id=?');
     expect(watch.get(legacy.sessionId)).toMatchObject({
-      wakes: 3,
+      needs: null,
       copy_generation: null,
       repository: null,
     });
+    expect(watch.get(legacy.sessionId)).not.toHaveProperty('wakes');
     const resumed = await setup({ db, sessionId: legacy.sessionId, started: false });
     try {
       resumed.set(pr({ statusCheckRollup: failing('test') }));
       await resumed.watcher.onRunEnded(legacy.sessionId);
-      expect(watch.get(legacy.sessionId)).toEqual({
-        wakes: 3,
-        needs: 'wakes_stopped',
+      expect(watch.get(legacy.sessionId)).toMatchObject({
+        needs: null,
         pending_entry: entry.entryId,
         started_at: '2026-11-24T00:00:00.000Z',
         copy_generation: 1,
@@ -237,8 +262,9 @@ it('keeps legacy wake limits, Inbox attention and the queued wake on the first b
       expect(session.entries).toEqual([entry]);
       expect(readWatchedPullRequest(db, session.sessionId)).toMatchObject({
         number: 12,
-        reason: 'wakes_stopped',
+        reason: null,
       });
+      expect(resumed.watcher.wakeLog(legacy.sessionId, 12)).toEqual([]);
     } finally {
       resumed.watcher.close();
     }
@@ -313,11 +339,10 @@ it('does not carry a migrated watch across repositories when a fork reuses branc
       expect(
         db
           .prepare(
-            'SELECT wakes,needs,pending_entry,repository,url FROM pull_request_watches WHERE session_id=?',
+            'SELECT needs,pending_entry,repository,url FROM pull_request_watches WHERE session_id=?',
           )
           .get(legacy.sessionId),
       ).toEqual({
-        wakes: 0,
         needs: null,
         pending_entry: null,
         repository: 'other-team/widgets',
@@ -545,7 +570,7 @@ it('records a closed PR dropping its waiting wake, and nothing for a baseline or
   ]);
 });
 
-it('records the three-wake limit until the person sends a request', async () => {
+it('wakes for a new failure on every new head, the fourth in a row included', async () => {
   const f = await setup();
   await f.watcher.onRunEnded(f.sessionId);
   const heads = ['1', '2', '3', '4'].map((digit) => digit.repeat(40));
@@ -556,22 +581,75 @@ it('records the three-wake limit until the person sends a request', async () => 
       if (wake.state === 'queued')
         await f.repository.updateSessionEntry(f.sessionId, wake.entryId, { state: 'started' });
   }
-  expect(await f.wakes()).toHaveLength(3);
+  expect(await f.wakes()).toHaveLength(4);
   expect(f.watcher.wakeLog(f.sessionId, 12)[0]).toMatchObject({
-    outcome: 'skipped',
-    reason: 'wake_limit',
+    outcome: 'woke',
+    reason: 'new_change',
     headSha: '4'.repeat(40),
     checks: ['test'],
   });
-  expect(readWatchedPullRequest(f.db, f.sessionId)).toMatchObject({
-    number: 12,
-    reason: 'wakes_stopped',
-  });
-  f.watcher.onPersonRequest(f.sessionId);
   expect(readWatchedPullRequest(f.db, f.sessionId)).toMatchObject({ number: 12, reason: null });
-  f.set(pr({ headRefOid: '5'.repeat(40), statusCheckRollup: failing('test') }));
+});
+
+const run = (
+  name: string,
+  conclusion: string,
+  times: { startedAt?: string; completedAt?: string },
+  status = 'COMPLETED',
+) => ({
+  __typename: 'CheckRun',
+  name,
+  workflowName: name === 'deploy' ? 'Deploy' : 'CI',
+  status,
+  conclusion,
+  detailsUrl: `https://ci/${name}`,
+  ...times,
+});
+
+it('takes a cancelled check that a newer run of it on the same head replaced as no failure', async () => {
+  const f = await setup();
+  await f.watcher.onRunEnded(f.sessionId);
+  const replaced = run('test', 'CANCELLED', {
+    startedAt: '2026-11-25T00:00:00Z',
+    completedAt: '2026-11-25T00:01:00Z',
+  });
+  const cancelledAlone = run('deploy', 'CANCELLED', {
+    startedAt: '2026-11-25T00:00:00Z',
+    completedAt: '2026-11-25T00:02:00Z',
+  });
+  f.set(
+    pr({
+      statusCheckRollup: [
+        replaced,
+        run('test', '', { startedAt: '0001-01-01T00:00:00Z' }, 'QUEUED'),
+        cancelledAlone,
+      ],
+    }),
+  );
   await f.sweep();
-  expect(await f.wakes()).toHaveLength(4);
+  expect(f.watcher.wakeLog(f.sessionId, 12)).toMatchObject([
+    { outcome: 'woke', checks: ['deploy'] },
+  ]);
+  for (const wake of await f.wakes())
+    await f.repository.updateSessionEntry(f.sessionId, wake.entryId, { state: 'started' });
+  f.set(
+    pr({
+      statusCheckRollup: [
+        replaced,
+        run('test', 'FAILURE', {
+          startedAt: '2026-11-25T00:01:00Z',
+          completedAt: '2026-11-25T00:04:00Z',
+        }),
+        cancelledAlone,
+      ],
+    }),
+  );
+  await f.sweep();
+  expect(f.watcher.wakeLog(f.sessionId, 12)[0]).toMatchObject({
+    outcome: 'woke',
+    checks: ['test'],
+  });
+  expect(await f.wakes()).toHaveLength(2);
 });
 
 it('moves on only once the wake is saved', async () => {
@@ -599,6 +677,8 @@ it('records why the watch cannot wake without a prior start choice', async () =>
   expect(f.watcher.wakeLog(f.sessionId, 12)).toMatchObject([
     { outcome: 'skipped', reason: 'no_start' },
   ]);
+  f.watcher.onPersonRequest(f.sessionId);
+  expect(readWatchedPullRequest(f.db, f.sessionId)).toMatchObject({ number: 12, reason: null });
 });
 
 it('retains the observed review and comment reason until the PR screen reads it', async () => {
@@ -859,4 +939,555 @@ it('finishes an in-flight PR read after server shutdown without writing a watch 
   f.db.close();
   pending.open();
   await expect(read).resolves.toBeUndefined();
+});
+
+const TREE_A = 'c'.repeat(40);
+const TREE_B = 'd'.repeat(40);
+const blockInput = (verdict: 'passed' | 'failed' | 'running' | 'not_run'): PrBlockInput => ({
+  v: 1,
+  asOf: '2026-11-25T00:00:00.000Z',
+  testing: {
+    state: 'ready',
+    value: { tree: TREE_A, checks: [{ label: 'unit', verdict, elsewhere: null }] },
+  },
+  proofBrief: { state: 'missing', reason: 'not_recorded' },
+  attempt: { state: 'missing', reason: 'no_group' },
+  files: { state: 'ready', value: [] },
+  claims: { state: 'missing', reason: 'not_reported' },
+  howItRan: { state: 'missing', reason: 'not_recorded' },
+  summaryOrigin: null,
+});
+
+async function bodies(
+  options: { body?: string; headSha?: string; hang?: Gate; workflow?: string } = {},
+) {
+  const remote = { body: options.body ?? '', headRefOid: options.headSha ?? HEAD_A };
+  const state = {
+    settings: { ...DEFAULT_PR_BODY_SETTINGS } as PrBodySettings,
+    input: blockInput('running') as PrBlockInput | null,
+    edit: null as GhResult | null,
+    report: null as (() => Promise<void>) | null,
+  };
+  const calls: string[] = [];
+  const data = mkdtempSync(join(tmpdir(), 'corral-pr-body-'));
+  let writer: PrBodyWriter | null = null;
+  const pending: Promise<unknown>[] = [];
+  const f = await setup({
+    body: (sessionId, target) => {
+      if (writer) pending.push(writer.sweep(sessionId, target));
+    },
+  });
+  writer = new PrBodyWriter({
+    db: f.db,
+    now: () => '2026-11-25T00:00:00.000Z',
+    dataDir: data,
+    block: scriptedBlock,
+    settings: async () => state.settings,
+    copy: () => ({ worktree: '/copy' }),
+    git: async (_root, args) =>
+      args[0] === 'ls-tree' && options.workflow
+        ? '.github/workflows/ci.yml\0'
+        : args[0] === 'show'
+          ? (options.workflow ?? '')
+          : '',
+    input: async () => ({ input: state.input, prPaths: [], headTree: TREE_A }),
+    report: async () => state.report?.(),
+    gh: async (args) => {
+      calls.push(args.slice(0, 2).join(' '));
+      if (args[1] === 'view') {
+        if (options.hang) await options.hang.wait();
+        return { code: 0, stdout: JSON.stringify(remote) };
+      }
+      if (state.edit) return state.edit;
+      remote.body = readFileSync(args[args.indexOf('--body-file') + 1] ?? '', 'utf8');
+      return { code: 0, stdout: '' };
+    },
+  });
+  const settle = async () => {
+    await Promise.all(pending.splice(0));
+  };
+  return {
+    ...f,
+    remote,
+    state,
+    calls,
+    writer,
+    dataDir: data,
+    edits: () => calls.filter((call) => call === 'pr edit').length,
+    written: () =>
+      f.db
+        .prepare(
+          'SELECT head_sha, edits_at_head, state FROM pull_request_body_writes WHERE session_id=? AND number=12',
+        )
+        .get(f.sessionId) as { head_sha: string; edits_at_head: number; state: string } | undefined,
+    push: async (headSha: string) => {
+      remote.headRefOid = headSha;
+      f.set(pr({ headRefOid: headSha }));
+      await f.sweep();
+      await settle();
+    },
+    again: async () => {
+      await f.sweep();
+      await settle();
+    },
+    close: () => {
+      f.watcher.close();
+      f.db.close();
+      rmSync(data, { recursive: true, force: true });
+    },
+  };
+}
+const blockAt = (headSha: string, settings = DEFAULT_PR_BODY_SETTINGS) =>
+  drawn(blockInput('running'), settings, headSha);
+
+it('rewrites only the block on a new head and keeps the person text around it', async () => {
+  const f = await bodies({ body: `## Summary\n\nMine.\n\n${blockAt(HEAD_A)}\n\nAdded on GitHub.` });
+  await f.screen(pr());
+  f.writer.opened(f.sessionId, 12, {
+    headSha: HEAD_A,
+    block: blockAt(HEAD_A),
+    input: f.state.input,
+  });
+  await f.again();
+  expect(f.calls).toEqual([]);
+
+  await f.push(HEAD_B);
+  expect(f.edits()).toBe(1);
+  expect(f.remote.body).toBe(`## Summary\n\nMine.\n\n${blockAt(HEAD_B)}\n\nAdded on GitHub.`);
+  expect(f.written()).toEqual({ head_sha: HEAD_B, edits_at_head: 1, state: 'written' });
+  expect(await f.wakes()).toEqual([]);
+  expect(readdirSync(f.dataDir)).toEqual([]);
+  f.close();
+});
+
+it('writes a head at most twice, never for an unchanged input, and never because a switch was saved', async () => {
+  const f = await bodies({ body: blockAt(HEAD_A) });
+  await f.screen(pr());
+  f.writer.opened(f.sessionId, 12, {
+    headSha: HEAD_A,
+    block: blockAt(HEAD_A),
+    input: f.state.input,
+  });
+
+  f.state.settings = { ...DEFAULT_PR_BODY_SETTINGS, attempts: false };
+  await f.again();
+  expect(f.calls).toEqual([]);
+
+  for (const verdict of ['passed', 'failed', 'not_run'] as const) {
+    f.state.input = blockInput(verdict);
+    await f.again();
+  }
+  expect(f.edits()).toBe(2);
+  expect(f.written()).toMatchObject({ head_sha: HEAD_A, edits_at_head: 2 });
+  expect(f.remote.body).not.toContain('| Attempt |');
+  expect(f.remote.body).toContain('"failed"');
+
+  const before = f.calls.length;
+  await f.again();
+  expect(f.calls).toHaveLength(before);
+
+  await f.push(HEAD_B);
+  expect(f.edits()).toBe(3);
+  expect(f.remote.body).toContain(`head ${HEAD_B.slice(0, 7)}`);
+  expect(f.remote.body).not.toContain('| Attempt |');
+
+  f.state.settings = { ...DEFAULT_PR_BODY_SETTINGS, rewriteOnNewHead: false };
+  const quiet = f.calls.length;
+  await f.push('e'.repeat(40));
+  expect(f.calls).toHaveLength(quiet);
+  expect(f.remote.body).toContain(`head ${HEAD_B.slice(0, 7)}`);
+  f.close();
+});
+
+it('never touches a PR without markers until the person adds the block, once and without asking', async () => {
+  const f = await bodies({ body: 'Opened on GitHub.' });
+  await f.screen(pr());
+  await f.again();
+  expect(f.calls).toEqual(['pr view']);
+  expect(f.written()).toMatchObject({ state: 'no_markers' });
+  await f.push(HEAD_B);
+  expect(f.calls).toEqual(['pr view']);
+  expect(f.remote.body).toBe('Opened on GitHub.');
+
+  const target = f.watcher.bodyTarget(f.sessionId);
+  if (!target) throw new Error('not watched');
+  expect(await f.writer.insert(f.sessionId, target)).toBe('written');
+  expect(f.edits()).toBe(1);
+  expect(f.remote.body).toBe(`Opened on GitHub.\n\n${blockAt(HEAD_B)}`);
+  expect(await f.writer.insert(f.sessionId, target)).toBe('written');
+  expect(f.edits()).toBe(1);
+  expect(await f.wakes()).toEqual([]);
+
+  f.state.settings = {
+    ...DEFAULT_PR_BODY_SETTINGS,
+    testing: false,
+    proofBrief: false,
+    evidence: false,
+  };
+  const off = await bodies({ body: 'Opened on GitHub.' });
+  off.state.settings = f.state.settings;
+  await off.screen(pr());
+  await off.again();
+  const offTarget = off.watcher.bodyTarget(off.sessionId);
+  if (!offTarget) throw new Error('not watched');
+  expect(await off.writer.insert(off.sessionId, offTarget)).toBe('no_markers');
+  expect(off.edits()).toBe(0);
+  off.close();
+  f.close();
+});
+
+it('stops for good once the markers are deleted or broken', async () => {
+  const f = await bodies({ body: blockAt(HEAD_A) });
+  await f.screen(pr());
+  f.writer.opened(f.sessionId, 12, {
+    headSha: HEAD_A,
+    block: blockAt(HEAD_A),
+    input: f.state.input,
+  });
+  f.remote.body = 'The person removed the block.';
+  await f.push(HEAD_B);
+  expect(f.written()).toMatchObject({ state: 'no_markers' });
+  const calls = f.calls.length;
+  await f.push('e'.repeat(40));
+  expect(f.calls).toHaveLength(calls);
+  expect(f.edits()).toBe(0);
+  f.close();
+
+  const broken = await bodies({ body: blockAt(HEAD_A) });
+  await broken.screen(pr());
+  broken.writer.opened(broken.sessionId, 12, {
+    headSha: HEAD_A,
+    block: blockAt(HEAD_A),
+    input: broken.state.input,
+  });
+  broken.remote.body = `${PR_BLOCK_START}\nhalf`;
+  await broken.push(HEAD_B);
+  expect(broken.written()).toMatchObject({ state: 'section_removed' });
+  const target = broken.watcher.bodyTarget(broken.sessionId);
+  if (!target) throw new Error('not watched');
+  expect(await broken.writer.insert(broken.sessionId, target)).toBe('section_removed');
+  await broken.push('e'.repeat(40));
+  expect(broken.edits()).toBe(0);
+  expect(broken.remote.body).toBe(`${PR_BLOCK_START}\nhalf`);
+  broken.close();
+});
+
+it('records a denied body edit without a retry on that head, a card or a wake', async () => {
+  const f = await bodies({ body: blockAt(HEAD_A) });
+  await f.screen(pr());
+  f.writer.opened(f.sessionId, 12, {
+    headSha: HEAD_A,
+    block: blockAt(HEAD_A),
+    input: f.state.input,
+  });
+  f.state.edit = { code: 1, stdout: '', stderr: 'GraphQL: Resource not accessible by integration' };
+  await f.push(HEAD_B);
+  expect(f.edits()).toBe(1);
+  expect(f.written()).toEqual({ head_sha: HEAD_B, edits_at_head: 0, state: 'body_write_denied' });
+  f.state.input = blockInput('passed');
+  await f.again();
+  await f.again();
+  expect(f.edits()).toBe(1);
+  expect(await f.wakes()).toEqual([]);
+  expect(f.queued).not.toHaveBeenCalled();
+  expect(((await f.repository.getSession(f.sessionId)) as WorkSession).entries).toHaveLength(1);
+  expect(readdirSync(f.dataDir)).toEqual([]);
+  f.close();
+});
+
+it('tries a new head again after an edit that failed without a denial, the input unchanged', async () => {
+  const f = await bodies({ body: blockAt(HEAD_A) });
+  await f.screen(pr());
+  f.writer.opened(f.sessionId, 12, {
+    headSha: HEAD_A,
+    block: blockAt(HEAD_A),
+    input: f.state.input,
+  });
+  f.state.edit = { code: 1, stdout: '', stderr: 'dial tcp: i/o timeout' };
+  await f.push(HEAD_B);
+  expect(f.edits()).toBe(1);
+  expect(f.remote.body).toBe(blockAt(HEAD_A));
+  expect(f.written()).toMatchObject({ head_sha: HEAD_B, edits_at_head: 0 });
+
+  f.state.edit = null;
+  await f.again();
+  expect(f.edits()).toBe(2);
+  expect(f.remote.body).toBe(blockAt(HEAD_B));
+  expect(f.written()).toEqual({ head_sha: HEAD_B, edits_at_head: 1, state: 'written' });
+
+  await f.again();
+  expect(f.edits()).toBe(2);
+  expect(await f.wakes()).toEqual([]);
+  f.close();
+});
+
+it('makes no automatic edit where a workflow reruns on an edited pull request', async () => {
+  const f = await bodies({
+    body: blockAt(HEAD_A),
+    workflow: 'on:\n  pull_request:\n    types: [opened, edited]\n',
+  });
+  await f.screen(pr());
+  f.writer.opened(f.sessionId, 12, {
+    headSha: HEAD_A,
+    block: blockAt(HEAD_A),
+    input: f.state.input,
+  });
+  await f.push(HEAD_B);
+  await f.again();
+  expect(f.calls).toEqual([]);
+  expect(f.written()).toMatchObject({ state: 'edited_listener' });
+  expect(f.remote.body).toBe(blockAt(HEAD_A));
+  f.close();
+});
+
+it('still writes the block when the evidence report cannot be uploaded', async () => {
+  const f = await bodies({ body: blockAt(HEAD_A) });
+  await f.screen(pr());
+  f.writer.opened(f.sessionId, 12, {
+    headSha: HEAD_A,
+    block: blockAt(HEAD_A),
+    input: f.state.input,
+  });
+  const report = vi.fn(async () => {
+    throw new Error('upload_failed');
+  });
+  f.state.report = report;
+  f.state.settings = { ...DEFAULT_PR_BODY_SETTINGS, reportCommit: true };
+  await f.push(HEAD_B);
+  expect(report).toHaveBeenCalledOnce();
+  expect(f.remote.body).toBe(blockAt(HEAD_B));
+  expect(f.written()).toMatchObject({ state: 'written' });
+  f.close();
+});
+
+it('does not hold a second session wake behind a hanging body read in the same sweep', async () => {
+  const hang = new Gate();
+  const f = await bodies({ body: blockAt(HEAD_A), hang });
+  const second = await f.repository.createSession({ projectId: 'default', title: 'Second' });
+  if (!second.ok) throw new Error(second.message);
+  const other = second.session.sessionId;
+  const started = await f.repository.addSessionEntry(other, {
+    intent: 'next',
+    state: 'started',
+    text: 'Second request',
+    start: START as unknown as NewSessionEntry['start'],
+  } as NewSessionEntry);
+  if (!started.ok) throw new Error(started.message);
+  await f.screen(pr());
+  await f.watcher.observe(
+    other,
+    {
+      branch: 'corral/login-fix',
+      base: 'main',
+      repo: 'acme/widgets',
+      head: HEAD_A,
+      copyGeneration: 1,
+    },
+    [pr()],
+    'screen',
+    pr(),
+  );
+  f.remote.headRefOid = HEAD_B;
+  f.set(pr({ headRefOid: HEAD_B, statusCheckRollup: failing('test') }));
+  await f.sweep();
+  const woken = async (id: string) =>
+    ((await f.repository.getSession(id)) as WorkSession).entries.filter(
+      (entry) => entry.pullRequest,
+    );
+  expect(await woken(f.sessionId)).toHaveLength(1);
+  expect(await woken(other)).toHaveLength(1);
+  expect(f.calls.filter((call) => call === 'pr view').length).toBeGreaterThan(0);
+  expect(f.edits()).toBe(0);
+  hang.open();
+  f.close();
+});
+
+it('stores one allow-listed input per end tree and leaves the run alone when the builder throws', async () => {
+  const f = await setup();
+  const changed = (path: string, provenance: 'managed_agent' | 'external_observed') => ({
+    path,
+    status: 'modified' as const,
+    additions: 1,
+    deletions: 0,
+    binary: false,
+    beforeBlob: null,
+    afterBlob: null,
+    provenance,
+  });
+  let bundle: () => RunResultBundle = () => {
+    throw new Error('bundle failed');
+  };
+  const diff = { names: ['README.md', 'src/a.ts'], headTree: TREE_A };
+  const checks = vi.fn(
+    (): RecordedChecks => ({
+      registered: [
+        { id: 'unit', name: 'unit ghp_0123456789abcdefghijklmnopqrstuvwxyz' },
+        { id: 'types', name: 'Types' },
+      ],
+      runsNewestFirst: [
+        { commandId: 'unit', name: 'unit', tree: TREE_A, state: 'running', verdict: null },
+        { commandId: 'unit', name: 'unit', tree: TREE_A, state: 'completed', verdict: 'pass' },
+      ],
+    }),
+  );
+  const inputs = new PrBlockInputs({
+    db: f.db,
+    bundle: async () => bundle(),
+    checks,
+    git: async (_root, args) =>
+      args[0] === 'rev-parse'
+        ? diff.headTree
+        : args[0] === 'merge-base'
+          ? HEAD_A
+          : diff.names.join('\0'),
+  });
+  f.db
+    .prepare(
+      `INSERT INTO runs (id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,
+         started_at,project_id,session_id) VALUES ('run_a','c','h','{}','succeeded',1,'{"artifacts":{}}',?,'default',?)`,
+    )
+    .run('2026-11-25T00:00:00.000Z', f.sessionId);
+  f.db
+    .prepare(
+      "INSERT INTO run_events (run_id, seq, event_id, type, event_json) VALUES ('run_a', 1, 'event_1', 'run.succeeded', ?)",
+    )
+    .run(JSON.stringify({ recordedAt: '2026-11-25T00:01:00.000Z', payload: {} }));
+
+  await expect(inputs.record('run_a', f.sessionId)).resolves.toBeUndefined();
+  expect(f.db.prepare('SELECT count(*) FROM pr_block_inputs').pluck().get()).toBe(0);
+  expect(f.db.prepare("SELECT status FROM runs WHERE id='run_a'").pluck().get()).toBe('succeeded');
+
+  bundle = () =>
+    ({
+      changes: {
+        kind: 'snapshot',
+        from: TREE_B,
+        to: TREE_A,
+        files: [
+          changed('src/a.ts', 'managed_agent'),
+          changed('/home/u/secret.txt', 'managed_agent'),
+        ],
+      },
+      observation: Object.fromEntries(OBSERVATION_KEYS.map((key) => [key, { level: 'observed' }])),
+    }) as unknown as RunResultBundle;
+  await inputs.record('run_a', f.sessionId);
+  const stored = f.db.prepare('SELECT end_tree, run_id, input_json FROM pr_block_inputs').all() as {
+    end_tree: string;
+    run_id: string;
+    input_json: string;
+  }[];
+  expect(stored).toMatchObject([{ end_tree: TREE_A, run_id: 'run_a' }]);
+  const kept = JSON.parse(stored[0]?.input_json ?? '{}') as PrBlockInput;
+  expect(kept.asOf).toBe('2026-11-25T00:01:00.000Z');
+  expect(kept.files).toEqual({
+    state: 'ready',
+    value: [
+      {
+        path: 'src/a.ts',
+        status: 'modified',
+        origin: 'write_tool',
+        attempt: null,
+        afterAttempt: false,
+      },
+    ],
+  });
+  expect(kept.attempt).toEqual({ state: 'missing', reason: 'no_group' });
+  expect(kept.claims).toEqual({ state: 'missing', reason: 'not_reported' });
+
+  f.db
+    .prepare(`INSERT INTO background_checks (id, session_id, run_id, tree, command_id,
+    config_revision, state, reason, enqueued_at, updated_at)
+    VALUES ('types_queue', ?, 'run_a', ?, 'types', 1, 'waiting', 'slots_held', ?, ?)`)
+    .run(f.sessionId, TREE_A, kept.asOf, kept.asOf);
+  const exact = await inputs.forHead(f.sessionId, '/copy', HEAD_A, 'main');
+  expect(exact.headTree).toBe(TREE_A);
+  expect(exact.prPaths).toEqual(['README.md', 'src/a.ts']);
+  expect(exact.input?.testing).toMatchObject({
+    state: 'ready',
+    value: { tree: TREE_A, checks: [{ verdict: 'passed' }, { verdict: 'queued' }] },
+  });
+
+  diff.headTree = TREE_B;
+  const later = await inputs.forHead(f.sessionId, '/copy', HEAD_B, 'main');
+  expect(later.input?.files).toEqual({
+    state: 'ready',
+    value: [
+      {
+        path: 'src/a.ts',
+        status: 'modified',
+        origin: 'unknown',
+        attempt: null,
+        afterAttempt: true,
+      },
+      {
+        path: 'README.md',
+        status: 'modified',
+        origin: 'unknown',
+        attempt: null,
+        afterAttempt: true,
+      },
+    ],
+  });
+  expect(later.input?.testing).toMatchObject({
+    value: {
+      tree: TREE_B,
+      checks: [{ verdict: 'not_run', elsewhere: 'passed' }, { verdict: 'not_run' }],
+    },
+  });
+
+  checks.mockImplementationOnce(() => {
+    throw new Error('checks unavailable');
+  });
+  const unavailable = await inputs.forHead(f.sessionId, '/copy', HEAD_B, 'main');
+  expect(unavailable.input?.testing).toEqual({ state: 'missing', reason: 'unavailable' });
+  expect(unavailable.input?.files).toEqual(later.input?.files);
+
+  const recorded = bundle();
+  bundle = () => ({
+    ...recorded,
+    claimReport: 'present',
+    claims: Array.from({ length: 9 }, (_, i) => ({
+      claimId: `claim_${i}`,
+      executionId: `exec_${i}`,
+      toolCallId: `tool_${i}`,
+      kind: 'tests',
+      text: 'Private claim body',
+      status: 'backed',
+      cites: [
+        {
+          ref: '/home/u/private.txt',
+          evidenceId: 'check_1',
+          outcome: 'pass_end',
+          lines: null,
+          linesValid: null,
+        },
+      ],
+    })),
+    checks: [
+      {
+        verificationId: 'check_1',
+        name: 'Unit ghp_0123456789abcdefghijklmnopqrstuvwxyz /home/u/private.txt',
+        commandId: 'unit',
+        configRevision: 1,
+        fingerprint: TREE_A.padEnd(64, 'a'),
+        tree: TREE_A,
+        state: 'completed',
+        verdict: 'pass',
+        match: 'end_tree',
+        matchesFinalTree: true,
+        qualifiesForRunEnd: false,
+      },
+    ],
+  });
+  await inputs.record('run_a', f.sessionId);
+  const withClaim = inputs.forTree(f.sessionId, TREE_A);
+  const markdown = renderPrBlock(withClaim, DEFAULT_PR_BODY_SETTINGS, {
+    headSha: HEAD_A,
+    prPaths: ['src/a.ts'],
+  });
+  expect(markdown).toContain('Claims: tests backed by `Unit');
+  expect(markdown?.match(/tests backed by/g)).toHaveLength(8);
+  expect(markdown).not.toMatch(/Private claim body|ghp_|\/home\/u|check_1/);
+  f.watcher.close();
+  f.db.close();
 });

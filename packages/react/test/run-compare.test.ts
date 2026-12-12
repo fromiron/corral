@@ -1,12 +1,20 @@
-import type { RunEvent } from '@corral/contracts';
+import type { RunEvent, RunResultBundle } from '@corral/contracts';
 import { applyEvent, emptyProjection } from '@corral/core';
 import { linearCorral } from '@corral/testkit';
+import { createTranslator } from 'use-intl';
 import { describe, expect, it } from 'vitest';
+import ko from '../src/messages/ko.json' with { type: 'json' };
 import {
+  attemptChecks,
+  attemptOrder,
+  attemptRepeats,
+  attemptUsage,
   compareRuns,
   definitionDifferences,
   forkShape,
+  foundAttempts,
   runCheckLines,
+  tokensLabel,
 } from '../src/run/compare.ts';
 import { projectionWith } from '../src/stories/fixtures.tsx';
 
@@ -249,4 +257,138 @@ it('reads where a fork began from its own record, not from the order the origina
   });
   expect(forkShape(plain, definition)).toMatchObject({ carried: [], filesFromThen: false });
   expect(forkShape(projectionWith({}), definition)).toBeNull();
+});
+
+describe('the attempts table', () => {
+  it('says how many requests reported no output tokens beside the total it knows', () => {
+    const projection = run({
+      runId: 'run_tokens',
+      modelCalls: {
+        known: {
+          modelCallId: 'known',
+          executionId: 'e',
+          finished: true,
+          usage: { outputTokens: 8120 },
+        },
+        silent: { modelCallId: 'silent', executionId: 'e', finished: true, usage: null },
+      } as never,
+    });
+    const t = createTranslator({ locale: 'ko', messages: ko, namespace: 'Attempts' });
+    const say = {
+      number: (value: number) => new Intl.NumberFormat('ko').format(value),
+      atLeast: (values: { total: number; unknown: number }) => t('tokensAtLeast', values),
+    };
+    expect(tokensLabel(attemptUsage(projection), say)).toBe('≥ 8,120 · 1개 모름');
+    expect(tokensLabel({ requests: 1, outputTokens: 8120, unknown: 0 }, say)).toBe('8,120');
+  });
+
+  it('puts attempts that did not start, did not succeed or have no confirmed end first, and a search keeps them', () => {
+    const rows = [
+      { id: 'ok', status: 'succeeded', text: 'alpha' },
+      { id: 'refused', status: null, text: 'beta' },
+      { id: 'other', status: 'succeeded', text: 'gamma' },
+      { id: 'failed', status: 'failed', text: 'delta' },
+      { id: 'unconfirmed', status: 'succeeded', ownerUnconfirmed: true, text: 'epsilon' },
+      { id: 'running', status: 'running', text: 'zeta' },
+    ];
+    const ordered = attemptOrder(rows);
+    expect(ordered.map((row) => row.id)).toEqual([
+      'refused',
+      'failed',
+      'unconfirmed',
+      'ok',
+      'other',
+      'running',
+    ]);
+    expect(foundAttempts(ordered, 'GAMMA').map((row) => row.id)).toEqual([
+      'refused',
+      'failed',
+      'unconfirmed',
+      'other',
+    ]);
+  });
+
+  it('numbers the runs of a model chosen more than once and leaves a model run once unnumbered', () => {
+    expect(attemptRepeats(['model-a', 'model-b', 'model-a', null])).toEqual([
+      { index: 1, total: 2 },
+      null,
+      { index: 2, total: 2 },
+      null,
+    ]);
+  });
+
+  it('counts only the verdicts on the tree the run ended with, and waits while a check of it is queued', () => {
+    const check = (name: string, verdict: 'pass' | 'fail', matchesFinalTree: boolean) =>
+      ({
+        commandId: name,
+        name,
+        state: 'completed',
+        verdict,
+        matchesFinalTree,
+      }) as RunResultBundle['checks'][number];
+    const changes = { kind: 'snapshot', from: 'a', to: 'b', files: [] } as const;
+    const ended = {
+      changes,
+      checkQueue: [],
+      checks: [
+        check('unit', 'fail', true),
+        check('lint', 'pass', true),
+        check('unit', 'pass', true),
+        check('lint', 'fail', true),
+        check('lint', 'pass', false),
+        {
+          ...check('lint', 'pass', true),
+          state: 'cancelled' as const,
+          verdict: 'not_evaluated' as const,
+        },
+        check('e2e', 'pass', false),
+      ],
+    };
+    expect(attemptChecks(ended, false)).toEqual({
+      kind: 'counts',
+      passed: 1,
+      failed: ['lint'],
+      total: 2,
+    });
+    expect(
+      attemptChecks(
+        {
+          ...ended,
+          checkQueue: [
+            { commandId: 'e2e', name: 'e2e', state: 'waiting', reason: 'run_live', attempts: 0 },
+          ],
+        },
+        false,
+      ),
+    ).toEqual({ kind: 'waiting' });
+    expect(attemptChecks(null, true)).toEqual({ kind: 'waiting' });
+    expect(
+      attemptChecks(
+        {
+          changes,
+          checks: [],
+          checkQueue: [
+            {
+              commandId: 'unit',
+              name: 'unit',
+              state: 'skipped',
+              reason: 'direct_mode',
+              attempts: 0,
+            },
+          ],
+        },
+        false,
+      ),
+    ).toEqual({ kind: 'skipped', reason: 'direct_mode' });
+    expect(
+      attemptChecks(
+        {
+          changes: { kind: 'unavailable', reason: 'snapshot_missing' },
+          checks: [],
+          checkQueue: [],
+        },
+        false,
+      ),
+    ).toEqual({ kind: 'no_record' });
+  });
 });

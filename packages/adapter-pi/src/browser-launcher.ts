@@ -98,7 +98,7 @@ try {
     const policy = ${JSON.stringify({
       origin: target.origin,
       pathPrefix: 'pathPrefix' in target ? target.pathPrefix : undefined,
-      webSocketOrigins: 'webSocketOrigins' in target ? target.webSocketOrigins : [],
+      webSocketOrigins: launch.kind === 'preview' ? launch.target.webSocketOrigins : [],
     })};
     const allowed = (value, websocket = false) => {
       const url = new URL(value);
@@ -120,6 +120,17 @@ try {
       if (!allowed(ws.url(), true)) return ws.close();
       ws.connectToServer();
     });
+    if (policy.webSocketOrigins.length) {
+      const pageSession = await context.newCDPSession(page);
+      const { targetInfo } = await pageSession.send('Target.getTargetInfo');
+      if (!targetInfo.browserContextId) throw new Error('Isolated preview context required');
+      await pageSession.send('Browser.setPermission', {
+        browserContextId: targetInfo.browserContextId,
+        origin: policy.origin,
+        permission: { name: 'loopback-network' },
+        setting: 'granted',
+      });
+    }
     context.on('page', child => child.on('download', download => { void download.cancel(); }));
     page.on('download', download => { void download.cancel(); });
   };`,

@@ -5,8 +5,12 @@ import { ShortcutTable } from '../../CommandPalette.tsx';
 import { DesktopAbout, DesktopWorkspace, desktop } from '../../desktop.tsx';
 import { LOCALES, useLocale } from '../../locale.tsx';
 import { useServices } from '../../services.tsx';
-import { formatChord, sendKeyLabel } from '../../shortcuts.ts';
-import { type SettingsSection, useSettingsNavigation } from '../../workbench/navigation.ts';
+import { formatChord, sendKeyLabel, sendKeyLabels } from '../../shortcuts.ts';
+import {
+  isProjectSection,
+  type SettingsSection,
+  useSettingsNavigation,
+} from '../../workbench/navigation.ts';
 import { changePreferences, usePreferences } from '../../workbench/preferences.ts';
 import { useSettingsSectionLabel } from '../../workbench/SettingsNavigation.tsx';
 import { useSettingsRowTarget } from '../../workbench/settingsRowTarget.ts';
@@ -14,7 +18,6 @@ import { WorkFolderSection } from '../FilesViews.tsx';
 import { AppearanceSettings, type ThemeListFocus } from './AppearanceSettings.tsx';
 import { PermissionDefaults } from './PermissionDefaults.tsx';
 import { WorkspaceToolSettings } from './ProjectToolSettings.tsx';
-import { PullRequestImagesSettings } from './PullRequestImagesSettings.tsx';
 import { RecoverySettingsRow } from './RecoverySettingsRow.tsx';
 import { RunNotificationSettingsRow } from './RunNotificationSettingsRow.tsx';
 import { SettingsFormDialog } from './SettingsRow.tsx';
@@ -51,8 +54,7 @@ export function SettingsLayout({
   const { projectId } = useSettingsNavigation();
   const n = useTranslations('Navigation');
   const label = useSettingsSectionLabel();
-  const projectSection = ['workspace', 'mcp', 'project-defaults', 'schedules'].includes(active);
-  const needsProject = projectSection && !projectId;
+  const needsProject = isProjectSection(active) && !projectId;
   return (
     <div className="settings-layout flex h-full min-h-0 flex-col" data-settings-section={active}>
       {/* Narrow screens name the section in the dialog's own selector above. */}
@@ -104,6 +106,7 @@ export function SettingsPage({
   const target = useSettingsRowTarget();
   const prefs = usePreferences();
   const { sendKey, notify, density } = prefs;
+  const followUpKeys = sendKeyLabels(sendKey, 'Enter');
   const { locale, setLocale } = useLocale();
   const { projectId: project } = useSettingsNavigation();
   // The personal theme editor opens in place of General, with its own head and scrolling body.
@@ -173,6 +176,28 @@ export function SettingsPage({
               />
             </section>
 
+            <section {...target('follow-up')} className="settings-row">
+              <div>
+                <h3>{t('followUp')}</h3>
+                <p>
+                  {t('followUpHint', {
+                    join: followUpKeys.join,
+                    queue: followUpKeys.queue,
+                    interrupt: followUpKeys.interrupt,
+                  })}
+                </p>
+              </div>
+              <Select
+                label={t('followUp')}
+                value={prefs.followUp}
+                onValueChange={(followUp) => changePreferences({ followUp })}
+                options={[
+                  { value: 'join', label: t('followUpJoin') },
+                  { value: 'queue', label: t('followUpQueue') },
+                ]}
+              />
+            </section>
+
             <section {...target('language')} className="settings-row">
               <div>
                 <h3>{t('language')}</h3>
@@ -226,9 +251,6 @@ export function SettingsPage({
               <WorktreeReclaimSettings key={`reclaim:${project}`} projectId={project} />
               <div {...target('shared-config')}>
                 <SharedConfigSettings key={`shared:${project}`} projectId={project} />
-              </div>
-              <div {...target('pr-images')}>
-                <PullRequestImagesSettings key={`pr-images:${project}`} projectId={project} />
               </div>
               <WorkspaceToolSettings key={`tools:${project}`} projectId={project} />
             </>

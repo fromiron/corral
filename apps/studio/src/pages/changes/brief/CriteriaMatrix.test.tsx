@@ -226,3 +226,38 @@ it('stacks each criterion as a definition list for a narrow block', async () => 
     'Linked checks',
   ]);
 });
+
+it('brings the criterion a result row named into view and marks it, once for each time it is opened', async () => {
+  const brought: string[] = [];
+  const scrollIntoView = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (this: Element) {
+    brought.push(`${this.tagName.toLowerCase()}:${this.getAttribute('data-criterion')}`);
+  };
+  try {
+    const block = criteriaBlock({
+      rows: [row(), row({ index: 2, text: 'Undo restores it' }), row({ index: 3, text: 'Third' })],
+    });
+    const drawn = await render(<CriteriaMatrix sessionId="session" block={block} />);
+    expect(brought).toEqual([]);
+    expect(drawn.container.querySelector('[aria-current="true"]')).toBeNull();
+    await drawn.rerender(
+      <CriteriaMatrix sessionId="session" block={block} anchor={{ criterion: 2, at: 1 }} />,
+    );
+    expect(brought).toEqual(['tr:2', 'li:2']);
+    expect(
+      [...drawn.container.querySelectorAll('[aria-current="true"]')].map((node) =>
+        node.getAttribute('data-criterion'),
+      ),
+    ).toEqual(['2', '2']);
+    await drawn.rerender(
+      <CriteriaMatrix sessionId="session" block={{ ...block }} anchor={{ criterion: 2, at: 1 }} />,
+    );
+    expect(brought).toHaveLength(2);
+    await drawn.rerender(
+      <CriteriaMatrix sessionId="session" block={block} anchor={{ criterion: 2, at: 2 }} />,
+    );
+    expect(brought).toHaveLength(4);
+  } finally {
+    Element.prototype.scrollIntoView = scrollIntoView;
+  }
+});

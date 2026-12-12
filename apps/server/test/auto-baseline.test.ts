@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HttpSseTransport } from '@corral/client';
+import { HttpSseTransport, WorkspacesApi } from '@corral/client';
 import { waitForProjection } from '@corral/core';
 import { linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
 import { expect, it } from 'vitest';
@@ -64,7 +64,6 @@ it.each(['edit', 'create', 'remove'] as const)(
       git('add', '.');
       git('commit', '-qm', 'initial');
       await json('/projects/default/workspace', { path: original }, 'PUT');
-      await json('/projects/default/workspace', { trusted: true }, 'PATCH');
       const { session } = await json('/sessions', { projectId: 'default', title: 'Baseline' });
       if (change === 'create')
         await json(
@@ -169,12 +168,12 @@ it.each(['edit', 'create', 'remove'] as const)(
       expect(server.coordinator.listRuns()).toHaveLength(0);
       const resend = json('/runs/auto', request);
       if (change === 'edit') writeFileSync(join(copy, 'a.txt'), 'Human edit before the run.\n');
-      else
-        await json(
-          `/sessions/${session.sessionId}/worktree`,
-          {},
-          change === 'create' ? 'POST' : 'DELETE',
-        );
+      else if (change === 'create') await json(`/sessions/${session.sessionId}/worktree`, {});
+      else {
+        const workspaces = new WorkspacesApi({ baseUrl: server.url, fetch: call });
+        const plan = await workspaces.removalPlan(session.sessionId);
+        await workspaces.removeWorktree(session.sessionId, plan.copyGeneration);
+      }
       release();
       const [started, repeated] = await Promise.all([pending, resend]);
       expect(repeated.runId).toBe(started.runId);
@@ -223,7 +222,7 @@ it.each(['edit', 'create', 'remove'] as const)(
   30_000,
 );
 
-it('a team flow started in a trusted live session pins the session work style for its command roles, and neither it nor a conversation does once the folder is no longer trusted', async () => {
+it('a team flow started in a linked live session pins the session work style for its command roles', async () => {
   const root = mkdtempSync(join(tmpdir(), 'corral-flow-work-style-'));
   const workspace = join(root, 'workspace');
   mkdirSync(join(workspace, '.corral'), { recursive: true });
@@ -273,7 +272,6 @@ it('a team flow started in a trusted live session pins the session work style fo
     git('add', '.');
     git('commit', '-qm', 'initial');
     await json('/projects/default/workspace', { path: original }, 'PUT');
-    await json('/projects/default/workspace', { trusted: true }, 'PATCH');
     const { session } = await json('/sessions', { projectId: 'default', title: 'Flow' });
     await json(`/sessions/${session.sessionId}/worktree`, {});
     const definition = linearCorral(['maker', 'reader'], 'flow');
@@ -351,9 +349,6 @@ it('a team flow started in a trusted live session pins the session work style fo
       'session-default',
       null,
     ]);
-    await json('/projects/default/workspace', { trusted: false }, 'PATCH');
-    expect(await pinned('flow_untrusted', { mode: 'live', sessionId })).toEqual([null, null]);
-    expect(await conversation('talk_untrusted')).toBeNull();
   } finally {
     await server.close();
     rmSync(root, { recursive: true, force: true });

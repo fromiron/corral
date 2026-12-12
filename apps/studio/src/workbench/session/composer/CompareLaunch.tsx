@@ -1,10 +1,11 @@
 import {
-  CompareLaunchRequest,
+  AutoModelChoice,
   type CompareLaunchResult,
   ContentHash,
   canonicalJson,
   Identifier,
   type PermissionMode,
+  type RunReference,
 } from '@corral/contracts';
 import { sha256Hex } from '@corral/core';
 import {
@@ -23,36 +24,32 @@ import {
   profileChoices,
   Tooltip,
 } from '@corral/react/components';
-import { Split } from '@corral/react/icons';
+import { Plus, Split, X } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { z } from 'zod';
 import { projectsChanged } from '../../../projects.ts';
 import { useServices } from '../../../services.tsx';
+import { useExternalAgents } from '../../automation.ts';
+import { externalModelOptionId, externalModelOptions } from '../../externalModelOptions.ts';
 import type { ProfileInfo } from '../../useModels.ts';
+import { readWorkspaceAgain } from '../../workspaceEvents.ts';
 import { newCommandId } from './send.ts';
 
-interface PendingComparison {
-  commandId: string;
-  digest: string;
-  modelProfiles: [string, string];
-}
+const pendingFields = { commandId: Identifier, digest: ContentHash };
+const PendingComparisons = z.array(
+  z.union([
+    z.strictObject({ ...pendingFields, modelProfiles: z.array(Identifier).min(2) }),
+    z.strictObject({ ...pendingFields, choices: z.array(AutoModelChoice).min(2) }),
+  ]),
+);
+type PendingComparison = z.infer<typeof PendingComparisons>[number];
+type ComparisonSelection = { modelProfiles: string[] } | { choices: AutoModelChoice[] };
 
 function readPendingComparisons(key: string | undefined): PendingComparison[] {
   const stored = key ? window.localStorage.getItem(key) : null;
-  if (!stored) return [];
-  const records = JSON.parse(stored) as PendingComparison[];
-  if (
-    !Array.isArray(records) ||
-    records.some(
-      (record) =>
-        !Identifier.safeParse(record?.commandId).success ||
-        !ContentHash.safeParse(record?.digest).success ||
-        !CompareLaunchRequest.shape.modelProfiles.safeParse(record?.modelProfiles).success,
-    )
-  )
-    throw new Error('invalid comparison recovery record');
-  return records;
+  return stored ? PendingComparisons.parse(JSON.parse(stored)) : [];
 }
 
 const modelKey = (choice: ProfileInfo) =>
@@ -60,10 +57,26 @@ const modelKey = (choice: ProfileInfo) =>
     ? canonicalJson([choice.provider, choice.modelId])
     : choice.profileId;
 
+const choiceId = ({ modelProfile, externalAgent }: AutoModelChoice) =>
+  externalAgent
+    ? externalModelOptionId(externalAgent.agentId, externalAgent.config?.model.value)
+    : modelProfile;
+
+const selectionOf = (choices: AutoModelChoice[]): ComparisonSelection =>
+  choices.some(({ reasoning, externalAgent }) => reasoning || externalAgent)
+    ? { choices }
+    : { modelProfiles: choices.map(({ modelProfile }) => modelProfile) };
+
+const choicesFrom = (selection: ComparisonSelection): AutoModelChoice[] =>
+  'choices' in selection
+    ? selection.choices
+    : selection.modelProfiles.map((modelProfile) => ({ modelProfile }));
+
 export function CompareLaunch({
   sessionId,
   prompt,
-  withAttachments,
+  references,
+  unresolved,
   profiles,
   preferred,
   permissionMode,
@@ -71,24 +84,48 @@ export function CompareLaunch({
 }: {
   sessionId: string;
   prompt: string;
-  withAttachments: boolean;
+  references: RunReference[];
+  unresolved: boolean;
   profiles: ProfileInfo[] | null;
   preferred: string;
   permissionMode: PermissionMode | undefined;
   disabled: boolean;
 }) {
   const t = useTranslations('Compare');
+  const ta = useTranslations('Attempts');
   const models = useTranslations('Composer');
+  const external = useTranslations('ExternalAgents');
+  const inspector = useTranslations('Inspector');
   const { workspaces, workspaceId } = useServices();
-  const choices = (profiles ?? []).filter((profile) => profile.available);
-  const keys = new Map(choices.map((choice) => [choice.profileId, modelKey(choice)]));
-  const hasTwoModels = new Set(keys.values()).size >= 2;
-  const options = profileChoices(choices, {
-    profiles: models('modelPicker.profiles'),
-    unavailable: models('modelPicker.unavailable'),
+  const connected = (profiles ?? []).filter((profile) => profile.available);
+  const agents = useExternalAgents().value?.agents ?? [];
+  const externals = externalModelOptions(agents, {
+    group: external('reportedGroup'),
+    customGroup: external('customModelGroup'),
+    agentDefault: inspector('agentDefault'),
   });
+  const choices = [
+    ...connected.map((profile) => ({
+      id: profile.profileId,
+      model: modelKey(profile),
+      choice: { modelProfile: profile.profileId },
+    })),
+    ...externals.map(({ option, choice }) => ({
+      id: option.id,
+      model: option.id,
+      choice: { modelProfile: preferred || 'external', externalAgent: choice },
+    })),
+  ];
+  const byId = new Map(choices.map(({ id, choice }) => [id, choice]));
+  const options = [
+    ...profileChoices(connected, {
+      profiles: models('modelPicker.profiles'),
+      unavailable: models('modelPicker.unavailable'),
+    }),
+    ...externals.map(({ option }) => option),
+  ];
   const [open, setOpen] = useState(false);
-  const [selected, setSelected] = useState<[string, string]>(['', '']);
+  const [selected, setSelected] = useState<AutoModelChoice[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<{ key: string; result: CompareLaunchResult } | null>(null);
@@ -96,37 +133,51 @@ export function CompareLaunch({
   const recoveryKey = workspaceId
     ? `corral:compare-recovery:v1:${encodeURIComponent(workspaceId)}:${encodeURIComponent(sessionId)}`
     : undefined;
-  const requestFor = (modelProfiles: [string, string]) => ({
+  const sendable = references.filter((reference) => reference.kind !== 'role');
+  const requestFor = (selection: ComparisonSelection) => ({
     prompt,
-    modelProfiles,
+    ...selection,
     mode: 'live' as const,
     ...(permissionMode ? { permissionMode } : {}),
+    ...(sendable.length ? { references: sendable } : {}),
   });
-  const digestFor = (profiles: [string, string]) => sha256Hex(canonicalJson(requestFor(profiles)));
+  const digestFor = (selection: ComparisonSelection) =>
+    sha256Hex(canonicalJson(requestFor(selection)));
   let pending: PendingComparison | undefined;
   try {
     pending = readPendingComparisons(recoveryKey).findLast(
-      (record) => digestFor(record.modelProfiles) === record.digest,
+      (record) => digestFor(selectionOf(choicesFrom(record))) === record.digest,
     );
   } catch {
     pending = undefined;
   }
-  const key = digestFor(selected);
+  const selection = selectionOf(selected);
+  const key = digestFor(selection);
   const result = receipt?.key === key ? receipt.result : null;
-  const a = result?.sides[0].runId;
-  const b = result?.sides[1].runId;
+  const unstarted = result?.sides.filter((side) => !side.runId).length;
+  const allStarted = unstarted === 0;
   const incompleteEntry = result?.sides.some((side) => side.entryError);
-  const problem = withAttachments
-    ? t('launchTextOnly')
-    : prompt.length > 20_000
-      ? t('launchPromptLimit')
-      : null;
+  const action = busy
+    ? t('launchStarting')
+    : !result
+      ? t('launchStart', { count: selected.length })
+      : incompleteEntry
+        ? t(allStarted ? 'launchRetryEntries' : 'launchRetryIncomplete')
+        : t('launchRetryUnstarted', { count: unstarted ?? 0 });
+  const problem =
+    sendable.length < references.length
+      ? t('launchRoleReference')
+      : unresolved
+        ? t('launchUnresolved')
+        : prompt.length > 20_000
+          ? t('launchPromptLimit')
+          : null;
   const ready =
     !problem &&
     (pending?.digest === key ||
-      (keys.has(selected[0]) &&
-        keys.has(selected[1]) &&
-        keys.get(selected[0]) !== keys.get(selected[1])));
+      (selected.length >= 2 && selected.every((choice) => byId.has(choiceId(choice)))));
+  const fallback = choices.find((choice) => choice.id === preferred) ?? choices[0];
+  const second = choices.find((choice) => choice.model !== fallback?.model);
   const launch = async () => {
     if (!workspaces?.compareLaunch || !ready || sending.current) return;
     let commandId: string;
@@ -138,7 +189,7 @@ export function CompareLaunch({
       if (!previous)
         window.localStorage.setItem(
           recoveryKey,
-          JSON.stringify([...records, { commandId, digest: key, modelProfiles: selected }]),
+          JSON.stringify([...records, { commandId, digest: key, ...selection }]),
         );
     } catch {
       setError(t('launchRecoveryUnavailable'));
@@ -149,11 +200,12 @@ export function CompareLaunch({
     setError(null);
     try {
       const result = await workspaces.compareLaunch(sessionId, {
-        ...requestFor(selected),
+        ...requestFor(selection),
         commandId,
       });
       setReceipt({ key, result });
       projectsChanged();
+      readWorkspaceAgain();
       if (result.sides.every((side) => side.runId && !side.entryError)) {
         const remaining = readPendingComparisons(recoveryKey).filter(
           (record) => record.commandId !== commandId,
@@ -177,23 +229,21 @@ export function CompareLaunch({
           details.cancel();
           return;
         }
-        if (next && !selected[0]) {
-          const first = choices.find((choice) => choice.profileId === preferred) ?? choices[0];
+        if (next && !selected.length)
           setSelected(
-            pending?.modelProfiles ?? [
-              first?.profileId ?? '',
-              choices.find((choice) => modelKey(choice) !== (first ? modelKey(first) : undefined))
-                ?.profileId ?? '',
-            ],
+            pending
+              ? choicesFrom(pending)
+              : fallback
+                ? [fallback.choice, second?.choice ?? fallback.choice]
+                : [],
           );
-        }
         setOpen(next);
       }}
     >
-      <Tooltip content={t('launch')}>
+      <Tooltip content={ta('launch')}>
         <DialogTrigger
-          aria-label={t('launch')}
-          disabled={disabled || !prompt || (!hasTwoModels && !pending)}
+          aria-label={ta('launch')}
+          disabled={disabled || !prompt || (!choices.length && !pending)}
           render={
             <Button type="button" variant="ghost" size="icon-compact">
               <Split />
@@ -203,36 +253,71 @@ export function CompareLaunch({
       </Tooltip>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{t('launch')}</DialogTitle>
+          <DialogTitle>{ta('launch')}</DialogTitle>
           <DialogDescription>{t('launchDescription')}</DialogDescription>
         </DialogHeader>
         <DialogPanel className="flex flex-col gap-3">
-          {([0, 1] as const).map((index) => (
-            <ModelSelect
+          {selected.map((value, index) => (
+            <div
+              // biome-ignore lint/suspicious/noArrayIndexKey: a model may be chosen twice
               key={index}
-              label={t(index === 0 ? 'firstModel' : 'secondModel')}
-              value={selected[index]}
-              options={options.filter(
-                (option) => keys.get(option.id) !== keys.get(selected[index === 0 ? 1 : 0]),
-              )}
-              onValueChange={(id) => {
-                setError(null);
-                setSelected(index === 0 ? [id, selected[1]] : [selected[0], id]);
-              }}
-              disabled={busy}
-            />
+              data-compare-model
+              className="flex min-w-0 items-end gap-1"
+            >
+              <ModelSelect
+                label={t('launchModel', { index: index + 1 })}
+                value={choiceId(value)}
+                options={options}
+                onValueChange={(id) => {
+                  const choice = byId.get(id);
+                  if (!choice) return;
+                  setError(null);
+                  setSelected(selected.map((item, at) => (at === index ? choice : item)));
+                }}
+                disabled={busy}
+                className="min-w-0 flex-1"
+              />
+              {selected.length > 2 ? (
+                <Tooltip content={t('launchRemove', { index: index + 1 })}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-compact"
+                    aria-label={t('launchRemove', { index: index + 1 })}
+                    disabled={busy}
+                    onClick={() => setSelected(selected.filter((_item, at) => at !== index))}
+                  >
+                    <X />
+                  </Button>
+                </Tooltip>
+              ) : null}
+            </div>
           ))}
+          <Button
+            type="button"
+            variant="tertiary"
+            size="compact"
+            className="self-start"
+            disabled={busy || !fallback}
+            onClick={() => fallback && setSelected([...selected, fallback.choice])}
+          >
+            <Plus />
+            {t('launchAdd')}
+          </Button>
           {problem || error ? (
             <Banner status="error" size="compact">
               <BannerTitle>{problem ?? error}</BannerTitle>
             </Banner>
           ) : null}
-          {result && (!a || !b || incompleteEntry) ? (
+          {result && (!allStarted || incompleteEntry) ? (
             <ul aria-live="polite" className="flex flex-col gap-1 text-caption">
               {result.sides.map((side) => {
-                const model =
-                  choices.find((choice) => choice.profileId === side.modelProfile)?.label ??
-                  side.modelProfile;
+                const model = side.externalAgent
+                  ? [side.externalAgent.name, side.externalAgent.modelId]
+                      .filter(Boolean)
+                      .join(' · ')
+                  : (connected.find((choice) => choice.profileId === side.modelProfile)?.label ??
+                    side.modelProfile);
                 const text = side.error
                   ? t('launchRefused', { model, message: side.error.message })
                   : side.entryError
@@ -253,25 +338,22 @@ export function CompareLaunch({
           ) : null}
         </DialogPanel>
         <DialogFooter>
-          {a && b ? (
-            <Button variant="primary" render={<Link to="/compare" search={{ a, b }} />}>
+          {result?.groupId ? (
+            <Button
+              variant="primary"
+              render={<Link to="/compare" search={{ session: sessionId, group: result.groupId }} />}
+            >
               {t('launchOpen')}
             </Button>
           ) : null}
-          {!a || !b || incompleteEntry ? (
+          {!allStarted || incompleteEntry ? (
             <Button
-              variant={a && b ? 'secondary' : 'primary'}
+              variant={result ? 'secondary' : 'primary'}
               disabled={!ready || busy}
               loading={busy}
               onClick={() => void launch()}
             >
-              {t(
-                incompleteEntry && a && b
-                  ? 'launchRetryEntries'
-                  : busy
-                    ? 'launchStarting'
-                    : 'launchStart',
-              )}
+              {action}
             </Button>
           ) : null}
         </DialogFooter>

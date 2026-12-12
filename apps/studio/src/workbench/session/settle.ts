@@ -34,9 +34,9 @@ type Hold = { round: number; counting: boolean };
  * Whether the activity line's place holds its press (features/composer-flow.md "활동 바"): for the
  * settle wait after what stands there changes to
  *
- * - another approval than the one before on the line, its View or its buttons (the first approval
+ * - another request than the one before on the line, its View or its buttons (the first request
  *   ever on the line is taken at once);
- * - an approval's buttons where a frame painted View alone (its own, or a count line's) since the
+ * - a request's buttons where a frame painted View alone (its own, or a count line's) since the
  *   line last waited on nothing;
  * - anything at all while a wait runs: buttons that leave and come back are counted again.
  *
@@ -45,22 +45,21 @@ type Hold = { round: number; counting: boolean };
  * take back: a View judged away in the same task is never counted, one painted always is.
  */
 export function useLineHold({
-  approval,
+  requestKey,
   decide,
   waiting,
 }: {
-  /** The approval the line names, if any. */
-  approval: string | null;
+  /** The identity of the current request, if any. */
+  requestKey: string | null;
   /** Its buttons are on the line. */
   decide: boolean;
-  /** The line says something waits (an approval, a question, or a count of them). */
+  /** The line says something waits (a request or a count of them). */
   waiting: boolean;
 }): boolean {
   const ms = useContext(SettleContext);
   const [hold, setHold] = useState<Hold | null>(null);
-  const place = approval ? `${approval}:${decide ? 'decide' : 'view'}` : null;
+  const place = requestKey ? `${requestKey}:${decide ? 'decide' : 'view'}` : null;
   const now = useRef({ waiting, viewAlone: waiting && !decide, hold });
-  const first = useRef<string | null>(null);
   const shown = useRef<string | null>(null);
   const last = useRef<string | null>(null);
   const painted = useRef(false);
@@ -80,12 +79,11 @@ export function useLineHold({
   }, []);
   useLayoutEffect(() => {
     now.current = { waiting, viewAlone: waiting && !decide, hold };
-    if (approval && first.current === null) first.current = approval;
     if (place !== shown.current && place !== null) {
-      const another = last.current !== null && place !== last.current && approval !== first.current;
+      const another = last.current !== null && last.current !== requestKey;
       if (hold || another || (decide && painted.current))
         setHold({ round: (hold?.round ?? 0) + 1, counting: false });
-      last.current = place;
+      last.current = requestKey;
     }
     shown.current = place;
     if (frame.current !== null || typeof requestAnimationFrame === 'undefined') return;

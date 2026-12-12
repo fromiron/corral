@@ -150,7 +150,10 @@ class WorkerExecution {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private pendingSettlement: AgentSettlement | null = null;
   private transportExited = false;
-  private modelDispatched = false;
+  private modelDispatched: string | false = false;
+  private publicChunkCall: string | null = null;
+  private transportOwnsRetry = false;
+  private signInFailed = false;
   private readonly uiRequests = new Map<string, AbortController>();
   private pendingCompaction: string | null = null;
   private readonly uiRequestIds = new Set<string>();
@@ -187,7 +190,7 @@ class WorkerExecution {
     this.channel.onModelTransport?.((id, status) => {
       const recorded = this.queue.then(async () => {
         if (this.state === 'done' || this.pendingSettlement) return;
-        this.modelDispatched = status === 'started';
+        this.modelDispatched = status === 'started' ? id : false;
         if (status === 'started') await this.host.modelRequestDispatched?.(id);
         else await this.host.modelRequestNotDispatched?.(id, status);
       });
@@ -210,7 +213,8 @@ class WorkerExecution {
               }
             : (this.pendingSettlement ?? {
                 outcome: 'failed',
-                ...(this.state === 'running'
+                automaticRetry: false,
+                ...(this.state === 'running' && this.modelDispatched && !this.transportOwnsRetry
                   ? { interruption: { kind: loss ?? ('adapter_worker_lost' as const) } }
                   : {}),
                 error: `the model worker stopped unexpectedly (${code === null ? 'killed' : `exit ${code}`})`,
@@ -390,7 +394,9 @@ class WorkerExecution {
         ...(this.input.resumeContext && !advisor
           ? { resumeContext: this.input.resumeContext }
           : {}),
-        ...(this.input.conversation && !advisor ? { conversation: this.input.conversation } : {}),
+        ...(this.input.conversation && !this.input.resumeContext && !advisor
+          ? { conversation: this.input.conversation }
+          : {}),
         ...(this.input.taskBrief ? { taskBrief: this.input.taskBrief } : {}),
         ...(this.input.images?.length && !advisor ? { images: this.input.images } : {}),
         ...(this.input.teamPlanOwner ? { teamPlanOwner: true } : {}),
@@ -399,8 +405,9 @@ class WorkerExecution {
         // the host still checks every call.
         tools: this.resources
           ? [
-              ...offeredTools(this.input).filter((name) =>
-                this.input.harness?.allowedTools.includes(name),
+              ...offeredTools(this.input).filter(
+                (name) =>
+                  name === 'report_claims' || this.input.harness?.allowedTools.includes(name),
               ),
               ...(this.input.harness?.allowedTools.includes('read') &&
               (this.input.role.allowedWorkTools.includes('read_file') ||
@@ -482,8 +489,12 @@ class WorkerExecution {
     switch (frame.type) {
       case 'compaction_report': {
         try {
-          if (!this.host.reportCompaction) throw new Error('compaction unavailable');
-          await this.host.reportCompaction(frame.report);
+          if (
+            !this.host.reportCompaction &&
+            (frame.summary || frame.report.trigger !== 'automatic')
+          )
+            throw new Error('compaction unavailable');
+          await this.host.reportCompaction?.(frame.report, frame.summary);
           this.send({ type: 'ack', requestId: frame.requestId });
         } catch {
           this.send({
@@ -499,7 +510,7 @@ class WorkerExecution {
           this.send({
             type: 'runtime_checkpoint',
             requestId: frame.requestId,
-            value: (await this.host.checkpointContext?.(frame.value)) ?? null,
+            value: (await this.host.checkpointContext?.(frame.value, frame.bytes)) ?? null,
           });
         } catch {
           this.send({
@@ -658,7 +669,7 @@ class WorkerExecution {
           await this.host.modelRequestNotDispatched?.(frame.modelCallId, frame.reason);
         return;
       case 'request_dispatched':
-        if (!this.channel.onModelTransport) this.modelDispatched = true;
+        if (!this.channel.onModelTransport) this.modelDispatched = frame.modelCallId;
         if (this.resources && !('requestId' in frame)) return this.violation();
         try {
           if (!this.channel.onModelTransport)
@@ -672,6 +683,9 @@ class WorkerExecution {
         return;
       case 'prepare_request': {
         this.modelDispatched = false;
+        this.publicChunkCall = null;
+        this.transportOwnsRetry = (frame.retryIndex ?? 0) > 0;
+        this.signInFailed = false;
         try {
           if (this.resources && !('purpose' in frame)) return this.violation();
           const permit = await this.host.prepareModelRequest(
@@ -687,9 +701,19 @@ class WorkerExecution {
                   ...(frame.contextUsage ? { contextUsage: frame.contextUsage } : {}),
                 })
               : frame.record,
-            frame.presentQuestionIds ? { presentQuestionIds: frame.presentQuestionIds } : {},
+            {
+              ...(frame.presentQuestionIds ? { presentQuestionIds: frame.presentQuestionIds } : {}),
+              ...(frame.claimReportOffered ? { claimReportOffered: true } : {}),
+            },
           );
-          const apiKey = await this.options.credentials(this.input.model);
+          let apiKey: string | null;
+          try {
+            apiKey = await this.options.credentials(this.input.model);
+          } catch (error) {
+            this.signInFailed = true;
+            await this.host.modelRequestNotDispatched?.(permit.modelCallId, 'adapter_refused');
+            throw error;
+          }
           this.send({
             type: 'permit',
             requestId: frame.requestId,
@@ -786,6 +810,8 @@ class WorkerExecution {
           .catch(() => {});
         return;
       case 'stream':
+        if (frame.modelCallId === this.modelDispatched && frame.text.trim())
+          this.publicChunkCall = frame.modelCallId;
         this.host.streamText({
           modelCallId: frame.modelCallId,
           chunkIndex: frame.chunkIndex,
@@ -804,11 +830,18 @@ class WorkerExecution {
                 : null;
         this.pendingSettlement = {
           outcome: frame.outcome,
+          ...(frame.outcome === 'failed' && (frame.failure || frame.error)
+            ? { automaticRetry: false as const }
+            : {}),
           ...(frame.outcome === 'failed' &&
           this.modelDispatched &&
+          !this.transportOwnsRetry &&
+          failure.status !== null &&
+          failure.status < 400 &&
           ((failure.code === 'TRANSPORT' && failure.status !== null) ||
             (failure.code === 'UNKNOWN' &&
-              (failure.cause === 'connection_lost' || failure.cause === 'no_answer')))
+              (failure.cause === 'connection_lost' ||
+                (failure.cause === 'no_answer' && this.publicChunkCall === this.modelDispatched))))
             ? { interruption: { kind: 'provider_stream_cut' as const } }
             : {}),
           ...(frame.finalTextModelCallId
@@ -817,11 +850,18 @@ class WorkerExecution {
           ...(failure.code === 'QUOTA' && failure.resetAt
             ? { usageLimit: { resetAt: failure.resetAt } }
             : {}),
-          ...(frame.error
+          ...(frame.error || frame.contextPreparationFailed
             ? {
-                error: cause
-                  ? `the model request failed: ${cause}`
-                  : 'the model worker reported a request failure',
+                error:
+                  frame.contextPreparationFailed === 'input_limit'
+                    ? 'required input exceeds the model input limit'
+                    : frame.contextPreparationFailed
+                      ? 'the conversation summary could not be prepared'
+                      : this.signInFailed
+                        ? 'the model request failed: AUTH'
+                        : cause
+                          ? `the model request failed: ${cause}`
+                          : 'the model worker reported a request failure',
               }
             : {}),
         };
@@ -869,6 +909,7 @@ function offeredTools(input: AgentStartInput): WorkerTool[] {
     )
       tools.push('edit_hashline');
   }
+  if (!input.meeting && assignment.kind !== 'advisor') tools.push('report_claims');
   if (may('update_plan')) tools.push('update_plan');
   if (may('ask_user')) tools.push('ask_user');
   if (may('read_artifact')) tools.push('read_artifact');

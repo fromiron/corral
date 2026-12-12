@@ -33,13 +33,16 @@ test('a follow-up continues the conversation in a new run; an IME Enter sends no
   await box(page).fill('Compare SQLite and Postgres');
   await box(page).dispatchEvent('keydown', {
     key: 'Enter',
-    ctrlKey: true,
     isComposing: true,
     keyCode: 229,
     bubbles: true,
   });
   await expect(cards(page)).toHaveCount(0);
+  // The interrupt shortcut must not start a run when there is nothing to interrupt.
   await box(page).press('Control+Enter');
+  await expect(box(page)).toHaveValue('Compare SQLite and Postgres');
+  await expect(cards(page)).toHaveCount(0);
+  await box(page).press('Enter');
   await expect(cards(page)).toHaveCount(1);
   await expect(cards(page).first()).toContainText('Started');
   await expect(status(cards(page).first(), 'Completed')).toBeVisible({

@@ -237,3 +237,51 @@ it('a run that keeps committing after it failed is reported once', async () => {
   expect(seen).toEqual([runId]);
   expect(statuses).toEqual(['failed']);
 });
+
+it('tells the host once that a run became live, after starting it returns, and a throwing listener changes nothing', async () => {
+  const clock = new FakeClock();
+  const started: { runId: string; live: boolean }[] = [];
+  let instance: Coordinator | undefined;
+  const coordinator: Coordinator = new Coordinator({
+    clock,
+    ids: new SequentialIdFactory(),
+    timers: clock,
+    store: new InMemoryRunStore(),
+    onRunStarted: (runId) => {
+      started.push({ runId, live: instance?.hasLiveRuns() ?? false });
+      throw new Error('listener failed');
+    },
+    agents: new ScriptedAgentAdapter({ turns: 1, appendNotes: false }),
+  });
+  instance = coordinator;
+  const { runId } = coordinator.startRun(startRequest(linearCorral(['research']), 'cmd_live'));
+  expect(started).toEqual([]);
+  await flush();
+  expect(started).toEqual([{ runId, live: true }]);
+  const transport = new InProcessTransport(coordinator);
+  expect((await waitForProjection(transport, runId ?? '', settled)).status).toBe('succeeded');
+  await flush();
+  expect(started).toHaveLength(1);
+});
+
+it('a run that a previous process left open is not told as started again', async () => {
+  const gate = new Gate();
+  const first = setup(() => {}, { research: gate });
+  const { runId } = await first.transport.startRun(
+    startRequest(linearCorral(['research']), 'cmd_left_open'),
+  );
+  await waitForProjection(first.transport, runId ?? '', (p) => p.status === 'running');
+  const clock = new FakeClock();
+  const started: string[] = [];
+  new Coordinator({
+    clock,
+    ids: new SequentialIdFactory(),
+    timers: clock,
+    store: first.store,
+    onRunStarted: (id) => void started.push(id),
+    agents: new ScriptedAgentAdapter({ turns: 1, appendNotes: false }),
+  });
+  await flush();
+  expect(started).toEqual([]);
+  gate.open();
+});

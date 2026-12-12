@@ -1,8 +1,13 @@
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { launchFingerprint } from '../src/files/launch-fingerprint.ts';
+import {
+  checkLaunchFingerprint,
+  launchFingerprint,
+  treeLaunchFingerprint,
+} from '../src/files/launch-fingerprint.ts';
 
 const dirs: string[] = [];
 const temp = () => {
@@ -43,4 +48,58 @@ it('refuses a package manifest linked outside the worktree', async () => {
   writeFileSync(join(outside, 'secret.json'), '{}');
   symlinkSync(join(outside, 'secret.json'), join(root, 'package.json'));
   await expect(launchFingerprint(root, 1, command)).rejects.toThrow(/scope|link/);
+});
+
+function committed(files: Record<string, string>, link?: [string, string]) {
+  const root = temp();
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@e', ...args], { cwd: root })
+      .toString()
+      .trim();
+  git('init', '-q');
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(join(root, path, '..'), { recursive: true });
+    writeFileSync(join(root, path), text, path.endsWith('.sh') ? { mode: 0o755 } : {});
+  }
+  if (link) symlinkSync(link[1], join(root, link[0]));
+  git('add', '.');
+  git('commit', '-qm', 'fixture');
+  return { root, tree: git('rev-parse', 'HEAD^{tree}') };
+}
+it('fingerprints a tree to the value its checked-out copy has, before any copy exists', async () => {
+  const files = {
+    'check.mjs': 'console.log(1)',
+    'package.json': '{"scripts":{"check":"node check.mjs"}}',
+    'pnpm-lock.yaml': 'lockfileVersion: 9\n',
+    'tools/run.sh': '#!/bin/sh\nexit 0\n',
+    'test/a.test.mjs': '',
+  };
+  const { root, tree } = committed(files);
+  for (const argv of [
+    ['node', 'check.mjs'],
+    ['node', '--test', 'test', 'missing.mjs'],
+    ['./tools/run.sh', 'check.mjs'],
+  ]) {
+    const registered = { ...command, argv };
+    const copy = await checkLaunchFingerprint(root, 3, registered);
+    expect((await treeLaunchFingerprint(root, tree, 3, registered)).fingerprint).toBe(
+      copy.fingerprint,
+    );
+    expect((await treeLaunchFingerprint(root, tree, 4, registered)).fingerprint).not.toBe(
+      copy.fingerprint,
+    );
+  }
+  writeFileSync(join(root, 'check.mjs'), 'console.log(2)');
+  const later = await checkLaunchFingerprint(root, 3, command);
+  expect((await treeLaunchFingerprint(root, tree, 3, command)).fingerprint).not.toBe(
+    later.fingerprint,
+  );
+});
+it('refuses to fingerprint a tree whose launch input is a link or whose executable is not in it', async () => {
+  const linked = committed({ 'real.json': '{}' }, ['package.json', 'real.json']);
+  await expect(treeLaunchFingerprint(linked.root, linked.tree, 1, command)).rejects.toThrow();
+  const plain = committed({ 'check.mjs': '' });
+  await expect(
+    treeLaunchFingerprint(plain.root, plain.tree, 1, { ...command, argv: ['./absent.sh'] }),
+  ).rejects.toThrow();
 });

@@ -44,8 +44,14 @@ export function copyHistoricalComparison(path: string, source: string) {
         'effect_intents',
       ]) {
         const columns = db.pragma(`table_info(${table})`) as { name: string }[];
-        const names = columns.map((c) => c.name).join(',');
-        db.exec(`INSERT INTO ${table} (${names}) SELECT ${names} FROM fixture.${table}`);
+        const current = new Set(
+          (db.pragma(`fixture.table_info(${table})`) as { name: string }[]).map((c) => c.name),
+        );
+        const names = columns.map((c) => c.name);
+        const values = names.map((name) => (current.has(name) ? name : '1'));
+        db.exec(
+          `INSERT INTO ${table} (${names.join(',')}) SELECT ${values.join(',')} FROM fixture.${table}`,
+        );
       }
       db.exec('DROP TRIGGER run_events_no_update; DROP TRIGGER run_events_no_delete');
       for (const { id } of db.prepare<[], { id: string }>('SELECT id FROM runs').all()) {

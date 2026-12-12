@@ -14,7 +14,7 @@ import {
 } from '../src/index.ts';
 
 describe('model and document response lifetimes', () => {
-  it('keeps completed response text during execution and releases it after the final result settles', async () => {
+  it('keeps completed response text during execution and after the final result settles', async () => {
     const store = new InMemoryRunStore();
     const secondRequest = new Gate();
     const finish = new Gate();
@@ -51,11 +51,50 @@ describe('model and document response lifetimes', () => {
     await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
     const { projection: final } = await transport.getSnapshot(runId);
     expect(Object.values(final.modelCalls)[0]?.responseRef).toBe(ref);
-    expect(await transport.getArtifactText(runId, ref)).toBeNull();
-    expect(store.getArtifactText(runId, ref)).toBeNull();
+    expect(await transport.getArtifactText(runId, ref)).toContain('turn 1');
+    expect(store.getArtifactText(runId, ref)).toContain('turn 1');
     expect(
       await transport.getArtifactText(runId, final.output?.artifactVersionIds[0] ?? ''),
     ).toContain('turn 2');
+  });
+
+  it('records adapter-observed failure without publishing a partial reply as success', async () => {
+    const store = new InMemoryRunStore();
+    const transport = new InProcessTransport(
+      new Coordinator({
+        store,
+        clock: new FakeClock(),
+        ids: new SequentialIdFactory(),
+        agents: new ScriptedAgentAdapter({
+          turns: 1,
+          script: async (_input, host) => {
+            const { modelCallId } = await host.prepareModelRequest();
+            await host.modelRequestDispatched?.(modelCallId);
+            await host.observe({
+              kind: 'model_completed',
+              modelCallId,
+              failed: true,
+              text: 'partial',
+              usage: { inputTokens: null, outputTokens: null },
+            });
+            return { outcome: 'failed', error: 'scripted provider failure' };
+          },
+        }),
+      }),
+    );
+    const { runId } = await transport.startRun({
+      schemaVersion: '0.1',
+      commandId: 'failed-model-call',
+      definition: linearCorral(['writer']),
+      mode: 'mock',
+    });
+    if (!runId) throw new Error('run start failed');
+    await waitForProjection(transport, runId, (p) => p.status === 'failed');
+    const finished = store.readEvents(runId, 0).find((e) => e.type === 'model.finished');
+    expect(finished?.payload).toMatchObject({ failed: true, responseRef: null });
+    expect(
+      Object.values((await transport.getSnapshot(runId)).projection.modelCalls)[0],
+    ).toMatchObject({ failed: true, finished: true, responseRef: null });
   });
 
   it('freezes the fetched response and links only subsequent requests to it', async () => {

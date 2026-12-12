@@ -40,10 +40,8 @@ interface NewNoteRequest {
 /** Recovery only identifies the command the composer already holds. */
 export type NoteSendRequest = NewNoteRequest | { noteId: string; again: true };
 
-export interface NoteSendDeps {
-  services: StudioServices;
+export interface OwnSendDeps {
   sessionId: string;
-  projectId: string;
   /** The composer's send deps now: settings, team, run; its slot and draft are not used. */
   sendDeps: () => Omit<
     SendDeps,
@@ -56,7 +54,11 @@ export interface NoteSendDeps {
     | 'clearDraft'
   >;
   /** What the send key (or the note's key) means now. */
-  how: (role: SendKeyRole) => { intent: SendInput['intent']; delivery: SendInput['delivery'] };
+  how: (role: SendKeyRole) => {
+    intent: SendInput['intent'];
+    delivery: SendInput['delivery'];
+    unavailable?: boolean;
+  };
   /** Whether that intent can be sent now. */
   unavailable: (intent: SendInput['intent'], explicitQueue: boolean) => boolean;
   steerTarget: () => string;
@@ -65,22 +67,27 @@ export interface NoteSendDeps {
   /** Sentences: a refusal's kind, and the Outrider's unconfirmed send. */
   refusalText: (kind: ReturnType<typeof refusalKind>) => string;
   advisorUnconfirmed: string;
+}
+
+export interface NoteSendDeps extends OwnSendDeps {
+  services: StudioServices;
+  projectId: string;
   /** The composer's sentence for an image the server did not take. */
   imageFailed: string;
   /** The sentence for a conversation whose input images are at the server's limit. */
   imageLimit: string;
 }
 
-type SendSettings = ReturnType<NoteSendDeps['sendDeps']>;
+type SendSettings = ReturnType<OwnSendDeps['sendDeps']>;
 
-interface KeptNote {
+interface KeptRequest {
   slot: CommandSlot;
   input: SendInput;
   settings: SendSettings;
 }
 
-/** A command slot of the note's own: never the composer's per-conversation one. */
-function noteSlot(sessionId: string): CommandSlot {
+/** A command slot of its own: never the composer's per-conversation one. */
+function ownSlot(sessionId: string): CommandSlot {
   const commandId = newCommandId();
   const kept = new Map<string, PendingCommand>();
   return {
@@ -157,10 +164,8 @@ export async function previewProvenance(
   };
 }
 
-/** The note's sender, reading the composer's deps as they are at each call. */
-export function createNoteSender(read: () => NoteSendDeps) {
-  /** Notes whose answer was lost, by note: their command and request, while the note is open. */
-  const kept = new Map<string, KeptNote>();
+export function createOwnSender(read: () => OwnSendDeps) {
+  const kept = new Map<string, KeptRequest>();
   let keptFor = read().sessionId;
   const keptNow = () => {
     const sessionId = read().sessionId;
@@ -171,6 +176,80 @@ export function createNoteSender(read: () => NoteSendDeps) {
     return kept;
   };
 
+  const send = async (
+    key: string,
+    again: boolean,
+    prepare: () => Promise<SendInput | AnnotateOutcome>,
+  ): Promise<AnnotateOutcome> => {
+    const now = read();
+    const sessionId = now.sessionId;
+    let held = keptNow().get(key);
+    if (!held) {
+      if (again) return { kind: 'unconfirmed' };
+      if (!(await now.advisorConfirmed()))
+        return { kind: 'refused', reason: now.advisorUnconfirmed };
+      const prepared = await prepare();
+      if ('kind' in prepared) return prepared;
+      const slot = ownSlot(sessionId);
+      if (prepared.intent === 'queue') prepared.queueCommandId = slot.newId();
+      held = { slot, input: prepared, settings: now.sendDeps() };
+    } else if (held.input.queueCommandId) {
+      const commandId = held.input.queueCommandId;
+      // The saved entry may already have left the queue and acquired a run ID.
+      // Its presence is the receipt for this enqueue, whichever state it has now.
+      try {
+        const session = await held.settings.services.repository.getSession(sessionId);
+        if (session?.entries.some((entry) => entry.commandId === commandId)) {
+          keptNow().delete(key);
+          return { kind: 'accepted' };
+        }
+      } catch {
+        return { kind: 'unconfirmed' };
+      }
+    }
+    let refusal: Refusal | null = null;
+    let error: string | null = null;
+    const autoRequest: { current: AutoRequest | null } = { current: null };
+    const outcome = await sendRequest(
+      {
+        // The settings it first went with: a changed team or model is not a new command.
+        ...held.settings,
+        commands: held.slot,
+        autoRequest,
+        onChoosingAuto: () => {},
+        // The composer stays as it is: its busy state, its error and its refusal are its own.
+        setBusy: () => {},
+        setError: (message) => {
+          error = message;
+        },
+        setRefusal: (next) => {
+          refusal = next;
+        },
+        clearDraft: () => {},
+      },
+      held.input,
+    );
+    const said = refusal as Refusal | null;
+    if (outcome.sent) {
+      keptNow().delete(key);
+      return { kind: 'accepted' };
+    }
+    if (said?.network) {
+      if (read().sessionId === sessionId) keptNow().set(key, held);
+      return { kind: 'unconfirmed' };
+    }
+    keptNow().delete(key);
+    if (said) return { kind: 'refused', reason: now.refusalText(refusalKind(said)) };
+    return { kind: 'refused', reason: error ?? now.refusalText('other') };
+  };
+
+  return { send, forget: (key: string) => void keptNow().delete(key) };
+}
+
+/** The note's sender, reading the composer's deps as they are at each call. */
+export function createNoteSender(read: () => NoteSendDeps) {
+  const own = createOwnSender(read);
+
   /** The note's request: its text, its attachment and, for a new or next request, its image. */
   const prepare = async (request: NewNoteRequest): Promise<SendInput | AnnotateOutcome> => {
     const now = read();
@@ -178,7 +257,7 @@ export function createNoteSender(read: () => NoteSendDeps) {
     const body = material.note.trim();
     const role: SendKeyRole = request.via === 'button' ? 'send' : request.via;
     const how = now.how(role);
-    if (!body || now.unavailable(how.intent, role === 'queue'))
+    if (!body || how.unavailable || now.unavailable(how.intent, role === 'queue'))
       return { kind: 'refused', reason: now.refusalText('other') };
     // An image rides a new or a next request only: a join or an interrupt takes no screenshot.
     // A screenshot the server does not take sends nothing: it is left out only when the person
@@ -213,73 +292,11 @@ export function createNoteSender(read: () => NoteSendDeps) {
     };
   };
 
-  const sendNote = async (request: NoteSendRequest): Promise<AnnotateOutcome> => {
-    const now = read();
-    const sessionId = now.sessionId;
-    let note = keptNow().get(request.noteId);
-    if (!note) {
-      if (request.again) return { kind: 'unconfirmed' };
-      if (!(await now.advisorConfirmed()))
-        return { kind: 'refused', reason: now.advisorUnconfirmed };
-      const prepared = await prepare(request);
-      if ('kind' in prepared) return prepared;
-      const slot = noteSlot(sessionId);
-      if (prepared.intent === 'queue') prepared.queueCommandId = slot.newId();
-      note = { slot, input: prepared, settings: now.sendDeps() };
-    } else if (note.input.queueCommandId) {
-      const commandId = note.input.queueCommandId;
-      // The saved entry may already have left the queue and acquired a run ID.
-      // Its presence is the receipt for this enqueue, whichever state it has now.
-      try {
-        const session = await note.settings.services.repository.getSession(sessionId);
-        if (session?.entries.some((entry) => entry.commandId === commandId)) {
-          keptNow().delete(request.noteId);
-          return { kind: 'accepted' };
-        }
-      } catch {
-        return { kind: 'unconfirmed' };
-      }
-    }
-    let refusal: Refusal | null = null;
-    let error: string | null = null;
-    const autoRequest: { current: AutoRequest | null } = { current: null };
-    const outcome = await sendRequest(
-      {
-        // The settings the note first went with: a changed team or model is not a new command.
-        ...note.settings,
-        commands: note.slot,
-        autoRequest,
-        onChoosingAuto: () => {},
-        // The composer stays as it is: its busy state, its error and its refusal are its own.
-        setBusy: () => {},
-        setError: (message) => {
-          error = message;
-        },
-        setRefusal: (next) => {
-          refusal = next;
-        },
-        clearDraft: () => {},
-      },
-      note.input,
-    );
-    const said = refusal as Refusal | null;
-    if (outcome.sent) {
-      keptNow().delete(request.noteId);
-      return { kind: 'accepted' };
-    }
-    if (said?.network) {
-      if (read().sessionId === sessionId) keptNow().set(request.noteId, note);
-      return { kind: 'unconfirmed' };
-    }
-    keptNow().delete(request.noteId);
-    if (said) return { kind: 'refused', reason: now.refusalText(refusalKind(said)) };
-    return { kind: 'refused', reason: error ?? now.refusalText('other') };
-  };
-
   return {
-    sendNote,
+    sendNote: (request: NoteSendRequest) =>
+      own.send(request.noteId, request.again, () => prepare(request as NewNoteRequest)),
     /** The note closed: its way to send again under the same ID goes with it. */
-    forgetNote: (noteId: string) => void keptNow().delete(noteId),
+    forgetNote: own.forget,
   };
 }
 

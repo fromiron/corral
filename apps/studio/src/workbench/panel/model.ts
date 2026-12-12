@@ -62,10 +62,10 @@ export interface Awaiting {
   readonly addressRun: string | null;
   /**
    * The entry asked for the newest run (`panel=run` without `run`) before the list was known:
-   * the column its tab opens with (`opening` for an in-app link, `address` otherwise). Dropped
+   * its presentation (`trace`, `opening` for an in-app link, `address` otherwise). Dropped
    * as soon as the user touches the panel.
    */
-  readonly newest: 'opening' | 'address' | null;
+  readonly newest: 'opening' | 'address' | 'trace' | null;
   /** Terminal tabs restored from memory, left for the terminal list's first answer. */
   readonly terminals: readonly string[];
   /** 팀 그래프 tabs restored from memory, left for the project's team list. */
@@ -120,6 +120,8 @@ export interface PanelState {
   /** The 문서 tab chosen last, for a wide panel's ways to 파일; never remembered. */
   readonly lastDocument?: TabKey | null;
   readonly selfOpened?: { readonly key: TabKey; readonly instance: number };
+  readonly followRun?: true | undefined;
+  readonly noRun?: true | undefined;
 }
 
 export const EMPTY_PANEL: PanelState = {
@@ -188,6 +190,7 @@ export type PanelEvent =
       readonly from: 'way' | 'plus';
     }
   | { readonly type: 'select'; readonly key: TabKey }
+  | { readonly type: 'pinRun' }
   | { readonly type: 'close'; readonly key: TabKey }
   | { readonly type: 'toggle' }
   | { readonly type: 'maximize' }
@@ -334,8 +337,10 @@ export function runTabHeadRun(state: PanelState): string | null {
   return state.selected?.startsWith('run:') ? state.selected.slice('run:'.length) : null;
 }
 
-// "주소대로": an address with `panel` stands beside with room and withdraws without.
-const byAddress = (room: boolean): Presentation => (room ? 'beside' : 'withdrawn');
+function byAddress(room: boolean, requested?: SessionSearch): Presentation {
+  if (room) return 'beside';
+  return requested?.panel === 'changes' && requested.review ? 'drawer' : 'withdrawn';
+}
 
 // An opening action on this screen, or an in-app link carrying `panel`.
 function byOpening(presentation: Presentation, room: boolean): Presentation {
@@ -348,6 +353,9 @@ function byRoom(presentation: Presentation, room: boolean): Presentation {
   if (!room) return presentation === 'beside' ? 'withdrawn' : presentation;
   return presentation === 'drawer' || presentation === 'withdrawn' ? 'beside' : presentation;
 }
+
+const traced = (target: PanelTarget, tab: PanelTab | null): boolean =>
+  target.trace === true && tab?.kind === 'run';
 
 // "대화를 앞으로 가져오기": 넓힘 is released, 서랍 closes, the rest stays.
 function byBringingForward(presentation: Presentation, room: boolean): Presentation {
@@ -406,6 +414,22 @@ function opened(state: PanelState, tab: PanelTab, presentation: Presentation): P
   };
 }
 
+function openedTarget(
+  state: PanelState,
+  target: PanelTarget,
+  tab: PanelTab | null,
+  presentation: Presentation,
+  ctx: PanelContext,
+): PanelState {
+  const next = tab ? opened(state, tab, presentation) : state;
+  const followRun = tab?.kind === 'run' && (target.followRun || !target.run) ? true : undefined;
+  const noRun = !tab && target.panel === 'run' && ctx.runIds?.length === 0 ? true : undefined;
+  if (!tab && !noRun) return next;
+  return next.followRun === followRun && next.noRun === noRun
+    ? next
+    : { ...next, followRun, noRun };
+}
+
 // Something can still be opened: a folder, a terminal, a run, or a run list not answered yet.
 const canOpenMore = (ctx: PanelContext) =>
   ctx.folder ||
@@ -420,7 +444,7 @@ const canOpenMore = (ctx: PanelContext) =>
  */
 function addressTab(state: PanelState, target: PanelTarget, ctx: PanelContext): PanelTab | null {
   if (PANEL_TAB_OF[target.panel] === 'browser') return browserTab(state, target, ctx);
-  const tab = targetTab(target, ctx.runIds);
+  const tab = targetTab(target, ctx.runIds, ctx.currentRunId);
   if (tab?.kind === 'terminal' && !hasTab(state, tabKey(tab))) return null;
   return tab;
 }
@@ -526,6 +550,7 @@ function entered(event: PanelEvent & { type: 'enter' }, ctx: PanelContext): Pane
     presentation: 'closed',
     awaiting: null,
     nextInstance: tabs.length + 1,
+    ...(memory?.followRun && selected?.startsWith('run:') ? { followRun: true } : {}),
   };
   const read = readAddress(event.search);
   const tabNamed = read.kind === 'panel' ? addressTab(base, read.target, ctx) : null;
@@ -545,16 +570,22 @@ function entered(event: PanelEvent & { type: 'enter' }, ctx: PanelContext): Pane
     const tab = tabNamed;
     const column = event.via === 'link' ? 'opening' : 'address';
     if (tab) {
-      next = opened(
+      next = openedTarget(
         base,
+        address.target,
         tab,
-        column === 'opening' ? byOpening('closed', ctx.room) : byAddress(ctx.room),
+        traced(address.target, tab)
+          ? 'maximized'
+          : column === 'opening'
+            ? byOpening('closed', ctx.room)
+            : byAddress(ctx.room, event.via === 'address' ? event.search : undefined),
+        ctx,
       );
       if (tab.kind === 'run' && address.target.run) addressRun = tab.runId;
     } else if (address.target.panel === 'run' && ctx.runIds === null) {
       // The newest run is not known yet: stay closed and open it when the list answers.
-      newest = column;
-    }
+      newest = address.target.trace ? 'trace' : column;
+    } else next = openedTarget(base, address.target, null, base.presentation, ctx);
   }
   if (address.bringForward) next = presented(next, byBringingForward(next.presentation, ctx.room));
   const restored = tabs.flatMap((tab) => (tab.kind === 'run' ? [tab.runId] : []));
@@ -582,10 +613,13 @@ function followed(
   if (address.kind === 'compose') next = presented(state, 'closed');
   else if (address.kind === 'panel') {
     const tab = addressTab(state, address.target, ctx);
-    const presentation =
-      event.source === 'in-app' ? byOpening(state.presentation, ctx.room) : byAddress(ctx.room);
+    const presentation = traced(address.target, tab)
+      ? 'maximized'
+      : event.source === 'in-app'
+        ? byOpening(state.presentation, ctx.room)
+        : byAddress(ctx.room, event.search);
     // A run tab that cannot be named (no run, or the list not known) leaves the panel as it is.
-    if (tab) next = opened(state, tab, presentation);
+    next = openedTarget(state, address.target, tab, presentation, ctx);
   }
   return address.bringForward
     ? presented(next, byBringingForward(next.presentation, ctx.room))
@@ -598,9 +632,13 @@ function travelled(state: PanelState, search: SessionSearch, ctx: PanelContext):
   if (address.kind === 'compose') return presented(state, 'closed');
   if (address.kind === 'neither') return state;
   const tab = addressTab(state, address.target, ctx);
-  if (!tab) return state;
-  const presentation = state.presentation === 'closed' ? byAddress(ctx.room) : state.presentation;
-  return opened(state, tab, presentation);
+  if (!tab) return openedTarget(state, address.target, null, state.presentation, ctx);
+  if (traced(address.target, tab))
+    return openedTarget(state, address.target, tab, 'maximized', ctx);
+  const released = tab.kind === 'run' && state.presentation === 'maximized';
+  const presentation =
+    released || state.presentation === 'closed' ? byAddress(ctx.room) : state.presentation;
+  return openedTarget(state, address.target, tab, presentation, ctx);
 }
 
 // The run list's clean-ups, once, on its first answer after entry: restored run tabs it does not
@@ -637,13 +675,20 @@ function answered(state: PanelState, runIds: readonly string[], ctx: PanelContex
   }
   if (awaiting.newest && newestRun) {
     const presentation =
-      awaiting.newest === 'opening'
-        ? byOpening(next.presentation, ctx.room)
-        : next.presentation === 'closed'
-          ? byAddress(ctx.room)
-          : next.presentation;
-    next = opened(next, { kind: 'run', runId: newestRun }, presentation);
+      awaiting.newest === 'trace'
+        ? 'maximized'
+        : awaiting.newest === 'opening'
+          ? byOpening(next.presentation, ctx.room)
+          : next.presentation === 'closed'
+            ? byAddress(ctx.room)
+            : next.presentation;
+    next = {
+      ...opened(next, { kind: 'run', runId: ctx.currentRunId ?? newestRun }, presentation),
+      followRun: true,
+    };
   }
+  if (!newestRun && (awaiting.newest || awaiting.addressRun))
+    next = { ...next, followRun: undefined, noRun: true };
   return next;
 }
 
@@ -748,6 +793,15 @@ function settle(state: PanelState, ctx: PanelContext): PanelState {
   next = presented(next, byRoom(next.presentation, ctx.room));
   if (next.presentation === 'withdrawn' && next.tabs.length === 0) next = presented(next, 'closed');
   next = besideTheTree(next, ctx);
+  const current = ctx.currentRunId ?? ctx.runIds?.at(-1);
+  if (
+    next.followRun &&
+    next.presentation !== 'closed' &&
+    next.selected?.startsWith('run:') &&
+    current &&
+    next.selected !== `run:${current}`
+  )
+    next = opened(next, { kind: 'run', runId: current }, next.presentation);
   if (panelOnScreen(next.presentation) && next.selected) {
     const index = next.tabs.findIndex((tab) => tabKey(tab) === next.selected);
     const tab = next.tabs[index];
@@ -782,17 +836,31 @@ function step(state: PanelState, event: PanelEvent, ctx: PanelContext): PanelSta
       const tab =
         PANEL_TAB_OF[event.target.panel] === 'browser'
           ? browserTab(state, event.target, ctx)
-          : targetTab(event.target, ctx.runIds);
-      return tab ? opened(state, tab, byOpening(state.presentation, ctx.room)) : state;
+          : targetTab(event.target, ctx.runIds, ctx.currentRunId);
+      return openedTarget(
+        state,
+        event.target,
+        tab,
+        traced(event.target, tab) ? 'maximized' : byOpening(state.presentation, ctx.room),
+        ctx,
+      );
     }
     case 'delegated':
       return selfOpen(state, event.runId, event.declined, ctx.room);
     case 'select':
-      return hasTab(state, event.key) && state.selected !== event.key
-        ? { ...state, selected: event.key }
+      return hasTab(state, event.key) && (state.selected !== event.key || state.followRun)
+        ? { ...state, selected: event.key, followRun: undefined, noRun: undefined }
         : state;
+    case 'pinRun':
+      return state.followRun ? { ...state, followRun: undefined } : state;
     case 'close':
-      return closed(state, event.key, ctx);
+      return closed(
+        state.followRun && state.selected === event.key
+          ? { ...state, followRun: undefined }
+          : state,
+        event.key,
+        ctx,
+      );
     case 'toggle':
       return toggled(state, ctx);
     case 'maximize':
@@ -978,10 +1046,10 @@ function historyOf(
   if (event.type === 'open' && event.from === 'way') {
     // A new browser tab or a lease's tab has no ID before it opens: an entry when one opened.
     if (PANEL_TAB_OF[event.target.panel] === 'browser') return next === previous ? null : 'push';
-    return targetTab(event.target, ctx.runIds) ? 'push' : null;
+    return targetTab(event.target, ctx.runIds, ctx.currentRunId) ? 'push' : null;
   }
   // A page's address is memory only: the app address never carries it.
-  if (event.type === 'browserAt') return null;
+  if (event.type === 'browserAt' || event.type === 'pinRun') return null;
   // An entry waiting for the newest run writes nothing, so the address keeps `panel=run`.
   if (event.type === 'enter') return next.awaiting?.newest ? null : 'replace';
   // These arrive with an address already in history; the frame rewrites it to what it shows.

@@ -347,6 +347,7 @@ const AgentLanes = forwardRef<HTMLDivElement, AgentLanesProps>(
 
     // Overlapping spans of one lane stack on their own tracks, and the lane grows to fit them,
     // so a concurrent span never covers another.
+    const compactPlot = startAt !== undefined && laneWidth < 480;
     const layout = useMemo(() => {
       const map = new Map<
         string,
@@ -354,28 +355,38 @@ const AgentLanes = forwardRef<HTMLDivElement, AgentLanesProps>(
       >();
       const tops: number[] = [];
       const heights: number[] = [];
+      const captions: number[] = [];
       let top = 0;
       for (const [row, agent] of agents.entries()) {
+        const caption = compactPlot && !agent.observation && agent.tasks.length > 1 ? 20 : 0;
+        captions.push(caption);
         const ends: number[] = [];
         for (const task of [...agent.tasks].sort((a, b) => a.startedAt - b.startedAt)) {
           const end = task.endedAt ?? now;
-          let track = ends.findIndex((last) => last <= task.startedAt);
+          let track = caption ? ends.length : ends.findIndex((last) => last <= task.startedAt);
           if (track === -1) track = ends.length;
           ends[track] = end;
           map.set(task.id, { task, agent, row, track });
         }
-        const laneHeight = rowHeight + Math.max(0, ends.length - 1) * (blockHeight(rowHeight) + 4);
+        const laneHeight =
+          rowHeight +
+          caption +
+          Math.max(0, ends.length - 1) * (blockHeight(rowHeight) + 4 + caption);
         tops.push(top);
         heights.push(laneHeight);
         top += laneHeight;
       }
-      return { map, tops, heights, total: top };
-    }, [agents, rowHeight, now]);
+      return { map, tops, heights, captions, total: top };
+    }, [agents, rowHeight, now, compactPlot]);
     const index = layout.map;
     const rowTop = (row: number) => layout.tops[row] ?? 0;
     const rowSize = (row: number) => layout.heights[row] ?? rowHeight;
+    const trackTop = (row: number, track: number) => {
+      const caption = layout.captions[row] ?? 0;
+      return 10 + caption + track * (blockHeight(rowHeight) + 4 + caption);
+    };
     const spanY = (row: number, track: number) =>
-      rowTop(row) + 10 + track * (blockHeight(rowHeight) + 4) + blockHeight(rowHeight) / 2;
+      rowTop(row) + trackTop(row, track) + blockHeight(rowHeight) / 2;
 
     const running = agents.filter((a) => !a.observation && agentState(a) === 'running').length;
     const waitingTasks = agents.flatMap((a) =>
@@ -656,8 +667,7 @@ const AgentLanes = forwardRef<HTMLDivElement, AgentLanesProps>(
                           style={{
                             left: `${pct(task.startedAt)}%`,
                             width: `${pct(task.endedAt ?? now) - pct(task.startedAt)}%`,
-                            top:
-                              10 + (index.get(task.id)?.track ?? 0) * (blockHeight(rowHeight) + 4),
+                            top: trackTop(row, index.get(task.id)?.track ?? 0),
                             height: blockHeight(rowHeight),
                           }}
                         >
@@ -678,7 +688,8 @@ const AgentLanes = forwardRef<HTMLDivElement, AgentLanesProps>(
                           onSelect={onSelectTask ? () => onSelectTask(task.id) : undefined}
                           labels={labels}
                           pct={pct}
-                          top={10 + (index.get(task.id)?.track ?? 0) * (blockHeight(rowHeight) + 4)}
+                          top={trackTop(row, index.get(task.id)?.track ?? 0)}
+                          captionWidth={layout.captions[row] ? laneWidth : 0}
                           height={blockHeight(rowHeight)}
                         />
                       ),
@@ -827,6 +838,7 @@ function LaneBlock({
   pct,
   top,
   height,
+  captionWidth,
 }: {
   agent: LaneAgent;
   task: LaneTask;
@@ -842,6 +854,7 @@ function LaneBlock({
   pct: (t: number) => number;
   top: number;
   height: number;
+  captionWidth: number;
 }) {
   const shape = useShape();
   const size = useSize();
@@ -900,6 +913,19 @@ function LaneBlock({
         aria-label={`${agent.name}: ${task.label} – ${statusLabel}, ${labels.timing(task, now)}`}
         onClick={onSelect ?? onToggle}
       >
+        {captionWidth > 0 && (
+          <span
+            aria-hidden
+            data-lane-caption=""
+            className={cn(
+              surface,
+              'absolute bottom-full mb-1 w-max truncate pr-1 text-start text-foreground group-focus-visible:underline',
+            )}
+            style={{ left: -(left / 100) * captionWidth, maxWidth: captionWidth }}
+          >
+            {task.label}
+          </span>
+        )}
         {pieces.map((piece) => {
           const isNamed = piece === named;
           const edge = [
@@ -922,6 +948,7 @@ function LaneBlock({
                 surface,
                 'pointer-events-none absolute inset-y-0 min-w-0 overflow-hidden',
                 isNamed &&
+                  !captionWidth &&
                   'transition-[min-width,box-shadow] duration-160 ease-[var(--ease-out-soft)] group-hover:min-w-[var(--lane-open)] group-hover:shadow-md group-focus-visible:min-w-[var(--lane-open)] motion-reduce:transition-none',
               )}
               style={{
@@ -975,7 +1002,7 @@ function LaneBlock({
                       })}
                     </span>
                   )}
-                  <span className="text-start">{task.label}</span>
+                  {!captionWidth && <span className="text-start">{task.label}</span>}
                 </span>
               )}
             </span>

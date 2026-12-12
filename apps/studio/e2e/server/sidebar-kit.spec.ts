@@ -1,7 +1,6 @@
-import { createRequire } from 'node:module';
-import { join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './harness.ts';
+import { seedWorkspace } from './seed-workspace.ts';
 
 const preferencesKey = 'corral:workbench:v1';
 
@@ -74,32 +73,23 @@ test('500 conversations retain source project hierarchy and offscreen keyboard n
   await corral.open('/projects');
   // Like workbench-measure.spec.ts, seed only the generated test workspace in one
   // transaction. The real API's write-rate limit stays enabled for normal clients.
-  const require = createRequire(
-    join(import.meta.dirname, '..', '..', '..', 'server', 'package.json'),
-  );
-  const Database = require('better-sqlite3');
-  const db = new Database(join(corral.workspace, '.corral', 'corral.db'));
   const createdAt = '2026-11-01T00:00:00.000Z';
-  try {
-    db.transaction(() => {
-      const insert = db.prepare(
-        `INSERT INTO work_sessions (id, project_id, corral_id, title, objective, pinned, revision,
-          created_at, updated_at, archived_at, entries_json)
-         VALUES (?, 'default', NULL, ?, '', ?, 1, ?, ?, NULL, '[]')`,
+  seedWorkspace(corral, (db) => {
+    const insert = db.prepare(
+      `INSERT INTO work_sessions (id, project_id, corral_id, title, objective, pinned, revision,
+        created_at, updated_at, archived_at, entries_json)
+       VALUES (?, 'default', NULL, ?, '', ?, 1, ?, ?, NULL, '[]')`,
+    );
+    for (let index = 0; index < 500; index++) {
+      insert.run(
+        `session_sidebar_${index}`,
+        index === 123 ? 'Pinned conversation' : `Conversation ${index}`,
+        index === 123 ? 1 : 0,
+        createdAt,
+        new Date(Date.parse(createdAt) - index * 1000).toISOString(),
       );
-      for (let index = 0; index < 500; index++) {
-        insert.run(
-          `session_sidebar_${index}`,
-          index === 123 ? 'Pinned conversation' : `Conversation ${index}`,
-          index === 123 ? 1 : 0,
-          createdAt,
-          new Date(Date.parse(createdAt) - index * 1000).toISOString(),
-        );
-      }
-    })();
-  } finally {
-    db.close();
-  }
+    }
+  });
   await page.reload();
   const sidebar = page.getByTestId('app-sidebar');
   const conversations = sidebar.locator('a[href^="/sessions/"]');

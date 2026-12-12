@@ -1116,37 +1116,98 @@ describe('session row presence', () => {
       expect(mark(id)?.querySelector('svg')?.getAttribute('style') ?? '').not.toContain('color');
   });
 
-  // The grace delays only what shows: archiving reads the live run.
-  it('lets a session whose run just ended be archived during the hold, and not a running one', async () => {
-    const archive = async (container: HTMLElement, id: string) => {
-      const trigger = row(container, id)?.querySelector<HTMLButtonElement>('[data-session-menu]');
-      await act(async () => {
-        trigger?.focus();
-        trigger?.dispatchEvent(
-          new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
-        );
-        await vi.advanceTimersByTimeAsync(20);
-      });
-      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-        (element) => visibleText(element) === messages.Sessions.archive,
+  const archiveSession = sessions[0];
+  if (!archiveSession) throw new Error('Missing archive fixture');
+  const archive = async (container: HTMLElement) => {
+    const trigger = row(container, archiveSession.sessionId)?.querySelector<HTMLButtonElement>(
+      '[data-session-menu]',
+    );
+    if (!trigger) throw new Error('Missing session actions');
+    await act(async () => {
+      trigger.focus();
+      trigger.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
       );
-      if (!item)
-        throw new Error(
-          `no Archive item in ${document.querySelector('[role="menu"]')?.textContent}`,
-        );
-      const disabled =
-        item?.getAttribute('aria-disabled') === 'true' || item?.hasAttribute('data-disabled');
+      await vi.advanceTimersByTimeAsync(20);
+    });
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (element) => visibleText(element) === messages.Sessions.archive,
+    );
+    if (!item) throw new Error('Missing Archive action');
+    expect(item.getAttribute('aria-disabled')).not.toBe('true');
+    await act(async () => {
+      item.click();
+      await vi.advanceTimersByTimeAsync(20);
+    });
+  };
+
+  it.each(['finish', 'new run', 'leave and return'] as const)(
+    'does not carry a late archive refusal over a %s',
+    async (transition) => {
+      const session = archiveSession;
+      const response = Promise.withResolvers<{ ok: false; error: 'run_active'; message: string }>();
+      const updateSession = vi.fn().mockReturnValue(response.promise);
+      fixture.services = {
+        ...fixture.services,
+        repository: { getSession: vi.fn().mockResolvedValue(session), updateSession },
+      };
+      const initial = { runs: [run(session.sessionId, 'running', first)] };
+      const container = await mount(initial);
+      await archive(container);
+      expect(updateSession).toHaveBeenCalledOnce();
+      if (transition === 'leave and return') {
+        fixture.pathname = '/sessions/session_1';
+        await redraw(initial);
+        fixture.pathname = '/projects/alpha';
+        await redraw(initial);
+      } else if (transition === 'finish') {
+        await redraw({ runs: [run(session.sessionId, 'succeeded', first)] });
+      } else {
+        await redraw({ runs: [run(session.sessionId, 'running', '2026-11-14T00:00:00Z')] });
+      }
       await act(async () => {
-        item.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-        await vi.advanceTimersByTimeAsync(20);
+        response.resolve({ ok: false, error: 'run_active', message: 'Active run' });
       });
-      return disabled;
-    };
-    const container = await mount({ runs: [run('session_0', 'running', first)] });
-    expect(await archive(container, 'session_0')).toBe(true);
-    await redraw({ runs: [run('session_0', 'succeeded', first)] });
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+    },
+  );
+
+  // The presentation hold never decides whether a session can be archived: the server does.
+  it('reports an active-run archive refusal and retries with a fresh revision during the hold', async () => {
+    const session = archiveSession;
+    const getSession = vi
+      .fn()
+      .mockResolvedValueOnce({ ...session, revision: 2 })
+      .mockResolvedValueOnce({ ...session, revision: 3 });
+    const updateSession = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, error: 'run_active', message: 'Active run' })
+      .mockResolvedValueOnce({ ok: true, session: { ...session, archivedAt: first } });
+    fixture.services = { ...fixture.services, repository: { getSession, updateSession } };
+    const container = await mount({ runs: [run(session.sessionId, 'running', first)] });
+    await archive(container);
+    expect(updateSession).toHaveBeenNthCalledWith(1, session.sessionId, {
+      archived: true,
+      expectedRevision: 2,
+    });
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      messages.Sessions.archiveActive,
+    );
+    expect(container.querySelector('[role="alert"]')?.getAttribute('aria-label')).toBe(
+      session.title,
+    );
+    expect(row(container, session.sessionId)).not.toBeNull();
+
+    await redraw({ runs: [run(session.sessionId, 'succeeded', first)] });
     expect(group(container)).toBe('running');
-    expect(await archive(container, 'session_0')).toBe(false);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    await archive(container);
+    expect(getSession.mock.calls).toEqual([[session.sessionId], [session.sessionId]]);
+    expect(updateSession).toHaveBeenNthCalledWith(2, session.sessionId, {
+      archived: true,
+      expectedRevision: 3,
+    });
+    expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 });
 
@@ -1638,4 +1699,20 @@ it('keeps the focused settle action and undo in the same row, and offers the mat
   await openMenu(c.querySelector<HTMLElement>(`[data-session-row="${beside.sessionId}"]`)!);
   expect(itemNamed('Mark unread')).toBeUndefined();
   expect(itemNamed('Mark read')).toBeUndefined();
+});
+
+it('keeps the open conversation in place when Corral settles it, and points a project of settled conversations to them', async () => {
+  const triage = { settled: true, reason: 'proof_approved', settledAt: createdAt } as const;
+  const open = { ...sessions[499]!, triage };
+  fixture.pathname = `/sessions/${open.sessionId}`;
+  const c = await mount({ sessions: [sessions[0]!, open] });
+  expect(c.querySelector(`[data-session-row="${open.sessionId}"]`)).not.toBeNull();
+  fixture.pathname = '/projects/alpha';
+  await redraw({ sessions: [sessions[0]!, open] });
+  expect(c.querySelector(`[data-session-row="${open.sessionId}"]`)).toBeNull();
+  expect(c.textContent).not.toContain('No conversations yet.');
+  const settled = [...c.querySelectorAll<HTMLAnchorElement>('a[href="/projects/beta"]')].find(
+    (link) => link.textContent === '1 settled conversation',
+  );
+  expect(settled).toBeDefined();
 });

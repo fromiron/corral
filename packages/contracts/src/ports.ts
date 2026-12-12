@@ -1,7 +1,13 @@
+import type { ExternalTerminalHandle, ExternalTerminalRequest } from './command-execution.ts';
 import type { AdviceSeverity } from './commands.ts';
 import type { AgentRole, InputBindingKind, ItemRef, TaskBrief } from './definition.ts';
 import type { CommandError } from './errors.ts';
-import type { DirectiveOrigin, ModelProfileSnapshot } from './events.ts';
+import type {
+  DirectiveOrigin,
+  ExternalPermissionBasis,
+  ExternalToolKind,
+  ModelProfileSnapshot,
+} from './events.ts';
 import type {
   CompactionReport,
   EffectiveHarnessSnapshot,
@@ -11,6 +17,7 @@ import type {
   HarnessReport,
   HarnessToolsUpdate,
   ModelRequestRecord,
+  PermissionMode,
   ProtectedContext,
   ProviderPayloadRecord,
   SentAttachments,
@@ -25,6 +32,7 @@ import type {
   RuntimeContext,
 } from './runtime-checkpoints.ts';
 import type { SessionConversation } from './session-continuity.ts';
+import type { UserAnswers, UserInputRequest } from './user-input.ts';
 
 // Injectable runtime ports. Types only.
 
@@ -142,6 +150,8 @@ export interface AgentStartInput {
   modelProfile: string;
   /** Simulated agents or real model calls; fixed for the whole run. */
   mode: 'mock' | 'live';
+  permissionMode?: PermissionMode;
+  externalMcpSelection?: NonNullable<EffectiveHarnessSnapshot['projectTools']>;
   /** The model the profile resolved to when the run started (run.started). */
   model: ModelProfileSnapshot;
   /** 0 for scheduled steps; children and responders are one deeper than their caller. */
@@ -208,6 +218,7 @@ export type AgentObservation = {
   kind: 'model_completed';
   modelCallId: string;
   text: string;
+  progressText?: string;
   usage: ModelUsage;
   /** Provider usage exactly as reported, when available. */
   rawUsage?: Record<string, unknown>;
@@ -239,15 +250,75 @@ export interface TextDelta {
   text: string;
 }
 
+export interface ExternalPermissionOption {
+  optionId: string;
+  kind: 'allow_once' | 'allow_always' | 'reject_once' | 'reject_always';
+}
+
+export interface ExternalPermissionRequest {
+  toolCallId: string;
+  kind: ExternalToolKind;
+  command?: string;
+  paths: string[];
+  options: ExternalPermissionOption[];
+  rawInput?: unknown;
+  terminal?: ExternalTerminalRequest;
+}
+
+export type ExternalPermissionPolicy = (mode: PermissionMode) => 'allow' | 'ask';
+
+export type ExternalPermissionAnswer =
+  | {
+      outcome: 'allowed' | 'allowed_always' | 'rejected';
+      optionId: string;
+      basis: ExternalPermissionBasis;
+      mode: PermissionMode;
+    }
+  | { outcome: 'cancelled' };
+
+export type ExternalQuestionAnswer =
+  | { outcome: 'answered'; answers: UserAnswers }
+  | { outcome: 'cancelled' | 'expired' };
+
+export interface ExternalToolUpdate {
+  toolCallId: string;
+  phase: 'requested' | 'started' | 'finished';
+  kind: ExternalToolKind;
+  outcome?: 'succeeded' | 'failed';
+  paths?: string[];
+  rawInput?: unknown;
+}
+
 export interface AgentHost {
+  startExternalTerminal?(
+    request: ExternalTerminalRequest,
+    cancellation?: DecisionCancellation,
+  ): Promise<ExternalTerminalHandle>;
   reportExternalTurn?(usage: {
     inputTokens: number | null;
     outputTokens: number | null;
     totalTokens: number | null;
   }): void;
-  checkpointContext?(context: RuntimeContext): Promise<RuntimeCheckpointRecord | null>;
+  answerExternalPermission?(
+    request: ExternalPermissionRequest,
+    policy: ExternalPermissionPolicy,
+    cancellation?: DecisionCancellation,
+  ): Promise<ExternalPermissionAnswer>;
+  askExternalQuestion?(
+    request: UserInputRequest,
+    cancellation?: DecisionCancellation,
+  ): Promise<ExternalQuestionAnswer>;
+  reportExternalTool?(update: ExternalToolUpdate): Promise<void>;
+  beforeExternalPrompt?(first: boolean): Promise<void>;
+  checkpointContext?(
+    context: RuntimeContext,
+    bytes?: number,
+  ): Promise<RuntimeCheckpointRecord | null>;
   protectedContext?(): ProtectedContext;
-  reportCompaction?(report: CompactionReport): Promise<void>;
+  reportCompaction?(
+    report: CompactionReport,
+    summary?: import('./session-continuity.ts').ConversationSummary,
+  ): Promise<void>;
   prepareModelRequest(
     record?: ModelRequestRecord,
     preparation?: RequestPreparation,
@@ -289,6 +360,7 @@ export interface AgentHost {
 }
 
 export interface AgentSettlement {
+  automaticRetry?: false;
   interruption?: { kind: import('./run-recovery.ts').TransientInterruption };
   /** Clean final text with no attempted tools; the Coordinator may accept it for a meeting. */
   finalTextModelCallId?: string;

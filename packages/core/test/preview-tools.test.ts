@@ -54,7 +54,7 @@ it.each(['auto', 'accept_checks', 'builtin'] as const)(
       store,
       files: { ownedWorktree: () => ownedCopy, available: () => true, execute: async () => ({}) },
       harnesses: { resolve: () => harness },
-      permissionDefaults: () => ({ kind: 'worktree' }),
+      permissionDefaults: () => ({}),
       previewTools: { execute, closeRun, closeExecution: async () => {} },
       agents: {
         start: async (_input, h) => {

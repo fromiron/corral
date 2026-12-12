@@ -1,7 +1,8 @@
 import { z } from 'zod';
+import type { ExternalAgent } from './acp-registry.ts';
 import type { RunLimits } from './definition.ts';
 import type { CommandError } from './errors.ts';
-import { ContentHash, PermissionMode } from './harness.ts';
+import { ContentHash } from './harness.ts';
 import { Identifier } from './ids.ts';
 import { RunStatus } from './states.ts';
 
@@ -18,7 +19,7 @@ export interface NeedsYouItem {
   projectId: string;
   sessionId: string;
   sessionTitle: string;
-  kind: 'decision' | 'queued' | 'uncertain_write' | 'uncertain_terminal';
+  kind: 'decision' | 'uncertain_write' | 'uncertain_terminal';
   runId: string | null;
   detail: string | null;
   terminalId?: string;
@@ -30,6 +31,7 @@ export type SessionResurfaceReason =
   | 'activity'
   | 'approval'
   | 'question'
+  | 'proof_withdrawn'
   | 'pr_attention'
   | 'failure'
   | 'uncertain_write'
@@ -112,30 +114,31 @@ export const SubSessionRequest = z.strictObject({
 });
 export type SubSessionRequest = z.infer<typeof SubSessionRequest>;
 
-export const CompareLaunchRequest = z.strictObject({
-  commandId: Identifier,
-  prompt: z.string().trim().min(1).max(20_000),
-  modelProfiles: z
-    .tuple([Identifier, Identifier])
-    .refine(([a, b]) => a !== b, 'choose two different models'),
-  mode: z.enum(['mock', 'live']),
-  permissionMode: PermissionMode.optional(),
-});
-export type CompareLaunchRequest = z.infer<typeof CompareLaunchRequest>;
+export type ComparisonExternalAgent = Pick<ExternalAgent, 'agentId' | 'name' | 'preset'> & {
+  modelId: string | null;
+};
 
 export interface ComparisonOrigin {
   commandId: string;
-  side: 0 | 1;
+  side: number;
   modelProfile: string;
   promptHash: string;
+  externalAgent?: ComparisonExternalAgent;
 }
 
-export type CompareLaunchSide = { sessionId: string; modelProfile: string } & (
+export type CompareLaunchSide = {
+  sessionId: string;
+  modelProfile: string;
+  externalAgent?: ComparisonExternalAgent;
+} & (
   | { runId: string; error?: never; entryError?: CommandError }
   | { runId: null; error: CommandError; entryError?: never }
 );
+export const comparisonGroupId = (commandId: string) => `multi_model:${commandId}`;
+
 export interface CompareLaunchResult {
-  sides: [CompareLaunchSide, CompareLaunchSide];
+  groupId: string;
+  sides: CompareLaunchSide[];
 }
 export const BranchedFrom = z.strictObject({
   runId: Identifier,
@@ -163,10 +166,43 @@ export const ConversationTurn = z.strictObject({
   answerOmitted: z.literal(true).optional(),
 });
 export type ConversationTurn = z.infer<typeof ConversationTurn>;
+export const ConversationLedger = z.strictObject({
+  goal: z.array(z.string()),
+  initialRequest: z
+    .strictObject({ runId: Identifier, text: z.string(), truncated: z.boolean() })
+    .optional(),
+  pins: z.array(z.strictObject({ name: z.string(), sha256: ContentHash })),
+  files: z.array(
+    z.strictObject({
+      path: z.string(),
+      lines: z.strictObject({ start: z.number(), end: z.number() }).optional(),
+      revision: z.string().optional(),
+      anchors: z.array(z.string()).optional(),
+    }),
+  ),
+});
+export type ConversationLedger = z.infer<typeof ConversationLedger>;
+export const ConversationSummary = z.strictObject({
+  throughRunId: Identifier,
+  text: z.string().min(1),
+});
+export type ConversationSummary = z.infer<typeof ConversationSummary>;
+export const ConversationWindow = z.strictObject({
+  scopeHash: ContentHash,
+  hardLimit: z.int().positive(),
+  requestHeadroom: z.int().nonnegative(),
+  repositoryTokens: z.int().nonnegative(),
+  requiredTooLarge: z.literal(true).optional(),
+  historyUnavailable: z.literal(true).optional(),
+  ledger: ConversationLedger,
+  summary: ConversationSummary.optional(),
+});
+export type ConversationWindow = z.infer<typeof ConversationWindow>;
 export const SessionConversation = z.strictObject({
   turns: z.array(ConversationTurn),
   /** Older turns left out to stay within the artifact cap. */
   omittedTurns: z.int().min(0),
+  window: ConversationWindow.optional(),
 });
 export type SessionConversation = z.infer<typeof SessionConversation>;
 /** Where a run's copied conversation came from; its text is the run's own record. */
@@ -175,6 +211,7 @@ export const ContinuedConversation = z.strictObject({
   turns: z.array(z.strictObject({ runId: Identifier, artifactVersionId: Identifier.nullable() })),
   omittedTurns: z.int().min(0),
   contextHash: ContentHash,
+  windowSourceHash: ContentHash.optional(),
   handoff: z.strictObject({ runId: Identifier, textHash: ContentHash }).optional(),
 });
 export type ContinuedConversation = z.infer<typeof ContinuedConversation>;

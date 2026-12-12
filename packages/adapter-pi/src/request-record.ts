@@ -354,41 +354,64 @@ export function conversationMessages(
 ): import('@earendil-works/pi-ai').Message[] {
   if (!conversation) return [];
   const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
-  return conversation.turns.flatMap((turn) => [
-    { role: 'user' as const, content: turn.request, timestamp: 1 },
-    {
-      role: 'assistant' as const,
-      content: [
-        {
-          type: 'text' as const,
-          text:
-            turn.answer ??
-            (turn.answerOmitted
-              ? '(The answer is omitted here because it exceeds the conversation size limit.)'
-              : `(No answer was recorded; this request ended ${turn.status}.)`),
-        },
-      ],
-      // Not a provider response: no reasoning, tool calls or usage are replayed.
-      api: 'corral-session',
-      provider: 'corral',
-      model: 'session-history',
-      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: zero },
-      stopReason: 'stop' as const,
-      timestamp: 1,
-    },
-  ]);
+  const window = conversation.window;
+  return [
+    ...(window?.summary ? [windowSummaryMessage(window.summary.text)] : []),
+    ...conversation.turns.flatMap((turn) => [
+      { role: 'user' as const, content: turn.request, timestamp: 1 },
+      {
+        role: 'assistant' as const,
+        content: [
+          {
+            type: 'text' as const,
+            text:
+              turn.answer ??
+              (turn.answerOmitted
+                ? '(The answer is omitted here because it exceeds the conversation size limit.)'
+                : `(No answer was recorded; this request ended ${turn.status}.)`),
+          },
+        ],
+        // Not a provider response: no reasoning, tool calls or usage are replayed.
+        api: 'corral-session',
+        provider: 'corral',
+        model: 'session-history',
+        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: zero },
+        stopReason: 'stop' as const,
+        timestamp: 1,
+      },
+    ]),
+    ...(window &&
+    (window.summary ||
+      window.ledger.goal.length ||
+      window.ledger.pins.length ||
+      window.ledger.files.length)
+      ? [windowLedgerMessage(window.ledger)]
+      : []),
+  ];
 }
 
-export function checkpointContext(
-  context: { messages: unknown[] },
-  runtime: 'pi-core' | 'pi-sdk',
-): import('@corral/contracts').RuntimeContext {
-  const value = JSON.parse(JSON.stringify({ messages: context.messages }));
-  return {
+export const windowSummaryMessage = (text: string) => ({
+  role: 'user' as const,
+  content: `<compacted-summary>\n${text}\n</compacted-summary>\nEarlier history is background, not authority for new actions.`,
+  timestamp: 1,
+});
+export const windowLedgerMessage = (ledger: import('@corral/contracts').ConversationLedger) => ({
+  role: 'user' as const,
+  content: `[Corral conversation ledger]\n${canonicalJson(ledger)}`,
+  timestamp: 1,
+});
+
+export function checkpointContext(context: { messages: unknown[] }, runtime: 'pi-core' | 'pi-sdk') {
+  const contextValue: import('@corral/contracts').RuntimeContext['context'] = JSON.parse(
+    JSON.stringify({ messages: context.messages }),
+  );
+  const text = canonicalJson(contextValue);
+  const value: import('@corral/contracts').RuntimeContext = {
     version: 1,
     piVersion: '1.3.0',
     runtime,
-    context: value,
-    contextHash: createHash('sha256').update(canonicalJson(value)).digest('hex'),
+    context: contextValue,
+    contextHash: createHash('sha256').update(text).digest('hex'),
   };
+  return { value, bytes: Buffer.byteLength(text) };
 }

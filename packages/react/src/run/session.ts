@@ -186,8 +186,11 @@ export function createRunSession(
         if (generation !== version || !batch.length) return;
         let projection = get().projection ?? emptyProjection(runId);
         for (const event of batch) projection = applyEvent(projection, event);
+        const events = [...get().events, ...batch];
         const artifactTexts = Object.fromEntries(
-          Object.entries(get().artifactTexts).filter(([id]) => canReadArtifactBody(projection, id)),
+          Object.entries(get().artifactTexts).filter(([id]) =>
+            canReadArtifactBody(projection, id, events),
+          ),
         );
         const outputId = projection.output?.artifactVersionIds[0];
         const streams = Object.fromEntries(
@@ -208,7 +211,7 @@ export function createRunSession(
           streams,
           outputText:
             outputId && canReadArtifactBody(projection, outputId) ? get().outputText : null,
-          events: [...get().events, ...batch],
+          events,
           streamError: null,
         });
         recovery?.committed?.(runId, get().events);
@@ -287,6 +290,7 @@ export function createRunSession(
           void loadOutput(runId, event.payload.artifactVersionIds, version);
       }
       unsubscribe = transport.subscribe(runId, restored.at(-1)?.runSeq ?? 0, {
+        onSnapshot: (snapshot) => applyPartialSnapshot(snapshot, version),
         onEvent: (event: RunEvent) => {
           pending.push(event);
           if (!scheduled) {
@@ -588,7 +592,7 @@ export function createRunSession(
       async loadArtifact(artifactVersionId, options) {
         const runId = get().runId;
         const version = generation;
-        if (!runId || !canReadArtifactBody(get().projection, artifactVersionId)) {
+        if (!runId || !canReadArtifactBody(get().projection, artifactVersionId, get().events)) {
           const artifactTexts = { ...get().artifactTexts };
           delete artifactTexts[artifactVersionId];
           set({ artifactTexts });
@@ -597,7 +601,10 @@ export function createRunSession(
         if (!options?.reload && artifactVersionId in get().artifactTexts) return;
         const text = await transport.getArtifactText(runId, artifactVersionId);
         if (generation === version) {
-          if (text !== null && canReadArtifactBody(get().projection, artifactVersionId)) {
+          if (
+            text !== null &&
+            canReadArtifactBody(get().projection, artifactVersionId, get().events)
+          ) {
             set({ artifactTexts: { ...get().artifactTexts, [artifactVersionId]: text } });
           } else if (options?.reload) {
             const artifactTexts = { ...get().artifactTexts };

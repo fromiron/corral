@@ -45,8 +45,9 @@ import {
   useRegisteredCommands,
 } from './commandRegistry.ts';
 import { rankCommands } from './commands.ts';
+import { newConversationTarget } from './compareEntry.ts';
 import { desktop } from './desktop.tsx';
-import { currentProject, projectName } from './projects.ts';
+import { currentProject, libraryProject, projectName } from './projects.ts';
 import { useServices } from './services.tsx';
 import {
   bindingError,
@@ -122,14 +123,16 @@ const NO_PROJECTS: readonly ProjectSummary[] = [];
  * where it was on close.
  */
 export function CommandLayer({
+  runs,
   sessions,
   projects,
   projectId,
   fallbackFocus,
 }: SessionSource & {
+  runs: readonly RunSummary[];
   /** Where focus returns when the opener has gone, as the narrow sidebar's field does. */
   fallbackFocus?: RefObject<HTMLElement | null>;
-} = {}) {
+}) {
   const bindings = useShortcutBindings();
   const [palette, setPalette] = useState<PaletteRequest | null>(null);
   const [help, setHelp] = useState(false);
@@ -211,7 +214,7 @@ export function CommandLayer({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [palette, help, open, close]);
-  useGlobalCommands(() => open('help'));
+  useGlobalCommands(() => open('help'), runs, projectId);
   useEffect(() => {
     const sync = () => {
       const field = document.activeElement as HTMLElement | null;
@@ -308,60 +311,53 @@ export function CommandLayer({
 }
 
 /** Commands that work everywhere in Studio: new session, the sidebar, settings, history. */
-function useGlobalCommands(showHelp: () => void) {
+function useGlobalCommands(showHelp: () => void, runs: readonly RunSummary[], projectId?: string) {
   const navigation = useSettingsNavigation();
   const t = useTranslations('Commands');
   const th = useTranslations('Harness');
+  const panels = useTranslations('Docking');
   const navigate = useNavigate();
-  const { transport, runFor, sessionFor } = useServices();
+  const { runFor, sessionFor } = useServices();
   const location = useRouterState({ select: (state) => state.location });
   const sessionId = /^\/sessions\/([^/]+)/.exec(location.pathname)?.[1];
   const explicitRun =
     /^\/runs\/([^/]+)/.exec(location.pathname)?.[1] ??
     (typeof location.search.run === 'string' ? location.search.run : null);
-  const [latest, setLatest] = useState<{ sessionId: string; runId: string } | null>(null);
-  useEffect(() => {
-    if (!sessionId || explicitRun) return;
-    let current = true;
-    const refresh = () =>
-      void transport.listRuns().then(
-        (runs) => {
-          const run = runs.find((run) => run.sessionId === sessionId);
-          if (current) setLatest(run ? { sessionId, runId: run.runId } : null);
-        },
-        () => {},
-      );
-    refresh();
-    const timer = setInterval(refresh, 2000);
-    return () => {
-      current = false;
-      clearInterval(timer);
-    };
-  }, [transport, sessionId, explicitRun]);
-  const runId = explicitRun ?? (latest?.sessionId === sessionId ? latest?.runId : null);
+  const runId =
+    explicitRun ?? (sessionId ? runs.find((run) => run.sessionId === sessionId)?.runId : null);
   const session = runId ? runFor(runId) : sessionFor(sessionId ?? 'navigation');
   const events = useStore(session, (state) => state.events);
   useRegisterCommands(
     'extensions',
     harnessCommands(events, th('extensionNotice'), th('startupOnly')),
   );
+  const choosingProject = location.pathname === '/compare' && !projectId;
+  const ts = useTranslations('Shell');
   const go = t('groups.go');
   const sectionLabel = useSettingsSectionLabel();
   useRegisterCommands('global', [
     {
       id: 'session:new',
-      title: t('newSession'),
+      title: choosingProject ? ts('chooseConversationProject') : t('newSession'),
       group: t('groups.session'),
       slash: 'new',
       shortcutId: 'session.new',
       shortcut: shortcutLabel('session.new'),
       run: () =>
-        navigate({
-          to: '/projects/$projectId',
-          params: { projectId: currentProject() },
-          search: { newSession: true },
-        }),
+        navigate(
+          newConversationTarget(location.pathname === '/compare' ? projectId : currentProject()),
+        ),
     },
+    ...(sessionId
+      ? []
+      : [
+          {
+            id: 'go:run',
+            title: t('openPanel', { panel: panels('run') }),
+            group: go,
+            run: () => navigate({ to: '/run' }),
+          } satisfies AppCommand,
+        ]),
     {
       id: 'go:settings',
       title: t('settings'),
@@ -454,10 +450,17 @@ export function Palette({
   const format = useFormatter();
   const navigate = useNavigate();
   const services = useServices();
+  const location = useRouterState({ select: (state) => state.location });
   const [query, setQuery] = useState(initialQuery);
   // Inside a project, session search starts there; anywhere else it starts on all projects.
   const here = projectId ?? currentProject();
   const hereProject = projects.find((project) => project.projectId === here);
+  const inLibrary = location.pathname.startsWith('/library/');
+  const crewProject = inLibrary
+    ? libraryProject(projects, location.search.project, currentProject())
+    : hereProject;
+  const crewTarget = crewProject?.projectId ?? here;
+  const canCreateCrew = !crewProject?.archivedAt && (!inLibrary || Boolean(crewProject));
   const [scope, setScope] = useState<'project' | 'all'>(projectId ? 'project' : 'all');
   const searchAll = scope === 'all' || !hereProject;
   const [highlighted, setHighlighted] = useState<string | null>(null);
@@ -591,7 +594,8 @@ export function Palette({
         run: () =>
           navigate({
             to: '/corrals/new/edit',
-            search: id === 'blank' ? { project: here } : { project: here, template: id },
+            search:
+              id === 'blank' ? { project: crewTarget } : { project: crewTarget, template: id },
           }),
       }),
     );
@@ -611,7 +615,8 @@ export function Palette({
       title: t('draftTeam'),
       group: t('groups.create'),
       keywords: ['goal', 'team', 'draft', '목표', '팀', '초안'],
-      run: () => navigate({ to: '/corrals/new/edit', search: { project: here, assistant: 1 } }),
+      run: () =>
+        navigate({ to: '/corrals/new/edit', search: { project: crewTarget, assistant: 1 } }),
     };
     const go: AppCommand[] = [
       {
@@ -691,7 +696,7 @@ export function Palette({
       ...dynamic,
       ...go,
       ...meeting,
-      ...(hereProject?.archivedAt ? [] : [draftTeam, ...fromTemplate]),
+      ...(canCreateCrew ? [draftTeam, ...fromTemplate] : []),
       ...(help ? [{ ...help, run: onHelp }] : []),
     ];
   }, [
@@ -699,6 +704,8 @@ export function Palette({
     sessionCommands,
     here,
     hereProject,
+    canCreateCrew,
+    crewTarget,
     dynamic,
     pullRequestsIn,
     registered,
@@ -718,7 +725,7 @@ export function Palette({
           {
             id: 'search:text',
             title: query.trim() ? t('searchText', { query: query.trim() }) : t('searchTextEmpty'),
-            group: ts('title'),
+            group: ts('category'),
             run: () => {
               window.dispatchEvent(new CustomEvent('corral:search-sessions', { detail: query }));
             },
@@ -1034,6 +1041,7 @@ export function ShortcutTable({ editable = false }: { editable?: boolean }) {
       rows: local([
         'send',
         'interrupt',
+        'joinRun',
         'queueNext',
         'newline',
         'recall',

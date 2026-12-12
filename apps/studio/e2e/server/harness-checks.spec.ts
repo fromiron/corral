@@ -36,7 +36,6 @@ test('selects a registered check, runs its SDK call under the content review and
         return r.json();
       };
       await call('/projects/default/workspace', { path: source }, 'PUT');
-      await call('/projects/default/workspace', { trusted: true }, 'PATCH');
       await call(
         '/harness/projects/default/tools',
         {
@@ -121,12 +120,9 @@ test('selects a registered check, runs its SDK call under the content review and
       },
     });
     await page.goto(`${corral.server.url}/settings?section=workspace&projectId=default`);
-    // Opening the check's row reads its command; the content review already trusts its launch,
-    // so the row's details hold the way to revoke it.
+    // Opening the check's row reads its command and launch fingerprint.
     await page.getByRole('button', { name: 'Types types', exact: true }).click();
-    await expect(
-      page.getByRole('button', { name: 'Revoke launch trust', exact: true }),
-    ).toBeVisible();
+    await expect(page.getByText(/^SHA-256 [0-9a-f]{64}$/)).toBeVisible({ timeout: 10_000 });
     expect(corral.errors).toEqual([]);
   } finally {
     rmSync(source, { recursive: true, force: true });

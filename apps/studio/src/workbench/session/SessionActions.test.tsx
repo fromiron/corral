@@ -112,6 +112,20 @@ it("leaves the team's name and revision to the session menu, not the top bar", a
   expect(line?.textContent).toContain('Research brief · r3');
 });
 
+it('shows the remembered automatic Crew in the header when there is no saved Crew', async () => {
+  localStorage.setItem('corral:team-mode:session', JSON.stringify('auto'));
+  try {
+    const { actionsMenu } = await mountCriteria({ corralId: null });
+    await act(async () => actionsMenu?.click());
+    const choice = menuItems().find((row) =>
+      row.textContent?.startsWith(messages.Sessions.chooseTeam),
+    );
+    expect(choice?.textContent).toContain(messages.Composer.teamAuto);
+  } finally {
+    localStorage.removeItem('corral:team-mode:session');
+  }
+});
+
 it('offers /plan to open the Crew plan tab by name, and marks each pane’s `/` command with an icon', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', () => ({
@@ -329,7 +343,7 @@ async function mountCriteria(change: Partial<WorkSession> = {}) {
     container.remove();
   });
   const current = { ...session, revision: 4, criteria: ['The build passes'], ...change };
-  await act(async () =>
+  const render = (liveRunId: string | null) =>
     root.render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
         <TopbarSlotContext.Provider value={{ actions: bar, crumbs: null }}>
@@ -343,8 +357,9 @@ async function mountCriteria(change: Partial<WorkSession> = {}) {
           />
           <SessionActions
             session={current}
+            liveRunId={liveRunId}
             corrals={[team]}
-            team={team}
+            team={current.corralId ? team : null}
             changes={null}
             panel={undefined}
             onPanel={vi.fn()}
@@ -353,13 +368,13 @@ async function mountCriteria(change: Partial<WorkSession> = {}) {
           />
         </TopbarSlotContext.Provider>
       </IntlProvider>,
-    ),
-  );
+    );
+  await act(async () => render(null));
   const actionsMenu = bar.querySelector<HTMLElement>(
     `[aria-label="${messages.Desktop.sessionActions.replace('{title}', 'Brief')}"]`,
   );
   const pathMenu = container.querySelector<HTMLElement>('h2 button');
-  return { actionsMenu, pathMenu, update: services.repository.updateSession as Mock };
+  return { actionsMenu, pathMenu, render, update: services.repository.updateSession as Mock };
 }
 
 type Mock = ReturnType<typeof vi.fn>;
@@ -441,6 +456,19 @@ it('keeps the title command while waiting and reuses it after a lost response', 
   await act(async () => menuItem('Regenerate title')!.click());
   expect(regenerate.mock.calls).toHaveLength(2);
   expect(regenerate.mock.calls[1]).toEqual(regenerate.mock.calls[0]);
+});
+
+it('retires the same archive refusal in the header and command palette when work ends', async () => {
+  const f = await mountCriteria();
+  await act(async () => f.render('run_1'));
+  services.repository.getSession = vi.fn(async () => session);
+  f.update.mockResolvedValue({ ok: false, error: 'run_active' });
+  const archive = registeredCommands().find((command) => command.id === 'session:archive');
+  if (!archive) throw new Error('Archive command missing');
+  await act(async () => archive.run());
+  expect(document.body.textContent).toContain(messages.Sessions.archiveActive);
+  await act(async () => f.render(null));
+  expect(document.body.textContent).not.toContain(messages.Sessions.archiveActive);
 });
 
 it('keeps copy available on an archived conversation and reports a clipboard refusal', async () => {

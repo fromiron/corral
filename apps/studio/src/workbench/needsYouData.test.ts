@@ -16,7 +16,7 @@ it('shares one needs-you read across the global badge and project and keeps term
   const rows: NeedsYouItem[] = [
     { ...row, kind: 'decision', projectId: 'p', runId: 'run', detail: 'paused' },
     { ...row, kind: 'uncertain_terminal', projectId: 'p', terminalId: 'term' },
-    { ...row, kind: 'queued', projectId: 'other' },
+    { ...row, kind: 'decision', projectId: 'other', runId: 'run_other' },
     { ...row, kind: 'uncertain_write', projectId: 'other', detail: '2' },
   ];
   fetch.mockResolvedValueOnce(Response.json(rows));

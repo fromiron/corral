@@ -106,7 +106,6 @@ fs.writeFileSync('deployment-result.json', JSON.stringify({
     const repository = new RestCorralRepository(options);
     const workspaces = new WorkspacesApi(options);
     const binding = await workspaces.bind('default', original);
-    await workspaces.configure('default', { trusted: true });
     await new HarnessApi(options).saveProjectTools('default', 0, {
       checks: [
         {

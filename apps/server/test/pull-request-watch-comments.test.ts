@@ -189,7 +189,6 @@ async function fixture(script?: (input: AgentStartInput, host: AgentHost) => Pro
   let repository = new RestCorralRepository(client);
   const workspaces = new WorkspacesApi(client);
   await workspaces.bind('default', original);
-  await workspaces.configure('default', { trusted: true });
   const made = await repository.createSession({ projectId: 'default', title: 'PR comments' });
   assert(made.ok);
   const id = made.session.sessionId;

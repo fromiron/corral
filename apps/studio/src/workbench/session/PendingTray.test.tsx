@@ -256,11 +256,29 @@ function VisibleProbe() {
 
 /** The session conversation with its runs' rows, the tray, and optionally the run record. */
 /** A request of the session, as the tray reads it: what was written, and the run it went to. */
-type Asked = { runId: string; intent: 'next' | 'queue' | 'steer' | 'explain'; text: string };
+type Asked = {
+  runId: string | null;
+  intent: 'next' | 'queue' | 'steer' | 'explain';
+  text: string;
+  createdAt?: string;
+  state?: 'started' | 'queued' | 'sent' | 'refused' | 'undelivered' | 'dismissed';
+};
 
 async function show(
   runIds: string[],
-  { record = false, entries = [] }: { record?: boolean; entries?: Asked[] } = {},
+  {
+    record = false,
+    docked = false,
+    entries = [],
+    statuses = {},
+    answerAsRequest,
+  }: {
+    record?: boolean;
+    docked?: boolean;
+    entries?: Asked[];
+    statuses?: Record<string, RunSummary['status']>;
+    answerAsRequest?: (requestId: string, text: string) => Promise<string | null>;
+  } = {},
 ) {
   const tray = createPendingTrayStore();
   const respond = vi.fn();
@@ -292,9 +310,31 @@ async function show(
             tray={
               <PendingTray
                 sessionId={SESSION}
-                runs={runIds.map((runId) => summary(runId))}
+                runs={runIds.map((runId) => summary(runId, statuses[runId]))}
                 entries={entries}
+                {...(docked
+                  ? {
+                      render: (item) =>
+                        item && (
+                          <div data-panel-id={item.runId} data-expanded={item.expanded}>
+                            <button
+                              type="button"
+                              data-fold=""
+                              onClick={() => item.setExpanded(!item.expanded)}
+                            >
+                              Fold
+                            </button>
+                            <button type="button" data-details="" onClick={item.showDetails}>
+                              Details
+                            </button>
+                            {item.navigation}
+                            <div hidden={!item.expanded || item.details}>{item.body}</div>
+                          </div>
+                        ),
+                    }
+                  : {})}
                 onOpenArtifact={vi.fn()}
+                {...(answerAsRequest ? { answerAsRequest } : {})}
               />
             }
             composer={<textarea aria-label="Request" />}
@@ -1679,6 +1719,7 @@ describe('an extension’s notice after its answered question', () => {
     body_extension_1: JSON.stringify({
       kind: 'confirm',
       title: 'Use the cache?',
+      message: 'Reuse the last build?',
       timeoutMs: 60_000,
     }),
     answer_extension_1: JSON.stringify({ value: true }),
@@ -1694,6 +1735,36 @@ describe('an extension’s notice after its answered question', () => {
     [...(trayOf(container)?.querySelectorAll('[role="status"]') ?? [])].filter(
       (element) => element.textContent === line,
     );
+
+  it('does not confirm an extension with a second press after deciding an approval', async () => {
+    const first = decisions(waitingRun('run_b', { approvals: [decision('one')] }));
+    const store = waitingRun('run_a');
+    const projection = store.getState().projection as RunProjection;
+    projection.executions.exec_extension = execution('exec_extension');
+    projection.executionOrder.push('exec_extension');
+    const sendCommand = vi.fn(async () => ({ commandId: 'command' }) as unknown as Receipt);
+    store.setState({
+      projection: { ...projection, status: 'awaiting_user' },
+      events: [asked],
+      artifactTexts: texts,
+      sendCommand,
+    });
+    const { container } = await show(['run_b', 'run_a'], { docked: true });
+    await act(async () => buttons(trayOf(container), approve)[0]?.click());
+    await first[0]?.settle();
+    const confirm = buttons(trayOf(container), messages.Harness.confirmYes)[0];
+    expect(confirm?.closest('[hidden]')).toBeNull();
+    await act(async () => confirm?.click());
+    expect(sendCommand).not.toHaveBeenCalled();
+    await act(async () => new Promise((done) => setTimeout(done, 650)));
+    await act(async () => confirm?.click());
+    expect(sendCommand).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        type: 'answer_extension_ui',
+        payload: expect.objectContaining({ requestId: target.requestId, value: true }),
+      }),
+    );
+  });
 
   /** The run asks through its extension; the person answers in the tray; the extension says so. */
   async function answeredThenSaid() {
@@ -1844,4 +1915,307 @@ it('a required task the person cancelled puts no card in the tray and counts as 
   const { container, tray } = await show(['run_a']);
   expect(trayOf(container)).toBeNull();
   expect(tray.getState().waiting).toBe(0);
+});
+
+describe('a question left open by a restart (interrupted-work.md 기다리던 질문)', () => {
+  /** A run a server restart ended while the agent's question waited. */
+  function interruptedRun(runId: string, body: string) {
+    const projection: RunProjection = emptyProjection(runId);
+    projection.status = 'interrupted';
+    projection.startedAt = '2026-11-09T00:00:00.000Z';
+    const executionId = `exec_${runId}`;
+    projection.executions[executionId] = { ...execution(executionId), status: 'failed' };
+    projection.executionOrder.push(executionId);
+    const requestId = `q_${runId}`;
+    const store = sessionStore({
+      runId,
+      projection,
+      events: [question(runId, requestId, executionId, 1)],
+      artifactTexts: { [`body_${requestId}`]: body },
+    });
+    const sendCommand = vi.fn();
+    store.setState({ sendCommand });
+    fixture.stores[runId] = store;
+    return { requestId, sendCommand };
+  }
+  const interrupted = { run_a: 'interrupted' } as const;
+
+  it('stays in the tray and sends its answer as a new request, the question then the answer', async () => {
+    const { sendCommand } = interruptedRun('run_a', questionBody('Which layout should I keep?'));
+    const answerAsRequest = vi.fn(async () => null);
+    const { container, tray } = await show(['run_a'], { statuses: interrupted, answerAsRequest });
+    const form = trayOf(container)?.querySelector('form') as HTMLFormElement;
+    expect(form).not.toBeNull();
+    expect(buttons(form, messages.Harness.sendAnswerAsRequest)).toHaveLength(1);
+    expect(buttons(form, messages.Harness.sendAnswer)).toHaveLength(0);
+    expect(tray.getState().waiting).toBe(1);
+    // The answer goes into a new request, which takes no files from the card.
+    expect(buttons(form, messages.Harness.answerAttachFiles)).toHaveLength(0);
+    await typeInto(form.querySelector('input') as HTMLInputElement, 'Wide');
+    await act(async () => buttons(form, messages.Harness.sendAnswerAsRequest)[0]?.click());
+    expect(answerAsRequest).toHaveBeenCalledWith('q_run_a', 'Which layout should I keep?\nWide', [
+      ['Which layout should I keep?'.length, 4],
+    ]);
+    expect(sendCommand).not.toHaveBeenCalled();
+  });
+
+  it('joins the options picked and the words written with commas', async () => {
+    interruptedRun(
+      'run_a',
+      JSON.stringify({
+        key: 'layout',
+        questions: [
+          {
+            id: 'layouts',
+            kind: 'multiple',
+            prompt: 'Which layouts should stay?',
+            options: [
+              { id: 'wide', label: 'Wide' },
+              { id: 'narrow', label: 'Narrow' },
+            ],
+            allowFreeText: true,
+          },
+        ],
+      }),
+    );
+    const answerAsRequest = vi.fn(async () => null);
+    const { container } = await show(['run_a'], { statuses: interrupted, answerAsRequest });
+    const form = trayOf(container)?.querySelector('form') as HTMLFormElement;
+    for (const box of form.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
+      await act(async () => box.click());
+    await typeInto(form.querySelector('input:not([type])') as HTMLInputElement, 'and a sidebar');
+    await act(async () => buttons(form, messages.Harness.sendAnswerAsRequest)[0]?.click());
+    expect(answerAsRequest).toHaveBeenCalledWith(
+      'q_run_a',
+      'Which layouts should stay?\nWide, Narrow, and a sidebar',
+      [['Which layouts should stay?'.length, 'Wide, Narrow, and a sidebar'.length]],
+    );
+  });
+
+  it('says why an answer was refused and keeps what was written', async () => {
+    interruptedRun('run_a', questionBody('Which layout should I keep?'));
+    const answerAsRequest = vi.fn(async () => 'The conversation is archived.');
+    const { container } = await show(['run_a'], { statuses: interrupted, answerAsRequest });
+    const form = trayOf(container)?.querySelector('form') as HTMLFormElement;
+    await typeInto(form.querySelector('input') as HTMLInputElement, 'Wide');
+    await act(async () => buttons(form, messages.Harness.sendAnswerAsRequest)[0]?.click());
+    expect(form.textContent).toContain('The conversation is archived.');
+    expect((form.querySelector('input') as HTMLInputElement).value).toBe('Wide');
+  });
+
+  it('goes once the conversation accepts a request sent after the question, and not before', async () => {
+    const asked = (createdAt: string, state: Asked['state']): Asked => ({
+      runId: null,
+      intent: 'queue',
+      text: 'Use the wide one',
+      createdAt,
+      state,
+    });
+    const start: Asked = {
+      ...asked('2026-11-09T00:00:00.017Z', 'started'),
+      runId: 'run_a',
+      intent: 'next',
+    };
+    const cases: [Asked[], boolean][] = [
+      [[start], true],
+      [[{ ...start, createdAt: '2026-11-09T00:00:00.000Z' }], true],
+      [[start, { ...start, intent: 'steer', state: 'sent' }], true],
+      [[start, asked('2026-11-09T00:00:00.022Z', 'refused')], true],
+      [[start, asked('2026-11-09T00:00:00.022Z', 'queued')], false],
+      // A request queued before the agent asked, or one the server refused, leaves it.
+      [[asked('2026-11-08T23:59:00.000Z', 'queued')], true],
+      [[asked('2026-11-09T00:05:00.000Z', 'refused')], true],
+      [[asked('2026-11-09T00:05:00.000Z', 'dismissed')], true],
+      // Any request accepted after it (this card's answer, or another) ends it.
+      [[asked('2026-11-09T00:05:00.000Z', 'queued')], false],
+      [[{ ...asked('2026-11-09T00:05:00.000Z', 'started'), runId: 'run_b' }], false],
+    ];
+    for (const [entries, shown] of cases) {
+      interruptedRun('run_a', questionBody('Which layout should I keep?'));
+      const { container } = await show(['run_a'], {
+        statuses: interrupted,
+        entries,
+        answerAsRequest: vi.fn(async () => null),
+      });
+      expect(Boolean(trayOf(container)?.querySelector('form'))).toBe(shown);
+      for (const dispose of cleanup.splice(0)) await dispose();
+    }
+  });
+
+  it('is not there once a later run follows, nor where nothing can send a request', async () => {
+    interruptedRun('run_a', questionBody('Which layout should I keep?'));
+    waitingRun('run_b');
+    const later = await show(['run_a', 'run_b'], {
+      statuses: { ...interrupted, run_b: 'succeeded' },
+      answerAsRequest: vi.fn(async () => null),
+    });
+    expect(trayOf(later.container)).toBeNull();
+    for (const dispose of cleanup.splice(0)) await dispose();
+    const meeting = await show(['run_a'], { statuses: interrupted });
+    expect(trayOf(meeting.container)).toBeNull();
+  });
+});
+
+it.each(['approve', 'reject'] as const)(
+  'holds the next decision after %s without losing focus',
+  async (choice) => {
+    const a = decisions(waitingRun('run_a', { approvals: [decision('same')] }));
+    const b = decisions(waitingRun('run_b', { approvals: [decision('same')] }));
+    const { container } = await show(['run_a', 'run_b'], { docked: true });
+    const active = (label: string) =>
+      buttons(trayOf(container), label).find((el) => !el.closest('[hidden]'));
+    const first = active(choice === 'approve' ? approve : reject);
+    expect(first?.disabled).toBe(false);
+    first?.focus();
+    await act(async () => first?.click());
+    expect(a[0]?.decision).toBe(choice);
+    await a[0]?.settle();
+    await settleFrames();
+    for (const label of [approve, reject]) {
+      const next = active(label);
+      expect(next?.disabled).toBe(true);
+      await act(async () => next?.click());
+    }
+    expect(b).toHaveLength(0);
+    const other = container.querySelector<HTMLInputElement>('input[aria-label="Elsewhere"]');
+    if (choice === 'reject') other?.focus();
+    await act(async () => new Promise((done) => setTimeout(done, 650)));
+    expect(document.activeElement).toBe(choice === 'approve' ? active(approve) : other);
+    const repeat = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      repeat: true,
+      cancelable: true,
+      bubbles: true,
+    });
+    active(approve)?.dispatchEvent(repeat);
+    expect(repeat.defaultPrevented).toBe(true);
+    await act(async () => active(reject)?.click());
+    expect(b[0]?.decision).toBe('reject');
+    await b[0]?.settle();
+  },
+);
+
+it.each(['fold', 'details'])(
+  'protects the same approval after %s replaces its buttons',
+  async (control) => {
+    const sent = decisions(waitingRun('run_a', { approvals: [decision('one')] }));
+    const { container } = await show(['run_a'], { docked: true });
+    const fold = container.querySelector<HTMLButtonElement>(`[data-${control}]`);
+    await act(async () => fold?.click());
+    await settleFrames();
+    await act(async () => fold?.click());
+    const confirm = buttons(trayOf(container), approve)[0];
+    expect(confirm?.disabled).toBe(true);
+    await act(async () => confirm?.click());
+    expect(sent).toHaveLength(0);
+  },
+);
+
+it('holds the first approval when it replaces a question in the same run', async () => {
+  const store = waitingRun('run_a', {
+    questions: ['Which layout?'],
+    approvals: [decision('one')],
+  });
+  const sent = decisions(store);
+  const { container } = await show(['run_a'], { docked: true });
+  await act(async () => recordAnswer(store, 'q_run_a_0', [{ questionId: 'layout', text: 'Wide' }]));
+  const confirm = buttons(trayOf(container), approve)[0];
+  expect(confirm?.closest('[hidden]')).toBeNull();
+  await act(async () => confirm?.click());
+  expect(sent).toHaveLength(0);
+  await act(async () => new Promise((done) => setTimeout(done, 650)));
+  await act(async () => confirm?.click());
+  expect(sent[0]?.approvalId).toBe('one');
+  await sent[0]?.settle();
+});
+
+it('keeps a draft editable but does not send it on a repeated press after another card', async () => {
+  const store = waitingRun('run_a', { questions: ['First', 'Second'] });
+  const sendCommand = vi.fn(async () => ({ commandId: 'command' }) as unknown as Receipt);
+  store.setState({ sendCommand });
+  const { container } = await show(['run_a'], { docked: true });
+  const next = container.querySelector<HTMLButtonElement>('[data-next-request]');
+  const input = container.querySelector<HTMLInputElement>('[data-question="q_run_a_0"] input');
+  if (!input) throw new Error('Expected an input for the first question');
+  await typeInto(input, 'Wide');
+  await act(async () => next?.click());
+  await act(async () => next?.click());
+  expect(input.disabled).toBe(false);
+  expect(input.value).toBe('Wide');
+  const send = input.form?.querySelector<HTMLButtonElement>('[data-answer-submit]');
+  await act(async () => send?.click());
+  expect(sendCommand).not.toHaveBeenCalled();
+  await act(async () => new Promise((done) => setTimeout(done, 650)));
+  await act(async () => send?.click());
+  expect(sendCommand).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      type: 'answer_user',
+      payload: expect.objectContaining({ requestId: 'q_run_a_0' }),
+    }),
+  );
+});
+
+it('holds the selected approval and draft while another tab settles the preceding question', async () => {
+  const a = waitingRun('run_a', { questions: ['Which layout?'] });
+  const b = waitingRun('run_b', { approvals: [decision('approval_b')] });
+  const sent = decisions(b);
+  const { container } = await show(['run_a', 'run_b'], { docked: true });
+  const panel = () => container.querySelector<HTMLElement>('[data-panel-id]');
+  const card = () => panel()?.querySelector<HTMLElement>('[data-approval="approval_b"]');
+  expect(panel()?.dataset.panelId).toBe('run_a');
+  expect(card()?.closest('[hidden]')).not.toBeNull();
+  await act(async () => panel()?.querySelector<HTMLButtonElement>('[data-next-request]')?.click());
+  expect(panel()?.dataset.panelId).toBe('run_b');
+  expect(panel()?.textContent).toContain('2/2');
+  const selected = card();
+  expect(selected?.closest('[hidden]')).toBeNull();
+  expect(buttons(selected, approve)[0]?.disabled).toBe(true);
+  await act(async () => new Promise((done) => setTimeout(done, 650)));
+  expect(buttons(selected, approve)[0]?.disabled).toBe(false);
+  const draft = container.querySelector('textarea') as HTMLTextAreaElement;
+  draft.focus();
+  draft.value = 'Keep the mobile layout.';
+  await act(async () => a.setState({ events: [] }));
+  expect(panel()?.dataset.panelId).toBe('run_b');
+  expect(card()).toBe(selected);
+  expect(panel()?.querySelector('[data-next-request]')).toBeNull();
+  expect(draft.value).toBe('Keep the mobile layout.');
+  expect(document.activeElement).toBe(draft);
+  expect(sent).toHaveLength(0);
+  await act(async () => buttons(card(), approve)[0]?.click());
+  expect(sent[0]?.approvalId).toBe('approval_b');
+  await sent[0]?.settle();
+});
+
+it('keeps a folded question folded through updates and expands on a new ID even at the same count', async () => {
+  const store = waitingRun('run_a', { questions: ['First', 'Second'] });
+  const both = store.getState().events;
+  store.setState({ events: both.slice(0, 1) });
+  const { container } = await show(['run_a'], { docked: true });
+  const panel = container.querySelector<HTMLElement>('[data-panel-id]');
+  await act(async () => panel?.querySelector<HTMLButtonElement>('[data-fold]')?.click());
+  await act(async () => store.setState({ events: both.slice(0, 1) }));
+  expect(panel?.dataset.expanded).toBe('false');
+  await act(async () => store.setState({ events: both.slice(1) }));
+  expect(panel?.dataset.expanded).toBe('true');
+  expect(panel?.textContent).toContain('Second');
+  expect(panel?.textContent).not.toContain('First');
+});
+
+it('pages individual cards within the same run without offering a bulk decision for hidden approvals', async () => {
+  waitingRun('run_a', {
+    questions: ['First', 'Second'],
+    approvals: [decision('a1'), decision('a2')],
+  });
+  const { container } = await show(['run_a'], { docked: true });
+  const panel = container.querySelector<HTMLElement>('[data-panel-id]');
+  const current = () =>
+    [...(panel?.querySelectorAll<HTMLElement>('[data-question],[data-approval]') ?? [])]
+      .filter((x) => !x.closest('[hidden]'))
+      .map((x) => x.dataset.question ?? x.dataset.approval);
+  for (const name of ['q_run_a_0', 'q_run_a_1', 'a1', 'a2', 'q_run_a_0']) {
+    expect(current()).toEqual([name]);
+    await act(async () => panel?.querySelector<HTMLButtonElement>('[data-next-request]')?.click());
+  }
+  expect(panel?.textContent).not.toContain('Approve all');
 });

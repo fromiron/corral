@@ -24,7 +24,7 @@ export interface DiagnosticsReport {
   /** The settings target project's source folder. */
   folder:
     | { state: 'server-only' | 'no-project' | 'loading' | 'failed' | 'unbound' }
-    | { state: 'bound'; path: string; trusted: boolean; missing: boolean; isGit: boolean };
+    | { state: 'bound'; path: string; missing: boolean; isGit: boolean };
   /** The server's path search engine; the browser demo searches with the built-in one. */
   pathEngine: { state: 'loading' | 'failed' } | { state: 'loaded'; status: PathEngineStatus };
   localAi: { state: 'server-only' | 'loading' | 'failed' } | { state: 'loaded'; view: LocalAiView };
@@ -50,7 +50,7 @@ export interface DiagnosticRow {
   tone: DiagnosticTone;
   /**
    * A stable code. Shared: serverOnly, loading, failed. models: connected, noModel, simulated.
-   * server: server, browser. folder: noProject, unbound, trusted, untrusted, missing.
+   * server: server, browser. folder: noProject, unbound, linked, missing.
    * pathEngine: builtIn, fff. localAi: the server's install state.
    */
   status: string;
@@ -149,13 +149,7 @@ function folderRow(folder: DiagnosticsReport['folder']): DiagnosticRow {
       action: 'workspace',
     };
   const causes: DiagnosticCause[] = folder.isGit ? [] : [{ kind: 'notGit' }];
-  return {
-    id,
-    tone: causes.length ? 'attention' : folder.trusted ? 'ok' : 'neutral',
-    status: folder.trusted ? 'trusted' : 'untrusted',
-    causes,
-    ...(folder.trusted ? {} : { action: 'workspace' as const }),
-  };
+  return { id, tone: causes.length ? 'attention' : 'ok', status: 'linked', causes };
 }
 
 function pathEngineRow(pathEngine: DiagnosticsReport['pathEngine']): DiagnosticRow {

@@ -1,34 +1,13 @@
-import {
-  type AgentRole,
-  type ExternalAgent,
-  type ExternalAgentCatalog,
-  type ExternalAgentConfig,
-  requiresExternalWriter,
-} from '@corral/contracts';
+import type { AgentRole, ExternalAgentConfig, ExternalAgentView } from '@corral/contracts';
 import { fontWeights, Provenance, Select } from '@corral/react/components';
 import { useId } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
-import { runnerCause, useExternalAgents } from './automation.ts';
+import { useExternalAgents } from './automation.ts';
+import { externalCatalogModels } from './externalModelOptions.ts';
 
 export const CORRAL_RUNNER = 'corral';
 const AGENT_DEFAULT = '__agent_default';
-
-const ACCESS = { read_only: 'read', brokered_write: 'write', write_denied: 'denied' } as const;
-
-export const writesThroughCorral = (agent: ExternalAgent) =>
-  agent.accessLevel === 'brokered_write' &&
-  agent.detectedVersion !== null &&
-  agent.writeCheckPassed?.version === agent.detectedVersion;
-
-export function runnerChoice(
-  agent: ExternalAgent,
-  review: boolean,
-): { disabled: boolean; reason: 'unavailable' | 'reviewOnly' | null } {
-  if (runnerCause(agent)) return { disabled: true, reason: 'unavailable' };
-  if (!review && !writesThroughCorral(agent)) return { disabled: true, reason: 'reviewOnly' };
-  return { disabled: false, reason: null };
-}
 
 const isReasoning = (option: { category: string | null }) => option.category === 'thought_level';
 
@@ -37,15 +16,11 @@ export function RunBySetting({
   onChange,
   onConfigChange,
 }: {
-  role: Pick<
-    AgentRole,
-    'externalAgentId' | 'externalAgentConfig' | 'outputContract' | 'allowedWorkTools'
-  >;
+  role: Pick<AgentRole, 'externalAgentId' | 'externalAgentConfig'>;
   onChange: (externalAgentId: string | undefined) => void;
   onConfigChange: (config: ExternalAgentConfig | undefined) => void;
 }) {
   const t = useTranslations('Inspector');
-  const te = useTranslations('ExternalAgents');
   const tp = useTranslations('Provenance');
   const id = useId();
   const noteId = useId();
@@ -53,30 +28,16 @@ export function RunBySetting({
   const read = useExternalAgents();
   const agents = read.value?.agents ?? [];
   if (!automation || (!agents.length && !role.externalAgentId)) return null;
-  const review = !requiresExternalWriter(role);
   const selected = agents.find((agent) => agent.agentId === role.externalAgentId);
   const missing = role.externalAgentId && !selected ? role.externalAgentId : null;
   const options = [
     { value: CORRAL_RUNNER, label: 'Corral' },
-    ...agents.map((agent, index) => {
-      const choice = runnerChoice(agent, review);
-      const cause = runnerCause(agent);
-      return {
-        value: agent.agentId,
-        label: agent.name,
-        disabled: choice.disabled && agent.agentId !== role.externalAgentId,
-        hint:
-          choice.reason === 'unavailable' && cause
-            ? t('runByUnavailable', { cause: te(`cause.${cause}`) })
-            : choice.reason === 'reviewOnly'
-              ? t('runByReviewOnly')
-              : t('runByExternalHint', {
-                  access: te(`access.${ACCESS[agent.accessLevel]}`),
-                  area: tp('unobservedArea'),
-                }),
-        separatorBefore: index === 0,
-      };
-    }),
+    ...agents.map((agent, index) => ({
+      value: agent.agentId,
+      label: agent.name,
+      hint: tp('unobservedArea'),
+      separatorBefore: index === 0,
+    })),
     ...(missing
       ? [{ value: missing, label: missing, disabled: true, separatorBefore: !agents.length }]
       : []),
@@ -107,9 +68,9 @@ export function RunBySetting({
           {t('externalLimits')}
         </p>
       ) : null}
-      {selected && review ? (
+      {selected ? (
         <AgentModelSettings
-          catalog={selected.observed.catalog}
+          agent={selected}
           config={role.externalAgentConfig}
           onChange={onConfigChange}
         />
@@ -119,11 +80,11 @@ export function RunBySetting({
 }
 
 function AgentModelSettings({
-  catalog,
+  agent,
   config,
   onChange,
 }: {
-  catalog: ExternalAgentCatalog;
+  agent: ExternalAgentView;
   config: ExternalAgentConfig | undefined;
   onChange: (config: ExternalAgentConfig | undefined) => void;
 }) {
@@ -132,8 +93,10 @@ function AgentModelSettings({
   const modelId = useId();
   const sourceId = useId();
   const reasoningId = useId();
-  if (!catalog.models.length && !config) return null;
-  const model = catalog.models.find((item) => item.modelId === config?.model.value);
+  const catalog = agent.observed.catalog;
+  const models = externalCatalogModels(agent);
+  if (!models.length && !config) return null;
+  const model = models.find((item) => item.modelId === config?.model.value);
   const source = (modelOf: string, configId: string | null, value: string) =>
     catalog.confirmed.some(
       (seen) => seen.modelId === modelOf && seen.configId === configId && seen.value === value,
@@ -171,10 +134,12 @@ function AgentModelSettings({
         value={config?.model.value ?? AGENT_DEFAULT}
         options={[
           { value: AGENT_DEFAULT, label: t('agentDefault') },
-          ...catalog.models.map((item, index) => ({
+          ...models.map((item, index) => ({
             value: item.modelId,
             label: item.name,
-            ...source(item.modelId, catalog.modelConfigId, item.modelId),
+            ...(item.userConfigured
+              ? { hint: te('customModelSource') }
+              : source(item.modelId, catalog.modelConfigId, item.modelId)),
             separatorBefore: index === 0,
           })),
           ...(config && !model ? [unlisted(config.model.value)] : []),

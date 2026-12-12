@@ -2,8 +2,8 @@ import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import type { RunSummary } from '@corral/core';
 import { useState } from 'react';
 import {
-  CHOICE_KEY,
   intentOf,
+  menuSends,
   resolveIntent,
   type SendChoice,
   type SendKeyRole,
@@ -24,10 +24,12 @@ export function useComposerIntent({
   targetNames,
   ownActive,
   active,
+  followUp,
 }: {
+  followUp: 'join' | 'queue';
   draft: Pick<
     ComposerDraftState,
-    'text' | 'setText' | 'lock' | 'setLock' | 'chosen' | 'setChosen' | 'skill'
+    'text' | 'setText' | 'lock' | 'setLock' | 'chosen' | 'setChosen' | 'skill' | 'setJoinRunId'
   >;
   targets: SteerTarget[];
   /** The execution writing the conversation's answer. */
@@ -51,35 +53,58 @@ export function useComposerIntent({
     lead,
     chosenTarget,
     lock: draft.skill ? null : lock,
-    chosen: draft.chosen,
+    chosen: draft.skill ? 'queue' : draft.chosen,
+    followUp,
   });
+  const pickedTarget = chosenTarget && resolved.target === chosenTarget ? chosenTarget : null;
   const steerTarget = resolved.target ?? '';
   const targetName = (id: string) => targetNames.current.get(id) ?? id;
-  /** The intent and delivery a send kind is recorded and sent as. */
-  const sendAs = (kind: SendKind) => ({ kind, ...intentOf(kind, waiting) });
-  /** What a key sends now. */
-  const forKey = (role: SendKeyRole) => sendAs(resolved.keys[role]);
-  /** What a send picked in the send menu sends now: its key's send, before any one-time choice. */
-  const forChoice = (choice: SendChoice) => sendAs(resolved.base[CHOICE_KEY[choice]]);
-  // The send key's meaning, which Send says and the composer's checks follow.
-  const { intent } = forKey('send');
+  const offered = menuSends(resolved.situation);
+  const forKey = (role: SendKeyRole) => {
+    const kind: SendKind = resolved.keys[role];
+    const unavailable = (kind === 'join' || kind === 'interrupt') && !offered[kind];
+    return { kind, ...intentOf(kind, waiting), unavailable };
+  };
+  const { intent, unavailable } = forKey('send');
 
-  /** Changes the text; with a picked target, the first character fixes it. */
   const write = (value: string | ((current: string) => string)) => {
     setText(value);
-    if (value === '') setLock(null);
-    else if (!lock && chosenTarget && resolved.target === chosenTarget)
-      setLock({ intent: 'steer', target: chosenTarget });
+    if (value === '') {
+      setLock(null);
+      draft.setChosen(null);
+      draft.setJoinRunId(null);
+      return;
+    }
+    if (
+      typeof value === 'string' &&
+      !text.trim() &&
+      value.trim() &&
+      runId &&
+      ready &&
+      !draft.skill
+    ) {
+      draft.setChosen(resolved.keys.send === 'new' ? 'queue' : resolved.keys.send);
+      draft.setJoinRunId(intent === 'steer' && !lock && !pickedTarget ? runId : null);
+    }
+    if (!lock && intent === 'steer' && pickedTarget) {
+      setLock({ intent: 'steer', target: pickedTarget });
+    }
   };
-  /** A send picked for the next send only (`/next`, `/steer`, `/interrupt`). */
   const chooseIntent = (value: SendChoice) => {
     draft.setChosen(value);
-    // Choosing to queue leaves a fixed instruction: the person sends this another way.
-    if (value === 'queue') setLock(null);
+    if (value === 'queue') {
+      setLock(null);
+      draft.setJoinRunId(null);
+    } else if (text.trim() && !lock) {
+      if (pickedTarget) setLock({ intent: 'steer', target: pickedTarget });
+      else draft.setJoinRunId(runId);
+    }
   };
   const chooseTarget = (value: string) => {
     if (!runId) return;
     setPicked({ runId, id: value });
+    if (intent !== 'steer') draft.setChosen('join');
+    draft.setJoinRunId(null);
     if (text) setLock({ intent: 'steer', target: value });
   };
   return {
@@ -90,7 +115,7 @@ export function useComposerIntent({
     loading: Boolean(ownActive) && !ready && !lock && !draft.skill,
     intent,
     forKey,
-    forChoice,
+    selectionUnavailable: unavailable,
     steerTarget,
     targetName,
     write,

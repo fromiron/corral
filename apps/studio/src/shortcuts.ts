@@ -79,15 +79,15 @@ export const SHORTCUTS: readonly Shortcut[] = [
 export const LOCAL_KEYS = [
   {
     id: 'send',
-    keys: (sendWithEnter: boolean) =>
-      sendWithEnter ? 'Enter' : formatChord({ mod: true, key: 'Enter' }),
+    keys: (sendWithEnter: boolean) => sendKeyLabel(sendWithEnter ? 'enter' : 'mod-enter'),
   },
   {
     id: 'interrupt',
     keys: (sendWithEnter: boolean) =>
-      formatChord({ mod: true, shift: !sendWithEnter, key: 'Enter' }),
+      sendKeyLabels(sendWithEnter ? 'enter' : 'mod-enter', 'Enter').interrupt,
   },
-  { id: 'queueNext', keys: () => formatChord({ alt: true, key: 'Enter' }) },
+  { id: 'joinRun', keys: () => sendKeyLabels('enter', 'Enter').join },
+  { id: 'queueNext', keys: () => sendKeyLabels('enter', 'Enter').queue },
   {
     id: 'newline',
     keys: (sendWithEnter: boolean) =>
@@ -241,15 +241,16 @@ export function isStashChord(
 
 /** The key that sends a request, as the person chose it (Settings › General). */
 export function sendKeyLabel(sendKey: 'enter' | 'mod-enter'): string {
-  return sendKey === 'enter' ? 'Enter' : formatChord({ mod: true, key: 'Enter' });
+  return sendKeyLabels(sendKey, 'Enter').send;
 }
 
-/** The composer's three send keys, short, for its key line (features/composer-flow.md "전송"). */
-export function sendKeyLabels(sendKey: 'enter' | 'mod-enter') {
+/** The composer's send keys, short, for its menu (features/composer-flow.md "전송"). */
+export function sendKeyLabels(sendKey: 'enter' | 'mod-enter', key = '↵') {
   const enter = sendKey === 'enter';
   return {
-    send: enter ? '↵' : formatChord({ mod: true, key: '↵' }),
-    interrupt: formatChord({ mod: true, shift: !enter, key: '↵' }),
-    queue: formatChord({ alt: true, key: '↵' }),
+    send: enter ? key : formatChord({ mod: true, key }),
+    interrupt: formatChord({ mod: true, shift: !enter, key }),
+    join: formatChord({ alt: true, shift: true, key }),
+    queue: formatChord({ alt: true, key }),
   };
 }

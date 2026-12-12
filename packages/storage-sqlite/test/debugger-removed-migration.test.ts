@@ -55,7 +55,18 @@ it('a database that held debugger configurations, trust and receipts opens with 
     expect(() => db.prepare("UPDATE project_tool_revisions SET config_json='{}'").run()).toThrow(
       'project_tool_revisions rows are immutable',
     );
-    expect(db.prepare('SELECT kind FROM project_tool_trust').all()).toEqual([{ kind: 'check' }]);
+    expect(
+      db
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE name IN ('project_tool_trust','execution_review_launches')",
+        )
+        .all(),
+    ).toEqual([]);
+    expect(
+      (db.prepare('PRAGMA table_info(workspace_bindings)').all() as { name: string }[]).map(
+        (column) => column.name,
+      ),
+    ).not.toContain('trusted');
     expect(db.prepare('SELECT operation_id FROM workbench_operations').all()).toEqual([
       { operation_id: 'task' },
     ]);

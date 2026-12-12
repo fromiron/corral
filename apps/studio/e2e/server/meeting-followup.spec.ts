@@ -125,6 +125,45 @@ for (const locale of ['en', 'ko']) {
       await page.screenshot({ path: test.info().outputPath(`meeting-restored-${locale}.png`) });
       expect(corral.errors).toEqual([]);
     });
+    test('keeps a whiteboard action separate from typed words after reopening', async ({
+      page,
+      corral,
+    }) => {
+      const m = messages(locale).Meetings;
+      const id = await createMeeting(page, corral);
+      const box = page.getByRole('textbox', { name: m.message, exact: true });
+      const views = page.locator('[data-meeting-views]');
+      await box.fill('@Alpha Friday?');
+      await box.press('Control+Enter');
+      await finish(page, id, 0);
+      await box.fill('My draft');
+      await views.getByRole('button', { name: m.views.board, exact: true }).press('Enter');
+      const ask = page
+        .locator('[data-meeting-whiteboard]')
+        .getByRole('button', { name: m.summarise, exact: true });
+      await expect(ask).toBeEnabled();
+      await ask.press('Enter');
+      await finish(page, id, 1);
+      await views.getByRole('button', { name: m.views.chat, exact: true }).press('Enter');
+      await page.reload();
+      const timeline = page.getByTestId('chat-timeline');
+      const action = m.selection.reason.request_minutes;
+      await expect(timeline.getByText(action, { exact: true })).toBeVisible();
+      await expect(box).toHaveValue('My draft');
+      const message = '@secretary ' + action;
+      await box.fill(message);
+      await box.press('Control+Enter');
+      await finish(page, id, 2);
+      await expect(timeline.getByText(message, { exact: true })).toBeVisible();
+      const rounds = (await state(page, id)).rounds;
+      expect(rounds[1]).toMatchObject({
+        kind: 'secretary',
+        message: null,
+        selection: { reason: 'request_minutes' },
+      });
+      expect(rounds[2]).toMatchObject({ kind: 'secretary', message });
+      expect(corral.errors).toEqual([]);
+    });
     test('formats minutes in local time and keeps decision IDs in collapsed copyable details', async ({
       page,
       corral,
@@ -188,6 +227,67 @@ for (const locale of ['en', 'ko']) {
       await page.screenshot({ path: test.info().outputPath(`meeting-decision-${locale}.png`) });
       expect(corral.errors).toEqual([]);
     });
+    test.describe('message budget', () => {
+      test.use({
+        providerOptions: { setup: () => ({ meetingBudget: { maxCalls: 2, maxConcurrent: 2 } }) },
+        agentReply: {
+          reply: (_turn, input) =>
+            input.role.name === 'Alpha'
+              ? locale === 'ko'
+                ? '이번에는 검색만 먼저 공개하죠. @Beta 어떻게 생각하세요?'
+                : 'Let’s launch search first. @Beta what do you think?'
+              : locale === 'ko'
+                ? '필터는 다음 주에 공개해요.'
+                : 'Save filters for next week.',
+        },
+      });
+      test('keeps the budget decision and unsent draft when reviewing the whiteboard', async ({
+        page,
+        corral,
+      }) => {
+        const id = await createMeeting(page, corral);
+        const m = messages(locale).Meetings;
+        const box = page.getByRole('textbox', { name: m.message, exact: true });
+        await box.fill(
+          locale === 'ko'
+            ? '@Alpha 금요일에 어떤 기능을 공개할까요?'
+            : '@Alpha what should we release on Friday?',
+        );
+        await box.press('Control+Enter');
+        await finish(page, id, 0);
+        const action = page.getByRole('button', { name: m.budgetBoard, exact: true });
+        await expect(action).toBeVisible();
+        await expect
+          .poll(async () => (await state(page, id)).rounds[1]?.answers[0].status)
+          .toBe('stopped');
+        expect((await state(page, id)).rounds[1].budgetLimit).toEqual({ kind: 'total', limit: 2 });
+        const draft = locale === 'ko' ? '다음 주 일정은' : 'Next week’s schedule';
+        await box.fill(draft);
+        for (const width of [1440, 1080, 390]) {
+          await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+          await expect(action).toBeInViewport();
+          await expect
+            .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+            .toBe(true);
+          await page.screenshot({
+            path: test.info().outputPath(`meeting-budget-${locale}-${width}.png`),
+          });
+        }
+        await action.press('Enter');
+        await expect(page.locator('[data-meeting-whiteboard]')).toBeVisible();
+        await page
+          .locator('[data-meeting-views]')
+          .getByRole('button', { name: m.views.chat, exact: true })
+          .press('Enter');
+        await expect(box).toHaveValue(draft);
+        await page.reload();
+        await expect(box).toHaveValue(draft);
+        await expect(action).toHaveCount(1);
+        expect((await state(page, id)).rounds).toHaveLength(2);
+        expect(corral.errors).toEqual([]);
+      });
+    });
+
     test.describe('provider failure', () => {
       test.use({
         agentReply: {

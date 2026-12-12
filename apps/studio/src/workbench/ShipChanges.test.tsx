@@ -147,6 +147,7 @@ async function setup(branch = 'feature', unknown = false, insideChip = false) {
     base: 'main',
     mergeBase: A,
     repository: 'acme/widget',
+    blockDigest: 'd'.repeat(64),
     proofImages: { consentFingerprint: 'must-not-send' },
   }));
   const open = vi.fn(async (_id: string, request: OpenPullRequest) => {
@@ -239,6 +240,8 @@ it('shows the staged set, restores receipts on reopen and retries only the origi
     message: 'Generated commit',
   });
   expect(f.open.mock.calls[0]?.[1]).not.toHaveProperty('proofImages');
+  expect(f.draft).toHaveBeenCalledWith('session', expect.objectContaining({ via: 'one_click' }));
+  expect(f.open.mock.calls[0]?.[1]).toMatchObject({ blockDigest: 'd'.repeat(64) });
   const req = f.open.mock.calls[0]?.[1];
   await f.remount();
   expect(document.body.textContent).toContain(B.slice(0, 7));

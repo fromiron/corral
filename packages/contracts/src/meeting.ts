@@ -53,7 +53,7 @@ export interface MeetingSelectorResult {
 
 /** The reason codes each selection strategy may record; the screen words them. */
 export const MEETING_SELECTION_REASONS = {
-  explicit: ['composer_recipients', 'rebuttal', 'saved_recipients'],
+  explicit: ['composer_recipients', 'request_minutes', 'rebuttal', 'saved_recipients'],
   mention: ['mention', 'participant_mention'],
   address: ['addressed'],
   selector: ['top_score', 'continuity', 'no_reply_needed'],
@@ -66,7 +66,7 @@ export type MeetingSelectionReason<S extends SelectionStrategy = SelectionStrate
 /** How a round's recipients were chosen, kept with the round. */
 export const MeetingSelection = z
   .strictObject({
-    /** explicit: chosen in the composer; mention: @mention; address: the message's address rules;
+    /** explicit: chosen by the person; mention: @mention; address: the message's address rules;
      * selector: selector scores and the policy; fallback: the fallback rule. */
     strategy: z.enum(['explicit', 'mention', 'address', 'selector', 'fallback']),
     /** The selector's usable scores, when it was consulted. */
@@ -140,7 +140,7 @@ const MeetingRoundFields = z.strictObject({
   images: ImageAttachments.optional(),
   /** all: no mention; mention: only the mentioned; rebuttal: answers the round before; secretary. */
   kind: z.enum(['all', 'mention', 'rebuttal', 'secretary']),
-  /** The person's message; null for a rebuttal round, which has none. */
+  /** The person's message. An action or a reply without a new message has none. */
   message: z.string().min(1).max(20000).nullable(),
   order: z.int().min(0).optional(),
   /** An agent's explicit mention; no additional human message is fabricated. */
@@ -152,16 +152,26 @@ const MeetingRoundFields = z.strictObject({
   answers: z.array(MeetingAnswer).max(6),
   /** How the recipients were chosen. Absent in records saved before it was kept. */
   selection: MeetingSelection.optional(),
-  /** A person chose to continue a held mention chain with this round; the chain count restarts. */
-  continued: z.literal(true).optional(),
+  chainLimit: z.strictObject({ participantId: Identifier }).optional(),
   createdAt: z.string(),
   stoppedAt: z.string().nullable(),
 });
 const validRoundRecipients = (round: {
   kind: string;
+  message: string | null;
+  selection?: MeetingSelection | undefined;
   participantIds: string[];
   answers: unknown[];
-}) => round.participantIds.length > 0 || (round.kind === 'all' && round.answers.length === 0);
+}) => {
+  if (round.selection?.reason === 'request_minutes')
+    return (
+      round.kind === 'secretary' &&
+      round.message === null &&
+      round.participantIds.length === 1 &&
+      round.participantIds[0] === SECRETARY_ID
+    );
+  return round.participantIds.length > 0 || (round.kind === 'all' && round.answers.length === 0);
+};
 
 export const MeetingRound = MeetingRoundFields.refine(validRoundRecipients, {
   message: 'Only a general message with no answers may have no recipients',
@@ -407,22 +417,9 @@ export type MeetingAdoptDecisionRequest = z.infer<typeof MeetingAdoptDecisionReq
 export const MeetingWithdrawDecisionRequest = MeetingDecisionWithdrawal.omit({ createdAt: true });
 export type MeetingWithdrawDecisionRequest = z.infer<typeof MeetingWithdrawDecisionRequest>;
 
-/** Set when participant mentions have chained eight rounds with no message from the person. */
-export const MeetingHold = z.strictObject({
-  kind: z.literal('chain'),
-  /** The round whose answer's mentions were not followed yet. */
-  after: Identifier,
-});
-export type MeetingHold = z.infer<typeof MeetingHold>;
-
-/** Continues a held mention chain. */
-export const MeetingContinueRequest = z.strictObject({ commandId: Identifier });
-export type MeetingContinueRequest = z.infer<typeof MeetingContinueRequest>;
-
 export const MeetingState = z.strictObject({
   config: MeetingConfig,
   rounds: z.array(MeetingRound),
-  hold: MeetingHold.optional(),
   /** Legacy unsent draft, retained for older clients. New human messages post immediately. */
   queued: QueuedMeetingMessage.nullable(),
   minutes: z.array(MeetingMinutes).optional(),
@@ -435,6 +432,7 @@ export type MeetingState = z.infer<typeof MeetingState>;
 
 /** Marks a Run as one meeting answer; only the meeting service sets it. */
 export const MeetingRunOrigin = z.strictObject({
+  messageRoundId: Identifier.optional(),
   sessionId: Identifier,
   roundId: Identifier,
   participantId: Identifier,
@@ -449,8 +447,13 @@ export const MeetingRunOrigin = z.strictObject({
 });
 export type MeetingRunOrigin = z.infer<typeof MeetingRunOrigin>;
 
-/** A person's message, with the legacy reply-request form retained for old clients. */
+/** A message or an explicit minutes request; old clients may also request a rebuttal. */
 export const MeetingRoundRequest = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('request_minutes'),
+    commandId: Identifier,
+    mode: z.enum(['mock', 'live']),
+  }),
   z.strictObject({
     kind: z.literal('message'),
     blind: z.boolean().optional(),
@@ -508,6 +511,9 @@ export const MeetingView = z.strictObject({
     MeetingRoundFields.omit({ answers: true })
       .extend({
         active: z.boolean(),
+        budgetLimit: z
+          .strictObject({ kind: z.enum(['total', 'concurrent']), limit: z.int().positive() })
+          .optional(),
         synthesisReady: z.boolean().optional(),
         answers: z.array(MeetingAnswerView),
       })
@@ -516,7 +522,6 @@ export const MeetingView = z.strictObject({
       }),
   ),
   queued: QueuedMeetingMessage.nullable(),
-  hold: MeetingHold.optional(),
   minutes: z.array(MeetingMinutes).optional(),
   decisions: z.array(MeetingDecisionVersion).optional(),
   board: MeetingBoardState.optional(),

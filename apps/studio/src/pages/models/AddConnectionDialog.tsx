@@ -20,6 +20,7 @@ import {
   InputGroup,
   providerMark,
   TabItem,
+  TabPanel,
   Tabs,
   TabsList,
 } from '@corral/react/components';
@@ -39,6 +40,7 @@ import { useModelSettingsRefresh } from '../../workbench/modelSettings.tsx';
 import { useSettingsNavigation } from '../../workbench/navigation.ts';
 import { useSettingsForm, useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 import { SettingsTaskPending } from '../../workbench/settingsTasks.ts';
+import { AgentRegistryFace } from './AgentRegistryFace.tsx';
 import { ApiKeyInput } from './ApiKeyInput.tsx';
 import {
   type AgentConnections,
@@ -65,12 +67,13 @@ type Face =
   | { face: 'address'; providerId: string | null; editing: boolean }
   | { face: 'found'; providerId: string }
   | { face: 'agent'; preset: AgentPreset }
+  | { face: 'registry' }
   | { face: 'agentFound'; agentId: string };
 
 type Method = 'oauth' | 'apiKey';
 
 const ADDRESS = '__address';
-const AGENT = 'acp:';
+const REGISTRY = '__acp_registry';
 /** How often a face reads the lists again while it waits for them to settle. */
 const READ_EVERY = 1500;
 /** Reads after a sign-in left the list with no connection showing before it counts as ended. */
@@ -168,7 +171,9 @@ export function AddConnectionDialog({
           }
         : from;
   const [face, setFace] = useState<Face>(() => initial(start));
+  const [directory, setDirectory] = useState('models');
   const [query, setQuery] = useState('');
+  const [agentQuery, setAgentQuery] = useState('');
   const [typed, setTyped] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const keep = (id: string) => (change: Draft) =>
@@ -263,7 +268,9 @@ export function AddConnectionDialog({
             ? (agents?.presets.find((item) => item.preset === face.preset)?.name ?? te('custom'))
             : face.face === 'agentFound'
               ? (agents?.agents.find((item) => item.agentId === face.agentId)?.name ?? te('custom'))
-              : nameOf(face.providerId);
+              : face.face === 'registry'
+                ? te('registryName')
+                : nameOf(face.providerId);
 
   const back = (
     <Button variant="tertiary" onClick={() => go({ face: 'find' })}>
@@ -275,7 +282,7 @@ export function AddConnectionDialog({
   let body: ReactNode = null;
   if (face.face === 'find') {
     const connected = new Set(providers.filter((p) => p.signedIn).map((p) => p.providerId));
-    const entries: ConnectionDirectoryEntry[] = [
+    const modelEntries: ConnectionDirectoryEntry[] = [
       {
         id: ADDRESS,
         name: t('address'),
@@ -283,32 +290,6 @@ export function AddConnectionDialog({
         description: t('addressHint'),
         keywords: 'openai compatible endpoint url ollama lm studio vllm',
       },
-      ...(agents
-        ? [
-            ...agents.presets.map((item) => {
-              const logo = agentMark(item.preset);
-              return {
-                id: `${AGENT}${item.preset}`,
-                name: item.name,
-                ...(logo ? { logo } : {}),
-                description: te('kind'),
-                keywords: `acp agent ${item.command.join(' ')}`,
-                ...(agents.agents.some(
-                  (agent) => agent.preset === item.preset && allObserved(agent),
-                )
-                  ? { trailing: <ConnectedMark label={t('connected')} /> }
-                  : {}),
-              };
-            }),
-            {
-              id: `${AGENT}custom`,
-              name: te('custom'),
-              logo: Terminal,
-              description: te('directory'),
-              keywords: 'acp agent command',
-            },
-          ]
-        : []),
       ...catalog
         .filter(
           (entry) =>
@@ -336,18 +317,16 @@ export function AddConnectionDialog({
           };
         }),
     ];
-    body = (
+    const modelDirectory = (
       <ConnectionDirectory
-        entries={entries}
+        entries={modelEntries}
         query={query}
         onQueryChange={setQuery}
         onPick={(entry) =>
           go(
             entry.id === ADDRESS
               ? { face: 'address', providerId: null, editing: false }
-              : entry.id.startsWith(AGENT)
-                ? { face: 'agent', preset: entry.id.slice(AGENT.length) as AgentPreset }
-                : { face: 'connect', providerId: entry.id, method: methodFor(entry.id) },
+              : { face: 'connect', providerId: entry.id, method: methodFor(entry.id) },
           )
         }
         labels={{
@@ -368,6 +347,72 @@ export function AddConnectionDialog({
         }
       />
     );
+    body = modelDirectory;
+    if (agents) {
+      const agentEntries: ConnectionDirectoryEntry[] = [
+        ...agents.presets.map((item) => {
+          const logo = agentMark(item.preset);
+          return {
+            id: item.preset,
+            name: item.name,
+            ...(logo ? { logo } : {}),
+            description: te('kind'),
+            keywords: `acp agent ${item.command.join(' ')}`,
+            ...(agents.agents.some((agent) => agent.preset === item.preset && allObserved(agent))
+              ? { trailing: <ConnectedMark label={t('connected')} /> }
+              : {}),
+          };
+        }),
+        ...(agents.registry
+          ? [
+              {
+                id: REGISTRY,
+                name: te('registryName'),
+                logo: Download,
+                description: te('registryHint'),
+              },
+            ]
+          : []),
+        {
+          id: 'custom',
+          name: te('custom'),
+          logo: Terminal,
+          description: te('directory'),
+          keywords: 'acp agent command',
+        },
+      ];
+      body = (
+        <Tabs value={directory} onValueChange={setDirectory} className="grid gap-3">
+          <TabsList aria-label={t('how')} className="w-full">
+            <TabItem value="models" label={t('modelProviders')} className="flex-1" />
+            <TabItem value="acp" label={t('agents.title')} className="flex-1" />
+          </TabsList>
+          <TabPanel value="models" keepMounted tabIndex={-1}>
+            {modelDirectory}
+          </TabPanel>
+          <TabPanel value="acp" keepMounted tabIndex={-1}>
+            <p className="mt-0 mb-3 text-caption text-muted-foreground">{t('agents.auth')}</p>
+            <ConnectionDirectory
+              entries={agentEntries}
+              query={agentQuery}
+              onQueryChange={setAgentQuery}
+              onPick={(entry) =>
+                go(
+                  entry.id === REGISTRY
+                    ? { face: 'registry' }
+                    : { face: 'agent', preset: entry.id as AgentPreset },
+                )
+              }
+              labels={{
+                search: t('agents.search'),
+                directory: t('agents.title'),
+                noMatch: (q) => t('agents.noMatch', { query: q }),
+              }}
+            />
+          </TabPanel>
+        </Tabs>
+      );
+    }
   } else if (face.face === 'import') {
     body = (
       <div className="grid gap-4">
@@ -480,12 +525,25 @@ export function AddConnectionDialog({
         back={back}
       />
     ) : null;
+  } else if (face.face === 'registry') {
+    const registry = agents?.registry;
+    body = registry ? (
+      <AgentRegistryFace
+        list={registry.list}
+        onInstall={async (input) => {
+          const agent = await registry.install(input);
+          go({ face: 'agentFound', agentId: agent.agentId });
+        }}
+        back={back}
+      />
+    ) : null;
   } else if (face.face === 'agentFound') {
     body = agents ? (
       <AgentFoundFace
         agent={agents.agents.find((item) => item.agentId === face.agentId)}
         work={agents.busy.get(face.agentId)}
         error={agents.errors[face.agentId] ?? null}
+        onCheck={() => agents.check(face.agentId)}
         onDiscover={() => agents.discover(face.agentId)}
         onDone={() => onOpenChange(false)}
         doneLabel={t('done')}

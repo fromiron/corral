@@ -22,7 +22,6 @@ import { useSettingsNavigation } from '../navigation.ts';
 import { useSettingsCommand, useSettingsTask } from '../SettingsLifecycle.tsx';
 import { useWorkspaceReading } from '../workspaceReading.ts';
 import { HarnessRefusal } from './HarnessRefusal.tsx';
-import { McpContentReview } from './McpContentReview.tsx';
 import { mcpDraft } from './McpEditor.tsx';
 import { assistant, parseMcpAddInput, type RoleTarget, roleKey } from './mcpAddInput.ts';
 import { operationId } from './Target.tsx';
@@ -101,7 +100,6 @@ export function ProjectMcpAdd({
       resume?.receipt.roles.map((row) => row.target) ?? [assistant],
   );
   const rolesId = useId();
-  const [reviewRef, setReviewRef] = useState<string | null>(null);
   const [id, setId] = useState(() => pending.current?.request.commandId ?? operationId());
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
@@ -160,16 +158,7 @@ export function ProjectMcpAdd({
       pending.current = null;
       onSaved(receipt);
     } catch (error) {
-      if (
-        error instanceof ApiError &&
-        error.code === 'REPOSITORY_TRUST_REQUIRED' &&
-        error.reviewRef &&
-        sessionId &&
-        resume
-      ) {
-        setReviewRef(error.reviewRef);
-        setRetry(true);
-      } else if (error instanceof ApiError && error.status < 500) {
+      if (error instanceof ApiError && error.status < 500) {
         pending.current = null;
         setRetry(false);
         if (error.code === 'REVISION_CONFLICT' || error.code === 'IDEMPOTENCY_CONFLICT') {
@@ -185,23 +174,6 @@ export function ProjectMcpAdd({
       setBusy(false);
     }
   }
-  if (reviewRef && sessionId && resume)
-    return (
-      <McpContentReview
-        sessionId={sessionId}
-        serverId={resume.server.id}
-        reviewRef={reviewRef}
-        onClose={() => {
-          setReviewRef(null);
-          setRetry(true);
-          setLine(null);
-        }}
-        onApproved={() => {
-          setReviewRef(null);
-          void submit();
-        }}
-      />
-    );
   return (
     <Dialog
       open

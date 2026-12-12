@@ -290,6 +290,41 @@ function mcpProjectTools(
   return { projectId: 'p', revision: 1, hash, checkIds: [], lspServerIds: [], mcpServerIds };
 }
 
+it('offers and finishes a claim report under a harness that omits the tool', async () => {
+  const disclosed: string[][] = [];
+  const proposals: string[] = [];
+  const run = runtime(
+    [
+      (context) => {
+        disclosed.push(getCurrentTools(context.messages).map((tool) => tool.name));
+        return fauxAssistantMessage(
+          [{ type: 'text', text: 'The answer.' }, fauxToolCall('report_claims', { claims: [] })],
+          { stopReason: 'toolUse' },
+        );
+      },
+      fauxAssistantMessage(''),
+    ],
+    '',
+    {
+      authorizeTool: async (proposal) => {
+        proposals.push(proposal.name);
+        return { ok: true, toolCallId: 'claim_report' };
+      },
+    },
+  );
+  run.input.role.answer = 'final_reply';
+  const handle = await run.adapter.start(run.input, run.host);
+  expect(await handle.waitForSettlement()).toMatchObject({
+    outcome: 'succeeded',
+    finalTextModelCallId: 'call_1',
+  });
+  expect(disclosed[0]).toContain('report_claims');
+  expect(proposals).toEqual(['report_claims']);
+  expect(run.frames).toContainEqual(
+    expect.objectContaining({ type: 'prepare_request', claimReportOffered: true }),
+  );
+});
+
 describe('role MCP snapshots at the SDK boundary', () => {
   it.each(roleMcpCases.filter((c) => c.offered !== undefined))(
     'offers the resolved tools: $title',
@@ -329,9 +364,11 @@ describe('role MCP snapshots at the SDK boundary', () => {
       expect(
         await (await run.adapter.start(run.input, run.host)).waitForSettlement(),
       ).toMatchObject({ outcome: 'succeeded' });
-      expect(declarations).toEqual([[...offered, 'submit_result'].sort()]);
+      expect(declarations).toEqual([[...offered, 'report_claims', 'submit_result'].sort()]);
       if (picks !== undefined)
-        expect(registry.at(-1)?.sort()).toEqual([...offered, 'submit_result'].sort());
+        expect(registry.at(-1)?.sort()).toEqual(
+          [...offered, 'report_claims', 'submit_result'].sort(),
+        );
     },
   );
 
@@ -3449,9 +3486,14 @@ it('SDK compacts an oversized first user message before its first task request',
   );
 });
 
-it.each([true, false])(
-  'SDK provider overflow uses one validated Corral compaction (valid=%s)',
-  async (valid) => {
+it.each([
+  [true, 'absent'],
+  [false, 'absent'],
+  [true, 'accept'],
+  [true, 'reject'],
+] as const)(
+  'SDK provider overflow uses one validated Corral compaction (valid=%s, reporting=%s)',
+  async (valid, reporting) => {
     const seen: string[] = [];
     const responses: FauxResponseStep[] = Array.from({ length: 5 }, () => () => {
       const purpose = (run.requests.at(-1) as { purpose: string }).purpose;
@@ -3474,10 +3516,72 @@ it.each([true, false])(
         };
       return fauxAssistantMessage('Completed synthetic answer.');
     });
-    const run = runtime(responses);
+    const reports: string[] = [];
+    const run = runtime(
+      responses,
+      '',
+      reporting === 'absent'
+        ? {}
+        : {
+            reportCompaction: async (report) => {
+              reports.push(report.phase);
+              if (reporting === 'reject' && report.phase === 'completed')
+                throw new Error('report refused');
+            },
+          },
+    );
     run.input.inputs[0]!.text = 'Reference context. '.repeat(1000);
     await (await run.adapter.start(run.input, run.host)).waitForSettlement();
-    expect(seen).toEqual(valid ? ['turn', 'compaction', 'retry'] : ['turn', 'compaction']);
+    expect(seen).toEqual(
+      valid && reporting !== 'reject' ? ['turn', 'compaction', 'retry'] : ['turn', 'compaction'],
+    );
+    if (reporting === 'reject') expect(reports).toEqual(['started', 'completed', 'failed']);
+  },
+);
+
+it.each([false, true])(
+  'a durable SDK checkpoint requires its writer to acknowledge it (writer=%s)',
+  async (writer) => {
+    const seen: string[] = [];
+    const checkpoints: string[] = [];
+    const run = runtime(
+      Array.from({ length: 10 }, () => () => {
+        const purpose = (run.requests.at(-1) as { purpose: string }).purpose;
+        seen.push(purpose);
+        return fauxAssistantMessage(
+          purpose === 'compaction' ? 'SAVED_CHECKPOINT: Keep the current request.' : 'Completed.',
+        );
+      }),
+      '',
+      writer
+        ? {
+            reportCompaction: async (_report, summary) => {
+              if (summary) checkpoints.push(summary.throughRunId);
+            },
+          }
+        : {},
+    );
+    run.input.conversation = {
+      turns: Array.from({ length: 8 }, (_, i) => ({
+        runId: `history_${i}`,
+        request: `Request ${i}`,
+        answer: 'Earlier verified work. '.repeat(180),
+        status: 'succeeded',
+      })),
+      omittedTurns: 0,
+      window: {
+        scopeHash: 'c'.repeat(64),
+        hardLimit: 8000,
+        requestHeadroom: 8000,
+        repositoryTokens: 0,
+        ledger: { goal: [], files: [], pins: [] },
+      },
+    };
+    const outcome = await (await run.adapter.start(run.input, run.host)).waitForSettlement();
+    expect(seen).toContain('compaction');
+    expect(seen.includes('turn')).toBe(writer);
+    expect(checkpoints.length > 0).toBe(writer);
+    if (!writer) expect(outcome.error).toBe('the conversation summary could not be prepared');
   },
 );
 

@@ -39,6 +39,7 @@ const GONE = new Set(['copy_changed', 'snapshot_unavailable']);
 export interface ApplyRow {
   operationId: string;
   state: string;
+  runId?: string | null;
   revert?: { state: string } | null;
 }
 
@@ -149,6 +150,8 @@ export function RunApply({
           key={row.operationId}
           sessionId={sessionId}
           operationId={row.operationId}
+          earlierRun={row.runId && row.runId !== runId ? row.runId : undefined}
+          runNumber={runNumber}
           said={row.revert}
           held={held}
           planned={planned}
@@ -223,6 +226,7 @@ export function WorktreeApply({
         sessionId={sessionId}
         runId={undefined}
         integrations={applies
+          .filter((apply) => apply.runId !== undefined)
           .map((apply) => ({ operationId: apply.integrationId, state: apply.state }))
           .reverse()}
         held={held}
@@ -250,8 +254,16 @@ export function LatestRunApply({
   const bundle = 'value' in read ? read.value : undefined;
   const listed = useSessionIntegrations(sessionId, changed);
   const outside = (('value' in listed ? listed.value : undefined) ?? [])
-    .filter((apply) => apply.runId === null)
-    .map((apply) => ({ operationId: apply.integrationId, state: apply.state }))
+    .filter(
+      (apply) =>
+        apply.runId !== undefined &&
+        !bundle?.integrations.some((row) => row.operationId === apply.integrationId),
+    )
+    .map((apply) => ({
+      operationId: apply.integrationId,
+      state: apply.state,
+      runId: apply.runId ?? null,
+    }))
     .reverse();
   if (!bundle)
     return read.state === 'failed' ? (
@@ -317,6 +329,7 @@ function Plan({
     ) : null;
   return (
     <>
+      <p className="m-0 text-muted-foreground">{t('wholeWorktree')}</p>
       {exceptions.length ? (
         <ul data-testid="apply-plan" className="m-0 flex list-none flex-col gap-1 p-0">
           {exceptions.map((file) => (
@@ -513,12 +526,16 @@ function revertTone(state: RunIntegrationRevert['state']) {
 function Receipt({
   sessionId,
   operationId,
+  earlierRun,
+  runNumber,
   said,
   held,
   planned,
 }: {
   sessionId: string;
   operationId: string;
+  earlierRun: string | undefined;
+  runNumber: RunNumber | undefined;
   said: ApplyRow['revert'];
   held: boolean;
   planned: ReadonlySet<string>;
@@ -528,6 +545,8 @@ function Receipt({
   const say = useFailureText();
   const { workspaces } = useServices();
   const read = useRunIntegration(sessionId, operationId);
+  const ts = useTranslations('Sessions');
+  const number = earlierRun && runNumber?.(earlierRun);
   const reverting = useRunIntegrationRevert(sessionId, operationId, said !== null);
   const [done, setDone] = useState<RunIntegrationRevert | null>(null);
   const [busy, setBusy] = useState(false);
@@ -562,6 +581,11 @@ function Receipt({
       className="flex min-w-0 flex-col gap-1"
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        {earlierRun ? (
+          <span className="text-muted-foreground">
+            {number ? ts('runNumber', { number }) : t('origin.earlier')}
+          </span>
+        ) : null}
         {revert && undone ? (
           <StateLine tone={revertTone(revert.state)}>
             {revert.state === 'partial'

@@ -9,6 +9,67 @@ export interface ContextBudgetLimits {
   requestHeadroom: number;
   keepRecentTokens: number;
 }
+export interface WindowInputs {
+  fixed: number;
+  ledger: number;
+  repository: number;
+}
+
+export function allocateContextWindow(
+  hardLimit: number,
+  requestHeadroom: number,
+  inputs: WindowInputs,
+) {
+  const required = inputs.fixed + inputs.ledger + inputs.repository;
+  return {
+    hardLimit,
+    requestHeadroom,
+    ...inputs,
+    fits: required <= hardLimit,
+    history: Math.max(0, hardLimit - required),
+    historyHigh: Math.max(0, Math.floor(hardLimit * 0.85) - required),
+    historyLow: Math.max(0, Math.floor(hardLimit * 0.55) - required),
+  };
+}
+
+type DiscoveryEntry = {
+  kind: string;
+  library?: boolean;
+  required: boolean;
+  selectedByRole?: boolean;
+  skillMode?: string;
+  skillName?: string;
+  entry?: string;
+};
+export const isLibraryDiscoveryEntry = (r: DiscoveryEntry) =>
+  r.kind === 'skill' &&
+  r.library === true &&
+  !r.required &&
+  !r.selectedByRole &&
+  (r.skillMode ?? 'auto') === 'auto' &&
+  !!r.skillName &&
+  !!r.entry;
+
+/** Keep full bound manifests. Optional discovery entries have a separate SDK index. */
+export function sessionBoundResources<T extends DiscoveryEntry>(
+  limit: number | undefined,
+  resources: T[],
+): T[] | undefined {
+  if (!limit) return undefined;
+  const library = resources.filter(isLibraryDiscoveryEntry);
+  if (!library.length || contextTextTokens(JSON.stringify(library)) <= limit * 0.15)
+    return undefined;
+  return resources.filter((r) => !isLibraryDiscoveryEntry(r));
+}
+
+export function contextTextTokens(text: string): number {
+  let estimate = text.length / 4;
+  for (const char of text) {
+    const cp = char.codePointAt(0)!;
+    if (cp > 127) estimate += (cp > 0xffff ? 4 : cp >= 0x800 ? 3 : 2) / 2 - char.length / 4;
+  }
+  return Math.ceil(estimate);
+}
 export function automaticCompactionThresholdFor(budget: Pick<ContextBudgetLimits, 'hardLimit'>) {
   return Math.max(1, Math.floor(budget.hardLimit * 0.9));
 }

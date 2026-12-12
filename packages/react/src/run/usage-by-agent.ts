@@ -1,4 +1,9 @@
-import { type RunProjection, type UsageTotals, usageTotals } from '@corral/core';
+import {
+  type RunProjection,
+  type UsageTotals,
+  usageOutsideModelCalls,
+  usageTotals,
+} from '@corral/core';
 
 // The run's usage split by the agent node whose execution made each request. Every group is
 // counted with the run total's own definition (usageTotals), so the groups add up to the run.
@@ -31,7 +36,7 @@ export function usageByAgent(
   }
   for (const call of Object.values(projection.modelCalls))
     group(projection.executions[call.executionId]?.nodeId ?? null)[call.modelCallId] = call;
-  const records = Object.values(projection.usage);
+  const records = usageOutsideModelCalls(projection);
   const rows: AgentUsage[] = [];
   for (const [nodeId, calls] of groups) {
     if (nodeId === null) continue;
@@ -50,7 +55,7 @@ export function usageByAgent(
       totals: usageTotals({
         modelCalls: outside,
         executions: projection.executions,
-        usage: projection.usage,
+        usage: Object.fromEntries(records.map((record) => [record.usageId, record])),
       }),
       reported:
         Object.values(outside).some((call) => call.usage?.outputTokens != null) ||

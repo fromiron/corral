@@ -17,14 +17,17 @@ import { useServices } from '../../services.tsx';
 import { useChatDensityRow } from '../../workbench/ChatView.tsx';
 import { RenameSessionDialog } from '../../workbench/RenameSessionDialog.tsx';
 import { SessionDeletionDialog } from '../../workbench/SessionDeletionDialog.tsx';
+import { useSessionArchive } from '../../workbench/sessionArchive.ts';
 import { TopbarActions } from '../../workbench/TopbarSlot.tsx';
 
 export function MeetingActions({
   session,
+  activeRoundId,
   board,
   onView,
 }: {
   session: WorkSession;
+  activeRoundId: string | null;
   board: boolean;
   onView(view: 'chat' | 'board'): void;
 }) {
@@ -36,10 +39,16 @@ export function MeetingActions({
   const chatDensityRow = useChatDensityRow();
   const command = useTranslations('Commands');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [localError, setError] = useState('');
+  const { archiving, setArchived, refusedSessionId } = useSessionArchive(
+    (message) => setError(message ?? ''),
+    () => JSON.stringify([session.sessionId, activeRoundId, session.archivedAt]),
+  );
+  const error = localError || (refusedSessionId === session.sessionId ? t('archiveActive') : '');
+  const toggleArchive = () => setArchived(session.sessionId, !session.archivedAt);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const update = async (change: { title?: string; pinned?: boolean; archived?: boolean }) => {
+  const update = async (change: { title?: string; pinned?: boolean }) => {
     if (busy) return false;
     setBusy(true);
     setError('');
@@ -92,10 +101,8 @@ export function MeetingActions({
       title: command(session.archivedAt ? 'restore' : 'archive'),
       group,
       slash: session.archivedAt ? 'restore' : 'archive',
-      disabled: busy,
-      run: async () => {
-        await update({ archived: !session.archivedAt });
-      },
+      disabled: busy || archiving !== null,
+      run: toggleArchive,
     },
     ...(sessionDeletion
       ? [
@@ -159,7 +166,7 @@ export function MeetingActions({
           <MenuItem disabled={busy} onClick={() => void update({ pinned: !session.pinned })}>
             {t(session.pinned ? 'unpin' : 'pin')}
           </MenuItem>
-          <MenuItem disabled={busy} onClick={() => void update({ archived: !session.archivedAt })}>
+          <MenuItem disabled={busy || archiving !== null} onClick={() => void toggleArchive()}>
             {t(session.archivedAt ? 'restore' : 'archive')}
           </MenuItem>
           {sessionDeletion ? (

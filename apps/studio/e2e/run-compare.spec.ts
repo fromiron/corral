@@ -7,11 +7,11 @@ import {
   startTestRun,
 } from './workbench.ts';
 
-// Roadmap 16: two runs of a Corral side by side, picked from the workspace's run list.
+// Roadmap 16: runs of a Corral side by side, picked from the workspace's run list.
 
 test('compares runs with readable narrow figures and accessible identities', async ({ page }) => {
   await page.goto('/compare?delay=50');
-  await page.getByRole('link', { name: 'Choose two runs', exact: true }).click();
+  await page.getByRole('link', { name: 'Choose runs', exact: true }).click();
   await expect(page.getByRole('tab', { name: /^Runs/ })).toHaveAttribute('aria-selected', 'true');
   await saveTemplateCopy(page);
   await openFlowGraph(page);
@@ -35,7 +35,10 @@ test('compares runs with readable narrow figures and accessible identities', asy
   await runs.getByRole('checkbox').nth(1).check();
   await runs.getByRole('button', { name: 'Compare 2 runs' }).click();
 
-  await expect(page).toHaveURL(/\/compare\?/);
+  await expect(page).toHaveURL(/\/compare\?runs=/);
+  const attempts = page.getByRole('table', { name: '2 attempts' });
+  await expect(attempts.getByRole('rowheader')).toHaveCount(2);
+  await expect(attempts.getByRole('columnheader', { name: 'Tokens' })).toBeVisible();
   const table = page.getByRole('table', { name: 'Run figures' });
   await expect(table.getByRole('row', { name: /Model calls/ })).toBeVisible();
   const outputs = page.getByRole('region', { name: 'Outputs' });
@@ -45,6 +48,10 @@ test('compares runs with readable narrow figures and accessible identities', asy
   await expect(outputs.locator('[data-diff="added"]').first()).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });
+  const cards = await attempts.boundingBox();
+  if (!cards) throw new Error('Attempts are not visible');
+  expect(cards.x + cards.width).toBeLessThanOrEqual(390);
+  await expect(attempts.getByRole('rowheader')).toHaveCount(2);
   const bounds = await table.boundingBox();
   if (!bounds) throw new Error('Comparison table is not visible');
   expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
@@ -53,7 +60,7 @@ test('compares runs with readable narrow figures and accessible identities', asy
   await expect(calls.getByRole('cell').first()).toHaveCSS('font-variant-numeric', 'tabular-nums');
   await expect(page.getByRole('heading', { name: 'Compare runs', exact: true })).toHaveCount(1);
 
-  const fullRunId = new URL(page.url()).searchParams.get('a');
+  const fullRunId = new URL(page.url()).searchParams.get('runs')?.split(',')[0];
   if (!fullRunId) throw new Error('Comparison run is missing');
   const identity = table
     .getByRole('columnheader')

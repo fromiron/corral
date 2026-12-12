@@ -16,7 +16,7 @@ const fixture = vi.hoisted(() => ({
     truncated: false,
   })),
   create: vi.fn(async (_id: string, _options?: { baseRef?: string }) => null),
-  binding: { trusted: true, isGit: true, status: { head: 'main', changed: 0 } } as unknown,
+  binding: { isGit: true, status: { head: 'main', changed: 0 } } as unknown,
 }));
 vi.mock('../services.tsx', () => {
   const workspaces = {
@@ -170,37 +170,33 @@ it.each([
   }
 });
 
-it.each([true, false])(
-  'a folder that is not a Git repository (trusted: %s) cannot make a worktree and says why',
-  async (trusted) => {
-    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-    fixture.copy = null;
-    fixture.binding = { trusted, isGit: false, status: null };
-    const container = document.createElement('div');
-    document.body.append(container);
-    const root = createRoot(container);
-    try {
-      await act(async () =>
-        root.render(
-          <IntlProvider locale="en" messages={messages} timeZone="UTC">
-            <WorkingCopyPanel sessionId="session" projectId="project" />
-          </IntlProvider>,
-        ),
-      );
-      const frame = container.querySelector('[data-slot="empty-state"]');
-      expect(frame?.textContent).toContain(messages.Files.notGitCopy);
-      expect(frame?.textContent).not.toContain(messages.Files.notTrusted);
-      const make = frame?.lastElementChild as HTMLButtonElement | null | undefined;
-      expect(make?.textContent).toBe(messages.Commands.makeCopy);
-      expect(make?.disabled).toBe(true);
-    } finally {
-      await act(async () => root.unmount());
-      container.remove();
-      fixture.binding = { trusted: true, isGit: true, status: { head: 'main', changed: 0 } };
-      vi.unstubAllGlobals();
-    }
-  },
-);
+it('a folder that is not a Git repository cannot make a worktree and says why', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  fixture.copy = null;
+  fixture.binding = { isGit: false, status: null };
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={messages} timeZone="UTC">
+          <WorkingCopyPanel sessionId="session" projectId="project" />
+        </IntlProvider>,
+      ),
+    );
+    const frame = container.querySelector('[data-slot="empty-state"]');
+    expect(frame?.textContent).toContain(messages.Files.notGitCopy);
+    const make = frame?.lastElementChild as HTMLButtonElement | null | undefined;
+    expect(make?.textContent).toBe(messages.Commands.makeCopy);
+    expect(make?.disabled).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    fixture.binding = { isGit: true, status: { head: 'main', changed: 0 } };
+    vi.unstubAllGlobals();
+  }
+});
 
 it('keeps Source HEAD usable when branches fail, pages on demand, and creates from the selected ref', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);

@@ -127,7 +127,7 @@ export const WrittenAnswer: Story = {
     await sameFrame(canvasElement);
     const canvas = within(canvasElement);
     await expect(canvas.getByText('Which layout should I keep?')).toBeVisible();
-    await expect(canvas.getByRole('button', { name: 'Send answer' })).toBeDisabled();
+    await expect(canvas.getByRole('button', { name: 'Send answer to this run' })).toBeDisabled();
   },
 };
 

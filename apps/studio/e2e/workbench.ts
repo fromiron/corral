@@ -245,7 +245,7 @@ export async function openTextSearch(page: Page, query = '', m: SearchLabels = e
   return dialog;
 }
 
-/** Folder linking, trust and the project's tools live in the settings dialog. */
+/** Folder linking and the project's tools live in the settings dialog. */
 export const openFolderSettings = (page: Page) => openSettings(page, 'Folders & tools');
 
 /**
@@ -543,6 +543,16 @@ export async function terminalAction(page: Page, name: string | RegExp) {
   await page.getByRole('menuitem', { name }).click();
 }
 
+/** Unlike the sidebar filter, the top bar searches commands and all projects. */
+export const globalSearchButton = (page: Page) =>
+  page.getByRole('banner').getByRole('button', { name: en.CommandPalette.button, exact: true });
+
+export function commandPalette(page: Page) {
+  const palette = page.getByRole('dialog', { name: en.CommandPalette.label, exact: true });
+  const input = palette.getByRole('combobox', { name: en.CommandPalette.search, exact: true });
+  return { palette, input };
+}
+
 /** The tab that holds each pane the palette opens; a terminal has its own. */
 const PANE_TAB: Record<string, string | RegExp> = {
   Files: 'Files',
@@ -567,8 +577,8 @@ const PANE_TAB: Record<string, string | RegExp> = {
  */
 export async function openPane(page: Page, name: keyof typeof PANE_TAB) {
   await page.keyboard.press('Control+k');
-  const palette = page.getByRole('dialog', { name: 'Command palette' });
-  await palette.getByRole('combobox', { name: 'Search commands' }).fill(`Open ${name}`);
+  const { palette, input } = commandPalette(page);
+  await input.fill(`Open ${name}`);
   await palette
     .getByRole('option')
     .filter({ has: page.getByText(`Open ${name}`, { exact: true }) })
@@ -699,22 +709,12 @@ export async function openActivity(page: Page) {
 export const runControls = (page: Page) =>
   activityBar(page).getByRole('region', { name: 'Reins', exact: true });
 
-/** Stop in Send's place: there while the run goes and nothing is written. */
+// The same Stop control stays in the panel header, whether or not the request box has a draft.
 export const sendPlaceStop = (page: Page) => page.getByTestId('composer-stop');
 
-/**
- * Stops the session's run. Stop stands in one place (composer-flow.md "활동 바"): Send's place
- * while nothing is written, the open bar's Reins controls while something is. Stop asks first
- * only while two or more executions work; when it asks, this confirms.
- */
+/** Stop asks first only for a Crew flow; when it asks, confirm it. */
 export async function stopRun(page: Page) {
-  // Something written puts Stop among the open bar's controls. A box read just after a send may
-  // still hold the sent words for a moment, so the press goes to whichever place has Stop then.
-  if ((await requestBox(page).inputValue()).trim()) await openActivity(page);
-  await sendPlaceStop(page)
-    .or(runControls(page).getByRole('button', { name: 'Stop', exact: true }))
-    .first()
-    .click();
+  await sendPlaceStop(page).click();
   const asked = await stopConfirmation(page)
     .waitFor({ state: 'visible', timeout: 2_000 })
     .then(() => true)

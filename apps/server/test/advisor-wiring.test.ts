@@ -95,7 +95,6 @@ it('a run names its linked folder to its reviews, and kept advice remains readab
   const options = { baseUrl: server.url, fetch: call };
   const workspaces = new WorkspacesApi(options);
   await workspaces.bind('default', folder);
-  await workspaces.configure('default', { trusted: true });
   const repo = new RestCorralRepository(options);
   const created = await repo.createSession({
     projectId: 'default',

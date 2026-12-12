@@ -9,12 +9,12 @@ import messages from '../src/messages/en.json' with { type: 'json' };
 import ko from '../src/messages/ko.json' with { type: 'json' };
 import { createRunSession } from '../src/run/session.ts';
 
-function renderRun() {
+function renderRun(steps: string[] = ['writer']) {
   const sendCommand = vi.fn(async () => ({ status: 'queued' }) as never);
   const session = createRunSession({} as never);
   session.setState({
     runId: 'run_controls',
-    definition: linearCorral(['writer']),
+    definition: linearCorral(steps),
     projection: { ...emptyProjection('run_controls'), status: 'running' },
     sendCommand,
   });
@@ -68,8 +68,8 @@ describe('run controls', () => {
     expect(sendCommand).toHaveBeenCalledWith({ type: 'pause', payload: { scope: 'run' } });
     expect(session.getState().projection?.status).toBe('running');
   });
-  it('requires an explicit whole-run cancellation confirmation', () => {
-    const { sendCommand } = renderRun();
+  it('requires an explicit whole-run cancellation confirmation for a Crew flow', () => {
+    const { sendCommand } = renderRun(['writer', 'review']);
     fireEvent.click(screen.getByRole('button', { name: 'Stop the run' }));
     expect(sendCommand).not.toHaveBeenCalled();
     fireEvent.click(confirmButton());

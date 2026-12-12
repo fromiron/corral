@@ -29,7 +29,6 @@ export type SetupReason =
   | 'command_timeout'
   | 'launch_failed'
   | 'stopped'
-  | 'trust_revoked'
   | 'interrupted'
   | 'interrupted_unconfirmed';
 export interface SetupSummary {
@@ -51,7 +50,6 @@ export interface SetupCopy {
   target: WorkspaceTarget;
   sourceDir: string;
   command: string | null;
-  trusted: boolean;
 }
 
 interface Stored {
@@ -62,7 +60,7 @@ interface Stored {
   cleanupConfirmed: boolean;
   pid?: number;
   processIdentity?: PtySessionIdentity;
-  stopReason?: 'stopped' | 'trust_revoked';
+  stopReason?: 'stopped';
   output?: { text: string; truncated: boolean };
   endedAt?: string;
 }
@@ -121,6 +119,7 @@ type SetupContent = (
   sessionId: string,
   copy: SetupCopy,
   operationId: string,
+  automatic: boolean,
 ) => Promise<{ evidence: RegisteredExecutionRecord | null; dispatch: () => Promise<() => void> }>;
 export class PaddockSetups {
   private readonly content: SetupContent;
@@ -276,15 +275,15 @@ export class PaddockSetups {
     };
   }
 
-  async startForNewCopy(sessionId: string): Promise<SetupSummary | null> {
+  async startForNewCopy(sessionId: string, automatic = false): Promise<SetupSummary | null> {
     const copy = this.copy(sessionId);
-    if (!copy?.command || !copy.trusted) return null;
+    if (!copy?.command) return null;
     const operationId = `setup_${hash({
       sessionId,
       bindingId: copy.target.bindingId,
       copyGeneration: copy.target.copyGeneration,
     }).slice(0, 40)}`;
-    return this.start(sessionId, { operationId, target: copy.target });
+    return this.start(sessionId, { operationId, target: copy.target }, automatic);
   }
 
   async requireReady(sessionId: string, signal: AbortSignal) {
@@ -321,6 +320,7 @@ export class PaddockSetups {
   async start(
     sessionId: string,
     input: { operationId: string; target: WorkspaceTarget },
+    automatic = false,
   ): Promise<SetupSummary> {
     const requestHash = hash(input);
     const prior = this.operations.get(input.operationId);
@@ -342,8 +342,6 @@ export class PaddockSetups {
       throw new ToolRefusal('REVISION_CONFLICT', 'the working copy changed');
     if (!copy.command)
       throw new ToolRefusal('TARGET_NOT_FOUND', 'the project has no setup command');
-    if (!copy.trusted)
-      throw new ToolRefusal('CAPABILITY_DENIED', 'trust the repository before setting it up');
     const current = this.receipts(sessionId, target.copyGeneration)
       .map((item) => this.settleGone(item))
       .find((item) => item.state === 'running' || item.state === 'uncertain');
@@ -364,7 +362,7 @@ export class PaddockSetups {
       );
     }
     const command = copy.command;
-    const content = await this.content(sessionId, copy, input.operationId);
+    const content = await this.content(sessionId, copy, input.operationId, automatic);
     const stored: Stored = {
       commandHash: hash(command),
       ...(content.evidence ? { executionTrust: content.evidence } : {}),
@@ -514,7 +512,7 @@ export class PaddockSetups {
   private async halt(
     sessionId: string,
     receipt: WorkbenchOperation,
-    why: 'stopped' | 'trust_revoked',
+    why: 'stopped',
   ): Promise<SetupSummary> {
     if (receipt.state !== 'running' && receipt.state !== 'uncertain') return this.summary(receipt);
     const stored = receipt.result as Stored;
@@ -538,15 +536,6 @@ export class PaddockSetups {
       return this.summary(settled);
     }
     return this.summary(this.receipt(sessionId, receipt.operationId));
-  }
-
-  async revokeTrust(projectId: string) {
-    await Promise.all(
-      this.operations
-        .list('setup')
-        .filter((receipt) => receipt.target.projectId === projectId && receipt.state === 'running')
-        .map((receipt) => this.halt(receipt.target.sessionId, receipt, 'trust_revoked')),
-    );
   }
 
   dispose() {

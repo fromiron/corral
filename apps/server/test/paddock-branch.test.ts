@@ -47,7 +47,6 @@ async function setup(title: string) {
     forbidden: [],
   });
   await service.bind('default', original);
-  await service.configure('default', { trusted: true });
   const branchOf = () =>
     git(service.copyOf('session_1')?.worktree ?? original, 'symbolic-ref', '--short', 'HEAD');
   return { db, service, original, git, branchOf };

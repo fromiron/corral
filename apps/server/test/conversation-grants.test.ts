@@ -38,7 +38,6 @@ import {
 import { afterEach, expect, it, vi } from 'vitest';
 import { describeTool } from '../../../packages/adapter-pi/src/static-tools.ts';
 import { parametersOf } from '../../../packages/adapter-pi/src/worker-tools.ts';
-import { checkpointReferences } from '../../../packages/core/src/context-checkpoint.ts';
 import { WorkspaceService } from '../src/files/service.ts';
 import { startCorralServer } from '../src/index.ts';
 import * as owned from '../src/processes/owned-process.ts';
@@ -194,7 +193,6 @@ async function fixture(
   const repository = new RestCorralRepository(client);
   const workspaces = new WorkspacesApi(client);
   await workspaces.bind('default', original);
-  await workspaces.configure('default', { trusted: true });
   const created = await repository.createSession({ projectId: 'default', title: 'Origin' });
   if (!created.ok) throw new Error(created.message);
   const sessionId = created.session.sessionId;
@@ -382,6 +380,38 @@ async function fixture(
   };
 }
 
+it.each(['legacy', 'auto'])(
+  'keeps a managed credential-file write at the one-use approval in %s mode',
+  async (permissionMode) => {
+    const s = await fixture();
+    const run = await s.start(s.sessionId, { permissionMode });
+    const dispatch = vi
+      .spyOn(WorkspaceService.prototype, 'execute')
+      .mockRejectedValue(new Error('unapproved dispatch'));
+    const { card, result } = await s.begin(
+      run,
+      { path: '.env.example', text: 'fixture' },
+      'write_file',
+    );
+    expect(card?.tool?.allowScopes).toEqual(['once']);
+    if (!card) throw new Error('expected protected file approval');
+    await s.resolve(run, card, 'once', 'reject');
+    expect(await result).toMatchObject({ ok: false });
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(s.events(run).filter((event) => event.type === 'tool.authorized')).toEqual([]);
+    dispatch.mockRestore();
+    const confirmed = await s.begin(run, { path: '.env.example', text: 'fixture' }, 'write_file');
+    if (!confirmed.card) throw new Error('expected a new single-use approval');
+    await s.resolve(run, confirmed.card, 'once');
+    expect(await confirmed.result).toMatchObject({ ok: true });
+    const copy = await s.workspaces.worktree(s.sessionId);
+    if (!copy) throw new Error('expected the active copy');
+    expect(
+      readFileSync(join(s.root, 'copies', copy.bindingId, s.sessionId, '.env.example'), 'utf8'),
+    ).toBe('fixture');
+  },
+);
+
 it('M2 reuses the originating approval in the next Run after a mode change', async () => {
   const s = await fixture();
   const source = await s.start();
@@ -533,7 +563,12 @@ it.each(['final arguments', 'folder generation', 'policy revision'] as const)(
     await s.allow(source);
     await s.finish(source);
     if (change === 'folder generation') {
-      await s.workspaces.removeWorktree(s.sessionId);
+      const plan = await s.workspaces.removalPlan(s.sessionId);
+      await s.workspaces.removeWorktree(
+        s.sessionId,
+        plan.copyGeneration,
+        plan.lossConfirmation ?? undefined,
+      );
       await s.workspaces.createWorktree(s.sessionId);
     }
     if (change === 'policy revision') await s.setPolicy({ default: 'ask', rules: [] });
@@ -843,17 +878,11 @@ it('M2 reuses the conversation approval after a same-session checkpoint restore'
     contextHash: createHash('sha256').update(canonicalJson(context)).digest('hex'),
   });
   if (!point) throw new Error('missing checkpoint');
-  const sourceStore = new SqliteRunStore(s.db);
-  const checkpointBodies = [
-    point.contextRef,
-    point.manifestRef,
-    ...checkpointReferences(JSON.parse(sourceStore.getArtifactText(source, point.contextRef)!)),
-  ];
   const retain = SqliteRunStore.prototype.retainArtifactBodies;
   const retained = vi
     .spyOn(SqliteRunStore.prototype, 'retainArtifactBodies')
     .mockImplementation(function (this: SqliteRunStore, runId, ids) {
-      return retain.call(this, runId, runId === source ? [...ids, ...checkpointBodies] : ids);
+      if (runId !== source) retain.call(this, runId, ids);
     });
   s.cancel(source);
   turn.release.open();
@@ -1228,36 +1257,35 @@ it('M2 records a distinct restore point for several instructions delivered in on
         request: { modelCallId: permit.modelCallId, directiveIds },
       },
     ],
-    changes: { kind: 'direct_commands', incomplete: false, files: [{ path: 'result.txt' }] },
+    changes: { kind: 'snapshot', files: [{ path: 'result.txt' }], partial: [] },
   });
 });
 
-it('M2 asks once without a restore point even for a previously approved command', async () => {
+it('runs a direct command past the capture limit without asking and records capture_limit on each call and the result', async () => {
   const s = await fixture('trusted-native', 'direct');
   const previous = await s.start();
   await s.allow(previous);
   await s.finish(previous);
   writeFileSync(join(s.root, 'original', 'large.bin'), Buffer.alloc(8 * 1024 * 1024 + 1));
+  const reasons = (runId: string) =>
+    s.grants(runId).map((e) => [e.payload.basis.kind, e.payload.restorePointUnavailable]);
+  const asked = await s.start();
+  const reused = await s.begin(asked);
+  expect(reused.card).toBeNull();
+  expect(await reused.result).toMatchObject({ ok: true });
+  expect(reasons(asked)).toEqual([['conversation_grant', 'capture_limit']]);
+  await s.finish(asked);
   const runId = await s.start(s.sessionId, { permissionMode: 'auto' });
-  const { card, result } = await s.begin(runId);
-  expect(card?.tool).toMatchObject({
-    allowScopes: ['once'],
-    restorePointUnavailable: 'capture_limit',
-  });
-  expect(s.grants(runId)).toEqual([]);
-  expect((await s.resolve(runId, card!, 'conversation')).error?.code).toBe('SCHEMA_INVALID');
-  expect((await s.resolve(runId, card!, 'once')).status).toBe('applied');
-  expect(await result).toMatchObject({ ok: true });
-  expect(s.grants(runId).map((e) => e.payload.basis.kind)).toEqual(['approval']);
-  const again = await s.begin(runId);
-  expect(again.card?.tool).toMatchObject({
-    allowScopes: ['once'],
-    restorePointUnavailable: 'capture_limit',
-  });
-  writeFileSync(join(s.root, 'original', 'changed.txt'), 'new target');
-  await s.resolve(runId, again.card!, 'once');
-  expect(await again.result).toMatchObject({ ok: false, error: { code: 'REVISION_CONFLICT' } });
-  expect(s.grants(runId)).toHaveLength(1);
+  for (const command of ['echo first > result.txt', 'echo second > result.txt']) {
+    const call = await s.begin(runId, { command });
+    expect(call.card).toBeNull();
+    expect(await call.result).toMatchObject({ ok: true });
+  }
+  expect(reasons(runId)).toEqual([
+    ['mode', 'capture_limit'],
+    ['mode', 'capture_limit'],
+  ]);
+  expect(readFileSync(join(s.root, 'original', 'result.txt'), 'utf8')).toBe('second\n');
   await s.finish(runId);
   expect(
     await s.json('/sessions/' + s.sessionId + '/runs/' + runId + '/result-bundle'),
@@ -1265,7 +1293,7 @@ it('M2 asks once without a restore point even for a previously approved command'
     source: 'direct',
     restorePoint: null,
     requestRestorePoints: [],
-    changes: { kind: 'direct_commands', incomplete: true },
+    changes: { kind: 'unavailable', reason: 'capture_limit' },
   });
 });
 
@@ -1353,23 +1381,26 @@ it('M2 restores the confirmed paths after reopening and deletes the private obje
   expect(readFileSync(join(root, 'raw.txt'), 'utf8')).toBe('original\r\n');
 });
 
-it('M2 offers one approval when Git is unavailable and a failed grant leaves the folder untouched', async () => {
+it('runs a direct command without Git without asking, records git_unavailable, and a failed grant leaves the folder untouched', async () => {
   const s = await fixture('trusted-native', 'direct');
   const runId = await s.start(s.sessionId, { permissionMode: 'auto' });
   vi.stubEnv('PATH', s.root);
   try {
-    const call = await s.begin(runId, { command: 'echo unexpected > dispatch.txt' });
-    expect(call.card?.tool).toMatchObject({
-      restorePointUnavailable: 'git_unavailable',
-      allowScopes: ['once'],
-    });
+    const call = await s.begin(runId, { command: 'echo ran > dispatch.txt' });
+    expect(call.card).toBeNull();
+    expect(await call.result).toMatchObject({ ok: true });
+    expect(s.grants(runId).map((e) => e.payload.restorePointUnavailable)).toEqual([
+      'git_unavailable',
+    ]);
+    expect(readFileSync(join(s.root, 'original', 'dispatch.txt'), 'utf8')).toBe('ran\n');
     s.db.exec(
       "CREATE TRIGGER refuse_unprotected BEFORE INSERT ON run_events WHEN NEW.type='tool.authorized' BEGIN SELECT RAISE(ABORT,'no journal'); END",
     );
-    expect((await s.resolve(runId, call.card!, 'once')).status).toBe('applied');
-    await expect(call.result).rejects.toThrow('facts can no longer be recorded');
-    expect(s.grants(runId)).toEqual([]);
-    expect(existsSync(join(s.root, 'original', 'dispatch.txt'))).toBe(false);
+    const refused = await s.begin(runId, { command: 'echo unexpected > refused.txt' });
+    expect(refused.card).toBeNull();
+    await expect(refused.result).rejects.toThrow('facts can no longer be recorded');
+    expect(s.grants(runId)).toHaveLength(1);
+    expect(existsSync(join(s.root, 'original', 'refused.txt'))).toBe(false);
     expect((await s.workspaces.checkpoints(s.sessionId)).checkpoints).toEqual([]);
   } finally {
     vi.unstubAllEnvs();
@@ -1680,7 +1711,7 @@ it.each(['accept_checks', 'ask'] as const)(
         expect.objectContaining({
           executionTrust: expect.objectContaining({
             digest: after.contentEvidence!.digest,
-            outcome: 'blocked',
+            outcome: 'skipped_untrusted',
             launchedCommand: null,
           }),
         }),
@@ -1748,120 +1779,6 @@ it('preserves a reusable grant across an unselected MCP registration and expires
   expect((await s.grantsIn(s.sessionId)).grants).toEqual([]);
   await s.finish(next);
 }, 180000);
-
-it.each(['check grant write', 'LSP dispatch refusal', 'duplicate check'] as const)(
-  'spends the pinned launch only with its admitted grant: %s',
-  async (kind) => {
-    const lsp = kind === 'LSP dispatch refusal';
-    const spawn = vi.spyOn(owned, 'spawnOwnedProcess');
-    const s = await fixture(
-      'trusted-native',
-      'worktree',
-      lsp ? { lspServerIds: ['probe'] } : { checkIds: ['probe'] },
-    );
-    const command = {
-      id: 'probe',
-      name: 'Probe',
-      argv: ['sh', '-c', 'sh "$1"', 'entry', 'show.sh'],
-      timeoutMs: 10000,
-    };
-    const copy = s.db
-      .prepare('SELECT worktree_path FROM session_worktrees WHERE session_id=?')
-      .pluck()
-      .get(s.sessionId) as string;
-    for (const dir of [s.original, copy]) {
-      writeFileSync(join(dir, 'show.sh'), 'echo proof\n');
-      writeFileSync(join(dir, 'note.txt'), 'fixture\n');
-    }
-    await s.json('/harness/projects/default/tools', 'PUT', {
-      expectedRevision: 0,
-      config: {
-        checks: lsp ? [] : [command],
-        lspServers: lsp ? [{ ...command, languageIds: ['text'], fileExtensions: ['.txt'] }] : [],
-      },
-    });
-    const runId = await s.start(s.sessionId, { permissionMode: 'auto' });
-    const turn = await vi.waitFor(
-      () => {
-        const t = s.active.get(runId);
-        if (!t) throw new Error('pending');
-        return t;
-      },
-      { timeout: 15000 },
-    );
-    const requested = await turn.host.authorizeTool(
-      lsp
-        ? {
-            name: 'lsp_query',
-            args: { serverId: 'probe', path: 'note.txt', operation: 'diagnostics' },
-          }
-        : { name: 'run_check', args: { commandId: 'probe' } },
-    );
-    if (!requested.ok) throw new Error(requested.error.message);
-    if (lsp) {
-      const run = WorkspaceService.prototype.runLsp;
-      vi.spyOn(WorkspaceService.prototype, 'runLsp').mockImplementation(function (
-        this: WorkspaceService,
-        i,
-        p,
-        a,
-        c,
-      ) {
-        return run.call(this, i, p, a, c, () => {
-          throw new Error('Final dispatch refused');
-        });
-      });
-    }
-    const invoke = () => turn.host.executeTool(requested.toolCallId).catch(() => null);
-    const call = invoke();
-    const route = '/sessions/' + s.sessionId + '/shared-config';
-    const view = await vi.waitFor(
-      async () => {
-        const v = await s.json(route);
-        expect(v.pendingLaunches).toHaveLength(1);
-        return v;
-      },
-      { timeout: 15000 },
-    );
-    const ref = view.pendingLaunches[0].reviewRef;
-    spawn.mockClear();
-    if (kind === 'check grant write')
-      s.db.exec(
-        "CREATE TRIGGER refuse_test_grant BEFORE INSERT ON run_events WHEN NEW.type='tool.authorized' BEGIN SELECT RAISE(ABORT,'test grant persistence failure'); END",
-      );
-    await s.json(route + '/trust', 'POST', {
-      expectedHash: view.diskHash,
-      reviewRef: ref,
-      decision: 'approve',
-    });
-    const result = await call;
-    const state = () =>
-      s.db
-        .prepare('SELECT state FROM execution_review_launches WHERE review_ref=?')
-        .pluck()
-        .get(ref);
-    const grants = () =>
-      s
-        .events(runId)
-        .filter(
-          (e) => e.type === 'tool.authorized' && e.payload.contentEvidence?.reviewRef === ref,
-        );
-    if (kind === 'duplicate check') {
-      expect(result?.ok).toBe(true);
-      expect(state()).toBe('consumed');
-      expect(grants()).toHaveLength(1);
-      expect((await invoke())?.ok).not.toBe(true);
-      expect(spawn).toHaveBeenCalledTimes(1);
-      expect(grants()).toHaveLength(1);
-    } else {
-      expect(result?.ok).not.toBe(true);
-      expect(state()).not.toBe('consumed');
-      expect(spawn).not.toHaveBeenCalled();
-      expect(grants()).toEqual([]);
-    }
-  },
-  90000,
-);
 
 it('restores the selected role revision after undo so a new grant can be minted and reused and the removed server has no usage', async () => {
   const s = await fixture();

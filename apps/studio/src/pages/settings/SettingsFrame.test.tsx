@@ -102,6 +102,7 @@ const LABELS: Partial<Record<SettingsSection, string>> = {
   harness: messages.Harness.heading,
   defaults: messages.Navigation.personalDefaults,
   'project-defaults': messages.Navigation.projectDefaults,
+  'pull-requests': messages.Navigation.pullRequests,
   skills: messages.Resources.skills,
   hooks: messages.Resources.hooks,
   mcp: messages.Resources.mcp,

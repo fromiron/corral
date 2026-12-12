@@ -1,14 +1,17 @@
+import { linearCorral } from '@corral/testkit';
 import definition from '../../../../examples/research-brief.corral.json' with { type: 'json' };
 import approvalDefinition from '../../../../examples/research-team.corral.json' with {
   type: 'json',
 };
 import {
   activityBar,
+  activityLine,
   closePanel,
   confirmStop,
   lastRunSucceeded,
   maximizePanel,
-  newConversation,
+  newConversationFromSidebar,
+  openLibraryTeams,
   openPanelTab,
   openResult,
   panelContent,
@@ -17,6 +20,7 @@ import {
   requestBox,
   restorePanel,
   runGoing,
+  selectSessionTeam,
   sendPlaceStop,
   sessionPanel,
   slash,
@@ -27,10 +31,10 @@ import { expect, test } from './harness.ts';
 async function startRun(
   page: import('@playwright/test').Page,
   corral: { open(path?: string): Promise<void> },
-  fixture: { definition: unknown; earlier?: number } = { definition },
+  fixture: { definition: unknown; earlier?: number; projectName?: string } = { definition },
 ) {
   await corral.open('/');
-  return page.evaluate(async ({ definition, earlier = 0 }) => {
+  return page.evaluate(async ({ definition, earlier = 0, projectName }) => {
     const { csrfToken } = await (await fetch('/api/v1/session')).json();
     const call = async (path: string, body: unknown) => {
       const response = await fetch(`/api/v1${path}`, {
@@ -41,10 +45,13 @@ async function startRun(
       if (!response.ok) throw new Error(`setup ${path}: ${response.status}`);
       return response.json();
     };
-    const saved = await call('/corrals', { definition });
+    const projectId: string = projectName
+      ? (await call('/projects', { name: projectName })).project.projectId
+      : 'default';
+    const saved = await call('/corrals', { definition, projectId });
     const session = (
       await call('/sessions', {
-        projectId: 'default',
+        projectId,
         title: 'Run page fixture',
         corralId: saved.record.corralId,
       })
@@ -65,6 +72,7 @@ async function startRun(
       mode: 'mock',
     });
     return {
+      projectId,
       runId: started.runId as string,
       sessionId: session.sessionId as string,
       corralId: saved.record.corralId as string,
@@ -111,19 +119,343 @@ async function finishedRun(
   await expect(page).toHaveURL(new RegExp(`/sessions/${sessionId}\\?.*run=${runId}`));
   // Beside the conversation the record does not say the run's state; the conversation does.
   await expect(lastRunSucceeded(page)).toBeVisible();
-  // A run tab opens on the run's work flow.
-  await expect(page.getByTestId('run-work-flow')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Open trace', exact: true })).toBeVisible();
   await expect(page.getByTestId('run-side')).toBeHidden();
   return `/runs/${runId}`;
 }
 
-async function showGraph(page: import('@playwright/test').Page) {
+async function chooseStructure(page: import('@playwright/test').Page, name: 'Graph' | 'Workflow') {
   await page
     .getByRole('tablist', { name: 'Run views', exact: true })
-    .getByRole('tab', { name: 'Graph', exact: true })
+    .getByRole('tab', { name: 'Workflow & graph', exact: true })
     .click();
+  await page
+    .getByRole('tablist', { name: 'Workflow & graph', exact: true })
+    .getByRole('tab', { name, exact: true })
+    .click();
+}
+
+async function showGraph(page: import('@playwright/test').Page) {
+  await chooseStructure(page, 'Graph');
   await expect(page.getByRole('group', { name: 'Run graph', exact: true })).toBeVisible();
 }
+
+test('Workflow and Graph are discoverable on first entry and survive a return to Trace', async ({
+  page,
+  corral,
+}, testInfo) => {
+  const started = await startRun(page, corral);
+  await expect
+    .poll(() => corral.server.coordinator.getSnapshot(started.runId).projection.status)
+    .toBe('succeeded');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => localStorage.setItem('corral:locale', 'ko'));
+  await corral.open(`/sessions/${started.sessionId}?panel=run&run=${started.runId}&trace=true`);
+  const monitor = page.getByTestId('run-monitor');
+  const primary = monitor.getByRole('tablist', { name: '실행 보기', exact: true });
+  const workflowGroup = primary.getByRole('tab', { name: '워크플로우·그래프', exact: true });
+  const traceGroup = primary.getByRole('tab', { name: '트레이스', exact: true });
+  const children = monitor.getByRole('tablist', { name: '워크플로우·그래프', exact: true });
+  await expect(workflowGroup).toBeInViewport({ ratio: 1 });
+  await expect(traceGroup).toHaveAttribute('aria-selected', 'true');
+  await monitor.screenshot({ path: testInfo.outputPath('trace-mobile-overview.png') });
+  await workflowGroup.focus();
+  await page.keyboard.press('Enter');
+  await expect(monitor.getByTestId('run-work-flow')).toBeVisible();
+  await expect(children.getByRole('tab', { name: '작업 흐름', exact: true })).toBeVisible();
+  const graph = children.getByRole('tab', { name: '그래프', exact: true });
+  await graph.click();
+  await expect(monitor.locator('[data-run-workspace-view="graph"]')).toBeVisible();
+  await monitor.screenshot({ path: testInfo.outputPath('trace-mobile-graph.png') });
+  await traceGroup.click();
+  await workflowGroup.click();
+  await expect(graph).toHaveAttribute('aria-selected', 'true');
+  await expect(monitor.locator('[data-run-workspace-view="graph"]')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await monitor.getByRole('button', { name: '관계도', exact: true }).click();
+  await expect(
+    monitor.locator('[data-graph-stage] [data-agent-id]').first().getByRole('button'),
+  ).toBeVisible();
+  await monitor.screenshot({ path: testInfo.outputPath('trace-desktop-map.png') });
+  expect(corral.errors).toEqual([]);
+});
+
+test('the first Trace comparison leads to its project runs until another run finishes', async ({
+  page,
+  corral,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const started = await startRun(page, corral, { definition, projectName: 'Docs refresh' });
+  const runPath = `/runs/${started.runId}`;
+  const openCompareMenu = async () => {
+    await corral.open(runPath);
+    await page.getByRole('button', { name: 'Open trace', exact: true }).click();
+    await page.getByRole('button', { name: 'Compare runs', exact: true }).click();
+    return page.getByRole('menu');
+  };
+
+  await expect
+    .poll(() => corral.server.coordinator.getSnapshot(started.runId).projection.status)
+    .toBe('succeeded');
+  const firstMenu = await openCompareMenu();
+  await expect(firstMenu.getByText('No other finished runs to compare yet.')).toBeVisible();
+  const projectRuns = firstMenu.getByRole('menuitem', { name: 'View project runs' });
+  await expect(projectRuns).toHaveAttribute('href', `/projects/${started.projectId}#runs`);
+  await projectRuns.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('tab', { name: 'Runs 1', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(page.getByRole('region', { name: 'Runs' }).getByRole('listitem')).toHaveCount(1);
+
+  const otherId = await startAnotherRun(page, started, 'first-trace-comparison');
+  await expect
+    .poll(() => corral.server.coordinator.getSnapshot(otherId).projection.status)
+    .toBe('succeeded');
+  const readyMenu = await openCompareMenu();
+  await expect(readyMenu.getByText('No other finished runs to compare yet.')).toHaveCount(0);
+  await readyMenu.getByRole('menuitem', { name: /Run #2/ }).click();
+  await expect(page).toHaveURL(/\/compare\?/);
+  expect(new URL(page.url()).searchParams.get('runs')).toBe(`${started.runId},${otherId}`);
+  expect(corral.errors).toEqual([]);
+});
+
+test('delegated work keeps its recorded title in both narrow timeline views', async ({
+  page,
+  corral,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { runId } = await startRun(page, corral);
+  await expect
+    .poll(() => corral.server.coordinator.getSnapshot(runId).projection.status)
+    .toBe('succeeded');
+  await corral.open(`/runs/${runId}`);
+  await page
+    .getByRole('group', { name: 'Workspace' })
+    .getByRole('button', { name: 'Trace', exact: true })
+    .click();
+  const titles = ['Sources for part 1', 'Sources for part 2'] as const;
+  for (const title of titles) {
+    await expect(
+      page
+        .getByRole('tabpanel', { name: 'Overview' })
+        .getByRole('button', { name: new RegExp(`^${title} Research Helper`) }),
+    ).toBeVisible();
+  }
+  await page.getByRole('tab', { name: 'By agent', exact: true }).click();
+  const helper = page.getByRole('list', { name: 'Research Helper', exact: true });
+  const first = helper.getByRole('button', { name: /Sources for part 1/ });
+  const second = helper.getByRole('button', { name: /Sources for part 2/ });
+  await expect(first).toContainText(titles[0]);
+  await expect(second).toContainText(titles[1]);
+  for (const [button, title] of [
+    [first, titles[0]],
+    [second, titles[1]],
+  ] as const) {
+    await expect
+      .poll(() =>
+        button.evaluate((control, title) => {
+          const node = [...control.querySelectorAll('span')]
+            .map((span) => span.firstChild)
+            .find((child): child is Text => child instanceof Text && child.data.includes(title));
+          if (!node) return false;
+          const start = node.data.indexOf(title);
+          const range = document.createRange();
+          for (let i = 0; i < title.length; i++) {
+            range.setStart(node, start + i);
+            range.setEnd(node, start + i + 1);
+            const rect = range.getBoundingClientRect();
+            if (
+              !rect.width ||
+              !control.contains(
+                document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2),
+              )
+            )
+              return false;
+          }
+          return true;
+        }, title),
+      )
+      .toBe(true);
+  }
+  await first.focus();
+  await page.keyboard.press('Tab');
+  await expect(second).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(first).toBeFocused();
+  await page.getByRole('tab', { name: 'By task', exact: true }).click();
+  const board = page.getByRole('list', { name: 'Time per task', exact: true });
+  for (const title of titles) {
+    const row = board.getByRole('listitem').filter({ hasText: title });
+    await expect(row).toBeVisible();
+    const button = row.getByRole('button', { name: new RegExp(title) });
+    await button.focus();
+    await expect(button).toBeFocused();
+  }
+  await page
+    .getByRole('tablist', { name: 'Run views' })
+    .getByRole('tab', { name: 'Workflow & graph' })
+    .click();
+  await expect(page.getByTestId('run-work-flow')).toBeVisible();
+  await page
+    .getByRole('tablist', { name: 'Run views' })
+    .getByRole('tab', { name: 'Trace' })
+    .click();
+  await expect(page.getByRole('tab', { name: 'By task', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(board).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  expect(corral.errors).toEqual([]);
+});
+
+test('one call owns chart, ledger and Inspector selection after inspecting another execution', async ({
+  page,
+  corral,
+}) => {
+  await page.setViewportSize({ width: 1680, height: 940 });
+  const { runId } = await startRun(page, corral);
+  await expect
+    .poll(() => corral.server.coordinator.getSnapshot(runId).projection.status)
+    .toBe('succeeded');
+  await corral.open(`/runs/${runId}`);
+  await page.getByRole('button', { name: 'Open trace', exact: true }).click();
+  const ledger = page.getByTestId('trace-ledger');
+  const chart = page.locator('[data-trace-board]');
+  const step = ledger.locator('[data-step-entry]').first();
+  const executionId = await step.getAttribute('data-step-entry');
+  await step.locator('.trace-ledger-row > button').first().click();
+  await expect.poll(() => new URL(page.url()).searchParams.get('execution')).toBe(executionId);
+  const other = chart
+    .locator(
+      `[data-trace-step]:not([data-trace-step="${executionId}"]) button[data-call-kind="model"]`,
+    )
+    .first();
+  await other.press('Enter');
+  const detail = page.getByTestId('trace-call');
+  await expect(detail).toBeVisible();
+  await expect(step.locator('.trace-ledger-row > button').first()).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
+  await expect.poll(() => new URL(page.url()).searchParams.get('execution')).toBeNull();
+  await expect(other).toHaveAttribute('aria-pressed', 'true');
+  const id = await detail.getAttribute('data-trace-call-detail');
+  if (!id) throw new Error('Expected the selected call identity');
+  const owner = await other
+    .locator('xpath=ancestor::li[@data-trace-step]')
+    .getAttribute('data-trace-step');
+  const row = ledger.locator(`[data-step-entry="${owner}"] [data-trace-call="${id}"] button`);
+  await expect(row).toHaveAttribute('aria-pressed', 'true');
+  await expect(detail.getByRole('button', { name: 'Give instruction', exact: true })).toHaveCount(
+    0,
+  );
+  await page.getByRole('button', { name: 'Close details', exact: true }).click();
+  await expect(other).toBeFocused();
+  await row.press('Enter');
+  await expect(detail).toHaveAttribute('data-trace-call-detail', id);
+  await page.getByRole('button', { name: 'Close details', exact: true }).click();
+  await expect(row).toBeFocused();
+  expect(corral.errors).toEqual([]);
+});
+
+test.describe('the inspected call’s live owner', () => {
+  let gate = Promise.resolve();
+  test.use({
+    agentReply: {
+      reply: () => 'A recorded reply',
+      beforeReply: (turn) => (turn === 2 ? gate : Promise.resolve()),
+    },
+  });
+
+  test('targets the chosen concurrent execution, never offers Reins in replay, and returns focus after settlement', async ({
+    page,
+    corral,
+  }) => {
+    let finish = () => {};
+    gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    try {
+      await page.setViewportSize({ width: 1680, height: 940 });
+      const { runId } = await startRun(page, corral);
+      const projection = () => corral.server.coordinator.getSnapshot(runId).projection;
+      const firstReplies = () => {
+        const p = projection();
+        return Object.values(p.modelCalls).filter(
+          (c) => c.responseRef && p.executions[c.executionId]?.nodeId === 'helper',
+        );
+      };
+      await expect.poll(() => firstReplies().length).toBe(2);
+      const [first, second] = firstReplies();
+      if (!first || !second || first.executionId === second.executionId)
+        throw new Error('Expected completed calls from two concurrently working helpers');
+      await corral.open(`/runs/${runId}`);
+      await page.getByRole('button', { name: 'Open trace', exact: true }).click();
+      const detail = page.getByTestId('trace-call');
+      const steer = detail.getByRole('button', { name: 'Give instruction', exact: true });
+      const reins = page.getByTestId('run-instructions');
+      const instruction = reins.getByRole('textbox', { name: 'Instruction', exact: true });
+      const back = reins.getByRole('button', { name: 'Back to work', exact: true });
+      for (const selected of [first, second]) {
+        const step = page
+          .getByTestId('trace-ledger')
+          .locator(`[data-step-entry="${selected.executionId}"]`);
+        const expand = step.locator('button[aria-expanded]');
+        await expect(expand).toBeVisible();
+        if ((await expand.getAttribute('aria-expanded')) === 'false') await expand.click();
+        await step.locator(`[data-trace-call="${selected.modelCallId}"] button`).press('Enter');
+        await expect(detail).toHaveAttribute('data-trace-call-detail', selected.modelCallId);
+        await steer.press('Enter');
+        await expect(instruction).toBeFocused();
+        const number = projection().executionOrder.indexOf(selected.executionId) + 1;
+        await expect(reins.getByText(`Agent execution ${number}`, { exact: true })).toBeVisible();
+        await expect(instruction).toHaveValue('');
+        if (selected === first) await instruction.fill('Draft only for the first helper.');
+        await back.click();
+        await expect(steer).toBeFocused();
+      }
+
+      await page.getByRole('button', { name: 'Replay run', exact: true }).click();
+      const playback = page.getByTestId('run-time-point');
+      await expect(page.getByTestId('run-time-point-at')).toContainText('Event 0 of');
+      await expect(detail).toHaveCount(0);
+      await playback.getByRole('button', { name: 'Play replay' }).click();
+      // Replay starts with the inspector closed. Read that same call from the recorded steps.
+      await expect(page.getByTestId('run-time-point-at')).toContainText(
+        /Event ([1-9]\d*) of \1\b/,
+        {
+          timeout: 20_000,
+        },
+      );
+      const replayStep = page
+        .getByTestId('trace-ledger')
+        .locator(`[data-step-entry="${second.executionId}"]`);
+      const toggle = replayStep.locator('button[aria-expanded]');
+      if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
+      await replayStep.locator(`[data-trace-call="${second.modelCallId}"] button`).press('Enter');
+      await expect(detail).toHaveAttribute('data-trace-call-detail', second.modelCallId);
+      await expect(steer).toHaveCount(0);
+      await playback.getByRole('button', { name: 'Back to live', exact: true }).click();
+      await expect(steer).toBeVisible();
+      await steer.press('Enter');
+      finish();
+      await expect.poll(() => projection().status, { timeout: 20_000 }).toBe('succeeded');
+      await back.click();
+      await expect(steer).toHaveCount(0);
+      await expect(detail).toHaveAttribute('data-trace-call-detail', second.modelCallId);
+      await expect(page.getByTestId('run-side')).toBeFocused();
+      expect(corral.errors).toEqual([]);
+    } finally {
+      finish();
+    }
+  });
+});
 
 test.describe('observed preview control', () => {
   test.use({ replyDelayMs: 10_000, reducedMotion: 'reduce' });
@@ -158,8 +490,8 @@ test.describe('observed preview control', () => {
     await corral.open(`/runs/${runId}`);
     await maximizePanel(page);
     await page
-      .getByRole('tablist', { name: 'Run views', exact: true })
-      .getByRole('tab', { name: 'Timeline', exact: true })
+      .getByRole('tablist', { name: 'Trace', exact: true })
+      .getByRole('tab', { name: 'By agent', exact: true })
       .click();
     const interval = page
       .getByRole('list', { name: 'Preview control', exact: true })
@@ -185,12 +517,21 @@ test.describe('observed preview control', () => {
     await corral.open(`/runs/${runId}?atSeq=${cursor.seq}`);
     await maximizePanel(page);
     await page
-      .getByRole('tablist', { name: 'Run views', exact: true })
-      .getByRole('tab', { name: 'Timeline', exact: true })
+      .getByRole('tablist', { name: 'Trace', exact: true })
+      .getByRole('tab', { name: 'By agent', exact: true })
       .click();
     const seconds = Math.floor((Date.parse(cursor.at) - Date.parse(at)) / 1000);
     const elapsed = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
     await expect(interval).toHaveAccessibleName(`Preview control. Control active. ${elapsed}`);
+    await page.getByRole('tab', { name: 'By task', exact: true }).click();
+    const historicalTasks = page.getByRole('list', { name: 'Time per task', exact: true });
+    const task = historicalTasks.getByRole('button').first();
+    await expect(task).toBeVisible();
+    const taskLabel = await task.getAttribute('aria-label');
+    if (!taskLabel) throw new Error('Historical task is missing its observed elapsed label');
+    await page.clock.setFixedTime(new Date(Date.now() + 2 * 60 * 60 * 1000));
+    await expect(task).toHaveAccessibleName(taskLabel);
+
     expect(corral.errors).toEqual([]);
   });
 });
@@ -208,6 +549,7 @@ test('a run completed behind conversation fits its graph when opened and then pr
   await corral.open(`/sessions/${started.sessionId}`);
   await expect(panelToggle(page)).toHaveAttribute('aria-pressed', 'false');
   await openPanelTab(page, 'Runs');
+  await page.getByRole('button', { name: 'Open trace', exact: true }).click();
   await showGraph(page);
   const graph = page.getByRole('group', { name: 'Run graph', exact: true });
   await closePanel(page);
@@ -215,13 +557,16 @@ test('a run completed behind conversation fits its graph when opened and then pr
   await expect
     .poll(() => corral.server.coordinator.getSnapshot(nextRunId).projection.status)
     .toBe('succeeded');
-  // The activity bar says it is the last run; the turn's link carries its number.
-  await expect(activityBar(page)).toContainText('Last run');
+  // The status panel follows the new run while the prior graph remains hidden.
+  const link = activityLine(page).locator('[data-panel-link]');
+  await expect(link).toHaveAttribute('data-panel-link', nextRunId);
+  await expect(link).toHaveText('Run #2');
   await expect(page.getByTestId('turn-run').last()).toHaveText('Run #2');
   await expect(graph).toBeHidden();
   // The newest run's tab, chosen in the "+" list's run history, opens beside Run #1's.
   await openPanelTab(page, 'Runs', { run: 2 });
   await expect(panelTabNamed(page, 'Run #1')).toHaveAttribute('aria-selected', 'false');
+  await page.getByRole('button', { name: 'Open trace', exact: true }).click();
   await showGraph(page);
   await expect
     .poll(() =>
@@ -258,6 +603,7 @@ test('a run completed behind conversation fits its graph when opened and then pr
   await closePanel(page);
   await expect(graph).toBeHidden();
   await openPanelTab(page, 'Runs', { run: 2 });
+  await page.getByRole('button', { name: 'Open trace', exact: true }).click();
   await expect(graph).toBeVisible();
   await expect(viewport).toHaveAttribute('style', preferred ?? '');
   expect(corral.errors).toEqual([]);
@@ -296,26 +642,40 @@ test('a run chosen from the "+" run history opens its tab without a history entr
   expect(corral.errors).toEqual([]);
 });
 
-// features/execution-monitor.md: beside the conversation, which says the request, the state and
-// the clock, a finished run's tab has no head and starts at its views, Run info at their end;
-// maximized over the conversation the head names the request and the state again.
-test('beside the conversation a run tab starts at its views, and maximized its head names the run', async ({
+test('opens trace from the run snapshot and returns to chat after reloading trace', async ({
   page,
   corral,
 }) => {
   await finishedRun(page, corral);
   const record = panelContent(page, 'Run #1');
   const views = record.locator('[data-run-view-row]');
-  await expect(views.getByRole('tablist', { name: 'Run views', exact: true })).toBeVisible();
-  await expect(views.getByRole('button', { name: 'Run info', exact: true })).toBeVisible();
+  const snapshotOpen = record.getByRole('button', { name: 'Open trace', exact: true });
+  await expect(views.getByRole('tablist', { name: 'Run views', exact: true })).toBeHidden();
+  await expect(record.getByRole('button', { name: 'Run info', exact: true })).toBeVisible();
   await expect(record.getByTestId('run-header')).toHaveCount(0);
   await expect(record.getByRole('heading', { name: definition.name, exact: true })).toHaveCount(0);
-  await maximizePanel(page);
+  await snapshotOpen.click();
   const head = record.getByTestId('run-header');
   await expect(head.getByRole('heading', { name: definition.name, exact: true })).toBeVisible();
   await expect(head.getByTestId('run-status')).toContainText('Completed');
+  await expect(views.getByRole('tab', { name: 'Trace', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
   await expect(views.getByRole('button', { name: 'Run info', exact: true })).toBeVisible();
-  await restorePanel(page);
+  await expect(page).toHaveURL(/[?&]trace=true/);
+  await page.reload();
+  await expect(record.getByTestId('run-summary')).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('trace-summary.png') });
+  await page
+    .getByRole('group', { name: 'Workspace', exact: true })
+    .getByRole('button', {
+      name: 'Chat',
+      exact: true,
+    })
+    .click();
+  await expect(page).not.toHaveURL(/[?&]trace=/);
+  await expect(snapshotOpen).toBeVisible();
   await expect(record.getByTestId('run-header')).toHaveCount(0);
   expect(corral.errors).toEqual([]);
 });
@@ -408,7 +768,7 @@ test('switching workspace views and reading a result preserves selection, scroll
   await maximizePanel(page);
   const monitor = page.getByTestId('run-monitor');
   const views = monitor.getByRole('tablist', { name: 'Run views', exact: true });
-  await views.getByRole('tab', { name: 'Workflow', exact: true }).click();
+  await chooseStructure(page, 'Workflow');
   const flow = monitor.locator('[data-run-workspace-view="flow"]');
   await expect(flow.getByRole('list', { name: 'Executions', exact: true })).toBeVisible();
   const side = page.getByTestId('run-side');
@@ -444,7 +804,7 @@ test('switching workspace views and reading a result preserves selection, scroll
   await expect.poll(() => eventList.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
   const eventTop = await eventList.evaluate((element) => element.scrollTop);
 
-  await views.getByRole('tab', { name: 'Graph', exact: true }).click();
+  await chooseStructure(page, 'Graph');
   const graph = monitor.getByRole('group', { name: 'Run graph', exact: true });
   await graph.getByRole('button', { name: /^zoom in$/i }).click();
   const viewport = graph.locator('[data-graph-stage]');
@@ -464,7 +824,7 @@ test('switching workspace views and reading a result preserves selection, scroll
   await expect(document).toBeHidden();
   expect(new URL(page.url()).searchParams.get('result')).toBeNull();
   await expect(monitor.locator('[data-run-workspace-view="results"]')).toBeVisible();
-  await views.getByRole('tab', { name: 'Graph', exact: true }).click();
+  await chooseStructure(page, 'Graph');
   await expect(graph).toBeVisible();
   await expect(viewport).toHaveAttribute('style', transform ?? '');
   await expect.poll(() => side.evaluate((element) => element.scrollTop)).toBe(sideTop);
@@ -472,7 +832,7 @@ test('switching workspace views and reading a result preserves selection, scroll
     'aria-selected',
     'true',
   );
-  await views.getByRole('tab', { name: 'Workflow', exact: true }).click();
+  await chooseStructure(page, 'Workflow');
   await expect.poll(() => flow.evaluate((element) => element.scrollTop)).toBe(flowTop);
   await expect(
     flow
@@ -565,6 +925,7 @@ test.describe('active graph preview', () => {
       const execution = executionId ? projection.executions[executionId] : undefined;
       if (!executionId || !execution) throw new Error('Active execution missing');
       await corral.open(`/runs/${runId}`);
+      await page.getByRole('button', { name: 'Open trace', exact: true }).click();
       await showGraph(page);
       const monitor = page.getByTestId('run-monitor');
       const node = monitor
@@ -604,7 +965,7 @@ test('a reload keeps the chosen execution and its selected agent', async ({ page
   // Maximized, the record has the room to keep the chosen execution beside the graph.
   await maximizePanel(page);
   await expect(page.getByText('Layout from the saved Crew')).toHaveCount(0);
-  await page.getByRole('tab', { name: 'Workflow', exact: true }).click();
+  await chooseStructure(page, 'Workflow');
   await page
     .getByTestId('run-work-flow')
     .getByRole('button', { name: /^Research Helper · exec_/ })
@@ -630,7 +991,7 @@ test('a reload keeps the chosen execution and its selected agent', async ({ page
   await expect(side).toContainText('Research Helper');
   await expect(side.getByRole('button', { name: 'Give instruction', exact: true })).toHaveCount(0);
   await expect(page.getByLabel('Instruction', { exact: true })).toHaveCount(0);
-  await page.getByRole('tab', { name: 'Workflow', exact: true }).click();
+  await chooseStructure(page, 'Workflow');
   await expect(
     page
       .getByTestId('run-work-flow')
@@ -665,9 +1026,10 @@ test('a long multiline request keeps graph, events and run information reachable
   );
   await corral.open(`/sessions/${started.sessionId}?panel=run&run=${started.runId}`);
   await expect(lastRunSucceeded(page)).toBeVisible();
+  await page.getByRole('button', { name: 'Open trace', exact: true }).click();
   const monitor = page.getByTestId('run-monitor');
   const views = monitor.getByRole('tablist', { name: 'Run views', exact: true });
-  const graphTab = views.getByRole('tab', { name: 'Graph', exact: true });
+  const structureTab = views.getByRole('tab', { name: 'Workflow & graph', exact: true });
   const eventsTab = views.getByRole('tab', { name: /^Events \d+$/ });
   const resultsTab = views.getByRole('tab', { name: 'Results', exact: true });
   const info = monitor.getByRole('button', { name: 'Run info', exact: true });
@@ -676,16 +1038,13 @@ test('a long multiline request keeps graph, events and run information reachable
     { width: 390, height: 664 },
   ]) {
     await page.setViewportSize(viewport);
-    // At 390 there is no room beside the conversation: the panel withdraws, and its toggle
-    // shows the run's tab as a drawer.
-    if (viewport.width === 390) await panelToggle(page).click();
-    await expect(graphTab).toBeInViewport({ ratio: 1 });
+    await expect(structureTab).toBeInViewport({ ratio: 1 });
     await expect(eventsTab).toBeInViewport({ ratio: 1 });
     await expect(info).toBeInViewport({ ratio: 1 });
     // Where the strip is narrow its last view may be cut, but enough shows to read its name;
     // pressed, it comes clear of the cut.
     await expect(resultsTab).toBeInViewport({ ratio: 0.4 });
-    await graphTab.click();
+    await chooseStructure(page, 'Graph');
     const graph = monitor.getByRole('group', { name: 'Run graph', exact: true });
     const display = graph.getByRole('group', { name: 'Graph display', exact: true });
     const asList = display.getByRole('button', { name: 'List', exact: true });
@@ -713,7 +1072,7 @@ test('a long multiline request keeps graph, events and run information reachable
     await expect(resultsTab).toBeInViewport({ ratio: 1 });
     await eventsTab.click();
     await expect(monitor.locator('[data-run-workspace-view="events"]')).toBeVisible();
-    await graphTab.click();
+    await chooseStructure(page, 'Graph');
     await expect(graph).toBeVisible();
     await info.click();
     const details = page.getByTestId('run-side');
@@ -729,6 +1088,36 @@ test('a long multiline request keeps graph, events and run information reachable
   expect(corral.errors).toEqual([]);
 });
 
+test('Trace replay keeps the keyboard on playback and returns it to its launcher', async ({
+  page,
+  corral,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await finishedRun(page, corral);
+  await page.getByRole('button', { name: 'Open trace', exact: true }).click();
+  const monitor = page.getByTestId('run-monitor');
+  const replay = monitor.getByRole('button', { name: 'Replay run', exact: true });
+  const controls = monitor.getByTestId('run-time-point');
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await replay.focus();
+    await page.keyboard.press('Enter');
+    await expect(monitor.getByTestId('run-time-point-at')).toContainText('Event 0 of');
+    await expect(controls.getByRole('button', { name: 'Play replay' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(controls.getByRole('button', { name: 'Next step' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(controls.getByRole('button', { name: 'Back to live' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(controls).toHaveCount(0);
+    await expect(replay).toBeFocused();
+  }
+  expect(corral.errors).toEqual([]);
+});
+
 test('a view-point link opens the run as it stood then, selects no missing execution, and goes back to live', async ({
   page,
   corral,
@@ -738,6 +1127,7 @@ test('a view-point link opens the run as it stood then, selects no missing execu
   const timePoint = page.getByTestId('run-time-point');
   await expect(timePoint).toBeVisible();
   await expect(page.getByTestId('run-time-point-at')).toContainText('Event 1 of');
+  await expect(timePoint.getByRole('button', { name: 'Play replay' })).not.toBeFocused();
   await expect(page).toHaveURL(/[?&]atSeq=1/);
   await expect(page).toHaveURL(/execution=exec_9999/);
   // Over the conversation the record says its state: the current one, not the view point's.
@@ -756,7 +1146,7 @@ test('a view-point link opens the run as it stood then, selects no missing execu
   await expect(timePoint).toHaveCount(0);
 });
 
-test('the activity bar names an approval only once its card is off screen, and leaves a person’s decision to its card, even in a narrow window', async ({
+test('scrolling a narrow conversation keeps the approval in one dock and leaves the decision to its card', async ({
   page,
   corral,
 }) => {
@@ -772,29 +1162,45 @@ test('the activity bar names an approval only once its card is off screen, and l
   const bar = activityBar(page);
   await expect(bar).toHaveAttribute('data-run', 'awaiting_user');
   await expect(bar).not.toHaveAttribute('data-line', 'waiting');
-  await expect(bar.getByRole('button', { name: /^Continue with this version/ })).toHaveCount(0);
-  // Scrolled away, the bar says what waits. A person's decision is more than its line can say,
-  // so the line offers View alone (composer-flow.md "활동 바").
-  // The person scrolls up, as with the wheel: the conversation stops following its end.
-  await page.getByTestId('chat-timeline').hover({ position: { x: 16, y: 120 } });
+  const toggle = bar.locator('[data-activity-toggle]');
+  const timeline = page.getByTestId('chat-timeline');
+  const approve = card.getByRole('button', { name: 'Continue with this version' });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(bar).toHaveAttribute('data-panel-run', started.runId);
+  await expect(page.getByRole('button', { name: /^Continue with this version/ })).toHaveCount(1);
+  const before = await timeline.evaluate((node) => node.scrollTop);
+  // The dock covers the bottom of the timeline. Scroll on the visible transcript,
+  // not a fixed Y coordinate that can fall on the disclosure at 390×600.
+  const shown = await timeline.evaluate((node) => {
+    const surface = document.querySelector('[data-testid="chat-composer"]');
+    if (!surface) throw new Error('Missing composer');
+    return surface.getBoundingClientRect().top - node.getBoundingClientRect().top;
+  });
+  expect(shown).toBeGreaterThan(0);
+  await timeline.hover({ position: { x: 16, y: Math.floor(shown / 2) } });
   for (let step = 0; step < 8; step += 1) await page.mouse.wheel(0, -500);
-  await expect(tray).not.toBeInViewport();
-  await expect(bar).toHaveAttribute('data-line', 'waiting');
-  await expect(bar).toContainText('Your decision');
-  await expect(bar.getByRole('button', { name: /^Continue with this version/ })).toHaveCount(0);
-  await expect(bar.getByRole('button', { name: /^Reject and stop/ })).toHaveCount(0);
-  // Enter on the bar's toggle opens its panel; it decides nothing.
-  await bar.locator('[data-activity-toggle]').press('Enter');
-  await expect(bar.locator('[data-activity-toggle]')).toHaveAttribute('aria-expanded', 'true');
+  await expect.poll(() => timeline.evaluate((node) => node.scrollTop)).toBeLessThan(before);
+  await expect(tray).toBeInViewport();
+  await expect(card).toContainText('Your decision');
+  await expect(
+    activityLine(page).getByRole('button', { name: /^Continue with this version/ }),
+  ).toHaveCount(0);
+  await expect(activityLine(page).getByRole('button', { name: /^Reject and stop/ })).toHaveCount(0);
+  // Folding and reopening this panel, including Escape, decides nothing.
+  await toggle.press('Enter');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(approve).toBeHidden();
+  await toggle.press('Enter');
+  await expect(approve).toBeVisible();
   await page.keyboard.press('Escape');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   const [decided] = Object.values(
     corral.server.coordinator.getSnapshot(started.runId).projection.approvals,
   );
   if (!decided) throw new Error('The approval is missing');
   expect(decided.status).toBe('pending');
-  // View brings the card back, where it is decided.
-  await bar.getByRole('button', { name: 'View', exact: true }).click();
-  const approve = card.getByRole('button', { name: 'Continue with this version' });
+  await toggle.press('Enter');
+  await expect(tray.getByTestId(`approval-${decided.approvalId}`)).toBeVisible();
   await expect(approve).toBeInViewport();
   await approve.click();
   await expect
@@ -988,6 +1394,7 @@ test('a view-point link in a conversation holds until its panel closes, Results 
   await page.emulateMedia({ colorScheme: 'light' });
   await page.reload();
   await openPanelTab(page, 'Runs');
+  await page.getByRole('button', { name: 'Open trace', exact: true }).click();
   await showGraph(page);
   const flow = page.getByRole('group', { name: 'Run graph', exact: true });
   await expect(flow).toHaveCSS('color-scheme', 'dark');
@@ -1013,7 +1420,6 @@ test('a view-point link in a conversation holds until its panel closes, Results 
     localStorage.setItem('corral:workbench:v1', JSON.stringify({ version: 1, theme: 'light' })),
   );
   await page.reload();
-  await openPanelTab(page, 'Runs');
   await showGraph(page);
   await expect(flow).toHaveCSS('color-scheme', 'light');
   const lightSurface = await mark.evaluate((element) => getComputedStyle(element).backgroundColor);
@@ -1062,8 +1468,7 @@ test.describe('cancel recovery', () => {
         )
         .toBe(true);
       await corral.open(`/sessions/${target.sessionId}`);
-      // Two executions work (the lead waits on its team), so Stop asks first. Nothing is
-      // written, so Stop is Send's place.
+      // A Crew flow, so Stop asks first. Nothing is written, so Stop is Send's place.
       await sendPlaceStop(page).click();
       await expect(stopConfirmation(page)).toHaveCount(1);
       await expect(page.getByRole('dialog')).toHaveCount(1);
@@ -1112,13 +1517,28 @@ test.describe('cancel recovery', () => {
     page,
     corral,
   }) => {
+    const crew = linearCorral(['writer', 'reviewer']);
     await corral.open('/');
-    await newConversation(page);
+    await openLibraryTeams(page);
+    await page.locator('input[type=file]').setInputFiles({
+      name: 'cancel-recovery.corral.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(crew)),
+    });
+    await expect(page).toHaveURL(/\/edit$/);
+    await newConversationFromSidebar(page);
+    await selectSessionTeam(page, crew.name);
+    // The Crew runs as its own flow of two steps, so `/stop` asks first.
+    const use = page
+      .getByRole('region', { name: 'Request', exact: true })
+      .getByRole('combobox', { name: 'How the Crew works', exact: true });
+    await use.click();
+    await page.getByRole('option', { name: /^Flow/ }).click();
+    await expect(use).toContainText('Flow');
     holdLifecycleReplies = true;
     await requestBox(page).fill('Retry this cancelled request');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     await expect.poll(() => lifecycleReplies.length).toBeGreaterThan(0);
-    // `/stop` always asks first, whatever works.
     await expect(runGoing(page)).toBeVisible();
     await slash(page, 'stop');
     const confirmation = stopConfirmation(page);
@@ -1130,7 +1550,7 @@ test.describe('cancel recovery', () => {
     await confirmStop(page);
     holdLifecycleReplies = false;
     for (const release of lifecycleReplies.splice(0)) release();
-    const retry = page.getByRole('button', { name: 'Retry request', exact: true });
+    const retry = page.getByRole('button', { name: 'Run original request again', exact: true });
     await expect(retry).toBeEnabled();
     await requestBox(page).fill('Keep my next draft');
     await retry.click();
@@ -1141,3 +1561,258 @@ test.describe('cancel recovery', () => {
     expect(corral.errors).toEqual([]);
   });
 });
+
+for (const locale of ['en', 'ko'] as const) {
+  test(`completed record offers one keyboard Replay from each entry, including standalone (${locale})`, async ({
+    page,
+    corral,
+  }, testInfo) => {
+    test.setTimeout(100_000);
+    const started = await startRun(page, corral);
+    const base = corral.server.url;
+    const status = (id: string) => corral.server.coordinator.getSnapshot(id).projection.status;
+    await expect.poll(() => status(started.runId)).toBe('succeeded');
+    const { csrfToken } = await (await page.request.get(`${base}/api/v1/session`)).json();
+    const loose = await page.request.post(`${base}/api/v1/runs`, {
+      headers: { origin: base, 'x-corral-csrf': csrfToken },
+      data: {
+        schemaVersion: '0.1',
+        commandId: 'standalone-playback',
+        corralId: started.corralId,
+        definitionRevision: started.definitionRevision,
+        mode: 'mock',
+      },
+    });
+    expect(loose.ok()).toBe(true);
+    const standalone = (await loose.json()).runId as string;
+    await expect.poll(() => status(standalone)).toBe('succeeded');
+    await page.addInitScript((value) => localStorage.setItem('corral:locale', value), locale);
+    const l =
+      locale === 'ko'
+        ? {
+            replay: '실행 재생',
+            play: '재생 시작',
+            next: '다음 단계',
+            live: '지금으로',
+            read: '읽기 전용',
+            trace: '트레이스',
+            workflow: '워크플로우·그래프',
+            graph: '그래프',
+          }
+        : {
+            replay: 'Replay run',
+            play: 'Play replay',
+            next: 'Next step',
+            live: 'Back to live',
+            read: 'Read-only',
+            trace: 'Trace',
+            workflow: 'Workflow & graph',
+            graph: 'Graph',
+          };
+    const session = `${base}/sessions/${started.sessionId}`;
+    const monitor = page.getByTestId('run-monitor').filter({ visible: true });
+    for (const [entry, width, height] of [
+      ['child', 390, 844],
+      ['graph', 390, 844],
+      ['trace', 1440, 900],
+      ['standalone', 1080, 800],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await page.goto(
+        entry === 'standalone'
+          ? `${base}/runs/${standalone}`
+          : entry === 'graph'
+            ? `${session}?panel=run&run=${started.runId}&trace=true`
+            : `${session}?compose=true`,
+      );
+      if (entry === 'child') {
+        const child = page.getByRole('link', { name: /Sources for part 1/ }).first();
+        await expect(child).toBeVisible();
+        await child.press('Enter');
+        await expect(page).toHaveURL(/execution=exec_/);
+      }
+      if (entry === 'standalone') await expect(page).toHaveURL(`${base}/runs/${standalone}`);
+      if (entry === 'trace')
+        await page.getByRole('banner').getByRole('button', { name: l.trace, exact: true }).click();
+      if (entry === 'graph') {
+        await monitor.getByRole('tab', { name: l.workflow, exact: true }).click();
+        await monitor.getByRole('tab', { name: l.graph, exact: true }).click();
+        await expect(monitor.locator('[data-run-workspace-view="graph"]')).toBeVisible();
+      }
+      const original = new URL(page.url()).searchParams;
+      const launcher = monitor.getByRole('button', { name: l.replay, exact: true });
+      await expect(launcher).toHaveCount(1);
+      await expect(launcher).toBeInViewport();
+      if (entry === 'child')
+        await page.screenshot({
+          path: testInfo.outputPath(`child-replay-after-${locale}-390.png`),
+        });
+      await launcher.focus();
+      await page.keyboard.press('Enter');
+      const controls = monitor.getByTestId('run-time-point');
+      await expect(controls).toContainText(l.read);
+      await expect(controls.getByRole('button', { name: l.play, exact: true })).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(controls.getByRole('button', { name: l.next, exact: true })).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect
+        .poll(() => Number(new URL(page.url()).searchParams.get('atSeq')))
+        .toBeGreaterThan(0);
+      if (
+        (width === 390 && entry === 'graph') ||
+        (width === 1440 && entry === 'trace') ||
+        (width === 1080 && entry === 'standalone')
+      ) {
+        await page.screenshot({
+          path: testInfo.outputPath(`replay-${entry}-${locale}-${width}.png`),
+        });
+      }
+      await page.keyboard.press('Tab');
+      await expect(controls.getByRole('button', { name: l.live, exact: true })).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(controls).toHaveCount(0);
+      await expect(launcher).toBeFocused();
+      const returned = new URL(page.url()).searchParams;
+      expect(returned.get('execution')).toBe(original.get('execution'));
+      if (entry === 'graph')
+        await expect(monitor.locator('[data-run-workspace-view="graph"]')).toBeVisible();
+    }
+    expect(corral.errors).toEqual([]);
+  });
+}
+
+test.describe('current and explicitly selected runs', () => {
+  let pending: ReturnType<typeof Promise.withResolvers<void>> | null = null;
+  test.use({
+    agentReply: {
+      reply: () => 'Scripted reply',
+      beforeReply: () => pending?.promise ?? Promise.resolve(),
+    },
+  });
+  test.afterEach(() => {
+    pending?.resolve();
+    pending = null;
+  });
+  test('Back to live restores automatic following, but not a pinned run', async ({
+    page,
+    corral,
+  }) => {
+    const first = await startRun(page, corral, { definition: linearCorral(['writer']) });
+    const status = (id: string) => corral.server.coordinator.getSnapshot(id).projection.status;
+    await expect.poll(() => status(first.runId)).toBe('succeeded');
+    const session = `${corral.server.url}/sessions/${first.sessionId}`;
+    await page.goto(session);
+    await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
+    const query = () => new URL(page.url()).searchParams;
+    const replay = page
+      .getByTestId('run-monitor')
+      .filter({ visible: true })
+      .getByRole('button', { name: 'Replay run', exact: true });
+    const back = page
+      .getByTestId('run-time-point')
+      .getByRole('button', { name: 'Back to live', exact: true });
+    await expect.poll(() => query().get('followRun')).toBe('true');
+    await replay.press('Enter');
+    await expect(back).toBeVisible();
+    expect(query().has('followRun')).toBe(false);
+    await back.press('Enter');
+    await expect(replay).toBeFocused();
+    await expect.poll(() => query().get('followRun')).toBe('true');
+    const second = await startAnotherRun(page, first, 'next-after-replay');
+    await expect.poll(() => query().get('run')).toBe(second);
+    await expect.poll(() => status(second)).toBe('succeeded');
+    await replay.press('Enter');
+    await expect(back).toBeVisible();
+    pending = Promise.withResolvers<void>();
+    const third = await startAnotherRun(page, first, 'next-during-replay');
+    await expect.poll(() => status(third)).toBe('running');
+    await expect(page.getByTestId('run-active-elsewhere')).toBeVisible();
+    expect(query().get('run')).toBe(second);
+    await back.press('Enter');
+    await expect.poll(() => query().get('run')).toBe(third);
+    expect(query().get('followRun')).toBe('true');
+    expect(query().has('atSeq')).toBe(false);
+    await expect(panelTabNamed(page, 'Run #3')).toBeFocused();
+    await page.goto(`${session}?panel=run&trace=true&run=${first.runId}`);
+    await replay.press('Enter');
+    await back.press('Enter');
+    await expect(replay).toBeFocused();
+    expect(query().get('run')).toBe(first.runId);
+    expect(query().has('followRun')).toBe(false);
+    pending.resolve();
+    pending = null;
+    await expect.poll(() => status(third)).toBe('succeeded');
+    await expect(page.getByTestId('run-active-elsewhere')).toBeHidden();
+    expect(query().get('run')).toBe(first.runId);
+    expect(corral.errors).toEqual([]);
+  });
+
+  test('automatic Trace follows new runs; choosing history pins it across later runs and reload', async ({
+    page,
+    corral,
+  }, testInfo) => {
+    const first = await startRun(page, corral, { definition: linearCorral(['writer']) });
+    const status = (id: string) => corral.server.coordinator.getSnapshot(id).projection.status;
+    await expect.poll(() => status(first.runId)).toBe('succeeded');
+    await page.goto(`${corral.server.url}/sessions/${first.sessionId}`);
+    await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
+    const which = () => new URL(page.url()).searchParams.get('run');
+    await expect.poll(which).toBe(first.runId);
+    const second = await startAnotherRun(page, first, 'auto-follow-second');
+    await expect.poll(which, { timeout: 15_000 }).toBe(second);
+    await expect.poll(() => status(second)).toBe('succeeded');
+    await openPanelTab(page, 'Runs', { run: 1 });
+    await expect.poll(which).toBe(first.runId);
+    pending = Promise.withResolvers<void>();
+    const third = await startAnotherRun(page, first, 'explicit-pin-third');
+    await expect.poll(() => status(third)).toBe('running');
+    await page.reload();
+    await expect(panelTabNamed(page, 'Run #1')).toHaveAttribute('aria-selected', 'true');
+    expect(which()).toBe(first.runId);
+    const pin = page.getByTestId('run-active-elsewhere');
+    await expect(
+      pin.getByRole('button', { name: 'View current run #3', exact: true }),
+    ).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('history-pin-and-follow.png') });
+    await pin.getByRole('button').press('Enter');
+    await expect.poll(which).toBe(third);
+    pending?.resolve();
+    pending = null;
+    await expect.poll(() => status(third)).toBe('succeeded');
+    const fourth = await startAnotherRun(page, first, 'follow-again');
+    await expect.poll(which, { timeout: 15_000 }).toBe(fourth);
+    expect(corral.errors).toEqual([]);
+  });
+});
+
+for (const locale of ['en', 'ko'] as const) {
+  test(`empty run address and palette explain the same next step (${locale})`, async ({
+    page,
+    corral,
+  }) => {
+    await page.addInitScript((value) => localStorage.setItem('corral:locale', value), locale);
+    await corral.open('/run');
+    const empty = page.getByTestId('no-runs');
+    const next = empty.getByRole('link', {
+      name: locale === 'ko' ? '새 대화' : 'New conversation',
+      exact: true,
+    });
+    await expect(next).toBeVisible();
+    const home = `${corral.server.url}/projects/default`;
+    await page.goto(home);
+    await page.getByRole('banner').waitFor();
+    await page.keyboard.press('Control+k');
+    const box = page.getByRole('dialog').getByRole('combobox');
+    await box.fill(locale === 'ko' ? '실행 열기' : 'Open Run');
+    const item = page
+      .getByRole('option', { name: locale === 'ko' ? /실행 열기/ : /Open Run/i })
+      .first();
+    await expect(item).toBeVisible();
+    await item.click();
+    await expect(page).toHaveURL(/\/run$/);
+    await expect(next).toBeVisible();
+    await next.press('Enter');
+    await expect(page).toHaveURL(/\/sessions\/session_/);
+    expect(corral.errors).toEqual([]);
+  });
+}

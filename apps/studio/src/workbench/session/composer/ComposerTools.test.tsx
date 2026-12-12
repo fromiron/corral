@@ -41,15 +41,13 @@ async function menuRows(corrals: CorralSummary[]) {
         <TeamChoice
           projectId="project"
           team={null}
-          teamMode="none"
+          selection="none"
           corrals={corrals}
-          isAuto={false}
           policyChosen={false}
           disabled={false}
           open
           onOpenChange={() => {}}
-          onTeamMode={() => {}}
-          onTeam={() => {}}
+          onSelect={() => {}}
         />
       </IntlProvider>,
     ),

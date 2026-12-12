@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { HttpSseTransport } from '@corral/client';
 import {
   type AgentAdapter,
   type AgentHost,
@@ -10,10 +11,19 @@ import {
   type AgentStartInput,
   canonicalJson,
 } from '@corral/contracts';
+import { openRunArchive } from '@corral/core';
 import { openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
-import { collaborationCorral, FakeClock, linearCorral, SequentialIdFactory } from '@corral/testkit';
+import {
+  collaborationCorral,
+  FakeClock,
+  Gate,
+  linearCorral,
+  SequentialIdFactory,
+} from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { checkpointReferences } from '../../../packages/core/src/context-checkpoint.ts';
+import { createRunSession } from '../../../packages/react/src/run/session.ts';
+import { EvidenceRecorder } from '../src/evidence/recorder.ts';
 import { startCorralServer } from '../src/index.ts';
 import { FAKE_PROFILES, fakeOpenAI } from '../src/testing.ts';
 
@@ -21,10 +31,10 @@ const closes: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
   for (const close of closes.splice(0).reverse()) await close();
 });
-function workspace(shared = false) {
+function workspace(shared = false, budgetBytes?: number) {
   const root = mkdtempSync(join(tmpdir(), 'corral-interruption-'));
   closes.push(() => rmSync(root, { recursive: true, force: true }));
-  return { root, clock: new FakeClock(), boots: 0, shared, holdRecovery: true };
+  return { root, clock: new FakeClock(), boots: 0, shared, holdRecovery: true, budgetBytes };
 }
 type Machine = ReturnType<typeof workspace>;
 type Attempt = { input: AgentStartInput; host: AgentHost; settle(result: AgentSettlement): void };
@@ -73,6 +83,9 @@ async function boot(machine: Machine) {
     ids: new SequentialIdFactory(`boot${generation}_`),
     live: { ...fake.live, defaultProfiles: async () => FAKE_PROFILES, agents: () => agents },
     agents,
+    ...(machine.budgetBytes === undefined
+      ? {}
+      : { evidence: { budgetBytes: machine.budgetBytes } }),
     ...(machine.holdRecovery
       ? { recoveryJobs: { dispatch: (job: RecoveryJob) => jobs.push(job) } }
       : {}),
@@ -165,11 +178,11 @@ async function boot(machine: Machine) {
   };
 }
 type Host = Awaited<ReturnType<typeof boot>>;
-async function reboot(before: Host, afterCut?: () => Promise<void>) {
+async function reboot(before: Host, afterCut?: (image: string) => void | Promise<void>) {
   const dbFile = join(before.machine.root, 'workspace', '.corral', 'corral.db');
   const image = join(before.machine.root, `cut-${before.machine.boots}.sqlite`);
   before.db.prepare('VACUUM INTO ?').run(image);
-  await afterCut?.();
+  await afterCut?.(image);
   await before.close();
   copyFileSync(image, dbFile);
   before.machine.clock.advance(1000);
@@ -274,6 +287,31 @@ it('continues from the held private checkpoint and keeps the source and successo
       },
     },
   ]);
+  const privateArchive = await after.send('POST', `/runs/${next!.input.runId}/export`, {
+    privateTranscript: true,
+  });
+  expect(privateArchive.status).toBe(200);
+  expect(privateArchive.body).toMatchObject({
+    visibility: 'private',
+    snapshot: { recoveryOf: { sourceRunId: sourceId, mode: 'checkpoint' } },
+  });
+  const opened = openRunArchive(privateArchive.body);
+  if (opened.visibility !== 'private') throw new Error('private archive required');
+  const { projection: _projection, snapshot, ...serialized } = opened;
+  expect(() =>
+    openRunArchive({ ...serialized, snapshot: { ...snapshot, recoveryOf: undefined } }),
+  ).toThrow(/snapshot/);
+  expect((await after.send('GET', `/sessions/${sessionId}/attempt-groups`)).body).toMatchObject([
+    {
+      groupId: `restart_continuation:${sourceId}`,
+      origin: 'restart_continuation',
+      relation: 'sequence',
+      members: [
+        { index: 0, sessionId, runId: sourceId },
+        { index: 1, sessionId, runId: next!.input.runId },
+      ],
+    },
+  ]);
   const oldLogin = await fetch(after.server.url + `/api/v1/runs/${sourceId}/recovery`, {
     headers: { cookie: before.headers.cookie },
   });
@@ -329,6 +367,31 @@ it.each(['provider_stream_cut', 'adapter_worker_lost', 'host_slot_lost'] as cons
     });
   },
 );
+
+it('leaves an older pending interruption without an eligibility decision available only for explicit resume', async () => {
+  const { before, sessionId, sourceId } = await source();
+  const first = await reboot(before);
+  first.db
+    .prepare(
+      "UPDATE run_interruptions SET details_json=json_remove(details_json,'$.automaticReason') WHERE source_run_id=?",
+    )
+    .run(sourceId);
+  const next = await reboot(first);
+  await next.drain();
+  expect(next.runs(sessionId)).toHaveLength(1);
+  expect(next.attempts).toHaveLength(0);
+  expect((await next.send('GET', `/runs/${sourceId}/recovery`)).body.recovery.status).toBe(
+    'pending',
+  );
+  const explicit = await next.send('POST', `/runs/${sourceId}/resume-runtime`, {
+    commandId: 'confirm_old_interruption',
+    expectedSourceSeq: next.store.getRun(sourceId)!.projection.lastSeq,
+  });
+  expect(explicit.body.runId).toBeTruthy();
+  await next.drain();
+  expect(next.runs(sessionId)).toHaveLength(2);
+  await decision(next, sourceId, { status: 'continued', successorRunId: explicit.body.runId });
+});
 
 it('two boots before dispatch consume the same reservation just once', async () => {
   const { before, sessionId, sourceId } = await source();
@@ -402,9 +465,6 @@ async function repository(s: Host) {
   git('add', 'note.txt');
   git('commit', '-qm', 'initial');
   expect((await s.send('PUT', '/projects/default/workspace', { path: root })).status).toBe(201);
-  expect((await s.send('PATCH', '/projects/default/workspace', { trusted: true })).status).toBe(
-    200,
-  );
   return root;
 }
 
@@ -501,6 +561,31 @@ it.each(['approval', 'answer', 'secret'] as const)(
   },
 );
 
+it('keeps the question an interrupted run left open readable (interrupted-work.md 기다리던 질문)', async () => {
+  const before = await boot(workspace());
+  const id = await before.session();
+  const definition = linearCorral(['writer']);
+  definition.roles[0]!.allowedCollaborationTools.push('ask_user');
+  const attempt = await before.start(id, definition);
+  const runId = attempt.input.runId;
+  void attempt.host
+    .invokeTool({
+      name: 'ask_user',
+      args: { key: 'audience', questions: [{ id: 'who', kind: 'text', prompt: 'Audience?' }] },
+    })
+    .catch(() => {});
+  await vi.waitFor(
+    () => expect(before.records(runId, 'user_input.requested')).toHaveLength(1),
+    wait,
+  );
+  const after = await reboot(before);
+  await refused(after, id, runId, 'waiting_for_person');
+  const [asked] = after.records(runId, 'user_input.requested') as { bodyRef: string }[];
+  const read = await after.send('GET', `/runs/${runId}/artifact-versions/${asked!.bodyRef}`);
+  expect(read.status).toBe(200);
+  expect(read.body.text).toContain('Audience?');
+});
+
 it('wakes the parent with confirmed stopped children without dispatching them again', async () => {
   const before = await boot(workspace());
   const id = await before.session();
@@ -523,6 +608,11 @@ it('wakes the parent with confirmed stopped children without dispatching them ag
   );
   const child = before.attempts.find((a) => a.input.assignment.kind === 'delegated')!.input;
   const after = await reboot(before);
+  const explicit = await after.send('POST', `/runs/${parent.input.runId}/resume-runtime`, {
+    commandId: 'resume_parent',
+    expectedSourceSeq: after.store.getRun(parent.input.runId)!.projection.lastSeq,
+  });
+  expect(explicit.body.runId).toBeTruthy();
   await after.drain();
   expect(
     after.attempts.map((a) => a.input.assignment.kind),
@@ -545,30 +635,78 @@ it('wakes the parent with confirmed stopped children without dispatching them ag
   });
 });
 
-it.each(['settled', 'archived'] as const)(
-  'does not revive a %s conversation when startup appends its interruption',
-  async (state) => {
-    const { before, sessionId, sourceId } = await source();
-    const saved = await before.send('GET', `/sessions/${sessionId}`);
-    const expectedRevision = saved.body.revision;
-    const changed =
-      state === 'settled'
-        ? await before.send('PATCH', `/sessions/${sessionId}/triage`, {
-            expectedRevision,
-            settled: true,
-          })
-        : await before.send('PATCH', `/sessions/${sessionId}`, {
-            expectedRevision,
-            archived: true,
-          });
-    expect(changed.status).toBe(200);
-    const after = await reboot(before);
-    await refused(after, sessionId, sourceId, `conversation_${state}`);
-    const current = (await after.send('GET', `/sessions/${sessionId}`)).body;
-    if (state === 'settled') expect(current.triage.settled).toBe(true);
-    else expect(current.archivedAt).toBeTruthy();
-  },
-);
+it('does not revive a settled conversation when startup appends its interruption', async () => {
+  const { before, sessionId, sourceId } = await source();
+  const session = await before.send('GET', `/sessions/${sessionId}`);
+  const changed = await before.send('PATCH', `/sessions/${sessionId}/triage`, {
+    expectedRevision: session.body.revision,
+    settled: true,
+  });
+  expect(changed.status).toBe(200);
+  const after = await reboot(before);
+  await refused(after, sessionId, sourceId, 'conversation_settled');
+  expect((await after.send('GET', `/sessions/${sessionId}`)).body.triage.settled).toBe(true);
+});
+
+it('keeps an archive already stored in the crash image and records no successor', async () => {
+  const { before, sessionId, sourceId } = await source();
+  const archivedAt = before.machine.clock.nowIso();
+  const after = await reboot(before, (image) => {
+    const fixture = openDatabase(image);
+    try {
+      expect(
+        fixture
+          .prepare(
+            'UPDATE work_sessions SET archived_at=?, updated_at=?, revision=revision+1 WHERE id=? AND archived_at IS NULL',
+          )
+          .run(archivedAt, archivedAt, sessionId),
+      ).toMatchObject({ changes: 1 });
+    } finally {
+      fixture.close();
+    }
+  });
+  expect(after.records(sourceId, 'run.interrupted')).toHaveLength(1);
+  await refused(after, sessionId, sourceId, 'conversation_archived');
+  expect(after.runs(sessionId).map((run) => run.runId)).toEqual([sourceId]);
+  expect((await after.send('GET', `/sessions/${sessionId}`)).body.archivedAt).toBe(archivedAt);
+});
+
+it('refuses to archive active work and does not revive a conversation archived before its pending recovery starts', async () => {
+  const { before, sessionId, sourceId } = await source();
+  const path = `/sessions/${sessionId}`;
+  const session = (await before.send('GET', path)).body;
+  const denied = await before.send('PATCH', path, {
+    expectedRevision: session.revision,
+    archived: true,
+  });
+  expect(denied).toMatchObject({
+    status: 409,
+    body: { error: { code: 'RUN_ALREADY_ACTIVE' } },
+  });
+  expect((await before.send('GET', path)).body).toMatchObject({
+    revision: session.revision,
+    archivedAt: null,
+  });
+  expect(before.store.getRun(sourceId)?.projection.status).toBe('running');
+  expect(before.records(sourceId, 'run.interrupted')).toHaveLength(0);
+
+  const after = await reboot(before);
+  expect(after.store.getRun(sourceId)?.projection.status).toBe('interrupted');
+  expect(after.jobs.map((job) => job.sourceRunId)).toEqual([sourceId]);
+  const current = (await after.send('GET', path)).body;
+  const archived = await after.send('PATCH', path, {
+    expectedRevision: current.revision,
+    archived: true,
+  });
+  expect(archived).toMatchObject({
+    status: 200,
+    body: { session: { sessionId, archivedAt: expect.any(String) } },
+  });
+
+  await refused(after, sessionId, sourceId, 'conversation_archived');
+  expect(after.runs(sessionId).map((run) => run.runId)).toEqual([sourceId]);
+  expect((await after.send('GET', path)).body.archivedAt).toBe(archived.body.session.archivedAt);
+});
 
 it('persists the workspace opt-out across a boot and does not start old work when re-enabled', async () => {
   const { before, sessionId, sourceId } = await source();
@@ -600,6 +738,8 @@ it('starts fresh after a direct-folder edit, with current permissions, a new res
   const id = await before.session();
   const definition = linearCorral(['writer', 'reviewer']);
   const original = await before.start(id, definition);
+  const permit = await original.host.prepareModelRequest();
+  await original.host.modelRequestDispatched!(permit.modelCallId);
   const changed = await before.send('POST', `/sessions/${id}/permission-mode`, {
     permissionMode: 'ask',
     expectedRevision: 0,
@@ -651,12 +791,198 @@ it('does not interpret a diagnostic string as a recoverable transport loss', asy
   expect(view.body).toEqual({ recovery: null });
 });
 
+async function defaultConversation(before: Host) {
+  const sessionId = await before.session();
+  const started = await before.send('POST', '/runs/auto', {
+    schemaVersion: '0.1',
+    commandId: 'observe_default_conversation',
+    sessionId,
+    brief: 'The original request.',
+    choice: { modelProfile: 'model-a' },
+    mode: 'live',
+    team: 'none',
+  });
+  expect(started.status).toBe(201);
+  const runId: string = started.body.runId;
+  return vi.waitFor(() => {
+    const attempt = before.attempts.find((a) => a.input.runId === runId);
+    expect(attempt).toBeDefined();
+    return attempt!;
+  }, wait);
+}
+
+it('keeps assembled context for a default conversation while restarting from the original request', async () => {
+  const before = await boot(workspace());
+  const { host, input } = await defaultConversation(before);
+  const runId = input.runId;
+  const route = `/runs/${runId}/runtime-checkpoints`;
+  const requests: {
+    id: string;
+    messages: { role: string; content: string; timestamp: number }[];
+  }[] = [];
+  for (const [index, content] of [privateText, 'Second assembled context.'].entries()) {
+    const messages = [{ role: 'user', content, timestamp: index + 1 }];
+    const context = { messages };
+    await host.checkpointContext!({
+      version: 1,
+      piVersion: '1.3.0',
+      runtime: input.harness ? 'pi-sdk' : 'pi-core',
+      context,
+      contextHash: hash(context),
+    });
+    const permit = await host.prepareModelRequest();
+    await host.modelRequestDispatched!(permit.modelCallId);
+    if (index === 0)
+      await host.observe({
+        kind: 'model_completed',
+        modelCallId: permit.modelCallId,
+        text: 'Fixture reply',
+        usage: { inputTokens: 7, outputTokens: 4 },
+      });
+    requests.push({ id: permit.modelCallId, messages });
+  }
+  const read = async (server: Host) => {
+    for (const { id, messages } of requests)
+      expect(await server.send('GET', `${route}/${id}/context`)).toMatchObject({
+        status: 200,
+        body: { executionId: input.executionId, bodyAvailable: true, context: { messages } },
+      });
+  };
+  await read(before);
+  const after = await reboot(before);
+  expect(await after.send('GET', route)).toEqual({ status: 200, body: [] });
+  expect(
+    await after.send('POST', `/runs/${runId}/resume-runtime`, {
+      commandId: 'resume_observation',
+      expectedSourceSeq: after.store.getRun(runId)!.projection.lastSeq,
+      checkpointId: requests[0]!.id,
+      manifestHash: '0'.repeat(64),
+    }),
+  ).toMatchObject({ body: { receipt: { error: { code: 'CAPABILITY_DENIED' } } } });
+  await after.drain();
+  const recovered = await decision(after, runId, { status: 'continued', mode: 'fresh' });
+  expect(
+    after.attempts.find((a) => a.input.runId === recovered.successorRunId)?.input.resumeContext,
+  ).toBeUndefined();
+  expect(await after.send('GET', `/runs/${runId}/evidence`)).toMatchObject({
+    status: 200,
+    body: { levels: { context: { level: 'observed' } } },
+  });
+  await read(after);
+  const exported = await after.send('POST', `/runs/${runId}/export`, { privateTranscript: true });
+  expect(exported.status).toBe(200);
+  expect(JSON.stringify(exported.body)).not.toContain(privateText);
+});
+
+it('accounts for queued assembled context when the run settles before the writer drains', async () => {
+  const releaseWriter = new Gate();
+  const drain = EvidenceRecorder.prototype.drain;
+  const pause = vi.spyOn(EvidenceRecorder.prototype, 'drain').mockImplementation(async function (
+    this: EvidenceRecorder,
+  ) {
+    await releaseWriter.wait();
+    await drain.call(this);
+  });
+  try {
+    const server = await boot(workspace(false, 0));
+    const { host, input, settle } = await defaultConversation(server);
+    const context = { messages: [{ role: 'user', content: privateText, timestamp: 1 }] };
+    await host.checkpointContext!({
+      version: 1,
+      piVersion: '1.3.0',
+      runtime: input.harness ? 'pi-sdk' : 'pi-core',
+      context,
+      contextHash: hash(context),
+    });
+    const { modelCallId } = await host.prepareModelRequest();
+    settle({ outcome: 'failed', terminationMode: 'normal', error: 'synthetic stop' });
+    await vi.waitFor(
+      () => expect(server.store.getRun(input.runId)?.projection.status).toBe('failed'),
+      wait,
+    );
+    releaseWriter.open();
+    await vi.waitFor(async () => {
+      expect(await server.send('GET', `/runs/${input.runId}/evidence`)).toMatchObject({
+        status: 200,
+        body: {
+          levels: { context: { level: 'unavailable', reason: 'budget' } },
+          retention: { tierB: 'released' },
+        },
+      });
+    }, wait);
+    expect(
+      await server.send('GET', `/runs/${input.runId}/runtime-checkpoints/${modelCallId}/context`),
+    ).toMatchObject({
+      status: 200,
+      body: { checkpointId: modelCallId, bodyAvailable: false },
+    });
+  } finally {
+    releaseWriter.open();
+    pause.mockRestore();
+  }
+});
+
+it("opens a failed run's kept checkpoint read-only and never offers it as a resume point", async () => {
+  const kept = workspace(false);
+  const { before, original, sourceId, point } = await source(kept);
+  original.settle({ outcome: 'failed', terminationMode: 'normal', error: 'fixture failure' });
+  await vi.waitFor(
+    () => expect(before.store.getRun(sourceId)?.projection.status).toBe('failed'),
+    wait,
+  );
+  const list = await before.send('GET', `/runs/${sourceId}/runtime-checkpoints`);
+  expect(list).toEqual({ status: 200, body: [] });
+  const opened = await before.send(
+    'GET',
+    `/runs/${sourceId}/runtime-checkpoints/${point.checkpointId}/context`,
+  );
+  expect(opened.status).toBe(200);
+  expect(opened.body).toMatchObject({
+    checkpointId: point.checkpointId,
+    executionId: original.input.executionId,
+    bodyAvailable: true,
+    context: { messages: [{ role: 'user', content: privateText }] },
+  });
+  const resumed = await before.send('POST', `/runs/${sourceId}/resume-runtime`, {
+    commandId: 'resume_kept',
+    expectedSourceSeq: before.store.getRun(sourceId)!.projection.lastSeq,
+    checkpointId: point.checkpointId,
+    manifestHash: point.manifestHash,
+  });
+  expect(resumed.body.receipt.error.code).toBe('CAPABILITY_DENIED');
+  expect(before.runs(original.input.sessionId!)).toHaveLength(1);
+  const missing = await before.send('GET', `/runs/${sourceId}/runtime-checkpoints/none/context`);
+  expect(missing.status).toBe(404);
+});
+
+it('reads a released checkpoint context as unavailable', async () => {
+  const { before, original, sourceId, point } = await source(workspace(false, 0));
+  original.settle({ outcome: 'failed', terminationMode: 'normal', error: 'fixture failure' });
+  await vi.waitFor(
+    () => expect(before.store.getRun(sourceId)?.projection.status).toBe('failed'),
+    wait,
+  );
+  const opened = await before.send(
+    'GET',
+    `/runs/${sourceId}/runtime-checkpoints/${point.checkpointId}/context`,
+  );
+  expect(opened).toEqual({
+    status: 200,
+    body: {
+      checkpointId: point.checkpointId,
+      executionId: original.input.executionId,
+      attemptNo: original.input.attemptNo,
+      contextBytes: point.contextBytes,
+      bodyAvailable: false,
+    },
+  });
+});
+
 it.each([
   ['direct', 'automatic'],
   ['worktree', 'automatic'],
   ['worktree', 'manual'],
   ['worktree', 'unrelated terminal'],
-  ['worktree', 'unconfirmed worker'],
 ] as const)('recovers the in-flight %s command with %s admission', async (mode, origin) => {
   const before = await boot(workspace(origin === 'unrelated terminal'));
   let root = await repository(before);
@@ -707,11 +1033,6 @@ it.each([
       throw new Error(`command settled before the cut: ${JSON.stringify(result)}`);
     }),
   ]);
-  if (origin === 'unconfirmed worker')
-    writeFileSync(
-      join(before.machine.root, 'workspace', '.corral', 'acp', 'writers', sourceId),
-      'unconfirmed',
-    );
   const after = await reboot(before, async () => {
     writeFileSync(join(root, 'release'), '');
     expect((await call).ok).toBe(true);
@@ -741,12 +1062,6 @@ it.each([
       .all(id);
   if (mode === 'worktree')
     expect(reserved()).toContainEqual({ owner_id: sourceId, state: 'uncertain' });
-  if (origin === 'unconfirmed worker') {
-    const owners = reserved();
-    await refused(after, id, sourceId, 'admission_refused');
-    expect(reserved()).toEqual(owners);
-    return;
-  }
   if (origin === 'unrelated terminal') {
     const doc = (await after.send('GET', `/sessions/${id}/worktree/document?path=note.txt`)).body;
     const target = after.db
@@ -781,16 +1096,18 @@ it.each([
         `INSERT INTO workspace_access(owner_kind,owner_id,session_id,worktree_key,copy_generation,writer,state) VALUES('user','other_terminal',?,?,?,1,'uncertain')`,
       )
       .run(id, root, target.copy_generation);
-    const owners = reserved();
-    await refused(after, id, sourceId, 'admission_refused');
-    expect(reserved()).toEqual(owners);
-    expect(await inbox()).toContainEqual(
-      expect.objectContaining({ kind: 'uncertain_terminal', sessionId: id }),
-    );
+    expect((await inbox()).filter((item) => item.sessionId === id)).toEqual([]);
+  }
+  if (origin === 'automatic') {
+    await after.drain();
+    expect(after.runs(id)).toHaveLength(1);
+    expect(previousCommand()).toEqual([{ state: 'uncertain' }]);
+    expect(readFileSync(join(root, 'result.txt'), 'utf8')).toBe('1');
+    await decision(after, sourceId, { status: 'refused', reason: 'unsupported_interruption' });
     return;
   }
   let manual: { commandId: string; expectedSourceSeq: number } | undefined;
-  if (origin === 'manual') {
+  if (origin === 'manual' || origin === 'unrelated terminal') {
     manual = {
       commandId: 'resume_here',
       expectedSourceSeq: after.store.getRun(sourceId)!.projection.lastSeq,
@@ -814,6 +1131,12 @@ it.each([
     });
     expect(written.ok).toBe(true);
     expect(readFileSync(join(root, 'successor.txt'), 'utf8')).toBe('continued');
+    expect(
+      after.db
+        .prepare('SELECT owner_unconfirmed FROM result_run_targets WHERE run_id=?')
+        .pluck()
+        .get(successor.input.runId),
+    ).toBe(origin === 'unrelated terminal' ? 1 : 0);
     expect(
       (await inbox()).filter(
         (item) =>
@@ -971,6 +1294,22 @@ it('dispatches a default-on recovery at startup without a client request', async
   });
 });
 
+// desktop-contract.md: the desktop quits with runs going and asks nothing; they go on next time.
+it('continues a run the server was closed under, as the desktop closes it to quit', async () => {
+  const { before, sourceId, sessionId } = await source();
+  before.machine.holdRecovery = false;
+  await before.close();
+  before.machine.clock.advance(1000);
+  const next = await boot(before.machine);
+  await vi.waitFor(() => expect(next.attempts).toHaveLength(1), wait);
+  expect(next.runs(sessionId)).toHaveLength(2);
+  await decision(next, sourceId, {
+    status: 'continued',
+    trigger: 'server_restart',
+    successorRunId: next.attempts[0]!.input.runId,
+  });
+});
+
 it('keeps a newer, never-started request with the conversation queue', async () => {
   const { before, sourceId, sessionId } = await source();
   before.machine.clock.advance(1);
@@ -1002,7 +1341,7 @@ it('keeps a newer, never-started request with the conversation queue', async () 
 });
 
 it.each([2, 1, 0])(
-  'automatic resume respects the shared copy hold with %i unconfirmed terminals',
+  'explicit resume continues on a shared copy with %i unconfirmed terminals, marking the successor while any remain',
   async (remaining) => {
     const before = await boot(workspace(true));
     await repository(before);
@@ -1099,20 +1438,24 @@ it.each([2, 1, 0])(
         kind: string;
         terminalId?: string;
       }[];
+      expect(attention.filter((i) => i.kind === 'uncertain_terminal')).toEqual([]);
+      const manual = await after.send('POST', `/runs/${sourceId}/resume-runtime`, {
+        commandId: 'resume_with_terminals',
+        expectedSourceSeq: after.store.getRun(sourceId)!.projection.lastSeq,
+      });
+      expect(manual.body.runId).toBeTruthy();
+      await after.drain();
+      await vi.waitFor(() => expect(after.attempts).toHaveLength(1), wait);
+      const successor = after.attempts[0]!.input.runId;
+      await decision(after, sourceId, { status: 'continued', successorRunId: successor });
+      expect(reserved(after, sourceId)).toBeUndefined();
+      expect(reserved(after, successor)).toBe('active');
       expect(
-        attention.filter((i) => i.kind === 'uncertain_terminal').map((i) => i.terminalId),
-      ).toEqual(ids.slice(2 - remaining));
-      if (remaining) {
-        await refused(after, sessionId, sourceId, 'admission_refused');
-        expect(reserved(after, sourceId)).toBe('uncertain');
-      } else {
-        await after.drain();
-        await vi.waitFor(() => expect(after.attempts).toHaveLength(1), wait);
-        const successor = after.attempts[0]!.input.runId;
-        await decision(after, sourceId, { status: 'continued', successorRunId: successor });
-        expect(reserved(after, sourceId)).toBeUndefined();
-        expect(reserved(after, successor)).toBe('active');
-      }
+        after.db
+          .prepare('SELECT owner_unconfirmed FROM result_run_targets WHERE run_id=?')
+          .pluck()
+          .get(successor),
+      ).toBe(remaining ? 1 : 0);
       for (const shell of shells.slice(2 - remaining))
         await after.send('POST', base + '/' + shell.id + '/stop', shell.identity);
     } finally {
@@ -1121,3 +1464,201 @@ it.each([2, 1, 0])(
   },
   90000,
 );
+
+it('starts no automatic successor for a worker lost before its first provider send', async () => {
+  const before = await boot(workspace());
+  const id = await before.session();
+  const original = await before.start(id);
+  original.settle({
+    outcome: 'failed',
+    terminationMode: 'normal',
+    interruption: { kind: 'adapter_worker_lost' },
+  });
+  await vi.waitFor(
+    () => expect(before.records(original.input.runId, 'execution.settled')).toHaveLength(1),
+    wait,
+  );
+  await before.drain();
+  expect(before.runs(id)).toHaveLength(1);
+  expect(before.records(original.input.runId, 'effect.dispatch_observed')).toEqual([]);
+});
+
+it('restores two concurrent public calls independently on first SSE registration and automatic reconnect', async () => {
+  const before = await boot(workspace());
+  const id = await before.session();
+  const original = await before.start(id, collaborationCorral());
+  const runId = original.input.runId;
+  const child = await original.host.invokeTool({
+    name: 'spawn_subagents',
+    args: { tasks: [{ targetNodeId: 'helper', brief: 'Gather evidence.' }] },
+  });
+  if (!child.ok) throw new Error(child.error.message);
+  const helper = await vi.waitFor(() => {
+    const found = before.attempts.find((a) => a.input.assignment.kind === 'delegated');
+    expect(found).toBeDefined();
+    return found!;
+  }, wait);
+  const call = async (attempt: Attempt) => {
+    const { modelCallId } = await attempt.host.prepareModelRequest();
+    await attempt.host.modelRequestDispatched!(modelCallId);
+    return {
+      id: modelCallId,
+      add: (chunkIndex: number, text: string) =>
+        attempt.host.streamText({ modelCallId, chunkIndex, text }),
+    };
+  };
+  const [lead, worker] = await Promise.all([call(original), call(helper)]);
+  expect(lead.id).not.toBe(worker.id);
+  const gates = [new Gate(), new Gate()];
+  const connected = [new Gate(), new Gate()];
+  const disconnect = new AbortController();
+  let subscriptions = 0;
+  const transport = new HttpSseTransport({
+    baseUrl: before.server.url,
+    fetch: async (url, init) => {
+      const index = String(url).includes('/events?') ? subscriptions++ : -1;
+      await gates[index]?.wait();
+      const headers = new Headers(init?.headers);
+      headers.set('cookie', before.headers.cookie);
+      const response = await fetch(url, {
+        ...init,
+        headers,
+        ...(index === 0 ? { signal: AbortSignal.any([disconnect.signal, init!.signal!]) } : {}),
+      });
+      connected[index]?.open();
+      return response;
+    },
+  });
+  const ui = createRunSession(transport);
+  try {
+    lead.add(0, 'A');
+    worker.add(0, 'first ');
+    worker.add(1, 'second ');
+    await ui.getState().open(runId);
+    expect(ui.getState().streams[lead.id]?.text).toBe('A');
+    expect(ui.getState().streams[worker.id]?.text).toBe('first second ');
+    worker.add(2, 'third ');
+    lead.add(1, 'B');
+    gates[0]!.open();
+    await connected[0]!.wait();
+    lead.add(2, 'C');
+    worker.add(3, 'fourth ');
+    await vi.waitFor(() =>
+      expect(ui.getState().streams[lead.id]).toMatchObject({
+        text: 'ABC',
+        next: 3,
+        broken: false,
+      }),
+    );
+    await vi.waitFor(() =>
+      expect(ui.getState().streams[worker.id]).toMatchObject({
+        text: 'first second third fourth ',
+        next: 4,
+        broken: false,
+      }),
+    );
+    disconnect.abort();
+    await vi.waitFor(() => expect(subscriptions).toBe(2));
+    worker.add(4, 'fifth ');
+    lead.add(3, 'D');
+    gates[1]!.open();
+    await connected[1]!.wait();
+    worker.add(5, 'sixth');
+    lead.add(4, 'E');
+    await vi.waitFor(() =>
+      expect(ui.getState().streams[lead.id]).toMatchObject({
+        text: 'ABCDE',
+        next: 5,
+        broken: false,
+      }),
+    );
+    await vi.waitFor(() =>
+      expect(ui.getState().streams[worker.id]).toMatchObject({
+        text: 'first second third fourth fifth sixth',
+        next: 6,
+        broken: false,
+      }),
+    );
+    const snapshot = await before.send('GET', `/runs/${runId}/snapshot`);
+    expect(snapshot.body.partialOutputs[worker.id]).toEqual({
+      text: 'first second third fourth fifth sixth',
+      next: 6,
+      truncated: false,
+    });
+    expect(snapshot.body.partialOutputs[lead.id]).toEqual({
+      text: 'ABCDE',
+      next: 5,
+      truncated: false,
+    });
+  } finally {
+    ui.getState().dispose();
+    for (const gate of gates) gate.open();
+  }
+});
+
+function requestRecord(purpose: 'turn' | 'retry' | 'compaction') {
+  return {
+    runtime: 'pi-core' as const,
+    purpose,
+    contextHash: hash([]),
+    contextBytes: 0,
+    sections: [],
+    directiveIds: [],
+  };
+}
+it('stops an automatic retry before another provider permit after a committed tool effect', async () => {
+  const { original, before, sessionId, sourceId } = await source();
+  const written = await original.host.invokeTool({
+    name: 'write_artifact',
+    args: { text: 'Persist once' },
+  });
+  expect(written.ok).toBe(true);
+  await expect(original.host.prepareModelRequest(requestRecord('retry'))).rejects.toThrow();
+  original.settle({ outcome: 'failed', interruption: { kind: 'adapter_worker_lost' } });
+  await vi.waitFor(
+    () => expect(before.records(sourceId, 'execution.settled')).toHaveLength(1),
+    wait,
+  );
+  await before.drain();
+  expect(before.runs(sessionId)).toHaveLength(1);
+  expect(before.records(sourceId, 'tool.finished')).toHaveLength(1);
+});
+it('does not hand a logical request owned by transport retry to a successor after restart', async () => {
+  const { original, before, sessionId, sourceId } = await source();
+  const permit = await original.host.prepareModelRequest(requestRecord('retry'));
+  await original.host.modelRequestDispatched!(permit.modelCallId);
+  const after = await reboot(before);
+  await refused(after, sessionId, sourceId, 'retry_owned');
+  expect(after.runs(sessionId)).toHaveLength(1);
+});
+it('keeps compaction fragments out of the saved answer and live display', async () => {
+  const before = await boot(workspace());
+  const original = await before.start(await before.session());
+  const runId = original.input.runId;
+  const permit = await original.host.prepareModelRequest(requestRecord('compaction'));
+  original.host.streamText({
+    modelCallId: permit.modelCallId,
+    chunkIndex: 0,
+    text: 'Internal summary fixture',
+  });
+  const snapshot = await before.send('GET', `/runs/${runId}/snapshot`);
+  expect(snapshot.body.partialOutputs?.[permit.modelCallId]).toBeUndefined();
+});
+
+it('keeps configured graph retries from repeating an ineligible provider attempt', async () => {
+  const before = await boot(workspace());
+  const id = await before.session();
+  const definition = linearCorral(['writer']);
+  const node = definition.nodes.find((n) => n.type === 'agent' && n.invocation === 'scheduled');
+  if (!node || node.type !== 'agent' || node.invocation !== 'scheduled')
+    throw new Error('missing scheduled agent');
+  node.retry = { maxAttempts: 2 };
+  const original = await before.start(id, definition);
+  original.settle({ outcome: 'failed', error: 'model request failed', automaticRetry: false });
+  await vi.waitFor(
+    () => expect(before.records(original.input.runId, 'execution.settled')).toHaveLength(1),
+    wait,
+  );
+  await before.drain();
+  expect(before.attempts).toHaveLength(1);
+});

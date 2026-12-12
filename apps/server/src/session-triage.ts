@@ -36,11 +36,13 @@ export class SessionTriage {
   private readonly clock: Clock;
   private readonly undoable = new Map<string, SessionRow>();
   private readonly verifyMerge?: VerifyMerge;
+  private readonly shares: boolean;
 
-  constructor(db: Db, clock: Clock, verifyMerge?: VerifyMerge) {
+  constructor(db: Db, clock: Clock, verifyMerge?: VerifyMerge, shares = false) {
     this.db = db;
     this.clock = clock;
     this.verifyMerge = verifyMerge;
+    this.shares = shares;
   }
 
   private row(id: string) {
@@ -106,12 +108,17 @@ export class SessionTriage {
           SELECT created_at, decision FROM ${effectiveReviewDecisions} WHERE session_id=@id
           ORDER BY created_at DESC, rowid DESC LIMIT 1
         ) WHERE decision='approved'
-      ) ORDER BY at DESC, reason LIMIT 1
+      ) ORDER BY at DESC, reason
     `)
-      .get({ id }) as Evidence | undefined;
+      .all({ id }) as Evidence[];
   }
 
-  private activity(id: string, after: string, sequence: number | null = null) {
+  private activity(
+    id: string,
+    after: string,
+    sequence: number | null = null,
+    alreadyApproved = false,
+  ) {
     return this.db
       .prepare(`
       WITH observed(at, reason) AS (
@@ -134,10 +141,11 @@ export class SessionTriage {
           AND (json_extract(entry.value,'$.pullRequest.number') IS NULL OR json_extract(entry.value,'$.state')='queued')
         UNION ALL SELECT json_extract(round.value,'$.createdAt'), 'activity'
           FROM work_sessions s, json_each(s.meeting_json,'$.rounds') round WHERE s.id=@id
-        UNION ALL SELECT at, kind FROM (${inboxQuery()})
+        UNION ALL SELECT at, kind FROM (${inboxQuery({ shares: this.shares })})
           WHERE kind IN ('uncertain_write','uncertain_terminal')
         UNION ALL SELECT created_at, CASE decision WHEN 'approved' THEN 'approval' ELSE 'attention' END
           FROM ${effectiveReviewDecisions} WHERE session_id=@id
+            AND NOT (@alreadyApproved AND decision='approved')
       )
       SELECT at, reason FROM (
         SELECT at, reason FROM observed WHERE at>@after
@@ -145,7 +153,14 @@ export class SessionTriage {
           WHERE session_id=@id AND reason='failure' AND (recorded_at>@after OR sequence>@sequence)
       ) ORDER BY at DESC, reason='activity', reason LIMIT 1
     `)
-      .get({ id, after, sequence, sessionId: id, projectId: null }) as Activity | undefined;
+      .get({
+        id,
+        after,
+        sequence,
+        sessionId: id,
+        projectId: null,
+        alreadyApproved: Number(alreadyApproved),
+      }) as Activity | undefined;
   }
 
   private outstanding(id: string): boolean {
@@ -154,7 +169,7 @@ export class SessionTriage {
       SELECT 1 FROM runs WHERE session_id=? AND status NOT IN ('succeeded','failed','cancelled','interrupted') LIMIT 1
     `)
       .get(id);
-    return Boolean(active) || readInbox(this.db, { sessionId: id }).length > 0;
+    return Boolean(active) || readInbox(this.db, { sessionId: id, shares: this.shares }).length > 0;
   }
 
   private save(
@@ -188,7 +203,7 @@ export class SessionTriage {
       if (current?.settled === settled) return { ok: true, triage: current } as const;
       const now = this.clock.nowIso();
       const watermark = this.activity(id, now)?.at ?? now;
-      const evidence = this.evidence(id);
+      const [evidence] = this.evidence(id);
       const triage: SessionTriageView = settled
         ? { settled, reason: 'manual', settledAt: now }
         : { ...current, settled, resurfaced: { reason: 'manual', at: now } };
@@ -233,34 +248,76 @@ export class SessionTriage {
   }
 
   async refresh(id: string) {
-    const merge = this.refreshObserved(id);
-    if (!merge || !this.verifyMerge) return;
-    const head = /:([0-9a-f]{40}|[0-9a-f]{64})$/.exec(merge.source)?.[1];
-    const state = head
-      ? await this.verifyMerge(id, {
-          head,
-          copyGeneration: merge.copyGeneration,
-          reason: merge.reason,
-        })
-      : 'stale';
-    if (state === 'current') this.refreshObserved(id, merge);
-    if (state === 'stale')
-      this.db
-        .prepare(`
+    const candidates = this.refreshObserved(id);
+    if (!candidates) return;
+    const checked: (MergeEvidence & { valid: boolean })[] = [];
+    for (const merge of candidates) {
+      const head = /:([0-9a-f]{40}|[0-9a-f]{64})$/.exec(merge.source)?.[1];
+      const state = !this.verifyMerge
+        ? 'blocked'
+        : head
+          ? await this.verifyMerge(id, {
+              head,
+              copyGeneration: merge.copyGeneration,
+              reason: merge.reason,
+            })
+          : 'stale';
+      checked.push({ ...merge, valid: state === 'current' });
+      if (state === 'current') break;
+      if (state === 'stale')
+        this.db
+          .prepare(`
       DELETE FROM session_triage_observations WHERE session_id=@id AND kind=@reason
         AND source=@source AND observed_at=@at AND copy_generation=@copyGeneration
     `)
-        .run({ id, ...merge });
+          .run({ id, ...merge });
+    }
+    this.refreshObserved(id, checked);
   }
 
-  private refreshObserved(id: string, verified?: MergeEvidence) {
+  private refreshObserved(id: string, checked?: (MergeEvidence & { valid: boolean })[]) {
     return this.db.transaction(() => {
       const row = this.row(id);
       if (!row || row.archived_at) return;
       const current = this.read(id);
-      const evidence = this.evidence(id);
+      const fromApproval = current?.settled && current.reason === 'proof_approved';
+      const observations = this.evidence(id);
+      const evidence = observations[0];
+      const result = (merge: MergeEvidence) =>
+        checked?.find(
+          (item) =>
+            item.reason === merge.reason &&
+            item.source === merge.source &&
+            item.at === merge.at &&
+            item.copyGeneration === merge.copyGeneration,
+        );
       if (current?.settled && row.triage_watermark) {
-        const activity = this.activity(id, row.triage_watermark, row.triage_activity_watermark);
+        let activity = this.activity(
+          id,
+          row.triage_watermark,
+          row.triage_activity_watermark,
+          fromApproval,
+        );
+        if (
+          !activity &&
+          fromApproval &&
+          !observations.some((item) => item.reason === 'proof_approved')
+        ) {
+          const merges = observations.filter((item) => item.reason !== 'proof_approved');
+          if (!checked && merges.length) return merges;
+          const remaining = merges.find((merge) => result(merge)?.valid);
+          if (remaining) {
+            this.save(
+              id,
+              { ...current, reason: remaining.reason },
+              row.triage_watermark,
+              remaining.at,
+            );
+            return;
+          }
+          if (merges.some((merge) => !result(merge))) return;
+          activity = { reason: 'proof_withdrawn', at: this.clock.nowIso() };
+        }
         if (activity)
           this.save(
             id,
@@ -276,14 +333,8 @@ export class SessionTriage {
         !this.activity(id, evidence.at)
       ) {
         if (evidence.reason !== 'proof_approved') {
-          if (!verified) return evidence;
-          if (
-            evidence.reason !== verified.reason ||
-            evidence.source !== verified.source ||
-            evidence.at !== verified.at ||
-            evidence.copyGeneration !== verified.copyGeneration
-          )
-            return;
+          if (!checked) return [evidence];
+          if (!result(evidence)?.valid) return;
         }
         const now = this.clock.nowIso();
         this.save(id, { settled: true, reason: evidence.reason, settledAt: now }, now, evidence.at);

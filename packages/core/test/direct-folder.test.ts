@@ -2,7 +2,7 @@ import type { AutoModelChoice, StartRunRequest } from '@corral/contracts';
 import { describe, expect, it } from 'vitest';
 import { conversationDefinition, createAutoStarter } from '../src/index.ts';
 
-// A trusted linked folder is the session's direct workspace. A working copy stays the
+// A linked folder is the session's direct workspace. A working copy stays the
 // isolated mode. The lead is told which one it has, or why it has no file tools, without
 // an absolute path.
 
@@ -70,17 +70,6 @@ describe('direct folder for the conversation lead', () => {
     expect(role.prompt).not.toMatch(/\/(?:home|tmp|Users)\//);
   });
 
-  it('an untrusted folder gives no file tools and tells the person to trust it', () => {
-    const role = lead({
-      ...base,
-      fileTools: false,
-      workspace: { mode: 'none', reason: 'untrusted' },
-    });
-    expect(role.allowedWorkTools).not.toContain('read_file');
-    expect(role.prompt).toContain('not trusted');
-    expect(role.prompt).toContain('trusts the folder');
-  });
-
   it('a missing linked folder gives no file tools and tells the person to check the link', () => {
     const role = lead({
       ...base,
@@ -122,7 +111,7 @@ describe('direct folder for the conversation lead', () => {
           },
         };
       },
-      fileTools: async () => ({ mode: 'none', reason: 'untrusted' }),
+      fileTools: async () => ({ mode: 'none', reason: 'missing' }),
       sessionHarness: () => ({ profileId: 'session-default', revision: 1 }),
     });
     await starter.start(
@@ -139,6 +128,6 @@ describe('direct folder for the conversation lead', () => {
     const role = captured[0]?.definition.roles.find((item) => item.name === 'Assistant');
     expect(role?.allowedWorkTools).not.toContain('read_file');
     expect(role?.allowedWorkTools).not.toContain('run_command');
-    expect(role?.prompt).toContain('not trusted');
+    expect(role?.prompt).toContain('unavailable');
   });
 });

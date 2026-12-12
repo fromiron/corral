@@ -5,9 +5,9 @@ import type {
   ReviewCommentView,
 } from '@corral/client';
 import {
-  Badge,
   Button,
   cn,
+  FileChangeRow,
   fontWeights,
   Input,
   Menu,
@@ -23,7 +23,6 @@ import {
 import {
   Check,
   ChevronDown,
-  Eye,
   FileDiff as FileDiffIcon,
   Info,
   ListFilter,
@@ -32,6 +31,7 @@ import {
 import type { FileDiffMetadata, SelectedLineRange } from '@pierre/diffs';
 import {
   lazy,
+  memo,
   type ReactNode,
   type RefObject,
   Suspense,
@@ -122,48 +122,72 @@ export function FileDiff({
     },
     [jumpedAt],
   );
+  const idleWorker = useRef<Worker | null>(null);
+  useEffect(
+    () => () => {
+      idleWorker.current?.terminate();
+      idleWorker.current = null;
+    },
+    [],
+  );
+  const [loadedKey, setLoadedKey] = useState(loadKey);
+  if (loadedKey !== loadKey) {
+    setLoadedKey(loadKey);
+    setSides(null);
+    setError(null);
+    setDiff(null);
+  }
   // biome-ignore lint/correctness/useExhaustiveDependencies: `loadKey` names what `load` reads
   useEffect(() => {
     let live = true;
-    setSides(null);
-    setError(null);
-    void load().then(
-      (v) => live && setSides(v),
-      (failure: unknown) => {
-        if (live) setError(failure instanceof Error ? failure.message : String(failure));
-      },
-    );
+    let pending: Worker | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = () => {
+      clearTimeout(timer);
+      pending?.terminate();
+      pending = null;
+    };
+    void load()
+      .then((versions) => {
+        if (!live) return;
+        setSides(versions);
+        const before = sideText(versions.before);
+        const after = sideText(versions.after);
+        if (before === null || after === null) return;
+        const worker =
+          idleWorker.current ??
+          new Worker(new URL('../../diff.worker.ts', import.meta.url), { type: 'module' });
+        idleWorker.current = null;
+        pending = worker;
+        const failed = () => {
+          if (pending !== worker) return;
+          stop();
+          setDiff('stopped');
+        };
+        timer = setTimeout(failed, 3000);
+        worker.onerror = failed;
+        worker.onmessage = (event: MessageEvent<{ diff?: FileDiffMetadata; error?: boolean }>) => {
+          if (pending !== worker) return;
+          if (!event.data.diff) return failed();
+          clearTimeout(timer);
+          worker.onmessage = null;
+          worker.onerror = null;
+          pending = null;
+          idleWorker.current = worker;
+          setDiff(event.data.diff);
+        };
+        worker.postMessage({ path, before, after });
+      })
+      .catch((failure: unknown) => {
+        if (!live) return;
+        stop();
+        setError(failure instanceof Error ? failure.message : String(failure));
+      });
     return () => {
       live = false;
+      stop();
     };
-  }, [loadKey]);
-  useEffect(() => {
-    setDiff(null);
-    if (!sides) return;
-    const before = sideText(sides.before);
-    const after = sideText(sides.after);
-    if (before === null || after === null) return;
-    const worker = new Worker(new URL('../../diff.worker.ts', import.meta.url), { type: 'module' });
-    const timer = setTimeout(() => {
-      worker.terminate();
-      setDiff('stopped');
-    }, 3000);
-    worker.onmessage = (event: MessageEvent<{ diff?: FileDiffMetadata; error?: boolean }>) => {
-      clearTimeout(timer);
-      setDiff(event.data.diff ?? 'stopped');
-      worker.terminate();
-    };
-    worker.onerror = () => {
-      clearTimeout(timer);
-      worker.terminate();
-      setDiff('stopped');
-    };
-    worker.postMessage({ path, before, after });
-    return () => {
-      clearTimeout(timer);
-      worker.terminate();
-    };
-  }, [sides, path]);
+  }, [loadKey, path]);
   const hunks = useMemo(
     () =>
       diff && diff !== 'stopped' ? diff.hunks.map((hunk) => ({ label: hunkLabel(hunk) })) : [],
@@ -364,63 +388,72 @@ export function FileDiff({
                 )}
               </pre>
             </div>
-          ) : diff && diff !== 'stopped' ? (
-            <Suspense
-              fallback={<p className={cn(note, 'text-muted-foreground')}>{t('computing')}</p>}
-            >
-              <DiffCode
-                key={loadKey}
-                diff={diff}
-                layout={layout}
-                comments={comments}
-                handle={viewer}
-                selection={
-                  picked?.open
-                    ? picked.range
-                    : jump
-                      ? {
-                          start: jump.line,
-                          end: jump.line,
-                          side: jump.side === 'base' ? 'deletions' : 'additions',
-                        }
-                      : null
-                }
-                reveal={
-                  jump
-                    ? {
-                        line: jump.line,
-                        side: jump.side === 'base' ? 'deletions' : 'additions',
-                        at: jump.at,
-                      }
-                    : undefined
-                }
-                className={
-                  fill
-                    ? 'max-h-[min(70dvh,40rem)] @min-[880px]/review:max-h-none @min-[880px]/review:min-h-0 @min-[880px]/review:flex-1'
-                    : 'max-h-[min(65vh,600px)] rounded-lg fill-group'
-                }
-                {...(commentable
-                  ? {
-                      // A range across both sides quotes neither, so it is never taken.
-                      onSelection: (next: SelectedLineRange) => {
-                        if (reviewSelection(next, before ?? '', after ?? ''))
-                          setPick((value) => ({
-                            key: loadKey,
-                            range: next,
-                            open: value?.key === loadKey && value.open,
-                          }));
-                      },
-                      onPick: (next: SelectedLineRange) => {
-                        if (reviewSelection(next, before ?? '', after ?? ''))
-                          setPick({ key: loadKey, range: next, open: true });
-                      },
-                    }
-                  : {})}
-              />
-            </Suspense>
           ) : null}
         </>
       )}
+      {layout !== 'raw' &&
+      !error &&
+      diff !== 'stopped' &&
+      (!sides || (!notText(sides.before) && !notText(sides.after))) ? (
+        <Suspense
+          fallback={
+            diff ? <p className={cn(note, 'text-muted-foreground')}>{t('computing')}</p> : null
+          }
+        >
+          {diff ? (
+            <DiffCode
+              diff={diff}
+              layout={layout}
+              comments={comments}
+              handle={viewer}
+              selection={
+                picked?.open
+                  ? picked.range
+                  : jump
+                    ? {
+                        start: jump.line,
+                        end: jump.line,
+                        side: jump.side === 'base' ? 'deletions' : 'additions',
+                      }
+                    : null
+              }
+              reveal={
+                jump
+                  ? {
+                      line: jump.line,
+                      side: jump.side === 'base' ? 'deletions' : 'additions',
+                      at: jump.at,
+                    }
+                  : undefined
+              }
+              className={
+                fill
+                  ? 'max-h-[min(70dvh,40rem)] @min-[880px]/review:max-h-none @min-[880px]/review:min-h-0 @min-[880px]/review:flex-1'
+                  : 'max-h-[min(65vh,600px)] rounded-lg fill-group'
+              }
+              {...(commentable
+                ? {
+                    // A range across both sides quotes neither, so it is never taken.
+                    onSelection: (next: SelectedLineRange) => {
+                      if (reviewSelection(next, before ?? '', after ?? ''))
+                        setPick((value) => ({
+                          key: loadKey,
+                          range: next,
+                          open: value?.key === loadKey && value.open,
+                        }));
+                    },
+                    onPick: (next: SelectedLineRange) => {
+                      if (reviewSelection(next, before ?? '', after ?? ''))
+                        setPick({ key: loadKey, range: next, open: true });
+                    },
+                  }
+                : {})}
+            />
+          ) : (
+            <DiffCode diff={null} />
+          )}
+        </Suspense>
+      ) : null}
     </div>
   );
 }
@@ -438,29 +471,13 @@ function aroundLine(text: string | null, line: number) {
   return { before: text.slice(0, start), line: text.slice(start, end), after: text.slice(end) };
 }
 
-export function ProvenanceMark({
-  provenance,
-}: {
-  provenance: Exclude<FileChangeView['provenance'], 'managed_agent'>;
-}) {
-  const t = useTranslations('Files');
-  return (
-    <Badge size="compact" title={t(`provenance.${provenance}`)}>
-      {t(`provenanceMark.${provenance}`)}
-    </Badge>
-  );
-}
-
 const GENERATED =
   /(^|\/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock|Cargo\.lock|poetry\.lock|go\.sum|composer\.lock|Gemfile\.lock)$|(^|\/)(dist|build|generated|__generated__)\/|\.min\.(js|css)$/;
+export const pulledInFile = (file: FileChangeView) => file.provenance === 'pulled_in';
 export const foldedFile = (file: FileChangeView) =>
-  GENERATED.test(file.path) && file.status !== 'deleted';
+  pulledInFile(file) || (GENERATED.test(file.path) && file.status !== 'deleted');
 
-const STATUS_MARKS: Partial<Record<FileChangeView['status'], { letter: string; tone: string }>> = {
-  added: { letter: 'A', tone: 'text-success' },
-  deleted: { letter: 'D', tone: 'text-destructive' },
-  type_changed: { letter: 'T', tone: 'text-muted-foreground' },
-};
+const ReviewFileRow = memo(FileChangeRow);
 
 export function FileList({
   changes,
@@ -491,6 +508,9 @@ export function FileList({
   const compact = useSize().variant === 'compact';
   const rowHeight = compact ? 'min-h-7' : 'min-h-9';
   const listId = useId();
+  const choose = useRef(onChoose);
+  choose.current = onChoose;
+  const chooseFile = useCallback((path: string) => choose.current(path), []);
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<'all' | FileChangeView['status']>('all');
   const [unreviewedOnly, setUnreviewedOnly] = useState(false);
@@ -502,91 +522,28 @@ export function FileList({
       (kind === 'all' || f.status === kind) &&
       (!unreviewedOnly || !reviewed.changeReviewed(f)),
   );
-  const generated = matches.filter(foldedFile);
-  const main = matches.filter((f) => !generated.includes(f));
+  const pulledIn = matches.filter(pulledInFile);
+  const generated = matches.filter((f) => foldedFile(f) && !pulledInFile(f));
+  const main = matches.filter((f) => !foldedFile(f));
   const count = changes
     ? sinceRead
       ? t('newChanges', { count: files.length })
       : t('files', { count: files.length })
     : t('reviewHeading');
-  const row = (file: FileChangeView, inGroup = false) => {
-    const cut = file.path.lastIndexOf('/') + 1;
+  const row = (file: FileChangeView, inGroup = false, unmarked = false) => {
     const isReviewed = reviewed.changeReviewed(file);
-    const isRead = !isReviewed && reviewed.contentRead(file);
-    const whole = !inGroup || (file.runs?.length ?? 0) + (file.outsideRuns ? 1 : 0) < 2;
-    const status = whole ? STATUS_MARKS[file.status] : undefined;
-    const counts =
-      whole && file.additions !== null ? `+${file.additions} −${file.deletions ?? 0}` : undefined;
     return (
       <li key={file.path}>
-        <Button
-          variant={selected === file.path ? 'secondary' : 'ghost'}
-          aria-current={selected === file.path ? 'true' : undefined}
+        <ReviewFileRow
+          file={file}
+          whole={!inGroup || (file.runs?.length ?? 0) + (file.outsideRuns ? 1 : 0) < 2}
+          selected={selected === file.path}
+          reviewed={isReviewed}
+          read={!isReviewed && reviewed.contentRead(file)}
+          unmarked={unmarked}
+          onChoose={chooseFile}
           data-review-file={file.path}
-          title={file.path}
-          onClick={() => onChoose(file.path)}
-          className={cn(
-            'h-auto w-full justify-start whitespace-normal px-2 py-1 text-left',
-            rowHeight,
-          )}
-        >
-          <span
-            aria-hidden
-            className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1.5 gap-y-0.5"
-          >
-            <span
-              className="grid size-3.5 shrink-0 place-items-center"
-              title={isReviewed ? t('reviewedFile') : isRead ? t('readElsewhere') : undefined}
-            >
-              {isReviewed ? (
-                <Check className="text-success" />
-              ) : isRead ? (
-                <Eye className="text-muted-foreground" />
-              ) : null}
-            </span>
-            <span className="min-w-0 truncate font-mono">
-              {file.path.slice(cut)}
-              {cut > 0 ? (
-                <span className="text-muted-foreground"> {file.path.slice(0, cut - 1)}</span>
-              ) : null}
-            </span>
-            <span className="flex shrink-0 items-center gap-1.5 tabular-nums">
-              {status ? (
-                <span className={status.tone} title={t(`status.${file.status}`)}>
-                  {status.letter}
-                </span>
-              ) : null}
-              {file.binary ? <span className="text-muted-foreground">bin</span> : null}
-              {whole && file.additions !== null ? (
-                <>
-                  {file.additions > 0 || !file.deletions ? (
-                    <span className="text-success">+{file.additions}</span>
-                  ) : null}
-                  {file.deletions ? (
-                    <span className="text-destructive">−{file.deletions}</span>
-                  ) : null}
-                </>
-              ) : null}
-            </span>
-            {file.provenance !== 'managed_agent' ? (
-              <span className="col-start-2 flex">
-                <ProvenanceMark provenance={file.provenance} />
-              </span>
-            ) : null}
-          </span>
-          <span className="sr-only">
-            {[
-              file.path,
-              whole ? t(`status.${file.status}`) : undefined,
-              counts,
-              file.binary ? 'bin' : undefined,
-              t(`provenance.${file.provenance}`),
-              isReviewed ? t('reviewedFile') : isRead ? t('readElsewhere') : undefined,
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-          </span>
-        </Button>
+        />
       </li>
     );
   };
@@ -732,6 +689,16 @@ export function FileList({
             {main.map((file) => row(file))}
           </ul>
         )}
+        {pulledIn.length > 0 ? (
+          <details data-review-fold="pulled_in" className="text-caption">
+            <summary className="cursor-pointer text-muted-foreground">
+              {t('pulledIn', { count: pulledIn.length })}
+            </summary>
+            <ul className="m-0 mt-1 flex list-none flex-col gap-0.5 p-0">
+              {pulledIn.map((file) => row(file, false, true))}
+            </ul>
+          </details>
+        ) : null}
         {generated.length > 0 ? (
           <details className="text-caption">
             <summary className="cursor-pointer text-muted-foreground">

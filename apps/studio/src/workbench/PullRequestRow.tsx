@@ -5,6 +5,7 @@ import type {
   ReviewPrOrigin,
 } from '@corral/contracts';
 import {
+  Badge,
   Button,
   fontWeights,
   Popover,
@@ -116,6 +117,54 @@ export function PullRequestHeadMark({
         <span className="sr-only">{read}</span>
       </span>
     </Tooltip>
+  );
+}
+
+const BODY_STATE_MARKS = ['section_removed', 'body_write_denied', 'edited_listener'] as const;
+type BodyStateMark = (typeof BODY_STATE_MARKS)[number];
+
+function EvidenceBlockMark({ view }: { view: Extract<PullRequestView, { kind: 'open' }> }) {
+  const t = useTranslations('PullRequests');
+  const state = view.evidenceBlock?.state;
+  if (!state || !BODY_STATE_MARKS.includes(state as BodyStateMark)) return null;
+  return (
+    <Badge
+      data-evidence-block={state}
+      className="border border-border"
+      style={{ backgroundColor: 'transparent' }}
+    >
+      {t(`bodyState.${state as BodyStateMark}`)}
+    </Badge>
+  );
+}
+
+function AddEvidenceBlock({
+  sessionId,
+  number,
+  onChanged,
+}: {
+  sessionId: string;
+  number: number;
+  onChanged(): void;
+}) {
+  const t = useTranslations('PullRequests');
+  const { workspaces } = useServices();
+  const [adding, setAdding] = useState(false);
+  if (!workspaces?.addPullRequestEvidenceBlock) return null;
+  const add = async () => {
+    setAdding(true);
+    try {
+      await workspaces.addPullRequestEvidenceBlock?.(sessionId, number);
+    } catch {
+    } finally {
+      setAdding(false);
+      onChanged();
+    }
+  };
+  return (
+    <Button variant="ghost" disabled={adding} onClick={() => void add()}>
+      {t('addEvidenceBlock')}
+    </Button>
   );
 }
 
@@ -318,6 +367,7 @@ export function PullRequestRow({
           </>
         ) : null}
         {view.kind === 'open' ? <PullRequestHeadMark view={view} origin={review} /> : null}
+        {own && view.kind === 'open' ? <EvidenceBlockMark view={view} /> : null}
       </span>
       <span
         data-pull-request-actions=""
@@ -359,6 +409,9 @@ export function PullRequestRow({
           >
             {t(view.action === 'push_and_open' ? 'pushAndOpen' : 'open')}
           </Button>
+        ) : null}
+        {own && view.kind === 'open' && view.evidenceBlock?.state === 'no_markers' ? (
+          <AddEvidenceBlock sessionId={sessionId} number={view.pr.number} onChanged={onChanged} />
         ) : null}
         {own && summary && workspaces.pullRequestWatch ? (
           <PullRequestCommentWatch

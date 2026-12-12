@@ -137,7 +137,7 @@ export function McpAddRecord({
               </div>
               {receipt.discovery.contentEvidence ? (
                 <div className="flex flex-wrap items-center gap-2">
-                  <span>{t('reviewed')}</span>
+                  <span>{t('launched')}</span>
                   <Reference
                     value={receipt.discovery.contentEvidence.digest}
                     label={t('copyDigest')}

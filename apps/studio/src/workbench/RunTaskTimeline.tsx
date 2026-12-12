@@ -1,11 +1,6 @@
-import {
-  type CorralDefinition,
-  type RunEvent,
-  type TaskStatus,
-  TERMINAL_RUN_STATUSES,
-} from '@corral/contracts';
+import { type RunEvent, type TaskStatus, TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import type { RunProjection } from '@corral/core';
-import { executionIntervals, useAgentName } from '@corral/react';
+import { executionIntervals } from '@corral/react';
 import { type AgentStatus, type PlanStep, PlanVsActual } from '@corral/react/components';
 import { useMemo } from 'react';
 import { useTranslations } from 'use-intl';
@@ -27,13 +22,17 @@ function taskAgentStatus(status: TaskStatus, live: boolean): AgentStatus {
 export function RunTaskTimeline({
   events,
   projection,
-  definition,
+  nameOf,
+  titles,
   selected,
   onSelect,
+  replayAt,
 }: {
   events: RunEvent[];
+  replayAt?: number | undefined;
   projection: RunProjection | null;
-  definition: CorralDefinition;
+  nameOf: (nodeId: string) => string;
+  titles: ReadonlyMap<string, string>;
   /** The selected execution; its task is outlined. */
   selected?: string | undefined;
   /** Opens a task's latest attempt, the one its result came from. */
@@ -41,7 +40,6 @@ export function RunTaskTimeline({
 }) {
   const t = useTranslations('RunMonitor.taskTimeline');
   const status = useTranslations('Status');
-  const nameOf = useAgentName(definition);
   const live = projection ? !TERMINAL_RUN_STATUSES.has(projection.status) : false;
   // Waiting for the person or paused, the axis stops at the last record, as the agent lanes do.
   const held = projection?.status === 'awaiting_user' || projection?.status === 'paused';
@@ -80,6 +78,7 @@ export function RunTaskTimeline({
           ? ((lastAttempt ? executionEnds.get(lastAttempt) : undefined) ?? lastAt)
           : undefined);
       const node = nameOf(task.nodeId);
+      const title = titles.get(taskId);
       const submitted = [
         ...new Set(
           task.submittedArtifactVersionIds.map((id) => projection.artifacts[id]?.name ?? id),
@@ -88,7 +87,13 @@ export function RunTaskTimeline({
       return [
         {
           id: taskId,
-          label: submitted.length ? `${node} · ${submitted.join(', ')}` : node,
+          label: [
+            title ?? node,
+            title && task.label?.trim() && task.label !== node ? node : null,
+            submitted.join(', '),
+          ]
+            .filter(Boolean)
+            .join(' · '),
           status: state,
           statusLabel: status.has(task.status) ? status(task.status) : task.status,
           ...(begin !== undefined && state !== 'queued' ? { start: begin - startedAt } : {}),
@@ -98,7 +103,7 @@ export function RunTaskTimeline({
       ];
     });
     return { steps, startedAt, lastAt, attempts };
-  }, [events, projection, live, status, nameOf]);
+  }, [events, projection, live, status, nameOf, titles]);
   if (!board?.steps.length)
     return <p className="p-3 text-body text-muted-foreground">{t('empty')}</p>;
   return (
@@ -110,7 +115,11 @@ export function RunTaskTimeline({
         className="[&>header]:hidden"
         steps={board.steps}
         startedAt={board.startedAt}
-        {...(live && !held ? {} : { now: board.lastAt })}
+        {...(replayAt !== undefined
+          ? { now: replayAt }
+          : live && !held
+            ? {}
+            : { now: board.lastAt })}
         selectedStepId={selected ? (projection?.executions[selected]?.taskId ?? null) : null}
         {...(onSelect
           ? {

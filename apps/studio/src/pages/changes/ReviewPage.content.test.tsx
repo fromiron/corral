@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { ApiError, type FileOperationView } from '@corral/client';
 import type { WorkSession } from '@corral/core';
 import { act, type ReactNode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -62,7 +63,11 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function mount({ noCopy = false } = {}) {
+async function mount({
+  noCopy = false,
+  fileOperations = async (): Promise<FileOperationView[]> => [],
+  initialSearch = { scope: 'review' } as ReviewSearch,
+} = {}) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const session: WorkSession = {
     sessionId: 'session_embedded',
@@ -80,7 +85,12 @@ async function mount({ noCopy = false } = {}) {
     entries: [],
   };
   fixture.session = session;
-  const changes = vi.fn(async () => ({
+  let copy = noCopy ? null : { missing: false };
+  const changes = vi.fn(async () => {
+    if (!copy) throw new ApiError(404, 'TARGET_NOT_FOUND', 'this session has no working copy');
+    return changed;
+  });
+  const changed = {
     from: null,
     to: null,
     files: [
@@ -95,8 +105,7 @@ async function mount({ noCopy = false } = {}) {
         afterBlob: 'after',
       },
     ],
-  }));
-  let copy = noCopy ? null : { missing: false };
+  };
   fixture.services = {
     mode: 'browser',
     live: false,
@@ -108,13 +117,13 @@ async function mount({ noCopy = false } = {}) {
       comments: async () => [],
       changes,
       verifications: async () => [],
-      fileOperations: async () => [],
+      fileOperations,
     },
   };
   const prepare = vi.fn();
   const searchChanged = vi.fn();
   function Embedded() {
-    const [search, setSearch] = useState<ReviewSearch>({ scope: 'review' });
+    const [search, setSearch] = useState<ReviewSearch>(initialSearch);
     return (
       <ReviewContent
         session={session}
@@ -183,6 +192,32 @@ it('selects review files through the Changes tab that holds the review', async (
 it('without a worktree, draws no worktree icon', async () => {
   const view = await mount({ noCopy: true });
   expect(view.container.querySelectorAll('[data-term-hint]')).toHaveLength(0);
+});
+
+it('refreshes a run review with late writes from that run and deduplicates only the operation ID', async () => {
+  const first: FileOperationView = {
+    id: 'one',
+    run_id: 'run_a',
+    kind: 'write',
+    path: 'same.ts',
+    to_path: null,
+    state: 'applied',
+    detail: null,
+    created_at: '2026-12-01T10:00:00Z',
+  };
+  const writes = [first];
+  const view = await mount({
+    initialSearch: { scope: 'run', runId: 'run_a' },
+    fileOperations: async () => [...writes],
+  });
+  const rows = () => [...view.container.querySelectorAll('[aria-labelledby="ops-heading"] li')];
+  expect(rows()).toHaveLength(1);
+  writes.push(first, { ...first, id: 'two' }, { ...first, id: 'foreign', run_id: 'run_b' });
+  await act(async () => window.dispatchEvent(new Event(WORKSPACE_CHANGED)));
+  expect(rows().map((row) => row.querySelector('code')?.textContent)).toEqual([
+    'one · run_a',
+    'two · run_a',
+  ]);
 });
 
 it('prepares a missing copy through Changes and refreshes the retained review after creation', async () => {

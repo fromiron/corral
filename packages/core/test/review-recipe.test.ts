@@ -206,7 +206,6 @@ describe('bounded review recipes (H6)', () => {
           durationMs: 1,
           startedAt: '2026-10-18T00:00:00.000Z',
           endedAt: '2026-10-18T00:00:00.001Z',
-          retainUntil: '2026-10-25T00:00:00.000Z',
           output: { text: verdict, bytes: 1, hash: 'e'.repeat(64), truncated: false },
         };
         return { ...report, stale: verdict === 'stale' };
@@ -230,7 +229,6 @@ describe('bounded review recipes (H6)', () => {
               configRevision: 1,
               fingerprint: 'd'.repeat(64),
               tree,
-              trusted: true,
             };
           },
           runCheck,

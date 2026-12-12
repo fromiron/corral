@@ -102,7 +102,7 @@ it('admission and completion failures leave reservation and receipt atomic', () 
   expect(s.operations.hasPending()).toBe(true);
 });
 
-it('a legacy language reader permits saves and holds the shared copy after recovery', () => {
+it('a legacy language reader permits saves on a shared copy, before and after recovery leaves it unconfirmed', () => {
   const s = setup();
   const shared = new WorkbenchOperations(s.db, new FakeClock(), true);
   const owner = { kind: 'user', id: 'language-1' } as const;
@@ -125,16 +125,5 @@ it('a legacy language reader permits saves and holds the shared copy after recov
   shared.recover();
   expect(shared.get(owner.id)?.state).toBe('uncertain');
   expect(s.access.get(owner)).toMatchObject({ writer: 0, state: 'uncertain' });
-  expect(() => shared.admit({ ...s.request, operationId: 'save-2' }, s.path)).toThrow(
-    expect.objectContaining({
-      code: 'RUN_ALREADY_ACTIVE',
-      owner: {
-        kind: 'operation',
-        operationKind: 'language',
-        id: 'language-1',
-        sessionId: 'session-1',
-        state: 'uncertain',
-      },
-    }),
-  );
+  expect(shared.admit({ ...s.request, operationId: 'save-2' }, s.path).admitted).toBe(true);
 });

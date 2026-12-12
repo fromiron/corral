@@ -1,13 +1,21 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
+  DEFAULT_PR_BODY_SETTINGS,
   type DeletedPullRequestBranch,
   type ErrorCode,
-  hasProofBriefHeading,
   isGitBranchName,
   type MergedPullRequest,
   type OpenPullRequest,
+  PR_BODY_LIMIT_BYTES,
+  PrBlockFold,
+  PrBlockInput,
+  type PrBodySettings,
+  type PrBodyWriteState,
+  type PrOpenVia,
+  type PrProofBrief,
+  type PrSummaryOrigin,
   type PullRequestBaseOption,
   type PullRequestDraft,
   type PullRequestLineage,
@@ -17,16 +25,27 @@ import {
   type PullRequestView,
   type PullRequestWakeEvent,
 } from '@corral/contracts';
-import type { WorkSession } from '@corral/core';
+import {
+  locatePrBlock,
+  neutralizePrMarkers,
+  prBlockDigest,
+  redactCredentials,
+  redactCredentialsAndPaths,
+  renderPrBlock,
+  utf8Bytes,
+  type WorkSession,
+} from '@corral/core';
 import { git, gitText } from '../files/git.ts';
+import { checkFailed, checkRunning, currentChecks } from './checks.ts';
 import {
   decisionSection,
   type PullRequestEvidence,
+  proofInBlock,
   proofSection,
   renderImageTable,
   replaceProofSection,
-  testingSection,
   unverifiedTesting,
+  withBlock,
   withoutRecordedSections,
 } from './evidence.ts';
 import {
@@ -46,6 +65,7 @@ import {
   prepareImages,
 } from './images.ts';
 import { type PrCommandResult, prFailure } from './operations.ts';
+import { promptInputCut } from './prompt.ts';
 import { type CommentRead, readPullRequestRemarks } from './remarks.ts';
 import {
   headInRepository,
@@ -58,9 +78,24 @@ import {
 import type { PullRequestWatchContext, WatchedPr } from './watch.ts';
 
 function checkBody(body: string) {
-  if (Buffer.byteLength(body, 'utf8') > 65_536)
+  if (Buffer.byteLength(body, 'utf8') > PR_BODY_LIMIT_BYTES)
     throw new PrImagesError('body_too_large', 'SCHEMA_INVALID');
   return body;
+}
+
+const digestOf = (text: string) =>
+  createHash('sha256').update(text.replace(/\r\n/g, '\n')).digest('hex');
+const DRAFTS_KEPT = 200;
+
+export type OpenedSummaryOrigin = NonNullable<PrBlockInput['summaryOrigin']>;
+export interface OpenedPullRequestBody {
+  sessionId: string;
+  number: number;
+  headSha: string;
+  body: string;
+  summaryOrigin: OpenedSummaryOrigin | null;
+  input: PrBlockInput | null;
+  captures: PrProofBrief['captures'];
 }
 
 export interface PullRequestDraftInput {
@@ -79,8 +114,11 @@ export interface PullRequestDeps {
   draft(
     input: PullRequestDraftInput,
     context: { signal: AbortSignal; operationId: string; sessionId: string },
-  ): Promise<{ title: string; body: string } | null>;
+  ): Promise<{ title: string; body: string; model?: string | null } | null>;
   dataDir: string;
+  blockInput?(sessionId: string, headTree: string): Promise<unknown> | unknown;
+  bodySettings?(projectId: string): Promise<PrBodySettings> | PrBodySettings;
+  recordOpened?(opened: OpenedPullRequestBody): Promise<void> | void;
   images?: PullRequestImages;
   projectOf?(sessionId: string): Promise<string | null>;
   imageSize?(sessionId: string, id: string): Promise<number>;
@@ -108,6 +146,10 @@ export interface PullRequestDeps {
     head: string,
   ): boolean;
   wakeLog?(sessionId: string, number: number): PullRequestWakeEvent[];
+  evidenceBlock?(
+    sessionId: string,
+    number: number,
+  ): { state: PrBodyWriteState; headSha: string } | null;
   parentOf?(sessionId: string): Promise<{
     parentSessionId: string;
     parentTitle: string;
@@ -146,29 +188,19 @@ export interface RawPr extends WatchedPr {
 
 const FIELDS =
   'number,url,state,isDraft,title,headRefName,headRefOid,baseRefName,baseRefOid,updatedAt,mergedAt,statusCheckRollup,reviewDecision,mergeable,comments,reviews,headRepositoryOwner,headRepository';
-const FAILED = new Set([
-  'FAILURE',
-  'TIMED_OUT',
-  'CANCELLED',
-  'ACTION_REQUIRED',
-  'STARTUP_FAILURE',
-  'ERROR',
-]);
-const PENDING = new Set(['PENDING', 'EXPECTED', 'QUEUED', 'IN_PROGRESS', 'WAITING', 'REQUESTED']);
 const BRANCH_LIMIT = 20;
 const LOOKUP_LIMIT = 100;
 
 type Failure = Extract<PullRequestView, { kind: 'gh_missing' | 'gh_signed_out' | 'read_failed' }>;
 export function summarizeChecks(rollup: NonNullable<RawPr['statusCheckRollup']> = []) {
   const checks = { passed: 0, failed: 0, pending: 0 };
-  for (const check of rollup) {
-    const outcome = (check.conclusion || check.state || '').toUpperCase();
-    const status = (check.status ?? '').toUpperCase();
-    if (FAILED.has(outcome)) checks.failed += 1;
-    else if ((status && status !== 'COMPLETED') || PENDING.has(outcome)) checks.pending += 1;
+  const current = currentChecks(rollup);
+  for (const check of current) {
+    if (checkFailed(check)) checks.failed += 1;
+    else if (checkRunning(check)) checks.pending += 1;
     else checks.passed += 1;
   }
-  return rollup.length ? checks : null;
+  return current.length ? checks : null;
 }
 
 export function summarizeReview(decision: string | undefined) {
@@ -192,6 +224,14 @@ export function summarize(raw: RawPr, branch: string): PullRequestSummary {
     baseRefName: raw.baseRefName,
     headRefName: raw.headRefName ?? branch,
   };
+}
+
+function mergeRefusal(pr: RawPr) {
+  if (pr.state !== 'OPEN' || pr.isDraft || pr.mergeable !== 'MERGEABLE')
+    return prFailure('CAPABILITY_DENIED', 'not_mergeable');
+  if (currentChecks(pr.statusCheckRollup ?? []).some((c) => checkFailed(c) || checkRunning(c)))
+    return prFailure('CAPABILITY_DENIED', 'checks_not_passed');
+  return null;
 }
 
 const exists = (cwd: string, ref: string) =>
@@ -264,6 +304,10 @@ export class PullRequestService {
   private readonly remote = new Map<string, { local: Local; prs: RawPr[]; observedAt: string }>();
   private readonly defaults = new Map<string, string>();
   private readonly opened = new Map<string, OpenResult>();
+  private readonly drafts = new Map<
+    string,
+    { summaryOrigin: PrSummaryOrigin; bodyDigest: string }
+  >();
   private readonly stacks = new Map<string, KeptStack>();
   private readonly identified = new Map<string, { branch: string; number: number }>();
 
@@ -369,16 +413,18 @@ export class PullRequestService {
               () => null,
             );
       const push = open.headRefOid !== local.head && common === open.headRefOid;
+      const block = this.deps.evidenceBlock?.(sessionId, open.number);
       return {
         kind: 'open',
         branch,
         base: local.base,
         pr: summarize(open, branch),
-        ...this.mergeOffer(sessionId, local, open),
+        ...this.mergeOffer(local, open),
         push,
         ...(common && common !== local.head && !push ? { sync: true as const } : {}),
         ...observed(open.number),
         ...lineage,
+        ...(block ? { evidenceBlock: block } : {}),
       };
     }
     const latest = latestOf(prs);
@@ -402,7 +448,7 @@ export class PullRequestService {
     };
   }
 
-  private mergeOffer(sessionId: string, local: Local, pr: RawPr) {
+  private mergeOffer(local: Local, pr: RawPr) {
     if (
       !pr.headRefOid ||
       !pr.baseRefOid ||
@@ -411,7 +457,7 @@ export class PullRequestService {
       !isGitBranchName(pr.baseRefName) ||
       !pr.headRefName ||
       pr.headRefName !== local.branch ||
-      this.mergeRefusal(sessionId, local, pr)
+      mergeRefusal(pr)
     )
       return {};
     return {
@@ -455,33 +501,6 @@ export class PullRequestService {
     };
   }
 
-  private mergeRefusal(sessionId: string, local: Local, pr: RawPr) {
-    if (
-      !pr.headRefOid ||
-      !this.deps.hasPushed?.(
-        sessionId,
-        local.copyGeneration,
-        local.repo,
-        local.branch,
-        pr.headRefOid,
-      )
-    )
-      return prFailure('CAPABILITY_DENIED', 'head_not_pushed');
-    if (pr.state !== 'OPEN' || pr.isDraft || pr.mergeable !== 'MERGEABLE')
-      return prFailure('CAPABILITY_DENIED', 'not_mergeable');
-    const checks = pr.statusCheckRollup;
-    if (
-      !checks?.length ||
-      !checks.every(
-        (c) =>
-          (c.conclusion || c.state)?.toUpperCase() === 'SUCCESS' &&
-          (!c.status || c.status.toUpperCase() === 'COMPLETED'),
-      )
-    )
-      return prFailure('CAPABILITY_DENIED', 'checks_not_passed');
-    return null;
-  }
-
   async settlePullRequest(
     sessionId: string,
     target: PullRequestMergeTarget,
@@ -513,7 +532,7 @@ export class PullRequestService {
     )
       return prFailure('REVISION_CONFLICT', 'pr_changed');
     if (action === 'delete-branch') return this.deleteMergedBranch(sessionId, local, pr, target);
-    const refused = this.mergeRefusal(sessionId, local, pr);
+    const refused = mergeRefusal(pr);
     if (refused) return refused;
     const result = await this.deps.gh([
       'api',
@@ -796,13 +815,13 @@ export class PullRequestService {
 
   async draft(
     sessionId: string,
-    request: { signal: AbortSignal; operationId: string; base?: string },
+    request: { signal: AbortSignal; operationId: string; base?: string; via?: PrOpenVia },
   ): Promise<PullRequestDraft> {
     const found = await this.local(sessionId);
     if ('kind' in found) throw new Error('this session has no branch to open a pull request from');
     const local = await this.offered(sessionId, found, request.base);
     if (!local) throw new Error('that base branch is not offered for this session');
-    const { base: _base, ...context } = request;
+    const { base: _base, via = 'dialog', ...context } = request;
     const pinned = await this.pinned(sessionId, local);
     const { mergeBase } = pinned;
     const log =
@@ -829,38 +848,39 @@ export class PullRequestService {
       }
       return out;
     };
-    const written = mergeBase
-      ? await this.deps
-          .draft(
-            {
-              base: local.base,
-              head: local.branch,
-              commits: commits
-                .map((commit) => `- ${commit.subject}${commit.body ? `\n  ${commit.body}` : ''}`)
-                .join('\n')
-                .slice(0, 20_000),
-              diffStat: (
-                await gitText(local.worktree, ['diff', '--stat', mergeBase, local.head]).catch(
-                  () => '',
-                )
-              ).slice(0, 20_000),
-              diff: (
-                await gitText(local.worktree, [
-                  'diff',
-                  '--no-ext-diff',
-                  mergeBase,
-                  local.head,
-                ]).catch(() => '')
-              ).slice(0, 60_000),
-            },
-            { ...context, sessionId },
-          )
-          .catch(() => null)
+    const asked = mergeBase
+      ? {
+          base: local.base,
+          head: local.branch,
+          commits: commits
+            .map((commit) => `- ${commit.subject}${commit.body ? `\n  ${commit.body}` : ''}`)
+            .join('\n')
+            .slice(0, 20_000),
+          diffStat: (
+            await gitText(local.worktree, ['diff', '--stat', mergeBase, local.head]).catch(() => '')
+          ).slice(0, 20_000),
+          diff: (
+            await gitText(local.worktree, ['diff', '--no-ext-diff', mergeBase, local.head]).catch(
+              () => '',
+            )
+          ).slice(0, 60_000),
+        }
       : null;
-    const evidence = (await this.deps.evidence?.(sessionId)) ?? null;
+    const written = asked
+      ? await this.deps.draft(asked, { ...context, sessionId }).catch(() => null)
+      : null;
+    const projectId = (await this.deps.projectOf?.(sessionId)) ?? null;
+    const settings = await this.settings(projectId);
+    const evidence =
+      via === 'dialog' || settings.decisionOnOneClick
+        ? ((await this.deps.evidence?.(sessionId)) ?? null)
+        : null;
     const headTree = (await gitText(local.worktree, ['rev-parse', `${local.head}^{tree}`])).trim();
     const baseTree = mergeBase
-      ? await gitText(local.worktree, ['rev-parse', mergeBase + '^{tree}']).catch(() => null)
+      ? await gitText(local.worktree, ['rev-parse', mergeBase + '^{tree}']).then(
+          (tree) => tree.trim(),
+          () => null,
+        )
       : null;
     const comparison = {
       repository: local.repo,
@@ -870,9 +890,8 @@ export class PullRequestService {
       baseTree,
       headTree,
     };
-    const projectId = await this.deps.projectOf?.(sessionId);
     const imageInfo =
-      this.deps.images && projectId
+      this.deps.images && projectId && via === 'dialog'
         ? {
             proofImages: draftImages(
               await this.deps.images.inspectDestination(projectId, local.branch),
@@ -881,15 +900,44 @@ export class PullRequestService {
             ),
           }
         : {};
-    const withRecords = (summary: string) =>
-      relative(
-        [
-          summary,
-          ...(evidence?.decision ? [decisionSection(evidence.decision)] : []),
-          testingSection(evidence, headTree),
-          ...(evidence?.proof ? [proofSection(evidence.proof, comparison)] : []),
-        ].join('\n\n'),
-      );
+    const prPaths = await this.prPaths(local.worktree, mergeBase, local.head);
+    const decision = evidence?.decision
+      ? neutralizePrMarkers(
+          redactCredentialsAndPaths(relative(decisionSection(evidence.decision)), []),
+        )
+      : null;
+    const withRecords = async (summary: string, summaryOrigin: PrSummaryOrigin) => {
+      const { render } = await this.blockRenderer(sessionId, settings, {
+        headSha: local.head,
+        headTree,
+        baseTree,
+        prPaths,
+        summaryOrigin: { ...summaryOrigin, editedBeforeOpen: null },
+      });
+      const person = [
+        neutralizePrMarkers(redactCredentials(relative(summary))),
+        ...(decision ? [decision] : []),
+      ].join('\n\n');
+      const block =
+        PrBlockFold.options
+          .map((fold) => render(fold))
+          .find(
+            (text) => text === null || utf8Bytes(`${person}\n\n${text}`) <= PR_BODY_LIMIT_BYTES,
+          ) ?? null;
+      const body = block ? `${person}\n\n${block}` : person;
+      const blockDigest = block ? prBlockDigest(block) : null;
+      if (blockDigest) {
+        this.drafts.set(JSON.stringify([sessionId, blockDigest]), {
+          summaryOrigin,
+          bodyDigest: digestOf(body),
+        });
+        for (const key of this.drafts.keys()) {
+          if (this.drafts.size <= DRAFTS_KEPT) break;
+          this.drafts.delete(key);
+        }
+      }
+      return { body, summaryOrigin, blockDigest };
+    };
     const inherited = await this.inherited(sessionId, local, pinned);
     const drafted = {
       head,
@@ -900,22 +948,90 @@ export class PullRequestService {
       ...inherited,
     };
     const title = written?.title.split('\n')[0]?.trim();
-    if (written && title)
+    if (written && title && asked)
       return {
-        title: relative(title),
-        body: withRecords(withoutRecordedSections(written.body)),
+        title: redactCredentials(relative(title)),
+        ...(await withRecords(withoutRecordedSections(written.body), {
+          source: 'model',
+          model: written.model?.trim().slice(0, 500) || null,
+          inputCut: promptInputCut(asked),
+        })),
         ...drafted,
         source: 'model',
       };
     return {
       title: commits[0]?.subject ?? local.branch,
-      body: withRecords(
+      ...(await withRecords(
         mergeBase
           ? `## Summary\n\n${commits.map((commit) => `- ${commit.subject}`).join('\n')}`
           : `## Summary\n\nThe comparison with ${local.base} is not available in this copy, so no commits or changes are listed.`,
-      ),
+        { source: 'commits', model: null, inputCut: false },
+      )),
       ...drafted,
       source: 'commits',
+    };
+  }
+
+  private async settings(projectId: string | null | undefined): Promise<PrBodySettings> {
+    if (!projectId || !this.deps.bodySettings) return DEFAULT_PR_BODY_SETTINGS;
+    try {
+      return await this.deps.bodySettings(projectId);
+    } catch {
+      return DEFAULT_PR_BODY_SETTINGS;
+    }
+  }
+
+  private async prPaths(worktree: string, mergeBase: string | null, head: string) {
+    if (!mergeBase) return [];
+    const listed = await gitText(worktree, [
+      'diff',
+      '--name-only',
+      '-z',
+      '--no-ext-diff',
+      mergeBase,
+      head,
+    ]).catch(() => '');
+    return listed.split('\0').filter(Boolean);
+  }
+
+  private async blockRenderer(
+    sessionId: string,
+    settings: PrBodySettings,
+    at: {
+      headSha: string;
+      headTree: string;
+      baseTree: string | null;
+      prPaths: readonly string[];
+      summaryOrigin: OpenedSummaryOrigin | null;
+    },
+  ) {
+    let stored: unknown = null;
+    try {
+      stored = (await this.deps.blockInput?.(sessionId, at.headTree)) ?? null;
+    } catch {
+      stored = null;
+    }
+    const parsed = PrBlockInput.safeParse(stored);
+    const input = parsed.success
+      ? {
+          ...parsed.data,
+          proofBrief:
+            parsed.data.proofBrief.state === 'ready'
+              ? {
+                  ...parsed.data.proofBrief,
+                  value: {
+                    ...parsed.data.proofBrief.value,
+                    comparison: { baseTree: at.baseTree, headTree: at.headTree },
+                  },
+                }
+              : parsed.data.proofBrief,
+          summaryOrigin: at.summaryOrigin,
+        }
+      : null;
+    return {
+      input,
+      render: (fold: PrBlockFold) =>
+        renderPrBlock(input, settings, { headSha: at.headSha, prPaths: at.prPaths, fold }),
     };
   }
 
@@ -948,12 +1064,7 @@ export class PullRequestService {
       checkBody(request.body);
       const projectId = await this.deps.projectOf?.(sessionId);
       const run = () => this.openOnce(sessionId, request, key, projectId);
-      if (
-        !projectId ||
-        !this.deps.images ||
-        !request.proofImages ||
-        !hasProofBriefHeading(request.body)
-      )
+      if (!projectId || !this.deps.images || !request.proofImages || !proofInBlock(request.body))
         return await run();
       return await this.deps.images.withDestination(projectId, run);
     } catch (error) {
@@ -1111,16 +1222,49 @@ export class PullRequestService {
     if (verified && request.mergeBase !== null && verified !== request.mergeBase)
       return movedBase(base);
 
-    await mkdir(this.deps.dataDir, { recursive: true, mode: 0o700 });
-    const bodyFile = join(this.deps.dataDir, `pr-body-${randomUUID()}.md`);
-    let body = request.body;
-    let uploaded = false;
-    if (hasProofBriefHeading(body)) {
-      const headTree = remoteHead
-        ? await gitText(local.worktree, ['rev-parse', local.head + '^{tree}'])
-        : '';
-      const baseTree =
-        verified && remoteBaseTree && SHA.test(remoteBaseTree) ? remoteBaseTree : null;
+    const tree = await gitText(local.worktree, ['rev-parse', local.head + '^{tree}']).then(
+      (value) => value.trim(),
+      () => '',
+    );
+    const headTree = remoteHead ? tree : '';
+    const baseTree = verified && remoteBaseTree && SHA.test(remoteBaseTree) ? remoteBaseTree : null;
+    const at = locatePrBlock(request.body);
+    const known =
+      at.kind === 'one' &&
+      tree &&
+      request.blockDigest &&
+      prBlockDigest(at.block) === request.blockDigest
+        ? this.drafts.get(JSON.stringify([sessionId, request.blockDigest]))
+        : undefined;
+    const summaryOrigin = known
+      ? { ...known.summaryOrigin, editedBeforeOpen: digestOf(request.body) !== known.bodyDigest }
+      : null;
+    const rendered =
+      known && at.kind === 'one'
+        ? await this.blockRenderer(sessionId, await this.settings(projectId), {
+            headSha: local.head,
+            headTree: tree,
+            baseTree,
+            prPaths: await this.prPaths(local.worktree, request.mergeBase, local.head),
+            summaryOrigin,
+          })
+        : null;
+    const render = rendered?.render;
+    const refreshed = (fold: PrBlockFold) => {
+      if (!render || at.kind !== 'one') return request.body;
+      const text = withBlock(request.body, at, render(fold));
+      return !headTree && proofInBlock(text) ? unverifiedTesting(text) : text;
+    };
+    let captures: { placeholder: ImageLinks[]; publish(): Promise<ImageLinks[]> } | null = null;
+    let capturePairs: NonNullable<PullRequestDraft['proofImages']>['eligiblePairs'] = [];
+    let withTable = (text: string, _links: ImageLinks[]) => text;
+    const consent = request.proofImages;
+    if (consent && proofInBlock(request.body)) {
+      const images = this.deps.images;
+      const inspection =
+        projectId && images ? await images.inspectDestination(projectId, local.branch) : null;
+      if (inspection?.errorReason) throw new PrImagesError(inspection.errorReason);
+      const evidence = await this.deps.evidence?.(sessionId);
       const comparison = {
         repository: local.repo,
         base: local.base,
@@ -1129,80 +1273,97 @@ export class PullRequestService {
         baseTree,
         headTree,
       };
-      if (!headTree) body = unverifiedTesting(body);
-      const images = this.deps.images;
-      const consent = request.proofImages;
-      const inspection =
-        consent && projectId && images
-          ? await images.inspectDestination(projectId, local.branch)
-          : null;
-      if (inspection?.errorReason) throw new PrImagesError(inspection.errorReason);
-      const evidence = await this.deps.evidence?.(sessionId);
       const section = evidence?.proof
         ? proofSection(evidence.proof, comparison)
         : '## Proof Brief\n\nComparison unavailable: source_drift';
-      if (consent) {
-        if (
-          !images ||
-          !projectId ||
-          !inspection ||
-          !baseTree ||
-          !headTree ||
-          !this.deps.imageSize ||
-          !this.deps.image
-        )
-          throw consentChanged();
-        const info = draftImages(inspection, evidence?.proof, comparison);
-        if (info.unavailableReason === 'uncommitted' || info.unavailableReason === 'base_differs')
-          throw new PrImagesError(info.unavailableReason, 'REVISION_CONFLICT');
-        const ids = info.eligiblePairs.map((p) => [p.baseCaptureId, p.headCaptureId]);
-        if (
-          !info.destination ||
-          info.consentFingerprint !== consent.consentFingerprint ||
-          JSON.stringify(ids) !== JSON.stringify(consent.pairCaptureIds)
-        )
-          throw consentChanged();
-        const render = (links: ImageLinks[]) =>
-          checkBody(
-            replaceProofSection(
-              body,
-              section + '\n\n' + renderImageTable(info.eligiblePairs, links, baseTree, headTree),
-            ),
-          );
-        let urls = images.receipt(sessionId, request.operationId, consent.consentFingerprint);
-        if (!urls) {
-          const prepared = await prepareImages(
-            sessionId,
-            info.eligiblePairs,
-            baseTree,
-            headTree,
-            this.deps.imageSize,
-            this.deps.image,
-          );
-          const { repository } = info.destination;
-          render(prepared.links(repository, '0'.repeat(40)));
-          const commit = await images.uploadPairs(
-            projectId,
-            local.branch,
-            inspection,
-            headTree,
-            prepared.files,
-          );
-          urls = prepared.links(repository, commit);
-          images.record(
-            sessionId,
-            request.operationId,
-            consent.consentFingerprint,
-            inspection,
-            commit,
-            urls,
-          );
-        }
-        body = render(urls);
-        uploaded = true;
-      } else body = replaceProofSection(body, section);
+      const size = this.deps.imageSize;
+      const image = this.deps.image;
+      if (!images || !projectId || !inspection || !baseTree || !headTree || !size || !image)
+        throw consentChanged();
+      const info = draftImages(inspection, evidence?.proof, comparison);
+      if (info.unavailableReason === 'uncommitted' || info.unavailableReason === 'base_differs')
+        throw new PrImagesError(info.unavailableReason, 'REVISION_CONFLICT');
+      const ids = info.eligiblePairs.map((p) => [p.baseCaptureId, p.headCaptureId]);
+      const destination = info.destination;
+      if (
+        !destination ||
+        info.consentFingerprint !== consent.consentFingerprint ||
+        JSON.stringify(ids) !== JSON.stringify(consent.pairCaptureIds)
+      )
+        throw consentChanged();
+      capturePairs = info.eligiblePairs;
+      withTable = (text, links) =>
+        replaceProofSection(
+          text,
+          section + '\n\n' + renderImageTable(info.eligiblePairs, links, baseTree, headTree),
+        );
+      const kept = images.receipt(sessionId, request.operationId, consent.consentFingerprint);
+      if (kept) captures = { placeholder: kept, publish: async () => kept };
+      else {
+        const prepared = await prepareImages(
+          sessionId,
+          info.eligiblePairs,
+          baseTree,
+          headTree,
+          size,
+          image,
+        );
+        captures = {
+          placeholder: prepared.links(destination.repository, '0'.repeat(40)),
+          publish: async () => {
+            const commit = await images.uploadPairs(
+              projectId,
+              local.branch,
+              inspection,
+              headTree,
+              prepared.files,
+            );
+            const urls = prepared.links(destination.repository, commit);
+            images.record(
+              sessionId,
+              request.operationId,
+              consent.consentFingerprint,
+              inspection,
+              commit,
+              urls,
+            );
+            return urls;
+          },
+        };
+      }
     }
-    checkBody(body);
+    const fitted = (render ? PrBlockFold.options : (['full'] as const))
+      .map((fold) => {
+        const text = refreshed(fold);
+        const attach = captures !== null && proofInBlock(text);
+        return {
+          text,
+          attach,
+          sized: attach && captures ? withTable(text, captures.placeholder) : text,
+        };
+      })
+      .find((candidate) => utf8Bytes(candidate.sized) <= PR_BODY_LIMIT_BYTES);
+    let body =
+      fitted?.text ??
+      (render && at.kind === 'one' ? withBlock(request.body, at, null) : request.body);
+    let uploaded = false;
+    let uploadedCaptures: PrProofBrief['captures'] = null;
+    if (fitted?.attach && captures) {
+      const links = await captures.publish();
+      body = withTable(fitted.text, links);
+      uploaded = true;
+      uploadedCaptures = {
+        headSha: local.head,
+        pairs: capturePairs.flatMap((pair, index) => {
+          const link = links[index];
+          return link
+            ? [{ ...link, scenarioId: pair.scenarioId, pixelDiffRatio: pair.pixelDiffRatio }]
+            : [];
+        }),
+      };
+    }
+    await mkdir(this.deps.dataDir, { recursive: true, mode: 0o700 });
+    const bodyFile = join(this.deps.dataDir, `pr-body-${randomUUID()}.md`);
     await writeFile(bodyFile, body, { mode: 0o600 });
     let created: GhResult;
     try {
@@ -1256,7 +1417,36 @@ export class PullRequestService {
               pr.state === 'OPEN' && pr.baseRefName === local.base && pr.headRefOid === local.head,
           )
         : undefined;
-    if (made) return settle(summarize(made, local.branch));
+    const record = (number: number) => {
+      const renderedInput = rendered?.input ?? null;
+      const input =
+        renderedInput?.proofBrief.state === 'ready' && uploadedCaptures
+          ? {
+              ...renderedInput,
+              proofBrief: {
+                ...renderedInput.proofBrief,
+                value: { ...renderedInput.proofBrief.value, captures: uploadedCaptures },
+              },
+            }
+          : renderedInput;
+      try {
+        void Promise.resolve(
+          this.deps.recordOpened?.({
+            sessionId,
+            number,
+            headSha: local.head,
+            body,
+            summaryOrigin,
+            input,
+            captures: uploadedCaptures,
+          }),
+        ).catch(() => {});
+      } catch {}
+    };
+    if (made) {
+      record(made.number);
+      return settle(summarize(made, local.branch));
+    }
     const url = created.stdout.trim().split('\n').at(-1) ?? '';
     const number = Number(/\/pull\/(\d+)/.exec(url)?.[1]);
     if (!number)
@@ -1268,6 +1458,7 @@ export class PullRequestService {
           : 'the new PR was not found',
         ...(uploaded ? { reason: 'pr_outcome_unknown_after_upload' } : {}),
       };
+    record(number);
     return settle({
       number,
       url,

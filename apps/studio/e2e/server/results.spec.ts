@@ -55,7 +55,6 @@ test('a completed run explains failed file steps and opens their reasons', async
   git('add', '.');
   git('commit', '-qm', 'Fixture');
   await workspaces.bind('default', original);
-  await workspaces.configure('default', { trusted: true });
   const created = await repository.createSession({
     projectId: 'default',
     title: 'Failure context',
@@ -68,9 +67,10 @@ test('a completed run explains failed file steps and opens their reasons', async
   await expect.poll(() => corral.server.coordinator.listRuns()[0]?.status).toBe('succeeded');
   const run = corral.server.coordinator.listRuns()[0];
   assert(run);
-  const failed = Object.values(
+  const failedCalls = Object.values(
     corral.server.coordinator.getSnapshot(run.runId).projection.toolCalls,
-  ).find((tool) => tool.errorCode === 'TARGET_NOT_FOUND');
+  ).filter((tool) => tool.phase === 'failed');
+  const failed = failedCalls.find((tool) => tool.errorCode === 'TARGET_NOT_FOUND');
   assert(failed);
   // chat-widgets-contract: a completed run's failed-steps notice shows once, in its turn, beside
   // those steps; nothing above the input repeats it or counts the steps as items to answer.
@@ -92,9 +92,30 @@ test('a completed run explains failed file steps and opens their reasons', async
   await expect(step.locator('details code')).toHaveText('TARGET_NOT_FOUND: tool_target_changed');
   // The run record keeps the same reasons on the execution that failed.
   await openPanelTab(page, 'Runs');
+  const summaryFailures = page.locator('[data-trace-failures]:visible');
+  const firstFailure = summaryFailures.getByRole('button', { name: 'Inspect first failed call' });
+  const failureText = `Completed · ${failedCalls.length} unresolved tool failures`;
+  await expect(summaryFailures).toContainText(failureText);
+  await expect(page.getByTestId('trace-context')).not.toBeVisible();
+  await firstFailure.press('Enter');
+  const callDetail = page.getByTestId('trace-call');
+  await expect(callDetail).toContainText('The requested file, folder, or target is unavailable.');
+  const callId = await callDetail.getAttribute('data-trace-call-detail');
+  assert(callId);
+  expect(failedCalls.map((item) => item.toolCallId)).toContain(callId);
+  await page.getByRole('button', { name: 'Close details', exact: true }).click();
+  await expect(firstFailure).toBeFocused();
+  await page.getByRole('button', { name: 'Open trace', exact: true }).click();
+  await expect(summaryFailures).toContainText(failureText);
+  await expect(page.getByTestId('trace-context')).toBeVisible();
+  await firstFailure.click();
+  await expect(callDetail).toHaveAttribute('data-trace-call-detail', callId);
+  await page.getByRole('button', { name: 'Close details', exact: true }).click();
+  await expect(firstFailure).toBeFocused();
+  await page.getByRole('tab', { name: 'Workflow & graph', exact: true }).click();
   await page
     .getByTestId('run-monitor')
-    .getByRole('tablist', { name: 'Run views', exact: true })
+    .getByRole('tablist', { name: 'Workflow & graph', exact: true })
     .getByRole('tab', { name: 'Workflow', exact: true })
     .click();
   await page
@@ -136,29 +157,49 @@ test('a past run’s usage reads in its Run info while the conversation keeps th
     await expect(page.getByTestId('composer-stats')).toContainText(
       text.startsWith('First') ? '1 run' : '2 runs',
     );
-    // The newest run is the last run; its turn, not the activity bar, names its number.
-    await expect(lastRunSucceeded(page)).toContainText('Last run');
-    await expect(activityLine(page)).not.toContainText(`Run #${index + 1}`);
+    // The status panel and the latest turn must refer to the same concrete run.
+    const latest = corral.server.coordinator.listRuns()[0];
+    if (!latest) throw new Error('The latest run is missing');
+    await expect(lastRunSucceeded(page).locator('[data-panel-link]')).toHaveAttribute(
+      'data-panel-link',
+      latest.runId,
+    );
+    await expect(activityLine(page).locator('[data-panel-link]')).toHaveText(`Run #${index + 1}`);
     await expect(page.getByTestId('turn-run').last()).toHaveText(`Run #${index + 1}`);
   }
-  // The same reading the comparison below makes: the figures wrap, so the laid-out text differs.
-  const totals = (await page.getByTestId('composer-stats').textContent()) ?? '';
+  // The status line can settle before the separate conversation snapshots arrive. Require
+  // the final usage of both runs before comparing totals across navigation and reload.
+  const [first, second] = [...corral.server.coordinator.listRuns()].reverse();
+  if (!first || !second) throw new Error('The runs are missing');
+  const { projection } = corral.server.coordinator.getSnapshot(first.runId);
+  const last = corral.server.coordinator.getSnapshot(second.runId).projection;
+  const tokens = [projection, last].reduce(
+    (sum, run) => sum + (reportedInput(run).input?.tokens ?? 0) + usageTotals(run).outputTokens,
+    0,
+  );
+  const reported = new Intl.NumberFormat('en-US', {
+    notation: 'compact',
+    maximumFractionDigits: 1,
+  }).format(tokens);
+  const stats = page.getByTestId('composer-stats');
+  await expect(stats).toContainText(`· ${reported} reported in/out tokens`);
+  const totals = (await stats.textContent()) ?? '';
   expect(totals).toContain('Conversation total');
   // Run #1 chosen in the "+" list's run history, which lists both runs.
   await openPanelTab(page, 'Runs', { run: 1 });
   // The address selects Run #1's tab beside the conversation; the conversation still speaks of
   // the last run (chat-widgets-contract.md 3.1), and so it does after a reload.
-  expect(new URL(page.url()).searchParams.get('run')).toBeTruthy();
-  await expect(lastRunSucceeded(page)).toContainText('Last run');
+  expect(new URL(page.url()).searchParams.get('run')).toBe(first.runId);
+  const latestLink = lastRunSucceeded(page).locator('[data-panel-link]');
+  await expect(latestLink).toHaveAttribute('data-panel-link', second.runId);
+  await expect(latestLink).toHaveText('Run #2');
   await expect(activityLine(page)).not.toContainText('Selected run');
+  await expect(stats).toHaveText(totals);
   await page.reload();
-  await expect(lastRunSucceeded(page)).toContainText('Last run');
+  await expect(latestLink).toHaveAttribute('data-panel-link', second.runId);
+  await expect(latestLink).toHaveText('Run #2');
   await expect(activityLine(page)).not.toContainText('Selected run');
-  await expect(page.getByTestId('composer-stats')).toHaveText(totals);
-  const [first, second] = [...corral.server.coordinator.listRuns()].reverse();
-  if (!first || !second) throw new Error('The runs are missing');
-  const { projection } = corral.server.coordinator.getSnapshot(first.runId);
-  const last = corral.server.coordinator.getSnapshot(second.runId).projection;
+  await expect(stats).toHaveText(totals);
   // Overview reads the last run's usage and names no other run's scope.
   await page.getByTestId('session-summary-trigger').click();
   const overview = page.getByTestId('session-summary-popup');
@@ -217,8 +258,8 @@ test('a past run’s usage reads in its Run info while the conversation keeps th
   await expect(results.getByRole('option').first()).toContainText('Run #2');
   const names = await results.getByRole('option').allTextContents();
   expect(new Set(names).size).toBe(names.length);
-  // Only the current result body is offered; older relation metadata is retained
-  // for history without presenting a reference whose body has been released.
+  // A finished run keeps its final and step results until its session is deleted
+  // (api-contract.md, 산출물 본문 수명): both runs' results are offered, each once.
   const latest = corral.server.coordinator.listRuns()[0];
   assert(latest);
   const current = corral.server.coordinator.getSnapshot(latest.runId).projection;
@@ -229,27 +270,32 @@ test('a past run’s usage reads in its Run info while the conversation keeps th
   const result = current.artifacts[latestId];
   assert(result);
   expect(current.executionOrder).toContain(result.authorExecutionId);
-  // A finished run keeps its final and step results (api-contract.md, 산출물 본문 수명): the
-  // conversation's final reply and its helper's notes are both offered, each once.
-  const kept = Object.values(current.artifacts).filter(
-    (artifact) => artifact.bodyAvailable !== false,
+  const kept = (
+    [
+      ['Run #2', current],
+      ['Run #1', projection],
+    ] as const
+  ).flatMap(([run, record]) =>
+    Object.values(record.artifacts)
+      .filter((artifact) => artifact.bodyAvailable !== false)
+      .map((artifact) => ({ run, artifact })),
   );
-  expect(kept.length).toBeGreaterThan(0);
+  expect(kept.filter((item) => item.run === 'Run #1').length).toBeGreaterThan(0);
   await expect(results.getByRole('option')).toHaveCount(kept.length);
-  for (const artifact of kept)
+  for (const { run, artifact } of kept)
     await expect(
-      results.getByRole('option').filter({ hasText: `${artifact.name} v${artifact.version} · ` }),
+      results
+        .getByRole('option')
+        .filter({ hasText: `${artifact.name} v${artifact.version} · ${run} · ` }),
     ).toHaveCount(1);
   const option = results
     .getByRole('option')
-    .filter({ hasText: `${result.name} v${result.version} · ` });
-  await expect(option).toContainText('Run #2');
+    .filter({ hasText: `${result.name} v${result.version} · Run #2 · ` });
   await expect(option).toContainText(
     `execution ${current.executionOrder.indexOf(result.authorExecutionId) + 1}`,
   );
-  expect(projection.artifacts[previousId]?.bodyAvailable).toBe(false);
+  expect(projection.artifacts[previousId]?.bodyAvailable).not.toBe(false);
   expect(projection.artifacts[previousId]?.authorExecutionId).toBeTruthy();
-  await expect(results.getByRole('option').filter({ hasText: 'Run #1' })).toHaveCount(0);
   expect(corral.errors).toEqual([]);
 });
 
@@ -294,7 +340,7 @@ async function finishedRun(page: Page, corral: { open(path?: string): Promise<vo
   await corral.open(`/runs/${runId}`);
   // Beside the conversation the record does not say the run's state; the conversation does.
   await expect(lastRunSucceeded(page)).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByTestId('run-work-flow')).toBeVisible();
+  await page.getByRole('button', { name: 'Open trace', exact: true }).click();
   await openResult(page);
 }
 

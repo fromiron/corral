@@ -53,7 +53,7 @@ test('authenticated SDK trusts only reviewed bytes, creates new Paddock and libr
       command: ['fixture'],
     });
     expect((await api.externalAgents()).agents).toEqual([agent]);
-    expect((await api.checkExternalAgent(agent.agentId)).accessLevel).toBe('read_only');
+    expect((await api.checkExternalAgent(agent.agentId)).probeState).toBe('ready');
     expect((await api.updateExternalAgent(agent.agentId, ['changed'])).probeState).toBe(
       'not_checked',
     );
@@ -76,7 +76,6 @@ test('authenticated SDK trusts only reviewed bytes, creates new Paddock and libr
       'seed',
     ]);
     await files.bind('default', sourceDir);
-    await files.configure('default', { trusted: true });
     const inspected = await api.sharedConfig('default');
     expect(inspected.state).toBe('untrusted');
     await api.trustSharedConfig('default', inspected.diskHash!);

@@ -7,7 +7,13 @@ import type {
   ToolOutcome,
   ToolProposal,
 } from '@corral/contracts';
-import { Coordinator, type FileTools, InProcessTransport, type ModelResolver } from '@corral/core';
+import {
+  Coordinator,
+  type FileTools,
+  InProcessTransport,
+  type ModelResolver,
+  SPEC_HARD_CAPS,
+} from '@corral/core';
 import { FakeClock, SequentialIdFactory } from '@corral/testkit';
 import type { StreamFn } from '@earendil-works/pi-agent-core';
 import { createFauxCore, type FauxResponseStep } from '@earendil-works/pi-ai';
@@ -31,12 +37,14 @@ export function liveRuntime(
     files?: FileTools;
     tokensPerSecond?: number;
     contextPolicy?: ProfileContextPolicy;
+    maxArtifactBytes?: number;
     /** Wraps the faux stream, e.g. to see each request's signal. */
     wrapStream?: (stream: StreamFn) => StreamFn;
     /** Sees each frame the worker sends, before the host handles it. */
     onWorkerFrame?: (frame: unknown) => void;
     /** The provider wait the Coordinator holds before a model slot. */
     retryAfterMs?: () => number;
+    credentials?: () => Promise<string>;
   } = {},
 ) {
   const faux = createFauxCore(
@@ -56,13 +64,16 @@ export function liveRuntime(
     },
     credentials: async (model) => {
       credentialCalls.push(`${model.provider}/${model.modelId}`);
-      return ACCESS_TOKEN;
+      return options.credentials ? options.credentials() : ACCESS_TOKEN;
     },
   });
   const clock = new FakeClock();
   const transport = new InProcessTransport(
     new Coordinator({
       clock,
+      ...(options.maxArtifactBytes
+        ? { policy: { ...SPEC_HARD_CAPS, maxArtifactBytes: options.maxArtifactBytes } }
+        : {}),
       // A provider wait passes only when the test advances the clock.
       ...(options.retryAfterMs ? { timers: clock } : {}),
       ids: new SequentialIdFactory(),

@@ -863,7 +863,6 @@ UPDATE project_tool_revisions
     OR json_type(config_json,'$.debugConfigurations') IS NOT NULL;
 CREATE TRIGGER project_tool_revisions_no_update BEFORE UPDATE ON project_tool_revisions
 BEGIN SELECT RAISE(ABORT, 'project_tool_revisions rows are immutable'); END;
-DELETE FROM project_tool_trust WHERE kind='debug';
 DELETE FROM workspace_access WHERE owner_kind='user'
   AND owner_id IN (SELECT operation_id FROM workbench_operations WHERE kind='debug');
 DELETE FROM workbench_operations WHERE kind='debug';`,
@@ -1293,6 +1292,204 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
     name: '0082_run_less_integrations',
     sql: `ALTER TABLE run_integrations ALTER COLUMN run_id DROP NOT NULL;
           ALTER TABLE run_integration_decisions ALTER COLUMN run_id DROP NOT NULL;`,
+  },
+  {
+    name: '0083_pull_request_wakes_unlimited',
+    sql: `DELETE FROM pull_request_wake_events WHERE reason='wake_limit';
+          UPDATE pull_request_watches SET needs=NULL WHERE needs='wakes_stopped';`,
+    data: (db) => {
+      const columns = db.prepare('PRAGMA table_info(pull_request_watches)').all() as {
+        name: string;
+      }[];
+      if (columns.some((column) => column.name === 'wakes'))
+        db.exec('ALTER TABLE pull_request_watches DROP COLUMN wakes');
+    },
+  },
+  {
+    name: '0084_owner_unconfirmed',
+    sql: '',
+    data: (db) =>
+      addColumns(db, 'result_run_targets', { owner_unconfirmed: 'INTEGER NOT NULL DEFAULT 0' }),
+  },
+  {
+    name: '0085_no_folder_trust',
+    sql: `DROP TABLE IF EXISTS project_tool_trust;
+          DROP TABLE IF EXISTS execution_review_launches;
+          DELETE FROM scheduled_run_occurrences
+            WHERE json_extract(occurrence_json, '$.reason') = 'folder_untrusted';`,
+    data: (db) => {
+      const columns = db.prepare('PRAGMA table_info(workspace_bindings)').all() as {
+        name: string;
+      }[];
+      if (columns.some((column) => column.name === 'trusted'))
+        db.exec('ALTER TABLE workspace_bindings DROP COLUMN trusted');
+    },
+  },
+  {
+    name: '0086_evidence',
+    sql: `CREATE TABLE IF NOT EXISTS run_tool_args (
+      run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+      tool_call_id TEXT NOT NULL,
+      args_json TEXT NOT NULL,
+      truncated INTEGER NOT NULL CHECK (truncated IN (0, 1)),
+      PRIMARY KEY (run_id, tool_call_id)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS run_file_reads (
+      id INTEGER PRIMARY KEY,
+      run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+      tool_call_id TEXT,
+      path TEXT NOT NULL,
+      content_hash TEXT NOT NULL,
+      level TEXT NOT NULL CHECK (level IN ('observed', 'partial')),
+      UNIQUE (run_id, path, content_hash)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS run_observations (
+      run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+      session_id TEXT,
+      levels_json TEXT NOT NULL,
+      tier_b_bytes INTEGER NOT NULL CHECK (tier_b_bytes >= 0),
+      recorded_at TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS run_observations_kept ON run_observations (session_id)
+      WHERE tier_b_bytes > 0;
+    CREATE TABLE IF NOT EXISTS session_evidence_bytes (
+      session_id TEXT PRIMARY KEY REFERENCES work_sessions(id) ON DELETE CASCADE,
+      tier_b_bytes INTEGER NOT NULL CHECK (tier_b_bytes >= 0),
+      last_activity_at TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS session_evidence_bytes_by_activity ON session_evidence_bytes (last_activity_at);
+    CREATE TABLE IF NOT EXISTS evidence_releases (
+      id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+      run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+      artifact_ids_json TEXT NOT NULL,
+      released_bytes INTEGER NOT NULL CHECK (released_bytes >= 0),
+      released_at TEXT NOT NULL,
+      reason TEXT NOT NULL CHECK (reason IN ('evidence_budget'))
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS evidence_releases_by_run ON evidence_releases (run_id);`,
+  },
+  {
+    name: '0087_check_output_kept',
+    sql: `UPDATE verifications SET report_json=json_remove(report_json,'$.retainUntil')
+          WHERE json_type(report_json,'$.retainUntil') IS NOT NULL;`,
+  },
+  {
+    name: '0088_background_checks',
+    sql: `CREATE TABLE IF NOT EXISTS background_checks (
+      id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+      run_id TEXT REFERENCES runs(id) ON DELETE CASCADE,
+      tree TEXT NOT NULL,
+      command_id TEXT NOT NULL,
+      config_revision INTEGER NOT NULL,
+      fingerprint TEXT,
+      state TEXT NOT NULL CHECK (state IN ('waiting', 'running', 'done', 'skipped')),
+      reason TEXT,
+      verification_id TEXT,
+      attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+      enqueued_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE (session_id, tree, command_id, config_revision)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS background_checks_open ON background_checks (state)
+      WHERE state IN ('waiting', 'running');
+    CREATE INDEX IF NOT EXISTS background_checks_by_run ON background_checks (run_id);`,
+  },
+  {
+    name: '0089_comparison_members',
+    sql: `CREATE TABLE IF NOT EXISTS comparison_members (
+      command_id TEXT NOT NULL REFERENCES comparison_commands(command_id) ON DELETE CASCADE,
+      side INTEGER NOT NULL CHECK (side >= 0),
+      model_profile TEXT NOT NULL,
+      session_id TEXT REFERENCES work_sessions(id) ON DELETE CASCADE,
+      refusal_json TEXT CHECK (refusal_json IS NULL OR json_valid(refusal_json)),
+      PRIMARY KEY (command_id, side)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS comparison_members_by_session ON comparison_members (session_id);`,
+  },
+  {
+    name: '0090_pr_block_inputs',
+    sql: `CREATE TABLE IF NOT EXISTS pr_block_inputs (
+      session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+      end_tree TEXT NOT NULL,
+      run_id TEXT NOT NULL,
+      input_json TEXT NOT NULL CHECK (json_valid(input_json)),
+      input_hash TEXT NOT NULL,
+      recorded_at TEXT NOT NULL,
+      PRIMARY KEY (session_id, end_tree)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS pr_block_inputs_by_time ON pr_block_inputs (session_id, recorded_at);`,
+  },
+  {
+    name: '0091_pull_request_body_writes',
+    sql: `CREATE TABLE IF NOT EXISTS pull_request_body_writes (
+      session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+      number INTEGER NOT NULL,
+      head_sha TEXT NOT NULL,
+      edits_at_head INTEGER NOT NULL DEFAULT 0 CHECK (edits_at_head >= 0),
+      block_hash TEXT,
+      input_hash TEXT,
+      opened_json TEXT CHECK (opened_json IS NULL OR json_valid(opened_json)),
+      state TEXT NOT NULL CHECK (state IN
+        ('pending','written','no_markers','section_removed','body_write_denied','edited_listener')),
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (session_id, number)
+    ) STRICT;`,
+  },
+  {
+    name: '0092_project_pr_body',
+    sql: `CREATE TABLE IF NOT EXISTS project_pr_body (
+      project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+      config_json TEXT NOT NULL CHECK (json_valid(config_json)),
+      updated_at TEXT NOT NULL
+    ) STRICT;`,
+  },
+  {
+    name: '0093_acp_driver',
+    sql: `UPDATE external_agents SET agent_json=json_set(
+      json_remove(agent_json,'$.accessLevel','$.writeCheckPassed'),
+      '$.probeState','not_checked','$.detectedVersion',NULL,'$.authMethods',NULL,
+      '$.lastCheckedAt',NULL,'$.diagnostics',NULL)
+    WHERE json_extract(agent_json,'$.preset') IS NOT 'agy-acp';`,
+  },
+  {
+    name: '0094_acp_sessions',
+    sql: `CREATE TABLE IF NOT EXISTS acp_sessions (
+      session_id TEXT PRIMARY KEY REFERENCES work_sessions(id) ON DELETE CASCADE,
+      agent_id TEXT NOT NULL,
+      acp_session_id TEXT NOT NULL,
+      caps_json TEXT NOT NULL CHECK(json_valid(caps_json)),
+      updated_at TEXT NOT NULL
+    ) STRICT;`,
+  },
+  {
+    name: '0095_restore_antigravity',
+    sql: `UPDATE external_agents SET agent_json=json_set(
+      json_remove(agent_json,'$.accessLevel','$.writeCheckPassed'),
+      '$.probeState','not_checked','$.detectedVersion',NULL,'$.authMethods',NULL,
+      '$.lastCheckedAt',NULL,'$.diagnostics',NULL)
+    WHERE json_extract(agent_json,'$.preset') IS 'agy-acp';`,
+  },
+  {
+    name: '0096_conversation_summaries',
+    sql: `CREATE TABLE IF NOT EXISTS conversation_summaries (
+      run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+      scope_hash TEXT NOT NULL, summary_json TEXT NOT NULL,
+      PRIMARY KEY (run_id, scope_hash)
+    );
+    CREATE TABLE IF NOT EXISTS conversation_files (
+      run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, files_json TEXT NOT NULL
+    );`,
+  },
+  {
+    name: '0098_meeting_budgets',
+    sql: `CREATE TABLE IF NOT EXISTS meeting_budgets (
+      session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+      message_id TEXT NOT NULL,
+      state TEXT NOT NULL CHECK(json_valid(state)),
+      PRIMARY KEY (session_id, message_id)
+    );`,
   },
 ];
 

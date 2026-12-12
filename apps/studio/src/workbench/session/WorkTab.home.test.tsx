@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { projectsChanged } from '../../projects.ts';
 import { sessionRunViews } from '../panelRun.ts';
+import type { PendingTray } from './PendingTray.tsx';
 import { SessionChat } from './SessionChat.tsx';
 import type { SessionConnection } from './SessionConnection.tsx';
 
@@ -42,6 +43,10 @@ vi.mock('../../services.tsx', async () => {
       return open(runId);
     },
   });
+  const retainRun = (runId: string) => {
+    fixture.retained.push(runId);
+    return () => {};
+  };
   return {
     useServices: () => ({
       mode: fixture.mode,
@@ -49,10 +54,7 @@ vi.mock('../../services.tsx', async () => {
       transport: { listRuns: async () => fixture.sourceRuns },
       runFor: () => store,
       sessionFor: () => store,
-      retainRun: (runId: string) => {
-        fixture.retained.push(runId);
-        return () => {};
-      },
+      retainRun,
       workspaces: fixture.workspaces,
     }),
   };
@@ -81,9 +83,10 @@ vi.mock('../MeetingHandoff.tsx', () => ({ MeetingHandoffLinks: () => null }));
 vi.mock('../WorkFolderNotice.tsx', () => ({
   useFolderAccess: () => ({ access: fixture.access, git: true, setup: null }),
 }));
-// The needed-now tray follows every run still going on its own; here only the conversation's
-// following of its presented run is read.
-vi.mock('./PendingTray.tsx', () => ({ PendingTray: () => null }));
+// Keep the empty tray's composer slot without subscribing to runs beyond the one presented.
+vi.mock('./PendingTray.tsx', () => ({
+  PendingTray: ({ render }: Parameters<typeof PendingTray>[0]) => (render ? render(null) : null),
+}));
 vi.mock('./SessionEntries.tsx', () => ({
   EntryCard: ({ entry }: { entry: SessionEntry }) => <p>{entry.text}</p>,
   RunCard: () => null,

@@ -3,7 +3,7 @@ import type { TextAttachment } from '@corral/contracts';
 import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import { canReadArtifactBody, type RunSummary, type WorkSession } from '@corral/core';
 import { runResults } from '@corral/react';
-import { Button, PresenceLabel, SectionLabel, Tooltip } from '@corral/react/components';
+import { Button, SectionLabel, Tooltip } from '@corral/react/components';
 import { FileText, PanelRight } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
@@ -15,7 +15,6 @@ import { useServices } from '../../services.tsx';
 import type { AttachmentCapture } from '../context/bridge.ts';
 import type { SessionSearch } from '../panels/routes.ts';
 import { summary } from '../runIdentity.ts';
-import { listedRunPresence } from '../sessionList.ts';
 
 // Side panes of a session: the run detail, its results and its checks.
 
@@ -33,10 +32,14 @@ export function RunPanel({
   setSearch,
   operable,
   selected = true,
-  activeTabbed,
-  onOpenRun,
+  followRun = false,
+  onFollowRun,
+  trace = false,
+  onOpenTrace,
 }: {
   runId: string;
+  trace?: boolean;
+  onOpenTrace?: (() => void) | undefined;
   runs: RunSummary[];
   /** The session's run still going, as the composer reads it; null when none goes. */
   active: RunSummary | null;
@@ -51,49 +54,46 @@ export function RunPanel({
    */
   operable: boolean;
   selected?: boolean;
-  /** The session's run going has a tab of its own in the strip. */
-  activeTabbed: boolean;
-  /** Opens (or selects) another run's tab: "현재 실행 보기". */
-  onOpenRun: (runId: string) => void;
+  followRun?: boolean;
+  onFollowRun: (runId: string) => void;
 }) {
-  // While a past run shows and another run of the session goes, the header says which, once
-  // (features/execution-monitor.md): only over the conversation, which otherwise says it, and
-  // only while that run has no tab, whose mark otherwise says it. A run still going is not a
-  // past run.
+  const t = useTranslations('SessionPanel');
   const shown = runs.find((run) => run.runId === runId);
-  const elsewhere =
-    !operable &&
-    !activeTabbed &&
-    active &&
-    shown &&
-    active.runId !== runId &&
-    TERMINAL_RUN_STATUSES.has(shown.status)
-      ? active
-      : null;
+  const elsewhere = selected && !followRun && active?.runId !== runId ? active : null;
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col">
+      {elsewhere && shown ? (
+        <div
+          data-testid="run-active-elsewhere"
+          className="flex min-h-7 shrink-0 flex-wrap items-center gap-x-2 px-3 text-caption"
+        >
+          <span className="text-muted-foreground">
+            {t('viewingRun', { number: runs.findIndex((run) => run.runId === runId) + 1 })}
+          </span>
+          <Button variant="tertiary" size="compact" onClick={() => onFollowRun(elsewhere.runId)}>
+            {t('viewCurrentRun', {
+              number: runs.findIndex((run) => run.runId === elsewhere.runId) + 1,
+            })}
+          </Button>
+        </div>
+      ) : null}
       <div className="min-h-0 flex-1">
         <RunDetail
           key={runId}
           sessionId={shown?.sessionId ?? null}
           conversationOperable={operable}
           tabSelected={selected}
+          trace={trace}
+          onOpenTrace={onOpenTrace}
           runId={runId}
           request={
             entries.find((entry) => entry.runId === runId && entry.intent !== 'steer')?.text ?? null
           }
-          lead={
-            elsewhere ? (
-              <ActiveRunLine
-                run={elsewhere}
-                number={runs.findIndex((run) => run.runId === elsewhere.runId) + 1}
-                onShowActiveRun={() => onOpenRun(elsewhere.runId)}
-              />
-            ) : null
-          }
           embedded
           search={{
             atSeq: search.atSeq,
+            followRun: followRun ? true : undefined,
+            compare: search.compare,
             event: search.event,
             execution: search.execution,
             artifact: search.artifact,
@@ -104,37 +104,6 @@ export function RunPanel({
           setSearch={(patch, options) => setSearch(patch, options)}
         />
       </div>
-    </div>
-  );
-}
-
-/**
- * The session's run going, told above a past run's header: its number, its state, and the way to
- * it. A quiet line, as the header's other one-line states are, not a warning.
- */
-function ActiveRunLine({
-  run,
-  number,
-  onShowActiveRun,
-}: {
-  run: RunSummary;
-  number: number;
-  onShowActiveRun: () => void;
-}) {
-  const tw = useTranslations('Workbench');
-  const tr = useTranslations('RunPage');
-  return (
-    <div
-      data-testid="run-active-elsewhere"
-      className="flex min-h-7 min-w-0 flex-wrap items-center gap-x-2 gap-y-1"
-    >
-      <span className="flex min-w-0 items-center gap-2 text-caption text-muted-foreground">
-        <span className="whitespace-nowrap">{tw('runNumber', { number })}</span>
-        <PresenceLabel presence={listedRunPresence(run)} />
-      </span>
-      <Button variant="tertiary" size="compact" className="shrink-0" onClick={onShowActiveRun}>
-        {tr('viewActiveRun')}
-      </Button>
     </div>
   );
 }

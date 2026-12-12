@@ -25,7 +25,6 @@ it('cancels only a package-owned diagnostic probe and blocks its next launch aft
   try {
     execFileSync('git', ['init', '-q', join(root, 'source')]);
     await files.bind('default', join(root, 'source'));
-    await files.configure('default', { trusted: true });
     store.putResource({
       hash,
       name: 'diagnostic-owner',
@@ -124,7 +123,6 @@ it('terminal probe failures and unconfirmed cleanup remain terminal across retri
   try {
     execFileSync('git', ['init', '-q', join(root, 'source')]);
     await files.bind('default', join(root, 'source'));
-    await files.configure('default', { trusted: true });
     files.configureProjectTools('default', 0, {
       checks: [],
       lspServers: [],

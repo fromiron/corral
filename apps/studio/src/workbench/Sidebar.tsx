@@ -53,12 +53,20 @@ import {
   SquarePen,
   Users,
 } from '@corral/react/icons';
-import { Link, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
+import {
+  Link,
+  replaceEqualDeep,
+  useNavigate,
+  useRouter,
+  useRouterState,
+} from '@tanstack/react-router';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   type ComponentProps,
+  type CSSProperties,
   type KeyboardEvent,
   memo,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -67,6 +75,7 @@ import {
 } from 'react';
 import { useTranslations } from 'use-intl';
 import { openPalette } from '../commandRegistry.ts';
+import { newConversationTarget } from '../compareEntry.ts';
 import { desktop } from '../desktop.tsx';
 import { useRemembered } from '../pages/Workbench.tsx';
 import {
@@ -80,7 +89,7 @@ import { useShortcutBindings } from '../shortcutBindings.ts';
 import { shortcutLabel } from '../shortcuts.ts';
 import { useLiveRunPresences } from './liveRunPresence.ts';
 import { openNewMeeting } from './NewMeeting.tsx';
-import { useSettingsNavigation, workHref } from './navigation.ts';
+import { useSettingsNavigation } from './navigation.ts';
 import { useNeedsYou } from './needsYouData.ts';
 import {
   completionBody,
@@ -100,6 +109,7 @@ import { watchRunList } from './runList.ts';
 import { SessionDeletionDialog } from './SessionDeletionDialog.tsx';
 import { SidebarConversationActions } from './SidebarConversationActions.tsx';
 import { useSidebarProjects } from './SidebarProjects.tsx';
+import { archiveListScope, useSessionArchive } from './sessionArchive.ts';
 import { sessionLiveStates, sessionRunOpen, uncertainSessionTerminal } from './sessionList.ts';
 import { projectSessions, SIDEBAR_COLLAPSED } from './sessionOrder.ts';
 import {
@@ -120,24 +130,30 @@ export function useCorralSidebar() {
   const tp = useTranslations('Projects');
   const failureText = useFailureText();
   const navigate = useNavigate();
-  const href = useRouterState({ select: (s) => workHref(s.location.href) ?? s.location.href });
   const version = useProjectsVersion();
   const current = useCurrentProject();
-  const sidebarReading = useSessionSidebar();
+  const [{ sessions, generation }, setListing] = useState({
+    sessions: [] as WorkSession[],
+    generation: 0,
+  });
+  const summary = useSessionSidebar(undefined, generation).value;
   const sidebarKey = useRef<string | null>(null);
-  if (sidebarReading.value)
+  if (summary)
     sidebarKey.current = JSON.stringify(
-      sidebarReading.value.map(({ sessionId, revision, readState }) => [
-        sessionId,
-        revision,
-        readState.openedAt,
-        readState.seenRunId,
-        readState.latestRunId,
-      ]),
+      summary.rows.map(({ sessionId, revision }) => [sessionId, revision]),
     );
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [corrals, setCorrals] = useState<CorralSummary[]>([]);
-  const [sessions, setSessions] = useState<WorkSession[]>([]);
+  const listedSessions = useMemo(() => {
+    if (summary?.generation !== generation) return sessions;
+    const rows = new Map(summary.rows.map((row) => [row.sessionId, row]));
+    return sessions.map((session) => {
+      const row = rows.get(session.sessionId);
+      if (!row || row.revision !== session.revision) return session;
+      const readState = replaceEqualDeep(session.readState, row.readState);
+      return readState === session.readState ? session : { ...session, readState };
+    });
+  }, [sessions, generation, summary]);
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const soundEnabled = useRef(false);
   const { settings: completionSetting } = useRunNotifications(
@@ -176,7 +192,7 @@ export function useCorralSidebar() {
     () => items?.filter((item) => item.kind === 'uncertain_terminal') ?? [],
     [items],
   );
-  const itemsKey = useRef<string | null>(null);
+  const itemsKey = useRef('[]');
   if (items)
     itemsKey.current = JSON.stringify(
       items.map(({ sessionId, kind, runId, terminalId }) => [sessionId, kind, runId, terminalId]),
@@ -194,7 +210,6 @@ export function useCorralSidebar() {
   }, [items, td]);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    void href;
     void version;
     let runKey: string | null = null;
     let attentionKey: string | null = null;
@@ -224,13 +239,16 @@ export function useCorralSidebar() {
           const latestSessions = lists.flat().filter((session) => !session.archivedAt);
           setProjects(activeProjects);
           setCorrals(teams);
-          setSessions(latestSessions);
+          setListing((previous) => ({
+            sessions: latestSessions,
+            generation: previous.generation + 1,
+          }));
           runKey = nextRunKey;
           attentionKey = nextAttentionKey;
           triageKey = nextTriageKey;
         }
         if (!currentRead()) return;
-        setRuns(latestRuns);
+        setRuns((previous) => replaceEqualDeep(previous, latestRuns));
         setError(null);
       } catch (failure) {
         if (currentRead())
@@ -238,7 +256,7 @@ export function useCorralSidebar() {
       }
     });
     return watcher.dispose;
-  }, [repository, transport, href, version, failureText]);
+  }, [repository, transport, version, failureText]);
   useEffect(() => {
     if (sound) {
       window.addEventListener('pointerdown', unlockCompletionAudio, { once: true });
@@ -270,17 +288,20 @@ export function useCorralSidebar() {
       window.removeEventListener('keydown', unlockCompletionAudio);
     };
   }, [repository, workspaces, navigate, sound]);
-  return {
-    projects,
-    corrals,
-    sessions,
-    runs,
-    inbox,
-    waiting,
-    terminalAttention,
-    error,
-    current,
-  };
+  return useMemo(
+    () => ({
+      projects,
+      corrals,
+      sessions: listedSessions,
+      runs,
+      inbox,
+      waiting,
+      terminalAttention,
+      error,
+      current,
+    }),
+    [projects, corrals, listedSessions, runs, inbox, waiting, terminalAttention, error, current],
+  );
 }
 
 /**
@@ -295,6 +316,7 @@ export function sidebarRowHeights(compact: boolean) {
     : { project: 32, session: 44, empty: 28 };
 }
 const SESSION_ROW = { default: 'h-11', compact: 'h-9' } as const;
+const UNDO_GUTTER = { '--row-gutter': '6rem', '--row-gutter-hover': '6rem' } as CSSProperties;
 
 /** Tab or Escape out of a row menu puts focus back on that row's trigger (workbench.md). */
 function returnFocusOnClose(
@@ -379,20 +401,31 @@ export const Sidebar = memo(function Sidebar({
     const result: (
       | { kind: 'project'; project: ProjectSummary }
       | { kind: 'session'; session: WorkSession; depth: number }
-      | { kind: 'empty'; id: string }
+      | { kind: 'empty'; id: string; settled: number }
     )[] = [];
+    const settled = new Map<string, number>();
+    for (const session of currentSessions)
+      if (session.triage?.settled)
+        settled.set(session.projectId, (settled.get(session.projectId) ?? 0) + 1);
+    const opened = (id: string) =>
+      path === `/sessions/${id}` || path.startsWith(`/sessions/${id}/`);
     for (const { project, sessions } of projectSessions(
       model.projects,
       currentSessions,
-      (s) => receipts?.get(s.sessionId)?.undoRevision === s.revision,
+      (s) => receipts?.get(s.sessionId)?.undoRevision === s.revision || opened(s.sessionId),
     )) {
       result.push({ kind: 'project', project });
       if (collapsed?.[project.projectId] === true) continue;
       for (const { session, depth } of sessions) result.push({ kind: 'session', session, depth });
-      if (!sessions.length) result.push({ kind: 'empty', id: project.projectId });
+      if (!sessions.length)
+        result.push({
+          kind: 'empty',
+          id: project.projectId,
+          settled: settled.get(project.projectId) ?? 0,
+        });
     }
     return result;
-  }, [model.projects, currentSessions, collapsed, receipts]);
+  }, [model.projects, currentSessions, collapsed, receipts, path]);
   const virtual = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scroll.current,
@@ -403,14 +436,17 @@ export const Sidebar = memo(function Sidebar({
     },
     scrollMargin,
     overscan: 8,
-    getItemKey: (index) => {
-      const row = rows[index];
-      return row?.kind === 'session'
-        ? row.session.sessionId
-        : row?.kind === 'project'
-          ? row.project.projectId
-          : `empty:${index}`;
-    },
+    getItemKey: useCallback(
+      (index: number) => {
+        const row = rows[index];
+        return row?.kind === 'session'
+          ? row.session.sessionId
+          : row?.kind === 'project'
+            ? row.project.projectId
+            : `empty:${index}`;
+      },
+      [rows],
+    ),
   });
   useLayoutEffect(() => {
     const viewport = scroll.current;
@@ -517,10 +553,7 @@ export const Sidebar = memo(function Sidebar({
     if (hasActive) virtual.scrollToIndex(activeIndex, { align: 'auto' });
   }, [path, hasActive, virtual]);
 
-  const update = async (
-    session: WorkSession,
-    patch: { title?: string; pinned?: boolean; archived?: boolean },
-  ) => {
+  const update = async (session: WorkSession, patch: { title?: string; pinned?: boolean }) => {
     setBusy(true);
     setError(null);
     try {
@@ -543,6 +576,12 @@ export const Sidebar = memo(function Sidebar({
       setBusy(false);
     }
   };
+  const { archiving, setArchived, refusedSessionId } = useSessionArchive(setError, (id) =>
+    archiveListScope(path, livePresence.get(id)),
+  );
+  const archiveRefusal = refusedSessionId
+    ? currentSessions.find((session) => session.sessionId === refusedSessionId)
+    : null;
 
   const projectItems = (projectId: string) => (
     <>
@@ -576,7 +615,10 @@ export const Sidebar = memo(function Sidebar({
       <MenuItem disabled={busy} onClick={() => void update(session, { pinned: !session.pinned })}>
         {session.pinned ? ts('unpin') : ts('pin')}
       </MenuItem>
-      <MenuItem disabled={busy || working} onClick={() => void update(session, { archived: true })}>
+      <MenuItem
+        disabled={busy || archiving !== null}
+        onClick={() => void setArchived(session.sessionId, true)}
+      >
         {ts('archive')}
       </MenuItem>
       {sessionDeletion ? (
@@ -616,18 +658,13 @@ export const Sidebar = memo(function Sidebar({
   // The word always shows whole: the name before it is what gives way in a narrow sidebar.
   const word = 'shrink-0 whitespace-nowrap text-muted-foreground';
   const newShortcut = shortcutLabel('session.new');
+  const conversationProject = path === '/compare' ? settingsNavigation.projectId : model.current;
   const newConversation = (
     <SidebarMenuButton
       icon={SquarePen}
-      render={
-        <Link
-          to="/projects/$projectId"
-          params={{ projectId: model.current }}
-          search={{ newSession: true }}
-        />
-      }
+      render={<Link {...newConversationTarget(conversationProject)} />}
     >
-      {shell('newConversation')}
+      {shell(conversationProject ? 'newConversation' : 'chooseConversationProject')}
     </SidebarMenuButton>
   );
 
@@ -735,7 +772,7 @@ export const Sidebar = memo(function Sidebar({
             shortcut={null}
             aria-label={shell('searchSessions')}
             aria-haspopup="dialog"
-            placeholder={shell('search')}
+            placeholder={shell('searchSessions')}
             onClick={() => openPalette({ mode: 'sessions', query: '' })}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;
@@ -986,7 +1023,18 @@ export const Sidebar = memo(function Sidebar({
                                   'flex items-center px-2 text-muted-foreground',
                                 )}
                               >
-                                <span data-sidebar-guide-line="">{tw('noSessions')}</span>
+                                {row.settled ? (
+                                  <Link
+                                    to="/projects/$projectId"
+                                    params={{ projectId: row.id }}
+                                    data-sidebar-guide-line=""
+                                    className="hover:text-foreground"
+                                  >
+                                    {tw('settledOnly', { count: row.settled })}
+                                  </Link>
+                                ) : (
+                                  <span data-sidebar-guide-line="">{tw('noSessions')}</span>
+                                )}
                               </li>
                             );
                           const session = row.session;
@@ -1041,10 +1089,10 @@ export const Sidebar = memo(function Sidebar({
                                   SESSION_ROW[size.variant],
                                   'items-start py-1 [&>svg]:mt-0.5',
                                   workspaces &&
-                                    (retained
-                                      ? 'pr-24'
-                                      : 'group-hover/menu-sub-item:pr-16 group-focus-within/menu-sub-item:pr-16'),
+                                    !retained &&
+                                    'group-hover/menu-sub-item:pr-16 group-focus-within/menu-sub-item:pr-16',
                                 )}
+                                style={workspaces && retained ? UNDO_GUTTER : undefined}
                                 icon={session.meeting ? Users : MessageCircle}
                                 render={
                                   <Link
@@ -1165,6 +1213,16 @@ export const Sidebar = memo(function Sidebar({
           </SidebarGroup>
         </SidebarContent>
       </nav>
+      {archiveRefusal && !editing && !error ? (
+        <div className="px-3 text-caption">
+          <p className="truncate" title={archiveRefusal.title}>
+            {archiveRefusal.title}
+          </p>
+          <p role="alert" aria-label={archiveRefusal.title} className="text-danger">
+            {ts('archiveActive')}
+          </p>
+        </div>
+      ) : null}
       {error && !editing ? (
         <p role="alert" className="px-3 text-caption text-danger">
           {error}

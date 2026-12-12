@@ -859,7 +859,7 @@ export function Overlay({
   const onTextKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing) return;
     const role = sendKeyRole(event, context.sendKey);
-    if (!role) return;
+    if (!role || role === 'join') return;
     event.preventDefault();
     if (collect) {
       if (role === 'send') submit('send');

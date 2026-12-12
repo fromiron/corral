@@ -11,6 +11,7 @@ import {
   compileDefinition,
   forkResultsKept,
   forkSteps,
+  isTierBBody,
   pendingInteractions,
   type RunProjection,
 } from '@corral/core';
@@ -21,6 +22,9 @@ import {
   projectionPresence,
   RunDisplayProvider,
   type RunSessionStore,
+  type RunTrace,
+  runTrace,
+  type TraceCall,
   takesInstruction,
   useAgentName,
   useRunDisplay,
@@ -37,6 +41,7 @@ import {
   Button,
   cn,
   DefaultPathLines,
+  EmptyView,
   ExecutionTranscript,
   ExecutionTree,
   FailureNotice,
@@ -49,6 +54,10 @@ import {
   MenuSeparator,
   MenuTrigger,
   MetaDot,
+  ObservationLine,
+  type ObservationSection,
+  ObservedCommands,
+  ObservedReads,
   PresenceBadge,
   primaryWorkPlan,
   QuestionsPanel,
@@ -63,6 +72,7 @@ import {
   RunResults,
   SettingsPatchPanel,
   Switch,
+  sharedObservation,
   TabItem,
   TabPanel,
   Tabs,
@@ -93,32 +103,55 @@ import {
 } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
+import { newConversationTarget } from '../../compareEntry.ts';
 import { useModelPrices } from '../../prices.ts';
-import { projectOfRun, setCurrentProject } from '../../projects.ts';
+import { currentProject, projectOfRun, setCurrentProject } from '../../projects.ts';
 import { runRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
 import { newCommandId } from '../../sessionActions.ts';
+import { callChanges, commandCall } from '../../workbench/callChanges.ts';
 import { ExecutionEvidence } from '../../workbench/ExecutionEvidence.tsx';
 import { ExportReplayButton } from '../../workbench/ExportReplayButton.tsx';
+import { InspectionReturn } from '../../workbench/InspectionReturn.tsx';
 import { MessageBranch } from '../../workbench/MessageBranch.tsx';
 import { ProviderHandoff } from '../../workbench/ProviderHandoff.tsx';
 import { useRunHeadCarriesControls } from '../../workbench/panel/runHeadControls.ts';
 import { panelKey } from '../../workbench/panels/registry.ts';
 import type { RunDetailSearch } from '../../workbench/panels/routes.ts';
+import { reviewSessionSearch } from '../../workbench/panels/routes.ts';
 import { RunPlanStrip } from '../../workbench/RunActivity.tsx';
 import { breakpointSteps } from '../../workbench/RunBreakpoints.tsx';
+import { RunCounts } from '../../workbench/RunCounts.tsx';
 import { RunCriteria } from '../../workbench/RunCriteria.tsx';
 import { useRecoveryRecord } from '../../workbench/RunRecoveryRecord.tsx';
 import { RunResponseArea } from '../../workbench/RunResponseArea.tsx';
 import { RunResultVersions } from '../../workbench/RunResultVersions.tsx';
 import { ExecutionContext, RunStatusCards } from '../../workbench/RunStatusCards.tsx';
+import { RunSummary } from '../../workbench/RunSummary.tsx';
 import { RunTimeChart } from '../../workbench/RunTimeChart.tsx';
 import { RuntimeRecovery } from '../../workbench/RuntimeRecovery.tsx';
 import { RunViews } from '../../workbench/RunViews.tsx';
 import { holderKind } from '../../workbench/refusal.ts';
+import { useRunEvidence } from '../../workbench/runEvidence.ts';
 import { runFlowChecks } from '../../workbench/runFlowChecks.ts';
+import { useRunResultBundle } from '../../workbench/runResultData.ts';
 import { useRespondInConversation } from '../../workbench/session/PendingTray.tsx';
+import { TraceCallFiles } from '../../workbench/TraceCallFiles.tsx';
+import {
+  TraceCallInspector,
+  traceOutputRef,
+  traceProgressRef,
+} from '../../workbench/TraceCallInspector.tsx';
+import { TraceCompare } from '../../workbench/TraceCompare.tsx';
 import { toolMarks } from '../../workbench/toolMarks.ts';
+import { useTraceCallName } from '../../workbench/trace-call-text.ts';
+import {
+  inspectionLinkState,
+  inspectionTarget,
+  rememberInspection,
+  restoreInspection,
+} from '../../workbench/traceInspection.ts';
+import { selectedTraceCall, type TraceCallKey } from '../../workbench/traceSelection.ts';
 import { useContainerAtLeast } from '../../workbench/useContainerAtLeast.ts';
 import { failedExecutionId } from '../../workbench/widgets/selectors.ts';
 import { markRunReviewed } from '../GettingStarted.tsx';
@@ -128,6 +161,22 @@ import { loopRounds, type RoundForkPreview, RunRounds, roundWaits } from './RunR
 import { RunTimePoint } from './RunTimePoint.tsx';
 
 export type { RunDetailSearch } from '../../workbench/panels/routes.ts';
+
+export function NoRunsPage() {
+  const t = useTranslations('SessionPanel');
+  const shell = useTranslations('Shell');
+  return (
+    <EmptyView
+      title={t('noRuns')}
+      action={{
+        label: shell('newConversation'),
+        render: <Link {...newConversationTarget(currentProject())} />,
+      }}
+      className="m-4"
+      data-testid="no-runs"
+    />
+  );
+}
 
 /** One run: observed work flow, execution details and Reins. */
 export function RunPage() {
@@ -161,6 +210,8 @@ export function RunDetail({
   lead = null,
   conversationOperable,
   tabSelected = true,
+  trace = false,
+  onOpenTrace,
 }: {
   sessionId?: string | null;
   /** The request that started the run, when the caller knows it: the run's title. */
@@ -177,6 +228,8 @@ export function RunDetail({
    */
   conversationOperable?: boolean;
   tabSelected?: boolean;
+  trace?: boolean;
+  onOpenTrace?: (() => void) | undefined;
 }) {
   const t = useTranslations('RunPage');
   const shell = useTranslations('Shell');
@@ -258,6 +311,8 @@ export function RunDetail({
       setSearch={setSearch}
       embedded={embedded}
       tabSelected={tabSelected}
+      trace={trace}
+      onOpenTrace={onOpenTrace}
       conversation={
         conversationOperable === undefined ? null : conversationOperable ? 'operable' : 'covered'
       }
@@ -281,6 +336,8 @@ function RunWorkspace({
   setSearch,
   embedded,
   tabSelected,
+  trace,
+  onOpenTrace,
   request,
   lead,
   notice,
@@ -298,10 +355,14 @@ function RunWorkspace({
   setSearch: (patch: RunDetailSearch, options?: { replace?: boolean }) => void;
   embedded: boolean;
   tabSelected: boolean;
+  trace: boolean;
+  onOpenTrace: (() => void) | undefined;
   notice?: ReactNode;
 }) {
   const t = useTranslations('RunPage');
   const m = useTranslations('RunMonitor');
+  const summary = useTranslations('RunSummary');
+  const nameCall = useTraceCallName();
   const recovery = useTranslations('RuntimeRecovery');
   const lr = useTranslations('LoopRounds');
   const tp = useTranslations('Presence');
@@ -320,6 +381,22 @@ function RunWorkspace({
   const streamError = useStore(session, (s) => s.streamError);
   const events = useStore(session, (s) => s.events);
   const past = useRunPast(session, search.atSeq);
+  const evidenceRead = useRunEvidence(session, runId);
+  const evidence = evidenceRead?.state === 'ready' ? evidenceRead.evidence : null;
+  const verdictRead = useRunResultBundle(
+    tabSelected &&
+      search.atSeq === undefined &&
+      projection &&
+      TERMINAL_RUN_STATUSES.has(projection.status)
+      ? sessionId
+      : null,
+    runId,
+    projection?.status,
+  );
+  const resultBundle = search.atSeq === undefined ? verdictRead.value : null;
+  const sharedState = evidence ? sharedObservation(evidence) : null;
+  const releasedAt =
+    evidence?.retention.tierB === 'released' ? evidence.retention.releasedAt : null;
   const shown = past ? past.snapshot.projection : projection;
   const shownEvents = past ? past.snapshot.events : events;
   const replayRecord = past?.snapshot.events.at(-1);
@@ -385,6 +462,8 @@ function RunWorkspace({
   }, [workspaces, sessionId, runId, checkReferences, checkOwner]);
   const checks = !past && loadedChecks?.key === checkOwner ? loadedChecks.values : [];
   const [view, setView] = useState<string | undefined>(undefined);
+  const [viewsBeside, setViewsBeside] = useState(false);
+  if (trace && viewsBeside) setViewsBeside(false);
   const [addressedEvent, setAddressedEvent] = useState<string | undefined>(undefined);
   const prices = useModelPrices();
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -398,8 +477,51 @@ function RunWorkspace({
     (zoom: number) => setFittedDisplay(zoom < READABLE_MAP_ZOOM ? 'list' : 'map'),
     [],
   );
-  const [panel, setPanel] = useState<'closed' | 'selection' | 'approval' | 'run'>(
+  const [panel, setPanel] = useState<'closed' | 'selection' | 'approval' | 'run' | 'call'>(
     execution ? 'selection' : 'closed',
+  );
+  const [pickedCall, setCall] = useState<TraceCallKey | null>(null);
+  const readTrace = useMemo(() => {
+    let data: RunTrace | null | undefined;
+    return () => {
+      if (data === undefined) data = shown ? runTrace(shown, shownEvents) : null;
+      return data;
+    };
+  }, [shown, shownEvents]);
+  const call = panel === 'call' && pickedCall ? selectedTraceCall(readTrace(), pickedCall) : null;
+  const owner = call ? projection?.executions[call.executionId] : undefined;
+  const canSteerCall =
+    search.atSeq === undefined &&
+    projection &&
+    !TERMINAL_RUN_STATUSES.has(projection.status) &&
+    takesInstruction(owner) &&
+    !TERMINAL_EXECUTION_STATUSES.has(owner.status);
+  const outputRef = traceOutputRef(shown, call);
+  const progressRef = traceProgressRef(shown, call);
+  const readableOutput = (id: string) =>
+    !(releasedAt && isTierBBody(id)) && canReadArtifactBody(projection, id, events);
+  const outputLoad =
+    outputRef && readableOutput(outputRef) && !shown?.artifacts[outputRef]?.media
+      ? outputRef
+      : null;
+  const progressLoad =
+    progressRef && readableOutput(progressRef) && !shown?.artifacts[progressRef]?.media
+      ? progressRef
+      : null;
+  useEffect(() => {
+    for (const ref of [outputLoad, progressLoad]) {
+      if (ref && session.getState().artifactTexts[ref] === undefined)
+        void session
+          .getState()
+          .loadArtifact(ref)
+          .catch(() => undefined);
+    }
+  }, [session, outputLoad, progressLoad]);
+  const outputText = useStore(session, (state) =>
+    outputRef ? state.artifactTexts[outputRef] : undefined,
+  );
+  const progressText = useStore(session, (state) =>
+    progressRef && readableOutput(progressRef) ? state.artifactTexts[progressRef] : undefined,
   );
   const [steeringId, setSteeringId] = useState<string | null>(null);
   const [steeringOpen, setSteeringOpen] = useState(false);
@@ -414,6 +536,48 @@ function RunWorkspace({
   const eventSeq = search.event
     ? events.find((event) => event.eventId === search.event)?.runSeq
     : undefined;
+  const viewAt = (atSeq: number) => {
+    setView(trace ? 'summary' : 'flow');
+    setSearch({ atSeq, event: undefined }, past ? { replace: true } : undefined);
+  };
+  const navigate = useNavigate();
+  const reviewChanges = sessionId
+    ? () =>
+        void navigate({
+          to: '/sessions/$sessionId',
+          params: { sessionId },
+          search: reviewSessionSearch({
+            scope: 'run',
+            runId,
+            ...('compare' in search ? { compare: search.compare } : {}),
+          }),
+        })
+    : undefined;
+  const openCall = sessionId
+    ? (toolCallId: string, trigger?: HTMLButtonElement) => {
+        const target = inspectionTarget('call', sessionId, runId, toolCallId);
+        if (trigger) rememberInspection(target, target, trigger);
+        void navigate({
+          to: '/sessions/$sessionId',
+          params: { sessionId },
+          search: reviewSessionSearch({
+            scope: 'call',
+            runId,
+            toolCallId,
+            compare: search.compare,
+          }),
+          ...(trigger ? { state: inspectionLinkState } : {}),
+        });
+      }
+    : undefined;
+  const inspectedTool = call?.kind === 'tool' ? shown?.toolCalls[call.callId] : undefined;
+  const changeCount =
+    inspectedTool &&
+    inspectedTool.executionId === call?.executionId &&
+    openCall &&
+    search.atSeq === undefined
+      ? callChanges(inspectedTool, evidence)
+      : 0;
   const openRecord = (eventId: string) =>
     setSearch({
       event: eventId,
@@ -428,7 +592,16 @@ function RunWorkspace({
   const body = useRef<HTMLDivElement>(null);
   const wide = useContainerAtLeast(body, 640 + 360);
   const [detail, setDetail] = useState('overview');
+  const [infoOpen, setInfoOpen] = useState<string[]>([]);
+  const observation = useTranslations('Observation');
+  const review = useTranslations('ReviewScope');
   const trigger = useRef<HTMLElement | null>(null);
+  const replayFocus = useRef<'entering' | 'inside' | 'returning' | null>(null);
+  const replayOrigin = useRef<{
+    runId: string;
+    search: RunDetailSearch;
+    panel: typeof panel;
+  } | null>(null);
   const detailsButton = useRef<HTMLButtonElement>(null);
   const response = useRef<HTMLDivElement>(null);
   const detailPane = useRef<HTMLElement>(null);
@@ -479,10 +652,17 @@ function RunWorkspace({
   // Beside an operable conversation the response area never shows: the conversation's needed-now
   // tray answers there (features/execution-monitor.md).
   const operable = conversation === 'operable';
+  const snapshot =
+    !trace && operable && !viewsBeside && search.atSeq === undefined && !search.event;
+  const showView = (id: string) => {
+    setView(id);
+    if (operable && !trace) setViewsBeside(true);
+  };
   const sideShown =
     !documentOpen &&
     !steeringOpen &&
     panel !== 'closed' &&
+    (panel !== 'call' || call !== null) &&
     (panel !== 'approval' || (responding && !operable));
   // The response area beside the run is on screen: it is the one way to respond there, so the
   // header's state names the wait without a second Respond.
@@ -499,11 +679,9 @@ function RunWorkspace({
     if (hasOutput) markRunReviewed();
   }, [hasOutput]);
   const executionNodeId = execution ? (shown?.executions[execution]?.nodeId ?? null) : null;
-  const routedExecution = useRef(execution);
-  useEffect(() => {
-    // Only navigation selects an inspector. Replayed data and local close/list changes do not.
-    if (routedExecution.current === execution) return;
-    routedExecution.current = execution;
+  const [routedExecution, setRoutedExecution] = useState(execution);
+  if (routedExecution !== execution) {
+    setRoutedExecution(execution);
     if (execution) {
       setPanel('selection');
       setSelectedNodeId(executionNodeId);
@@ -512,7 +690,7 @@ function RunWorkspace({
     } else {
       setPanel((current) => (current === 'selection' ? 'closed' : current));
     }
-  }, [execution, executionNodeId, listedNodeId]);
+  }
   useEffect(() => {
     if (panel === 'approval' && !responding) setPanel('closed');
   }, [panel, responding]);
@@ -530,7 +708,10 @@ function RunWorkspace({
       const record = root.current;
       (
         record?.querySelector<HTMLElement>('[data-run-title]') ??
-        record?.querySelector<HTMLElement>('[data-run-view-row] [role="tab"][aria-selected="true"]')
+        record?.querySelector<HTMLElement>(
+          '[data-run-view-row]:not([hidden]) [role="tab"][aria-selected="true"]',
+        ) ??
+        detailsButton.current
       )?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
@@ -620,6 +801,7 @@ function RunWorkspace({
   };
   const chooseExecution = (id: string, origin = activeElement()) => {
     rememberTrigger(origin);
+    setCall(null);
     const nodeId = shown?.executions[id]?.nodeId ?? null;
     setSelectedNodeId(nodeId);
     setListedNodeId((current) => (current === nodeId ? current : null));
@@ -638,6 +820,17 @@ function RunWorkspace({
     setSearch({ result: id, view: undefined, artifact: undefined });
     requestAnimationFrame(() => documentPane.current?.focus({ preventScroll: true }));
   };
+  const chooseCall = (chosen: TraceCall, origin = activeElement()) => {
+    rememberTrigger(origin);
+    setSteeringOpen(false);
+    setCall({ executionId: chosen.executionId, kind: chosen.kind, callId: chosen.callId });
+    setListedNodeId(null);
+    setSelectedNodeId(null);
+    if (execution || artifact || result || search.view)
+      setSearch({ execution: undefined, artifact: undefined, result: undefined, view: undefined });
+    setPanel('call');
+    requestAnimationFrame(() => detailPane.current?.focus({ preventScroll: true }));
+  };
   const closeDocument = () => {
     setSearch({ artifact: undefined, result: undefined, view: undefined });
     requestAnimationFrame(() => {
@@ -655,8 +848,9 @@ function RunWorkspace({
     // execution takes no instruction any more.
     requestAnimationFrame(() =>
       (
-        steeringPane.current?.querySelector<HTMLElement>('textarea:not([disabled])') ??
-        steeringPane.current
+        steeringPane.current?.querySelector<HTMLElement>(
+          '[data-steering-target]:not([hidden]) textarea:not([disabled])',
+        ) ?? steeringPane.current
       )?.focus({ preventScroll: true }),
     );
   };
@@ -665,12 +859,15 @@ function RunWorkspace({
     requestAnimationFrame(() =>
       (steeringTrigger.current?.isConnected
         ? steeringTrigger.current
-        : detailsButton.current
+        : panel === 'call' && call
+          ? detailPane.current
+          : detailsButton.current
       )?.focus(),
     );
   };
   const closeDetail = () => {
     setListedNodeId(null);
+    setCall(null);
     setPanel('closed');
     setSearch({ execution: undefined, artifact: undefined });
     requestAnimationFrame(() =>
@@ -716,6 +913,23 @@ function RunWorkspace({
       <span className="@max-[36rem]/run-views:sr-only">{m('runInfo')}</span>
     </Button>
   );
+  const openInfo = (section: ObservationSection) => {
+    rememberTrigger();
+    setSteeringOpen(false);
+    setSearch({ artifact: undefined, result: undefined, view: undefined });
+    setPanel('run');
+    setDetail(section === 'usage' ? 'usage' : 'overview');
+    if (section !== 'usage')
+      setInfoOpen((open) => (open.includes(section) ? open : [...open, section]));
+    requestAnimationFrame(() => {
+      const target =
+        section === 'usage'
+          ? detailPane.current?.querySelector<HTMLElement>('[data-run-usage]')
+          : detailPane.current?.querySelector<HTMLElement>(`[data-run-info="${section}"] button`);
+      target?.scrollIntoView({ block: 'nearest' });
+      (target ?? detailPane.current)?.focus({ preventScroll: true });
+    });
+  };
   const respond = () => {
     if (respondElsewhere) {
       respondElsewhere();
@@ -736,9 +950,47 @@ function RunWorkspace({
     search.atSeq !== undefined,
     embedded ? sessionId : null,
   );
+  const replay =
+    projection && !past && (trace || TERMINAL_RUN_STATUSES.has(projection.status)) ? (
+      <Button
+        variant="tertiary"
+        size="compact"
+        leadingIcon={Play}
+        ref={(button) => {
+          if (!button || replayFocus.current === 'entering') return;
+          if (replayFocus.current === 'returning') button.focus();
+          replayFocus.current = null;
+        }}
+        onClick={() => {
+          replayFocus.current = 'entering';
+          replayOrigin.current = { runId, search, panel };
+          setPanel('closed');
+          setSteeringOpen(false);
+          setSearch({
+            atSeq: 0,
+            event: undefined,
+            execution: undefined,
+            artifact: undefined,
+            result: undefined,
+            view: undefined,
+          });
+        }}
+      >
+        {m('timePoint.replay')}
+      </Button>
+    ) : null;
   return (
     <div ref={root} className="@container flex h-full min-h-0 flex-col" data-testid="run-monitor">
       {notice}
+      {trace && tabSelected && sessionId ? (
+        <div className="empty:hidden px-3 pt-1">
+          <InspectionReturn
+            target={inspectionTarget('trace', sessionId, runId)}
+            to="comparison"
+            compare={search.compare}
+          />
+        </div>
+      ) : null}
       <RunHeader
         recoveryLine={recoveryRecord.line}
         session={session}
@@ -766,6 +1018,7 @@ function RunWorkspace({
       ) : null}
       {projection?.forkedFrom ? (
         <RunForkOrigin
+          sessionId={sessionId}
           runId={projection.runId}
           originRunId={projection.forkedFrom.runId}
           step={nameOf(projection.forkedFrom.nodeId)}
@@ -774,6 +1027,7 @@ function RunWorkspace({
         />
       ) : projection?.branchedFrom?.artifactVersionId === null ? (
         <RunForkOrigin
+          sessionId={sessionId}
           runId={projection.runId}
           originRunId={projection.branchedFrom.runId}
           step={null}
@@ -786,8 +1040,23 @@ function RunWorkspace({
           session={session}
           atSeq={search.atSeq}
           history={past.history}
+          active={tabSelected}
           onMove={(atSeq) => setSearch({ atSeq }, { replace: true })}
-          onLive={() => setSearch({ atSeq: undefined })}
+          playRef={(button) => {
+            if (button && replayFocus.current === 'entering') {
+              replayFocus.current = 'inside';
+              button.focus();
+            }
+          }}
+          onLive={() => {
+            replayFocus.current = replayFocus.current === 'inside' ? 'returning' : null;
+            const origin = replayOrigin.current;
+            replayOrigin.current = null;
+            if (origin?.runId === runId) {
+              setPanel(origin.panel);
+              setSearch({ ...origin.search, atSeq: undefined });
+            } else setSearch({ atSeq: undefined });
+          }}
         />
       ) : null}
       <div ref={body} className="flex min-h-0 flex-1">
@@ -816,7 +1085,7 @@ function RunWorkspace({
                   runId={runId}
                   sessionId={sessionId}
                   onReviewEffects={() => {
-                    setView('events');
+                    showView('events');
                     setSearch({
                       view: undefined,
                       execution: undefined,
@@ -835,14 +1104,89 @@ function RunWorkspace({
             <RunDisplayProvider snapshot={past?.snapshot ?? null}>
               <RunViews
                 {...(past ? {} : { runId })}
-                view={view}
+                groups={[
+                  {
+                    id: 'trace',
+                    label: m('traceView'),
+                    views: ['summary', 'time', 'time-tasks'],
+                  },
+                  {
+                    id: 'structure',
+                    label: m('structureView'),
+                    views: ['flow', 'graph', 'rounds'],
+                  },
+                ]}
+                view={view ?? (trace ? 'summary' : 'flow')}
                 onViewChange={(id) => {
-                  setView(id);
+                  showView(id);
                   if (search.event && id !== 'events')
                     setSearch({ event: undefined }, { replace: true });
                 }}
-                visible={!documentOpen && !steeringOpen && (wide || !sideShown)}
-                trailing={runInfo}
+                visible={!snapshot && !documentOpen && !steeringOpen && (wide || !sideShown)}
+                cover={
+                  snapshot
+                    ? {
+                        row: (
+                          <>
+                            <RunCounts session={session} runId={runId} onOpen={openInfo} />
+                            {runInfo}
+                            {onOpenTrace ? (
+                              <Button
+                                variant="secondary"
+                                className="ml-auto shrink-0"
+                                data-testid="open-trace"
+                                onClick={onOpenTrace}
+                              >
+                                {summary('openTrace')}
+                              </Button>
+                            ) : null}
+                            {wide || !sideShown ? replay : null}
+                          </>
+                        ),
+                        body: (
+                          <RunSummary
+                            bundle={resultBundle}
+                            onReviewChanges={reviewChanges}
+                            compact
+                            trace={readTrace()}
+                            projection={projection}
+                            events={events}
+                            definition={definition}
+                            prices={prices}
+                            selectedExecution={
+                              panel === 'selection' && sideShown ? execution : undefined
+                            }
+                            onSelectExecution={chooseExecution}
+                            onSelectCall={chooseCall}
+                            onOpenUsage={() => openInfo('usage')}
+                          >
+                            <RunResultVersions
+                              bare
+                              session={session}
+                              onOpenResult={openResult}
+                              onOpenArtifact={openArtifact}
+                            />
+                          </RunSummary>
+                        ),
+                      }
+                    : undefined
+                }
+                trailing={
+                  past ? (
+                    runInfo
+                  ) : (
+                    <span className="flex items-center gap-2">
+                      <RunCounts
+                        session={session}
+                        runId={runId}
+                        onOpen={openInfo}
+                        failedOnly={panel === 'run' && sideShown}
+                      />
+                      {wide || !sideShown ? replay : null}
+                      {runInfo}
+                    </span>
+                  )
+                }
                 // A result or a step result is read under the view row, Results shown as chosen;
                 // choosing a view, Results included, closes it and shows that view. Without room
                 // for both, the side the reading covered closes too, so the chosen view shows.
@@ -870,6 +1214,11 @@ function RunWorkspace({
                       className="min-h-0 flex-1 overflow-auto p-6 outline-none"
                       aria-label={m('results')}
                     >
+                      {snapshot && documentOpen && !artifact ? (
+                        <Button variant="ghost" className="mb-3 -ml-2" onClick={closeDocument}>
+                          {m('backToWork')}
+                        </Button>
+                      ) : null}
                       {documentOpen ? (
                         artifact ? (
                           <ArtifactViewer
@@ -893,6 +1242,35 @@ function RunWorkspace({
                   ),
                 }}
                 views={[
+                  {
+                    id: 'summary',
+                    label: m('overview'),
+                    testId: 'run-summary-tab',
+                    render: () => (
+                      <RunSummary
+                        bundle={resultBundle}
+                        onReviewChanges={reviewChanges}
+                        trace={readTrace()}
+                        projection={shown}
+                        events={shownEvents}
+                        definition={definition}
+                        prices={prices}
+                        {...(replayRecord ? { replayAt: Date.parse(replayRecord.recordedAt) } : {})}
+                        selectedExecution={
+                          panel === 'selection' && sideShown ? execution : undefined
+                        }
+                        selectedCall={sideShown ? call : null}
+                        onSelectExecution={chooseExecution}
+                        onSelectCall={chooseCall}
+                        onOpenUsage={() => openInfo('usage')}
+                        actions={
+                          trace && sessionId && !past ? (
+                            <TraceCompare sessionId={sessionId} runId={runId} />
+                          ) : null
+                        }
+                      />
+                    ),
+                  },
                   {
                     id: 'flow',
                     label: m('flow'),
@@ -1026,20 +1404,21 @@ function RunWorkspace({
                       />
                     ),
                   },
-                  {
-                    id: 'time',
-                    label: m('time'),
+                  ...(['agents', 'tasks'] as const).map((group) => ({
+                    id: group === 'tasks' ? 'time-tasks' : 'time',
+                    label: group === 'agents' ? m('byAgent') : m('byTask'),
                     render: () => (
                       <RunTimeChart
                         events={shownEvents}
                         projection={shown}
                         definition={definition}
+                        group={group}
                         {...(replayRecord ? { replayAt: Date.parse(replayRecord.recordedAt) } : {})}
                         selected={execution}
                         onSelect={chooseExecution}
                       />
                     ),
-                  },
+                  })),
                   {
                     id: 'events',
                     label: `${m('events')} ${events.length}`,
@@ -1055,13 +1434,7 @@ function RunWorkspace({
                             if (search.event && seq !== eventSeq)
                               setSearch({ event: undefined }, { replace: true });
                           }}
-                          onViewAt={(atSeq) => {
-                            setView('flow');
-                            setSearch(
-                              { atSeq, event: undefined },
-                              past ? { replace: true } : undefined,
-                            );
-                          }}
+                          onViewAt={viewAt}
                           onOpenExecution={(id) => chooseExecution(id)}
                           onOpenArtifact={(id) => openArtifact(id)}
                         />
@@ -1095,7 +1468,7 @@ function RunWorkspace({
                 {m('backToWork')}
               </Button>
               {[...steeringTargets].map((id) => (
-                <div key={id} hidden={id !== steeringId}>
+                <div key={id} data-steering-target={id} hidden={id !== steeringId}>
                   <RunInstructions session={session} executionId={id} />
                 </div>
               ))}
@@ -1130,11 +1503,13 @@ function RunWorkspace({
                   >
                     {panel === 'run'
                       ? m('runInfo')
-                      : (selected?.nodeLabel ??
-                        (listedNodeId && definition.nodes.some((node) => node.id === listedNodeId)
-                          ? nameOf(listedNodeId)
-                          : null) ??
-                        m('details'))}
+                      : panel === 'call' && call
+                        ? nameCall(call)
+                        : (selected?.nodeLabel ??
+                          (listedNodeId && definition.nodes.some((node) => node.id === listedNodeId)
+                            ? nameOf(listedNodeId)
+                            : null) ??
+                          m('details'))}
                   </h2>
                   {panel === 'selection' && execution && shown?.executions[execution] ? (
                     <div className="text-caption text-muted-foreground">
@@ -1142,7 +1517,10 @@ function RunWorkspace({
                     </div>
                   ) : null}
                 </div>
-                {closeDetails}
+                <div className="flex shrink-0 items-center gap-1">
+                  {!wide && sideShown ? replay : null}
+                  {closeDetails}
+                </div>
               </div>
             )}
             <div hidden={panel !== 'approval'}>
@@ -1214,9 +1592,20 @@ function RunWorkspace({
                         definition={definition}
                         request={request}
                         beside={operable}
+                        modelRequestsUnobserved={
+                          evidence?.levels.modelRequests.level === 'unobserved'
+                        }
                       />
+                      {past || !sharedState ? null : (
+                        <ObservationLine observation={sharedState} data-run-info="reads" />
+                      )}
                       {/* Run info's parts open independently, as one kind of row. */}
-                      <Accordion type="multiple" className="w-full">
+                      <Accordion
+                        type="multiple"
+                        className="w-full"
+                        value={infoOpen}
+                        onValueChange={setInfoOpen}
+                      >
                         <RunCriteria
                           session={session}
                           sessionId={sessionId}
@@ -1237,6 +1626,39 @@ function RunWorkspace({
                             </AccordionContent>
                           </AccordionItem>
                         ) : null}
+                        {past || !evidence || sharedState ? null : (
+                          <>
+                            <AccordionItem value="reads" data-run-info="reads">
+                              <AccordionTrigger>
+                                {observation(
+                                  evidence.reported?.writes
+                                    ? 'sections.fileActivity'
+                                    : 'sections.reads',
+                                )}
+                              </AccordionTrigger>
+                              <AccordionContent>
+                                <ObservedReads evidence={evidence} />
+                              </AccordionContent>
+                            </AccordionItem>
+                            <AccordionItem value="commands" data-run-info="commands">
+                              <AccordionTrigger>
+                                {observation('sections.commands')}
+                              </AccordionTrigger>
+                              <AccordionContent>
+                                <ObservedCommands
+                                  evidence={evidence}
+                                  {...(openCall && projection
+                                    ? {
+                                        callOf: (command) =>
+                                          commandCall(projection.toolCalls, command),
+                                        onOpenCall: openCall,
+                                      }
+                                    : {})}
+                                />
+                              </AccordionContent>
+                            </AccordionItem>
+                          </>
+                        )}
                         {past ? null : (
                           <>
                             <AccordionItem value="settings">
@@ -1263,6 +1685,59 @@ function RunWorkspace({
                       <UsageInspector session={session} prices={prices} headed={false} />
                     </TabPanel>
                   </Tabs>
+                ) : null}
+                {panel === 'call' && call && shown ? (
+                  <TraceCallInspector
+                    call={call}
+                    trace={readTrace()}
+                    projection={shown}
+                    events={shownEvents}
+                    definition={definition}
+                    progressText={progressText}
+                    output={
+                      outputRef
+                        ? {
+                            readable: readableOutput(outputRef),
+                            ...(outputText === undefined || shown.artifacts[outputRef]?.media
+                              ? {}
+                              : { text: outputText }),
+                            open: () => openArtifact(outputRef),
+                          }
+                        : null
+                    }
+                    changes={
+                      changeCount && openCall && sessionId
+                        ? {
+                            name: review('reviewCallChanges'),
+                            files: workspaces ? (
+                              <TraceCallFiles
+                                workspaces={workspaces}
+                                sessionId={sessionId}
+                                runId={runId}
+                                toolCallId={call.callId}
+                              />
+                            ) : (
+                              <p className="text-caption text-muted-foreground">
+                                {review('fileEvidenceUnavailable')}
+                              </p>
+                            ),
+                            anchor: (el) => {
+                              if (tabSelected)
+                                restoreInspection(
+                                  inspectionTarget('call', sessionId, runId, call.callId),
+                                  el,
+                                );
+                            },
+                            open: (el) => openCall(call.callId, el),
+                          }
+                        : null
+                    }
+                    onSteer={canSteerCall ? () => openSteering(call.executionId) : undefined}
+                    onOpenExecution={() => chooseExecution(call.executionId)}
+                    onOpenRecord={
+                      call.eventId ? () => openRecord(call.eventId as string) : undefined
+                    }
+                  />
                 ) : null}
                 {panel === 'selection' && selected && sessionId && !past ? (
                   <ExecutionEvidence
@@ -1303,6 +1778,21 @@ function RunWorkspace({
                         executionId={selected.executionId}
                         onOpenArtifact={openArtifact}
                         failureShown={Boolean(failedError)}
+                        releasedAt={releasedAt}
+                        onTimePoint={viewAt}
+                        {...(openCall
+                          ? {
+                              callChanges: (toolCallId: string) =>
+                                callChanges(shown?.toolCalls[toolCallId], evidence),
+                              onOpenCall: openCall,
+                            }
+                          : {})}
+                        {...(workspaces
+                          ? {
+                              readContext: (checkpointId: string) =>
+                                workspaces.runtimeCheckpointContext(runId, checkpointId),
+                            }
+                          : {})}
                         {...(harnesses
                           ? {
                               readSkillBody: (key) =>
@@ -1644,14 +2134,17 @@ function RunFacts({
   definition,
   request,
   beside,
+  modelRequestsUnobserved,
 }: {
   session: RunSessionStore;
   definition: CorralDefinition;
   request: string | null;
   beside: boolean;
+  modelRequestsUnobserved: boolean;
 }) {
   const t = useTranslations('RunPage');
   const tr = useTranslations('Run');
+  const observation = useTranslations('Observation');
   const format = useFormatter();
   const projection = useRunDisplay(session, (s) => s.projection);
   const events = useRunDisplay(session, (s) => s.events);
@@ -1672,7 +2165,7 @@ function RunFacts({
   const tasks = Object.values(projection.tasks);
   const calls = Object.values(projection.toolCalls);
   const requests = Object.values(projection.modelCalls);
-  const inFlight = requests.filter((c) => !c.finished).length;
+  const inFlight = modelRequestsUnobserved ? 0 : requests.filter((c) => !c.finished).length;
   const ended = TERMINAL_RUN_STATUSES.has(projection.status);
   const loops = definition.nodes.flatMap((node) => {
     if (node.type !== 'loop' || !projection.loopIterations[node.id]?.length) return [];
@@ -1750,7 +2243,7 @@ function RunFacts({
           {request}
         </p>
       ) : null}
-      <p data-run-meta className="flex flex-wrap items-center gap-2">
+      <div data-run-meta className="flex flex-wrap items-center gap-2">
         <span>{team}</span>
         {projection.startedAt ? (
           <time dateTime={projection.startedAt}>
@@ -1762,9 +2255,14 @@ function RunFacts({
             })}
           </time>
         ) : null}
-        <span className="break-all font-mono">{projection.runId}</span>
-        <CopyRunId runId={projection.runId} />
-      </p>
+        <details className="min-w-0">
+          <summary className="cursor-pointer">{t('runId')}</summary>
+          <div className="flex items-center gap-1">
+            <span className="break-all font-mono">{projection.runId}</span>
+            <CopyRunId runId={projection.runId} />
+          </div>
+        </details>
+      </div>
       {marks.length ? <ToolStack tools={marks} max={5} size={20} /> : null}
       <p data-run-stats className="flex flex-wrap items-center gap-2 tabular-nums">
         <span>
@@ -1774,7 +2272,11 @@ function RunFacts({
           })}
         </span>
         <span>{t('stats.toolCalls', { count: calls.length })}</span>
-        <span>{t('stats.modelRequests', { count: requests.length })}</span>
+        <span>
+          {modelRequestsUnobserved
+            ? `${observation('modelRequests')} ${observation('unobserved')}`
+            : t('stats.modelRequests', { count: requests.length })}
+        </span>
       </p>
       {beside ? null : <RunPermission events={events} className="text-foreground" />}
       <MetaLine items={progress} />

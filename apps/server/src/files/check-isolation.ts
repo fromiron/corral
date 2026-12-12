@@ -60,7 +60,7 @@ export async function isolatedCheckLaunch(
   directory: string,
   executable: string,
   argv: string[],
-  commandOptions?: { cwd: string },
+  commandOptions?: { cwd: string; environment?: Record<string, string> },
 ) {
   if (process.platform !== 'linux' || !existsSync('/usr/bin/bwrap'))
     throw new Error('Linux check isolation requires bubblewrap; no fallback was started');
@@ -136,6 +136,11 @@ export async function isolatedCheckLaunch(
       '--setenv',
       'NPM_CONFIG_GLOBALCONFIG',
       '/home/check/global-npmrc',
+      ...Object.entries(commandOptions?.environment ?? {}).flatMap(([name, value]) => [
+        '--setenv',
+        name,
+        value,
+      ]),
       '--chdir',
       resolve('/workspace', commandOptions?.cwd ?? '.'),
       '--',

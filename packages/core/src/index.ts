@@ -27,6 +27,7 @@ export {
   laterCompletionBoundary,
 } from './completion-cursor.ts';
 export * from './config.ts';
+export { encodeContextCheckpoint } from './context-checkpoint.ts';
 export * from './conversation-goal.ts';
 export {
   Coordinator,
@@ -49,6 +50,7 @@ export {
   ToolRefusal,
   ToolTerminationUnconfirmed,
 } from './coordinator.ts';
+export { isSecretName } from './credential-file.ts';
 export { definitionHash, sha256Hex } from './definition-hash.ts';
 export * from './directive-carry.ts';
 export * from './evaluation.ts';
@@ -57,6 +59,7 @@ export * from './fuzzy.ts';
 export * from './history.ts';
 export * from './interactions.ts';
 export * from './limits.ts';
+export * from './line-diff.ts';
 export {
   type AgentImportDraft,
   type AgentImportProfile,
@@ -82,6 +85,15 @@ export {
   meetingDecisionBrief,
   meetingNoteLine,
 } from './meeting-board.ts';
+export {
+  type MeetingBudgetPolicy,
+  type MeetingBudgetState,
+  type MeetingBudgetStop,
+  type MeetingBudgetStore,
+  MeetingBudgets,
+  type ReserveNote,
+  simulatedNote,
+} from './meeting-budget.ts';
 export { revisedMeetingCriteria } from './meeting-criteria.ts';
 export {
   activeMeetingDecision,
@@ -106,6 +118,7 @@ export {
 export * from './model-label.ts';
 export type { PartialOutput, RuntimeSnapshot } from './partial-output.ts';
 export * from './plan-compiler.ts';
+export * from './pr-block.ts';
 export * from './profile-context.ts';
 export * from './projection.ts';
 export * from './pull-request-watch.ts';
@@ -117,6 +130,7 @@ export { reviewCriteriaHash } from './review-recipe.ts';
 export * from './role-prompt.ts';
 export * from './run-plan.ts';
 export * from './run-stats.ts';
+export * from './run-verdict.ts';
 export * from './runner.ts';
 export * from './session-runs.ts';
 export { type SharedOutriderTarget, sharedOutriderTargets } from './shared-outrider.ts';

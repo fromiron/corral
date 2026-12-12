@@ -151,73 +151,80 @@ describe('worker in a child process', () => {
     expect(request?.outcome).toBe('unknown');
   }, 30_000);
 
-  it('keeps the HTTP failure cause from a real worker without persisting provider response details', async () => {
-    let requests = 0;
-    const endpoint = createServer((request, response) => {
-      request.resume();
-      request.on('end', () => {
-        requests += 1;
-        response.writeHead(500, { 'content-type': 'application/json', 'retry-after': '0' });
-        response.end(
-          JSON.stringify({
-            error: {
-              message:
-                'credential=opaque-provider-secret body=private-user-text /home/private/input.md',
+  it.each([
+    [500, 1],
+    [503, 3],
+  ])(
+    'keeps HTTP %i private and limits a real worker to %i request(s)',
+    async (status, attempts) => {
+      let requests = 0;
+      const endpoint = createServer((request, response) => {
+        request.resume();
+        request.on('end', () => {
+          requests += 1;
+          response.writeHead(status, { 'content-type': 'application/json', 'retry-after': '0' });
+          response.end(
+            JSON.stringify({
+              error: {
+                message:
+                  'credential=opaque-provider-secret body=private-user-text /home/private/input.md',
+              },
+            }),
+          );
+        });
+      });
+      await new Promise<void>((resolve) => endpoint.listen(0, '127.0.0.1', resolve));
+      const address = endpoint.address();
+      if (!address || typeof address === 'string') throw new Error('Missing local endpoint port');
+      const spec = {
+        name: 'Local failure',
+        baseUrl: `http://127.0.0.1:${address.port}/v1`,
+        keyless: true,
+        models: [{ id: 'fixture', contextWindow: 8000, maxOutput: 512, reasoning: false }],
+      };
+      const models = builtinModels();
+      models.setProvider(endpointProvider('local', spec));
+      const model = models.getModel('local', 'fixture');
+      if (!model) throw new Error('Missing fixture model');
+      try {
+        const transport = new InProcessTransport(
+          new Coordinator({
+            clock: new FakeClock(),
+            ids: new SequentialIdFactory(),
+            agents: new PiAgentAdapter({
+              spawn: () =>
+                modelBridgeChannel(
+                  processChannel(WORKER_ENTRY, { env: { CORRAL_MODEL_BRIDGE: '1' } }),
+                  { model, streamFn: (...args) => models.streamSimple(...args) },
+                ),
+              credentials: async () => null,
+              endpoint: () => spec,
+            }),
+            models: {
+              resolve: (profile) => ({
+                ok: true,
+                snapshot: { profile, provider: 'local', modelId: 'fixture', auth: 'api_key' },
+              }),
             },
           }),
         );
-      });
-    });
-    await new Promise<void>((resolve) => endpoint.listen(0, '127.0.0.1', resolve));
-    const address = endpoint.address();
-    if (!address || typeof address === 'string') throw new Error('Missing local endpoint port');
-    const spec = {
-      name: 'Local failure',
-      baseUrl: `http://127.0.0.1:${address.port}/v1`,
-      keyless: true,
-      models: [{ id: 'fixture', contextWindow: 8000, maxOutput: 512, reasoning: false }],
-    };
-    const models = builtinModels();
-    models.setProvider(endpointProvider('local', spec));
-    const model = models.getModel('local', 'fixture');
-    if (!model) throw new Error('Missing fixture model');
-    try {
-      const transport = new InProcessTransport(
-        new Coordinator({
-          clock: new FakeClock(),
-          ids: new SequentialIdFactory(),
-          agents: new PiAgentAdapter({
-            spawn: () =>
-              modelBridgeChannel(
-                processChannel(WORKER_ENTRY, { env: { CORRAL_MODEL_BRIDGE: '1' } }),
-                { model, streamFn: (...args) => models.streamSimple(...args) },
-              ),
-            credentials: async () => null,
-            endpoint: () => spec,
-          }),
-          models: {
-            resolve: (profile) => ({
-              ok: true,
-              snapshot: { profile, provider: 'local', modelId: 'fixture', auth: 'api_key' },
-            }),
-          },
-        }),
-      );
-      const { final } = await run(transport);
-      expect(final.status).toBe('failed');
-      expect(Object.values(final.executions)[0]?.error).toBe(
-        'the model request failed: HTTP 500 (SERVER)',
-      );
-      expect(JSON.stringify(final)).not.toMatch(
-        /opaque-provider-secret|private-user-text|\/home\//,
-      );
-      expect(requests).toBe(3);
-    } finally {
-      await new Promise<void>((resolve, reject) =>
-        endpoint.close((error) => (error ? reject(error) : resolve())),
-      );
-    }
-  }, 30_000);
+        const { final } = await run(transport);
+        expect(final.status).toBe('failed');
+        expect(Object.values(final.executions)[0]?.error).toBe(
+          `the model request failed: HTTP ${status} (SERVER)`,
+        );
+        expect(JSON.stringify(final)).not.toMatch(
+          /opaque-provider-secret|private-user-text|\/home\//,
+        );
+        expect(requests).toBe(attempts);
+      } finally {
+        await new Promise<void>((resolve, reject) =>
+          endpoint.close((error) => (error ? reject(error) : resolve())),
+        );
+      }
+    },
+    30_000,
+  );
 
   it('the production worker entry loads pi-ai, says ready, and refuses an unknown model', async () => {
     const channel = processChannel(WORKER_ENTRY);
@@ -313,18 +320,30 @@ describe('worker in a child process', () => {
         writer.stepInstruction = stepInstruction;
         const deliveries: { role: number; step: number }[] = [];
         let calls = 0;
+        const claimDeclarations: boolean[] = [];
         const payloadHashes: string[] = [];
+        const replayBoundaries: {
+          compaction: boolean;
+          historicalResult: boolean;
+          historicalOnly: boolean;
+        }[] = [];
         endpoint.setReply((body) => {
           payloadHashes.push(createHash('sha256').update(canonicalJson(body)).digest('hex'));
           const payload = JSON.stringify(body);
+          const boundary = {
+            compaction: payload.includes('internal context-compaction, not an execution turn'),
+            historicalResult: payload.includes('Historical result before interruption.'),
+            historicalOnly: payload.includes('Earlier messages are historical context only'),
+          };
+          replayBoundaries.push(boundary);
+          if (boundary.compaction) return 'Short checkpoint of historical material.';
           deliveries.push({
             role: payload.split(role.prompt).length - 1,
             step: payload.split(stepInstruction).length - 1,
           });
           calls += 1;
+          claimDeclarations.push(payload.includes('"name":"report_claims"'));
           if (sdk) expect(payload).toContain(skillText);
-          expect(payload).toContain('Historical result before interruption.');
-          expect(payload).toContain('Earlier messages are historical context only');
           if (withImage) expect(payload).toContain(`data:image/png;base64,${image.data}`);
           const written = [...payload.matchAll(/artv_[A-Za-z0-9]+/g)].at(-1)?.[0];
           if (calls === 1)
@@ -492,6 +511,13 @@ describe('worker in a child process', () => {
         });
         const runId = result.runId!;
         const final = await waitForProjection(transport, runId, settled);
+        expect(replayBoundaries.length).toBeGreaterThan(0);
+        for (const boundary of replayBoundaries)
+          expect(boundary).toEqual({
+            compaction: false,
+            historicalResult: true,
+            historicalOnly: true,
+          });
         expect(final.status).toBe('succeeded');
         expect(
           Object.values(final.toolCalls).filter((tool) => tool.name === 'write_artifact'),
@@ -509,6 +535,14 @@ describe('worker in a child process', () => {
           await Promise.resolve();
           stop();
           expect(JSON.stringify(events)).not.toContain(stepInstruction);
+          if (!sdk && withImage) {
+            const declarationEvidence = events
+              .filter((event) => event.type === 'model.request_prepared')
+              .map((event) => event.payload.claimReportOffered ?? false);
+            expect(claimDeclarations.slice(0, 2)).toEqual([true, false]);
+            expect(declarationEvidence).toEqual(claimDeclarations);
+            expect(events.some((event) => event.type === 'context.compaction_changed')).toBe(false);
+          }
           const records = events.filter((event) => event.type === 'model.request_recorded');
           expect(records.length).toBeGreaterThan(0);
           expect(

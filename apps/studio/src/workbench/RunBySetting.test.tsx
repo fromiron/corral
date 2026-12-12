@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
-import { RunBySetting, runnerChoice } from './RunBySetting.tsx';
+import { RunBySetting } from './RunBySetting.tsx';
 
 const agents = vi.hoisted(() => ({ list: [] as unknown[] }));
 vi.mock('../services.tsx', () => ({
@@ -53,10 +53,8 @@ const agent = (extra: Partial<ExternalAgentView>): ExternalAgentView => ({
   preset: 'codex-acp',
   command: ['codex-acp'],
   protocol: 'acp-v1',
-  accessLevel: 'read_only',
   probeState: 'ready',
   detectedVersion: '0.9.1',
-  writeCheckPassed: null,
   lastCheckedAt: null,
   diagnostics: null,
   authMethods: 'none',
@@ -72,36 +70,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('offers an agent only where Corral can hold what it does', () => {
-  const reader = agent({});
-  const writer = agent({
-    accessLevel: 'brokered_write',
-    writeCheckPassed: { version: '0.9.1', checkedAt: '2026-12-06T00:00:00Z' },
-  });
-  const unproven = agent({
-    accessLevel: 'brokered_write',
-    writeCheckPassed: { version: '0.8.0', checkedAt: '2026-12-06T00:00:00Z' },
-  });
-  expect(runnerChoice(reader, true)).toEqual({ disabled: false, reason: null });
-  expect(runnerChoice(reader, false)).toEqual({ disabled: true, reason: 'reviewOnly' });
-  expect(runnerChoice(unproven, false)).toEqual({ disabled: true, reason: 'reviewOnly' });
-  expect(runnerChoice(writer, false)).toEqual({ disabled: false, reason: null });
-  expect(runnerChoice(agent({ probeState: 'not_found' }), true)).toEqual({
-    disabled: true,
-    reason: 'unavailable',
-  });
-});
+type Role = Pick<AgentRole, 'externalAgentId' | 'externalAgentConfig'>;
 
-type Role = Pick<
-  AgentRole,
-  'externalAgentId' | 'externalAgentConfig' | 'outputContract' | 'allowedWorkTools'
->;
-
-async function mount(
-  partial: Omit<Role, 'allowedWorkTools'> & Partial<Pick<Role, 'allowedWorkTools'>>,
-  onConfigChange = vi.fn(),
-) {
-  const role: Role = { allowedWorkTools: ['read_file'], ...partial };
+async function mount(role: Role, onConfigChange = vi.fn()) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
@@ -144,7 +115,7 @@ const openOptions = async (label: string) => {
 
 it('marks a role run by an external agent and ties its limits to the field', async () => {
   agents.list = [agent({})];
-  const container = await mount({ externalAgentId: 'agent_codex', outputContract: 'review' });
+  const container = await mount({ externalAgentId: 'agent_codex' });
   expect(container.textContent).toContain(messages.Provenance.unobservedArea);
   const trigger = container.querySelector<HTMLElement>('[data-slot="select-trigger"]');
   const note = document.getElementById(trigger?.getAttribute('aria-describedby') ?? '');
@@ -153,25 +124,22 @@ it('marks a role run by an external agent and ties its limits to the field', asy
 
 it('names the unobserved area on the agent choice before it is picked', async () => {
   agents.list = [agent({})];
-  await mount({ outputContract: 'review' });
+  await mount({});
   const options = await openOptions(messages.Inspector.runBy);
   const codex = options.find((option) => option.textContent?.includes('Codex ACP'));
-  expect(codex?.textContent).toContain(
-    `${messages.ExternalAgents.access.read} · ${messages.Provenance.unobservedArea}`,
-  );
+  expect(codex?.textContent).toBe(`Codex ACP${messages.Provenance.unobservedArea}`);
   expect(options.find((option) => option.textContent === 'Corral')?.textContent).not.toContain(
     messages.Provenance.unobservedArea,
   );
 });
 
-it('sets a reported model and reasoning on a review role and marks only what a run confirmed', async () => {
+it('sets a reported model and reasoning and marks only what a run confirmed', async () => {
   agents.list = [agent({})];
   const onConfigChange = vi.fn();
   const container = await mount(
     {
       externalAgentId: 'agent_codex',
       externalAgentConfig: { model: { configId: 'model', value: 'gpt-6' } },
-      outputContract: 'review',
     },
     onConfigChange,
   );
@@ -200,23 +168,34 @@ it('sets a reported model and reasoning on a review role and marks only what a r
   });
 });
 
-it('offers no agent model setting on a role that writes', async () => {
+it('offers every registered agent, whatever its check says', async () => {
   agents.list = [
-    agent({
-      accessLevel: 'brokered_write',
-      writeCheckPassed: { version: '0.9.1', checkedAt: '2026-12-06T00:00:00Z' },
-    }),
+    agent({}),
+    agent({ agentId: 'agent_missing', name: 'Missing ACP', probeState: 'not_found' }),
+    agent({ agentId: 'agent_new', name: 'New ACP', probeState: 'not_checked' }),
   ];
-  await mount({ externalAgentId: 'agent_codex', outputContract: 'draft' });
-  expect(combobox(messages.Inspector.agentModel)).toBeNull();
+  await mount({});
+  const options = await openOptions(messages.Inspector.runBy);
+  expect(
+    options.map((option) => [option.textContent, option.getAttribute('aria-disabled')]),
+  ).toEqual([
+    ['Corral', null],
+    [`Codex ACP${messages.Provenance.unobservedArea}`, null],
+    [`Missing ACP${messages.Provenance.unobservedArea}`, null],
+    [`New ACP${messages.Provenance.unobservedArea}`, null],
+  ]);
 });
 
-it('treats a review role that can write files as a writer, as the server does', async () => {
-  agents.list = [agent({})];
-  await mount({
-    externalAgentId: 'agent_codex',
-    outputContract: 'review',
-    allowedWorkTools: ['read_file', 'write_file'],
+it('selects a custom model with its source and keeps a reported duplicate only once', async () => {
+  agents.list = [agent({ customModels: ['gpt-6', 'custom-runner'] })];
+  const onConfigChange = vi.fn();
+  await mount({ externalAgentId: 'agent_codex' }, onConfigChange);
+  const models = await openOptions(messages.Inspector.agentModel);
+  expect(models.filter((option) => option.textContent === 'GPT-6')).toHaveLength(1);
+  const custom = models.find((option) => option.textContent?.includes('custom-runner'));
+  expect(custom?.textContent).toContain('User-configured');
+  await act(async () => custom?.click());
+  expect(onConfigChange).toHaveBeenLastCalledWith({
+    model: { configId: 'model', value: 'custom-runner' },
   });
-  expect(combobox(messages.Inspector.agentModel)).toBeNull();
 });

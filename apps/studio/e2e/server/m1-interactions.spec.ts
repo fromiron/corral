@@ -1,16 +1,19 @@
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { mock } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import type {
+  CompareLaunchRequest,
+  CompareLaunchResult,
+  RunEvidence,
+  RunResultBundle,
+} from '@corral/contracts';
+import { ToolRefusal } from '@corral/core';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import { collaborationCorral } from '@corral/testkit';
 import type { Page } from '@playwright/test';
-import {
-  activityBar,
-  newConversation,
-  openActivity,
-  openTextSearch,
-  requestBox,
-} from '../workbench.ts';
+import { activityBar, newConversation, openTextSearch, requestBox } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test.use({ live: true, codexLogin: true, reasoningApi: true, imageInput: true });
@@ -53,7 +56,6 @@ test('linked delegation restores the parent and points to the one answer card wi
     'source',
   ]);
   await api(page, '/projects/default/workspace', 'PUT', { path: source });
-  await api(page, '/projects/default/workspace', 'PATCH', { trusted: true });
   const {
     session: { sessionId },
   } = await api<{ session: { sessionId: string } }>(page, '/sessions', 'POST', {
@@ -215,7 +217,11 @@ test('linked delegation restores the parent and points to the one answer card wi
   await expect(question).toHaveCount(1);
   await expect(question.getByRole('button', { name: 'Remove evidence.txt' })).toBeVisible();
   await expect(question.getByRole('button', { name: 'Remove screenshot.png' })).toBeVisible();
-  await expect(page.locator(`[data-run-response="${childRun.runId}"]`)).toBeFocused();
+  await expect(
+    page
+      .locator(`[data-run-response="${childRun.runId}"] [data-question]`)
+      .getByRole('textbox', { name: 'Your answer', exact: true }),
+  ).toBeFocused();
   await question.getByRole('button', { name: 'Send answer' }).click();
   await expect(question).toHaveCount(0);
   await setPaused('resume');
@@ -341,6 +347,25 @@ for (const { scenario, committed, startupModesFailure } of [
   });
 }
 
+async function startModelComparison(page: Page) {
+  await page.getByRole('button', { name: 'Compare models', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Compare models', exact: true });
+  await dialog.getByRole('button', { name: 'Start 2 runs', exact: true }).click();
+  return dialog;
+}
+
+function comparisonRunIds(result: CompareLaunchResult, count = 2) {
+  const ids = result.sides.flatMap((side) => (side.runId ? [side.runId] : []));
+  expect(ids).toHaveLength(count);
+  expect(new Set(ids).size).toBe(count);
+  return ids;
+}
+
+const comparisonAddress = (groupId: string) => (url: URL) =>
+  url.pathname === '/compare' &&
+  url.searchParams.get('group') === groupId &&
+  !url.searchParams.has('runs');
+
 test('the composer starts the same draft on two models and opens the existing comparison', async ({
   page,
   corral,
@@ -354,20 +379,292 @@ test('the composer starts the same draft on two models and opens the existing co
   await newConversation(page);
   const prompt = 'Compare the same concise draft.';
   await requestBox(page).fill(prompt);
-  await page.getByRole('button', { name: 'Compare two models' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Compare two models' });
-  await dialog.getByRole('button', { name: 'Start both runs' }).click();
-  await dialog.getByRole('link', { name: 'Open comparison' }).click();
-  await expect(page).toHaveURL(/\/compare\?a=run_[^&]+&b=run_/);
+  const response = page.waitForResponse(
+    (item) => item.request().method() === 'POST' && item.url().endsWith('/compare-launch'),
+  );
+  const dialog = await startModelComparison(page);
+  const started = await response;
+  expect(started.status()).toBe(201);
+  const receipt: CompareLaunchResult = await started.json();
+  const runIds = comparisonRunIds(receipt);
+  await dialog.getByRole('link', { name: 'Open comparison', exact: true }).click();
+  await expect(page).toHaveURL(comparisonAddress(receipt.groupId));
   await expect(page.getByRole('heading', { name: 'Compare runs', exact: true })).toBeVisible();
   await expect(page.getByRole('main').getByText(prompt, { exact: true })).toHaveCount(1);
-  const ids = new URL(page.url()).searchParams;
-  const models = ['a', 'b'].map(
-    (key) =>
-      corral.server.coordinator.getRunSnapshot(ids.get(key) ?? '')?.definition.roles[0]
-        ?.modelProfile,
+  const models = runIds.map(
+    (id) => corral.server.coordinator.getRunSnapshot(id)?.definition.roles[0]?.modelProfile,
   );
   expect(new Set(models)).toEqual(new Set(['model-a', 'model-b']));
+});
+
+test('compares two Pi choices and a local ACP agent from the same starting tree', async ({
+  page,
+  corral,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  corral.fake?.setResponses([
+    fauxAssistantMessage('Pi answer A.'),
+    fauxAssistantMessage('Pi answer B.'),
+  ]);
+  const source = join(corral.workspace, 'mixed-comparison-source');
+  execFileSync('git', ['init', '-q', '-b', 'main', source]);
+  writeFileSync(join(source, 'note.txt'), 'The same starting file.\n');
+  execFileSync('git', ['-C', source, 'add', 'note.txt']);
+  execFileSync('git', [
+    '-C',
+    source,
+    '-c',
+    'user.name=Fixture',
+    '-c',
+    'user.email=fixture@example.test',
+    'commit',
+    '-qm',
+    'Starting files',
+  ]);
+  const tree = execFileSync('git', ['-C', source, 'rev-parse', 'HEAD^{tree}'], {
+    encoding: 'utf8',
+  }).trim();
+  await corral.open('/');
+  await api(page, '/projects/default/workspace', 'PUT', { path: source });
+  const agentName = 'Local ACP fixture';
+  const { agentId } = await api<{ agentId: string }>(page, '/external-agents', 'POST', {
+    preset: 'custom',
+    name: agentName,
+    command: [
+      process.execPath,
+      fileURLToPath(
+        new URL('../../../../packages/adapter-acp/test/acp-fixture.mjs', import.meta.url),
+      ),
+    ],
+  });
+  await newConversation(page);
+  const prompt = 'Compare these execution choices.\n@say ACP comparison answer.';
+  await requestBox(page).fill(prompt);
+  await page.getByRole('button', { name: 'Compare models', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Compare models', exact: true });
+  await dialog.getByRole('button', { name: 'Add a model', exact: true }).click();
+  await dialog.getByRole('button', { name: /^Model 3:/ }).click();
+  await page.getByRole('option', { name: new RegExp(agentName) }).click();
+  const response = page.waitForResponse(
+    (item) => item.request().method() === 'POST' && item.url().endsWith('/compare-launch'),
+  );
+  await dialog.getByRole('button', { name: 'Start 3 runs', exact: true }).click();
+  const started = await response;
+  expect(started.status()).toBe(201);
+  const result: CompareLaunchResult = await started.json();
+  const ids = comparisonRunIds(result, 3);
+  expect(result.sides.at(-1)?.externalAgent).toMatchObject({ agentId, name: agentName });
+  await expect
+    .poll(() => ids.map((runId) => corral.server.coordinator.getSnapshot(runId).projection.status))
+    .toEqual(['succeeded', 'succeeded', 'succeeded']);
+  const bundles = await Promise.all(
+    result.sides.map(({ sessionId, runId }) =>
+      api<RunResultBundle>(page, `/sessions/${sessionId}/runs/${runId}/result-bundle`),
+    ),
+  );
+  for (const bundle of bundles)
+    expect(bundle.changes).toMatchObject({ kind: 'snapshot', from: tree });
+  const external = await api<RunEvidence>(page, `/runs/${ids.at(-1)}/evidence`);
+  expect(external.levels.modelRequests.level).toBe('unobserved');
+  await expect(dialog.getByRole('link', { name: 'Open comparison', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  const group = page.getByTestId('attempt-group');
+  await expect(group.getByText('Model requests not observed', { exact: true })).toBeVisible();
+  await group.getByRole('link', { name: 'Open comparison', exact: true }).click();
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === '/compare' &&
+      url.searchParams.has('group') &&
+      url.searchParams.has('session'),
+  );
+  await expect(page.getByRole('heading', { name: 'Compare runs', exact: true })).toBeVisible();
+  await expect(
+    page.getByText(`Start files ${tree.slice(0, 7)} · Inputs`, { exact: true }),
+  ).toBeVisible();
+  const attempts = page.getByRole('table', { name: '3 attempts' });
+  const externalRow = attempts.getByRole('row', { name: new RegExp(agentName) });
+  await expect(externalRow.getByText('Model requests not observed', { exact: true })).toBeVisible();
+  await attempts
+    .getByRole('row', { name: /Test A/ })
+    .getByRole('checkbox')
+    .check();
+  await externalRow.getByRole('checkbox').check();
+  const figures = page.getByRole('table', { name: 'Run figures' });
+  await expect(
+    figures.getByRole('row', { name: /Model calls/ }).getByText('Model requests not observed', {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    page
+      .getByRole('region', { name: 'Outputs' })
+      .getByText('ACP comparison answer.', { exact: true }),
+  ).toBeVisible();
+});
+
+test('the launch dialog and original conversation open the same three attempts after a partial start', async ({
+  page,
+  corral,
+}, info) => {
+  await page.setViewportSize({ width: 1080, height: 880 });
+  corral.fake!.setResponses([
+    fauxAssistantMessage('Completed synthetic review.'),
+    fauxAssistantMessage('Completed synthetic check.'),
+  ]);
+  await corral.open('/');
+  await newConversation(page);
+  await requestBox(page).fill('Review these three alternatives.');
+  await page.getByRole('button', { name: 'Compare models', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Add a model' }).click();
+  const refuse = mock.method(
+    corral.server.coordinator,
+    'startRun',
+    () => {
+      throw new ToolRefusal('CAPABILITY_DENIED', 'Workspace setup was refused.');
+    },
+    { times: 1 },
+  );
+  let receipt: CompareLaunchResult;
+  try {
+    const sent = page.waitForResponse(
+      (r) => r.request().method() === 'POST' && r.url().endsWith('/compare-launch'),
+    );
+    await dialog.getByRole('button', { name: 'Start 3 runs' }).click();
+    receipt = await (await sent).json();
+  } finally {
+    refuse.mock.restore();
+  }
+  comparisonRunIds(receipt!, 2);
+  await expect(dialog.getByText(/Workspace setup was refused/)).toBeVisible();
+  const capture = info.outputPath('partial-start-dialog.png');
+  await dialog.screenshot({ path: capture });
+  await info.attach('partial-start-dialog', {
+    path: capture,
+    contentType: 'image/png',
+  });
+  const open = dialog.getByRole('link', { name: 'Open comparison', exact: true });
+  await expect(open).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Retry 1 unstarted run' })).toBeVisible();
+  await open.focus();
+  await open.press('Enter');
+  await expect(page).toHaveURL(comparisonAddress(receipt!.groupId));
+  const path = new URL(page.url());
+  const table = page.getByRole('table', { name: '3 attempts' });
+  await expect(table.getByText('Workspace setup was refused.')).toBeVisible();
+  const groupCapture = info.outputPath('partial-start-group.png');
+  await table.screenshot({ path: groupCapture });
+  await info.attach('partial-start-group', {
+    path: groupCapture,
+    contentType: 'image/png',
+  });
+  await page.getByRole('link', { name: 'Back to the starting conversation' }).click();
+  const transcript = page.getByTestId('attempt-group');
+  await expect(transcript).toHaveCount(1);
+  await expect(transcript.getByText('Workspace setup was refused.')).toBeVisible();
+  await transcript.getByRole('link', { name: 'Open comparison' }).click();
+  await expect(page).toHaveURL(
+    (u) =>
+      u.pathname === path.pathname &&
+      u.searchParams.get('group') === path.searchParams.get('group') &&
+      u.searchParams.get('session') === path.searchParams.get('session'),
+  );
+  await page.reload();
+  await expect(table.getByText('Workspace setup was refused.')).toBeVisible();
+  expect(corral.server.coordinator.listRuns()).toHaveLength(2);
+});
+
+test('a saved comparison keeps the refused attempt and routes project actions by its runs', async ({
+  page,
+  corral,
+}, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await corral.open('/projects');
+  const createProject = async (name: string) =>
+    (await api<{ project: { projectId: string } }>(page, '/projects', 'POST', { name })).project
+      .projectId;
+  const createSession = async (projectId: string, title: string) =>
+    (await api<{ session: { sessionId: string } }>(page, '/sessions', 'POST', { projectId, title }))
+      .session.sessionId;
+  const a = await createProject('Inventory review');
+  const b = await createProject('Release planning');
+  const parent = await createSession(a, 'Review the inventory changes');
+  const reason = 'Workspace setup was refused.';
+  const refusal = mock.method(
+    corral.server.coordinator,
+    'startRun',
+    () => {
+      throw new ToolRefusal('CAPABILITY_DENIED', reason);
+    },
+    { times: 1 },
+  );
+  const launch = await api<CompareLaunchResult>(
+    page,
+    `/sessions/${parent}/compare-launch`,
+    'POST',
+    {
+      commandId: 'inventory_comparison',
+      prompt: 'Review the inventory changes.',
+      modelProfiles: ['model-a', 'model-a', 'model-b'],
+      mode: 'mock',
+    },
+  );
+  refusal.mock.restore();
+  const ids = comparisonRunIds(launch);
+  expect(launch.sides.filter((side) => !side.runId).map((side) => side.error?.message)).toEqual([
+    reason,
+  ]);
+  for (const id of ids)
+    await expect
+      .poll(() => corral.server.coordinator.getSnapshot(id).projection.status)
+      .toBe('succeeded');
+
+  await corral.open(`/sessions/${parent}`);
+  const group = page.getByTestId('attempt-group');
+  await expect(group.getByText(reason)).toBeVisible();
+  await group.getByRole('link', { name: 'Open comparison' }).click();
+  const pageMain = page.getByRole('main');
+  const table = pageMain.getByRole('table', { name: /attempts/ }).first();
+  await expect(table.getByRole('rowheader').first()).toBeVisible();
+  await info.attach('attempt table', { body: await table.screenshot(), contentType: 'image/png' });
+  await expect(table.getByRole('rowheader')).toHaveCount(3);
+  const denied = table.getByRole('row').filter({ hasText: reason });
+  await expect(denied).toContainText('No file diff');
+  await expect(denied).toContainText('No checks ran');
+  await expect(denied.getByRole('link')).toHaveCount(0);
+  const saved = page.url();
+  await corral.open(`/projects/${b}`);
+  await page.goto(saved);
+  await expect(denied).toBeVisible();
+  await pageMain.getByRole('link', { name: 'Back to project home' }).click();
+  await expect(page).toHaveURL(new RegExp(`/projects/${a}$`));
+  await corral.open(`/projects/${b}`);
+  await corral.open(`/compare?runs=${ids.join(',')}`);
+  await expect(table.getByRole('rowheader')).toHaveCount(2);
+  const sidebar = page.getByTestId('app-sidebar');
+  await sidebar.getByRole('link', { name: 'New conversation', exact: true }).click();
+  await expect(page).toHaveURL(/\/sessions\/session_/);
+  const session = await api<{ projectId: string }>(page, new URL(page.url()).pathname);
+  expect(session.projectId).toBe(a);
+
+  const otherSession = await createSession(b, 'A different review');
+  const other = corral.server.coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'other_project',
+    sessionId: otherSession,
+    mode: 'mock',
+    definition: collaborationCorral(),
+  });
+  if (!other.runId) throw new Error('The other project run did not start');
+  await corral.open(`/compare?runs=${ids[0]},${other.runId}`);
+  await expect(
+    pageMain.getByRole('link', { name: 'Choose a project', exact: true }),
+  ).toHaveAttribute('href', '/projects');
+  await sidebar
+    .getByRole('link', { name: 'Choose a project for a new conversation', exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/projects$/);
 });
 
 test('reloading after a lost compare response recovers both original starts', async ({
@@ -379,43 +676,43 @@ test('reloading after a lost compare response recovers both original starts', as
   await newConversation(page);
   const prompt = 'Keep the comparison originally started for this draft.';
   await requestBox(page).fill(prompt);
-  const requests: string[] = [];
+  const requests: CompareLaunchRequest[] = [];
+  let initialResponse: CompareLaunchResult | undefined;
   await page.route('**/compare-launch', async (route) => {
-    requests.push(route.request().postDataJSON().commandId);
+    requests.push(route.request().postDataJSON());
     if (requests.length === 1) {
       const started = await route.fetch();
       expect(started.status()).toBe(201);
+      initialResponse = await started.json();
       await route.abort();
     } else {
       await route.continue();
     }
   });
-  const launch = async () => {
-    await page.getByRole('button', { name: 'Compare two models' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Compare two models' });
-    await dialog.getByRole('button', { name: 'Start both runs' }).click();
-    return dialog;
-  };
-  const first = await launch();
+  const first = await startModelComparison(page);
   await expect(first.getByRole('alert')).toContainText('Corral could not connect');
-  const original = corral.server.coordinator
-    .listRuns()
-    .map((run) => run.runId)
-    .sort();
-  expect(original).toHaveLength(2);
-  await page.reload();
-  await expect(requestBox(page)).toHaveValue(prompt);
-  const recovered = await launch();
-  await recovered.getByRole('link', { name: 'Open comparison' }).click();
-  expect(requests).toEqual([requests[0], requests[0]]);
-  expect(
+  if (!initialResponse) throw new Error('The group start did not return a receipt');
+  const original = comparisonRunIds(initialResponse);
+  const listed = () =>
     corral.server.coordinator
       .listRuns()
       .map((run) => run.runId)
-      .sort(),
-  ).toEqual(original);
-  const params = new URL(page.url()).searchParams;
-  expect([params.get('a'), params.get('b')].sort()).toEqual(original);
+      .sort();
+  expect(listed()).toEqual(original.toSorted());
+  expect(requests).toHaveLength(1);
+  const originalRequest = requests[0];
+  if (!originalRequest || !('modelProfiles' in originalRequest))
+    throw new Error('A Pi-only comparison must keep the existing modelProfiles request');
+  expect(originalRequest.prompt).toBe(prompt);
+  expect(new Set(originalRequest.modelProfiles)).toEqual(new Set(['model-a', 'model-b']));
+
+  await page.reload();
+  await expect(requestBox(page)).toHaveValue(prompt);
+  const recovered = await startModelComparison(page);
+  await recovered.getByRole('link', { name: 'Open comparison', exact: true }).click();
+  await expect(page).toHaveURL(comparisonAddress(initialResponse!.groupId));
+  expect(requests).toEqual([originalRequest, originalRequest]);
+  expect(listed()).toEqual(original.toSorted());
 });
 
 test('attachments survive settings; the owned plan and question lead to one completed request', async ({
@@ -522,17 +819,19 @@ test('attachments survive settings; the owned plan and question lead to one comp
   });
   await expect(question).toBeVisible();
   await expect(activityBar(page)).not.toHaveAttribute('data-line', 'waiting');
-  // The plan is one part of the activity bar's line; the person opens the bar to read its steps.
-  await expect(activityBar(page).getByTestId('activity-step')).toContainText(
-    'Read attachment and answer',
-  );
-  await openActivity(page);
+  // The question takes priority. Its own activity control opens the plan for this run.
+  const details = activityBar(page).getByRole('button', { name: 'Activity details', exact: true });
+  await expect(details).toHaveAttribute('aria-pressed', 'false');
+  await details.press('Enter');
+  await expect(details).toHaveAttribute('aria-pressed', 'true');
+  await expect(question).toBeHidden();
   const planItem = page.getByTestId('composer-work-plan').locator('[data-plan-item="answer"]');
   await expect(planItem).toBeVisible();
   await expect(planItem).toContainText('Read attachment and answer');
-  // Product gap: the composer's Todo rows are not AgentSteering plan rows (chat-widgets-contract
-  // §4.1), so the step in progress has no aria-current. Soft, so the journey below still runs.
-  await expect.soft(planItem).toHaveAttribute('aria-current', 'step');
+  await expect(planItem).toHaveAttribute('aria-current', 'step');
+  await details.press('Enter');
+  await expect(planItem).toBeHidden();
+  await expect(question).toBeVisible();
   await expect(page.getByRole('form', { name: 'Waiting for you' })).toHaveCount(1);
   const answer = question.getByRole('textbox', { name: 'Your answer' });
   await answer.fill('A table');
@@ -567,7 +866,10 @@ test('attachments survive settings; the owned plan and question lead to one comp
       .evaluate((element: HTMLImageElement) => element.naturalWidth),
   ).toBe(1);
   expect(Object.keys(current().projection.modelCalls)).toHaveLength(calls);
-  await page.getByRole('button', { name: 'Run #1', exact: true }).click();
+  const historyRun = page.getByTestId('turn-run');
+  await expect(historyRun).toHaveAccessibleName('Run #1');
+  await expect(historyRun).toHaveAttribute('data-history-run', current().runId);
+  await historyRun.click();
   // The run's status parts are rows of Run info's overview.
   await page
     .getByTestId('run-monitor')

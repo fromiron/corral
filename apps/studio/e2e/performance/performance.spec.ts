@@ -19,10 +19,25 @@ test('production fixed load stays within latency and DOM budgets', async ({
 }, info) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
+  const replayStartedAt = performance.now();
   await performanceServer.open();
   await expect(page.getByTestId('timeline-count')).toContainText('10,0');
+  await expect(page.getByTestId('performance-seq')).toHaveAttribute('data-executions', '101');
+  const initialReplayMs = performance.now() - replayStartedAt;
   expect(await page.getByTestId('timeline-row').count()).toBeLessThan(60);
-  await expect(page.locator('[data-execution-id]')).toHaveCount(101);
+  const round = page.getByRole('combobox', { name: 'Round for Repeat' });
+  const cards = page.locator('[data-execution-id]');
+  await expect(cards).toHaveCount(5);
+  await round.click();
+  const firstRound = page.getByRole('option', { name: 'Round 1', exact: true });
+  await firstRound.click({ timeout: 5000 });
+  await expect(cards).toHaveCount(17);
+  await expect(firstRound).toBeHidden();
+  await round.click();
+  await page
+    .getByRole('option', { name: 'Follow latest round', exact: true })
+    .click({ timeout: 5000 });
+  await expect(cards).toHaveCount(5);
   expect(performanceServer.persisted()).toEqual({ events: 10_000, commands: 1, executions: 101 });
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Profiler.enable');
@@ -138,6 +153,7 @@ test('production fixed load stays within latency and DOM budgets', async ({
         memoryBytes: totalmem(),
         node: process.version,
         profileEnabled: true,
+        initialReplayMs,
         receiptP95,
         domainP95,
         framesPerSecond,

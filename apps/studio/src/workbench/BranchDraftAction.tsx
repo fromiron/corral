@@ -110,7 +110,6 @@ function AvailableBranchAction({
       if (code === 'REVISION_CONFLICT' && files.kind === 'checkpoint')
         setError(t('checkpointChanged'));
       else if (code === 'TARGET_NOT_FOUND') setError(t('pointGone'));
-      else if (code === 'REPOSITORY_TRUST_REQUIRED') setError(shared('Files.notTrusted'));
       else if (failure instanceof ApiError && failure.owner)
         setError(shared(`Refusal.${holderKind(failure.owner)}`));
       else if (code && shared.has(`Failure.code.${code}`)) setError(shared(`Failure.code.${code}`));

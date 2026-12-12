@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { globalSearchButton } from './workbench.ts';
 
 test('shortcuts edit, persist, dispatch, reset and keep Search reachable', async ({ page }) => {
   // Settings open as the dialog over work (#88); app shortcuts act once it is closed.
@@ -29,7 +30,7 @@ test('shortcuts edit, persist, dispatch, reset and keep Search reachable', async
   await openShortcuts();
   await expect(edit).toHaveText('Ctrl+Shift+K');
   await closeSettings();
-  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await globalSearchButton(page).click();
   await expect(palette).toBeVisible();
   await page.keyboard.press('Escape');
   await openShortcuts();

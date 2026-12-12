@@ -6,7 +6,6 @@ import { createProbe, type ShiftResult, waitForStill } from './probe.ts';
 import {
   checkChrome,
   checkLabels,
-  hold,
   MARKS,
   measure as measureScene,
   msg,
@@ -61,6 +60,32 @@ async function meeting(page: Page, id: string): Promise<MeetingView> {
   );
   expect(response.ok()).toBeTruthy();
   return response.json();
+}
+
+// A fan-out can hit both limits. Already issued answers finish, but pending answers
+// in this chain stop. No other message may silently inherit the exhausted budget.
+async function waitForLimitedChain(page: Page, id: string) {
+  await expect
+    .poll(
+      async () => {
+        const { rounds } = await meeting(page, id);
+        return (
+          rounds.some((round) => round.chainLimit) &&
+          rounds.some((round) => round.budgetLimit) &&
+          rounds.every((round) => !round.active)
+        );
+      },
+      { timeout: 120_000 },
+    )
+    .toBe(true);
+  const view = await meeting(page, id);
+  const start = view.rounds.findLastIndex((round) => round.message !== null);
+  const chain = view.rounds.slice(start);
+  expect(chain.filter((round) => round.replyTo)).toHaveLength(8);
+  expect(chain.filter((round) => round.chainLimit)).toHaveLength(1);
+  expect(chain.flatMap((round) => round.budgetLimit ?? [])).toEqual([{ kind: 'total', limit: 18 }]);
+  const statuses = chain.flatMap((round) => round.answers.map((answer) => answer.status));
+  expect(new Set(statuses)).toEqual(new Set(['answered', 'stopped']));
 }
 
 /**
@@ -248,32 +273,25 @@ test.describe('a meeting in the conversation frame', () => {
     expect(corral.errors).toEqual([]);
   });
 
-  // Participants who keep mentioning each other are held after eight mention rounds; the hold is
-  // a continue card at the timeline's end, pressable while an answer still runs. It arrives and
-  // folds without moving what is on screen, and continuing marks where the replies went on.
-  test('a held mention chain waits on a continue card at the end', async ({ page, corral }) => {
+  // Participants who keep mentioning each other stop after eight mention rounds, with no card: a
+  // line right after the answer whose mentions waited says why, and nothing on screen moves as it
+  // comes. The person's next message is answered and carries the waiting mention on; the line
+  // stays where it stood.
+  test('a mention chain at its limit stops with its reason, and the next message carries it on', async ({
+    page,
+    corral,
+  }) => {
     test.setTimeout(240_000);
     let id = '';
     let mention = '';
-    let continued = false;
-    let open!: () => void;
-    const opened = new Promise<void>((resolve) => {
-      open = resolve;
-    });
-    let gated = false;
+    let quiet = false;
     let opening = true;
-    // The first message gets a plain answer. Then every answer mentions everyone until the
-    // meeting holds; then the next answer waits, so it is still running beside the card, and
-    // after Continue nobody mentions anyone.
+    // Mention one other participant at a time to exercise the chain limit alone:
+    // the initial reply and eight follow-ups each have room for one live note.
     corral.fake?.setResponses(
-      Array.from({ length: 120 }, () => async () => {
+      answersBesideLiveNotes(() => {
         if (opening) return fauxAssistantMessage('Noted.');
-        if (continued) return fauxAssistantMessage('Agreed, Tuesday it is.');
-        if ((await meeting(page, id)).hold) {
-          gated = true;
-          await opened;
-          return fauxAssistantMessage('Agreed.');
-        }
+        if (quiet) return fauxAssistantMessage('Agreed, Tuesday it is.');
         return fauxAssistantMessage(`${mention} what do you think?`);
       }),
     );
@@ -285,85 +303,82 @@ test.describe('a meeting in the conversation frame', () => {
     await expect(page).toHaveURL(/\/sessions\/session_/);
     id = new URL(page.url()).pathname.split('/').at(-1) ?? '';
     const { config } = await meeting(page, id);
-    mention = config.participants.map((person) => `@${person.participantId}`).join(' ');
+    // The picker starts with participant 2. Self-mentions are ignored, so the pair alternates.
+    mention = config.participants
+      .slice(0, 2)
+      .map((person) => `@${person.participantId}`)
+      .join(' ');
     const composer = page.getByTestId('chat-composer');
     const box = composer.getByRole('textbox', { name: 'Meeting message', exact: true });
     const timeline = page.getByTestId('chat-timeline');
-    const tray = page.locator('[data-pending-tray]');
+    const settled = async () => {
+      const view = await meeting(page, id);
+      return view.rounds.every((round) =>
+        round.answers.every((item) => item.status === 'answered'),
+      );
+    };
 
     await openTheRoom(page, id);
     opening = false;
 
-    // The chain runs and is held; the card arrives at the end, and nothing on screen moves.
+    // The chain runs and stops; nothing on screen moves, and nothing asks.
     await box.fill('Which day should we launch?');
     await waitForStill(page);
-    let done = await watch(page, 'meeting-hold-arrives');
+    const done = await watch(page, 'meeting-chain-stops');
     await box.press('Enter');
     await expect(box).toHaveValue('');
-    const card = tray.locator('[data-meeting-hold]');
-    await expect(card).toBeVisible({ timeout: 120_000 });
-    await expect.poll(() => gated, { timeout: 60_000 }).toBe(true);
-    await waitForStill(page);
-    await done();
-    await expect(tray).toHaveCount(1);
-    const atTheEnd = await page.evaluate(() => {
-      const element = document.querySelector('[data-pending-tray]');
-      const last = [...document.querySelectorAll('[data-chat-item]')].at(-1);
-      const composer = document.querySelector('[data-testid="chat-composer"]');
-      if (!element || !last || !composer) return null;
-      return {
-        afterLast: Boolean(
-          last.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING &&
-            !last.contains(element),
-        ),
-        aboveComposer:
-          element.getBoundingClientRect().bottom <= composer.getBoundingClientRect().top + 1,
-      };
-    });
-    expect(atTheEnd).toEqual({ afterLast: true, aboveComposer: true });
-    const held = await meeting(page, id);
-    expect(held.hold).toMatchObject({ kind: 'chain' });
-    // An answer still runs beside the card, and the card can be pressed.
-    await expect(
-      composer.getByRole('button', { name: 'Stop answering', exact: true }),
-    ).toBeVisible();
-    const press = card.getByRole('button', { name: 'Continue', exact: true });
-    await expect(press).toBeEnabled();
-
-    // Continued: the card folds and leaves, the focus goes to the box, and nothing moves.
-    done = await watch(page, 'meeting-hold-folds');
-    continued = true;
-    await press.click();
-    await expect(tray).toHaveCount(0, { timeout: 30_000 });
-    await expect(box).toBeFocused();
-    await waitForStill(page);
-    await done();
-    open();
     await expect
-      .poll(
-        async () => {
-          const view = await meeting(page, id);
-          return (
-            view.rounds.some((round) => round.continued) &&
-            view.rounds.every((round) => round.answers.every((item) => item.status === 'answered'))
-          );
-        },
-        { timeout: 120_000 },
-      )
+      .poll(async () => (await meeting(page, id)).rounds.some((round) => round.chainLimit), {
+        timeout: 120_000,
+      })
       .toBe(true);
-    const after = await meeting(page, id);
-    expect(after.hold).toBeUndefined();
-    expect(after.rounds.filter((round) => round.continued)).toHaveLength(1);
-    // The line says once where the replies went on. The timeline draws only what is near the
-    // view, and the answers after it may have taken it out: read back up to it.
-    const line = timeline.getByText('You continued the replies here.', { exact: true });
+    await expect.poll(settled, { timeout: 120_000 }).toBe(true);
     await waitForStill(page);
+    await done();
+    const held = await meeting(page, id);
+    expect(held).not.toHaveProperty('hold');
+    expect(held.rounds.filter((round) => round.replyTo)).toHaveLength(8);
+    expect(held.rounds.some((round) => round.budgetLimit)).toBe(false);
+    const stopped = must(
+      held.rounds.find((round) => round.chainLimit),
+      'the round the chain stopped at',
+    );
+    await expect(page.locator('[data-pending-tray]')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Continue', exact: true })).toHaveCount(0);
+    // The line says once why the replies stopped. The timeline draws only what is near the view,
+    // and the answers after it may have taken it out: read back up to it.
+    const line = timeline.getByText(msg('Meetings.chainLimit'), { exact: true });
     await timeline.hover({ position: { x: 16, y: 200 } });
     for (let step = 0; step < 40 && (await line.count()) === 0; step += 1) {
       await page.mouse.wheel(0, -300);
       await waitForStill(page);
     }
     await expect(line).toHaveCount(1);
+
+    // The next message is answered, and the mention that waited is carried on after it.
+    quiet = true;
+    await box.fill('Tuesday, then?');
+    await box.press('Enter');
+    await expect(box).toHaveValue('');
+    await expect
+      .poll(
+        async () => {
+          const view = await meeting(page, id);
+          return (
+            view.rounds.some(
+              (round) =>
+                round.replyTo?.roundId === stopped.roundId &&
+                round.replyTo.participantId === stopped.chainLimit?.participantId,
+            ) && (await settled())
+          );
+        },
+        { timeout: 120_000 },
+      )
+      .toBe(true);
+    const after = await meeting(page, id);
+    expect(after.rounds.find((round) => round.roundId === stopped.roundId)?.chainLimit).toEqual(
+      stopped.chainLimit,
+    );
     expect(corral.errors).toEqual([]);
   });
 
@@ -393,7 +408,8 @@ test.describe('a meeting in the conversation frame', () => {
           reach();
           await opened;
         }
-        if ((await meeting(page, id)).hold) return fauxAssistantMessage('Agreed.');
+        if ((await meeting(page, id)).rounds.some((round) => round.chainLimit))
+          return fauxAssistantMessage('Agreed.');
         return fauxAssistantMessage(`${mention} ${ANSWER}`);
       }),
     );
@@ -429,162 +445,14 @@ test.describe('a meeting in the conversation frame', () => {
 
     const done = await watch(page, 'meeting-answers-start-reading');
     open();
-    await expect(page.locator('[data-meeting-hold]')).toHaveCount(1, { timeout: 120_000 });
-    await expect
-      .poll(
-        async () =>
-          (await meeting(page, id)).rounds.every((round) =>
-            round.answers.every((item) => item.status === 'answered'),
-          ),
-        { timeout: 120_000 },
-      )
-      .toBe(true);
+    await waitForLimitedChain(page, id);
     const result = await done();
     // Where the reader is, nothing moved, on screen or in the conversation.
     expect(result.maxViewportShiftPx ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(1);
     expect(requests).toBeGreaterThan(4);
-    // The card is out of view: the activity bar says it and goes to it.
-    await expect(page.getByTestId('activity-bar')).toHaveAttribute('data-line', 'hold');
+    // Nothing waits on the person: the activity bar is at rest.
+    await expect(page.getByTestId('activity-bar')).toHaveAttribute('data-line', 'summary');
     expect(corral.errors).toEqual([]);
-  });
-
-  // Every answer mentions everyone and nothing waits: once all have answered, a continue follows
-  // the held mentions and the meeting holds again in the same call, after the same round. That is
-  // a new card with a new command, pressed again; continuing never leaves a card that cannot be.
-  test('a chain held again after a continue gets a new card, pressed again', async ({
-    page,
-    corral,
-  }) => {
-    test.setTimeout(240_000);
-    let id = '';
-    let mention = '';
-    let quiet = false;
-    corral.fake?.setResponses(
-      Array.from(
-        { length: 200 },
-        () => () =>
-          fauxAssistantMessage(quiet ? 'Agreed, Tuesday it is.' : `${mention} what do you think?`),
-      ),
-    );
-    await corral.open('/projects/default');
-    await page.getByRole('button', { name: 'New meeting', exact: true }).click();
-    const dialog = page.getByRole('dialog', { name: 'Create a meeting' });
-    await dialog.getByLabel('Meeting name', { exact: true }).fill('Launch day');
-    await dialog.getByRole('button', { name: 'Create meeting', exact: true }).click();
-    await expect(page).toHaveURL(/\/sessions\/session_/);
-    id = new URL(page.url()).pathname.split('/').at(-1) ?? '';
-    const { config } = await meeting(page, id);
-    mention = config.participants.map((person) => `@${person.participantId}`).join(' ');
-    const composer = page.getByTestId('chat-composer');
-    const box = composer.getByRole('textbox', { name: 'Meeting message', exact: true });
-    const tray = page.locator('[data-pending-tray]');
-    const press = tray.getByRole('button', { name: 'Continue', exact: true });
-    const sent: string[] = [];
-    page.on('request', (request) => {
-      if (request.method() === 'POST' && request.url().endsWith('/meeting/continue'))
-        sent.push((request.postDataJSON() as { commandId: string }).commandId);
-    });
-    const settled = async () => {
-      const view = await meeting(page, id);
-      return view.rounds.every((round) =>
-        round.answers.every((item) => item.status === 'answered'),
-      );
-    };
-
-    await box.fill('Which day should we launch?');
-    await box.press('Enter');
-    await expect(press).toBeEnabled({ timeout: 120_000 });
-    await expect.poll(settled, { timeout: 120_000 }).toBe(true);
-    const first = must((await meeting(page, id)).hold, 'the first hold');
-
-    // Continued with every answer in: held again at once, after the same round.
-    quiet = true;
-    await press.click();
-    await expect
-      .poll(async () => (await meeting(page, id)).rounds.filter((round) => round.continued).length)
-      .toBe(1);
-    const again = (await meeting(page, id)).hold;
-    expect(again).toEqual(first);
-    // A new card: pressable, not left as Continued.
-    await expect(press).toBeEnabled({ timeout: 30_000 });
-    await expect(tray.getByText('Continued', { exact: true })).toHaveCount(0);
-
-    // Pressed again, with a command of its own; the hold is released and the card goes.
-    await expect.poll(settled, { timeout: 120_000 }).toBe(true);
-    await press.click();
-    await expect(tray).toHaveCount(0, { timeout: 30_000 });
-    await expect.poll(settled, { timeout: 120_000 }).toBe(true);
-    expect((await meeting(page, id)).hold).toBeUndefined();
-    expect(sent).toHaveLength(2);
-    expect(new Set(sent).size).toBe(2);
-    expect(corral.errors).toEqual([]);
-  });
-
-  // A continue the server applied whose receipt never came back: the meeting is read once more.
-  // Answered by keys, the focus goes to the new card's Continue when the chain is held again,
-  // and to the message box when nothing holds any more.
-  test('a continue whose receipt is lost hands the focus on to what came', async ({
-    page,
-    corral,
-  }) => {
-    test.setTimeout(240_000);
-    let id = '';
-    let mention = '';
-    let quiet = false;
-    corral.fake?.setResponses(
-      Array.from(
-        { length: 200 },
-        () => () =>
-          fauxAssistantMessage(quiet ? 'Agreed, Tuesday it is.' : `${mention} what do you think?`),
-      ),
-    );
-    await corral.open('/projects/default');
-    id = await newMeeting(page);
-    const { config } = await meeting(page, id);
-    mention = config.participants.map((person) => `@${person.participantId}`).join(' ');
-    const composer = page.getByTestId('chat-composer');
-    const box = composer.getByRole('textbox', { name: 'Meeting message', exact: true });
-    const tray = page.locator('[data-pending-tray]');
-    const press = tray.getByRole('button', { name: 'Continue', exact: true });
-    const settled = async () => {
-      const view = await meeting(page, id);
-      return view.rounds.every((round) =>
-        round.answers.every((item) => item.status === 'answered'),
-      );
-    };
-    // Applied by the server; the answer is lost on its way back.
-    const loseReceipt = () =>
-      page.route(
-        '**/meeting/continue',
-        async (route) => {
-          await route.fetch();
-          await route.abort('failed');
-        },
-        { times: 1 },
-      );
-
-    await box.fill('Which day should we launch?');
-    await box.press('Enter');
-    await expect(press).toBeEnabled({ timeout: 120_000 });
-    await expect.poll(settled, { timeout: 120_000 }).toBe(true);
-
-    // Held again at once after the continue: a new card, and the focus on its Continue.
-    quiet = true;
-    await loseReceipt();
-    await press.focus();
-    await page.keyboard.press('Enter');
-    await expect
-      .poll(async () => (await meeting(page, id)).rounds.filter((round) => round.continued).length)
-      .toBe(1);
-    await expect(press).toBeEnabled({ timeout: 30_000 });
-    await expect(press).toBeFocused();
-
-    // Pressed again, lost again; nothing holds now: the focus goes to the message box.
-    await expect.poll(settled, { timeout: 120_000 }).toBe(true);
-    await loseReceipt();
-    await page.keyboard.press('Enter');
-    await expect(tray).toHaveCount(0, { timeout: 30_000 });
-    await expect(box).toBeFocused();
   });
 
   // Under 640px the kit's tool line wraps and the recipients row takes more than one line. A
@@ -919,8 +787,8 @@ test.describe('a meeting stopped', () => {
 // The meeting scene (docs/guides/testing.md "흐름 장면"): the final scene with every pass mark
 // of that section (scene.ts), by the keyboard. Three participants; a person's message goes to whoever
 // the meeting picks and the pick answers; then
-// participants who keep mentioning each other are held after eight mention rounds on a continue
-// card at the end, and Continue lets them go on. The meeting is read in the conversation's frame
+// participants who keep mentioning each other stop after eight mention rounds with no card, and
+// the next message carries the waiting mention on. The meeting is read in the conversation's frame
 // with the conversation's composer. Recorded in test-results/flow/report.json.
 test.describe('V2 a meeting', () => {
   test.use({
@@ -932,158 +800,167 @@ test.describe('V2 a meeting', () => {
   });
   const SCENE = 'meeting';
 
-  test('a picked answer and a mention chain held on a continue card', async ({ page, corral }) => {
+  test('a picked answer and a mention chain stopped at its limit', async ({ page, corral }) => {
     test.setTimeout(300_000);
     let id = '';
     let mention = '';
-    let phase: 'answer' | 'chain' | 'continued' = 'answer';
-    const late = hold();
-    let gated = false;
+    let phase: 'answer' | 'chain' | 'carried' = 'answer';
     // An answer to the asked message; then answers that mention everyone until the meeting
-    // holds, the next one waiting meanwhile; after Continue, answers that mention no one.
+    // stops; after the next message, answers that mention no one.
     corral.fake?.setResponses(
-      Array.from({ length: 120 }, () => async () => {
+      Array.from({ length: 120 }, () => () => {
         if (phase === 'answer') return fauxAssistantMessage(ANSWER);
-        if (phase === 'continued') return fauxAssistantMessage('Agreed, Tuesday it is.');
-        if ((await meeting(page, id)).hold) {
-          gated = true;
-          await late.opened;
-          return fauxAssistantMessage('Agreed.');
-        }
+        if (phase === 'carried') return fauxAssistantMessage('Agreed, Tuesday it is.');
         return fauxAssistantMessage(`${mention} what do you think?`);
       }),
     );
-    try {
-      await page.setViewportSize({ width: 1280, height: 800 });
-      await corral.open('/projects/default');
-      await page.getByRole('button', { name: msg('Meetings.new'), exact: true }).click();
-      const dialog = page.getByRole('dialog', { name: msg('Meetings.newTitle') });
-      await dialog.getByLabel(msg('Meetings.title'), { exact: true }).fill('Launch day');
-      await dialog.getByRole('button', { name: msg('Meetings.create'), exact: true }).click();
-      await expect(page).toHaveURL(/\/sessions\/session_/);
-      id = new URL(page.url()).pathname.split('/').at(-1) ?? '';
-      const { config } = await meeting(page, id);
-      expect(config.participants).toHaveLength(3);
-      const picked = must(config.participants[1], 'the second participant');
-      mention = config.participants.map((person) => `@${person.participantId}`).join(' ');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await corral.open('/projects/default');
+    await page.getByRole('button', { name: msg('Meetings.new'), exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: msg('Meetings.newTitle') });
+    await dialog.getByLabel(msg('Meetings.title'), { exact: true }).fill('Launch day');
+    await dialog.getByRole('button', { name: msg('Meetings.create'), exact: true }).click();
+    await expect(page).toHaveURL(/\/sessions\/session_/);
+    id = new URL(page.url()).pathname.split('/').at(-1) ?? '';
+    const { config } = await meeting(page, id);
+    expect(config.participants).toHaveLength(3);
+    const picked = must(config.participants[1], 'the second participant');
+    mention = config.participants.map((person) => `@${person.participantId}`).join(' ');
 
-      const composer = page.getByTestId('chat-composer');
-      const box = composer.getByRole('textbox', { name: msg('Meetings.message'), exact: true });
-      const recipients = composer.locator('[data-slot="recipient-chips"]');
-      const timeline = page.getByTestId('chat-timeline');
-      const tray = page.locator('[data-pending-tray]');
-      // The conversation's composer: its shell, its activity bar, the recipients above the card.
-      await expect(composer.locator('[data-slot="composer-shell"]')).toBeVisible();
-      await expect
-        .soft(composer.getByTestId('activity-bar'), `${SCENE}: activity bar`)
-        .toHaveCount(1);
-      await expect(recipients).toHaveAccessibleName(
-        msg('Meetings.recipients.label', { name: msg('Meetings.recipients.auto') }),
-      );
-      // A chip pressed by the keyboard keeps the focus; released, the meeting picks again.
-      const chip = recipients.getByRole('button', { name: picked.name, exact: true });
-      await chip.focus();
-      await page.keyboard.press('Enter');
-      await expect(recipients).toHaveAccessibleName(
-        msg('Meetings.recipients.label', { name: picked.name }),
-      );
-      await expect(chip).toBeFocused();
-      await page.keyboard.press('Enter');
-      await expect(recipients).toHaveAccessibleName(
-        msg('Meetings.recipients.label', { name: msg('Meetings.recipients.auto') }),
-      );
+    const composer = page.getByTestId('chat-composer');
+    const box = composer.getByRole('textbox', { name: msg('Meetings.message'), exact: true });
+    const recipients = composer.locator('[data-slot="recipient-chips"]');
+    const timeline = page.getByTestId('chat-timeline');
+    const tray = page.locator('[data-pending-tray]');
+    // The conversation's composer: its shell, its activity bar, the recipients above the card.
+    await expect(composer.locator('[data-slot="composer-shell"]')).toBeVisible();
+    await expect
+      .soft(composer.getByTestId('activity-bar'), `${SCENE}: activity bar`)
+      .toHaveCount(1);
+    await expect(recipients).toHaveAccessibleName(
+      msg('Meetings.recipients.label', { name: msg('Meetings.recipients.auto') }),
+    );
+    // A chip pressed by the keyboard keeps the focus; released, the meeting picks again.
+    const chip = recipients.getByRole('button', { name: picked.name, exact: true });
+    await chip.focus();
+    await page.keyboard.press('Enter');
+    await expect(recipients).toHaveAccessibleName(
+      msg('Meetings.recipients.label', { name: picked.name }),
+    );
+    await expect(chip).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(recipients).toHaveAccessibleName(
+      msg('Meetings.recipients.label', { name: msg('Meetings.recipients.auto') }),
+    );
 
-      // The first message takes the empty room's centred composer to the bottom (workbench.md
-      // "새 대화"), and the pick answers it; not measured.
-      await box.focus();
-      await page.keyboard.type('The launch is next week');
+    // The first message takes the empty room's centred composer to the bottom (workbench.md
+    // "새 대화"), and the pick answers it; not measured.
+    await box.focus();
+    await page.keyboard.type('The launch is next week');
+    await page.keyboard.press('Enter');
+    await expect(timeline.getByText('The launch is next week', { exact: true })).toBeVisible();
+    await expect
+      .poll(async () => (await meeting(page, id)).rounds[0]?.answers[0]?.status, {
+        timeout: 60_000,
+      })
+      .toBe('answered');
+    await waitForStill(page);
+    await checkLabels(page, SCENE, 'opened');
+
+    // A message for whoever the meeting picks: the pick answers as it streams, and only it.
+    await box.focus();
+    await page.keyboard.type('Which day should we launch?');
+    await waitForStill(page);
+    await measureScene(page, SCENE, 'auto-answer', async () => {
       await page.keyboard.press('Enter');
-      await expect(timeline.getByText('The launch is next week', { exact: true })).toBeVisible();
+      await expect(box).toHaveValue('');
+      const answer = timeline.getByRole('article', { name: picked.name }).last();
+      await expect(answer).toContainText('That is my pick.', { timeout: 60_000 });
       await expect
-        .poll(async () => (await meeting(page, id)).rounds[0]?.answers[0]?.status, {
+        .poll(async () => (await meeting(page, id)).rounds[1]?.answers[0]?.status, {
           timeout: 60_000,
         })
         .toBe('answered');
-      await waitForStill(page);
-      await checkLabels(page, SCENE, 'opened');
+    });
+    const asked = must((await meeting(page, id)).rounds[1], 'the answered round');
+    expect(asked.participantIds).toEqual([picked.participantId]);
+    expect(asked.selection).toMatchObject({ strategy: 'selector', reason: 'top_score' });
+    await checkLabels(page, SCENE, 'answered');
+    await checkChrome(page, SCENE, 'after the answer', MARKS.meetingChromePx);
 
-      // A message for whoever the meeting picks: the pick answers as it streams, and only it.
-      await box.focus();
-      await page.keyboard.type('Which day should we launch?');
-      await waitForStill(page);
-      await measureScene(page, SCENE, 'auto-answer', async () => {
-        await page.keyboard.press('Enter');
-        await expect(box).toHaveValue('');
-        const answer = timeline.getByRole('article', { name: picked.name }).last();
-        await expect(answer).toContainText('That is my pick.', { timeout: 60_000 });
-        await expect
-          .poll(async () => (await meeting(page, id)).rounds[1]?.answers[0]?.status, {
-            timeout: 60_000,
-          })
-          .toBe('answered');
-      });
-      const asked = must((await meeting(page, id)).rounds[1], 'the answered round');
-      expect(asked.participantIds).toEqual([picked.participantId]);
-      expect(asked.selection).toMatchObject({ strategy: 'selector', reason: 'top_score' });
-      await checkLabels(page, SCENE, 'answered');
-      await checkChrome(page, SCENE, 'after the answer', MARKS.meetingChromePx);
+    // A mention chain: stopped after eight mention rounds, with no card and nothing to answer.
+    phase = 'chain';
+    await box.focus();
+    await page.keyboard.type('Who should run the launch?');
+    await waitForStill(page);
+    await measureScene(page, SCENE, 'chain-stopped', async () => {
+      await page.keyboard.press('Enter');
+      await expect(box).toHaveValue('');
+      await waitForLimitedChain(page, id);
+    });
+    const held = await meeting(page, id);
+    await expect(
+      timeline.getByText(
+        'Replies stopped at the limits of 18 model calls and 8 consecutive mentions.',
+        { exact: true },
+      ),
+    ).toHaveCount(1);
+    await expect(timeline.getByText(msg('Meetings.chainLimit'), { exact: true })).toHaveCount(0);
+    const stopped = must(
+      held.rounds.find((round) => round.chainLimit),
+      'the round the chain stopped at',
+    );
+    const after = held.rounds.slice(2);
+    note(SCENE, 'chain', {
+      rounds: after.length,
+      mentionRounds: after.filter((round) => round.selection?.strategy !== 'selector').length,
+    });
+    await expect(tray).toHaveCount(0);
+    await checkLabels(page, SCENE, 'held');
 
-      // A mention chain: held after eight mention rounds, on a continue card at the end, while
-      // an answer still runs beside it.
-      phase = 'chain';
-      await box.focus();
-      await page.keyboard.type('Who should run the launch?');
-      await waitForStill(page);
-      const card = tray.locator('[data-meeting-hold]');
-      await measureScene(page, SCENE, 'chain-held', async () => {
-        await page.keyboard.press('Enter');
-        await expect(box).toHaveValue('');
-        await expect(card).toBeVisible({ timeout: 120_000 });
-        await expect.poll(() => gated, { timeout: 60_000 }).toBe(true);
-      });
-      const held = await meeting(page, id);
-      expect(held.hold).toMatchObject({ kind: 'chain' });
-      const after = held.rounds.slice(2);
-      note(SCENE, 'chain', {
-        rounds: after.length,
-        mentionRounds: after.filter((round) => round.selection?.strategy !== 'selector').length,
-      });
-      await expect(tray).toHaveCount(1);
-      await checkLabels(page, SCENE, 'held');
-
-      // Continue, by the keyboard: the card folds and leaves, the focus goes to the box.
-      const press = card.getByRole('button', { name: msg('Meetings.hold.continue'), exact: true });
-      await expect(press).toBeEnabled();
-      await press.focus();
-      await measureScene(page, SCENE, 'continue', async () => {
-        phase = 'continued';
-        await page.keyboard.press('Enter');
-        await expect(tray).toHaveCount(0, { timeout: 30_000 });
-        await expect(box).toBeFocused();
-      });
-      late.open();
-      await expect
-        .poll(
-          async () => {
-            const view = await meeting(page, id);
-            return (
-              view.rounds.some((round) => round.continued) &&
-              view.rounds.every((round) =>
+    // The next message, by the keyboard: answered, and the mention that waited carried on.
+    phase = 'carried';
+    await box.focus();
+    await page.keyboard.type('Tuesday, then?');
+    await measureScene(page, SCENE, 'carried', async () => {
+      await page.keyboard.press('Enter');
+      await expect(box).toHaveValue('');
+    });
+    await expect
+      .poll(
+        async () => {
+          const view = await meeting(page, id);
+          const next = view.rounds.slice(held.rounds.length);
+          return (
+            next[0]?.message === 'Tuesday, then?' &&
+            next.some(
+              (round) =>
+                round.replyTo?.roundId === stopped.roundId &&
+                round.replyTo.participantId === stopped.chainLimit?.participantId,
+            ) &&
+            next.every(
+              (round) =>
+                !round.budgetLimit &&
+                round.answers.length > 0 &&
                 round.answers.every((item) => item.status === 'answered'),
-              )
-            );
-          },
-          { timeout: 120_000 },
-        )
-        .toBe(true);
-      expect((await meeting(page, id)).hold).toBeUndefined();
-      await waitForStill(page);
-      await checkLabels(page, SCENE, 'end');
-      await checkChrome(page, SCENE, 'end', MARKS.meetingChromePx);
-      await shot(page, SCENE, 'end');
-      expect(corral.errors).toEqual([]);
-    } finally {
-      late.open();
-    }
+            )
+          );
+        },
+        { timeout: 120_000 },
+      )
+      .toBe(true);
+    const resumed = await meeting(page, id);
+    const completed = (rounds: MeetingView['rounds']) =>
+      rounds.flatMap((round) =>
+        round.answers
+          .filter((answer) => answer.status === 'answered')
+          .map(({ runId, text }) => ({ runId, text })),
+      );
+    expect(completed(resumed.rounds.slice(0, held.rounds.length))).toEqual(completed(held.rounds));
+    await waitForStill(page);
+    await checkLabels(page, SCENE, 'end');
+    await checkChrome(page, SCENE, 'end', MARKS.meetingChromePx);
+    await shot(page, SCENE, 'end');
+    expect(corral.errors).toEqual([]);
   });
 });

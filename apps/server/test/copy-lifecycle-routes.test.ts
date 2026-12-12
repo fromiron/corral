@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -67,13 +68,37 @@ async function setup() {
   const repository = new RestCorralRepository(options);
   const workspaces = new WorkspacesApi(options);
   await workspaces.bind('default', original);
-  await workspaces.configure('default', { trusted: true });
   const created = await repository.createSession({ projectId: 'default', title: 'Copy' });
   assert(created.ok);
   const sessionId = created.session.sessionId;
   const copy = await workspaces.createWorktree(sessionId);
   return { root, original, server, call, repository, workspaces, created, sessionId, copy };
 }
+
+it('requires a new removal preview after the same dirty file changes again', async () => {
+  const { root, copy, workspaces, sessionId } = await setup();
+  const file = join(root, 'copies', copy.bindingId, sessionId, 'notes.txt');
+  writeFileSync(file, 'first');
+  const first = await workspaces.removalPlan(sessionId);
+  writeFileSync(file, 'other');
+  const second = await workspaces.removalPlan(sessionId);
+  expect(first.git).toEqual(second.git);
+  expect(first.lossConfirmation).toBeTypeOf('string');
+  expect(second.lossConfirmation).not.toEqual(first.lossConfirmation);
+  await expect(
+    workspaces.removeWorktree(sessionId, copy.copyGeneration, first.lossConfirmation!),
+  ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+  expect(readFileSync(file, 'utf8')).toBe('other');
+});
+
+it('keeps a replacement repository outside the reviewed removal scope', async () => {
+  const { root, copy, workspaces, sessionId } = await setup();
+  const path = join(root, 'copies', copy.bindingId, sessionId);
+  renameSync(path, join(root, 'displaced-copy'));
+  initRepository(path, 'separate repository\n');
+  expect((await workspaces.removalPlan(sessionId)).lossConfirmation).toBeNull();
+  expect(readFileSync(join(path, 'a.txt'), 'utf8')).toBe('separate repository\n');
+});
 
 it('archiving keeps the copy, and a removal for an old generation is refused over HTTP', async () => {
   const { root, repository, workspaces, created, sessionId } = await setup();
@@ -96,7 +121,7 @@ it('archiving keeps the copy, and a removal for an old generation is refused ove
   expect(existsSync(join(root, 'copies'))).toBe(true);
 });
 
-it('only gives the desktop host the trusted current copy, with no fallback to the original', async () => {
+it('only gives the desktop host the current copy, with no fallback to the original', async () => {
   const { root, server, call, workspaces, sessionId, copy } = await setup();
   const path = realpathSync.native(join(root, 'copies', copy.bindingId, sessionId));
   const resolveTarget = () =>
@@ -105,9 +130,6 @@ it('only gives the desktop host the trusted current copy, with no fallback to th
   const response = await call(`${server.url}/api/v1/sessions/${sessionId}/worktree`);
   expect(response.ok).toBe(true);
   expect(await response.json()).toEqual({ worktree: copy });
-  await workspaces.configure('default', { trusted: false });
-  await expect(resolveTarget()).resolves.toEqual({ ok: false, reason: 'untrusted_project' });
-  await workspaces.configure('default', { trusted: true });
   await workspaces.removeWorktree(sessionId, copy.copyGeneration);
   await expect(resolveTarget()).resolves.toEqual({ ok: false, reason: 'worktree_missing' });
   const replacement = await workspaces.createWorktree(sessionId);
@@ -142,7 +164,6 @@ it('refuses both desktop actions after a different binding reuses the same gener
   await workspaces.removeWorktree(sessionId, copy.copyGeneration);
   await workspaces.unbind('default');
   await workspaces.bind('default', nextRepository);
-  await workspaces.configure('default', { trusted: true });
   const nextCopy = await workspaces.createWorktree(sessionId);
   expect(copy.copyGeneration).toBe(1);
   expect(nextCopy.copyGeneration).toBe(copy.copyGeneration);

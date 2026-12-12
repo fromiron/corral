@@ -117,7 +117,6 @@ function check(
     durationMs: 999,
     startedAt: clock.nowIso(),
     endedAt: clock.nowIso(),
-    retainUntil: clock.nowIso(),
     output: { text, bytes: text.length, hash: '0'.repeat(64), truncated: false },
     ...overrides,
   };

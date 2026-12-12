@@ -279,7 +279,7 @@ describe('실행 조작이 서는 곳', () => {
     expect(receiptsOnlyHead(beside, running)).toBeNull();
   });
 
-  it('옆, 진행 중인 실행 #1 선택, 실행 단위 둘 → 컴포저의 중지 → 컴포저가 묻고 실행 #1 탭은 묻지 않는다', () => {
+  it('옆, Crew 흐름인 진행 중인 실행 #1 선택 → 컴포저의 중지 → 컴포저가 묻고 실행 #1 탭은 묻지 않는다', () => {
     expect(runTabHeadRun(beside)).toBeNull();
     expect(stopCommandRoute(beside, running, 'run_1')).toEqual({
       at: 'composer',
@@ -296,11 +296,11 @@ describe('실행 조작이 서는 곳', () => {
     expect(back.dropHeadConfirmation).toBe(false);
   });
 
-  it('넓힘, 실행 단위 하나가 일하는 진행 중인 실행 #1 선택 → 탭 머리의 중지 → 머리가 묻는다', () => {
+  it('넓힘, Crew 흐름인 진행 중인 실행 #1 선택 → 탭 머리의 중지 → 머리가 묻는다', () => {
     expect(runControlPlace(maximized, running)).toEqual({ at: 'run-tab', runId: 'run_1' });
   });
 
-  it('넓힘, 실행 단위 하나가 일하는 진행 중인 실행 #1 선택 → 중지 단축키 → 탭 머리가 묻는다', () => {
+  it('넓힘, Crew 흐름인 진행 중인 실행 #1 선택 → 중지 단축키 → 탭 머리가 묻는다', () => {
     expect(stopCommandRoute(maximized, running, 'run_1')).toEqual({
       at: 'run-tab',
       runId: 'run_1',
@@ -357,7 +357,7 @@ describe('실행 조작이 서는 곳', () => {
   it('넓힘, 실행 #1 안에서 실행 단위를 골라 기록이 쌓였고 머리가 묻는다 → 뒤로 → 같은 탭에서 넓힘, 확인 대기는 남는다', () => {
     const back = reducePanel(
       maximized,
-      { type: 'history', search: { panel: 'run', run: 'run_1' } },
+      { type: 'history', search: { panel: 'run', run: 'run_1', trace: true } },
       ctx(),
     );
     expect(back.state.presentation).toBe('maximized');

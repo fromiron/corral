@@ -58,7 +58,7 @@ test('DW-02/03 settings overlay keeps the same mounted work and draft', async ({
       '\n',
     ),
   );
-  await input.press('Control+Enter');
+  await input.press('Enter');
   await expect(lastRunSucceeded(page)).toBeVisible({ timeout: 20_000 });
   await input.fill('Preserve this follow-up draft');
   await openPanelTab(page, 'Runs');

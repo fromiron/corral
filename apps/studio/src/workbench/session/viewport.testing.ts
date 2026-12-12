@@ -8,7 +8,7 @@ import { vi } from 'vitest';
  */
 export function stubViewport() {
   const observers = new Set<Observer>();
-  let shown: (element: Element) => boolean = () => true;
+  let shown: (element: Element) => boolean | number = () => true;
   class Observer {
     readonly targets = new Set<Element>();
     private readonly callback: IntersectionObserverCallback;
@@ -32,11 +32,13 @@ export function stubViewport() {
     }
     report(elements: Iterable<Element>) {
       const entries = [...elements].map((target) => {
-        const inView = shown(target);
+        const ratio = Number(shown(target));
+        const inView = ratio > 0;
         return {
           target,
           isIntersecting: inView,
-          intersectionRect: { height: inView ? 20 : 0 },
+          intersectionRatio: ratio,
+          intersectionRect: { width: inView ? 60 : 0, height: inView ? 20 : 0 },
           boundingClientRect: { height: 20 },
           rootBounds: { height: 600 },
         } as unknown as IntersectionObserverEntry;
@@ -46,8 +48,9 @@ export function stubViewport() {
   }
   vi.stubGlobal('IntersectionObserver', Observer);
   return {
+    count: () => observers.size,
     /** Puts on screen only what `inView` accepts, and tells every observer. */
-    scroll: async (inView: (element: Element) => boolean) => {
+    scroll: async (inView: (element: Element) => boolean | number) => {
       shown = inView;
       await act(async () => {
         for (const observer of observers) observer.report([...observer.targets]);

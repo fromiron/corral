@@ -93,6 +93,21 @@ export const ResumeRuntimeRequest = z.strictObject({
   expectedSourceSeq: z.int().positive(),
 });
 export type ResumeRuntimeRequest = z.infer<typeof ResumeRuntimeRequest>;
+export type RuntimeCheckpointContext = Pick<
+  RuntimeCheckpointRecord,
+  'checkpointId' | 'executionId' | 'attemptNo' | 'contextBytes'
+> &
+  (
+    | {
+        bodyAvailable: true;
+        eventSeq: number;
+        createdAt: string;
+        context: Omit<RuntimeCheckpointState, 'version' | 'context'> & {
+          messages: Record<string, unknown>[];
+        };
+      }
+    | { bodyAvailable: false }
+  );
 export interface RuntimeCheckpointView extends RuntimeCheckpointRecord {
   sourceSeq: number;
   createdAt: string;

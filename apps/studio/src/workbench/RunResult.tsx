@@ -4,6 +4,7 @@ import {
   Collapse,
   cn,
   DisclosureChevron,
+  FileChangeRow,
   focusRing,
   MetaDot,
 } from '@corral/react/components';
@@ -19,9 +20,12 @@ import { Link } from '@tanstack/react-router';
 import { Fragment, type ReactNode, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
+import { OtherRunMenu } from './OtherRunMenu.tsx';
 import type { SessionPanel } from './panels/registry.ts';
+import type { ReviewSearch } from './panels/routes.ts';
 import { FilePath, RunApply, type RunNumber } from './RunApply.tsx';
 import { RunRestore, restorePointOf } from './RunRestore.tsx';
+import { RunVerdictLine } from './RunVerdictLine.tsx';
 import {
   type BundleCheck,
   type CheckTone,
@@ -36,12 +40,18 @@ import { useChecksVersion } from './workspaceEvents.ts';
 
 const FILES_SHOWN = 8;
 const QUIET = new Set(['RUN_ALREADY_ACTIVE', 'TARGET_NOT_FOUND']);
+const NO_SNAPSHOT = new Set(['no_command', 'git_unavailable', 'capture_limit', 'not_confirmed']);
+const lineAction = cn(
+  'inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm text-muted-foreground hover:text-foreground',
+  focusRing,
+);
 
 const toneClass: Record<CheckTone, string> = {
   pass: 'text-success',
   fail: 'text-destructive',
   open: 'text-warning',
   running: 'text-muted-foreground',
+  waiting: 'text-muted-foreground',
 };
 
 function ToneMark({ tone }: { tone: CheckTone }) {
@@ -80,18 +90,26 @@ export function RunResult({
   runNumber,
   onOpenBrief,
   onOpenPanel,
+  onOpenChanges,
+  onInspect,
 }: {
   result: ReturnType<typeof useRunResult>;
   sessionId: string;
   runId: string;
   held: boolean;
   runNumber?: RunNumber | undefined;
-  onOpenBrief: () => void;
+  onOpenBrief: (criterion?: number) => void;
   onOpenPanel: (panel: Extract<SessionPanel, 'checks' | 'changes'>) => void;
+  onOpenChanges: (review: ReviewSearch) => void;
+  onInspect?: () => void;
 }) {
   const t = useTranslations('RunResult');
+  const verdictLabel = useTranslations('RunVerdict');
+  const identity = useTranslations('RunIdentity');
+  const traceLabel = useTranslations('RunSummary');
   const tf = useTranslations('Files');
   const ts = useTranslations('Sessions');
+  const tc = useTranslations('ReviewScope');
   const { workspaces } = useServices();
   const [open, setOpen] = useState(false);
   const [seen, setSeen] = useState(false);
@@ -100,6 +118,7 @@ export function RunResult({
   const { bundle } = result;
   const point = held ? null : restorePointOf(bundle ?? undefined);
   const number = runNumber?.(runId);
+  const briefed = bundle?.source === 'worktree' || bundle?.source === 'pr_review';
   if (!bundle)
     return result.failed ? (
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-caption">
@@ -111,9 +130,26 @@ export function RunResult({
         </Button>
       </div>
     ) : null;
+  const { verdict } = bundle;
+  const quietInterruption =
+    verdict?.runStatus === 'interrupted' &&
+    verdict.checks.kind === 'unconfigured' &&
+    !verdict.unresolvedToolFailures &&
+    !verdict.changedFilesCount &&
+    !verdict.retriedBeforeSuccess &&
+    verdict.usageCompleteness !== 'partial_unreported' &&
+    bundle.changes.kind === 'unavailable' &&
+    (bundle.changes.reason === 'no_workspace' || bundle.changes.reason === 'no_command') &&
+    bundle.checkQueue.length === 0 &&
+    bundle.checks.length === 0 &&
+    !bundle.criteria.latestVerdict &&
+    !bundle.captures.length &&
+    !bundle.integrations.length &&
+    !bundle.proposals.length &&
+    !Object.values(resultSummary(bundle).review).some(Boolean);
   return (
     <div data-testid="run-result" className="flex min-w-0 flex-col text-caption">
-      <div className="flex min-w-0 items-start gap-x-3">
+      <div className="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1">
         <button
           type="button"
           data-testid="run-result-line"
@@ -128,31 +164,73 @@ export function RunResult({
             focusRing,
           )}
         >
-          <Summary bundle={bundle} />
+          {quietInterruption ? (
+            identity('details')
+          ) : bundle.verdict ? (
+            <RunVerdictLine verdict={bundle.verdict} bundle={bundle} />
+          ) : (
+            <Summary bundle={bundle} />
+          )}
           <DisclosureChevron open={open} size={12} className="shrink-0 text-current" />
         </button>
-        {open && (bundle.source === 'worktree' || bundle.source === 'pr_review') ? (
-          <button
-            type="button"
-            data-testid="run-result-brief"
-            onClick={onOpenBrief}
-            className={cn(
-              'ml-auto inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm text-muted-foreground hover:text-foreground',
-              focusRing,
-            )}
-          >
-            <PanelRight aria-hidden size={12} />
-            {t('openBrief')}
-          </button>
+        {bundle.verdict?.nextAction === 'review_changes' ? (
+          <Button variant="ghost" onClick={() => onOpenChanges({ scope: 'run', runId })}>
+            {verdictLabel('review')}
+          </Button>
+        ) : !quietInterruption && bundle.verdict?.nextAction === 'inspect_failure' && onInspect ? (
+          <Button variant="ghost" onClick={onInspect}>
+            {traceLabel('inspectFailure')}
+          </Button>
+        ) : null}
+        {open ? (
+          <div className="ml-auto flex shrink-0 items-center gap-x-3">
+            {briefed ? (
+              <button
+                type="button"
+                data-testid="run-result-brief"
+                onClick={() => onOpenBrief()}
+                className={lineAction}
+              >
+                <PanelRight aria-hidden size={12} />
+                {t('openBrief')}
+              </button>
+            ) : null}
+            <OtherRunMenu
+              sessionId={sessionId}
+              runId={runId}
+              onChoose={(otherRunId) => onOpenChanges({ scope: 'runs', runId, otherRunId })}
+              trigger={
+                <button type="button" data-testid="run-result-compare" className={lineAction} />
+              }
+            >
+              <FileDiff aria-hidden size={12} />
+              {tc('compareOther')}
+            </OtherRunMenu>
+          </div>
         ) : null}
       </div>
       <Collapse id={id} open={open} hideWhenClosed innerClassName="pt-2">
         {seen ? (
-          <div className="ml-1.5 flex min-w-0 flex-col gap-3 border-l border-border pl-3">
-            <Changes bundle={bundle} />
+          <div className="flex min-w-0 flex-col gap-3">
+            {quietInterruption && verdict ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <RunVerdictLine verdict={verdict} bundle={bundle} />
+                {verdict.nextAction === 'inspect_failure' && onInspect ? (
+                  <Button variant="ghost" onClick={onInspect}>
+                    {traceLabel('inspectFailure')}
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+            {bundle.verdict ? (
+              <div className="flex flex-wrap items-center gap-x-1.5 empty:hidden">
+                <Summary bundle={bundle} />
+              </div>
+            ) : null}
+            <Changes bundle={bundle} onOpenChanges={onOpenChanges} />
             <Captures bundle={bundle} />
-            <Checks checks={bundle.checks} />
-            <Criteria criteria={bundle.criteria} />
+            <Checks checks={bundle.checks} queue={bundle.checkQueue} />
+            <Criteria criteria={bundle.criteria} onOpen={briefed ? onOpenBrief : undefined} />
             <Proposals bundle={bundle} />
             <ConversationReview bundle={bundle} onOpenPanel={onOpenPanel} />
             {bundle.source === 'worktree' ? (
@@ -164,9 +242,9 @@ export function RunResult({
                 runNumber={runNumber}
                 unread={bundle.changes.kind === 'unavailable'}
                 listed={
-                  bundle.changes.kind === 'unavailable'
-                    ? undefined
-                    : bundle.changes.files.map((file) => file.path)
+                  bundle.changes.kind === 'snapshot'
+                    ? bundle.changes.files.map((file) => file.path)
+                    : undefined
                 }
                 className="border-border not-first:border-t not-first:pt-3"
               />
@@ -207,13 +285,13 @@ function Summary({ bundle }: { bundle: RunResultBundle }) {
   const summary = resultSummary(bundle);
   const last = bundle.integrations.at(-1);
   const parts: { key: string; node: ReactNode }[] = [];
-  if (summary.files)
+  if (summary.files && (!bundle.verdict || (summary.files.counted && summary.files.count > 0)))
     parts.push({
       key: 'files',
       node: (
         <>
           <FileDiff aria-hidden size={12} className="shrink-0" />
-          {tw('changeCount', { count: summary.files.count })}
+          {!bundle.verdict && tw('changeCount', { count: summary.files.count })}
           {summary.files.counted && summary.files.count ? (
             <span className="tabular-nums">
               +{summary.files.additions} −{summary.files.deletions}
@@ -222,7 +300,11 @@ function Summary({ bundle }: { bundle: RunResultBundle }) {
         </>
       ),
     });
-  else if (bundle.changes.kind === 'unavailable' && bundle.changes.reason !== 'no_workspace')
+  else if (
+    bundle.changes.kind === 'unavailable' &&
+    bundle.changes.reason !== 'no_workspace' &&
+    bundle.changes.reason !== 'no_command'
+  )
     parts.push({
       key: 'files',
       node: (
@@ -232,8 +314,14 @@ function Summary({ bundle }: { bundle: RunResultBundle }) {
         </>
       ),
     });
-  if (summary.checks === 'none') parts.push({ key: 'checks', node: ts('notChecked') });
-  else if (summary.checks)
+  if (bundle.ownerUnconfirmed)
+    parts.push({
+      key: 'ownerUnconfirmed',
+      node: <span className="text-warning">{t('ownerUnconfirmed')}</span>,
+    });
+  if (summary.checks === 'none') {
+    if (!bundle.verdict) parts.push({ key: 'checks', node: ts('notChecked') });
+  } else if (summary.checks && !bundle.verdict)
     parts.push({
       key: 'checks',
       node: (
@@ -315,86 +403,45 @@ function AppliedState({
   );
 }
 
-const STATUS_MARK = { added: 'A', modified: 'M', deleted: 'D', type_changed: 'T' } as const;
-
-function Changes({ bundle }: { bundle: RunResultBundle }) {
+function Changes({
+  bundle,
+  onOpenChanges,
+}: {
+  bundle: RunResultBundle;
+  onOpenChanges: (review: ReviewSearch) => void;
+}) {
   const t = useTranslations('RunResult');
-  const tf = useTranslations('Files');
+  const td = useTranslations('DirectSnapshot');
   const [all, setAll] = useState(false);
-  const { changes, sessionId, runId } = bundle;
+  const { changes, runId } = bundle;
   if (changes.kind === 'unavailable')
     return changes.reason === 'no_workspace' ? null : (
-      <p className="m-0 text-muted-foreground">{t(`unavailable.${changes.reason}`)}</p>
+      <p className="m-0 text-muted-foreground">
+        {NO_SNAPSHOT.has(changes.reason)
+          ? td('noSnapshot', { reason: td(`reason.${changes.reason}`) })
+          : t(`unavailable.${changes.reason}`)}
+      </p>
     );
-  const files =
-    changes.kind === 'snapshot'
-      ? changes.files.map((file) => ({
-          path: file.path,
-          status: file.status,
-          lines:
-            file.additions === null || file.deletions === null
-              ? null
-              : { additions: file.additions, deletions: file.deletions },
-        }))
-      : changes.files.map((file) => ({
-          path: file.path,
-          status: !file.before
-            ? ('added' as const)
-            : !file.after
-              ? ('deleted' as const)
-              : ('modified' as const),
-          lines: null,
-        }));
-  if (!files.length && changes.kind === 'snapshot') return null;
-  const shown = all ? files : files.slice(0, FILES_SHOWN);
-  const rest = files.length - shown.length;
-  const row = (file: (typeof files)[number]) => (
-    <>
-      <span
-        aria-hidden
-        className={cn(
-          'w-3 shrink-0 text-center font-mono',
-          file.status === 'added' && 'text-success',
-          file.status === 'deleted' && 'text-destructive',
-          (file.status === 'modified' || file.status === 'type_changed') && 'text-muted-foreground',
-        )}
-      >
-        {STATUS_MARK[file.status]}
-      </span>
-      <span className="sr-only">{tf(`status.${file.status}`)}</span>
-      <FilePath path={file.path} className="flex-1" />
-      {file.lines ? (
-        <span className="shrink-0 text-muted-foreground tabular-nums">
-          +{file.lines.additions} −{file.lines.deletions}
-        </span>
-      ) : null}
-    </>
-  );
+  if (changes.kind !== 'snapshot') return null;
+  const outside = changes.partial ?? [];
+  if (!changes.files.length && !outside.length) return null;
+  const shown = all ? changes.files : changes.files.slice(0, FILES_SHOWN);
+  const rest = changes.files.length - shown.length;
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      {files.length ? (
+      {shown.length ? (
         <ul
           aria-label={t('group.files')}
           data-testid="run-result-files"
-          className="m-0 flex list-none flex-col p-0"
+          className="m-0 -ml-2 flex list-none flex-col p-0"
         >
           {shown.map((file) => (
             <li key={file.path} className="min-w-0">
-              {changes.kind === 'snapshot' ? (
-                <Link
-                  to="/sessions/$sessionId/review"
-                  params={{ sessionId }}
-                  search={{ scope: 'run', runId, file: file.path }}
-                  className={cn(
-                    'flex min-w-0 items-baseline gap-2 rounded-sm py-0.5 text-foreground no-underline hover:bg-muted',
-                    focusRing,
-                  )}
-                >
-                  {row(file)}
-                </Link>
-              ) : (
-                <span className="flex min-w-0 items-baseline gap-2 py-0.5">{row(file)}</span>
-              )}
+              <FileChangeRow
+                file={file}
+                data-review-file={file.path}
+                onChoose={(path) => onOpenChanges({ scope: 'run', runId, file: path })}
+              />
             </li>
           ))}
         </ul>
@@ -411,9 +458,15 @@ function Changes({ bundle }: { bundle: RunResultBundle }) {
           {t('more', { count: rest })}
         </button>
       ) : null}
-      {changes.kind === 'direct_commands' ? (
-        <p className="m-0 text-muted-foreground">
-          {changes.incomplete ? `${t('direct')} ${t('incomplete')}` : t('direct')}
+      {outside.length ? (
+        <p
+          data-testid="run-result-partial"
+          className="m-0 flex min-w-0 flex-wrap items-baseline gap-x-2 text-muted-foreground"
+        >
+          <span className="shrink-0">{td('outside')}</span>
+          {outside.map((write) => (
+            <FilePath key={`${write.at}:${write.path}`} path={write.path} />
+          ))}
         </p>
       ) : null}
     </div>
@@ -459,11 +512,20 @@ function Captures({ bundle }: { bundle: RunResultBundle }) {
   );
 }
 
-function Checks({ checks }: { checks: readonly BundleCheck[] }) {
+function Checks({
+  checks,
+  queue,
+}: {
+  checks: readonly BundleCheck[];
+  queue: RunResultBundle['checkQueue'];
+}) {
   const t = useTranslations('RunResult');
   const tk = useTranslations('Checks');
+  const tq = useTranslations('CheckQueue');
   const rows = latestChecks(checks);
-  if (!rows.length) return null;
+  const judged = new Set(rows.filter((row) => row.matchesFinalTree).map((row) => row.commandId));
+  const queued = queue.filter((entry) => !judged.has(entry.commandId));
+  if (!rows.length && !queued.length) return null;
   return (
     <ul
       aria-label={tk('title')}
@@ -485,11 +547,36 @@ function Checks({ checks }: { checks: readonly BundleCheck[] }) {
           </li>
         );
       })}
+      {queued.map((entry) => {
+        const tone = entry.state === 'running' ? 'running' : 'waiting';
+        const reason = entry.reason ? tq(`reason.${entry.reason}`) : undefined;
+        return (
+          <li
+            key={`queue:${entry.commandId}`}
+            title={entry.state === 'skipped' ? undefined : reason}
+            className="inline-flex min-w-0 items-center gap-1"
+          >
+            <ToneMark tone={tone} />
+            <span className="min-w-0 break-words">{entry.name}</span>
+            <span className={toneClass[tone]}>
+              {entry.state === 'skipped'
+                ? tq('skipped', { reason: reason ?? '' })
+                : t(`tone.${tone}`)}
+            </span>
+          </li>
+        );
+      })}
     </ul>
   );
 }
 
-function Criteria({ criteria }: { criteria: RunResultBundle['criteria'] }) {
+function Criteria({
+  criteria,
+  onOpen,
+}: {
+  criteria: RunResultBundle['criteria'];
+  onOpen: ((criterion: number) => void) | undefined;
+}) {
   const t = useTranslations('RunResult');
   if (!criteria.rows.length) return null;
   return (
@@ -501,8 +588,8 @@ function Criteria({ criteria }: { criteria: RunResultBundle['criteria'] }) {
       {criteria.rows.map((row) => {
         const required = row.reviewFindings.filter((finding) => finding.severity === 'required');
         const advisory = row.reviewFindings.length - required.length + row.counterFindings.length;
-        return (
-          <li key={row.index} className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+        const said = (
+          <>
             <span className="shrink-0 text-muted-foreground tabular-nums">{row.index}.</span>
             <span className="min-w-0 flex-1 basis-40">{row.text}</span>
             {required.length ? (
@@ -511,6 +598,22 @@ function Criteria({ criteria }: { criteria: RunResultBundle['criteria'] }) {
             {advisory ? (
               <span className="text-warning">{t('advisory', { count: advisory })}</span>
             ) : null}
+          </>
+        );
+        return (
+          <li key={row.index} className="min-w-0">
+            {onOpen ? (
+              <button
+                type="button"
+                data-criterion={row.index}
+                onClick={() => onOpen(row.index)}
+                className={cn(recordRow, 'flex-wrap gap-y-0')}
+              >
+                {said}
+              </button>
+            ) : (
+              <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">{said}</span>
+            )}
           </li>
         );
       })}

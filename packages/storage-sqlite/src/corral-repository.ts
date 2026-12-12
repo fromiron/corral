@@ -3,6 +3,7 @@ import {
   type Clock,
   type CorralDefinition,
   ImportedCliHistory,
+  TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
 import {
   type CorralRecord,
@@ -139,6 +140,11 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
       sessionTitles: db.prepare(
         `SELECT id, title, archived_at, meeting_json IS NOT NULL AS meeting FROM ${sessionRows} AS work_sessions
            WHERE project_id = ? ORDER BY pinned DESC, updated_at DESC, id ASC`,
+      ),
+      activeRun: db.prepare(
+        `SELECT 1 FROM runs WHERE session_id = ? AND status NOT IN (${[...TERMINAL_RUN_STATUSES]
+          .map(() => '?')
+          .join(',')}) LIMIT 1`,
       ),
       session: db.prepare(
         `SELECT id, project_id, corral_id, title, objective, pinned, revision, created_at,
@@ -379,12 +385,26 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
     return id ? this.session(id) : null;
   }
 
-  async updateSession(sessionId: string, change: SessionChange): Promise<SessionResult> {
+  async updateSession(
+    sessionId: string,
+    change: SessionChange,
+    isStartingWork?: () => boolean,
+  ): Promise<SessionResult> {
     return this.db.transaction((): SessionResult => {
       const previous = this.session(sessionId);
       const result = planSessionUpdate(previous, sessionId, change, this.clock.nowIso());
+      if (!result.ok) return result;
       if (
-        result.ok &&
+        change.archived === true &&
+        !previous?.archivedAt &&
+        (this.sql.activeRun.get(sessionId, ...TERMINAL_RUN_STATUSES) || isStartingWork?.())
+      )
+        return {
+          ok: false,
+          error: 'run_active',
+          message: 'This conversation still has active work.',
+        };
+      if (
         previous?.archivedAt &&
         !result.session.archivedAt &&
         previous.reviewPrOrigin &&

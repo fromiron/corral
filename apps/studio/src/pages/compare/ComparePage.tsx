@@ -1,34 +1,68 @@
-import { runCheckLines } from '@corral/react';
+import {
+  type CompareReturnEnvelope,
+  type ComparisonExternalAgent,
+  type CorralDefinition,
+  type RunResultBundle,
+  TERMINAL_RUN_STATUSES,
+} from '@corral/contracts';
+import type { RunSummary, RuntimeSnapshot } from '@corral/core';
+import { checkLinesOf, comparisonSlots, externalAttemptModel } from '@corral/react';
 import {
   Button,
   type ComparedRun,
+  type ComparedRunEvidence,
+  type ComparisonView,
   EmptyState,
   focusRing,
   fontWeights,
   RunComparison,
-  type RunEvidence,
   ThinkingIndicator,
 } from '@corral/react/components';
 import { ChevronRight } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { comparisonRunIds } from '../../compareEntry.ts';
 import { useModelPrices } from '../../prices.ts';
-import { currentProject } from '../../projects.ts';
 import { compareRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
+import { attemptMemberModel } from '../../workbench/attemptMemberModel.ts';
+import { ComparedContinuation } from '../../workbench/ComparedContinuation.tsx';
 import { DefinitionProposals } from '../../workbench/HarnessActions.tsx';
 import { changedInstructions, parentRunOf } from '../../workbench/harnessProposal.ts';
+import { type ReviewSearch, reviewSessionSearch } from '../../workbench/panels/routes.ts';
 import { runIdentity } from '../../workbench/runIdentity.ts';
+import {
+  comparedView,
+  compareInspectionLink,
+  comparisonDestination,
+  comparisonSource,
+  inspectionTarget,
+} from '../../workbench/traceInspection.ts';
 import { type ProfileInfo, useModelProfiles } from '../../workbench/useModels.ts';
 
-type Compared = ComparedRun & { sessionId: string | null };
+import { type ComparedRead, compareAccessDenied, watchComparedRun } from './watchComparedRun.ts';
+
+type Compared = ComparedRun & { sessionId: string | null; projectId: string | null };
 type Read =
   | { state: 'loading' }
-  | { state: 'ready'; runs: [Compared, Compared] }
+  | { state: 'ready'; runs: Compared[]; stale: string[] }
   | { state: 'refused'; missing: string[]; failed: boolean };
 
+function evidenceOf(
+  bundle: RunResultBundle | null,
+  registered: readonly { id: string; name: string }[],
+): ComparedRunEvidence {
+  if (!bundle) return { changes: null, checks: null };
+  const { changes } = bundle;
+  return {
+    changes: changes.kind === 'snapshot' ? changes.files : null,
+    checks: checkLinesOf(registered, bundle),
+  };
+}
+
 function modelsOf(run: Compared, profiles: ProfileInfo[] | null): string {
+  if (run.externalModel) return run.externalModel.name;
   const names = Object.values(run.projection.modelProfiles ?? {}).map(
     (model) =>
       profiles?.find(
@@ -40,13 +74,21 @@ function modelsOf(run: Compared, profiles: ProfileInfo[] | null): string {
   return [...new Set(names)].sort().join(', ');
 }
 
-function withModels(runs: [Compared, Compared], profiles: ProfileInfo[] | null) {
-  const models = runs.map((run) => modelsOf(run, profiles));
-  if (!models[0] || !models[1] || models[0] === models[1]) return runs;
-  return runs.map((run, index) => ({
-    ...run,
-    name: [run.name, models[index]].filter(Boolean).join(' · '),
-  })) as [Compared, Compared];
+function externalModelOf(
+  definition: CorralDefinition | null,
+  selected: ComparisonExternalAgent | undefined,
+) {
+  const models = definition?.roles.map(({ externalAgentId: agentId, externalAgentConfig }) =>
+    agentId
+      ? {
+          ...(selected?.agentId === agentId ? selected : {}),
+          agentId,
+          modelId: externalAgentConfig?.model.value ?? null,
+        }
+      : null,
+  );
+  if (models?.length && models.every((choice) => choice !== null))
+    return externalAttemptModel(models);
 }
 
 function CompareProposals({ runs }: { runs: readonly [Compared, Compared] }) {
@@ -70,53 +112,72 @@ function CompareProposals({ runs }: { runs: readonly [Compared, Compared] }) {
   );
 }
 
-/** `/compare?a=&b=`: two runs side by side. Reads only; nothing is started. */
+/** `/compare?runs=`: runs side by side. Reads only; nothing is started. */
 export function ComparePage() {
   const t = useTranslations('Compare');
   const identityText = useTranslations('RunIdentity');
-  const { a, b } = compareRoute.useSearch();
+  const search = compareRoute.useSearch();
+  const navigate = compareRoute.useNavigate();
+  const { group, projectId } = compareRoute.useLoaderData();
+  const groupMissing =
+    (search.group !== undefined || (search.session !== undefined && !search.runs)) && !group;
+  const ids = group
+    ? group.members.flatMap(({ runId }) => runId ?? [])
+    : comparisonRunIds(search.runs);
+  const asked = ids.join(',');
+  const viewKey = JSON.stringify([search.session, search.group, asked, search.compare]);
+  const [preferences, setPreferences] = useState(() => ({
+    for: viewKey,
+    view: comparedView(search.compare),
+  }));
+  if (preferences.for !== viewKey)
+    setPreferences({ for: viewKey, view: comparedView(search.compare) });
+  const ts = useTranslations('ReviewScope');
+  const ta = useTranslations('Attempts');
   const { transport, repository, workspaces } = useServices();
   const prices = useModelPrices();
   const profiles = useModelProfiles();
   const [read, setRead] = useState<Read>({ state: 'loading' });
-  const [attempt, setAttempt] = useState(0);
-  const incomplete = !a?.trim() || !b?.trim();
-  const projectId = currentProject();
+  const retry = useRef<() => void>(undefined);
+  const incomplete = groupMissing || (group?.members.length ?? ids.length) < 2;
 
   useEffect(() => {
-    void attempt;
     if (incomplete) return;
-    let active = true;
-    const summaries = transport.listRuns().catch(() => []);
+    let summaries: Promise<RunSummary[]> | undefined;
+    const list = () =>
+      (summaries ??= transport.listRuns().catch((err) => {
+        summaries = undefined;
+        throw err;
+      }));
     const evidence = async (
       sessionId: string,
       runId: string,
       project: string | null,
-    ): Promise<RunEvidence | undefined> => {
-      if (!workspaces) return undefined;
-      const [changes, snapshots, records, binding] = await Promise.all([
-        workspaces.changes(sessionId, { kind: 'run', runId }).catch(() => null),
-        workspaces.runSnapshots(sessionId).catch(() => null),
-        workspaces.verifications(sessionId).catch(() => null),
-        project ? workspaces.binding(project).catch(() => null) : null,
-      ]);
-      const end = snapshots?.find((item) => item.runId === runId && item.phase === 'end')?.tree;
-      return {
-        changes:
-          changes && !changes.unavailable
-            ? changes.files.map(({ path, status }) => ({ path, status }))
-            : null,
-        checks: end && records ? runCheckLines(binding?.verifyCommands ?? [], records, end) : null,
-      };
+    ): Promise<Pick<Compared, 'bundle' | 'evidence'>> => {
+      if (!workspaces?.runResultBundle) return {};
+      try {
+        const [bundle, binding] = await Promise.all([
+          workspaces.runResultBundle(sessionId, runId),
+          project ? workspaces.binding(project) : null,
+        ]);
+        return { bundle, evidence: evidenceOf(bundle, binding?.verifyCommands ?? []) };
+      } catch (error) {
+        if (compareAccessDenied(error)) throw error;
+        return { bundle: null, evidence: { changes: null, checks: null, readFailed: true } };
+      }
     };
-    const load = async (runId: string): Promise<Compared> => {
-      const { projection } = await transport.getSnapshot(runId);
+    const load = async ({ projection }: RuntimeSnapshot): Promise<Compared> => {
+      const { runId } = projection;
       const outputId = projection.output?.artifactVersionIds[0];
       const released = !!outputId && projection.artifacts[outputId]?.bodyAvailable === false;
       const [output, definition, all] = await Promise.all([
-        outputId && !released ? transport.getArtifactText(runId, outputId) : Promise.resolve(null),
-        transport.getRunDefinition(runId).catch(() => null),
-        summaries,
+        outputId && !released
+          ? transport.getArtifactText(runId, outputId)
+          : released && transport.getConversationTurn
+            ? transport.getConversationTurn(runId).then((turn) => turn?.answer ?? null)
+            : Promise.resolve(null),
+        transport.getRunDefinition(runId),
+        list(),
       ]);
       const summary = all.find((item) => item.runId === runId) ?? {
         runId,
@@ -127,18 +188,24 @@ export function ComparePage() {
         projectId: null,
       };
       const [session, left] = await Promise.all([
-        summary.sessionId ? repository.getSession(summary.sessionId).catch(() => null) : null,
-        summary.sessionId ? evidence(summary.sessionId, runId, summary.projectId) : undefined,
+        summary.sessionId ? repository.getSession(summary.sessionId) : null,
+        summary.sessionId && workspaces?.runResultBundle
+          ? TERMINAL_RUN_STATUSES.has(projection.status)
+            ? evidence(summary.sessionId, runId, summary.projectId)
+            : { evidence: evidenceOf(null, []) }
+          : {},
       ]);
       const identity = runIdentity(summary, all, session ? [session] : [], definition);
       const inConversation = identity.sessionName !== null;
       return {
         projection,
         output,
-        released,
+        released: released && output === null,
         definition,
-        evidence: left,
+        externalModel: externalModelOf(definition, session?.comparisonOrigin?.externalAgent),
+        ...left,
         sessionId: summary.sessionId,
+        projectId: summary.projectId ?? null,
         request: inConversation
           ? session?.entries
               .find((entry) => entry.runId === runId && entry.intent !== 'steer')
@@ -156,61 +223,140 @@ export function ComparePage() {
           : (identity.name ?? identityText('unnamed')),
       };
     };
-    const outcome = (
-      runId: string,
-    ): Promise<{ run: Compared } | { missing: string } | { failed: true }> =>
-      load(runId).then(
-        (run) => ({ run }),
-        async () => {
-          const definition = await transport.getRunDefinition(runId).catch(() => undefined);
-          return definition === null ? { missing: runId } : { failed: true };
+    const ids = asked.split(',').filter(Boolean);
+    const results = new Map<string, ComparedRead<Compared>>();
+    setRead(ids.length ? { state: 'loading' } : { state: 'ready', runs: [], stale: [] });
+    const watchers = ids.map((id) =>
+      watchComparedRun(
+        transport,
+        id,
+        load,
+        async (run) =>
+          run.sessionId ? { ...run, ...(await evidence(run.sessionId, id, run.projectId)) } : run,
+        (result) => {
+          results.set(id, result);
+          if (results.size !== ids.length) return;
+          const outcomes = ids.flatMap((key) => results.get(key) ?? []);
+          const runs = outcomes.flatMap((item) => ('run' in item ? [item.run] : []));
+          if (runs.length === outcomes.length) {
+            const stale = outcomes.flatMap((item) =>
+              'run' in item && item.stale ? [item.run.name || item.run.projection.runId] : [],
+            );
+            return setRead({ state: 'ready', runs, stale });
+          }
+          setRead({
+            state: 'refused',
+            missing: outcomes.flatMap((item) => ('missing' in item ? [item.missing] : [])),
+            failed: outcomes.some((item) => 'failed' in item),
+          });
         },
-      );
-    setRead({ state: 'loading' });
-    void Promise.all([outcome(a ?? ''), outcome(b ?? '')]).then(([first, second]) => {
-      if (!active) return;
-      if ('run' in first && 'run' in second)
-        return setRead({ state: 'ready', runs: [first.run, second.run] });
-      setRead({
-        state: 'refused',
-        missing: [first, second].flatMap((item) => ('missing' in item ? [item.missing] : [])),
-        failed: [first, second].some((item) => 'failed' in item),
+      ),
+    );
+    retry.current = () => {
+      ids.forEach((id, i) => {
+        const result = results.get(id);
+        if (
+          result &&
+          ('failed' in result ||
+            ('run' in result && (result.stale || result.run.evidence?.readFailed)))
+        )
+          watchers[i]?.retry();
       });
-    });
-    return () => {
-      active = false;
     };
-  }, [a, b, incomplete, transport, repository, workspaces, identityText, attempt]);
-  const sessionOf = (run: ComparedRun) =>
+    return () => {
+      retry.current = undefined;
+      for (const watcher of watchers) watcher.dispose();
+    };
+  }, [asked, incomplete, transport, repository, workspaces, identityText]);
+  const readOf = (run: ComparedRun) =>
     read.state === 'ready'
-      ? (read.runs.find((item) => item.projection.runId === run.projection.runId)?.sessionId ??
-        null)
+      ? (read.runs.find((item) => item.projection.runId === run.projection.runId) ?? null)
       : null;
-  const shown = read.state === 'ready' ? withModels(read.runs, profiles) : null;
-  const chooseRuns = (
-    <Link to="/projects/$projectId" params={{ projectId }} hash="runs" className="underline">
-      {t('chooseRuns')}
-    </Link>
-  );
+  const sessionOf = (run: ComparedRun) => readOf(run)?.sessionId ?? null;
+  const envelopeFor = (view: ComparisonView): CompareReturnEnvelope => ({
+    ...(search.session ? { originSessionId: search.session } : {}),
+    ...(search.group ? { groupId: search.group } : { sourceRunIds: ids }),
+    pickedRunIds:
+      read.state === 'ready'
+        ? comparisonSlots(read.runs, view.picked).map((run) => run.projection.runId)
+        : [...view.picked],
+    diffMode: view.diff,
+    filterQuery: view.table?.query ?? '',
+  });
+  const compare = envelopeFor(preferences.view);
+  const reviewLink = (sessionId: string, range: ReviewSearch) => ({
+    to: '/sessions/$sessionId' as const,
+    params: { sessionId },
+    search: reviewSessionSearch({ ...range, compare }),
+    ...compareInspectionLink(
+      inspectionTarget('review', sessionId),
+      inspectionTarget(
+        'review',
+        sessionId,
+        range.scope ?? '',
+        range.runId ?? '',
+        range.otherRunId ?? '',
+        range.file ?? '',
+      ),
+      compare,
+    ),
+  });
+  const fileCompare = (first: ComparedRun, second: ComparedRun) => {
+    const [a, b] = [readOf(first), readOf(second)];
+    if (!a?.sessionId || !b?.sessionId) return null;
+    const reason =
+      a.projectId !== b.projectId
+        ? 'other_project'
+        : a.bundle?.changes.kind !== 'snapshot' || b.bundle?.changes.kind !== 'snapshot'
+          ? 'no_end_snapshot'
+          : null;
+    return reason ? (
+      <span className="text-caption text-muted-foreground">
+        {ts('noFileCompare', { reason: ts(`reason.${reason}`) })}
+      </span>
+    ) : (
+      <Link
+        {...reviewLink(a.sessionId, {
+          scope: 'runs',
+          runId: a.projection.runId,
+          otherRunId: b.projection.runId,
+        })}
+        className={`inline-flex min-h-7 items-center gap-1 rounded-full text-caption text-muted-foreground hover:text-foreground pointer-coarse:min-h-11 ${focusRing}`}
+      >
+        {ta('compareFiles')}
+        <ChevronRight aria-hidden="true" className="size-3.5" />
+      </Link>
+    );
+  };
+  const home = projectId
+    ? { to: '/projects/$projectId' as const, params: { projectId } }
+    : { to: '/projects' as const };
+  const picker = <Link {...home} {...(projectId ? { hash: 'runs' } : {})} />;
+  const pickerLabel = t(projectId ? 'chooseRuns' : 'chooseProject');
 
   return (
     <main className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-4 p-4 sm:p-6">
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="text-title" style={{ fontVariationSettings: fontWeights.semibold }}>
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="mr-auto text-title" style={{ fontVariationSettings: fontWeights.semibold }}>
           {t('heading')}
         </h2>
-        <Link to="/projects/$projectId" params={{ projectId }} className="text-caption underline">
-          {t('back')}
+        {search.session ? (
+          <Link
+            to="/sessions/$sessionId"
+            params={{ sessionId: search.session }}
+            className="text-caption underline"
+          >
+            {ta('backToConversation')}
+          </Link>
+        ) : null}
+        <Link {...home} className="text-caption underline">
+          {t(projectId ? 'back' : 'chooseProject')}
         </Link>
       </div>
       {incomplete ? (
         <EmptyState
-          title={t('empty')}
-          action={
-            <Button render={<Link to="/projects/$projectId" params={{ projectId }} hash="runs" />}>
-              {t('chooseRuns')}
-            </Button>
-          }
+          title={t(groupMissing ? 'groupNotFound' : 'empty')}
+          action={<Button render={picker}>{pickerLabel}</Button>}
         />
       ) : read.state === 'refused' ? (
         <div className="flex flex-col items-start gap-3 text-body">
@@ -224,35 +370,107 @@ export function ComparePage() {
           </div>
           <div className="flex flex-wrap items-center gap-3">
             {read.failed ? (
-              <Button variant="secondary" onClick={() => setAttempt((count) => count + 1)}>
+              <Button variant="secondary" onClick={() => retry.current?.()}>
                 {t('retry')}
               </Button>
             ) : null}
-            {chooseRuns}
+            <Button variant="tertiary" render={picker}>
+              {pickerLabel}
+            </Button>
           </div>
         </div>
       ) : read.state === 'ready' ? (
         <>
+          {read.stale.length || read.runs.some((run) => run.evidence?.readFailed) ? (
+            <div className="flex flex-wrap items-center gap-2 text-caption">
+              {read.stale.length ? (
+                <span role="status">{t('lastKnown', { runs: read.stale.join(', ') })}</span>
+              ) : null}
+              {read.runs.some((run) => run.evidence?.readFailed) ? (
+                <span role="alert">{t('evidenceReadFailed')}</span>
+              ) : null}
+              <Button variant="secondary" onClick={() => retry.current?.()}>
+                {t('retry')}
+              </Button>
+            </div>
+          ) : null}
           <RunComparison
-            a={shown?.[0] ?? read.runs[0]}
-            b={shown?.[1] ?? read.runs[1]}
+            view={preferences.view}
+            onViewChange={(view) => {
+              setPreferences({ for: viewKey, view });
+              const next = envelopeFor(view);
+              void navigate({
+                search: comparisonDestination(next),
+                replace: true,
+                resetScroll: false,
+                state: (previous) => ({
+                  ...previous,
+                  corralComparisonOpen: {
+                    source: comparisonSource(next),
+                    ids: view.table?.open ?? [],
+                  },
+                }),
+              });
+            }}
+            members={group?.members.map((member) => {
+              const model = attemptMemberModel(member, profiles);
+              return {
+                id: member.runId ?? `not-started:${member.index}`,
+                runId: member.runId,
+                model: model?.name ?? null,
+                modelKey: model?.key ?? null,
+                error: member.error?.message ?? null,
+              };
+            })}
+            runs={read.runs.map((run) => ({ ...run, model: modelsOf(run, profiles) || null }))}
             prices={prices}
-            nameAs={(run, name) => (
-              <Link
-                to="/runs/$runId"
-                params={{ runId: run.projection.runId }}
-                className="underline"
-              >
-                {name}
-              </Link>
-            )}
+            continuationAs={(id) => {
+              const run = read.runs.find((item) => item.projection.runId === id);
+              return run?.sessionId ? (
+                <ComparedContinuation
+                  sessionId={run.sessionId}
+                  sourceRunId={id}
+                  projection={run.projection}
+                  compare={compare}
+                />
+              ) : null;
+            }}
+            filesAction={fileCompare}
+            fileLink={(run, file) => {
+              const sessionId = sessionOf(run);
+              return sessionId ? (
+                <Link
+                  {...reviewLink(sessionId, { scope: 'run', runId: run.projection.runId, file })}
+                />
+              ) : undefined;
+            }}
+            nameAs={(run, name) => {
+              const sessionId = sessionOf(run);
+              const runId = run.projection.runId;
+              if (!sessionId)
+                return (
+                  <Link to="/runs/$runId" params={{ runId }} className="underline">
+                    {name}
+                  </Link>
+                );
+              const target = inspectionTarget('trace', sessionId, runId);
+              return (
+                <Link
+                  to="/sessions/$sessionId"
+                  params={{ sessionId }}
+                  search={{ panel: 'run', run: runId, trace: true, compare }}
+                  {...compareInspectionLink(target, target, compare)}
+                  className="underline"
+                >
+                  {name}
+                </Link>
+              );
+            }}
             changesAction={(run) => {
               const sessionId = sessionOf(run);
               return sessionId ? (
                 <Link
-                  to="/sessions/$sessionId/review"
-                  params={{ sessionId }}
-                  search={{ scope: 'run', runId: run.projection.runId }}
+                  {...reviewLink(sessionId, { scope: 'run', runId: run.projection.runId })}
                   className={`inline-flex min-h-7 items-center gap-1 rounded-full text-caption text-muted-foreground hover:text-foreground pointer-coarse:min-h-11 ${focusRing}`}
                 >
                   {t('viewChanges')}
@@ -278,7 +496,9 @@ export function ComparePage() {
               );
             }}
           />
-          <CompareProposals runs={read.runs} />
+          {read.runs[0] && read.runs[1] && read.runs.length === 2 ? (
+            <CompareProposals runs={[read.runs[0], read.runs[1]]} />
+          ) : null}
         </>
       ) : (
         <ThinkingIndicator labels={{ status: t('loading'), words: [t('loading')] }} />

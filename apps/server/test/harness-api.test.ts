@@ -68,17 +68,6 @@ it('binds browser OAuth to reviewed settings and allows logout after trust revoc
       operationId: 'create-docs',
       draft: { ...draft, enabled: true, auth: { kind: 'oauth', scope: 'docs:read' } },
     };
-    expect(await call('/harness/projects/default/mcp', createRequest)).toEqual({
-      status: 403,
-      body: {
-        error: {
-          code: 'REPOSITORY_TRUST_REQUIRED',
-          message: expect.any(String),
-          recovery: { kind: 'review_repository_trust' },
-        },
-      },
-    });
-    await call('/projects/default/workspace', { trusted: true }, 'PATCH');
     const created = await call('/harness/projects/default/mcp', createRequest);
     expect(created.status, JSON.stringify(created.body)).toBe(200);
     const serverId = created.body.mcpServers[0].id;
@@ -310,7 +299,7 @@ afterEach(async () => {
 });
 
 it.each(['check', 'lsp'] as const)(
-  'project %s settings and trust use guarded immutable revisions and exact launch hashes',
+  'project %s settings use guarded immutable revisions and exact launch hashes',
   async (kind) => {
     root = mkdtempSync(join(tmpdir(), 'corral-tools-api-'));
     const source = join(root, 'source');
@@ -360,17 +349,10 @@ it.each(['check', 'lsp'] as const)(
     ).toEqual({
       status: 403,
       body: {
-        error: {
-          code: 'REPOSITORY_TRUST_REQUIRED',
-          message: expect.any(String),
-          recovery: { kind: 'review_repository_trust' },
-        },
+        error: { code: 'CAPABILITY_DENIED', message: 'link a folder before configuring tools' },
       },
     });
     expect((await call('/projects/default/workspace', { path: source }, 'PUT')).status).toBe(201);
-    expect((await call('/projects/default/workspace', { trusted: true }, 'PATCH')).status).toBe(
-      200,
-    );
     const saved = await call(
       '/harness/projects/default/tools',
       { expectedRevision: 0, config },
@@ -398,26 +380,14 @@ it.each(['check', 'lsp'] as const)(
     expect(launch.status).toBe(200);
     expect(launch.body.trustedAt).toBeNull();
     expect(JSON.stringify(launch.body)).not.toContain(source);
-    const trusted = await call(
-      `${path}/trust`,
-      { fingerprint: launch.body.fingerprint, trusted: true },
-      'PUT',
-    );
-    expect(trusted.status).toBe(200);
-    expect(trusted.body.trustedAt).not.toBeNull();
-    const other = await call(
-      `/harness/projects/default/${kind === 'check' ? 'lsp-servers' : 'checks'}/types/launch`,
-    );
-    expect(other.status).toBe(200);
-    expect(other.body.trustedAt).toBeNull();
+    expect(
+      (await call(`${path}/trust`, { fingerprint: launch.body.fingerprint, trusted: true }, 'PUT'))
+        .status,
+    ).toBe(404);
     writeFileSync(join(source, 'check.mjs'), 'process.exit(1)');
     const changed = await call(`${path}/launch`);
     expect(changed.body.fingerprint).not.toBe(launch.body.fingerprint);
     expect(changed.body.trustedAt).toBeNull();
-    expect(
-      (await call(`${path}/trust`, { fingerprint: launch.body.fingerprint, trusted: true }, 'PUT'))
-        .status,
-    ).toBe(409);
     await call(
       '/harness/projects/default/tools',
       { expectedRevision: 1, config: { checks: [], lspServers: [] } },

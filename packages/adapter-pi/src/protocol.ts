@@ -2,6 +2,7 @@ import {
   AdviceSeverity,
   CompactionReport,
   ContentHash,
+  ConversationSummary,
   DirectiveOrigin,
   EffectiveHarnessSnapshot,
   ExtensionUiNotice,
@@ -23,6 +24,7 @@ import {
   ReasoningCapabilities,
   ReasoningResolution,
   RegisteredMcpServer,
+  RequestPreparation,
   ResourcePath,
   RuntimeCheckpointRecord,
   RuntimeCheckpointState,
@@ -79,6 +81,7 @@ export const WorkerFrame = z.discriminatedUnion('type', [
     ...head,
     requestId: RequestId,
     report: CompactionReport,
+    summary: ConversationSummary.optional(),
   }),
   z.strictObject({ type: z.literal('ready'), protocolVersion: z.literal(LEGACY_PROTOCOL_VERSION) }),
   z.strictObject({ type: z.literal('get_protected_context'), ...head, requestId: RequestId }),
@@ -87,6 +90,7 @@ export const WorkerFrame = z.discriminatedUnion('type', [
     ...head,
     requestId: RequestId,
     value: RuntimeContext,
+    bytes: z.int().positive().optional(),
   }),
   z.strictObject({
     type: z.literal('prepare_request'),
@@ -95,7 +99,7 @@ export const WorkerFrame = z.discriminatedUnion('type', [
     record: ModelRequestRecord.optional(),
     logicalRequestId: Identifier.optional(),
     retryIndex: z.int().min(0).max(2).optional(),
-    presentQuestionIds: z.array(Identifier).max(256).optional(),
+    ...RequestPreparation.shape,
   }),
   z.strictObject({
     type: z.literal('request_record'),
@@ -155,6 +159,7 @@ export const WorkerFrame = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('settled'),
     ...head,
+    contextPreparationFailed: z.union([z.literal(true), z.literal('input_limit')]).optional(),
     finalTextModelCallId: Identifier.optional(),
     outcome: z.enum(['succeeded', 'failed', 'cancelled']),
     error: z.string().max(500).optional(),
@@ -200,6 +205,7 @@ export const WorkerTool = z.enum([
   'submit_result',
   'ask_user',
   'update_plan',
+  'report_claims',
   'spawn_subagents',
   'await_tasks',
   'ask',
@@ -413,6 +419,7 @@ export const SdkResources = z.strictObject({
       z.strictObject({
         root: z.string().min(1),
         hash: ContentHash,
+        currentHash: ContentHash.optional(),
         files: HarnessResource.shape.files,
       }),
     )
@@ -510,7 +517,7 @@ export const SdkWorkerFrame = z.union([
     ...ModelRequestRecord.shape,
     logicalRequestId: Identifier.optional(),
     retryIndex: z.int().min(0).max(2).optional(),
-    presentQuestionIds: z.array(Identifier).max(256).optional(),
+    ...RequestPreparation.shape,
   }),
   z.strictObject({
     type: z.literal('request_dispatched'),

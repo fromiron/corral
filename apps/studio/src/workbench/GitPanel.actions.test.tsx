@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { ApiError } from '@corral/client';
-import type {
-  GitCommitMessageProposal,
+import {
+  type GitCommitMessageProposal,
   GitCommitMessageProposalRequest,
-  GitSequenceState,
-  GitStatus,
+  type GitSequenceState,
+  type GitStatus,
 } from '@corral/contracts';
 import { forgetKeptInputs } from '@corral/react';
 import { act, type ComponentProps } from 'react';
@@ -42,6 +42,7 @@ afterEach(async () => {
   sessionStorage.clear();
   forgetKeptInputs();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const target = {
@@ -131,7 +132,7 @@ async function mount(workspaces: object, props: Partial<Parameters<typeof GitPan
     workspaceId: 'host',
     workspaces: {
       worktree: vi.fn(async () => ({ missing: false })),
-      binding: vi.fn(async () => ({ trusted: true })),
+      binding: vi.fn(async () => ({ missing: false })),
       ...workspaces,
     },
   };
@@ -961,6 +962,15 @@ function stagedProposal() {
   };
   return { response, proposeCommitMessage, gitChange, gitStatus, release };
 }
+
+it('asks for a commit message with an operation id the server accepts', async () => {
+  vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValue('0b3f2c1e-7a4d-4e8b-9c2d-1f6e5a4b3c2d');
+  const model = stagedProposal();
+  const v = await mount(model);
+  await v.press('Commit 1 file');
+  const proposal = model.proposeCommitMessage.mock.calls[0]?.[1];
+  expect(GitCommitMessageProposalRequest.safeParse(proposal).success).toBe(true);
+});
 
 it('commits exactly the displayed staged set with a proposed message from one empty submit', async () => {
   const model = stagedProposal();

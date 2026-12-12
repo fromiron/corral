@@ -190,9 +190,6 @@ async function prepareSession(page: Page, capability: CapabilityFixture) {
   const folder = await openFolderSettings(page);
   await folder.getByLabel('Path on this computer').fill(capability.source);
   await folder.getByRole('button', { name: 'Link folder', exact: true }).click();
-  const trust = folder.getByRole('switch', { name: /Trust this repository/ });
-  await trust.click();
-  await expect(trust).toBeChecked();
   await closeSettings(page);
 
   await page.goto(`${capability.server.url}/settings/harness?projectId=default`);
@@ -261,11 +258,11 @@ async function prepareSession(page: Page, capability: CapabilityFixture) {
 
 async function approval(page: Page, name: string) {
   const card = page
-    .getByTestId('chat-timeline')
-    .locator('[data-testid^="approval-"]')
+    .locator('[data-pending-tray] [data-testid^="approval-"]')
     .filter({ hasText: `${name} · corral` });
   await expect(card).toBeVisible({ timeout: 30000 });
-  // The exact pending operation can be approved in its conversation turn.
+  // One approval in the dock, never a second decision in the transcript.
+  await expect(page.getByTestId('chat-timeline').locator('[data-approval]')).toHaveCount(0);
   await expect(page).toHaveURL(/\/sessions\/session_/);
   await expect(card.getByRole('link', { name: 'Tool rules for future runs' })).toHaveAttribute(
     'href',
@@ -346,7 +343,7 @@ async function readCommandReport(page: Page, capability: CapabilityFixture, sess
 test('Ask approves a real command and a read-bound Hashline edit in the managed copy', async ({
   page,
   capability,
-}) => {
+}, info) => {
   test.setTimeout(120000);
   let step = 0;
   const answer = 'The managed copy contains both requested changes.';
@@ -420,6 +417,29 @@ test('Ask approves a real command and a read-bound Hashline edit in the managed 
   await expect(page.getByTestId('file-diff')).toContainText('created by run_command');
   await (await showReviewFiles(page)).getByRole('button', { name: /README\.md/ }).click();
   await expect(page.getByTestId('file-diff')).toContainText('updated by Hashline');
+  const { projection } = current(capability);
+  const ran = Object.values(projection.toolCalls).find(
+    (call) => call.name === 'run_command' && call.phase === 'finished',
+  );
+  if (!ran) throw new Error('Expected an observed command call');
+  await page
+    .getByRole('group', { name: 'Workspace' })
+    .getByRole('button', { name: 'Trace', exact: true })
+    .click();
+  const entry = page.locator(`[data-step-entry="${ran.executionId}"]`);
+  const expand = entry.locator('button[aria-expanded]');
+  if ((await expand.getAttribute('aria-expanded')) !== 'true') await expand.click();
+  await entry.locator(`[data-trace-call="${ran.toolCallId}"] button`).click();
+  const inspector = page.getByTestId('trace-call');
+  await expect(inspector).toContainText('before and after the command');
+  await expect(inspector.locator('[data-trace-confirmed-files]')).toHaveCount(0);
+  const capture = info.outputPath('trace-command-window.png');
+  await page.screenshot({ path: capture });
+  await info.attach('command-window', { path: capture, contentType: 'image/png' });
+  await inspector.getByRole('button', { name: 'Review changes', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`toolCallId=${ran.toolCallId}`));
+  await expect(page.getByTestId('file-diff')).toContainText('created by run_command');
+  await expect(page.getByTestId('file-diff')).not.toContainText('updated by Hashline');
   expect(capability.errors).toEqual([]);
 });
 
@@ -582,7 +602,7 @@ test('a session writer and another session’s writer keep separate controls', a
     };
   });
   const first = await prepareSession(page, capability);
-  // Without a team, the lead works in the session default of the trusted folder.
+  // Without a team, the lead works in the session default of the linked folder.
   await selectSessionTeam(page, 'No Crew');
   await requestBox(page).fill(
     'Hold A: run node command-write.mjs, then wait while I inspect the independent controls.',

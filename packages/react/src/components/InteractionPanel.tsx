@@ -11,9 +11,12 @@ import {
   validUserAnswers,
 } from '@corral/contracts';
 import {
+  type AnswerLayout,
+  answerRequest,
   canReadArtifactBody,
   NO_PROGRESS_TURNS,
   pendingInteractions,
+  questionsLeftOpen,
   type RunProjection,
 } from '@corral/core';
 import { type ReactNode, useContext, useEffect, useId, useRef, useState } from 'react';
@@ -44,11 +47,13 @@ import {
   fontWeights,
   Input,
   Select,
+  Tooltip,
 } from './index.ts';
 import {
   RequestAreaContext,
   RequestCardFoot,
   RequestCardHead,
+  RequestPageContext,
   RequestRunContext,
   requestCard,
   useRequestOwner,
@@ -141,11 +146,18 @@ function extensionAnswerSummary(
   }
 }
 
+export type AnswerAsRequest = (
+  requestId: string,
+  text: string,
+  answerLayout: AnswerLayout,
+) => Promise<string | null>;
+
 export function InteractionPanel({
   session,
   action,
   readOnly = false,
   answeredNoticesOnly = false,
+  answerAsRequest,
 }: {
   session: RunSessionStore;
   /** A control of the host's frame, at the end of the first row (see ApprovalPanel). */
@@ -154,6 +166,7 @@ export function InteractionPanel({
   readOnly?: boolean;
   /** Only the notices left after an answered extension request (answeredExtensionNotices). */
   answeredNoticesOnly?: boolean;
+  answerAsRequest?: AnswerAsRequest;
 }) {
   const events = useStore(session, (s) => s.events);
   const projection = useStore(session, (s) => s.projection);
@@ -162,7 +175,9 @@ export function InteractionPanel({
   const [retry, setRetry] = useState(0);
   const t = useTranslations('Harness');
   const inArea = useContext(RequestAreaContext);
-  const waiting = pendingInteractions(events, projection);
+  const waiting = answerAsRequest
+    ? questionsLeftOpen(events, projection).map((event) => ({ kind: 'question' as const, event }))
+    : pendingInteractions(events, projection);
   const pendingIds = new Set(
     waiting.flatMap((item) => (item.kind === 'approval' ? [] : [item.event.payload.requestId])),
   );
@@ -308,6 +323,7 @@ export function InteractionPanel({
             }}
             action={own}
             readOnly={readOnly}
+            {...(answerAsRequest ? { asRequest: answerAsRequest } : {})}
           />
         ) : (
           <ExtensionPrompt
@@ -396,6 +412,7 @@ function ExtensionPrompt({
   readOnly: boolean;
 }) {
   const t = useTranslations('Harness');
+  const page = useContext(RequestPageContext);
   const format = useFormatter();
   const askedBy = useAskedBy(session, event.payload.executionId, event.payload.attemptNo);
   const titleId = useId();
@@ -412,7 +429,9 @@ function ExtensionPrompt({
   } catch {
     /* Invalid private records are never executable UI. */
   }
+  const held = busy || page?.held;
   async function answer(value: string | boolean | null) {
+    if (held) return;
     const state = session.getState();
     if (!state.projection || state.runId !== event.runId) return;
     // As an answered question does: the response place this card stands in, the chat view around
@@ -462,6 +481,7 @@ function ExtensionPrompt({
       className="text-caption"
       data-testid={`extension-ui-${event.payload.requestId}`}
       data-extension={event.payload.requestId}
+      hidden={!!page && (page.kind !== 'extension' || page.id !== event.payload.requestId)}
     >
       <RequestCardHead
         titleId={titleId}
@@ -522,17 +542,17 @@ function ExtensionPrompt({
       </div>
       {readOnly ? null : (
         <RequestCardFoot>
-          <Button variant="tertiary" disabled={busy} onClick={() => void answer(null)}>
+          <Button variant="tertiary" disabled={held} onClick={() => void answer(null)}>
             {t('dismissPrompt')}
           </Button>
           {request?.kind === 'confirm' ? (
             <>
-              <Button variant="tertiary" disabled={busy} onClick={() => void answer(false)}>
+              <Button variant="tertiary" disabled={held} onClick={() => void answer(false)}>
                 {t('confirmNo')}
               </Button>
               <Button
                 data-extension-action="primary"
-                disabled={busy}
+                disabled={held}
                 onClick={() => void answer(true)}
               >
                 {t('confirmYes')}
@@ -541,10 +561,10 @@ function ExtensionPrompt({
           ) : request ? (
             <Button
               data-extension-action="primary"
-              disabled={busy || (request.kind === 'select' && !value)}
+              disabled={held || (request.kind === 'select' && !value)}
               onClick={() => void answer(value)}
             >
-              {t('sendAnswer')}
+              {t('sendExtensionAnswer')}
             </Button>
           ) : null}
         </RequestCardFoot>
@@ -562,6 +582,7 @@ function UserQuestionPrompt({
   retry,
   action,
   readOnly,
+  asRequest,
 }: {
   session: RunSessionStore;
   event: EventOf<'user_input.requested'>;
@@ -570,10 +591,12 @@ function UserQuestionPrompt({
   retry(): void;
   action?: ReactNode;
   readOnly: boolean;
+  asRequest?: AnswerAsRequest;
 }) {
   const t = useTranslations('Harness');
   const askedBy = useAskedBy(session, event.payload.executionId, event.payload.attemptNo);
   const run = useContext(RequestRunContext);
+  const page = useContext(RequestPageContext);
   const form = useRef<HTMLFormElement>(null);
   const stepHeading = useRef<HTMLParagraphElement>(null);
   const headingId = useId();
@@ -688,7 +711,7 @@ function UserQuestionPrompt({
   const reviewing = stepped && step >= count;
   const currentQuestion = request?.questions[step];
   const fileTarget =
-    currentQuestion?.kind === 'text' || currentQuestion?.allowFreeText
+    !asRequest && (currentQuestion?.kind === 'text' || currentQuestion?.allowFreeText)
       ? currentQuestion
       : undefined;
   useEffect(() => {
@@ -704,6 +727,7 @@ function UserQuestionPrompt({
     const state = session.getState();
     if (
       busy ||
+      page?.held ||
       readInFlight.current ||
       !request ||
       (!unconfirmed && !validUserAnswers(request, answers)) ||
@@ -721,22 +745,29 @@ function UserQuestionPrompt({
     setBusy(true);
     setError('');
     try {
-      const receipt = await (unconfirmed
-        ? state.retryCommand(unconfirmed.command.commandId)
-        : state.sendCommand({
-            type: 'answer_user',
-            expectedControlRevision: state.projection.controlRevision,
-            payload: {
-              requestId: event.payload.requestId,
-              executionId: event.payload.executionId,
-              attemptNo: event.payload.attemptNo,
-              schemaHash: event.payload.schemaHash,
-              answers,
-            },
-          }));
-      if (receipt.error) setError(receipt.error.message);
+      const reply = asRequest && answerRequest(request, answers);
+      const refusal =
+        asRequest && reply
+          ? await asRequest(event.payload.requestId, reply.text, reply.answerLayout)
+          : (
+              await (unconfirmed
+                ? state.retryCommand(unconfirmed.command.commandId)
+                : state.sendCommand({
+                    type: 'answer_user',
+                    expectedControlRevision: state.projection.controlRevision,
+                    payload: {
+                      requestId: event.payload.requestId,
+                      executionId: event.payload.executionId,
+                      attemptNo: event.payload.attemptNo,
+                      schemaHash: event.payload.schemaHash,
+                      answers,
+                    },
+                  }))
+            ).error;
+      const refused = refusal !== null && refusal !== undefined;
+      if (refused) setError(typeof refusal === 'string' ? refusal : refusal.message);
       else settleUnsentAnswer(session, event.payload.requestId, 'answered');
-      if (!receipt.error && ownedFocus)
+      if (!refused && ownedFocus)
         // As a decided approval does: the next waiting card's main action, else the request box.
         requestAnimationFrame(() => {
           if (
@@ -773,6 +804,13 @@ function UserQuestionPrompt({
       action={action}
     />
   );
+  const compact =
+    page &&
+    !stepped &&
+    currentQuestion?.kind === 'text' &&
+    !currentQuestion.description &&
+    !currentQuestion.options?.length &&
+    !values[currentQuestion.id]?.attachments?.length;
   const questionFieldset = (q: UserInputRequest['questions'][number], hidden = false) => {
     const value = values[q.id] ?? { questionId: q.id };
     const freeText = q.kind === 'text' || q.allowFreeText;
@@ -783,7 +821,11 @@ function UserQuestionPrompt({
         disabled={busy || reading || Boolean(unconfirmed)}
         hidden={hidden}
         aria-label={q.prompt}
-        className="flex min-w-0 flex-col gap-2"
+        className={
+          compact
+            ? 'flex min-w-0 items-center gap-1 [&>label]:min-w-0 [&>label]:flex-1'
+            : 'flex min-w-0 flex-col gap-2'
+        }
       >
         {q.description ? (
           <p className="whitespace-pre-wrap break-words text-muted-foreground">{q.description}</p>
@@ -856,7 +898,7 @@ function UserQuestionPrompt({
             />
           </label>
         ) : null}
-        {freeText && !readOnly ? (
+        {freeText && !readOnly && !asRequest ? (
           <div className="flex flex-wrap items-center gap-1">
             <input
               id={inputId}
@@ -881,14 +923,18 @@ function UserQuestionPrompt({
                 void pickFiles(q, files);
               }}
             />
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => document.getElementById(inputId)?.click()}
-            >
-              <FileIcon />
-              {t(reading ? 'answerAttachmentReading' : 'answerAttachFiles')}
-            </Button>
+            <Tooltip content={t(reading ? 'answerAttachmentReading' : 'answerAttachFiles')}>
+              <Button
+                type="button"
+                variant="ghost"
+                aria-label={t(reading ? 'answerAttachmentReading' : 'answerAttachFiles')}
+                {...(compact ? { size: 'icon-compact' as const } : {})}
+                onClick={() => document.getElementById(inputId)?.click()}
+              >
+                <FileIcon />
+                {compact ? null : t(reading ? 'answerAttachmentReading' : 'answerAttachFiles')}
+              </Button>
+            </Tooltip>
             {value.attachments?.map((file) => (
               <span
                 key={questionAttachmentKey(file)}
@@ -957,7 +1003,20 @@ function UserQuestionPrompt({
       </AgentCard>
     );
   return (
-    <AgentCard data-question={event.payload.requestId} className="text-caption">
+    <AgentCard
+      data-question={event.payload.requestId}
+      hidden={
+        !!page &&
+        ((page.kind !== 'question' && page.kind !== 'recover') ||
+          page.id !== event.payload.requestId)
+      }
+      data-compact-question={compact ? '' : undefined}
+      className={
+        page
+          ? 'min-w-0 overflow-visible rounded-none bg-transparent! text-caption shadow-none!'
+          : 'text-caption'
+      }
+    >
       <form
         ref={form}
         data-takes-files=""
@@ -979,7 +1038,11 @@ function UserQuestionPrompt({
           if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.keyCode === 229))
             event.preventDefault();
         }}
-        className="flex min-w-0 flex-col"
+        className={
+          compact
+            ? 'grid min-w-0 grid-cols-1 items-center gap-x-3 gap-y-2 @xl/composer-surface:grid-cols-[minmax(0,1.3fr)_minmax(9rem,1fr)_auto] [&>[data-request-head]]:p-0 [&>[data-request-head]>svg]:hidden [&_[data-request-owner]]:sr-only [&>[data-request-foot]]:border-none [&>[data-request-foot]]:p-0 [&>[role=alert]]:col-span-full'
+            : 'flex min-w-0 flex-col'
+        }
         onSubmit={(e) => {
           e.preventDefault();
           if (readInFlight.current) return;
@@ -998,7 +1061,7 @@ function UserQuestionPrompt({
           .join(' · ')}
       >
         {head}
-        <div className={requestCard.body}>
+        <div className={compact ? 'min-w-0' : requestCard.body}>
           {!request ? (
             <span>
               <Button type="button" variant="tertiary" onClick={retry}>
@@ -1026,6 +1089,11 @@ function UserQuestionPrompt({
           ) : (
             request.questions.map((q) => questionFieldset(q))
           )}
+          {!compact && asRequest && request ? (
+            <p className="text-caption text-muted-foreground">
+              {t(page ? 'recoveryChoice' : 'answerRequestNotice')}
+            </p>
+          ) : null}
         </div>
         {request ? (
           <RequestCardFoot>
@@ -1046,13 +1114,32 @@ function UserQuestionPrompt({
             ) : (
               <Button
                 type="button"
-                disabled={busy || reading || (!unconfirmed && !validUserAnswers(request, answers))}
+                data-answer-submit=""
+                disabled={
+                  busy ||
+                  page?.held ||
+                  reading ||
+                  (!unconfirmed && !validUserAnswers(request, answers))
+                }
                 onClick={() => void submit()}
               >
-                {t(unconfirmed ? 'answerCheckReceipt' : 'sendAnswer')}
+                {t(
+                  unconfirmed
+                    ? 'answerCheckReceipt'
+                    : asRequest
+                      ? page
+                        ? 'sendRecoveryAnswer'
+                        : 'sendAnswerAsRequest'
+                      : 'sendAnswer',
+                )}
               </Button>
             )}
           </RequestCardFoot>
+        ) : null}
+        {compact && asRequest ? (
+          <p className="col-span-full text-caption text-muted-foreground">
+            {t(page ? 'recoveryChoice' : 'answerRequestNotice')}
+          </p>
         ) : null}
         <CardAlert message={error} />
       </form>

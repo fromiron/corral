@@ -15,6 +15,7 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/workbench/SessionChangesPanel.tsx',
     'apps/studio/src/pages/changes/ReviewPage.tsx',
     'apps/studio/src/pages/changes/FileDiff.tsx',
+    'packages/react/src/components/FileChangeRow.tsx',
     'apps/studio/src/pages/changes/CommentsPanel.tsx',
     'apps/studio/src/pages/changes/DecisionPanel.tsx',
     'apps/studio/src/workbench/GitPanel.tsx',
@@ -73,6 +74,7 @@ const panels: Record<string, string[]> = {
   ],
   runs: [
     'apps/studio/src/pages/run/RunPage.tsx',
+    'apps/studio/src/workbench/RunSummary.tsx',
     'apps/studio/src/workbench/RunTaskTimeline.tsx',
     'apps/studio/src/workbench/RunTimeChart.tsx',
     'apps/studio/src/workbench/RunStatusCards.tsx',
@@ -169,7 +171,7 @@ const panels: Record<string, string[]> = {
  */
 const keptSmall: { file: string; near: RegExp }[] = [
   // A file row's provenance badge: the kit DiffReview's file rows carry compact badges.
-  { file: 'apps/studio/src/pages/changes/FileDiff.tsx', near: /provenance\./ },
+  { file: 'packages/react/src/components/FileChangeRow.tsx', near: /provenance\./ },
   // The target chip in the quick open field: the kit CommandMenu keeps its field chips compact.
   { file: 'apps/studio/src/workbench/QuickOpen.tsx', near: /id=\{targetId\}/ },
   // The run header's actions and the run side panel's close: the kit AgentRun screen keeps its
@@ -179,8 +181,12 @@ const keptSmall: { file: string; near: RegExp }[] = [
   { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /run-respond/ },
   { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /onOpenExecution\(failedExecution\)/ },
   { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /<ExportReplayButton/ },
+  { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /leadingIcon=\{Play\}/ },
   // The line above a past run's header leads to the run going with the header's own size.
-  { file: 'apps/studio/src/workbench/session/SessionPanels.tsx', near: /onShowActiveRun/ },
+  {
+    file: 'apps/studio/src/workbench/session/SessionPanels.tsx',
+    near: /onFollowRun\(elsewhere\.runId\)/,
+  },
   // An approval's decision row: the kit permission card and the kit AgentRun side panel's
   // approval card keep Reject and Approve compact.
   { file: 'packages/react/src/components/ApprovalPanel.tsx', near: /<SizeScope size="compact">/ },
@@ -257,6 +263,10 @@ const keptSmall: { file: string; near: RegExp }[] = [
     near: /'attachmentActions'/,
   },
   { file: 'apps/studio/src/workbench/session/composer/ComposerTools.tsx', near: /'workFolder'/ },
+  {
+    file: 'apps/studio/src/workbench/session/Composer.tsx',
+    near: /^<Button\b(?=.*\bsize="icon-compact").*\baria-controls=\{queueOptionsId\}/s,
+  },
   { file: 'apps/studio/src/workbench/WorkFolderNotice.tsx', near: /working-copy-chip/ },
   // A sent message's meta line is caption-sized: its text buttons are the kit's smallest quiet
   // ones, like the actions in a run row's line, never controls the size of the composer's.

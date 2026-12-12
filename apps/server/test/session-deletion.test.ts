@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
 import { ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
+import { WorkspaceService } from '../src/files/service.ts';
 import { startCorralServer } from '../src/index.ts';
 
 // Lets a test make the final record delete refuse, as a run that started after the checks would.
@@ -76,6 +77,26 @@ async function signedIn(prefix: string) {
   };
 }
 
+it('requires a generation before dispatching manual copy removal', async () => {
+  const { server, call, repository } = await signedIn('manual-generation');
+  const created = await repository.createSession({ projectId: 'default', title: 'Review removal' });
+  assert(created.ok);
+  const remove = vi
+    .spyOn(WorkspaceService.prototype, 'removeWorktree')
+    .mockResolvedValue(undefined);
+  try {
+    const res = await call(
+      server.url + '/api/v1/sessions/' + created.session.sessionId + '/worktree',
+      { method: 'DELETE' },
+    );
+    expect(res.status).toBe(400);
+    expect(remove).not.toHaveBeenCalled();
+    expect((await repository.getSession(created.session.sessionId))?.title).toBe('Review removal');
+  } finally {
+    remove.mockRestore();
+  }
+});
+
 it('deletes a session only after the confirmed copy generation, and a repeat is done', async () => {
   const root = mkdtempSync(join(tmpdir(), 'corral-session-delete-'));
   const original = join(root, 'original');
@@ -114,7 +135,6 @@ it('deletes a session only after the confirmed copy generation, and a repeat is 
   const repository = new RestCorralRepository(options);
   const workspaces = new WorkspacesApi(options);
   await workspaces.bind('default', original);
-  await workspaces.configure('default', { trusted: true });
   const created = await repository.createSession({ projectId: 'default', title: 'Gone' });
   const other = await repository.createSession({ projectId: 'default', title: 'Stays' });
   assert(created.ok && other.ok);
@@ -129,11 +149,16 @@ it('deletes a session only after the confirmed copy generation, and a repeat is 
   const body = (await preview.json()) as {
     revision: number;
     runs: number;
-    workingCopy: { copyGeneration: number; git: { untracked: number } | null } | null;
+    workingCopy: {
+      copyGeneration: number;
+      lossConfirmation: string;
+      git: { untracked: number } | null;
+    } | null;
   };
   expect(body.revision).toBe(created.session.revision);
   expect(body.workingCopy?.copyGeneration).toBe(1);
   expect(body.workingCopy?.git?.untracked).toBeGreaterThan(0);
+  expect(body.workingCopy?.lossConfirmation).toMatch(/^[0-9a-f]{64}$/);
   const remove = (payload: unknown) =>
     call(`${server.url}/api/v1/sessions/${sessionId}`, {
       method: 'DELETE',
@@ -163,7 +188,11 @@ it('deletes a session only after the confirmed copy generation, and a repeat is 
   const release = new Database(join(root, 'workspace', '.corral', 'corral.db'));
   release.prepare("DELETE FROM workspace_access WHERE owner_id='op_hold'").run();
   release.close();
-  const removed = await remove({ expectedRevision: body.revision, copyGeneration: 1 });
+  const removed = await remove({
+    expectedRevision: body.revision,
+    copyGeneration: 1,
+    lossConfirmation: body.workingCopy?.lossConfirmation,
+  });
   expect(removed.status, await removed.text()).toBe(204);
   expect(existsSync(copy)).toBe(false);
   expect(await repository.getSession(sessionId)).toBeNull();
@@ -247,3 +276,55 @@ it('refuses a late conflict at the record step and permits a newly confirmed del
   expect((await repository.getSession(sessionId))?.title).toBe('Late start');
   expect((await remove()).status).toBe(204);
 });
+
+it.each(['running', 'awaiting_user'])(
+  'protects a %s run from session archive and permits restore after it ends',
+  async (status) => {
+    const { root, server, call, repository } = await signedIn('corral-session-archive-');
+    const created = await repository.createSession({
+      projectId: 'default',
+      title: 'Active conversation',
+    });
+    assert(created.ok);
+    const { sessionId, revision } = created.session;
+    const db = new Database(join(root, 'workspace', '.corral', 'corral.db'));
+    try {
+      db.prepare(
+        `INSERT INTO runs (id, corral_id, definition_hash, snapshot_json, status, last_seq,
+        projection_json, started_at, project_id, session_id)
+       VALUES ('run_open', 'corral', 'hash', '{}', ?, 0, '{}', '2026-11-12', 'default', ?)`,
+      ).run(status, sessionId);
+      const archive = (expectedRevision: number) =>
+        call(`${server.url}/api/v1/sessions/${sessionId}`, {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ archived: true, expectedRevision }),
+        });
+      const refused = await archive(revision);
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toMatchObject({ error: { code: 'RUN_ALREADY_ACTIVE' } });
+      expect(await repository.getSession(sessionId)).toMatchObject({ archivedAt: null, revision });
+      expect(await (await archive(revision + 1)).json()).toMatchObject({
+        error: { code: 'REVISION_CONFLICT' },
+      });
+      expect(
+        db
+          .prepare("UPDATE runs SET status='succeeded' WHERE id='run_open' AND status=?")
+          .run(status),
+      ).toMatchObject({ changes: 1 });
+      expect((await archive(revision)).status).toBe(200);
+      const archived = await repository.getSession(sessionId);
+      expect(archived?.archivedAt).toBeTruthy();
+      assert(archived);
+      expect(
+        await repository.updateSession(sessionId, {
+          archived: false,
+          expectedRevision: archived.revision,
+        }),
+      ).toMatchObject({ ok: true });
+      expect(await repository.getSession(sessionId)).toMatchObject({ archivedAt: null });
+    } finally {
+      db.close();
+    }
+  },
+);

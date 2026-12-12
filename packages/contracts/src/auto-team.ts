@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ExternalAgentConfig } from './acp-registry.ts';
 import { HarnessBindingRef } from './harness.ts';
 import { Identifier } from './ids.ts';
 import { ReasoningPolicy } from './reasoning.ts';
@@ -33,6 +34,9 @@ export function currentAutoReasoning(reasoning: RecordedAutoReasoning): Reasonin
 export const AutoModelChoice = z.strictObject({
   modelProfile: Identifier,
   reasoning: RecordedAutoReasoning.transform(currentAutoReasoning).optional(),
+  externalAgent: z
+    .strictObject({ agentId: Identifier, config: ExternalAgentConfig.optional() })
+    .optional(),
 });
 export type AutoModelChoice = z.infer<typeof AutoModelChoice>;
 

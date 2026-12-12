@@ -18,6 +18,7 @@ import {
 import {
   type ChangeOrigin,
   type FileImage,
+  OBSERVATION_KEYS,
   RecipeStopReason,
   type RunIntegrationReceipt,
   type RunIntegrationRevert,
@@ -35,8 +36,10 @@ import {
   type FileTools,
   type RunStore,
   rankFuzzy,
+  runVerdict,
   type ToolCancellation,
   ToolRefusal,
+  usageTotals,
 } from '@corral/core';
 import { diffLines } from '@corral/react/diff';
 
@@ -109,7 +112,6 @@ const EXAMPLE_FOLDER: [string, string][] = [
 interface Binding {
   bindingId: string;
   projectId: string;
-  trusted: boolean;
   head: Files;
   folder: Files;
 }
@@ -134,6 +136,7 @@ export class DemoWorkspace implements FileTools {
     string,
     { sessionId: string; target: WorkspaceTarget | null; start?: string; end?: string }
   >();
+  private readonly callTrees = new Map<string, { from: string; to: string; paths: Set<string> }>();
   private readonly reads = new Map<string, Map<string, string>>();
   private readonly ops: (FileOperationView & { sessionId: string })[] = [];
   private readonly comments: (ReviewCommentView & { sessionId: string })[] = [];
@@ -181,7 +184,6 @@ export class DemoWorkspace implements FileTools {
       projectId,
       path: 'demo://example-repo',
       isGit: true,
-      trusted: b.trusted,
       verifyCommands: [],
       setupCommand: null,
       setupRevision: 0,
@@ -197,19 +199,17 @@ export class DemoWorkspace implements FileTools {
       this.bindings.set(projectId, {
         bindingId: this.id('binding'),
         projectId,
-        trusted: false,
         head: new Map(EXAMPLE_FOLDER),
         folder: new Map(EXAMPLE_FOLDER),
       });
     return this.binding(projectId) as WorkspaceBindingView;
   }
 
-  configure(projectId: string, change: { trusted?: boolean; verifyCommands?: unknown[] }) {
+  configure(projectId: string, change: { verifyCommands?: unknown[] }) {
     const b = this.bindings.get(projectId);
     if (!b) throw new Error('this project has no folder');
     if (change.verifyCommands?.length)
       throw new Error('checks run commands on a computer; they need the local server');
-    if (change.trusted !== undefined) b.trusted = change.trusted;
     return this.binding(projectId);
   }
 
@@ -240,7 +240,6 @@ export class DemoWorkspace implements FileTools {
   createWorktree(sessionId: string, projectId: string): WorktreeView {
     const b = this.bindings.get(projectId);
     if (!b) throw new Error('link a folder to the project first');
-    if (!b.trusted) throw new Error('trust the repository before making copies');
     if (this.copies.has(sessionId)) throw new Error('this session already has a working copy');
     const files = new Map(b.head);
     const copyGeneration = (this.copyGenerations.get(sessionId) ?? 0) + 1;
@@ -375,6 +374,20 @@ export class DemoWorkspace implements FileTools {
 
   changes(sessionId: string, scope: ChangeScopeQuery): ChangeSetView {
     const c = this.copy(sessionId);
+    if (scope.kind === 'call') {
+      const pair = this.callTrees.get(JSON.stringify([sessionId, scope.runId, scope.toolCallId]));
+      if (!pair) return { from: null, to: null, unavailable: null, files: [] };
+      const files = this.compare(pair.from, pair.to, pair.paths).filter((file) =>
+        pair.paths.has(file.path),
+      );
+      return {
+        from: pair.from,
+        to: pair.to,
+        unavailable: null,
+        callEvidence: { kind: 'file_operation', paths: files.map((file) => file.path) },
+        files,
+      };
+    }
     const now = this.keep(c.files);
     const managed = this.managed(sessionId, scope.kind === 'run' ? scope.runId : null);
     if (scope.kind === 'run') {
@@ -492,9 +505,18 @@ export class DemoWorkspace implements FileTools {
     throw new Error('checks run commands on a computer; they need the local server');
   }
 
-  fileOperations(sessionId: string): FileOperationView[] {
+  fileOperations(
+    sessionId: string,
+    filter?: { runId: string; toolCallId?: string },
+  ): FileOperationView[] {
     return this.ops
-      .filter((o) => o.sessionId === sessionId)
+      .filter(
+        (o) =>
+          o.sessionId === sessionId &&
+          (!filter ||
+            (o.run_id === filter.runId &&
+              (!filter.toolCallId || o.tool_call_id === filter.toolCallId))),
+      )
       .map(({ sessionId: _s, ...o }) => o)
       .reverse();
   }
@@ -532,11 +554,17 @@ export class DemoWorkspace implements FileTools {
           `${rel} changed since you read it; read it again`,
         );
     };
-    const record = (kind: string, path: string, toPath: string | null = null) =>
+    const record = (from: string, kind: string, path: string, toPath: string | null = null) => {
+      this.callTrees.set(JSON.stringify([sessionId, input.runId, input.toolCallId]), {
+        from,
+        to: this.keep(c.files),
+        paths: new Set(toPath ? [path, toPath] : [path]),
+      });
       this.ops.push({
         id: this.id('fileop'),
         sessionId,
         run_id: input.runId,
+        tool_call_id: input.toolCallId,
         kind,
         path,
         to_path: toPath,
@@ -544,6 +572,7 @@ export class DemoWorkspace implements FileTools {
         detail: null,
         created_at: new Date().toISOString(),
       });
+    };
     if (cancellation.aborted) throw new ToolRefusal('TARGET_TERMINAL', 'the task was cancelled');
     switch (input.name) {
       case 'list_files': {
@@ -565,18 +594,20 @@ export class DemoWorkspace implements FileTools {
         const text = String(input.args.text ?? '');
         const exists = c.files.has(rel);
         if (exists) requireRead(rel);
+        const before = this.keep(c.files);
         c.files.set(rel, text);
         reads.set(rel, contentId(text));
-        record('write', rel);
+        record(before, 'write', rel);
         return { path: rel, bytes: text.length, created: !exists };
       }
       case 'delete_file': {
         const rel = safeRelative(String(input.args.path));
         if (!c.files.has(rel)) throw new ToolRefusal('TARGET_NOT_FOUND', `${rel} is not a file`);
         requireRead(rel);
+        const before = this.keep(c.files);
         c.files.delete(rel);
         reads.delete(rel);
-        record('delete', rel);
+        record(before, 'delete', rel);
         return { path: rel, deleted: true };
       }
       case 'move_file': {
@@ -586,11 +617,12 @@ export class DemoWorkspace implements FileTools {
         if (text === undefined) throw new ToolRefusal('TARGET_NOT_FOUND', `${from} is not a file`);
         if (c.files.has(to)) throw new ToolRefusal('REVISION_CONFLICT', `${to} already exists`);
         requireRead(from);
+        const before = this.keep(c.files);
         c.files.delete(from);
         c.files.set(to, text);
         reads.delete(from);
         reads.set(to, contentId(text));
-        record('move', from, to);
+        record(before, 'move', from, to);
         return { from, to, moved: true };
       }
     }
@@ -859,6 +891,16 @@ export class DemoWorkspace implements FileTools {
       projection.status === 'failed' && projection.statusReason?.startsWith('review_recipe:')
         ? RecipeStopReason.safeParse(projection.statusReason.slice('review_recipe:'.length))
         : null;
+    const usage = usageTotals(projection);
+    const changes: RunResultBundle['changes'] =
+      entry?.start && entry.end
+        ? {
+            kind: 'snapshot',
+            from: entry.start,
+            to: entry.end,
+            files: this.compare(entry.start, entry.end, this.managed(sessionId, runId)),
+          }
+        : { kind: 'unavailable', reason: entry ? 'snapshot_missing' : 'no_workspace' };
     return {
       sessionId,
       runId,
@@ -867,15 +909,13 @@ export class DemoWorkspace implements FileTools {
       target: entry?.target ?? null,
       lineage: [],
       reviewComparison: null,
-      changes:
-        entry?.start && entry.end
-          ? {
-              kind: 'snapshot',
-              from: entry.start,
-              to: entry.end,
-              files: this.compare(entry.start, entry.end, this.managed(sessionId, runId)),
-            }
-          : { kind: 'unavailable', reason: entry ? 'snapshot_missing' : 'no_workspace' },
+      ownerUnconfirmed: false,
+      changes,
+      verdict: runVerdict(projection, {
+        checks: { kind: 'unconfigured' },
+        changedFilesCount: changes.kind === 'snapshot' ? changes.files.length : null,
+        evidenceAuthority: 'simulated',
+      }),
       checks: [],
       criteria: { versionId: null, candidateVersionId: null, rows: [], latestVerdict: null },
       captures: [],
@@ -904,6 +944,22 @@ export class DemoWorkspace implements FileTools {
           personRead: false,
         };
       }),
+      observation: Object.fromEntries(
+        OBSERVATION_KEYS.map((key) => [
+          key,
+          {
+            level: ['modelRequests', 'context', 'reasoning'].includes(key)
+              ? 'unobserved'
+              : 'observed',
+          },
+        ]),
+      ) as RunResultBundle['observation'],
+      retention: { tierB: 'kept', releasedAt: null },
+      checkQueue: [],
+      claimReport: 'not_offered',
+      claims: [],
+      group: null,
+      usage: { requests: usage.requests, outputTokens: usage.outputTokens, unknown: usage.unknown },
     };
   }
 

@@ -252,7 +252,6 @@ function setup(
         operationId,
       };
     },
-    trustedCheckFingerprints: () => ['d'.repeat(64)],
     planCheck: async (input) => ({
       commandId: input.commandId,
       name: 'Types',
@@ -261,7 +260,6 @@ function setup(
       configRevision: 1,
       fingerprint: 'd'.repeat(64),
       tree,
-      trusted: true,
     }),
     runCheck: async (input, plan) => {
       await reached();
@@ -289,7 +287,6 @@ function setup(
         durationMs: 1,
         startedAt: clock.nowIso(),
         endedAt: clock.nowIso(),
-        retainUntil: '2027-01-01T00:00:00.000Z',
         output: { text: '', bytes: 0, hash: 'e'.repeat(64), truncated: false },
         stale: variant === 'stale',
       };

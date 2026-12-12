@@ -86,7 +86,10 @@ export function useComposerDraft({
   const [imagesBusy, setImagesBusy] = useState(false);
   const [attachmentEpoch, setAttachmentEpoch] = useState(0);
   // A send picked for the next send only.
-  const [chosen, setChosen] = useState<SendChoice | null>(null);
+  const [chosen, setChosen] = useState<SendChoice | null>(
+    restored.sendChoice ?? (restored.joinRunId ? 'join' : null),
+  );
+  const [joinRunId, setJoinRunId] = useState<string | null>(restored.joinRunId ?? null);
   // UX-01: a picked target is fixed once typing starts; a next request is not.
   const [lock, setLock] = useState<IntentLock | null>(
     restored.text && restored.intent === 'steer'
@@ -167,6 +170,8 @@ export function useComposerDraft({
     return {
       text,
       intent: lock?.intent ?? null,
+      ...(joinRunId ? { joinRunId } : {}),
+      ...(chosen && text.trim() ? { sendChoice: chosen } : {}),
       target: lock?.target ?? null,
       targetLabel: lock?.target ? targetLabel(lock.target) : null,
       references: [],
@@ -175,7 +180,7 @@ export function useComposerDraft({
       ...(Object.keys(activePinTokens).length ? { pinTokens: activePinTokens } : {}),
       ...(images.length ? { images } : {}),
     };
-  }, [text, lock, attachments, pinTokens, images, skill]);
+  }, [text, lock, chosen, joinRunId, attachments, pinTokens, images, skill]);
   const composerDraft = useMemo(
     () => ({
       ...inputDraft,
@@ -321,6 +326,7 @@ export function useComposerDraft({
       setSkill(undefined);
       setChosen(null);
       setLock(null);
+      setJoinRunId(null);
       setText('');
     };
     window.addEventListener(COMPOSER_DRAFT_SENT, sent);
@@ -384,6 +390,8 @@ export function useComposerDraft({
         return;
       const request = typeof value === 'string' ? { text: value } : value;
       bringBackNow.current(request);
+      setChosen(null);
+      setJoinRunId(null);
       setLock(null);
       editRequested.current();
       requestAnimationFrame(() => input.current?.focus());
@@ -470,6 +478,7 @@ export function useComposerDraft({
     // key sends it as one, never as a join that would drop its permission mode and images.
     setChosen('queue');
     setLock(null);
+    setJoinRunId(null);
   };
 
   const references = pickedReferences(text, picked);
@@ -523,6 +532,8 @@ export function useComposerDraft({
     setChosen,
     lock,
     setLock,
+    joinRunId,
+    setJoinRunId,
     picked,
     setPicked,
     missing,

@@ -115,6 +115,8 @@ export interface PanelTarget {
   readonly browser?: string | undefined;
   /** For 브라우저: a preview lease to open, in its own tab or the one already open for it. */
   readonly lease?: string | undefined;
+  readonly trace?: true | undefined;
+  readonly followRun?: true | undefined;
 }
 
 /** What the conversation can open now, passed in with every event. */
@@ -129,6 +131,7 @@ export interface PanelContext {
    * never closes anything and never decides that the conversation has no run.
    */
   readonly runIds: readonly string[] | null;
+  readonly currentRunId?: string | undefined;
   /** Server mode with a Paddock: a terminal can be opened (the "+" list's 터미널). */
   readonly paddock?: boolean | undefined;
   readonly plan?: boolean | undefined;
@@ -211,7 +214,11 @@ export function tabPanel(tab: PanelTab): SessionPanel {
  * before the run list is known, there is no tab (null). A named run is kept even when it is not
  * listed yet (a run just started): the run list's answer settles it (`panelRunId`).
  */
-export function targetTab(target: PanelTarget, runIds: readonly string[] | null): PanelTab | null {
+export function targetTab(
+  target: PanelTarget,
+  runIds: readonly string[] | null,
+  currentRunId?: string,
+): PanelTab | null {
   const kind = PANEL_TAB_OF[target.panel];
   if (kind === null) return null;
   if (kind === 'terminal')
@@ -228,11 +235,14 @@ export function targetTab(target: PanelTarget, runIds: readonly string[] | null)
   if (kind === 'tools')
     return { kind: 'tools', view: target.panel === 'preview' ? 'preview' : null };
   if (kind !== 'run') return { kind };
-  const runId = panelRunId(
-    (runIds ?? []).map((id) => ({ runId: id })),
-    target.run,
-    false,
-  );
+  const current = target.followRun || !target.run ? currentRunId : undefined;
+  const runId =
+    current ??
+    panelRunId(
+      (runIds ?? []).map((id) => ({ runId: id })),
+      target.run,
+      false,
+    );
   return runId ? { kind: 'run', runId } : null;
 }
 

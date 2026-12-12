@@ -223,7 +223,6 @@ test('a check Decision runs a registered check in the working copy, and a Loop t
     git('commit', '-qm', 'fixture');
     await corral.open('/');
     await call(page, '/projects/default/workspace', { path: source }, 'PUT');
-    await call(page, '/projects/default/workspace', { trusted: true }, 'PATCH');
     await call(
       page,
       '/harness/projects/default/tools',

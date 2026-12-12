@@ -85,6 +85,8 @@ export interface MeetingComposerProps {
   send(request: MeetingRoundRequest): Promise<MeetingResult | null>;
   /** The person sent. The conversation follows the end again. */
   onSent?: () => void;
+  requestMinutes(): Promise<void>;
+  minutesDisabled: boolean;
   sendQueued(): Promise<MeetingResult | null>;
   dropQueued(): Promise<MeetingResult | null>;
   editQueued(message: QueuedMeetingMessage): Promise<MeetingResult | null>;
@@ -132,6 +134,8 @@ export function MeetingSend({
   onStop,
   send,
   onSent,
+  requestMinutes,
+  minutesDisabled,
   sendQueued,
   dropQueued,
   editQueued,
@@ -144,7 +148,6 @@ export function MeetingSend({
   const compact = useSyncExternalStore(onCompactChange, compactNow, () => false);
   const [blind, setBlind] = useState(false);
   const everyone = view.config.participants.map((participant) => participant.participantId);
-  const blindOpen = view.rounds.some((round) => round.blind && round.active);
   const recipientsId = useId();
   const [restored] = useState(() => readComposerDraft(view.sessionId));
   const [text, setText] = useState(restored.text);
@@ -254,9 +257,8 @@ export function MeetingSend({
     // Closing ends the picker and drops its pending read, so nothing is loading any more.
     if (!open) setAttachmentLoading(false);
   };
-  const requestPlan = () =>
-    void dispatch({ kind: 'message', text: t('summaryRequest'), mentions: [SECRETARY_ID] });
   const held = sending || preparing;
+  const cannotRequestMinutes = held || minutesDisabled;
   const imageFiles = useRef<HTMLInputElement>(null);
   const textFiles = useRef<HTMLInputElement>(null);
   // One stop at a time: pressed again while it is on its way, it sends nothing.
@@ -286,17 +288,12 @@ export function MeetingSend({
   const toInput = () => backToInput(input);
   const meeting: SendTarget = {
     badge: null,
-    row: 'meeting',
-    keys: { send: 'meeting', interrupt: 'meeting', queue: 'meeting' },
-    // Send sends to the meeting and says nothing more than its name.
     meaning: t('send'),
-    // Every key sends the same, so there is no send menu; its place is kept, and Send stands
-    // where a conversation's does.
-    menu: (
-      <span aria-hidden="true" data-slot="composer-send-menu-place" className="size-7 shrink-0" />
-    ),
+    menu: null,
     sendDisabled: held || !text.trim(),
-    send: () => void submit(),
+    send: (role) => {
+      if (role !== 'join') void submit();
+    },
   };
   return (
     <ComposerSurface.Shell>
@@ -357,7 +354,11 @@ export function MeetingSend({
               <Banner role="alert" status="error" contrast="high">
                 <BannerTitle>{t('summaryFailed')}</BannerTitle>
                 <BannerActions>
-                  <Button variant="tertiary" disabled={sending || active} onClick={requestPlan}>
+                  <Button
+                    variant="tertiary"
+                    disabled={cannotRequestMinutes}
+                    onClick={requestMinutes}
+                  >
                     {t('retrySummary')}
                   </Button>
                 </BannerActions>
@@ -446,8 +447,8 @@ export function MeetingSend({
                   size="icon-compact"
                   variant="ghost"
                   aria-label={t('summarise')}
-                  disabled={held || blindOpen || view.rounds.length === 0}
-                  onClick={requestPlan}
+                  disabled={cannotRequestMinutes}
+                  onClick={requestMinutes}
                 >
                   <ListChecks aria-hidden />
                 </Button>
@@ -456,8 +457,8 @@ export function MeetingSend({
               <Button
                 size="compact"
                 variant="ghost"
-                disabled={held || blindOpen || view.rounds.length === 0}
-                onClick={requestPlan}
+                disabled={cannotRequestMinutes}
+                onClick={requestMinutes}
               >
                 {t('summarise')}
               </Button>

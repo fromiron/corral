@@ -32,7 +32,7 @@ import { RecipeStopReason } from './review-recipe.ts';
 import { RecoveryDecision, RecoveryOf } from './run-recovery.ts';
 import { ResumedFrom, RuntimeCheckpointRecord, RuntimeFiles } from './runtime-checkpoints.ts';
 import { ScheduledRunOrigin } from './schedules.ts';
-import { SecretRequest, SecretResponseRecord } from './secret-requests.ts';
+import { SecretEnvSlots, SecretRequest, SecretResponseRecord } from './secret-requests.ts';
 import { BranchedFrom, ContinuedConversation } from './session-continuity.ts';
 import { ExecutionActivity, ExecutionStatus, ReviewVerdict, RunStatus } from './states.ts';
 import { JoinWorktrees, WorkspaceRef } from './workspace-ref.ts';
@@ -144,6 +144,14 @@ export const RunStarted = event(
     harnesses: z.record(Identifier, EffectiveHarnessSnapshot).optional(),
     /** The session project's checks a check Decision runs, pinned at start. */
     checks: EffectiveHarnessSnapshot.shape.projectTools.unwrap().optional(),
+    environment: z
+      .strictObject({
+        setup: z.strictObject({
+          state: z.enum(['running', 'failed']),
+          reason: z.string().min(1).max(64).nullable(),
+        }),
+      })
+      .optional(),
     /** The auto choice the definition came from. */
     autoRoute: AutoRoute.optional(),
     /** the meeting answer this Run is; such Runs have no Corral usage limits. */
@@ -467,7 +475,6 @@ export const ApprovalRequested = event(
     criteriaVersionId: Identifier.nullable(),
     tool: z
       .strictObject({
-        restorePointUnavailable: RestorePointUnavailable.optional(),
         allowScopes: z
           .union([
             z.tuple([z.literal('once')]),
@@ -490,13 +497,6 @@ export const ApprovalRequested = event(
       })
       .refine(
         (tool) =>
-          !tool.restorePointUnavailable ||
-          ((tool.purpose === 'tool' || tool.purpose === 'secret') &&
-            tool.allowScopes?.length === 1 &&
-            tool.grantFingerprint === undefined),
-      )
-      .refine(
-        (tool) =>
           tool.purpose === 'secret'
             ? tool.effectId !== undefined && tool.grantFingerprint === undefined
             : tool.purpose === 'tool'
@@ -511,7 +511,12 @@ export const ApprovalRequested = event(
 );
 export const SecretInjected = event(
   'secret.injected',
-  SecretResponseRecord.extend({ outcome: z.literal('provided'), injected: z.literal(true) }),
+  z.strictObject({
+    requestId: Identifier.optional(),
+    envSlots: SecretEnvSlots,
+    outcome: z.literal('provided'),
+    injected: z.literal(true),
+  }),
 );
 export const ApprovalResolved = event(
   'approval.resolved',
@@ -934,6 +939,7 @@ const authorization = z.strictObject({
   fingerprint: ContentHash,
   target: ToolGrantTarget,
   contentEvidence: ExecutionContentEvidence.optional(),
+  restorePointUnavailable: RestorePointUnavailable.optional(),
 });
 export const ToolAuthorized = event(
   'tool.authorized',
@@ -959,6 +965,7 @@ const commonToolReasons = [
   'tool_cancelled',
   'tool_timeout',
   'tool_failed',
+  'skipped_untrusted',
 ] as const;
 export const ToolBlockedReason = z.enum([
   ...commonToolReasons,
@@ -995,7 +1002,7 @@ export const ToolStarted = event(
     executionId: Identifier,
     toolCallId: Identifier,
     effectId: Identifier,
-    management: z.literal('unmanaged_native').optional(),
+    management: z.enum(['unmanaged_native', 'driver_reported']).optional(),
   }),
 );
 export const ToolFinished = event(
@@ -1010,17 +1017,56 @@ export const ToolFinished = event(
     meetingReadPath: MeetingReadPath.optional(),
   }),
 );
+export const ExternalToolKind = z.enum([
+  'read',
+  'edit',
+  'delete',
+  'move',
+  'search',
+  'execute',
+  'think',
+  'fetch',
+  'switch_mode',
+  'other',
+]);
+export type ExternalToolKind = z.infer<typeof ExternalToolKind>;
+export const ExternalPermissionBasis = z.enum(['rule', 'mode', 'person']);
+export type ExternalPermissionBasis = z.infer<typeof ExternalPermissionBasis>;
+export const ExternalPermissionOutcome = z.enum([
+  'allowed',
+  'allowed_always',
+  'rejected',
+  'cancelled',
+]);
+export type ExternalPermissionOutcome = z.infer<typeof ExternalPermissionOutcome>;
+export const ExternalPermissionAnswered = event(
+  'external.permission_answered',
+  z.strictObject({
+    executionId: Identifier,
+    toolCallId: Identifier.nullable(),
+    kind: ExternalToolKind,
+    basis: ExternalPermissionBasis,
+    outcome: ExternalPermissionOutcome,
+    mode: PermissionMode,
+  }),
+);
 export const ModelRequestPrepared = event(
   'model.request_prepared',
   z.strictObject({
     executionId: Identifier,
     modelCallId: Identifier,
     contextSnapshotId: Identifier,
+    observedContextBytes: z
+      .int()
+      .positive()
+      .max(4 * 1024 * 1024)
+      .optional(),
     profile: Identifier,
     configRevision: z.int().min(0),
     reasoning: ReasoningResolution.optional(),
     directiveIds: Ids,
     inputArtifactVersionIds: Ids,
+    claimReportOffered: z.literal(true).optional(),
   }),
 );
 export const ModelFinished = event(
@@ -1029,16 +1075,25 @@ export const ModelFinished = event(
     executionId: Identifier,
     modelCallId: Identifier,
     responseRef: Identifier.nullable(),
+    progressRef: Identifier.optional(),
     rawUsage: z.record(z.string(), z.unknown()).nullable(),
     normalizedUsage: NormalizedUsage,
     certainty: z.enum(['reported', 'estimated', 'unknown']),
+    outputTiming: z.strictObject({ firstTextAt: IsoTime, lastTextAt: IsoTime }).optional(),
     /** The response was cut by an interrupt; the execution went on with the next request. */
     interrupted: z.literal(true).optional(),
+    failed: z.literal(true).optional(),
   }),
 );
 export const ModelUsageReconciled = event(
   'model.usage_reconciled',
-  ModelFinished.shape.payload.omit({ responseRef: true, interrupted: true }),
+  ModelFinished.shape.payload.omit({
+    responseRef: true,
+    progressRef: true,
+    interrupted: true,
+    failed: true,
+    outputTiming: true,
+  }),
 );
 /**
  * Usage spent outside the run's model calls: a team chooser call or an image generation.
@@ -1272,6 +1327,7 @@ export const RunEvent = z.discriminatedUnion('type', [
   ToolBlocked,
   ToolStarted,
   ToolFinished,
+  ExternalPermissionAnswered,
   ModelRequestPrepared,
   ModelFinished,
   ModelUsageReconciled,

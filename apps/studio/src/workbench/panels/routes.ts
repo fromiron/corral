@@ -1,7 +1,11 @@
+import type { CompareReturnEnvelope } from '@corral/contracts';
 import { BROWSER_ID, relativePath } from '../panel/tabs.ts';
+import { comparisonReturn } from '../traceInspection.ts';
 import { type PanelDescriptor, SESSION_PANELS, type SessionPanel } from './registry.ts';
 
 export interface RunDetailSearch {
+  followRun?: true | undefined;
+  compare?: CompareReturnEnvelope | undefined;
   atSeq?: number | undefined;
   execution?: string | undefined;
   artifact?: string | undefined;
@@ -31,12 +35,16 @@ export interface SessionSearch extends RunDetailSearch, ReviewSearch {
   /** With `panel=browser`: the browser tab's ID, never the page's address. */
   browser?: string | undefined;
   merge?: string | undefined;
+  trace?: true | undefined;
   card?: string | undefined;
   item?: string | undefined;
 }
 export interface ReviewSearch {
-  scope?: 'session' | 'review' | 'run' | 'git';
+  compare?: CompareReturnEnvelope | undefined;
+  scope?: 'session' | 'review' | 'run' | 'call' | 'runs' | 'git';
   runId?: string;
+  toolCallId?: string;
+  otherRunId?: string;
   file?: string;
 }
 export interface EditorSearch {
@@ -77,6 +85,10 @@ export function validateSessionSearch(search: Record<string, unknown>): SessionS
   )
     out.browser = search.browser;
   if (out.panel === 'run' && search.respond === true) out.respond = true;
+  if (out.panel === 'run' && search.trace === true) {
+    out.trace = true;
+    Object.assign(out, comparisonReturn(search.compare));
+  }
   if (text(search.delegationRun) && text(search.delegationTask)) {
     out.delegationRun = text(search.delegationRun);
     out.delegationTask = text(search.delegationTask);
@@ -95,6 +107,14 @@ export function validateSessionSearch(search: Record<string, unknown>): SessionS
     const value = text(search[key]);
     if (value) out[key] = value;
   }
+  if (
+    out.panel === 'run' &&
+    search.followRun === true &&
+    out.atSeq === undefined &&
+    !out.compare &&
+    !out.respond
+  )
+    out.followRun = true;
   if (out.panel === 'changes' && search.review === true) {
     out.review = true;
     Object.assign(out, validateReviewSearch(search));
@@ -119,13 +139,18 @@ export function validateRunSearch(search: Record<string, unknown>): RunDetailSea
 
 export function validateReviewSearch(search: Record<string, unknown>): ReviewSearch {
   return {
+    ...comparisonReturn(search.compare),
     ...(search.scope === 'session' ||
     search.scope === 'review' ||
     search.scope === 'run' ||
+    search.scope === 'call' ||
+    search.scope === 'runs' ||
     search.scope === 'git'
       ? { scope: search.scope }
       : {}),
     ...(typeof search.runId === 'string' ? { runId: search.runId } : {}),
+    ...(typeof search.toolCallId === 'string' ? { toolCallId: search.toolCallId } : {}),
+    ...(typeof search.otherRunId === 'string' ? { otherRunId: search.otherRunId } : {}),
     ...(typeof search.file === 'string' ? { file: search.file } : {}),
   };
 }
@@ -180,7 +205,9 @@ export function patchSessionSearch(
         }
       : {}),
     ...patch,
-    ...('panel' in patch && patch.panel !== 'run' ? { atSeq: undefined, event: undefined } : {}),
+    ...('panel' in patch && patch.panel !== 'run'
+      ? { atSeq: undefined, event: undefined, trace: undefined }
+      : {}),
     ...(patch.panel !== undefined ? { compose: undefined } : {}),
     ...(patch.view === 'results' ? { artifact: undefined } : {}),
   });
