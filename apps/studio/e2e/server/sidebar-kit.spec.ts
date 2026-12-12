@@ -94,6 +94,51 @@ test('global destinations stay available with the list hidden and Chats restores
   expect(corral.errors).toEqual([]);
 });
 
+test('navigates across projects without downloading other conversations and their entries', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/projects');
+  const createdAt = '2026-11-01T00:00:00.000Z';
+  seedWorkspace(corral, (db) => {
+    const projects = db.prepare(
+      "INSERT INTO projects (id,name,description,revision,created_at,updated_at,archived_at) VALUES(?,?,'',1,?,?,NULL)",
+    );
+    const sessions = db.prepare(
+      "INSERT INTO work_sessions (id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES(?,?,NULL,?,'',0,1,?,?,NULL,'[]')",
+    );
+    for (let i = 1; i <= 9; i++) {
+      projects.run(`project_${i}`, `Team ${i}`, createdAt, createdAt);
+      sessions.run(
+        `session_remote_${i}`,
+        `project_${i}`,
+        `Project note ${i}`,
+        createdAt,
+        createdAt,
+      );
+    }
+  });
+  const bodyProjects: string[] = [];
+  page.on('request', (r) => {
+    const url = new URL(r.url());
+    if (
+      url.pathname === '/api/v1/sessions' &&
+      r.method() === 'GET' &&
+      !url.searchParams.has('view')
+    )
+      bodyProjects.push(url.searchParams.get('projectId') ?? '');
+  });
+  await page.goto(corral.server.url + '/projects/default');
+  const sidebar = page.getByTestId('app-sidebar');
+  await expect(sidebar.getByText('Project note 1', { exact: true })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'First request' })).toBeVisible();
+  expect(bodyProjects).toEqual(['default']);
+  await sidebar.getByText('Project note 1', { exact: true }).click();
+  await expect(page).toHaveURL(/\/sessions\/session_remote_1$/);
+  await expect(page.getByRole('combobox', { name: 'Request', exact: true })).toBeVisible();
+  expect(bodyProjects).toEqual(['default']);
+  expect(corral.errors).toEqual([]);
+});
 test('500 conversations retain source project hierarchy and offscreen keyboard navigation', async ({
   page,
   corral,
