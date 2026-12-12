@@ -21,6 +21,7 @@ import { Fragment, type ReactNode, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { CheckChanges } from './CheckChanges.tsx';
+import { MeetingCriterion } from './MeetingCriterion.tsx';
 import { OtherRunMenu } from './OtherRunMenu.tsx';
 import type { SessionPanel } from './panels/registry.ts';
 import type { ReviewSearch } from './panels/routes.ts';
@@ -641,6 +642,9 @@ function Criteria({
             ) : (
               <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">{said}</span>
             )}
+            {criteria.source && row.meetingItemId ? (
+              <MeetingCriterion row={row} source={criteria.source} />
+            ) : null}
           </li>
         );
       })}

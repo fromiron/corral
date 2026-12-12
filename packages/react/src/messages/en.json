@@ -8709,6 +8709,7 @@
     }
   },
   "Criteria": {
+    "handedOffText": "At handoff · {text}",
     "trigger": "Criteria · {count, number}",
     "triggerFlagged": "Criteria · {count, number} · {flagged, number} with issues",
     "line": "Criterion {no, number}",

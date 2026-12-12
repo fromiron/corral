@@ -3,10 +3,12 @@ import {
   type AutoRoute,
   type Clock,
   type CorralDefinition,
+  type CriteriaMatrixBlock,
   canonicalJson,
   currentAutoModelChoice,
   Identifier,
   legacyRoutedChoice,
+  type MeetingCriteriaSource,
   type MeetingDecisionContent,
   type MeetingHandoffOrigin,
   type MeetingHandoffReceipt,
@@ -73,6 +75,45 @@ function readHandoff(json: string): Stored {
   return stored;
 }
 
+export function meetingCriteriaSource(
+  db: Db,
+  target: string,
+  origin: MeetingHandoffOrigin | undefined,
+  rows: CriteriaMatrixBlock['rows'],
+): MeetingCriteriaSource | undefined {
+  if (!origin || !rows.some((row) => row.meetingItemId)) return;
+  const stored = db
+    .prepare<[string, string, string], { payload: string; title: string | null }>(`
+     SELECT h.payload_json AS payload,s.title FROM meeting_handoffs h
+       LEFT JOIN work_sessions s ON s.id=h.source_session_id
+       WHERE h.source_session_id=? AND h.command_id=? AND h.target_session_id=?`)
+    .get(origin.sourceSessionId, origin.commandId, target);
+  if (!stored) return;
+  const { receipt, start } = readHandoff(stored.payload);
+  if (
+    receipt.decisionVersionId !== origin.decisionVersionId ||
+    receipt.sourceSessionId !== origin.sourceSessionId ||
+    receipt.commandId !== origin.commandId ||
+    receipt.targetSessionId !== target
+  )
+    return;
+  const items = rows.flatMap(({ meetingItemId, text }) => {
+    if (!meetingItemId) return [];
+    const position = receipt.criteriaItemMap?.find(
+      (item) => item.itemId === meetingItemId,
+    )?.position;
+    const original = position ? start.criteria[position - 1] : undefined;
+    if (original === undefined) return [];
+    return [{ itemId: meetingItemId, ...(original !== text ? { original } : {}) }];
+  });
+  if (!items.length) return;
+  return {
+    sessionId: origin.sourceSessionId,
+    title: (receipt.sourceTitle ?? stored.title ?? '').slice(0, 200),
+    deleted: receipt.sourceDeleted === true || stored.title === null,
+    items,
+  };
+}
 const ULTRA_REMOVED = 'Ultra was removed; send the handoff again with auto or a Corral.';
 
 export class MeetingHandoffError extends Error {

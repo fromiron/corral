@@ -8709,6 +8709,7 @@
     }
   },
   "Criteria": {
+    "handedOffText": "인계 당시 · {text}",
     "trigger": "기준 {count, number}개",
     "triggerFlagged": "기준 {count, number}개 · 지적 받은 기준 {flagged, number}개",
     "line": "기준 {no, number}",

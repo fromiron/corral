@@ -13,6 +13,7 @@ import {
 import { externalTurnViews, publicProof, type RunStore, ToolRefusal } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 import { WorkspaceError, type WorkspaceService } from '../files/service.ts';
+import { meetingCriteriaSource } from '../meeting-handoffs.ts';
 import { verifyPreviewBrowserPreflight } from '../preview/preflight.ts';
 import { lastPrReviewObservation, remoteReviewDrift } from '../pull-requests/review-sessions.ts';
 import { ContentReviewRequired } from '../repo-config/decisions.ts';
@@ -224,6 +225,12 @@ export class ProofBriefService {
       latestVerdict: criteria.latestVerdict,
       overallProvenance: provenance,
       criteriaMatrix: criteria,
+      criteriaSource: meetingCriteriaSource(
+        db,
+        sessionId,
+        run?.projection.meetingHandoff,
+        criteria.rows,
+      ),
       checksCompare: checks,
       visualCompare: visual,
       extraBlocks: extras,

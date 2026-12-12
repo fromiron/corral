@@ -510,6 +510,20 @@ test('handoffs preserve existing input and start work only when requested', asyn
   expect(discussion).toContain(`Run: ${started.runId}`);
   expect(discussion).toContain(`Artifact: ${started.result?.artifactVersionId}`);
   expect(discussion).toContain('Keep one service and preserve the API.');
+  const item = started.criteriaItemMap?.[0];
+  if (!item) throw new Error('Missing adopted criterion');
+  const count = corral.server.coordinator.listRuns().length;
+  await page.goto(`${corral.server.url}/sessions/${started.targetSessionId}`);
+  const run = page.getByTestId('run-card-' + started.runId);
+  await run.getByTestId('run-result-line').click();
+  const row = run.getByTestId('run-result-criteria');
+  await expect(row).toContainText('Existing clients still work');
+  const origin = row.getByRole('link', { name: /Open the meeting card for criterion 1/ });
+  await expect(origin).toHaveAttribute('href', `/sessions/${id}?item=${item.itemId}`);
+  await origin.press('Enter');
+  await expect(whiteboard(page)).toBeVisible();
+  await expect(whiteboard(page)).toContainText('Existing clients still work');
+  expect(corral.server.coordinator.listRuns()).toHaveLength(count);
   expect(corral.errors).toEqual([]);
 });
 

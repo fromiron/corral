@@ -15,6 +15,7 @@ import type { Db } from '@corral/storage-sqlite';
 import { groupOf, usageOf } from '../attempt-groups/read.ts';
 import { readCheckQueue } from '../background-checks/queue-read.ts';
 import { checkClaims } from '../evidence/claims.ts';
+import { meetingCriteriaSource } from '../meeting-handoffs.ts';
 import { criteriaMatrix, reviewInputs } from '../proof-brief/assemble.ts';
 import { readWatchedPullRequest } from '../pull-requests/watch.ts';
 import { treeEnv } from './integration-files.ts';
@@ -402,6 +403,7 @@ export class ResultBundles {
       changes,
       checks,
       criteria: {
+        source: meetingCriteriaSource(this.db, sessionId, projection.meetingHandoff, matrix.rows),
         versionId: criteria.version ?? null,
         candidateVersionId,
         rows: matrix.rows,
