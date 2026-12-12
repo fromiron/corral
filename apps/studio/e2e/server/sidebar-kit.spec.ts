@@ -28,8 +28,11 @@ test('source sidebar rail persists keyboard and pointer width changes and click 
   page,
   corral,
 }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
   await corral.open('/projects');
   const rail = page.getByRole('separator', { name: 'Sidebar width', exact: true });
+  await expect(rail).toHaveAttribute('aria-valuenow', '220');
+  await page.setViewportSize({ width: 1440, height: 900 });
   await expect(rail).toHaveAttribute('aria-valuemin', '220');
   await expect(rail).toHaveAttribute('aria-valuemax', '420');
   await expect(rail).toHaveAttribute('aria-valuenow', '256');
@@ -37,6 +40,8 @@ test('source sidebar rail persists keyboard and pointer width changes and click 
   await rail.press('ArrowRight');
   await expect(rail).toHaveAttribute('aria-valuenow', '272');
   await expect.poll(() => savedSidebar(page)).toEqual({ width: 272, open: true });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(rail).toHaveAttribute('aria-valuenow', '272');
 
   await dragRail(page, rail, 240);
   await expect(rail).toHaveAttribute('aria-valuenow', '420');
@@ -70,7 +75,18 @@ test('global destinations stay available with the list hidden and Chats restores
   page,
   corral,
 }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
   await corral.open('/projects/default');
+  const nav = page.getByRole('navigation', { name: 'Workspace navigation' });
+  const issues = nav.getByRole('link', { name: 'Issues', exact: true });
+  await nav.getByRole('link', { name: 'Needs you' }).press('Tab');
+  await expect(issues).toBeFocused();
+  const label = page.getByRole('tooltip', { name: 'Issues', exact: true });
+  await expect(label).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(label).toBeHidden();
+  await expect(issues).toBeFocused();
+  await expect(nav.getByText('Issues', { exact: true })).toBeInViewport();
   await page
     .getByTestId('app-sidebar')
     .getByRole('link', { name: 'New conversation', exact: true })
@@ -79,7 +95,6 @@ test('global destinations stay available with the list hidden and Chats restores
   await request.fill('미완성 초안');
   const path = new URL(page.url()).pathname;
   await page.getByRole('button', { name: 'Hide the sidebar', exact: true }).click();
-  const nav = page.getByRole('navigation', { name: 'Workspace navigation' });
   await nav.getByRole('link', { name: 'Needs you' }).click();
   await expect(page).toHaveURL(/\/inbox/);
   await nav.getByRole('link', { name: 'Chats' }).press('Enter');
