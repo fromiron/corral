@@ -124,6 +124,7 @@ export function ComposerActivity({
   const centeredEmpty = useContext(CenteredEmptyContext);
   const anchor = useRef<HTMLDivElement>(null);
   const [openedRun, setOpenedRun] = useState<string | null>(null);
+  const [showAllKey, setShowAllKey] = useState<string | null>(null);
   const current = ownActive?.runId ?? sessionId;
   const open = response
     ? response.details && response.runId === ownActive?.runId
@@ -477,12 +478,7 @@ export function ComposerActivity({
   const shownLine =
     responseLine ??
     composerLine ??
-    (run?.live && runNumber && !said?.text && !said?.state && tp.has(run.presence.labelKey)
-      ? {
-          ...(said ?? { glyph: run.presence.glyph, tone: run.presence.tone }),
-          text: tp(run.presence.labelKey),
-        }
-      : said) ??
+    said ??
     (stop ? { glyph: 'running' as const, tone: 'neutral' as const, text: t('bar') } : null);
   const visible = !!(notice || shownLine || model?.runId);
   const matched = !response || response.runId === ownActive?.runId;
@@ -522,7 +518,7 @@ export function ComposerActivity({
                 data-panel-link={shownId}
                 size="compact"
                 variant="ghost"
-                className="gap-0.5 px-1 font-medium tabular-nums"
+                className="gap-0.5 px-1 tabular-nums"
                 onClick={() => onViewRun(shownId)}
               >
                 {reviewFirst
@@ -586,7 +582,15 @@ export function ComposerActivity({
         }
         roles={matched ? roles : []}
         // Only sections with something in them: an ended run with none leaves no empty panel.
-        plan={matched && activityPlanShown(model) ? <ComposerPlan variant="activity" /> : undefined}
+        plan={
+          matched && activityPlanShown(model) ? (
+            <ComposerPlan
+              variant="activity"
+              showAllKey={showAllKey}
+              onShowAllKeyChange={setShowAllKey}
+            />
+          ) : undefined
+        }
         context={
           matched && model && activityContextShown(model) ? (
             <ActivityContext model={model} />

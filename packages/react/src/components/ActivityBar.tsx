@@ -582,7 +582,7 @@ export function ActivityBar({
           </>
         ) : null}
       </div>
-      <Collapse id={panelId} open={panelShown} hideWhenClosed>
+      <Collapse id={panelId} open={panelShown} hideWhenClosed fitWhileOpen={Boolean(response)}>
         <section
           ref={panel}
           aria-label={t('details')}

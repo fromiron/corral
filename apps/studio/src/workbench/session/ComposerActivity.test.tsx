@@ -13,6 +13,7 @@ import { forgetRunView, RunTabShownContext, showRunView } from '../shownRunView.
 import { type ContextCall, presentContext } from '../widgets/selectors.ts';
 import type { ChatWidgetModel } from '../widgets/useChatWidgets.tsx';
 import { ChangesTabShownContext, ComposerActivity } from './ComposerActivity.tsx';
+import type { PanelResponse } from './PendingTray.tsx';
 import { createPendingTrayStore, PendingTrayContext } from './pendingTrayState.ts';
 import { SessionConnectionContext } from './SessionConnection.tsx';
 import { stubViewport } from './viewport.testing.ts';
@@ -206,7 +207,9 @@ async function mount(
     centeredEmpty = false,
     unsent = false,
     besideRun = null,
+    runNumber,
   }: {
+    runNumber?: (runId: string) => number;
     /** The run whose tab the session panel shows beside the conversation. */
     besideRun?: string | null;
     /** Nothing was sent: the composer stands under the centered title. */
@@ -239,6 +242,7 @@ async function mount(
   const onResume = vi.fn();
   let conversation: ReactNode = timeline;
   let active = ownActive;
+  let response: PanelResponse | null = null;
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -274,6 +278,8 @@ async function mount(
                         <ComposerActivity
                           sessionId="session_plan"
                           ownActive={active}
+                          response={response}
+                          {...(runNumber ? { runNumber } : {})}
                           target={target}
                           targets={targets as never}
                           onJoin={onJoin}
@@ -316,6 +322,10 @@ async function mount(
     rows: () => container.querySelectorAll('[data-plan-item]'),
     /** Paints again with the same model, as a store change would. */
     repaint: () => paint(lost),
+    setResponse: (next: PanelResponse | null) => {
+      response = next;
+      return paint(lost);
+    },
     /** The conversation's rows change: rows mount or leave. */
     setTimeline: (next: ReactNode) => {
       conversation = next;
@@ -710,6 +720,65 @@ it("says a live run's tool as the work log names it, and its state only off scre
   const controls = reinsRow(view.panel());
   expect(controls?.textContent).toContain(messages.Activity.pause);
   expect(controls?.textContent).toContain(messages.Activity.stop);
+});
+
+it('keeps a link and live mark but never repeats Working when the run row is visible', async () => {
+  fixture.store = sessionStore({
+    runId: 'run_plan',
+    projection: teamProjection({ exec_plan: { node: 'assistant', status: 'active' } }),
+  });
+  const view = await mount(live(), {
+    ownActive: ownRun,
+    runNumber: () => 3,
+    onViewRun: vi.fn(),
+  });
+  const line = () => visibleText(view.line());
+  expect(line()).toContain(messages.Presence.state.working);
+  await view.setTimeline(
+    <span data-presence-label="run:run_plan">{messages.Presence.state.working}</span>,
+  );
+  expect(line()).not.toContain(messages.Presence.state.working);
+  expect(view.line()?.querySelector('[data-panel-link="run_plan"]')?.textContent).toContain(
+    'Run #3',
+  );
+  expect(view.bar()?.querySelector('[data-activity-bar]')?.getAttribute('data-state')).toBe(
+    'running',
+  );
+  await view.setTimeline(null);
+  expect(line()).toContain(messages.Presence.state.working);
+});
+
+it('keeps Show all for the same plan through a question, but not for a different run', async () => {
+  fixture.store = sessionStore({ runId: 'run_plan', projection: runningProjection() });
+  const view = await mount(model({ live: true }, { runStatus: 'running' }), {
+    ownActive: ownRun,
+    runNumber: () => 1,
+    onViewRun: vi.fn(),
+  });
+  await act(async () => view.toggle()?.click());
+  expect(view.rows()).toHaveLength(5);
+  const all = [...view.container.querySelectorAll('button')].find(
+    (button) => button.textContent === 'Show all 7',
+  );
+  await act(async () => all?.click());
+  expect(view.rows()).toHaveLength(7);
+  await view.setResponse({
+    runId: 'run_plan',
+    kind: 'question',
+    expanded: true,
+    details: false,
+    showDetails: vi.fn(),
+    setExpanded: vi.fn(),
+    navigation: null,
+    body: <input aria-label="Answer" />,
+  });
+  expect(view.rows()).toHaveLength(0);
+  await view.setResponse(null);
+  await view.end(model({ lastRun: true }));
+  await act(async () => view.toggle()?.click());
+  expect(view.rows()).toHaveLength(7);
+  await view.update(model({ runId: 'run_next', lastRun: true }));
+  expect(view.rows()).toHaveLength(5);
 });
 
 it("leaves a role's state to the run's work flow while that is shown beside the conversation", async () => {
