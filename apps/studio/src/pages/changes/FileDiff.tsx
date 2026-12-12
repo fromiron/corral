@@ -31,6 +31,7 @@ import {
 import type { FileDiffMetadata, SelectedLineRange } from '@pierre/diffs';
 import {
   lazy,
+  memo,
   type ReactNode,
   type RefObject,
   Suspense,
@@ -443,6 +444,8 @@ export const pulledInFile = (file: FileChangeView) => file.provenance === 'pulle
 export const foldedFile = (file: FileChangeView) =>
   pulledInFile(file) || (GENERATED.test(file.path) && file.status !== 'deleted');
 
+const ReviewFileRow = memo(FileChangeRow);
+
 export function FileList({
   changes,
   groups,
@@ -472,6 +475,9 @@ export function FileList({
   const compact = useSize().variant === 'compact';
   const rowHeight = compact ? 'min-h-7' : 'min-h-9';
   const listId = useId();
+  const choose = useRef(onChoose);
+  choose.current = onChoose;
+  const chooseFile = useCallback((path: string) => choose.current(path), []);
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<'all' | FileChangeView['status']>('all');
   const [unreviewedOnly, setUnreviewedOnly] = useState(false);
@@ -495,14 +501,14 @@ export function FileList({
     const isReviewed = reviewed.changeReviewed(file);
     return (
       <li key={file.path}>
-        <FileChangeRow
+        <ReviewFileRow
           file={file}
           whole={!inGroup || (file.runs?.length ?? 0) + (file.outsideRuns ? 1 : 0) < 2}
           selected={selected === file.path}
           reviewed={isReviewed}
           read={!isReviewed && reviewed.contentRead(file)}
           unmarked={unmarked}
-          onChoose={onChoose}
+          onChoose={chooseFile}
           data-review-file={file.path}
         />
       </li>

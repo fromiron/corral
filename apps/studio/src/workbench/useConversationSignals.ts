@@ -10,7 +10,7 @@ import { useCallback, useMemo, useRef, useSyncExternalStore } from 'react';
 import { projectsChanged, useProjectsVersion } from '../projects.ts';
 import { useServices } from '../services.tsx';
 import { watchRefresh } from './refresh.ts';
-import { WORKSPACE_CHANGED } from './workspaceEvents.ts';
+import { sessionOpened, useSessionVisitVersion, WORKSPACE_CHANGED } from './workspaceEvents.ts';
 import { serverResult, useWorkspaceReading } from './workspaceReading.ts';
 
 type VisitApi = Pick<WorkspacesApi, 'markSessionOpened'>;
@@ -23,9 +23,10 @@ type NotifyApi = Pick<
 export function useSessionSidebar(projectId?: string, revision: number | string = 0) {
   const { workspaces } = useServices();
   const projectVersion = useProjectsVersion();
+  const visitVersion = useSessionVisitVersion();
   return useWorkspaceReading(
     ['session-sidebar', projectId ?? ''],
-    JSON.stringify([revision, projectVersion]),
+    JSON.stringify([revision, projectVersion, visitVersion]),
     () => serverResult(workspaces?.sessionSidebar?.(projectId)),
     () => true,
   );
@@ -50,7 +51,7 @@ export function useConversationVisit(api: VisitApi | null, sessionId: string) {
     return (runId: string | null) => {
       if (!api || sent.has(runId) || (runId === null && sent.size)) return;
       sent.add(runId);
-      void api.markSessionOpened(sessionId, runId).then(projectsChanged, () => {
+      void api.markSessionOpened(sessionId, runId).then(sessionOpened, () => {
         sent.delete(runId);
       });
     };

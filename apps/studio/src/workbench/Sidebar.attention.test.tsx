@@ -1,16 +1,19 @@
 // @vitest-environment jsdom
 import type { NeedsYouItem } from '@corral/contracts';
-import type { WorkSession } from '@corral/core';
+import type { RunSummary, WorkSession } from '@corral/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { expect, it, vi } from 'vitest';
 import en from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { changePreferences } from './preferences.ts';
+import { watchRunList } from './runList.ts';
 import { useCorralSidebar } from './Sidebar.tsx';
 import { sessionListState, uncertainSessionTerminal } from './sessionList.ts';
+import { useConversationVisit } from './useConversationSignals.ts';
 
 const fixture = vi.hoisted(() => ({
+  href: '/projects/default',
   allInbox: vi.fn(),
   inbox: vi.fn(),
   stop: vi.fn(),
@@ -24,11 +27,12 @@ const otherSession = {
   sessionId: 'other_session',
   projectId: 'other',
   title: 'Terminal only',
+  revision: 1,
   entries: [],
   archivedAt: null,
 } as unknown as WorkSession;
 const services = {
-  transport: { listRuns: vi.fn(async () => []) },
+  transport: { listRuns: vi.fn(async (): Promise<RunSummary[]> => []) },
   repository: {
     list: vi.fn(async () => []),
     listProjects: vi.fn(async () => [
@@ -48,15 +52,140 @@ vi.mock('../services.tsx', () => ({ useServices: () => services }));
 vi.mock('../projects.ts', async (original) => ({
   ...(await original<typeof import('../projects.ts')>()),
   useCurrentProject: () => 'default',
-  useProjectsVersion: () => 0,
 }));
 const navigate = vi.fn();
 vi.mock('@tanstack/react-router', async (original) => ({
   ...(await original<typeof import('@tanstack/react-router')>()),
   useNavigate: () => navigate,
   useRouterState: ({ select }: { select: (state: unknown) => unknown }) =>
-    select({ location: { href: '/projects/default' } }),
+    select({ location: { href: fixture.href, pathname: fixture.href.split('?')[0] } }),
 }));
+
+it('reuses conversations while navigating and updates on new runs and focus', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  freshInbox();
+  fixture.allInbox.mockResolvedValue([]);
+  const list = services.repository.listSessions;
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  function View() {
+    const sidebar = useCorralSidebar();
+    return <p>{sidebar.error ?? sidebar.sessions.map((session) => session.title).join(',')}</p>;
+  }
+  const visit = async (href: string) => {
+    fixture.href = href;
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={en}>
+          <View />
+        </IntlProvider>,
+      ),
+    );
+  };
+  try {
+    await visit('/sessions/other_session?panel=changes&review=true&file=first.ts');
+    expect(container.textContent).toBe('Terminal only');
+    list.mockClear();
+    await visit('/sessions/other_session?panel=changes&review=true&file=second.ts');
+    await visit('/sessions/next');
+    const runList = watchRunList(services.transport, async () => {});
+    try {
+      await act(async () => runList.listOwn());
+      expect(list).not.toHaveBeenCalled();
+    } finally {
+      runList.dispose();
+    }
+    list
+      .mockImplementationOnce(async () => [])
+      .mockImplementationOnce(async () => [{ ...otherSession, title: 'New run' }]);
+    const runs: RunSummary[] = [
+      {
+        runId: 'run',
+        status: 'running',
+        corralId: 'team',
+        sessionId: otherSession.sessionId,
+        projectId: otherSession.projectId,
+        startedAt: '2026-12-12T00:00:00.000Z',
+      },
+    ];
+    services.transport.listRuns.mockResolvedValueOnce(runs).mockResolvedValueOnce(runs);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(container.textContent).toBe('New run');
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(container.textContent).toBe('Terminal only');
+  } finally {
+    await act(async () => root.unmount());
+    fixture.href = '/projects/default';
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('updates the last visit and unread badge without reading every project again', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+  freshInbox();
+  fixture.allInbox.mockResolvedValue([]);
+  const openedAt = '2026-12-12T00:00:00.000Z';
+  let state = {
+    openedAt: null as string | null,
+    seenRunId: null as string | null,
+    latestRunId: 'last',
+    unread: true,
+  };
+  const api = {
+    ...services.workspaces,
+    sessionSidebar: async () => [
+      { sessionId: otherSession.sessionId, revision: 1, readState: state },
+    ],
+    async markSessionOpened() {
+      state = { ...state, openedAt, seenRunId: 'last', unread: false };
+      return state;
+    },
+  };
+  services.workspaces = api;
+  const originalList = services.repository.listSessions.getMockImplementation();
+  services.repository.listSessions.mockImplementation(async (id) =>
+    id === 'other' ? [{ ...otherSession, readState: state }] : [],
+  );
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  function View() {
+    const sidebar = useCorralSidebar();
+    const visit = useConversationVisit(api, otherSession.sessionId);
+    const read = sidebar.sessions[0]?.readState;
+    return (
+      <button type="button" onClick={() => visit('last')}>
+        {read?.unread ? 'Unread' : read?.openedAt}
+      </button>
+    );
+  }
+  try {
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={en}>
+          <View />
+        </IntlProvider>,
+      ),
+    );
+    expect(container.textContent).toBe('Unread');
+    services.repository.listSessions.mockClear();
+    await act(async () => container.querySelector('button')?.click());
+    expect(container.textContent).toBe(openedAt);
+    expect(services.repository.listSessions).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    if (originalList) services.repository.listSessions.mockImplementation(originalList);
+    freshInbox();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
 
 it('marks another project’s terminal-only session from the one read across projects', async () => {
   vi.useFakeTimers();
@@ -215,10 +344,14 @@ it('presents new completion facts once from the mounted sidebar and opens their 
     );
     expect(fixture.desktop.notify).not.toHaveBeenCalled();
     cursor = 'done';
-    await act(async () => vi.advanceTimersByTimeAsync(1500));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
     const target = { kind: 'completion' as const, sessionId: fact.sessionId, runId: fact.runId };
     expect(fixture.desktop.notify.mock.calls).toEqual([['Run failed', otherSession.title, target]]);
-    await act(async () => vi.advanceTimersByTimeAsync(1500));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
     expect(fixture.desktop.notify).toHaveBeenCalledTimes(1);
     const inboxCount = fixture.inbox.mock.calls.length;
     await act(async () => listener(target));

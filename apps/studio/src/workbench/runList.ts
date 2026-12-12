@@ -92,7 +92,7 @@ export function watchRunList(transport: Transport, read: Reader, since?: RunList
     },
     /** Asks for a listing of its own, unless one asked since it joined is out or in already. */
     listOwn() {
-      if (active && owner.asked() <= joined) owner.watcher.refresh();
+      if (active && owner.asked() <= joined) owner.watcher.list();
     },
     dispose() {
       if (!active) return;

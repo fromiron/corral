@@ -82,7 +82,7 @@ import { useShortcutBindings } from '../shortcutBindings.ts';
 import { shortcutLabel } from '../shortcuts.ts';
 import { useLiveRunPresences } from './liveRunPresence.ts';
 import { openNewMeeting } from './NewMeeting.tsx';
-import { useSettingsNavigation, workHref } from './navigation.ts';
+import { useSettingsNavigation } from './navigation.ts';
 import { useNeedsYou } from './needsYouData.ts';
 import {
   completionBody,
@@ -123,24 +123,26 @@ export function useCorralSidebar() {
   const tp = useTranslations('Projects');
   const failureText = useFailureText();
   const navigate = useNavigate();
-  const href = useRouterState({ select: (s) => workHref(s.location.href) ?? s.location.href });
   const version = useProjectsVersion();
   const current = useCurrentProject();
   const sidebarReading = useSessionSidebar();
   const sidebarKey = useRef<string | null>(null);
   if (sidebarReading.value)
     sidebarKey.current = JSON.stringify(
-      sidebarReading.value.map(({ sessionId, revision, readState }) => [
-        sessionId,
-        revision,
-        readState.openedAt,
-        readState.seenRunId,
-        readState.latestRunId,
-      ]),
+      sidebarReading.value.map(({ sessionId, revision }) => [sessionId, revision]),
     );
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [corrals, setCorrals] = useState<CorralSummary[]>([]);
   const [sessions, setSessions] = useState<WorkSession[]>([]);
+  const listedSessions = useMemo(() => {
+    if (!sidebarReading.value) return sessions;
+    const rows = new Map(sidebarReading.value.map((row) => [row.sessionId, row]));
+    return sessions.map((session) => {
+      const row = rows.get(session.sessionId);
+      if (!row || row.revision !== session.revision) return session;
+      return { ...session, readState: row.readState };
+    });
+  }, [sessions, sidebarReading.value]);
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const soundEnabled = useRef(false);
   const { settings: completionSetting } = useRunNotifications(
@@ -179,7 +181,7 @@ export function useCorralSidebar() {
     () => items?.filter((item) => item.kind === 'uncertain_terminal') ?? [],
     [items],
   );
-  const itemsKey = useRef<string | null>(null);
+  const itemsKey = useRef('[]');
   if (items)
     itemsKey.current = JSON.stringify(
       items.map(({ sessionId, kind, runId, terminalId }) => [sessionId, kind, runId, terminalId]),
@@ -197,7 +199,6 @@ export function useCorralSidebar() {
   }, [items, td]);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    void href;
     void version;
     let runKey: string | null = null;
     let attentionKey: string | null = null;
@@ -241,7 +242,7 @@ export function useCorralSidebar() {
       }
     });
     return watcher.dispose;
-  }, [repository, transport, href, version, failureText]);
+  }, [repository, transport, version, failureText]);
   useEffect(() => {
     if (sound) {
       window.addEventListener('pointerdown', unlockCompletionAudio, { once: true });
@@ -276,7 +277,7 @@ export function useCorralSidebar() {
   return {
     projects,
     corrals,
-    sessions,
+    sessions: listedSessions,
     runs,
     inbox,
     waiting,
