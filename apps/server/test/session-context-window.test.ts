@@ -309,6 +309,72 @@ it('lists and reads optional skills without repeating discovery manifests across
   }
 }, 30_000);
 
+it('can seek from a literal file search to a late Unicode range in a managed conversation', async () => {
+  const { root, source, fake, serve, signIn } = linkedSession(128000);
+  const prefix = '주문🙂\n'.repeat(3200);
+  writeFileSync(join(source, 'goal.txt'), prefix + 'calculatePrice(total)\n');
+  const server = await serve();
+  try {
+    const client = await signIn(server);
+    await client.send('/projects/default/workspace', { path: source }, 'PUT');
+    const { session } = await client.send('/sessions', { projectId: 'default', title: 'Lookup' });
+    const results: string[] = [];
+    fake.setResponses(
+      Array.from({ length: 3 }, (_, i) => (ctx) => {
+        if (i === 0)
+          return fauxAssistantMessage([fauxToolCall('list_files', { query: 'calculatePrice' })], {
+            stopReason: 'toolUse',
+          });
+        const observed = ctx.messages.findLast((m) => m.role === 'toolResult');
+        const raw =
+          observed?.role === 'toolResult'
+            ? observed.content.find((c) => c.type === 'text')?.text
+            : undefined;
+        results.push(raw ?? '');
+        const hit = i === 1 ? JSON.parse(raw ?? '{}').files?.[0] : null;
+        return hit
+          ? fauxAssistantMessage(
+              [
+                fauxToolCall('read_file', {
+                  path: hit.path,
+                  offset: hit.match?.offset,
+                  limit: 21,
+                }),
+              ],
+              { stopReason: 'toolUse' },
+            )
+          : fauxAssistantMessage('Done.');
+      }),
+    );
+    const start = await client.send('/runs/auto', {
+      schemaVersion: '0.1',
+      commandId: 'lookup',
+      sessionId: session.sessionId,
+      brief: 'Find calculatePrice in goal.txt.',
+      choice: { modelProfile: 'model-a' },
+      team: 'none',
+      mode: 'live',
+    });
+    const p = await waitForProjection(client.transport, start.runId, (p) =>
+      ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(p.status),
+    );
+    expect(p.status).toBe('succeeded');
+    expect(results[1]).toContain('calculatePrice(total)');
+    expect(results[1]).not.toContain('주문');
+    expect(JSON.parse(results[0]!)).toMatchObject({
+      files: [{ path: 'goal.txt', match: { line: 3201, offset: 12800 } }],
+    });
+    expect(JSON.parse(results[1]!)).toMatchObject({
+      offset: 12800,
+      nextOffset: 12821,
+      complete: false,
+    });
+  } finally {
+    await server.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+}, 30_000);
+
 it('replaces only the earlier identical file result and can reopen it through the execution', async () => {
   const { root, source, fake, serve, signIn } = linkedSession(128000);
   const body = '범위 확인 🙂\n'.repeat(352);

@@ -1315,6 +1315,76 @@ describe('file broker', () => {
       s.db.close();
     }
   });
+  it('counts only the lines returned by Pi read and joins them with matching Unicode ranges', async () => {
+    const s = await setup();
+    try {
+      const root = s.service.copyOf('session_1')!.worktree;
+      const path = 'range.txt';
+      writeFileSync(join(root, path), '\ufeffA🙂\r\n둘\r\nlast');
+      await s.call('read', { path, offset: 2, limit: 1 });
+      const replace = () => s.call('write_file', { path, text: 'now covered' });
+      await expect(replace()).rejects.toThrow(/read/);
+      expect(await s.call('read_file', { path, offset: 0, limit: 4 })).toMatchObject({
+        text: 'A🙂\r\n',
+        nextOffset: 4,
+        complete: false,
+      });
+      await expect(replace()).rejects.toThrow(/read/);
+      expect(await s.call('read_file', { path, offset: 7 })).toMatchObject({
+        text: 'last',
+        nextOffset: null,
+        complete: false,
+      });
+      await replace();
+      expect(readFileSync(join(root, path), 'utf8')).toBe('now covered');
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+  it('leaves unshown lines beyond the Pi display limit unread even below 8192 characters', async () => {
+    const s = await setup();
+    try {
+      const root = s.service.copyOf('session_1')!.worktree;
+      for (const [path, body] of [
+        ['lines.txt', 'a\n'.repeat(2000) + 'tail'],
+        ['bytes.txt', '🙂'.repeat(8000) + '\n' + 'x'.repeat(22000)],
+      ] as const) {
+        writeFileSync(join(root, path), body);
+        await s.call('read', { path });
+        await expect(s.call('write_file', { path, text: 'replace' })).rejects.toThrow(/read/);
+        await s.call('read', { path, offset: path === 'lines.txt' ? 2001 : 2 });
+        await s.call('write_file', { path, text: 'covered' });
+      }
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+  it('locates the first search match without granting file read evidence', async () => {
+    const s = await setup();
+    try {
+      const root = s.service.copyOf('session_1')!.worktree;
+      const path = 'search.txt';
+      const before = '한🙂İ\r\n' + 'a'.repeat(9500) + '\n  ';
+      const text = before + 'FiNdMe\nfindme';
+      writeFileSync(join(root, path), '\ufeff' + text);
+      const result = await s.call('list_files', { query: 'findme' });
+      const offset = Array.from(before).length;
+      expect(result.files).toEqual([
+        { path, bytes: Buffer.byteLength('\ufeff' + text), match: { line: 3, offset } },
+      ]);
+      await expect(s.call('write_file', { path, text: 'unread' })).rejects.toThrow(/read/);
+      expect(await s.call('read_file', { path, offset, limit: 6 })).toMatchObject({
+        text: 'FiNdMe',
+        nextOffset: offset + 6,
+        complete: false,
+      });
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
   it('paged file reads do not authorize replacing unread content', async () => {
     const s = await setup();
     try {
