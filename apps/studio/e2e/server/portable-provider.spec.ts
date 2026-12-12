@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { modelSettingsTab, openSettings, requestBox } from '../workbench.ts';
 import { expect, test } from './harness.ts';
+import { seedWorkspace } from './seed-workspace.ts';
 
 const observedAt = '2026-12-07T00:01:02.000Z';
 test.use({
@@ -129,5 +130,92 @@ test('reads quota on click and shows a meter only for the window with a denomina
     '25',
   );
   await page.screenshot({ path: info.outputPath('quota.png') });
+  expect(corral.errors).toEqual([]);
+});
+
+test('workspace usage aggregates past 50, keeps the project draft, and reads limits only on demand', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/projects/default');
+  await page
+    .getByTestId('app-sidebar')
+    .getByRole('link', { name: 'New conversation', exact: true })
+    .click();
+  await requestBox(page).fill('Continue writing here');
+  const sessionId = new URL(page.url()).pathname.split('/').at(-1);
+  const startedAt = new Date().toISOString();
+  seedWorkspace(corral, (db) => {
+    const insert = db.prepare(
+      'INSERT INTO model_attempts(attempt_id,owner_id,record_json) VALUES(?,?,?)',
+    );
+    for (let i = 0; i < 55; i++) {
+      const id = 'attempt-' + i;
+      insert.run(
+        id,
+        id,
+        JSON.stringify({
+          version: 2,
+          attemptId: id,
+          provider: 'openai',
+          modelId: 'gpt-test-a',
+          intent: {
+            requestId: id,
+            purpose: 'turn',
+            revision: 0,
+            owner: { kind: 'execution', id, sessionId },
+          },
+          status: 'completed',
+          startedAt,
+          endedAt: startedAt,
+          payloadHash: null,
+          payloadBytes: null,
+          firstEventAt: null,
+          failure: null,
+          usage: {
+            version: 2,
+            source: 'reported',
+            inputTokens: 10,
+            outputTokens: 2,
+            reasoningTokens: 1,
+            cacheReadTokens: 5,
+            cacheWriteTokens: 1,
+            costStatus: 'estimated',
+            costUsd: 0.02,
+          },
+        }),
+      );
+    }
+  });
+  let limits = 0,
+    reads = 0;
+  page.on('request', (req) => {
+    if (req.url().endsWith('/quota')) limits++;
+    if (req.url().includes('/usage-summary?')) reads++;
+  });
+  const trigger = page
+    .getByRole('navigation', { name: 'Workspace navigation' })
+    .getByRole('button', { name: 'Usage', exact: true });
+  await trigger.click();
+  const dialog = page.getByRole('dialog', { name: 'Usage', exact: true });
+  await expect(dialog.getByText('gpt-test-a', { exact: true }).first()).toBeVisible();
+  await expect(dialog.getByTestId('usage-total')).toHaveText('$1.10');
+  await dialog.getByRole('tab', { name: 'Tokens' }).click();
+  await expect(dialog.getByTestId('usage-total')).toHaveText('660');
+  expect(reads).toBe(1);
+  await dialog.getByRole('button', { name: '30 days', exact: true }).click();
+  await expect.poll(() => reads).toBe(2);
+  expect(limits).toBe(0);
+  await dialog.getByRole('tab', { name: 'Limits' }).click();
+  await expect(dialog.getByRole('progressbar', { name: 'Tokens', exact: true })).toHaveAttribute(
+    'aria-valuenow',
+    '25',
+  );
+  await expect(dialog.getByRole('progressbar', { name: 'Requests', exact: true })).toHaveCount(0);
+  expect(limits).toBe(1);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(dialog.getByText('25% remaining', { exact: true })).toBeInViewport();
+  await page.keyboard.press('Escape');
+  await expect(requestBox(page)).toHaveValue('Continue writing here');
   expect(corral.errors).toEqual([]);
 });
