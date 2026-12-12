@@ -117,6 +117,7 @@ test('navigates across projects without downloading other conversations and thei
         createdAt,
       );
     }
+    sessions.run('session_remote_10', 'project_2', 'Project note 10', createdAt, createdAt);
   });
   const bodyProjects: string[] = [];
   page.on('request', (r) => {
@@ -138,7 +139,23 @@ test('navigates across projects without downloading other conversations and thei
     (url) =>
       url.pathname === '/sessions/session_remote_1' && url.searchParams.get('compose') === 'true',
   );
-  await expect(page.getByRole('combobox', { name: 'Request', exact: true })).toBeVisible();
+  const request = page.getByRole('combobox', { name: 'Request', exact: true });
+  await expect(request).toBeVisible();
+  await request.fill('Draft for Team 1');
+  await sidebar.getByText('Project note 10', { exact: true }).click();
+  const selected = sidebar.locator('[data-session-row] a[aria-current="page"]');
+  await expect(selected).toHaveCount(1);
+  await expect(selected).toContainText('Project note 10');
+  await expect(selected).toHaveAttribute('tabindex', '0');
+  await expect(request).toHaveValue('');
+  await request.fill('Draft for Team 2');
+  await sidebar.getByText('Project note 1', { exact: true }).click();
+  await expect(selected).toHaveCount(1);
+  await expect(selected).toContainText('Project note 1');
+  await expect(request).toHaveValue('Draft for Team 1');
+  await sidebar.getByText('Project note 10', { exact: true }).click();
+  await expect(request).toHaveValue('Draft for Team 2');
+  expect(corral.server.coordinator.listRuns()).toHaveLength(0);
   expect(bodyProjects).toEqual(['default']);
   expect(corral.errors).toEqual([]);
 });
