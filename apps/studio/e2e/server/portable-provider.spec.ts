@@ -133,6 +133,68 @@ test('reads quota on click and shows a meter only for the window with a denomina
   expect(corral.errors).toEqual([]);
 });
 
+test('the composer opens only the selected provider limits and restores the exact draft and focus', async ({
+  page,
+  corral,
+}) => {
+  const quota: string[] = [];
+  const history: string[] = [];
+  page.on('request', (req) => {
+    const path = new URL(req.url()).pathname;
+    if (path.endsWith('/quota')) quota.push(path);
+    if (path.endsWith('/usage-summary')) history.push(path);
+  });
+  await corral.open('/projects/default');
+  const limits = page.getByRole('button', {
+    name: 'Check remaining limits for OpenAI',
+    exact: true,
+  });
+  const dialog = page.getByRole('dialog', { name: 'Usage', exact: true });
+  const inspect = async () => {
+    await expect(limits).toBeVisible();
+    const model = page.locator('[data-slot="model-picker-trigger"]').first();
+    const name = await model.getAttribute('aria-label');
+    await limits.press('Enter');
+    await expect(dialog.getByRole('tab', { name: 'Limits' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expect(dialog.getByRole('combobox', { name: 'Provider', exact: true })).toContainText(
+      'OpenAI',
+    );
+    await expect(dialog.getByText('25% remaining', { exact: true })).toBeInViewport();
+    await page.keyboard.press('Escape');
+    await expect(limits).toBeFocused();
+    await expect(model).toHaveAttribute('aria-label', name!);
+  };
+  await expect(page.locator('[data-slot="model-picker-trigger"]').first()).toBeVisible();
+  expect(quota).toEqual([]);
+  await inspect();
+  expect(quota).toEqual(['/api/v1/models/providers/openai/quota']);
+  await page
+    .getByTestId('app-sidebar')
+    .getByRole('link', { name: 'New conversation', exact: true })
+    .click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await requestBox(page).fill('I am still writing this request.');
+  await inspect();
+  expect(quota).toHaveLength(2);
+  expect(history).toEqual([]);
+  await expect(requestBox(page)).toHaveValue('I am still writing this request.');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page
+    .getByRole('navigation', { name: 'Workspace navigation' })
+    .getByRole('button', { name: 'Usage', exact: true })
+    .click();
+  await expect(dialog.getByRole('tab', { name: 'Cost', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect.poll(() => history.length).toBe(1);
+  expect(quota).toHaveLength(2);
+  expect(corral.server.coordinator.listRuns()).toHaveLength(0);
+  expect(corral.errors).toEqual([]);
+});
 test('workspace usage aggregates past 50, keeps the project draft, and reads limits only on demand', async ({
   page,
   corral,
