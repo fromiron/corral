@@ -308,3 +308,76 @@ it('lists and reads optional skills without repeating discovery manifests across
     rmSync(root, { recursive: true, force: true, maxRetries: 3 });
   }
 }, 30_000);
+
+it('replaces only the earlier identical file result and can reopen it through the execution', async () => {
+  const { root, source, fake, serve, signIn } = linkedSession(128000);
+  const body = '범위 확인 🙂\n'.repeat(352);
+  writeFileSync(join(source, 'goal.txt'), body);
+  const server = await serve();
+  try {
+    const client = await signIn(server);
+    await client.send('/projects/default/workspace', { path: source }, 'PUT');
+    const { session } = await client.send('/sessions', { projectId: 'default', title: 'Ranges' });
+    const observed: string[][] = [];
+    let reference: string | undefined;
+    fake.setResponses(
+      Array.from({ length: 4 }, (_, i) => (ctx) => {
+        const texts = ctx.messages.flatMap((m) =>
+          m.role === 'toolResult'
+            ? m.content.flatMap((p) => (p.type === 'text' ? [p.text] : []))
+            : [],
+        );
+        observed.push(texts);
+        if (i <= 1)
+          return fauxAssistantMessage([fauxToolCall('read_file', { path: 'goal.txt' })], {
+            stopReason: 'toolUse',
+          });
+        if (i === 2) {
+          reference = JSON.parse(texts[0] ?? '{}').read_artifact?.toolCallId;
+          if (reference)
+            return fauxAssistantMessage(
+              [fauxToolCall('read_artifact', { toolCallId: reference })],
+              { stopReason: 'toolUse' },
+            );
+        }
+        return fauxAssistantMessage('Done.');
+      }),
+    );
+    const start = await client.send('/runs/auto', {
+      schemaVersion: '0.1',
+      commandId: 'ranges',
+      sessionId: session.sessionId,
+      brief: 'Check goal.txt twice.',
+      choice: { modelProfile: 'model-a' },
+      team: 'none',
+      mode: 'live',
+    });
+    const projection = await waitForProjection(client.transport, start.runId, (p) =>
+      ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(p.status),
+    );
+    expect(projection.status).toBe('succeeded');
+    expect(JSON.parse(observed[1]![0]!)).toMatchObject({
+      path: 'goal.txt',
+      text: body,
+      complete: true,
+    });
+    expect(JSON.parse(observed[2]![1]!)).toMatchObject({
+      path: 'goal.txt',
+      text: body,
+      complete: true,
+    });
+    expect(observed[2]![0]!.length).toBeLessThan(600);
+    expect(reference).toBeDefined();
+    expect(JSON.parse(JSON.parse(observed[3]!.at(-1)!).text)).toMatchObject({
+      path: 'goal.txt',
+      text: body,
+      complete: true,
+    });
+    const calls = Object.values(projection.toolCalls).filter((c) => c.name === 'read_file');
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.toolCallId).toBe(reference);
+  } finally {
+    await server.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+}, 30_000);
