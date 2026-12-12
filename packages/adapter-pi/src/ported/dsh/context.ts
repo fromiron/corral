@@ -141,23 +141,86 @@ export function pruneContent<T extends { type: string; text?: string }>(
   if (!markerInserted) throw new Error('tool-result prune: missing removed span');
   return pruned;
 }
+function keepEvidence(tool: string, details: Record<string, unknown>) {
+  if (tool !== 'run_command' && tool !== 'run_check') return false;
+  return (
+    details.state !== 'completed' ||
+    details.exitCode !== 0 ||
+    details.timedOut === true ||
+    details.cleanupConfirmed === false ||
+    (tool === 'run_check' &&
+      (details.verdict !== 'pass' || details.stale === true || details.targetUnchanged === false))
+  );
+}
+
+function earlierRead(
+  details: Record<string, unknown>,
+  scope: unknown,
+  id: string,
+  seen: Map<string, string>,
+) {
+  const { path, offset, sha256, nextOffset, totalCharacters, text } = details;
+  if (
+    typeof scope !== 'string' ||
+    !scope ||
+    typeof path !== 'string' ||
+    typeof sha256 !== 'string' ||
+    typeof text !== 'string' ||
+    text.length < 1024 ||
+    !Number.isSafeInteger(offset) ||
+    !Number.isSafeInteger(totalCharacters) ||
+    (nextOffset !== null && !Number.isSafeInteger(nextOffset))
+  )
+    return null;
+  const key = JSON.stringify([scope, path, sha256, offset, nextOffset, totalCharacters]);
+  const prior = seen.get(key);
+  seen.set(key, text);
+  if (prior !== text) return null;
+  const reference = JSON.stringify({
+    path,
+    sha256,
+    offset,
+    omittedCharacters: Array.from(text).length,
+    reason: 'Identical range read again',
+    read_artifact: { toolCallId: id, offset: 0, limit: 8192 },
+  });
+  return reference.length < text.length ? reference : null;
+}
+
 export function pruneToolResults<T extends { messages: AgentMessage[] }>(context: T): T {
   let changed = false;
-  const lastAssistant = context.messages.findLastIndex((message) => message.role === 'assistant');
-  const messages = context.messages.map((message, index) => {
-    // A fresh result must reach the model before it can authorize a file change.
-    if (message.role !== 'toolResult' || index > lastAssistant) return message;
-    const source = (message.details as { contextSource?: { toolCallId?: unknown } } | undefined)
-      ?.contextSource;
-    if (typeof source?.toolCallId !== 'string') return message;
-    const content = pruneContent(
-      message.content,
-      `\n[Excerpt only. Read the original with read_artifact ${JSON.stringify({ toolCallId: source.toolCallId, offset: 0, limit: 8192 })}; follow nextOffset for more.]\n`,
-    );
-    if (!content) return message;
+  const messages = context.messages.slice();
+  const lastAssistant = messages.findLastIndex((message) => message.role === 'assistant');
+  const seen = new Map<string, string>();
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index];
+    if (message?.role !== 'toolResult' || message.isError) continue;
+    const details = message.details as Record<string, unknown> | undefined;
+    const source = details?.contextSource as { toolCallId?: unknown; scope?: unknown } | undefined;
+    if (
+      !details ||
+      typeof source?.toolCallId !== 'string' ||
+      !source.toolCallId ||
+      keepEvidence(message.toolName, details)
+    )
+      continue;
+    const duplicate =
+      message.toolName === 'read_file' &&
+      message.content.length === 1 &&
+      message.content[0]?.type === 'text'
+        ? earlierRead(details, source.scope, source.toolCallId, seen)
+        : null;
+    if (index > lastAssistant) continue;
+    const content = duplicate
+      ? [{ type: 'text' as const, text: duplicate }]
+      : pruneContent(
+          message.content,
+          `\n[Excerpt only. Read the original with read_artifact ${JSON.stringify({ toolCallId: source.toolCallId, offset: 0, limit: 8192 })}; follow nextOffset for more.]\n`,
+        );
+    if (!content) continue;
+    messages[index] = { ...message, content };
     changed = true;
-    return { ...message, content };
-  });
+  }
   return changed ? { ...context, messages } : context;
 }
 

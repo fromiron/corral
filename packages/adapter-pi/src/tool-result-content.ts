@@ -59,6 +59,11 @@ export function corralToolResultContent(
       recordAttachments?.(content.slice(1));
     return { content, details };
   }
+  if (name === 'read_file' && result.contextSource) {
+    const { contextSource: _source, ...observed } = result;
+    content.push({ type: 'text', text: JSON.stringify(observed) });
+    return { content, details: result };
+  }
   const advice = name === 'advise' ? adviceResultText(result) : null;
   content.push({ type: 'text', text: advice ?? JSON.stringify(result) });
   return { content, details: result };
