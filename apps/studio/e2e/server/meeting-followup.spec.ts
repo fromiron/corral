@@ -125,6 +125,45 @@ for (const locale of ['en', 'ko']) {
       await page.screenshot({ path: test.info().outputPath(`meeting-restored-${locale}.png`) });
       expect(corral.errors).toEqual([]);
     });
+    test('keeps a whiteboard action separate from typed words after reopening', async ({
+      page,
+      corral,
+    }) => {
+      const m = messages(locale).Meetings;
+      const id = await createMeeting(page, corral);
+      const box = page.getByRole('textbox', { name: m.message, exact: true });
+      const views = page.locator('[data-meeting-views]');
+      await box.fill('@Alpha Friday?');
+      await box.press('Control+Enter');
+      await finish(page, id, 0);
+      await box.fill('My draft');
+      await views.getByRole('button', { name: m.views.board, exact: true }).press('Enter');
+      const ask = page
+        .locator('[data-meeting-whiteboard]')
+        .getByRole('button', { name: m.summarise, exact: true });
+      await expect(ask).toBeEnabled();
+      await ask.press('Enter');
+      await finish(page, id, 1);
+      await views.getByRole('button', { name: m.views.chat, exact: true }).press('Enter');
+      await page.reload();
+      const timeline = page.getByTestId('chat-timeline');
+      const action = m.selection.reason.request_minutes;
+      await expect(timeline.getByText(action, { exact: true })).toBeVisible();
+      await expect(box).toHaveValue('My draft');
+      const message = '@secretary ' + action;
+      await box.fill(message);
+      await box.press('Control+Enter');
+      await finish(page, id, 2);
+      await expect(timeline.getByText(message, { exact: true })).toBeVisible();
+      const rounds = (await state(page, id)).rounds;
+      expect(rounds[1]).toMatchObject({
+        kind: 'secretary',
+        message: null,
+        selection: { reason: 'request_minutes' },
+      });
+      expect(rounds[2]).toMatchObject({ kind: 'secretary', message });
+      expect(corral.errors).toEqual([]);
+    });
     test('formats minutes in local time and keeps decision IDs in collapsed copyable details', async ({
       page,
       corral,

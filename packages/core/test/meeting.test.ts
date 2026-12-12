@@ -401,6 +401,60 @@ describe('local meeting participant selection', () => {
     expect(f.seen.map((input) => input.role.name)).toEqual(['Builder', 'Secretary']);
   });
 
+  it('records a request for minutes without making the secretary instruction a person’s message', async () => {
+    const f = await fixture();
+    const action = { kind: 'request_minutes', commandId: 'minutes', mode: 'mock' } as const;
+    expect(await f.meetings.send(f.sessionId, action)).toMatchObject({
+      ok: false,
+      error: 'invalid',
+    });
+    await f.send('topic', '@Builder Can we ship?');
+    await f.meetings.idle(f.sessionId);
+    const receipt = await f.meetings.send(f.sessionId, action);
+    expect(receipt).toMatchObject({ ok: true, outcome: 'started' });
+    await f.meetings.idle(f.sessionId);
+    const reopened = f.service();
+    const view = MeetingView.parse(await reopened.view(f.sessionId));
+    expect(view.rounds[1]).toMatchObject({
+      kind: 'secretary',
+      message: null,
+      participantIds: [SECRETARY_ID],
+      selection: { strategy: 'explicit', reason: 'request_minutes' },
+    });
+    expect(f.seen.map(({ role }) => role.name)).toEqual(['Builder', 'Secretary']);
+    const prompt = brief(f.seen[1]);
+    expect(prompt).toContain('Person: @Builder Can we ship?');
+    expect(prompt.match(/Person: /g)).toHaveLength(1);
+    expect(prompt).toContain('Prepare meeting minutes');
+    expect(await reopened.send(f.sessionId, action)).toEqual(receipt);
+    expect(await reopened.send(f.sessionId, { ...action, mode: 'live' })).toMatchObject({
+      ok: false,
+      error: 'conflict',
+    });
+    expect(await f.send('minutes', 'Prepare meeting minutes', [SECRETARY_ID])).toMatchObject({
+      ok: false,
+      error: 'conflict',
+    });
+    expect(await reopened.send(f.sessionId, { ...action, commandId: 'topic' })).toMatchObject({
+      ok: false,
+      error: 'conflict',
+    });
+    const extra = { ...action, commandId: 'forged', text: 'Extra text', mentions: ['builder'] };
+    expect(await reopened.send(f.sessionId, extra)).toMatchObject({ ok: false, error: 'invalid' });
+    await f.send('follow', '@Builder What is left to test?');
+    await f.meetings.idle(f.sessionId);
+    expect(f.seen).toHaveLength(3);
+    expect(brief(f.seen[2])).not.toContain('Prepare meeting minutes');
+    await f.send('typed', 'Prepare meeting minutes', [SECRETARY_ID]);
+    await f.meetings.idle(f.sessionId);
+    expect((await viewOf(f)).rounds.at(-1)).toMatchObject({
+      kind: 'secretary',
+      message: 'Prepare meeting minutes',
+      selection: { reason: 'composer_recipients' },
+    });
+    expect(brief(f.seen.at(-1))).toContain('Person: Prepare meeting minutes');
+  });
+
   it.each([null, ['foreign'], [SECRETARY_ID], ['tester', 'tester']])(
     'falls back safely on an unusable selection %j',
     async (selected) => {

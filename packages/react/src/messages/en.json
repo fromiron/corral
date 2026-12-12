@@ -6685,7 +6685,6 @@
     "placeholder": "Write a message",
     "send": "Send",
     "summarise": "Ask secretary to summarize",
-    "summaryRequest": "Please organise our conversation into meeting minutes and propose a conclusion from what we have reached: an implementation plan for development work, or the decision and its reasons for an everyday choice. Keep unresolved questions separate from what is agreed.",
     "queued": "Waiting message",
     "sendQueued": "Send now",
     "empty": "Bring up a topic",
@@ -6742,6 +6741,7 @@
         "fallback": "The meeting could not score this message, so it picked another way."
       },
       "reason": {
+        "request_minutes": "Minutes requested from the secretary",
         "composer_recipients": "You chose the recipients in the composer.",
         "rebuttal": "You asked the previous round’s participants for a rebuttal.",
         "saved_recipients": "It went to the recipients saved with the message.",

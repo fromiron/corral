@@ -108,7 +108,8 @@ export function MeetingPage({
   const boardHeading = useRef<HTMLHeadingElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const focusCount = useRef(0);
-  const asking = useRef<string | null>(null);
+  const asking = useRef<{ key: string; commandId: string } | null>(null);
+  const [requestingMinutes, setRequestingMinutes] = useState(false);
   const showView = (next: 'chat' | 'board') => {
     if (next === 'board' && !board) setFreshFrom(seenCards);
     if (next === 'chat') setLinkOpen(false);
@@ -247,20 +248,26 @@ export function MeetingPage({
       gate?.focus({ preventScroll: true });
     });
   };
-  const askSecretary = async () => {
-    asking.current ??= newCommandId();
-    const commandId = asking.current;
+  const onSent = () => {
     setSent((count) => count + 1);
-    const result = await act(() =>
-      meetings.send(sessionId, {
-        kind: 'message',
-        text: t('summaryRequest'),
-        mentions: [SECRETARY_ID],
-        commandId,
-        mode,
-      }),
-    );
-    if (result?.ok) asking.current = null;
+    if (anchored) setDock({ sessionId, on: true });
+  };
+  const minutesDisabled = Boolean(active) || requestingMinutes || !view.rounds.length;
+  const askSecretary = async () => {
+    if (minutesDisabled) return;
+    const key = JSON.stringify([sessionId, mode, view.rounds.at(-1)?.roundId]);
+    if (asking.current?.key !== key) asking.current = { key, commandId: newCommandId() };
+    const { commandId } = asking.current;
+    setRequestingMinutes(true);
+    onSent();
+    try {
+      const result = await act(() =>
+        meetings.send(sessionId, { kind: 'request_minutes', commandId, mode }),
+      );
+      if (result?.ok) asking.current = null;
+    } finally {
+      setRequestingMinutes(false);
+    }
   };
   const minutesSummary = [
     [tb('pulse.candidate'), meetingCandidates(view).length],
@@ -304,7 +311,7 @@ export function MeetingPage({
           notes.raised.length > 0 ||
           Object.values(notes.counts).some((count) => count > 0));
       return [
-        ...(round.message === null
+        ...(round.message === null && round.selection?.reason !== 'request_minutes'
           ? []
           : [
               {
@@ -453,7 +460,7 @@ export function MeetingPage({
                     onChange={refresh}
                     link={trailLink}
                     onAskSecretary={view.rounds.length ? () => void askSecretary() : undefined}
-                    askDisabled={Boolean(active)}
+                    askDisabled={minutesDisabled}
                   />
                   <MeetingHandoffLinks sessionId={sessionId} meeting={view} onRediscuss={refresh} />
                 </>
@@ -500,10 +507,9 @@ export function MeetingPage({
                   onStop: active
                     ? () => act(() => meetings.stop(sessionId, active.roundId))
                     : undefined,
-                  onSent: () => {
-                    setSent((count) => count + 1);
-                    if (anchored) setDock({ sessionId, on: true });
-                  },
+                  onSent,
+                  requestMinutes: askSecretary,
+                  minutesDisabled,
                   send: (request) => act(() => meetings.send(sessionId, request)),
                   sendQueued: () => act(() => meetings.sendQueued(sessionId)),
                   dropQueued: () => act(() => meetings.dropQueued(sessionId)),

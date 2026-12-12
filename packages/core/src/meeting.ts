@@ -444,6 +444,24 @@ export class MeetingService {
       const previous = meeting.rounds.find((round) => round.commandId === request.commandId);
       if (meeting.board?.commands.some((c) => c.commandId === request.commandId))
         return err('conflict', 'This command belongs to a board action.');
+      if (request.kind === 'request_minutes') {
+        if (previous || meeting.queued?.commandId === request.commandId)
+          return previous?.selection?.reason === 'request_minutes' && previous.mode === request.mode
+            ? { ok: true, outcome: 'started', roundId: previous.roundId }
+            : err('conflict', 'This command was already sent with different arguments.');
+        if (!meeting.rounds.length) return err('invalid', 'There is no discussion to summarise.');
+        if (await this.active(session)) return err('busy', 'Replies are in progress.');
+        return this.start(session, {
+          commandId: request.commandId,
+          mode: request.mode,
+          kind: 'secretary',
+          message: null,
+          participantIds: [SECRETARY_ID],
+          basedOnRoundId: null,
+          rebuttalNo: null,
+          selection: { strategy: 'explicit', reason: 'request_minutes' },
+        });
+      }
       if (request.kind === 'message') {
         const mentions = request.blind
           ? []
@@ -834,9 +852,11 @@ export class MeetingService {
       );
     tail.push(
       '',
-      round.message === null
-        ? 'Latest request: respond to the other participants’ preceding messages, explaining your view naturally.'
-        : 'It is your turn to reply as yourself. Continue from the most recent posted messages above. React or add a new point instead of repeating a suggestion or question that was just posted.',
+      round.selection?.reason === 'request_minutes'
+        ? 'Prepare meeting minutes. Propose a conclusion grounded in the discussion: an implementation plan for development work, or a decision and its reasons for an everyday choice. Keep unresolved questions separate from agreements.'
+        : round.message === null
+          ? 'Latest request: respond to the other participants’ preceding messages, explaining your view naturally.'
+          : 'It is your turn to reply as yourself. Continue from the most recent posted messages above. React or add a new point instead of repeating a suggestion or question that was just posted.',
     );
     return {
       throughOrder: Math.max(
