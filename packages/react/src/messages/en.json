@@ -1054,6 +1054,7 @@
   "MessageBody": {
     "agentAsked": "Agent asked",
     "myAnswer": "My answer",
+    "answerReceiptCompact": "{count, plural, one {You replied} other {You replied # times}} · Text not saved in chat",
     "answerReceipt": "Agent asked · {count, plural, one {You replied to this run} other {You replied # times to this run}} · Original text not retained in chat",
     "copyCode": "Copy code",
     "copyMessage": "Copy message",

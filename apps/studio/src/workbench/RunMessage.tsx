@@ -779,6 +779,13 @@ export function RunMessage({
         : unread[0]
           ? adviserOf(unread[0])
           : '';
+    const receipt =
+      sessionId && !working && projection.questionReplyCount
+        ? {
+            full: tm('answerReceipt', { count: projection.questionReplyCount }),
+            compact: tm('answerReceiptCompact', { count: projection.questionReplyCount }),
+          }
+        : null;
     const tailValues = [
       changes && !changesBelow
         ? { key: 'changes', node: tturn('changes', { count: changes }) }
@@ -938,6 +945,19 @@ export function RunMessage({
                   criteria={criteria}
                 />
               ) : null}
+              {receipt ? (
+                <span
+                  role="note"
+                  data-testid="question-receipt"
+                  title={receipt.full}
+                  className="@container/receipt min-w-0 grow basis-48 truncate"
+                >
+                  <span className="@max-[30rem]/receipt:sr-only">{receipt.full}</span>
+                  <span aria-hidden="true" className="@min-[30rem]/receipt:hidden">
+                    {receipt.compact}
+                  </span>
+                </span>
+              ) : null}
             </RunTail>
             {paths.said.length ? (
               <Collapse id={pathsId} open={pathsOpen} hideWhenClosed className="text-caption">
@@ -964,15 +984,6 @@ export function RunMessage({
           </>
         }
       >
-        {sessionId && !working && projection.questionReplyCount ? (
-          <p
-            role="note"
-            data-testid="question-receipt"
-            className="text-caption text-muted-foreground"
-          >
-            {tm('answerReceipt', { count: projection.questionReplyCount })}
-          </p>
-        ) : null}
         {replyPending ? (
           // Where the answer will appear, until the run shows its first words or a result. It
           // takes the height of the answer's first line, so the words take its place.

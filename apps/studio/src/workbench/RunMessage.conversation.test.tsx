@@ -121,6 +121,10 @@ it('attributes only confirmed answers to their own ended run without fetching th
   store.setState({ projection: { ...projection, questionReplyCount: 2 } });
   const container = await show();
   const receipt = () => container.querySelector('[data-testid="question-receipt"]');
+  expect(receipt()?.closest('[data-chat-part="tail"]')).not.toBeNull();
+  expect(container.querySelector('[data-chat-part="body"]')?.textContent).not.toContain(
+    'You replied',
+  );
   expect(receipt()?.textContent).toContain('You replied 2 times');
   expect(receipt()?.textContent).toContain('Original text not retained');
   expect(receipt()?.textContent).not.toContain('run_chat');
