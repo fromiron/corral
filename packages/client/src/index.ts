@@ -357,12 +357,20 @@ type NavigationRead = {
   response: Promise<() => Response>;
 };
 
+const checkedSessions = new WeakMap<
+  HttpOptions,
+  {
+    baseUrl: string;
+    transport: typeof fetch;
+    token: string | null;
+  }
+>();
 const navigationReads = new WeakMap<
   HttpOptions,
   WeakMap<typeof fetch, Map<string, NavigationRead>>
 >();
 const navigationPath =
-  /^\/(?:projects|corrals|runs|inbox|terminals\/attention|sessions(?:\/[^/?]+(?:\/(?:worktree|terminals))?)?|projects\/[^/?]+\/(?:workspace|inbox))$/;
+  /^\/(?:projects|corrals|runs|inbox|model-profiles|external-agents|terminals\/attention|sessions(?:\/[^/?]+(?:\/(?:worktree|terminals))?)?|projects\/[^/?]+\/(?:workspace|inbox))$/;
 
 function callerError(failure: unknown) {
   if (failure instanceof DOMException) return new DOMException(failure.message, failure.name);
@@ -384,6 +392,9 @@ export class Http {
     this.baseUrl = options.baseUrl.replace(/\/$/, '');
     const transport = options.fetch ?? globalThis.fetch;
     this.fetchImpl = transport === globalThis.fetch ? transport.bind(globalThis) : transport;
+    const checked = checkedSessions.get(options);
+    if (checked?.transport === transport && checked.baseUrl === this.baseUrl)
+      this.csrfToken = checked.token;
     let pools = navigationReads.get(options);
     if (!pools) {
       pools = new WeakMap();
@@ -768,6 +779,7 @@ export async function probeServer(options: HttpOptions): Promise<ServerHealth | 
 
 /** Exchanges the running server's bootstrap token for a session cookie. */
 export async function openSession(options: HttpOptions, token: string): Promise<boolean> {
+  checkedSessions.delete(options);
   const response = await new Http(options).request('/session', {
     method: 'POST',
     body: JSON.stringify({ token }),
@@ -777,8 +789,18 @@ export async function openSession(options: HttpOptions, token: string): Promise<
 
 /** True when the session cookie is still accepted (a server restart ends sessions). */
 export async function hasSession(options: HttpOptions): Promise<boolean> {
-  const response = await new Http(options).request('/session');
-  return response.ok;
+  const http = new Http(options);
+  const checked = {
+    baseUrl: http.baseUrl,
+    transport: options.fetch ?? globalThis.fetch,
+    token: null as string | null,
+  };
+  checkedSessions.set(options, checked);
+  const response = await http.request('/session');
+  if (!response.ok) return false;
+  const body = (await response.json().catch(() => null)) as { csrfToken?: unknown } | null;
+  if (typeof body?.csrfToken === 'string') checked.token = body.csrfToken;
+  return true;
 }
 
 // ── runtime transport ────────────────────────────────────────────────────────

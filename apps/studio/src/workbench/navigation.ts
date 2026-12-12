@@ -1,6 +1,8 @@
 import type { ProjectSummary } from '@corral/core';
 import { createContext, useContext } from 'react';
 
+export const sessionIdInPath = (path: string) => /^\/sessions\/([^/]+)/.exec(path)?.[1];
+
 export interface SettingsSearch {
   projectId?: string;
   returnTo?: string;

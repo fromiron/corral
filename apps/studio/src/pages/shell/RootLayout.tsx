@@ -59,6 +59,7 @@ import { renderCanvas } from '../../workbench/InteractiveCanvasCard.tsx';
 import { NEW_MEETING, NewMeetingHost } from '../../workbench/NewMeeting.tsx';
 import {
   SettingsNavigationContext,
+  sessionIdInPath,
   settingsClosedState,
   settingsItemOf,
   settingsOpenState,
@@ -96,6 +97,10 @@ export function RootLayout() {
     </SettingsLifecycle>
   );
 }
+
+const setSidebarOpen = (sidebarOpen: boolean) => changePreferences({ sidebarOpen });
+const setSidebarWidth = (width: string) =>
+  changePreferences({ sidebarWidth: Number.parseFloat(width) });
 
 function RootFrame() {
   useShortcutBindings();
@@ -184,7 +189,9 @@ function RootFrame() {
       )?.projectId
     : projectId;
   const workLocation = workHref(location.href) ?? '/projects';
-  const closeSettings = () => {
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const handedOff = useRef(false);
+  const closeSettings = useCallback(() => {
     const state = location.state as typeof location.state & {
       settingsOwner?: string;
       settingsOrigin?: number;
@@ -207,87 +214,103 @@ function RootFrame() {
         state: settingsClosedState,
       });
     }
-  };
+  }, [location, navigate, router, settingsOwner]);
   const [usageOpen, setUsageOpen] = useState<{ provider?: string; trigger?: HTMLElement } | null>(
     null,
   );
   const usage = useTranslations('Usage');
-  const showUsage = () => {
+  const showUsage = useCallback(() => {
     handedOff.current = true;
     setMobileOpen(false);
     setUsageOpen({});
-  };
-  const settingsNavigation = {
-    showUsage,
-    showLimits: (provider: string, trigger: HTMLElement) => setUsageOpen({ provider, trigger }),
-    projects: sidebar.projects,
-    projectId: entryProjectId,
-    returnTo: workLocation,
-    search: { ...(entryProjectId ? { projectId: entryProjectId } : {}), returnTo: workLocation },
-    overlay,
-    section: overlay ? overlaySearch.settings : undefined,
-    close: overlay ? closeSettings : undefined,
-    finishFirstModel: async () => {
-      const origin = router.state.location;
-      if (!overlay || !entryProjectId || origin.search.settings !== 'models') return;
-      const empty = await repository
-        .listProjects()
-        .then(async (projects) => {
-          const empty = repository.sessionInventory
-            ? (await repository.sessionInventory()).length === 0
-            : (await Promise.all(projects.map((p) => repository.listSessions(p.projectId)))).every(
-                (rows) => rows.length === 0,
-              );
-          return projects.some((p) => p.projectId === entryProjectId && !p.archivedAt) && empty;
-        })
-        .catch(() => false);
-      if (empty && router.state.location.href === origin.href)
-        await navigate({
-          to: '/projects/$projectId',
-          params: { projectId: entryProjectId },
-          search: { newSession: true },
-          replace: true,
-          state: settingsClosedState,
-        });
-    },
-    item: overlay ? settingsItemOf(location.state) : undefined,
-    link: (section: string, targetProject = entryProjectId, item?: string) => {
-      // A screen that cannot hold the dialog takes the settings address,
-      // which the router replaces with the dialog over Projects.
-      if (!workHref(location.href))
-        return standaloneSettingsLink(section, {
-          ...(targetProject ? { projectId: targetProject } : {}),
-          returnTo: workLocation,
-        });
-      return {
-        to: location.pathname,
-        search: { ...location.search, settings: section, settingsProject: targetProject },
-        hash: location.hash,
-        replace: overlay,
-        resetScroll: false as const,
-        state: (previous: typeof location.state) =>
-          settingsOpenState(previous, {
-            overlay,
-            owner: settingsOwner,
-            oneShot: Boolean(location.search.newSession || location.search.draft),
-            item,
-          }),
-      };
-    },
-    selectProject: overlay
-      ? (target: string) => {
-          void navigate({
-            to: location.pathname,
-            search: { ...location.search, settingsProject: target || undefined },
-            hash: location.hash,
+  }, []);
+  const settingsNavigation = useMemo(
+    () => ({
+      showUsage,
+      showLimits: (provider: string, trigger: HTMLElement) => setUsageOpen({ provider, trigger }),
+      projects: sidebar.projects,
+      projectId: entryProjectId,
+      returnTo: workLocation,
+      search: { ...(entryProjectId ? { projectId: entryProjectId } : {}), returnTo: workLocation },
+      overlay,
+      section: overlay ? overlaySearch.settings : undefined,
+      close: overlay ? closeSettings : undefined,
+      finishFirstModel: async () => {
+        const origin = router.state.location;
+        if (!overlay || !entryProjectId || origin.search.settings !== 'models') return;
+        const empty = await repository
+          .listProjects()
+          .then(async (projects) => {
+            const empty = repository.sessionInventory
+              ? (await repository.sessionInventory()).length === 0
+              : (
+                  await Promise.all(projects.map((p) => repository.listSessions(p.projectId)))
+                ).every((rows) => rows.length === 0);
+            return projects.some((p) => p.projectId === entryProjectId && !p.archivedAt) && empty;
+          })
+          .catch(() => false);
+        if (empty && router.state.location.href === origin.href)
+          await navigate({
+            to: '/projects/$projectId',
+            params: { projectId: entryProjectId },
+            search: { newSession: true },
             replace: true,
-            resetScroll: false,
-            // The chosen resource belongs to the project Manage opened.
-            state: withoutSettingsItem,
+            state: settingsClosedState,
           });
-        }
-      : undefined,
-  };
+      },
+      item: overlay ? settingsItemOf(location.state) : undefined,
+      link: (section: string, targetProject = entryProjectId, item?: string) => {
+        // A screen that cannot hold the dialog takes the settings address,
+        // which the router replaces with the dialog over Projects.
+        if (!workHref(location.href))
+          return standaloneSettingsLink(section, {
+            ...(targetProject ? { projectId: targetProject } : {}),
+            returnTo: workLocation,
+          });
+        return {
+          to: location.pathname,
+          search: { ...location.search, settings: section, settingsProject: targetProject },
+          hash: location.hash,
+          replace: overlay,
+          resetScroll: false as const,
+          state: (previous: typeof location.state) =>
+            settingsOpenState(previous, {
+              overlay,
+              owner: settingsOwner,
+              oneShot: Boolean(location.search.newSession || location.search.draft),
+              item,
+            }),
+        };
+      },
+      selectProject: overlay
+        ? (target: string) => {
+            void navigate({
+              to: location.pathname,
+              search: { ...location.search, settingsProject: target || undefined },
+              hash: location.hash,
+              replace: true,
+              resetScroll: false,
+              // The chosen resource belongs to the project Manage opened.
+              state: withoutSettingsItem,
+            });
+          }
+        : undefined,
+    }),
+    [
+      closeSettings,
+      entryProjectId,
+      location,
+      navigate,
+      overlay,
+      overlaySearch.settings,
+      repository,
+      router,
+      settingsOwner,
+      showUsage,
+      sidebar.projects,
+      workLocation,
+    ],
+  );
   // Outside a project the path is the screen's own name; inside, project then this page.
   const workspace = useTranslations('Workspace');
   const newName = useSyncExternalStore(
@@ -307,7 +330,6 @@ function RootFrame() {
       data?.session?.title ??
       data?.definition?.name ??
       (selectedRun ? tn('runDetails') : ''));
-  const [mobileOpen, setMobileOpen] = useState(false);
   const [narrow, setNarrow] = useState(() => matchMedia('(max-width: 1023px)').matches);
   const shape = useShape();
   useRegisterCommands('sidebar', [
@@ -332,7 +354,7 @@ function RootFrame() {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const [crumbsSlot, setCrumbsSlot] = useState<HTMLElement | null>(null);
   const topbarSlots = useMemo(() => ({ actions: slot, crumbs: crumbsSlot }), [slot, crumbsSlot]);
-  const openSessionId = /^\/sessions\/([^/]+)/.exec(location.pathname)?.[1];
+  const openSessionId = sessionIdInPath(location.pathname);
   useEffect(() => {
     const media = matchMedia('(max-width: 1023px)');
     const update = () => {
@@ -348,7 +370,6 @@ function RootFrame() {
   }, [location.href]);
   // The narrow sidebar gives way to the palette or new-meeting dialog it opened, and leaves
   // focus to that dialog instead of pulling it back to the sidebar button.
-  const handedOff = useRef(false);
   useEffect(() => {
     const handOff = () => {
       handedOff.current = true;
@@ -386,21 +407,24 @@ function RootFrame() {
   useEffect(() => {
     if (!prefs.sidebarOpen) setMobileOpen(false);
   }, [prefs.sidebarOpen]);
-  const railProps: SidebarRailProps = {
-    role: 'separator',
-    'aria-label': tw('resizeSidebar'),
-    'aria-orientation': 'vertical',
-    'aria-valuenow': prefs.sidebarWidth,
-    'aria-valuemin': 220,
-    'aria-valuemax': 420,
-    tabIndex: 0,
-    tooltipContent: (
-      <span className="flex flex-col items-start gap-2">
-        <span className="[text-box:trim-both_cap_alphabetic]">{tw('sidebarResizeHint')}</span>
-        <span className="[text-box:trim-both_cap_alphabetic]">{tw('sidebarCollapseHint')}</span>
-      </span>
-    ),
-  };
+  const railProps = useMemo<SidebarRailProps>(
+    () => ({
+      role: 'separator',
+      'aria-label': tw('resizeSidebar'),
+      'aria-orientation': 'vertical',
+      'aria-valuenow': prefs.sidebarWidth,
+      'aria-valuemin': 220,
+      'aria-valuemax': 420,
+      tabIndex: 0,
+      tooltipContent: (
+        <span className="flex flex-col items-start gap-2">
+          <span className="[text-box:trim-both_cap_alphabetic]">{tw('sidebarResizeHint')}</span>
+          <span className="[text-box:trim-both_cap_alphabetic]">{tw('sidebarCollapseHint')}</span>
+        </span>
+      ),
+    }),
+    [prefs.sidebarWidth, tw],
+  );
   return (
     <TooltipProvider>
       <SettingsNavigationContext.Provider value={settingsNavigation}>
@@ -413,11 +437,9 @@ function RootFrame() {
               shortcut={null}
               mobileBreakpoint={0}
               open={prefs.sidebarOpen}
-              onOpenChange={(sidebarOpen) => changePreferences({ sidebarOpen })}
+              onOpenChange={setSidebarOpen}
               width={`${prefs.sidebarWidth}px`}
-              onWidthChange={(width) =>
-                changePreferences({ sidebarWidth: Number.parseFloat(width) })
-              }
+              onWidthChange={setSidebarWidth}
               minWidth={220}
               maxWidth={420}
             >

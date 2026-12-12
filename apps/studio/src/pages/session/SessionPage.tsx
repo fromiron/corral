@@ -638,6 +638,9 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
   // per conversation, opening through the latest `open`.
   const openNow = useRef(open);
   openNow.current = open;
+  const openFromChat = useCallback((panel: SessionPanel, run?: Partial<SessionSearch>) => {
+    openNow.current({ ...run, panel });
+  }, []);
   const previewTabs = useMemo<PreviewTabs | null>(
     () =>
       browserTabs
@@ -1650,7 +1653,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                                 runsListed={listed}
                                 reference={reference}
                                 onReferenceUsed={() => setReference(null)}
-                                onPanel={(value, run) => open({ ...run, panel: value })}
+                                onPanel={openFromChat}
                                 // The conversation's place only: no history entry, no other view.
                                 onPlace={(message) =>
                                   frame.writeTab({ message }, { replace: true })

@@ -60,8 +60,10 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   type ComponentProps,
   type CSSProperties,
+  createContext,
   type KeyboardEvent,
   memo,
+  type ReactNode,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -85,7 +87,7 @@ import { useShortcutBindings } from '../shortcutBindings.ts';
 import { shortcutLabel } from '../shortcuts.ts';
 import { useLiveRunPresences } from './liveRunPresence.ts';
 import { openNewMeeting } from './NewMeeting.tsx';
-import { useSettingsNavigation } from './navigation.ts';
+import { sessionIdInPath, useSettingsNavigation } from './navigation.ts';
 import { useNeedsYou } from './needsYouData.ts';
 import {
   completionBody,
@@ -130,7 +132,7 @@ export function useCorralSidebar() {
   const version = useProjectsVersion();
   const current = useCurrentProject();
   const visiting = useRouterState({
-    select: (s) => /^\/sessions\/([^/]+)/.exec(s.location.pathname)?.[1],
+    select: (s) => sessionIdInPath(s.location.pathname),
   });
   const [recent, setRecent] = useState(visiting);
   if (visiting && visiting !== recent) setRecent(visiting);
@@ -149,12 +151,13 @@ export function useCorralSidebar() {
   const listedSessions = useMemo(() => {
     if (summary?.generation !== generation) return sessions;
     const rows = new Map(summary.rows.map((row) => [row.sessionId, row]));
-    return sessions.map((session) => {
+    const updated = sessions.map((session) => {
       const row = rows.get(session.sessionId);
       if (!row || row.revision !== session.revision) return session;
       const readState = replaceEqualDeep(session.readState, row.readState);
       return readState === session.readState ? session : { ...session, readState };
     });
+    return updated.some((session, index) => session !== sessions[index]) ? updated : sessions;
   }, [sessions, generation, summary]);
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const soundEnabled = useRef(false);
@@ -248,10 +251,10 @@ export function useCorralSidebar() {
               .flat()
               .filter((session) => !session.archivedAt);
           if (!currentRead()) return;
-          setProjects(activeProjects);
-          setCorrals(teams);
+          setProjects((previous) => replaceEqualDeep(previous, activeProjects));
+          setCorrals((previous) => replaceEqualDeep(previous, teams));
           setListing((previous) => ({
-            sessions: latestSessions,
+            sessions: replaceEqualDeep(previous.sessions, latestSessions),
             generation: previous.generation + 1,
           }));
           runKey = nextRunKey;
@@ -359,6 +362,144 @@ function returnFocusOnClose(
   requestAnimationFrame(() => button?.focus());
 }
 
+const SessionMenuItems = createContext<(session: ListedSession, working: boolean) => ReactNode>(
+  () => null,
+);
+
+const SessionRow = memo(function SessionRow({
+  session,
+  active,
+  tabStop,
+  nested,
+  age,
+  presence,
+  working,
+  waiting,
+  terminal,
+  retained,
+  menuOpen,
+  contextOpen,
+  setOpenMenu,
+  signalActions,
+}: {
+  session: ListedSession;
+  active: boolean;
+  tabStop: boolean;
+  nested: boolean;
+  age: string;
+  presence: Presence | undefined;
+  working: boolean;
+  waiting: boolean;
+  terminal: ReturnType<typeof uncertainSessionTerminal>;
+  retained: boolean;
+  menuOpen: boolean;
+  contextOpen: boolean;
+  setOpenMenu: (key: string | null) => void;
+  signalActions: (session: ListedSession, working: boolean) => ReactNode;
+}) {
+  const t = useTranslations('Desktop');
+  const ts = useTranslations('Sessions');
+  const size = useSize();
+  const { workspaces } = useServices();
+  const calm = !active && !terminal && !waiting && Boolean(presence && CALM.has(presence.kind));
+  const seen = !session.readState?.unread;
+  const unreadDot = !seen && presence?.kind === 'succeeded' && !working && !terminal && !waiting;
+
+  return (
+    <>
+      {' '}
+      <SidebarMenuSubButton
+        tabIndex={tabStop ? 0 : -1}
+        aria-describedby="session-list-keys"
+        aria-description={nested ? ts('subSession') : undefined}
+        isActive={active}
+        // Two full lines: the icon sits on the title's line.
+        className={cn(
+          SESSION_ROW[size.variant],
+          'items-start py-1 [&>svg]:mt-0.5',
+          workspaces &&
+            !retained &&
+            'group-hover/menu-sub-item:pr-16 group-focus-within/menu-sub-item:pr-16',
+        )}
+        style={workspaces && retained ? UNDO_GUTTER : undefined}
+        icon={session.meeting ? Users : MessageCircle}
+        render={
+          <Link
+            to="/sessions/$sessionId"
+            params={{ sessionId: session.sessionId }}
+            // A conversation opens as it was left; a terminal to
+            // check opens that terminal (features/session-panel.md).
+            {...(terminal ? { search: { panel: 'terminal', terminal } } : {})}
+          />
+        }
+      >
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span
+            data-session-line="title"
+            data-sidebar-guide-line=""
+            className={cn(size.type.body, 'truncate', !(calm && seen) && 'text-foreground')}
+            style={{
+              fontVariationSettings: active || !seen ? fontWeights.semibold : fontWeights.normal,
+            }}
+          >
+            {session.title}
+          </span>
+          <span
+            data-session-line="state"
+            className={cn(size.type.caption, 'truncate text-muted-foreground')}
+          >
+            {/* The state is the kit mark and its name, never words: the
+                                    body says it (docs/specs/features/presence.md). The slot
+                                    stays without a mark, so the time never moves. */}
+            <span className="mr-1.5 inline-flex align-middle">
+              {unreadDot ? (
+                <span
+                  className="inline-flex size-3 shrink-0 items-center justify-center align-middle"
+                  aria-hidden="true"
+                >
+                  <span data-unread-dot="" className="size-1.5 rounded-full bg-foreground" />
+                </span>
+              ) : (
+                <PresenceMark presence={presence} />
+              )}
+            </span>
+            {terminal ? `${ts('terminalNeedsAttention')} · ` : null}
+            {age}
+          </span>
+          {!seen ? <span className="sr-only">{ts('unread')}</span> : null}
+          {retained ? <span className="sr-only">{ts('settledStatus')}</span> : null}
+        </span>
+        {session.pinned ? <Pin size={12} className="mt-1 shrink-0 text-muted-foreground" /> : null}
+      </SidebarMenuSubButton>
+      {signalActions(session, working)}
+      <Menu open={menuOpen} onOpenChange={(open) => setOpenMenu(open ? session.sessionId : null)}>
+        <Tooltip escapeThrough content={t('sessionActions', { title: session.title })}>
+          <MenuTrigger
+            render={
+              <SidebarMenuAction
+                // The open conversation keeps its menu in view.
+                showOnHover={!active && !contextOpen}
+                className="top-1/2 -translate-y-1/2"
+                data-session-menu
+                aria-label={t('sessionActions', { title: session.title })}
+              />
+            }
+          >
+            <Ellipsis />
+          </MenuTrigger>
+        </Tooltip>
+        <SessionMenuItems.Consumer>
+          {(items) => (
+            <MenuPopup align="start" side="right">
+              {items(session, working)}
+            </MenuPopup>
+          )}
+        </SessionMenuItems.Consumer>
+      </Menu>
+    </>
+  );
+});
+
 export const Sidebar = memo(function Sidebar({
   model,
   mobile = false,
@@ -423,6 +564,7 @@ export const Sidebar = memo(function Sidebar({
       }),
     [model.sessions, receipts],
   );
+  const activeSessionId = sessionIdInPath(path);
   const rows = useMemo(() => {
     const result: (
       | { kind: 'project'; project: ProjectSummary }
@@ -433,12 +575,11 @@ export const Sidebar = memo(function Sidebar({
     for (const session of currentSessions)
       if (session.triage?.settled)
         settled.set(session.projectId, (settled.get(session.projectId) ?? 0) + 1);
-    const opened = (id: string) =>
-      path === `/sessions/${id}` || path.startsWith(`/sessions/${id}/`);
     for (const { project, sessions } of projectSessions(
       model.projects,
       currentSessions,
-      (s) => receipts?.get(s.sessionId)?.undoRevision === s.revision || opened(s.sessionId),
+      (s) =>
+        receipts?.get(s.sessionId)?.undoRevision === s.revision || activeSessionId === s.sessionId,
     )) {
       result.push({ kind: 'project', project });
       if (collapsed?.[project.projectId] === true) continue;
@@ -451,7 +592,7 @@ export const Sidebar = memo(function Sidebar({
         });
     }
     return result;
-  }, [model.projects, currentSessions, collapsed, receipts, path]);
+  }, [model.projects, currentSessions, collapsed, receipts, activeSessionId]);
   const virtual = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scroll.current,
@@ -567,7 +708,7 @@ export const Sidebar = memo(function Sidebar({
     visibleGroups.set(group, items);
   }
   const activeIndex = rows.findIndex(
-    (row) => row.kind === 'session' && path.startsWith(`/sessions/${row.session.sessionId}`),
+    (row) => row.kind === 'session' && row.session.sessionId === activeSessionId,
   );
   const hasActive = activeIndex >= 0;
   const sessionTabIndex = virtualItems.some((row) => row.index === activeIndex)
@@ -615,25 +756,28 @@ export const Sidebar = memo(function Sidebar({
       {projectActions.menu(model.projects.find((project) => project.projectId === projectId))}
     </>
   );
-  const signalActions = (session: ListedSession, working: boolean, menu = false) =>
-    workspaces && (
-      <SidebarConversationActions
-        api={workspaces}
-        session={session}
-        working={working}
-        menu={menu}
-        onError={(e) => setError(failureText(e))}
-        focusAction={() =>
-          requestAnimationFrame(() =>
-            list.current
-              ?.querySelector<HTMLElement>(
-                `[data-session-row="${session.sessionId}"] [data-settle-action]`,
-              )
-              ?.focus(),
-          )
-        }
-      />
-    );
+  const signalActions = useCallback(
+    (session: ListedSession, working: boolean, menu = false) =>
+      workspaces && (
+        <SidebarConversationActions
+          api={workspaces}
+          session={session}
+          working={working}
+          menu={menu}
+          onError={(e) => setError(failureText(e))}
+          focusAction={() =>
+            requestAnimationFrame(() =>
+              list.current
+                ?.querySelector<HTMLElement>(
+                  `[data-session-row="${session.sessionId}"] [data-settle-action]`,
+                )
+                ?.focus(),
+            )
+          }
+        />
+      ),
+    [workspaces, failureText],
+  );
   const sessionItems = (session: ListedSession, working: boolean) => (
     <>
       {signalActions(session, working, true)}
@@ -1040,7 +1184,7 @@ export const Sidebar = memo(function Sidebar({
                               </li>
                             );
                           const session = row.session;
-                          const active = path.startsWith(`/sessions/${session.sessionId}`);
+                          const active = item.index === activeIndex;
                           const live = livePresence.get(session.sessionId)?.presence;
                           const presence = shownPresence.get(session.sessionId) ?? live;
                           const working = Boolean(live && sessionRunOpen(live));
@@ -1048,18 +1192,6 @@ export const Sidebar = memo(function Sidebar({
                             session.sessionId,
                             model.terminalAttention,
                           );
-                          const calm =
-                            !active &&
-                            !terminal &&
-                            !model.waiting.includes(session.sessionId) &&
-                            Boolean(presence && CALM.has(presence.kind));
-                          const seen = !session.readState?.unread;
-                          const unreadDot =
-                            !seen &&
-                            presence?.kind === 'succeeded' &&
-                            !working &&
-                            !terminal &&
-                            !model.waiting.includes(session.sessionId);
                           const retained =
                             receipts?.get(session.sessionId)?.undoRevision === session.revision;
                           return (
@@ -1081,121 +1213,24 @@ export const Sidebar = memo(function Sidebar({
                                 )
                               }
                             >
-                              <SidebarMenuSubButton
-                                tabIndex={item.index === sessionTabIndex ? 0 : -1}
-                                aria-describedby="session-list-keys"
-                                aria-description={row.depth ? ts('subSession') : undefined}
-                                isActive={active}
-                                // Two full lines: the icon sits on the title's line.
-                                className={cn(
-                                  SESSION_ROW[size.variant],
-                                  'items-start py-1 [&>svg]:mt-0.5',
-                                  workspaces &&
-                                    !retained &&
-                                    'group-hover/menu-sub-item:pr-16 group-focus-within/menu-sub-item:pr-16',
-                                )}
-                                style={workspaces && retained ? UNDO_GUTTER : undefined}
-                                icon={session.meeting ? Users : MessageCircle}
-                                render={
-                                  <Link
-                                    to="/sessions/$sessionId"
-                                    params={{ sessionId: session.sessionId }}
-                                    // A conversation opens as it was left; a terminal to
-                                    // check opens that terminal (features/session-panel.md).
-                                    {...(terminal
-                                      ? { search: { panel: 'terminal', terminal } }
-                                      : {})}
-                                  />
+                              <SessionRow
+                                session={session}
+                                active={active}
+                                tabStop={item.index === sessionTabIndex}
+                                nested={row.depth > 0}
+                                age={ago(session.updatedAt)}
+                                presence={presence}
+                                working={working}
+                                waiting={model.waiting.includes(session.sessionId)}
+                                terminal={terminal}
+                                retained={retained}
+                                menuOpen={openMenu === session.sessionId}
+                                contextOpen={
+                                  contextOpen && contextSession?.sessionId === session.sessionId
                                 }
-                              >
-                                <span className="flex min-w-0 flex-1 flex-col">
-                                  <span
-                                    data-session-line="title"
-                                    data-sidebar-guide-line=""
-                                    className={cn(
-                                      size.type.body,
-                                      'truncate',
-                                      !(calm && seen) && 'text-foreground',
-                                    )}
-                                    style={{
-                                      fontVariationSettings:
-                                        active || !seen ? fontWeights.semibold : fontWeights.normal,
-                                    }}
-                                  >
-                                    {session.title}
-                                  </span>
-                                  <span
-                                    data-session-line="state"
-                                    className={cn(
-                                      size.type.caption,
-                                      'truncate text-muted-foreground',
-                                    )}
-                                  >
-                                    {/* The state is the kit mark and its name, never words: the
-                                    body says it (docs/specs/features/presence.md). The slot
-                                    stays without a mark, so the time never moves. */}
-                                    <span className="mr-1.5 inline-flex align-middle">
-                                      {unreadDot ? (
-                                        <span
-                                          className="inline-flex size-3 shrink-0 items-center justify-center align-middle"
-                                          aria-hidden="true"
-                                        >
-                                          <span
-                                            data-unread-dot=""
-                                            className="size-1.5 rounded-full bg-foreground"
-                                          />
-                                        </span>
-                                      ) : (
-                                        <PresenceMark presence={presence} />
-                                      )}
-                                    </span>
-                                    {terminal ? `${ts('terminalNeedsAttention')} · ` : null}
-                                    {ago(session.updatedAt)}
-                                  </span>
-                                  {!seen ? <span className="sr-only">{ts('unread')}</span> : null}
-                                  {retained ? (
-                                    <span className="sr-only">{ts('settledStatus')}</span>
-                                  ) : null}
-                                </span>
-                                {session.pinned ? (
-                                  <Pin size={12} className="mt-1 shrink-0 text-muted-foreground" />
-                                ) : null}
-                              </SidebarMenuSubButton>
-                              {signalActions(session, working)}
-                              <Menu
-                                open={openMenu === session.sessionId}
-                                onOpenChange={(open) =>
-                                  setOpenMenu(open ? session.sessionId : null)
-                                }
-                              >
-                                <Tooltip
-                                  escapeThrough
-                                  content={t('sessionActions', { title: session.title })}
-                                >
-                                  <MenuTrigger
-                                    render={
-                                      <SidebarMenuAction
-                                        // The open conversation keeps its menu in view.
-                                        showOnHover={
-                                          !active &&
-                                          !(
-                                            contextOpen &&
-                                            contextSession?.sessionId === session.sessionId
-                                          )
-                                        }
-                                        className="top-1/2 -translate-y-1/2"
-                                        data-session-menu
-                                        aria-label={t('sessionActions', { title: session.title })}
-                                      />
-                                    }
-                                  >
-                                    <Ellipsis />
-                                  </MenuTrigger>
-                                </Tooltip>
-                                <MenuPopup align="start" side="right">
-                                  {sessionItems(session, working)}
-                                </MenuPopup>
-                              </Menu>
+                                setOpenMenu={setOpenMenu}
+                                signalActions={signalActions}
+                              />
                             </SidebarMenuSubItem>
                           );
                         })}
@@ -1249,7 +1284,7 @@ export const Sidebar = memo(function Sidebar({
             setDeleting(null);
             projectsChanged();
             void router.invalidate();
-            if (path.startsWith(`/sessions/${gone.sessionId}`))
+            if (activeSessionId === gone.sessionId)
               void navigate({
                 to: '/projects/$projectId',
                 params: { projectId: gone.projectId },
@@ -1274,7 +1309,7 @@ export const Sidebar = memo(function Sidebar({
         waiting={model.inbox}
         mobile={mobile}
       />
-      {projectsPane}
+      <SessionMenuItems.Provider value={sessionItems}>{projectsPane}</SessionMenuItems.Provider>
     </div>
   );
 });

@@ -6,6 +6,7 @@ import { useRegisterCommands } from '../commandRegistry.ts';
 import { desktop } from '../desktop.tsx';
 import { remembered } from '../pages/Workbench.tsx';
 import { shortcutLabel } from '../shortcuts.ts';
+import { sessionIdInPath } from './navigation.ts';
 import { holdRegion, regionOf } from './regionFocus.ts';
 import {
   SIDEBAR_COLLAPSED,
@@ -52,8 +53,6 @@ export function useSessionJump(sessions: ListedSession[], projectId: string | un
   );
 }
 
-const openSession = (path: string) => /^\/sessions\/([^/]+)/.exec(path)?.[1];
-
 export function useSessionStep(
   projects: readonly ProjectSummary[],
   sessions: ListedSession[],
@@ -65,7 +64,7 @@ export function useSessionStep(
   const router = useRouter();
   const current = useRef({ projects, sessions, path });
   current.current = { projects, sessions, path };
-  const here = openSession(path);
+  const here = sessionIdInPath(path);
   const elsewhere = sessions.some(
     (session) => !session.triage?.settled && session.sessionId !== here,
   );
@@ -77,7 +76,7 @@ export function useSessionStep(
         now.sessions,
         remembered<Record<string, boolean>>(SIDEBAR_COLLAPSED, {}),
       ),
-      openSession(now.path),
+      sessionIdInPath(now.path),
       by,
     );
     if (!target) return;
@@ -88,7 +87,7 @@ export function useSessionStep(
         region,
         () =>
           router.state.status === 'idle' &&
-          openSession(router.state.resolvedLocation?.pathname ?? '') === target,
+          sessionIdInPath(router.state.resolvedLocation?.pathname ?? '') === target,
       );
   };
   useRegisterCommands('session-step', [

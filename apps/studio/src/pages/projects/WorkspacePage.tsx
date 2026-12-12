@@ -73,7 +73,7 @@ import { rememberCrewMode } from '../../workbench/crewSelection.ts';
 import { rememberEditorView } from '../../workbench/editorView.ts';
 import { readFirstDraft, transferFirstDraft } from '../../workbench/firstRequest.ts';
 import { NewMeetingDialog } from '../../workbench/NewMeeting.tsx';
-import { useSettingsNavigation, workHref } from '../../workbench/navigation.ts';
+import { sessionIdInPath, useSettingsNavigation, workHref } from '../../workbench/navigation.ts';
 import {
   EMPTY_DRAFT,
   latestEmptySession,
@@ -1400,7 +1400,7 @@ function SessionList({
             setDeleting(null);
             projectsChanged();
             void router.invalidate();
-            if (path.startsWith(`/sessions/${gone.sessionId}`))
+            if (sessionIdInPath(path) === gone.sessionId)
               void navigate({
                 to: '/projects/$projectId',
                 params: { projectId: gone.projectId },

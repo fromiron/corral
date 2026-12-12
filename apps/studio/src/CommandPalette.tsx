@@ -75,6 +75,7 @@ import { modalConfirmationOpen } from './workbench/modalConfirmation.ts';
 import { openNewMeeting } from './workbench/NewMeeting.tsx';
 import {
   SETTINGS_GROUPS,
+  sessionIdInPath,
   settingsInteractionBlocked,
   useSettingsNavigation,
 } from './workbench/navigation.ts';
@@ -319,7 +320,7 @@ function useGlobalCommands(showHelp: () => void, runs: readonly RunSummary[], pr
   const navigate = useNavigate();
   const { runFor, sessionFor } = useServices();
   const location = useRouterState({ select: (state) => state.location });
-  const sessionId = /^\/sessions\/([^/]+)/.exec(location.pathname)?.[1];
+  const sessionId = sessionIdInPath(location.pathname);
   const explicitRun =
     /^\/runs\/([^/]+)/.exec(location.pathname)?.[1] ??
     (typeof location.search.run === 'string' ? location.search.run : null);

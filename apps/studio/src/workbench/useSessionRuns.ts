@@ -1,7 +1,7 @@
 import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import { canonicalJson, type RunSummary, type SessionEntry } from '@corral/core';
 import { useRouter } from '@tanstack/react-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useServices } from '../services.tsx';
 import { type RunListMark, watchRunList } from './runList.ts';
 
@@ -44,7 +44,10 @@ export function useSessionRuns(
   }
   const refreshRead = useRef(() => {});
   const refresh = useCallback(() => refreshRead.current(), []);
-  const persistedState = canonicalJson([revision, entries, goalRevision]);
+  const persistedState = useMemo(
+    () => canonicalJson([revision, entries, goalRevision]),
+    [revision, entries, goalRevision],
+  );
   if (answered.state === null || answered.state === persistedState)
     shown.current = Math.max(shown.current, answered.asking);
   useEffect(() => {
@@ -95,10 +98,14 @@ export function useSessionRuns(
     refreshRead.current = watcher.refresh;
     return watcher.dispose;
   }, [transport, repository, router, sessionId, selectedRunId, persistedState, request]);
-  const runs = all
-    .filter((run) => run.sessionId === sessionId)
-    .reverse()
-    .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+  const runs = useMemo(
+    () =>
+      all
+        .filter((run) => run.sessionId === sessionId)
+        .reverse()
+        .sort((a, b) => a.startedAt.localeCompare(b.startedAt)),
+    [all, sessionId],
+  );
   const active = runs.findLast((run) => !TERMINAL_RUN_STATUSES.has(run.status)) ?? null;
   return {
     runs,

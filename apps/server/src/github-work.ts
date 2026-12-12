@@ -314,21 +314,19 @@ export class GitHubWork {
       return null;
     const pr = target.__typename === 'PullRequest';
     const refs = pr ? target.closingIssuesReferences : target.closedByPullRequestsReferences;
-    const links = (refs?.nodes ?? [])
-      .slice(0, 10)
-      .flatMap((ref) =>
-        ref && GitHubRepository.safeParse(ref.repository.nameWithOwner).success
-          ? [
-              {
-                repository: ref.repository.nameWithOwner,
-                number: ref.number,
-                title: clean(ref.title),
-                kind: pr ? 'issue' : 'pull_request',
-                state: ref.state.toLowerCase(),
-              },
-            ]
-          : [],
-      );
+    const links = (refs?.nodes ?? []).slice(0, 10).flatMap((ref) =>
+      ref && GitHubRepository.safeParse(ref.repository.nameWithOwner).success
+        ? [
+            {
+              repository: ref.repository.nameWithOwner,
+              number: ref.number,
+              title: clean(ref.title),
+              kind: pr ? 'issue' : 'pull_request',
+              state: ref.state.toLowerCase(),
+            },
+          ]
+        : [],
+    );
     const sessions = (await this.deps.sessions(projectId))
       .filter(
         (s) =>
