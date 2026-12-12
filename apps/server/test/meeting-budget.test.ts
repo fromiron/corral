@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { MeetingView } from '@corral/contracts';
-import { Gate, ScriptedAgentAdapter, simulatedMeetingNotes } from '@corral/testkit';
+import { Gate, ScriptedAgentAdapter, simulatedMeetingNotes, simulatedReply } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { type ServerOptions, startCorralServer } from '../src/index.ts';
 import { FAKE_PROFILES, fakeOpenAI, fauxAssistantMessage } from '../src/testing.ts';
@@ -76,6 +76,8 @@ async function meeting(workspace: string, options: Partial<ServerOptions>, saved
     statuses: () => server.coordinator.listRuns().map((run) => run.status),
     close,
     read,
+    requestMinutes: () =>
+      post(path + '/rounds', { kind: 'request_minutes', commandId: 'minutes', mode: 'mock' }),
     send: (commandId: string, blind = false) =>
       post(path + '/rounds', {
         kind: 'message',
@@ -133,6 +135,35 @@ it('shares one budget across chained mentions and notes; replay and restart cann
   await restarted.send('second_message');
   expect(limits(await restarted.settled())).toHaveLength(2);
   expect(replies + notes.mock.calls.length).toBe(8);
+});
+
+it('gives requested minutes one new budget, never a second call on replay or restart', async () => {
+  const workspace = temp();
+  const reply = vi.fn(simulatedReply);
+  const options = {
+    meetingBudget: { maxCalls: 1, maxConcurrent: 1 },
+    agents: new ScriptedAgentAdapter({ ...script, reply }),
+    simulatedMeetingNotes,
+  };
+  const m = await meeting(workspace, options);
+  await m.send('question');
+  expect(limits(await m.settled())).toEqual([{ kind: 'total', limit: 1 }]);
+  const [first, replay] = await Promise.all([m.requestMinutes(), m.requestMinutes()]);
+  expect(replay.roundId).toBe(first.roundId);
+  expect((await m.settled()).rounds[1]).toMatchObject({
+    message: null,
+    selection: { reason: 'request_minutes' },
+    answers: [{ participantId: 'secretary', status: 'answered' }],
+  });
+  await m.close();
+  const reopened = await meeting(workspace, options, m.path);
+  expect((await reopened.requestMinutes()).roundId).toBe(first.roundId);
+  const view = await reopened.settled();
+  expect(view.rounds).toHaveLength(2);
+  expect(view.rounds[1]?.message).toBeNull();
+  expect(view.rounds[1]?.selection?.reason).toBe('request_minutes');
+  expect(limits(view)).toEqual([{ kind: 'total', limit: 1 }]);
+  expect(reply).toHaveBeenCalledTimes(2);
 });
 
 it('refuses a racing participant before dispatch, leaving the admitted answer intact', async () => {

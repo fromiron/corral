@@ -198,14 +198,28 @@ it('starts on all projects outside a project', async () => {
   expect(options(container).some((text) => text?.includes('Survey notes'))).toBe(true);
 });
 
+it('names the global search scope before a long query in either palette mode', async () => {
+  const query = 'moonstone'.repeat(20);
+  const en = await mount({ mode: 'sessions', initialQuery: query });
+  expect(scopeButton(en, 'Alpha').getAttribute('aria-pressed')).toBe('true');
+  expect(options(en).at(-1)).toBe(`Search all projects for “${query}”`);
+  const kr = await mount(
+    { mode: 'commands', initialQuery: query },
+    { locale: 'ko', catalogue: ko },
+  );
+  expect(options(kr).at(-1)).toBe(`모든 프로젝트에서 “${query}” 검색`);
+  const empty = await mount({ mode: 'sessions' });
+  expect(options(empty).at(-1)).toBe('Search all projects');
+});
+
 it('continues the same query into message and result search in server mode only', async () => {
   const container = await mount({ mode: 'sessions', initialQuery: 'north wing' });
   const searched: unknown[] = [];
   const listen = (event: Event) => searched.push((event as CustomEvent).detail);
   window.addEventListener('corral:search-sessions', listen);
   try {
-    const action = [...container.querySelectorAll<HTMLElement>('[role="option"]')].find((option) =>
-      option.textContent?.includes('Search messages and results'),
+    const action = [...container.querySelectorAll<HTMLElement>('[role="option"]')].find(
+      (option) => option.textContent === 'Search all projects for “north wing”',
     );
     if (!action) throw new Error('Missing message search');
     await act(async () => {
@@ -217,7 +231,7 @@ it('continues the same query into message and result search in server mode only'
   }
   fixture.mode = 'browser';
   const browser = await mount({ mode: 'sessions', initialQuery: 'north wing' });
-  expect(options(browser).some((text) => text?.includes('Search messages and results'))).toBe(
+  expect(options(browser).some((text) => text === 'Search all projects for “north wing”')).toBe(
     false,
   );
 });

@@ -632,10 +632,57 @@ it('asking the secretary to summarise preserves the unsent draft', async () => {
   await f.type('Do not erase this question');
   await act(async () => f.button('summarise')?.click());
   expect(f.box.value).toBe('Do not erase this question');
-  expect(f.meetings.send).toHaveBeenCalledWith(
-    'session_1',
-    expect.objectContaining({ mentions: ['secretary'] }),
+  expect(f.meetings.send).toHaveBeenCalledWith('session_1', {
+    kind: 'request_minutes',
+    commandId: expect.any(String),
+    mode: expect.any(String),
+  });
+});
+
+it('distinguishes a minutes action from a typed message to the secretary, even with identical words', async () => {
+  const line = 'selection.reason.request_minutes';
+  const round = {
+    ...firstRound(),
+    kind: 'secretary' as const,
+    participantIds: ['secretary'],
+    answers: [answer('secretary', 'answered')],
+  };
+  await mount(
+    view({
+      rounds: [
+        { ...round, message: line },
+        {
+          ...round,
+          roundId: 'round_2',
+          commandId: 'ask',
+          message: null,
+          selection: { strategy: 'explicit', reason: 'request_minutes' },
+        },
+      ],
+    }),
   );
+  expect(timeline()?.textContent?.split(line)).toHaveLength(3);
+  expect(timeline()?.querySelectorAll('.chat-turn .sr-only')).toHaveLength(1);
+  expect(timeline()?.querySelector('.chat-turn p')?.textContent).toBe(line);
+});
+
+it('offers the same minutes action on the board and in the composer after replies finish', async () => {
+  const busy = await mount(
+    view({ rounds: [{ ...firstRound(), active: true, answers: [answer('p1', 'running')] }] }),
+  );
+  expect(busy.button('summarise')?.hasAttribute('disabled')).toBe(true);
+  await act(async () => busy.button('views.board')?.click());
+  expect(whiteboard()?.querySelector<HTMLButtonElement>('[data-gate-ask]')?.disabled).toBe(true);
+  await act(async () => busy.button('views.chat')?.click());
+  await busy.hide();
+  const ready = await mount(view());
+  ready.meetings.send.mockRejectedValueOnce(new Error('connection lost'));
+  await act(async () => ready.button('summarise')?.click());
+  await act(async () => ready.button('views.board')?.click());
+  await act(async () => whiteboard()?.querySelector<HTMLButtonElement>('[data-gate-ask]')?.click());
+  const first = ready.meetings.send.mock.calls[0]?.[1];
+  expect(first).toMatchObject({ kind: 'request_minutes' });
+  expect(ready.meetings.send.mock.calls[1]?.[1]).toEqual(first);
 });
 
 it('only explicitly attached evidence is sent, and a failed send preserves it', async () => {
@@ -1071,8 +1118,7 @@ it('keeps only the latest minutes error visible outside the collapsed panel with
   expect(f.button('retrySummary')).toBeDefined();
   await act(async () => f.button('retrySummary')?.click());
   expect(f.meetings.send.mock.calls.at(-1)?.[1]).toMatchObject({
-    kind: 'message',
-    mentions: ['secretary'],
+    kind: 'request_minutes',
   });
   // With no minutes to adopt, the next step is the composer's own request to the secretary.
   expect(f.button('summarise')?.hasAttribute('disabled')).toBe(false);

@@ -27,6 +27,18 @@ export function MeetingMessage({
     : day(created) === day(new Date())
       ? format.dateTime(created, { timeStyle: 'short' })
       : full;
+  const time = when ? (
+    <time dateTime={round.createdAt} title={full}>
+      {when}
+    </time>
+  ) : undefined;
+  if (round.selection?.reason === 'request_minutes')
+    return (
+      <p className="mb-5 flex flex-wrap items-center justify-center gap-x-2 text-caption text-muted-foreground">
+        <span>{t('selection.reason.request_minutes')}</span>
+        {time}
+      </p>
+    );
   return (
     <div className="chat-turn flex flex-col items-end gap-1">
       <ChatMessage
@@ -34,13 +46,7 @@ export function MeetingMessage({
         layout={false}
         metaProps={{ 'data-chat-part': 'meta', className: 'w-max max-w-[125%]' }}
         status={<MeetingRoundStatus round={round} config={config} />}
-        time={
-          when ? (
-            <time dateTime={round.createdAt} title={full}>
-              {when}
-            </time>
-          ) : undefined
-        }
+        time={time}
         actions={round.message ? <CopyTextButton text={round.message} /> : undefined}
       >
         <span className="sr-only">{t('you')}</span>

@@ -53,7 +53,7 @@ export interface MeetingSelectorResult {
 
 /** The reason codes each selection strategy may record; the screen words them. */
 export const MEETING_SELECTION_REASONS = {
-  explicit: ['composer_recipients', 'rebuttal', 'saved_recipients'],
+  explicit: ['composer_recipients', 'request_minutes', 'rebuttal', 'saved_recipients'],
   mention: ['mention', 'participant_mention'],
   address: ['addressed'],
   selector: ['top_score', 'continuity', 'no_reply_needed'],
@@ -66,7 +66,7 @@ export type MeetingSelectionReason<S extends SelectionStrategy = SelectionStrate
 /** How a round's recipients were chosen, kept with the round. */
 export const MeetingSelection = z
   .strictObject({
-    /** explicit: chosen in the composer; mention: @mention; address: the message's address rules;
+    /** explicit: chosen by the person; mention: @mention; address: the message's address rules;
      * selector: selector scores and the policy; fallback: the fallback rule. */
     strategy: z.enum(['explicit', 'mention', 'address', 'selector', 'fallback']),
     /** The selector's usable scores, when it was consulted. */
@@ -140,7 +140,7 @@ const MeetingRoundFields = z.strictObject({
   images: ImageAttachments.optional(),
   /** all: no mention; mention: only the mentioned; rebuttal: answers the round before; secretary. */
   kind: z.enum(['all', 'mention', 'rebuttal', 'secretary']),
-  /** The person's message; null for a rebuttal round, which has none. */
+  /** The person's message. An action or a reply without a new message has none. */
   message: z.string().min(1).max(20000).nullable(),
   order: z.int().min(0).optional(),
   /** An agent's explicit mention; no additional human message is fabricated. */
@@ -158,9 +158,20 @@ const MeetingRoundFields = z.strictObject({
 });
 const validRoundRecipients = (round: {
   kind: string;
+  message: string | null;
+  selection?: MeetingSelection | undefined;
   participantIds: string[];
   answers: unknown[];
-}) => round.participantIds.length > 0 || (round.kind === 'all' && round.answers.length === 0);
+}) => {
+  if (round.selection?.reason === 'request_minutes')
+    return (
+      round.kind === 'secretary' &&
+      round.message === null &&
+      round.participantIds.length === 1 &&
+      round.participantIds[0] === SECRETARY_ID
+    );
+  return round.participantIds.length > 0 || (round.kind === 'all' && round.answers.length === 0);
+};
 
 export const MeetingRound = MeetingRoundFields.refine(validRoundRecipients, {
   message: 'Only a general message with no answers may have no recipients',
@@ -436,8 +447,13 @@ export const MeetingRunOrigin = z.strictObject({
 });
 export type MeetingRunOrigin = z.infer<typeof MeetingRunOrigin>;
 
-/** A person's message, with the legacy reply-request form retained for old clients. */
+/** A message or an explicit minutes request; old clients may also request a rebuttal. */
 export const MeetingRoundRequest = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('request_minutes'),
+    commandId: Identifier,
+    mode: z.enum(['mock', 'live']),
+  }),
   z.strictObject({
     kind: z.literal('message'),
     blind: z.boolean().optional(),
