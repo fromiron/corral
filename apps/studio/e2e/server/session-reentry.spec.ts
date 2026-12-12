@@ -163,6 +163,21 @@ test('the active session tab stays in view when the tab strip overflows', async 
   await page.setViewportSize({ width: 360, height: 760 });
   await expect(activeTab).toBeInViewport({ ratio: 0.98 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole('button', { name: 'Open conversations', exact: true }).click();
+  const menu = page.getByRole('menu', { name: 'Open conversations' });
+  await expect(menu.getByRole('menuitemradio')).toHaveCount(18);
+  await menu
+    .getByRole('menuitemradio', { name: 'Overflow session 0, My project', exact: true })
+    .click();
+  await expect(activeTab).toHaveText('Overflow session 0');
+  await expect(activeTab).toBeInViewport({ ratio: 0.98 });
+  await activeTab.press('End');
+  await expect(
+    tabs.getByRole('link', { name: 'Renamed active session, My project' }),
+  ).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(activeTab).toHaveText('Renamed active session');
+  await expect(activeTab).toBeInViewport({ ratio: 0.98 });
   expect(corral.errors).toEqual([]);
 });
 
