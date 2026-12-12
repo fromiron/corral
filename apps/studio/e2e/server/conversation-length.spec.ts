@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { newConversation, openTextSearch } from '../workbench.ts';
+import { newConversation, openTextSearch, panelTabNamed } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test('a long conversation restores the request anchor without mounting the whole history', async ({
@@ -87,15 +87,22 @@ test('a long conversation restores the request anchor without mounting the whole
   expect(corral.errors).toEqual([]);
 });
 
-// The session tab strip ('Session tabs', each tab returning to the exact URL it was left at)
-// was removed before the redesign (18bc4e25), while workbench.md (범위와 연속성) still names an
-// active session tab. Kept as the behavior to decide on.
-test.fixme('a session tab returns to the exact address it was left at', async ({
+test('a pinned tab restores the Changes panel and the recent tab can close from Library', async ({
   page,
   corral,
 }) => {
   await corral.open('/');
   await newConversation(page);
+  const tabs = page.getByRole('navigation', { name: 'Session tabs' });
+  await tabs.getByRole('button', { name: /^Pin / }).click();
+  await expect(tabs.getByRole('button', { name: /^Unpin / })).toBeVisible();
+  await page
+    .getByRole('button', {
+      name: 'The agent cannot read or change files. Set up a worktree.',
+      exact: true,
+    })
+    .click();
+  await expect(page).toHaveURL(/[?&]panel=changes(?:&|$)/);
   const selectedUrl = page.url();
   const other = await page.evaluate(async () => {
     const { csrfToken } = await (await fetch('/api/v1/session')).json();
@@ -110,10 +117,23 @@ test.fixme('a session tab returns to the exact address it was left at', async ({
     ).session.sessionId as string;
   });
   await page.goto(`${corral.server.url}/sessions/${other}`);
-  const tabs = page.getByRole('navigation', { name: 'Session tabs' });
   await expect(tabs.getByRole('link')).toHaveCount(2);
   await tabs.getByRole('link').first().click();
   await expect(page).toHaveURL(selectedUrl);
-  await tabs.getByRole('button', { name: 'Close Second tab tab' }).click();
+  await expect(panelTabNamed(page, 'Changes')).toHaveAttribute('aria-selected', 'true');
   await expect(tabs.getByRole('link')).toHaveCount(1);
+  await page.getByTestId('app-sidebar').locator(`[data-session-row="${other}"] a`).click();
+  await expect(tabs.getByRole('link')).toHaveCount(2);
+  await page
+    .getByRole('navigation', { name: 'Workspace navigation' })
+    .getByRole('link', { name: 'Library' })
+    .click();
+  await expect(page).toHaveURL(/\/library\/teams$/);
+  await tabs.getByRole('button', { name: 'Close Second tab, My project', exact: true }).click();
+  await expect(tabs.getByRole('link')).toHaveCount(1);
+  await expect(page).toHaveURL(/\/library\/teams$/);
+  await expect(
+    page.getByTestId('app-sidebar').locator(`[data-session-row="${other}"]`),
+  ).toBeVisible();
+  expect(corral.errors).toEqual([]);
 });

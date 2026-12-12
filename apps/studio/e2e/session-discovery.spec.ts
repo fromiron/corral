@@ -97,6 +97,7 @@ test('sidebar session links remain keyboard reachable and row menu returns focus
 }) => {
   await page.goto('/');
   await newConversation(page);
+  await expect(page).toHaveURL((url) => url.searchParams.get('compose') === 'true');
   const firstUrl = page.url();
   const newFromSidebar = page
     .getByTestId('app-sidebar')
@@ -115,6 +116,10 @@ test('sidebar session links remain keyboard reachable and row menu returns focus
   await expect(rename).toBeHidden();
   await newFromSidebar.click();
   await expect(page).not.toHaveURL(firstUrl);
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname !== new URL(firstUrl).pathname && url.searchParams.get('compose') === 'true',
+  );
   await expect(requestBox(page)).toBeVisible();
   await page.goto('/');
   const sidebar = page.getByTestId('app-sidebar');

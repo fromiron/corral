@@ -83,7 +83,9 @@ test('defaults have independent routes and save only their explicit scope', asyn
   await choose.click();
   await page.getByRole('option', { name: 'Settings test · r1', exact: true }).click();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('Default saved');
+  await expect(page.locator('[data-settings-dialog]').getByRole('status')).toContainText(
+    'Default saved',
+  );
   const saved = await read();
   expect(saved[0].binding).toEqual({ profileId: 'settings-test', revision: 1 });
   expect(saved[1].binding).toBeNull();
