@@ -107,12 +107,14 @@ export function useSessionRuns(
     [all, sessionId],
   );
   const active = runs.findLast((run) => !TERMINAL_RUN_STATUSES.has(run.status)) ?? null;
+  const read = shown.current;
+  const sessionReads = useMemo(() => ({ read, started: readsStarted }), [read, readsStarted]);
   return {
     runs,
     active,
     refresh,
     lost,
     listed: entry === request && listedFor === request,
-    sessionReads: { read: shown.current, started: readsStarted },
+    sessionReads,
   };
 }

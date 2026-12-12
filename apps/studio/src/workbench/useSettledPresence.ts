@@ -1,5 +1,6 @@
 import { type Presence, settle } from '@corral/react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { shallow } from 'zustand/vanilla/shallow';
 import type { LivePresence } from './sessionList.ts';
 
 interface Held {
@@ -49,7 +50,8 @@ function step(holds: PresenceHolds, key: string, live: LivePresence, now: number
   const ended = live.runId === null ? undefined : holds.ended.get(live.runId);
   // A run seen ended stays ended: a later in-progress value of that run is an older list (a
   // cached one drawn first), so it neither shows nor starts a hold. Another run is news.
-  const taken = ended && !ENDED.has(live.presence.kind) ? ended : live.presence;
+  const next = ended && !ENDED.has(live.presence.kind) ? ended : live.presence;
+  const taken = entry && shallow(entry.shown, next) ? entry.shown : next;
   if (live.unheld) return { runId: live.runId, taken, shown: taken, since: null, holdUntil: null };
   const result = settle(entry?.shown ?? null, taken, { since: entry?.since ?? null, now });
   return {

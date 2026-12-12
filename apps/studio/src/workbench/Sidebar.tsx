@@ -661,13 +661,21 @@ export const Sidebar = memo(function Sidebar({
       start: number;
       size: number;
       projectSize: number;
+      last: number;
     }[] = [];
     const byIndex: typeof groups = [];
     const useMeasured = measurements.length === rows.length;
     let offset = 0;
     for (const [index, row] of rows.entries()) {
       if (row.kind === 'project')
-        groups.push({ project: row.project, index, start: 0, size: 0, projectSize: 0 });
+        groups.push({
+          project: row.project,
+          index,
+          start: 0,
+          size: 0,
+          projectSize: 0,
+          last: index,
+        });
       const group = groups.at(-1);
       if (!group) continue;
       const measured = useMeasured ? measurements[index] : undefined;
@@ -677,6 +685,7 @@ export const Sidebar = memo(function Sidebar({
         group.start = measured ? measured.start - scrollMargin : offset;
       }
       group.size += size;
+      group.last = index;
       byIndex[index] = group;
       offset += size;
     }
@@ -700,7 +709,10 @@ export const Sidebar = memo(function Sidebar({
   // Navigation brings the selected session into view; background data changes do not.
   // biome-ignore lint/correctness/useExhaustiveDependencies: only intentional navigation scrolls the sidebar
   useLayoutEffect(() => {
-    if (hasActive) virtual.scrollToIndex(activeIndex, { align: 'auto' });
+    if (!hasActive) return;
+    const { range } = virtual;
+    if (range && activeIndex > range.startIndex && activeIndex < range.endIndex) return;
+    virtual.scrollToIndex(activeIndex, { align: 'auto' });
   }, [path, hasActive, virtual]);
 
   const update = async (session: ListedSession, patch: { title?: string; pinned?: boolean }) => {
@@ -1123,7 +1135,7 @@ export const Sidebar = memo(function Sidebar({
                       </SidebarMenuActions>
                       <SidebarMenuSub
                         // Turn the guide into the last row's title line, or the empty line.
-                        elbow
+                        elbow={items.at(-1)?.index === group.last}
                         open={!folded}
                         style={{ height: group.size - group.projectSize }}
                       >

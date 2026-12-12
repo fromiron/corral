@@ -372,6 +372,10 @@ function RootFrame() {
   const [crumbsSlot, setCrumbsSlot] = useState<HTMLElement | null>(null);
   const topbarSlots = useMemo(() => ({ actions: slot, crumbs: crumbsSlot }), [slot, crumbsSlot]);
   const openSessionId = sessionIdInPath(location.pathname);
+  const openSession = useCallback(
+    (sessionId: string) => void navigate({ to: '/sessions/$sessionId', params: { sessionId } }),
+    [navigate],
+  );
   const conversations = useSessionTabs(
     sidebar.projects,
     sidebar.sessions,
@@ -547,9 +551,7 @@ function RootFrame() {
                           )
                         : undefined
                     }
-                    onOpenSession={(sessionId) =>
-                      void navigate({ to: '/sessions/$sessionId', params: { sessionId } })
-                    }
+                    onOpenSession={openSession}
                     crumbs={setCrumbsSlot}
                   />
                   <div

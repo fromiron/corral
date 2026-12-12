@@ -10,9 +10,10 @@ import {
   Tooltip,
 } from '@corral/react/components';
 import { ChevronDown } from '@corral/react/icons';
+import { memo, useMemo, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { PresenceMark } from './PresenceMark.tsx';
-import { latestSessionRun, listedRunPresence } from './sessionList.ts';
+import { latestRunsBySession, listedRunPresence } from './sessionList.ts';
 import { bySidebarOrder } from './sessionOrder.ts';
 
 // Each segment of the top bar's path is the menu for its level (project / session), so moving
@@ -25,7 +26,7 @@ const crumb = 'min-w-0 gap-1 px-2';
  * The session segment: the page title, and the project's sessions in sidebar order. Its menu only
  * chooses a session; the session's actions are in the top bar's more menu (SessionActions.tsx).
  */
-export function SessionMenu({
+export const SessionMenu = memo(function SessionMenu({
   sessions,
   runs,
   projectId,
@@ -45,11 +46,23 @@ export function SessionMenu({
   const n = useTranslations('Navigation');
   const presenceText = useTranslations('Presence');
   const format = useFormatter();
-  const siblings = sessions
-    .filter((session) => session.projectId === projectId && !session.archivedAt)
-    .sort(bySidebarOrder);
+  const [opened, setOpened] = useState(false);
+  const siblings = useMemo(
+    () =>
+      opened
+        ? sessions
+            .filter((session) => session.projectId === projectId && !session.archivedAt)
+            .sort(bySidebarOrder)
+        : [],
+    [opened, sessions, projectId],
+  );
+  const latest = useMemo(() => (opened ? latestRunsBySession(runs) : null), [opened, runs]);
   const menu = (
-    <Menu>
+    <Menu
+      onOpenChange={(open) => {
+        if (open) setOpened(true);
+      }}
+    >
       {iconOnly ? (
         <Tooltip content={n('switchSession')}>
           <MenuTrigger
@@ -88,7 +101,7 @@ export function SessionMenu({
       <MenuPopup align="start" aria-label={n('switchSession')} className="max-w-96 min-w-64">
         <MenuRadioGroup value={sessionId} onValueChange={(value) => onOpen(String(value))}>
           {siblings.map((session) => {
-            const run = latestSessionRun(session, runs);
+            const run = latest?.get(session.sessionId);
             const presence = run ? listedRunPresence(run) : null;
             return (
               <MenuRadioItem
@@ -125,4 +138,4 @@ export function SessionMenu({
       {menu}
     </h2>
   );
-}
+});

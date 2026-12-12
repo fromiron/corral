@@ -217,17 +217,22 @@ export function CommandLayer({
   }, [palette, help, open, close]);
   useGlobalCommands(() => open('help'), runs, projectId);
   useEffect(() => {
+    const host = desktop;
+    if (!host) return;
+    const shortcuts = effectiveShortcuts(bindings);
     const sync = () => {
       const field = document.activeElement as HTMLElement | null;
-      const capturing = document.querySelector('[data-shortcut-capture="true"]');
+      const blocked = held() || document.querySelector('[data-shortcut-capture="true"]');
       const editing =
         field?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(field?.tagName ?? '');
-      const map = Object.fromEntries(
-        Object.entries(effectiveShortcuts(bindings)).filter(
-          ([id]) => !held() && !capturing && (!editing || passesTyping(id as ShortcutId, field)),
-        ),
-      );
-      void desktop?.shortcuts(map).catch(() => {});
+      const map = blocked
+        ? {}
+        : editing
+          ? Object.fromEntries(
+              Object.entries(shortcuts).filter(([id]) => passesTyping(id as ShortcutId, field)),
+            )
+          : shortcuts;
+      void host.shortcuts(map).catch(() => {});
     };
     sync();
     document.addEventListener('focusin', sync);

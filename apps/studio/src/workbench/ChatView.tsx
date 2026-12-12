@@ -480,20 +480,22 @@ export function ChatView({
     const remember = () => {
       if (box.hidden) return;
       try {
+        if (follow.current) {
+          sessionStorage.removeItem(key);
+          return;
+        }
+        const top = box.getBoundingClientRect().top;
+        const row = [...body.querySelectorAll<HTMLElement>('[data-chat-item]')].find(
+          (row) => row.getBoundingClientRect().bottom > top,
+        );
         sessionStorage.setItem(
           key,
           JSON.stringify({
             top: restoreTop.current ?? box.scrollTop,
-            follow: follow.current,
-            anchor: (() => {
-              const top = box.getBoundingClientRect().top;
-              const row = [...body.querySelectorAll<HTMLElement>('[data-chat-item]')].find(
-                (row) => row.getBoundingClientRect().bottom > top,
-              );
-              return row
-                ? { id: row.dataset.chatItem, offset: row.getBoundingClientRect().top - top }
-                : restoreAnchor.current;
-            })(),
+            follow: false,
+            anchor: row
+              ? { id: row.dataset.chatItem, offset: row.getBoundingClientRect().top - top }
+              : restoreAnchor.current,
           }),
         );
       } catch {
