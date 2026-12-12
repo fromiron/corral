@@ -110,7 +110,7 @@ export function EntryCard({
   // A started carried request right under the instruction it came from belongs to it: that
   // message edits and branches it (features/composer-flow.md).
   const request = steer?.kind === 'carriedStarted' && carried && carriedHere ? carried : entry;
-  const requestRun = request === entry ? run : runs[runIndex(request.runId)];
+  const requestRun = request.runId ? runs.find((r) => r.runId === request.runId) : undefined;
   // The time alone on the day it was sent; the date joins it afterwards and in the tooltip.
   const created = new Date(entry.createdAt);
   const day = (date: Date) => format.dateTime(date, { dateStyle: 'short' });
