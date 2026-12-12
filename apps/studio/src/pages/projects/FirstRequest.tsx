@@ -8,6 +8,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { projectsChanged } from '../../projects.ts';
 import { useServices } from '../../services.tsx';
+import { prepareSessionScreen } from '../../sessionPageEntry.ts';
 import { AutoModelMenu } from '../../workbench/AutoModelMenu.tsx';
 import {
   autoChoiceFor,
@@ -85,6 +86,7 @@ export function FirstRequest({
   );
   const edit = (body: string, files: TextAttachment[]) => {
     if (sending.current) return;
+    prepareSessionScreen();
     fail(null);
     remember(
       serializeComposerDraft({
