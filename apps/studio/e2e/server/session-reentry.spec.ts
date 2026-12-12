@@ -327,6 +327,66 @@ test('recent tabs keep separate drafts and keyboard focus across projects, reloa
   expect(corral.errors).toEqual([]);
 });
 
+test('a pinned tab resumes a draft in an existing conversation without another click', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/projects');
+  const time = '2026-12-11T08:15:00.000Z';
+  seedWorkspace(corral, (db) => {
+    const insert = db.prepare(
+      "INSERT INTO work_sessions (id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES(?,'default',NULL,?,'',?,1,?,?,NULL,?)",
+    );
+    for (const [id, title, pinned] of [
+      ['session_notes', 'Notes', 1],
+      ['session_today', 'Today', 0],
+    ] as const) {
+      const entries = [
+        {
+          entryId: `${id}_entry`,
+          text: 'Earlier request',
+          intent: 'next',
+          state: 'refused',
+          runId: null,
+          executionId: null,
+          detail: null,
+          createdAt: time,
+        },
+      ];
+      insert.run(id, title, pinned, time, time, JSON.stringify(entries));
+    }
+  });
+  await corral.open('/sessions/session_notes');
+  const request = requestBox(page);
+  const tabs = page.getByRole('navigation', { name: 'Session tabs', exact: true });
+  const notes = tabs.getByRole('link', { name: 'Notes, My project', exact: true });
+  const today = page.getByTestId('app-sidebar').locator('a[href="/sessions/session_today"]');
+  await expect(page.getByTestId('chat-timeline')).toContainText('Earlier request');
+  await request.fill('Keep this part');
+  await request.press('Home');
+  for (const _ of 'Keep') await request.press('Shift+ArrowRight');
+  await today.click();
+  await expect(request).toHaveValue('');
+  await expect(request).not.toBeFocused();
+  await notes.press('Enter');
+  await expect(tabs.getByRole('link')).toHaveCount(1);
+  await expect(request).toHaveValue('Keep this part');
+  await expect(request).toBeFocused();
+  await page.keyboard.type('Change');
+  await expect(request).toHaveValue('Change this part');
+  await today.click();
+  await expect(request).toHaveValue('');
+  await tabs.getByRole('button', { name: 'Pin Today, My project' }).click();
+  await expect(tabs.getByRole('button', { name: 'Unpin Today, My project' })).toBeVisible();
+  await notes.click();
+  await expect(request).toHaveValue('Change this part');
+  await expect(request).toBeFocused();
+  await page.keyboard.type(' only');
+  await expect(request).toHaveValue('Change only this part');
+  expect(corral.server.coordinator.listRuns()).toEqual([]);
+  expect(corral.errors).toEqual([]);
+});
+
 test('a rejected pin keeps the new server title, draft and actual pin state', async ({
   page,
   corral,
