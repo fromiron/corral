@@ -34,28 +34,31 @@ vi.mock('../../workbench/useModels.ts', () => ({ useModelProfiles: () => null })
 type Picked = { start: number; end: number; side: 'additions' | 'deletions' };
 vi.mock('../../workbench/PierreCode.tsx', () => ({
   DiffCode: ({
+    diff,
     selection,
     onPick,
   }: {
+    diff: unknown;
     selection?: Picked | null;
     onPick?: (range: Picked) => void;
-  }) => (
-    <div
-      data-testid="diff"
-      data-selection={selection ? `${selection.side}:${selection.start}-${selection.end}` : ''}
-    >
-      {onPick ? (
-        <>
-          <button type="button" onClick={() => onPick({ start: 1, end: 1, side: 'additions' })}>
-            pick line 1
-          </button>
-          <button type="button" onClick={() => onPick({ start: 3, end: 2, side: 'additions' })}>
-            pick lines 2-3
-          </button>
-        </>
-      ) : null}
-    </div>
-  ),
+  }) =>
+    diff === null ? null : (
+      <div
+        data-testid="diff"
+        data-selection={selection ? `${selection.side}:${selection.start}-${selection.end}` : ''}
+      >
+        {onPick ? (
+          <>
+            <button type="button" onClick={() => onPick({ start: 1, end: 1, side: 'additions' })}>
+              pick line 1
+            </button>
+            <button type="button" onClick={() => onPick({ start: 3, end: 2, side: 'additions' })}>
+              pick lines 2-3
+            </button>
+          </>
+        ) : null}
+      </div>
+    ),
 }));
 vi.mock('@corral/react/components', async (original) => ({
   ...(await original<typeof import('@corral/react/components')>()),
@@ -409,6 +412,26 @@ async function mount({
     changes: fixture.services.workspaces as { changes: ReturnType<typeof vi.fn> },
   };
 }
+
+it('never compares the previous file under the newly selected path', async () => {
+  const view = await mount({ files: ['a.ts', 'b.ts'], search: { scope: 'session', file: 'a.ts' } });
+  const worker = vi.spyOn(ImmediateWorker.prototype, 'postMessage');
+  const files = fixture.services.workspaces as { fileVersions: ReturnType<typeof vi.fn> };
+  files.fileVersions.mockResolvedValueOnce({
+    path: 'b.ts',
+    before: { kind: 'text', text: 'before B' },
+    after: { kind: 'text', text: 'after B' },
+  });
+  try {
+    await act(async () => view.fileButton('b.ts')?.click());
+    expect(worker.mock.calls.map(([message]) => message)).toEqual([
+      { path: 'b.ts', before: 'before B', after: 'after B' },
+    ]);
+    expect(view.container.querySelector('[data-testid="diff"]')).not.toBeNull();
+  } finally {
+    worker.mockRestore();
+  }
+});
 
 it('attaching parts of the change from the embedded review hands them to the host and goes nowhere (features/session-panel.md)', async () => {
   // Selection attach ends in the conversation, and a panel beside it stays as it is: the

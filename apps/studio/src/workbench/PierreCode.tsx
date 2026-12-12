@@ -14,6 +14,7 @@ import {
 } from '@pierre/diffs/react';
 import HighlightWorker from '@pierre/diffs/worker/worker.js?worker';
 import {
+  type ComponentProps,
   type ReactNode,
   type RefObject,
   useCallback,
@@ -191,7 +192,12 @@ export interface DiffHandle {
  * `selection` back as the highlighted range. Long lines wrap, so the diff never runs wider
  * than its column.
  */
-export function DiffCode({
+export function DiffCode(props: ComponentProps<typeof DiffView> | { diff: null }) {
+  const theme = useDiffThemes();
+  return <CodeFrame theme={theme}>{props.diff ? <DiffView {...props} /> : null}</CodeFrame>;
+}
+
+function DiffView({
   diff,
   layout,
   wrap = true,
@@ -289,58 +295,56 @@ export function DiffCode({
     [diff],
   );
   return (
-    <CodeFrame theme={theme}>
-      <CodeView
-        ref={attach}
-        containerRef={viewport}
-        className={cn(
-          'min-h-24 overflow-auto',
-          focusRingInset,
-          className ?? 'max-h-[min(65vh,600px)] rounded-sm',
-        )}
-        items={items}
-        selectedLines={selection ? { id: 'comparison', range: selection } : null}
-        onSelectedLinesChange={(next) => {
-          if (next) onSelection?.(next.range);
-        }}
-        options={{
-          ...codeOptions,
-          unsafeCSS: `${codeOptions.unsafeCSS}\n${gutterCSS}`,
-          overflow: wrap ? 'wrap' : 'scroll',
-          theme,
-          themeType,
-          diffStyle: layout,
-          expandUnchanged: reveal !== undefined,
-          enableLineSelection: true,
-          enableGutterUtility: Boolean(onPick),
-          hunkSeparators: 'line-info',
-          // The renderer's own words come from the catalog (diffLabels.ts).
-          onPostRender: (node: HTMLElement, _diff: unknown, phase: string) => {
-            if (phase !== 'unmount' && labels.current)
-              localizeDiffLabels(node.shadowRoot ?? node, labels.current);
-          },
-          ...(onPick
-            ? {
-                onLineSelectionEnd: (range: SelectedLineRange | null) => {
-                  if (range) onPick(range);
-                },
-                onGutterUtilityClick: (range: SelectedLineRange) => onPick(range),
-              }
-            : {}),
-        }}
-        renderAnnotation={(...args) => {
-          const [{ metadata }] = args;
-          return (
-            <p
-              data-testid="inline-comment"
-              className="m-0 border-l-2 border-primary bg-card px-3 py-2 font-sans text-caption"
-            >
-              <CommentBody body={metadata.body} />{' '}
-              <span className="text-muted-foreground">· {t(`commentState.${metadata.state}`)}</span>
-            </p>
-          );
-        }}
-      />
-    </CodeFrame>
+    <CodeView
+      ref={attach}
+      containerRef={viewport}
+      className={cn(
+        'min-h-24 overflow-auto',
+        focusRingInset,
+        className ?? 'max-h-[min(65vh,600px)] rounded-sm',
+      )}
+      items={items}
+      selectedLines={selection ? { id: 'comparison', range: selection } : null}
+      onSelectedLinesChange={(next) => {
+        if (next) onSelection?.(next.range);
+      }}
+      options={{
+        ...codeOptions,
+        unsafeCSS: `${codeOptions.unsafeCSS}\n${gutterCSS}`,
+        overflow: wrap ? 'wrap' : 'scroll',
+        theme,
+        themeType,
+        diffStyle: layout,
+        expandUnchanged: reveal !== undefined,
+        enableLineSelection: true,
+        enableGutterUtility: Boolean(onPick),
+        hunkSeparators: 'line-info',
+        // The renderer's own words come from the catalog (diffLabels.ts).
+        onPostRender: (node: HTMLElement, _diff: unknown, phase: string) => {
+          if (phase !== 'unmount' && labels.current)
+            localizeDiffLabels(node.shadowRoot ?? node, labels.current);
+        },
+        ...(onPick
+          ? {
+              onLineSelectionEnd: (range: SelectedLineRange | null) => {
+                if (range) onPick(range);
+              },
+              onGutterUtilityClick: (range: SelectedLineRange) => onPick(range),
+            }
+          : {}),
+      }}
+      renderAnnotation={(...args) => {
+        const [{ metadata }] = args;
+        return (
+          <p
+            data-testid="inline-comment"
+            className="m-0 border-l-2 border-primary bg-card px-3 py-2 font-sans text-caption"
+          >
+            <CommentBody body={metadata.body} />{' '}
+            <span className="text-muted-foreground">· {t(`commentState.${metadata.state}`)}</span>
+          </p>
+        );
+      }}
+    />
   );
 }
