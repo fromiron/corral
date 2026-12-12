@@ -53,7 +53,9 @@ export function readViews(key: string): View[] {
 }
 
 export function filterRows(rows: Row[], filters: Filters) {
-  const words = filters.search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const words = (filters.search.toLowerCase().match(/label:"[^"]*"|\S+/g) ?? []).map((word) =>
+    word.replace(/^label:"([^"]*)"$/, 'label:$1'),
+  );
   const weight = (item: GitHubWorkItem) =>
     (item.pull?.additions ?? 0) + (item.pull?.deletions ?? 0);
   return rows
@@ -87,9 +89,10 @@ export function filterRows(rows: Row[], filters: Filters) {
         .toLowerCase();
       return words.every((word) => {
         if (word.startsWith('#')) return word === '#' + item.number;
-        const [key, term] = word.split(':');
-        if (term)
-          switch (key) {
+        const colon = word.indexOf(':');
+        if (colon > 0 && colon < word.length - 1) {
+          const term = word.slice(colon + 1);
+          switch (word.slice(0, colon)) {
             case 'label':
               return item.labels.some((v) => v.toLowerCase() === term);
             case 'repo':
@@ -103,6 +106,7 @@ export function filterRows(rows: Row[], filters: Filters) {
             case 'is':
               return term === 'draft' ? item.pull?.isDraft : term === item.state;
           }
+        }
         return any.includes(word);
       });
     })
