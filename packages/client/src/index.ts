@@ -266,6 +266,8 @@ import type {
   SaveResult,
   SessionChange,
   SessionEntryChange,
+  SessionLocation,
+  SessionNavigation,
   SessionResult,
   SessionTitle,
   StartRunResult,
@@ -355,12 +357,20 @@ type NavigationRead = {
   response: Promise<() => Response>;
 };
 
+const checkedSessions = new WeakMap<
+  HttpOptions,
+  {
+    baseUrl: string;
+    transport: typeof fetch;
+    token: string | null;
+  }
+>();
 const navigationReads = new WeakMap<
   HttpOptions,
   WeakMap<typeof fetch, Map<string, NavigationRead>>
 >();
 const navigationPath =
-  /^\/(?:projects|corrals|runs|inbox|terminals\/attention|sessions(?:\/[^/?]+(?:\/(?:worktree|terminals))?)?|projects\/[^/?]+\/(?:workspace|inbox))$/;
+  /^\/(?:projects|corrals|runs|inbox|model-profiles|external-agents|terminals\/attention|sessions(?:\/[^/?]+(?:\/(?:worktree|terminals))?)?|projects\/[^/?]+\/(?:workspace|inbox))$/;
 
 function callerError(failure: unknown) {
   if (failure instanceof DOMException) return new DOMException(failure.message, failure.name);
@@ -382,6 +392,9 @@ export class Http {
     this.baseUrl = options.baseUrl.replace(/\/$/, '');
     const transport = options.fetch ?? globalThis.fetch;
     this.fetchImpl = transport === globalThis.fetch ? transport.bind(globalThis) : transport;
+    const checked = checkedSessions.get(options);
+    if (checked?.transport === transport && checked.baseUrl === this.baseUrl)
+      this.csrfToken = checked.token;
     let pools = navigationReads.get(options);
     if (!pools) {
       pools = new WeakMap();
@@ -766,6 +779,7 @@ export async function probeServer(options: HttpOptions): Promise<ServerHealth | 
 
 /** Exchanges the running server's bootstrap token for a session cookie. */
 export async function openSession(options: HttpOptions, token: string): Promise<boolean> {
+  checkedSessions.delete(options);
   const response = await new Http(options).request('/session', {
     method: 'POST',
     body: JSON.stringify({ token }),
@@ -775,8 +789,18 @@ export async function openSession(options: HttpOptions, token: string): Promise<
 
 /** True when the session cookie is still accepted (a server restart ends sessions). */
 export async function hasSession(options: HttpOptions): Promise<boolean> {
-  const response = await new Http(options).request('/session');
-  return response.ok;
+  const http = new Http(options);
+  const checked = {
+    baseUrl: http.baseUrl,
+    transport: options.fetch ?? globalThis.fetch,
+    token: null as string | null,
+  };
+  checkedSessions.set(options, checked);
+  const response = await http.request('/session');
+  if (!response.ok) return false;
+  const body = (await response.json().catch(() => null)) as { csrfToken?: unknown } | null;
+  if (typeof body?.csrfToken === 'string') checked.token = body.csrfToken;
+  return true;
 }
 
 // ── runtime transport ────────────────────────────────────────────────────────
@@ -1573,6 +1597,12 @@ export class RestCorralRepository implements CorralRepository {
     return this.http.json(`/sessions?projectId=${encodeURIComponent(projectId)}`);
   }
 
+  sessionInventory(): Promise<SessionLocation[]> {
+    return this.http.json('/sessions?view=inventory');
+  }
+  navigationSessions(): Promise<SessionNavigation[]> {
+    return this.http.json('/sessions?view=navigation');
+  }
   listSessionTitles(projectId: string): Promise<SessionTitle[]> {
     return this.http.json(`/sessions?projectId=${encodeURIComponent(projectId)}&view=titles`);
   }
@@ -1922,6 +1952,15 @@ export class ModelsApi {
 
   constructor(options: HttpOptions) {
     this.http = new Http(options);
+  }
+  usageSummary(
+    query: import('@corral/contracts').UsageQuery,
+    signal?: AbortSignal,
+  ): Promise<import('@corral/contracts').UsageSummary> {
+    const search = new URLSearchParams({ period: query.period, offset: String(query.offset) });
+    if (query.provider) search.set('provider', query.provider);
+    if (query.projectId) search.set('projectId', query.projectId);
+    return this.http.json('/usage-summary?' + search, { signal });
   }
   requests(
     query: { before?: number; limit?: number; runId?: string; sessionId?: string } = {},
@@ -3001,6 +3040,26 @@ export class ProjectAutomationApi {
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
   }
+  githubWork(
+    input: import('@corral/contracts').GitHubWorkQuery,
+  ): Promise<import('@corral/contracts').GitHubWorkList> {
+    const query = new URLSearchParams({ kind: input.kind, state: input.state });
+    if (input.repository) query.set('repository', input.repository);
+    if (input.after) query.set('after', input.after);
+    return this.send('/github/work?' + query);
+  }
+  githubItem(
+    projectId: string,
+    input: import('@corral/contracts').GitHubDetailQuery,
+  ): Promise<import('@corral/contracts').GitHubWorkDetail> {
+    const query = new URLSearchParams({
+      kind: input.kind,
+      repository: input.repository,
+      number: String(input.number),
+    });
+    if (input.expectedViewer) query.set('expectedViewer', input.expectedViewer);
+    return this.send('/projects/' + encodeURIComponent(projectId) + '/github-item?' + query);
+  }
   listProjectPullRequests(
     projectId: string,
     filter: ProjectPullRequestFilter,
@@ -3194,6 +3253,18 @@ export class ProjectAutomationApi {
       { fingerprint, trusted },
     );
   }
+}
+
+function checkChangesPath(sessionId: string, runId: string, verificationId: string) {
+  return (
+    '/sessions/' +
+    encodeURIComponent(sessionId) +
+    '/runs/' +
+    encodeURIComponent(runId) +
+    '/checks/' +
+    encodeURIComponent(verificationId) +
+    '/changes'
+  );
 }
 
 /** Folders, working copies, changes and checks on the local server. */
@@ -4151,6 +4222,23 @@ export class WorkspacesApi {
     runId: string,
   ): Promise<import('@corral/contracts').RunResultBundle> {
     return this.send(`${this.s(sessionId)}/runs/${encodeURIComponent(runId)}/result-bundle`);
+  }
+  changesSinceCheck?(
+    sessionId: string,
+    runId: string,
+    verificationId: string,
+  ): Promise<{ from: string; to: string; files: FileChangeView[] }> {
+    return this.send(checkChangesPath(sessionId, runId, verificationId));
+  }
+  fileSinceCheck?(
+    sessionId: string,
+    runId: string,
+    verificationId: string,
+    path: string,
+  ): Promise<{ before: FileSideView; after: FileSideView }> {
+    return this.send(
+      checkChangesPath(sessionId, runId, verificationId) + '?path=' + encodeURIComponent(path),
+    );
   }
   wholeCopyPlan?(
     sessionId: string,

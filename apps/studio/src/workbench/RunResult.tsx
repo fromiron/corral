@@ -20,6 +20,8 @@ import { Link } from '@tanstack/react-router';
 import { Fragment, type ReactNode, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
+import { CheckChanges } from './CheckChanges.tsx';
+import { MeetingCriterion } from './MeetingCriterion.tsx';
 import { OtherRunMenu } from './OtherRunMenu.tsx';
 import type { SessionPanel } from './panels/registry.ts';
 import type { ReviewSearch } from './panels/routes.ts';
@@ -29,6 +31,7 @@ import { RunVerdictLine } from './RunVerdictLine.tsx';
 import {
   type BundleCheck,
   type CheckTone,
+  checkCoverage,
   checkTone,
   hasResult,
   type IntegrationState,
@@ -131,6 +134,7 @@ export function RunResult({
       </div>
     ) : null;
   const { verdict } = bundle;
+  const coverage = checkCoverage(bundle);
   const quietInterruption =
     verdict?.runStatus === 'interrupted' &&
     verdict.checks.kind === 'unconfigured' &&
@@ -149,7 +153,7 @@ export function RunResult({
     !Object.values(resultSummary(bundle).review).some(Boolean);
   return (
     <div data-testid="run-result" className="flex min-w-0 flex-col text-caption">
-      <div className="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
         <button
           type="button"
           data-testid="run-result-line"
@@ -173,6 +177,22 @@ export function RunResult({
           )}
           <DisclosureChevron open={open} size={12} className="shrink-0 text-current" />
         </button>
+        {coverage.earlier.length &&
+        workspaces.changesSinceCheck &&
+        bundle.changes.kind === 'snapshot' ? (
+          <CheckChanges
+            key={runId}
+            runId={runId}
+            sessionId={sessionId}
+            endTree={bundle.changes.to}
+            checks={coverage.earlier}
+            onChecks={() => onOpenPanel('checks')}
+          />
+        ) : coverage.fail || coverage.inconclusive || coverage.incomplete ? (
+          <Button variant="ghost" onClick={() => onOpenPanel('checks')}>
+            {verdictLabel('openChecks')}
+          </Button>
+        ) : null}
         {bundle.verdict?.nextAction === 'review_changes' ? (
           <Button variant="ghost" onClick={() => onOpenChanges({ scope: 'run', runId })}>
             {verdictLabel('review')}
@@ -536,9 +556,17 @@ function Checks({
         const tone = checkTone(check);
         return (
           <li key={check.verificationId} className="inline-flex min-w-0 items-center gap-1">
-            <ToneMark tone={tone} />
+            <ToneMark tone={!check.matchesFinalTree && tone === 'pass' ? 'open' : tone} />
             <span className="min-w-0 break-words">{check.name}</span>
-            <span className={cn(tone === 'pass' ? 'sr-only' : toneClass[tone])}>
+            <span
+              className={cn(
+                tone === 'pass'
+                  ? check.matchesFinalTree
+                    ? 'sr-only'
+                    : 'text-muted-foreground'
+                  : toneClass[tone],
+              )}
+            >
               {t(`tone.${tone}`)}
             </span>
             {check.matchesFinalTree ? null : (
@@ -614,6 +642,9 @@ function Criteria({
             ) : (
               <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">{said}</span>
             )}
+            {criteria.source && row.meetingItemId ? (
+              <MeetingCriterion row={row} source={criteria.source} />
+            ) : null}
           </li>
         );
       })}

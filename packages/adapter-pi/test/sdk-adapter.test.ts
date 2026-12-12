@@ -1311,6 +1311,7 @@ describe('SDK worker through the product adapter (H2)', () => {
             expect(!!tool).toBe(readable);
             if (!readable) return fauxAssistantMessage('No file access.');
             expect(JSON.stringify(tool?.parameters)).toContain('typescript');
+            expect(JSON.stringify(tool?.parameters)).toContain('symbols');
             return fauxAssistantMessage(
               [
                 fauxToolCall('lsp_query', {

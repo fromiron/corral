@@ -93,6 +93,15 @@ function Dialog({
   };
   const { actionsRef, rootOpen, onOpenChange: handleOpenChange } = usePopupExit(open, setOpen);
   const exit = useMemo(() => ({ open, actionsRef }), [open, actionsRef]);
+  const [hasOpened, setHasOpened] = useState(open);
+  if (open && !hasOpened) setHasOpened(true);
+  if (
+    !hasOpened &&
+    openProp === false &&
+    isValidElement(children) &&
+    children.type === DialogContent
+  )
+    return null;
 
   return (
     <DialogExitContext.Provider value={exit}>

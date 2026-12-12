@@ -64,11 +64,16 @@ it('shortens only unbound discoverable library entries, retaining the full manif
   }
   expect(start.resources.skills[2]?.content).toBe('NEVER_DROP_REQUIRED_RULE');
   expect(start.taskBrief.resources).toHaveLength(38);
-  expect(
-    sessionSkillIndex({
-      ...start,
-      conversation: { ...start.conversation, window: { ...window, hardLimit: 120000 } },
-    }),
-  ).toBeNull();
+  const wide = {
+    ...start,
+    conversation: { ...start.conversation, window: { ...window, hardLimit: 120000 } },
+  };
+  const full = sessionSkillIndex(wide);
+  expect(full?.taskBrief).toEqual({ ...brief, resources: entries.slice(0, 4) });
+  for (const skill of skills) expect(visibleDescription(skill, full)).toBe(skill.description);
+  const missing = sessionSkillIndex({ ...wide, resources: { skills: skills.slice(0, -1) } });
+  expect(missing?.taskBrief?.resources).toEqual([...entries.slice(0, 4), entries.at(-1)]);
+  expect(sessionSkillIndex({ ...wide, resources: { skills: [] } })).toBeNull();
+  expect(start.taskBrief.resources).toHaveLength(38);
   expect(sessionSkillIndex({ ...start, conversation: undefined })).toBeNull();
 });

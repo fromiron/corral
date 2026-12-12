@@ -1,4 +1,4 @@
-import type { ProjectSummary, RunSummary, WorkSession } from '@corral/core';
+import type { ListedSession, ProjectSummary, RunSummary } from '@corral/core';
 
 import {
   Button,
@@ -27,7 +27,7 @@ import { useTopbarLayout } from './TopbarSlot.tsx';
 // would take at full length (topbarTier.ts).
 
 type OutsidePage =
-  | ['Shell', 'needsYou' | 'library' | 'allProjects']
+  | ['Shell', 'needsYou' | 'library' | 'allProjects' | 'issues' | 'pulls']
   | ['Navigation', 'compare' | 'demo' | 'replay']
   | ['ProofBrief', 'tab'];
 
@@ -35,6 +35,8 @@ type OutsidePage =
 export function outsidePage(pathname: string): OutsidePage | undefined {
   const under = (base: string) => pathname === base || pathname.startsWith(`${base}/`);
   if (pathname === '/inbox') return ['Shell', 'needsYou'];
+  if (pathname === '/issues') return ['Shell', 'issues'];
+  if (pathname === '/pulls') return ['Shell', 'pulls'];
   if (under('/library')) return ['Shell', 'library'];
   if (pathname === '/projects') return ['Shell', 'allProjects'];
   if (pathname === '/compare') return ['Navigation', 'compare'];
@@ -63,7 +65,7 @@ export function TopbarPath({
   /** The open project once known, from the sidebar or the route's own data. */
   project?: ProjectSummary | undefined;
   pageTitle: string;
-  sessions: readonly WorkSession[];
+  sessions: readonly ListedSession[];
   runs: readonly RunSummary[];
   /** The open session: the path then ends in its menu. */
   sessionId?: string | undefined;
@@ -142,7 +144,7 @@ function ParentCrumb({
   parent,
   onOpen,
 }: {
-  parent: WorkSession;
+  parent: ListedSession;
   onOpen: (sessionId: string) => void;
 }) {
   const n = useTranslations('Navigation');

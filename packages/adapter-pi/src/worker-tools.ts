@@ -49,9 +49,9 @@ export const TOOL_TEXT: Record<WorkerTool, string> = {
   write_artifact:
     'Save your output text as a new immutable version. Returns its artifactVersionId.',
   list_files:
-    'List files under a relative folder (default: the root) of the session working copy, or of the project source folder when this session works there directly. Returns paths and sizes. Set query to one line of text to return only UTF-8 files that contain it. Paths stay inside that folder.',
+    'List relative paths and sizes in the session folder. A one-line query filters UTF-8 files. For the first 20 hits, match.offset starts the match for read_file and match.line is one-based. Search grants no edit evidence.',
   read_file:
-    'Read a UTF-8 file in the session working copy, or in the project source folder when this session works there directly. Ranges are at most 8192 Unicode characters. offset is zero-based, and nextOffset locates the next range. Read all ranges of the current file before replacing it; use read_hashline for line-based edits.',
+    'Read UTF-8 in the session folder by relative path, up to 8192 Unicode characters from zero-based offset. Use nextOffset to continue. Read all ranges at one version before replacing the file. Use read_hashline for line-based edits.',
   write_file:
     'Create or replace a UTF-8 text file by relative path. An existing file must be read first; if it changed since, the write is refused.',
   delete_file: 'Delete a file you have read, by relative path.',

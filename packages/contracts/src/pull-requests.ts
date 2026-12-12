@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { GitHubRepository } from './attachments.ts';
 import { Identifier } from './ids.ts';
 import { PrBlockDigest, PrBodyWriteState, PrOpenVia, PrSummaryOrigin } from './pr-body.ts';
 
@@ -17,6 +18,7 @@ export const ReviewPrOrigin = z.strictObject({
 export type ReviewPrOrigin = z.infer<typeof ReviewPrOrigin>;
 
 export const CreatePrReviewSessionRequest = z.strictObject({
+  expectedRepository: GitHubRepository.optional(),
   commandId: Identifier,
   number: z.int().positive(),
 });

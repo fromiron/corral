@@ -41,6 +41,8 @@ import {
   GitCommitPageQuery,
   GitComparisonQuery,
   GitDiffRequest,
+  GitHubDetailQuery,
+  GitHubWorkQuery,
   GitOid,
   GitRefPageQuery,
   GitShipQuery,
@@ -104,6 +106,7 @@ import {
   TeamAssistantRequest,
   TextAttachments,
   TrustSharedConfig,
+  UsageQuery,
   WholeCopyApply,
   WorkspaceTarget,
   WorktreeCleanupSettings,
@@ -211,6 +214,7 @@ import { ResultBundles, ResultRefusal } from './files/run-result-bundle.ts';
 import { type ChangeScope, WorkspaceError, WorkspaceService } from './files/service.ts';
 import { COMMIT_MESSAGE_PROMPT, proposedCommitMessage } from './files/user-git-commit-message.ts';
 import { WholeCopyPlanner } from './files/whole-copy-plan.ts';
+import { GitHubWork } from './github-work.ts';
 import { McpCredentials } from './harness/mcp-credentials.ts';
 import { McpService } from './harness/mcp-service.ts';
 import { registerHarnessRoutes } from './harness/routes.ts';
@@ -242,6 +246,7 @@ import {
 } from './models/index.ts';
 import { ProviderQuota, type ProviderQuotaReaders } from './models/provider-quota.ts';
 import type { TeamOperationResult } from './models/registry.ts';
+import { usageSummary } from './models/usage-summary.ts';
 import { PermissionSettings, registerPermissionSettings } from './permission-settings.ts';
 import type { DesktopPreviewBrowser } from './preview/desktop-channel.ts';
 import { registerPreviewRoutes } from './preview/routes.ts';
@@ -2272,6 +2277,17 @@ async function createCorralServer(
         : run;
     }),
   );
+  app.get('/api/v1/usage-summary', async (request, reply) => {
+    const query = UsageQuery.safeParse(request.query);
+    if (!query.success) return fail(reply, 'SCHEMA_INVALID', 'invalid usage window');
+    const report = await usageSummary(
+      db,
+      query.data,
+      now(),
+      () => reply.raw.destroyed || request.raw.aborted,
+    );
+    return reply.header('Cache-Control', 'no-store').send(report);
+  });
   app.get('/api/v1/model-attempts', async (request, reply) => {
     const query = z
       .strictObject({
@@ -3532,6 +3548,34 @@ async function createCorralServer(
     const inspection = await prImages.inspectDestination(id);
     return { config: inspection.config, inspection };
   };
+  const githubWork = new GitHubWork({
+    gh,
+    now,
+    project: githubProject,
+    projects: () => corrals.listProjects(),
+    sessions: (id) => corrals.listSessions(id),
+  });
+  app.get('/api/v1/github/work', async (request, reply) => {
+    const query = GitHubWorkQuery.safeParse(request.query);
+    if (!query.success) return fail(reply, 'SCHEMA_INVALID', 'invalid GitHub work query');
+    const result = await githubWork.list(query.data);
+    return result ?? fail(reply, 'SCHEMA_INVALID', 'unknown repository');
+  });
+  app.get<ProjectParams>('/api/v1/projects/:projectId/github-item', async (request, reply) => {
+    const query = GitHubDetailQuery.safeParse(request.query);
+    if (!query.success) return fail(reply, 'SCHEMA_INVALID', 'invalid GitHub item query');
+    const result = await githubWork.detail(request.params.projectId, query.data);
+    if (!result) return fail(reply, 'REVISION_CONFLICT', 'The linked repository changed');
+    return result.ok
+      ? result.detail
+      : fail(
+          reply,
+          result.code,
+          result.message,
+          undefined,
+          'reason' in result ? result.reason : undefined,
+        );
+  });
   app.get<ProjectParams>('/api/v1/projects/:projectId/pull-requests', async (request, reply) => {
     const { projectId } = request.params;
     if (!projectExists(projectId)) return fail(reply, 'TARGET_NOT_FOUND', 'no such project');
@@ -4430,6 +4474,26 @@ async function createCorralServer(
       bundles.read(request.params.sessionId, request.params.runId),
     ),
   );
+  type CheckDiff = { Params: { sessionId: string; runId: string; verificationId: string } };
+  app.get<CheckDiff>(
+    '/api/v1/sessions/:sessionId/runs/:runId/checks/:verificationId/changes',
+    guarded(async (request: FastifyRequest<CheckDiff>, reply) => {
+      const query = z
+        .strictObject({
+          path: z
+            .string()
+            .min(1)
+            .max(4096)
+            .regex(/^[^\0]+$/)
+            .optional(),
+        })
+        .safeParse(request.query);
+      if (!query.success) return fail(reply, 'SCHEMA_INVALID', 'invalid check comparison');
+      const { sessionId, runId, verificationId } = request.params;
+      reply.header('cache-control', 'no-store');
+      return bundles.changesSinceCheck(sessionId, runId, verificationId, query.data.path);
+    }),
+  );
   app.post<SessionParams>(
     '/api/v1/sessions/:sessionId/decisions',
     guarded(async (request, reply) => {
@@ -4700,6 +4764,14 @@ async function createCorralServer(
     '/api/v1/sessions',
     async (request, reply) => {
       const projectId = request.query.projectId;
+      if (request.query.view === 'navigation' || request.query.view === 'inventory') {
+        if (projectId !== undefined)
+          return fail(reply, 'SCHEMA_INVALID', 'workspace inventory cannot take a project filter');
+        reply.header('Cache-Control', 'private, no-store');
+        if (request.query.view === 'inventory') return signals.inventory();
+        await sessionTriage.refreshList();
+        return signals.navigation();
+      }
       if (request.query.view === 'sidebar') {
         if (projectId && !projectExists(projectId))
           return fail(reply, 'TARGET_NOT_FOUND', 'Project not found.');

@@ -1315,6 +1315,76 @@ describe('file broker', () => {
       s.db.close();
     }
   });
+  it('counts only the lines returned by Pi read and joins them with matching Unicode ranges', async () => {
+    const s = await setup();
+    try {
+      const root = s.service.copyOf('session_1')!.worktree;
+      const path = 'range.txt';
+      writeFileSync(join(root, path), '\ufeffA🙂\r\n둘\r\nlast');
+      await s.call('read', { path, offset: 2, limit: 1 });
+      const replace = () => s.call('write_file', { path, text: 'now covered' });
+      await expect(replace()).rejects.toThrow(/read/);
+      expect(await s.call('read_file', { path, offset: 0, limit: 4 })).toMatchObject({
+        text: 'A🙂\r\n',
+        nextOffset: 4,
+        complete: false,
+      });
+      await expect(replace()).rejects.toThrow(/read/);
+      expect(await s.call('read_file', { path, offset: 7 })).toMatchObject({
+        text: 'last',
+        nextOffset: null,
+        complete: false,
+      });
+      await replace();
+      expect(readFileSync(join(root, path), 'utf8')).toBe('now covered');
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+  it('leaves unshown lines beyond the Pi display limit unread even below 8192 characters', async () => {
+    const s = await setup();
+    try {
+      const root = s.service.copyOf('session_1')!.worktree;
+      for (const [path, body] of [
+        ['lines.txt', 'a\n'.repeat(2000) + 'tail'],
+        ['bytes.txt', '🙂'.repeat(8000) + '\n' + 'x'.repeat(22000)],
+      ] as const) {
+        writeFileSync(join(root, path), body);
+        await s.call('read', { path });
+        await expect(s.call('write_file', { path, text: 'replace' })).rejects.toThrow(/read/);
+        await s.call('read', { path, offset: path === 'lines.txt' ? 2001 : 2 });
+        await s.call('write_file', { path, text: 'covered' });
+      }
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+  it('locates the first search match without granting file read evidence', async () => {
+    const s = await setup();
+    try {
+      const root = s.service.copyOf('session_1')!.worktree;
+      const path = 'search.txt';
+      const before = '한🙂İ\r\n' + 'a'.repeat(9500) + '\n  ';
+      const text = before + 'FiNdMe\nfindme';
+      writeFileSync(join(root, path), '\ufeff' + text);
+      const result = await s.call('list_files', { query: 'findme' });
+      const offset = Array.from(before).length;
+      expect(result.files).toEqual([
+        { path, bytes: Buffer.byteLength('\ufeff' + text), match: { line: 3, offset } },
+      ]);
+      await expect(s.call('write_file', { path, text: 'unread' })).rejects.toThrow(/read/);
+      expect(await s.call('read_file', { path, offset, limit: 6 })).toMatchObject({
+        text: 'FiNdMe',
+        nextOffset: offset + 6,
+        complete: false,
+      });
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
   it('paged file reads do not authorize replacing unread content', async () => {
     const s = await setup();
     try {
@@ -2265,6 +2335,75 @@ describe('file broker', () => {
     expect(s.service.lspProposals('session_1')).toEqual([]);
     expect(readFileSync(join(s.root, 'a.txt'), 'utf8')).toBe('one\n');
     s.db.close();
+  });
+  it('uses the selected language server for symbols, then addresses the actual source without granting writes', async () => {
+    const s = await lspSetup();
+    try {
+      const text = '\ufeff//🙂\r\nclass Cart {\r\n  total() { return 1 }\r\n}\r\n';
+      writeFileSync(join(s.root, 'a.txt'), text);
+      const input = {
+        ...s.input,
+        query: { operation: 'symbols' as const, path: 'a.txt', serverId: 'fixture', query: 'TOT' },
+      };
+      const plan = await s.service.planLsp(input, s.cancellation);
+      const report = await s.service.runLsp(input, plan, plan.fingerprint, s.cancellation);
+      expect(report).toMatchObject({
+        operation: 'symbols',
+        source: { path: 'a.txt', sha256: createHash('sha256').update(text).digest('hex') },
+        result: {
+          kind: 'symbols',
+          symbols: [
+            {
+              name: 'total',
+              kind: 'Method',
+              container: 'Cart',
+              position: { line: 2, character: 2 },
+              offset: 21,
+              endOffset: 41,
+            },
+          ],
+        },
+        truncated: false,
+      });
+      await expect(s.call('write_file', { path: 'a.txt', text: 'unread' })).rejects.toThrow(/read/);
+      if (report.result.kind !== 'symbols') throw Error('missing symbols');
+      const target = report.result.symbols[0]!;
+      const page = await s.call('read_file', {
+        path: 'a.txt',
+        offset: target.offset,
+        limit: target.endOffset - target.offset,
+      });
+      expect(page.text).toBe('total() { return 1 }');
+      await expect(s.call('write_file', { path: 'a.txt', text: 'partial' })).rejects.toThrow(
+        /read/,
+      );
+      await expect(
+        s.service.planLsp(
+          { ...input, query: { ...input.query, serverId: 'not-selected' } },
+          s.cancellation,
+        ),
+      ).rejects.toThrow(/selected|registered/);
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+  it('rejects a symbol selection outside the declared range', async () => {
+    const s = await lspSetup('bad_symbols');
+    try {
+      writeFileSync(join(s.root, 'a.txt'), 'header\nclass\nvalue\nother\n');
+      const input = {
+        ...s.input,
+        query: { operation: 'symbols' as const, path: 'a.txt', serverId: 'fixture' },
+      };
+      const plan = await s.service.planLsp(input, s.cancellation);
+      await expect(s.service.runLsp(input, plan, plan.fingerprint, s.cancellation)).rejects.toThrow(
+        /selection/,
+      );
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
   });
   it('LSP results are relative, pinned and do not create agent write evidence for returned locations', async () => {
     const s = await lspSetup('other_file');

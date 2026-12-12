@@ -29,6 +29,53 @@ export function latestChecks(checks: readonly BundleCheck[]): BundleCheck[] {
   return [...latest.values()];
 }
 
+export function checkCoverage(
+  bundle: Pick<RunResultBundle, 'checks' | 'checkQueue' | 'changes' | 'source'>,
+) {
+  const earlier = new Map<string, BundleCheck>();
+  const ended = new Map<string, BundleCheck>();
+  const interrupted = new Set<string>();
+  const staged = new Set(
+    bundle.checkQueue.filter((item) => item.state !== 'skipped').map((item) => item.commandId),
+  );
+  for (const check of bundle.checks) {
+    const id = check.commandId;
+    if (!check.matchesFinalTree) {
+      if (
+        (bundle.source === 'worktree' || bundle.source === 'pr_review') &&
+        bundle.changes.kind === 'snapshot' &&
+        check.tree !== bundle.changes.to &&
+        check.match === 'run' &&
+        check.state === 'completed'
+      )
+        earlier.set(id, check);
+      continue;
+    }
+    if (check.state === 'cancelled' || check.state === 'error') {
+      interrupted.add(id);
+    } else if (check.state === 'running' || check.state === 'queued') {
+      staged.add(id);
+    } else if (check.state === 'completed') {
+      ended.set(id, check);
+      interrupted.delete(id);
+    }
+  }
+  for (const id of ended.keys()) earlier.delete(id);
+  for (const id of staged) interrupted.delete(id);
+  const checked = [...ended.values()].filter(
+    (check) => !interrupted.has(check.commandId) && !staged.has(check.commandId),
+  );
+  return {
+    earlier: [...earlier.values()],
+    incomplete: interrupted.size,
+    pass: checked.filter((check) => check.verdict === 'pass').length,
+    fail: checked.filter((check) => check.verdict === 'fail').length,
+    inconclusive: checked.filter(
+      (check) => check.verdict === 'not_evaluated' || check.verdict === 'inconclusive',
+    ).length,
+  };
+}
+
 type SessionReview = NonNullable<RunResultBundle['sessionReview']>;
 
 export interface ReviewNeeds {

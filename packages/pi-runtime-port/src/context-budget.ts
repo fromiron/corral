@@ -55,10 +55,7 @@ export function sessionBoundResources<T extends DiscoveryEntry>(
   limit: number | undefined,
   resources: T[],
 ): T[] | undefined {
-  if (!limit) return undefined;
-  const library = resources.filter(isLibraryDiscoveryEntry);
-  if (!library.length || contextTextTokens(JSON.stringify(library)) <= limit * 0.15)
-    return undefined;
+  if (!limit || !resources.some(isLibraryDiscoveryEntry)) return undefined;
   return resources.filter((r) => !isLibraryDiscoveryEntry(r));
 }
 

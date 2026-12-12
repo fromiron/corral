@@ -117,6 +117,111 @@ const open = async (view: HTMLElement) => {
   await act(async () => line(view)?.click());
   await act(async () => {});
 };
+const evaluated: NonNullable<RunResultBundle['verdict']> = {
+  runStatus: 'succeeded',
+  retriedBeforeSuccess: false,
+  unresolvedToolFailures: 0,
+  changedFilesCount: 2,
+  checks: { kind: 'evaluated', passed: 1, evaluatedTotal: 1, unconfiguredSiblings: 0 },
+  usageCompleteness: 'complete',
+  evidenceAuthority: 'host_verified',
+  nextAction: 'review_changes',
+};
+const earlier = bundleCheck('payment', 'pass', {
+  verificationId: 'earlier',
+  matchesFinalTree: false,
+  tree: 'a'.repeat(40),
+  qualifiesForRunEnd: false,
+});
+it('separates older-only checks from checks on the end tree and leaves the comparison closed', async () => {
+  const workspaces = {
+    ...server(async () =>
+      resultBundle({ verdict: evaluated, checks: [earlier, bundleCheck('lint', 'pass')] }),
+    ),
+    changesSinceCheck: vi.fn(),
+  };
+  const { container } = await mount(workspaces);
+  expect(line(container)?.textContent).toContain('RunVerdict.earlierOnly{"count":1}');
+  expect(line(container)?.textContent).not.toContain('RunVerdict.passed');
+  expect(container.textContent).toContain('RunVerdict.sinceCheck');
+  expect(workspaces.changesSinceCheck).not.toHaveBeenCalled();
+});
+it('a later check of the same command on the end tree replaces the earlier-only warning', async () => {
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({ verdict: evaluated, checks: [earlier, bundleCheck('payment', 'pass')] }),
+    ),
+  );
+  expect(line(container)?.textContent).toContain('RunVerdict.passed');
+  expect(container.textContent).not.toContain('RunVerdict.sinceCheck');
+  expect(container.textContent).not.toContain('RunVerdict.earlierOnly');
+});
+it('keeps a cancelled recheck visible even though the last completed check passed', async () => {
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({
+        verdict: evaluated,
+        checks: [
+          bundleCheck('payment', 'pass'),
+          bundleCheck('payment', 'not_evaluated', { state: 'cancelled', verificationId: 'again' }),
+        ],
+      }),
+    ),
+  );
+  expect(line(container)?.textContent).toContain('RunVerdict.incomplete{"count":1}');
+  expect(line(container)?.textContent).not.toContain('RunVerdict.passed');
+});
+it('never describes an unavailable end snapshot as changed since the check', async () => {
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({
+        verdict: { ...evaluated, checks: { kind: 'not_run' } },
+        checks: [earlier],
+        changes: { kind: 'unavailable', reason: 'snapshot_missing' },
+      }),
+    ),
+  );
+  expect(line(container)?.textContent).toContain('RunVerdict.noCheckRecord');
+  expect(container.textContent).not.toContain('RunVerdict.sinceCheck');
+  expect(container.textContent).not.toContain('RunVerdict.earlierOnly');
+});
+it('links a meeting criterion to its dissent with the exact handoff wording, preserving the brief action', async () => {
+  const workspaces = server(async () =>
+    resultBundle({
+      criteria: {
+        versionId: 'edited',
+        candidateVersionId: null,
+        latestVerdict: null,
+        source: {
+          sessionId: 'planning',
+          title: 'Checkout',
+          deleted: false,
+          items: [{ itemId: 'how_many', original: 'One notice per request' }],
+        },
+        rows: [
+          {
+            index: 1,
+            text: 'One notice per attempt',
+            meetingItemId: 'how_many',
+            meetingDissentCardIds: ['dissent_1'],
+            linkedChecks: [],
+            reviewFindings: [],
+            counterFindings: [],
+          },
+        ],
+      },
+    }),
+  );
+  const { container, onOpenBrief } = await mount(workspaces);
+  await open(container);
+  const criteria = container.querySelector('[data-testid="run-result-criteria"]');
+  expect(criteria?.querySelector('a')?.getAttribute('href')).toContain('card=dissent_1');
+  expect(criteria?.querySelector('details')?.textContent).toContain('One notice per request');
+  await act(async () =>
+    criteria?.querySelector<HTMLButtonElement>('[data-criterion="1"]')?.click(),
+  );
+  expect(onOpenBrief).toHaveBeenCalledWith(1);
+});
 const fileRows = (view: HTMLElement) => [
   ...view.querySelectorAll<HTMLElement>('[data-testid="run-result-files"] [data-review-file]'),
 ];

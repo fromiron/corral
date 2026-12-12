@@ -286,6 +286,33 @@ export function qualifiedEndCheck(
     )
   )
     return null;
+  const binding = boundCheckTarget(db, row, projection, r);
+  if (!binding) return null;
+  return {
+    verificationId: r.verificationId,
+    commandId: r.commandId,
+    configRevision: r.configRevision,
+    fingerprint: r.fingerprint,
+    tree: r.tree,
+    verdict: r.verdict,
+    executionId: owner.executionId,
+    attemptNo: owner.attemptNo,
+    effectId: owner.effectId,
+    ...binding,
+  };
+}
+
+export function boundCheckTarget(
+  db: Db,
+  row: RunEvidenceRow,
+  projection: RunProjection,
+  r: VerificationReport,
+) {
+  const { owner } = r;
+  if (owner.kind !== 'execution' || owner.runId !== row.run_id || r.sessionId !== row.session_id)
+    return null;
+  const execution = projection.executions[owner.executionId];
+  if (!execution || execution.attemptNo !== owner.attemptNo) return null;
   const target = row.target_json && (JSON.parse(row.target_json) as WorkspaceTarget);
   if (!target || !row.copy_identity) return null;
   const recorded = db
@@ -308,19 +335,7 @@ export function qualifiedEndCheck(
     canonicalJson(execution.workspaceRef ?? workspaceRef) !== canonicalJson(workspaceRef)
   )
     return null;
-  return {
-    verificationId: r.verificationId,
-    commandId: r.commandId,
-    configRevision: r.configRevision,
-    fingerprint: r.fingerprint,
-    tree: r.tree,
-    verdict: r.verdict,
-    executionId: owner.executionId,
-    attemptNo: owner.attemptNo,
-    effectId: owner.effectId,
-    workspaceRef,
-    copyGeneration: target.copyGeneration,
-  };
+  return { workspaceRef, copyGeneration: target.copyGeneration };
 }
 
 export class RunEndEvidence {

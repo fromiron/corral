@@ -1,5 +1,12 @@
-import { openConversationDetails, openProject, openTextSearch, requestBox } from '../workbench.ts';
+import {
+  newConversation,
+  openConversationDetails,
+  openProject,
+  openTextSearch,
+  requestBox,
+} from '../workbench.ts';
 import { expect, test } from './harness.ts';
+import { seedWorkspace } from './seed-workspace.ts';
 
 test('sidebar reentry opens the conversation and search highlights its exact message over a remembered panel', async ({
   page,
@@ -118,9 +125,7 @@ test('renaming the active session updates the document title and the path keeps 
   expect(corral.errors).toEqual([]);
 });
 
-// The session tab strip was removed before the redesign (18bc4e25), while workbench.md
-// (범위와 연속성) still says the active session tab stays in view. Kept as the behavior to decide on.
-test.fixme('the active session tab stays in view when the tab strip overflows', async ({
+test('the active session tab stays in view when the tab strip overflows', async ({
   page,
   corral,
 }) => {
@@ -141,10 +146,14 @@ test.fixme('the active session tab stays in view when the tab strip overflows', 
     localStorage.setItem('corral:session-tabs:v1', JSON.stringify(tabs));
     return tabs.at(-1)?.sessionId;
   });
+  seedWorkspace(corral, (db) => {
+    db.prepare("UPDATE work_sessions SET pinned=1 WHERE title LIKE 'Overflow session %'").run();
+  });
   await corral.open(`/sessions/${activeId}`);
   const tabs = page.getByRole('navigation', { name: 'Session tabs', exact: true });
   const activeTab = tabs.locator('a[aria-current="page"]');
-  await expect(activeTab).toBeInViewport();
+  await expect(tabs.getByRole('link')).toHaveCount(18);
+  await expect(activeTab).toBeInViewport({ ratio: 0.98 });
   await tabs.evaluate((element) => {
     element.scrollLeft = 0;
   });
@@ -159,5 +168,190 @@ test.fixme('the active session tab stays in view when the tab strip overflows', 
   await expect(activeTab).toHaveText('Renamed active session');
   await expect(activeTab).toBeInViewport();
   await page.setViewportSize({ width: 780, height: 800 });
-  await expect(activeTab).toBeInViewport();
+  await expect(activeTab).toBeInViewport({ ratio: 0.98 });
+  await page.setViewportSize({ width: 360, height: 760 });
+  await expect(activeTab).toBeInViewport({ ratio: 0.98 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole('button', { name: 'Open conversations', exact: true }).click();
+  const menu = page.getByRole('menu', { name: 'Open conversations' });
+  await expect(menu.getByRole('menuitemradio')).toHaveCount(18);
+  await menu
+    .getByRole('menuitemradio', { name: 'Overflow session 0, My project', exact: true })
+    .click();
+  await expect(activeTab).toHaveText('Overflow session 0');
+  await expect(activeTab).toBeInViewport({ ratio: 0.98 });
+  await activeTab.press('End');
+  await expect(
+    tabs.getByRole('link', { name: 'Renamed active session, My project' }),
+  ).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(activeTab).toHaveText('Renamed active session');
+  await expect(activeTab).toBeInViewport({ ratio: 0.98 });
+  expect(corral.errors).toEqual([]);
+});
+
+test('recent tabs keep separate drafts and keyboard focus across projects, reloads and closing', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/projects');
+  const time = '2026-12-11T08:15:00.000Z';
+  seedWorkspace(corral, (db) => {
+    db.prepare(
+      "INSERT INTO projects (id,name,description,revision,created_at,updated_at,archived_at) VALUES('beta','Paper Street','',1,?,?,NULL)",
+    ).run(time, time);
+    const insert = db.prepare(
+      "INSERT INTO work_sessions (id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES(?,?,NULL,?,'',0,1,?,?,?,'[]')",
+    );
+    insert.run('session_a', 'default', 'Notes', time, time, null);
+    insert.run('session_b', 'beta', 'Notes', time, time, null);
+    insert.run('session_c', 'beta', 'Layout', time, time, null);
+    insert.run('session_d', 'beta', 'Archived', time, time, time);
+  });
+  await page.evaluate(() => {
+    localStorage.setItem(
+      'corral:session-tabs:v1',
+      JSON.stringify([
+        null,
+        { sessionId: 'session_a', href: '/sessions/session_b?settings=models' },
+        { sessionId: 'session_d', href: '/sessions/session_d' },
+        { sessionId: 'session_lost', href: 'https://example.org/' },
+      ]),
+    );
+  });
+  await corral.open('/sessions/session_a');
+  const tabs = page.getByRole('navigation', { name: 'Session tabs', exact: true });
+  const current = tabs.locator('a[aria-current="page"]');
+  const side = page.getByTestId('app-sidebar');
+  const request = requestBox(page);
+  await expect(tabs.getByRole('link')).toHaveCount(1);
+  await request.fill('Only in My project');
+  await tabs.getByRole('button', { name: 'Pin Notes, My project', exact: true }).click();
+  await expect(tabs.getByRole('button', { name: 'Unpin Notes, My project' })).toBeVisible();
+  await side.locator('[data-session-row] a[href^="/sessions/session_b"]').click();
+  await expect(request).toHaveValue('');
+  await request.fill('Only in Paper Street');
+  await side
+    .locator('[data-session-row="session_b"]')
+    .getByRole('button', { name: 'Actions for Notes' })
+    .click();
+  await page.getByRole('menuitem', { name: 'Pin', exact: true }).click();
+  await expect(tabs.getByRole('button', { name: 'Unpin Notes, Paper Street' })).toBeVisible();
+  await side.getByText('Layout', { exact: true }).click();
+  await expect(current).toContainText('Layout');
+  await page.reload();
+  await expect(tabs.getByRole('link')).toHaveCount(3);
+  const first = tabs.getByRole('link', { name: 'Notes, My project', exact: true });
+  const second = tabs.getByRole('link', { name: 'Notes, Paper Street', exact: true });
+  await expect(first).toHaveAttribute('href', '/sessions/session_a');
+  await current.press('Home');
+  await expect(first).toBeFocused();
+  await first.press('ArrowRight');
+  await expect(second).toBeFocused();
+  await expect(current).toContainText('Layout');
+  await second.press('Enter');
+  await expect(request).toHaveValue('Only in Paper Street');
+  await request.press('Home');
+  for (const _ of 'Only') await request.press('Shift+ArrowRight');
+  await first.click();
+  await expect(request).toHaveValue('Only in My project');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(tabs.getByRole('link')).toHaveCount(2);
+  await expect(first).toHaveAttribute('aria-current', 'page');
+  await first.press('Delete');
+  await expect(first).toHaveAttribute('aria-current', 'page');
+  await expect(tabs.getByRole('button', { name: /^Close / })).toHaveCount(0);
+  await second.press('Enter');
+  await expect(request).toHaveValue('Only in Paper Street');
+  await expect
+    .poll(() =>
+      request.evaluate((node: HTMLTextAreaElement) => [node.selectionStart, node.selectionEnd]),
+    )
+    .toEqual([0, 4]);
+  await expect(request).toBeFocused();
+  await page.keyboard.type('Just');
+  await expect(request).toHaveValue('Just in Paper Street');
+  await tabs.getByRole('button', { name: 'Unpin Notes, My project' }).click();
+  await expect(first).toHaveCount(0);
+  await expect(current).toHaveAttribute('href', '/sessions/session_b');
+  await tabs.getByRole('button', { name: 'Unpin Notes, Paper Street' }).click();
+  await expect(tabs.getByRole('button', { name: 'Close Notes, Paper Street' })).toBeVisible();
+  await current.press('Delete');
+  await expect(page).toHaveURL(/\/projects\/beta$/);
+  await expect(tabs).toHaveCount(0);
+  await side.locator('[data-session-row] a[href^="/sessions/session_a"]').click();
+  await expect(request).toHaveValue('Only in My project');
+  await request.press('Home');
+  for (const _ of 'Only') await request.press('Shift+ArrowRight');
+  await side.getByText('Layout', { exact: true }).click();
+  await expect(current).toContainText('Layout');
+  await expect(tabs.getByRole('link')).toHaveCount(1);
+  await page.evaluate(() => {
+    const key = 'corral:session-draft:session_a';
+    const saved = JSON.parse(localStorage.getItem(key) ?? '{}');
+    localStorage.setItem(key, JSON.stringify({ ...saved, text: 'Also in My project' }));
+  });
+  await side.locator('[data-session-row] a[href="/sessions/session_a"]').click();
+  await expect(request).toHaveValue('Also in My project');
+  await expect(request).toBeFocused();
+  expect(
+    await request.evaluate((box: HTMLTextAreaElement) => box.selectionStart === box.selectionEnd),
+  ).toBe(true);
+  await side.getByText('Layout', { exact: true }).click();
+  await expect(current).toContainText('Layout');
+  const nav = page.getByRole('navigation', { name: 'Workspace navigation' });
+  for (const screen of ['Issues', 'Pull requests', 'Library', 'Needs you']) {
+    await nav.getByRole('link', { name: screen, exact: true }).click();
+    await expect(tabs.getByRole('link')).toHaveCount(1);
+    await expect(current).toHaveCount(0);
+    await expect(tabs.getByRole('link', { name: 'Layout, Paper Street' })).toBeVisible();
+  }
+  await page.reload();
+  await expect(tabs.getByRole('link')).toHaveCount(1);
+  await tabs.getByRole('button', { name: 'Close Layout, Paper Street' }).click();
+  await expect(tabs).toHaveCount(0);
+  await expect(page).toHaveURL(/\/inbox$/);
+  expect(corral.server.coordinator.listRuns()).toEqual([]);
+  expect(corral.errors).toEqual([]);
+});
+
+test('a rejected pin keeps the new server title, draft and actual pin state', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/projects/default');
+  await newConversation(page);
+  const path = new URL(page.url()).pathname;
+  const tabs = page.getByRole('navigation', { name: 'Session tabs' });
+  const pin = tabs.getByRole('button', { name: /^Pin / });
+  await expect(pin).toBeVisible();
+  await requestBox(page).fill('Keep this unsent');
+  let writes = 0;
+  await page.route('**/api/v1' + path, async (route) => {
+    if (route.request().method() === 'PATCH') {
+      writes++;
+      if (writes === 1) {
+        const updated = await route.fetch({
+          postData: {
+            expectedRevision: route.request().postDataJSON().expectedRevision,
+            title: 'Revised elsewhere',
+          },
+        });
+        expect(updated.ok()).toBe(true);
+      }
+    }
+    await route.continue();
+  });
+  await pin.click();
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'Could not change the pin' }),
+  ).toBeVisible();
+  await expect(
+    tabs.getByRole('button', { name: 'Pin Revised elsewhere, My project' }),
+  ).toBeVisible();
+  await expect(requestBox(page)).toHaveValue('Keep this unsent');
+  expect(writes).toBe(1);
+  const latest = await page.request.get(corral.server.url + '/api/v1' + path);
+  expect(await latest.json()).toMatchObject({ pinned: false, title: 'Revised elsewhere' });
+  expect(corral.server.coordinator.listRuns()).toHaveLength(0);
 });

@@ -2,6 +2,51 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "properties": {
+    "criteriaSource": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "deleted": {
+          "type": "boolean"
+        },
+        "items": {
+          "minItems": 1,
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "itemId": {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+              },
+              "original": {
+                "type": "string",
+                "maxLength": 4000
+              }
+            },
+            "required": [
+              "itemId"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "sessionId",
+        "title",
+        "deleted",
+        "items"
+      ],
+      "additionalProperties": false
+    },
     "reviewComparison": {
       "type": "object",
       "properties": {

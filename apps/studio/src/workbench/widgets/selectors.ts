@@ -295,6 +295,8 @@ export function selectPresentedPlan(input: {
 }
 
 export interface ContextCall {
+  comparisonKey?: string;
+  certainty?: RunProjection['modelCalls'][string]['certainty'];
   modelCallId: string;
   executionId: string;
   recordedAt: string;
@@ -315,7 +317,45 @@ export interface ContextCall {
   measurementStage?: 'assembled' | 'payload' | 'legacy';
 }
 
+type ContextDelta = { tokens: number; parts: Record<string, number> };
+
+function contextDelta(
+  previous: ContextCall | undefined,
+  current: ContextCall,
+): ContextDelta | undefined {
+  if (
+    !previous ||
+    !current.comparisonKey ||
+    previous.comparisonKey !== current.comparisonKey ||
+    previous.modelCallId === current.modelCallId ||
+    previous.windowTokens !== current.windowTokens ||
+    !current.method ||
+    previous.method !== current.method ||
+    previous.usedTokens == null ||
+    current.usedTokens == null
+  )
+    return;
+  for (const call of [previous, current]) {
+    if (
+      call.measurementStage !== 'payload' ||
+      call.coverage !== 'request' ||
+      call.completeness !== 'complete' ||
+      call.parts.some((p) => p.omission) ||
+      call.parts.reduce((sum, p) => sum + p.tokens, 0) !== call.usedTokens
+    )
+      return;
+  }
+  const delta = new Map<string, number>();
+  for (const part of previous.parts)
+    delta.set(part.category, (delta.get(part.category) ?? 0) - part.tokens);
+  for (const part of current.parts)
+    delta.set(part.category, (delta.get(part.category) ?? 0) + part.tokens);
+  return { tokens: current.usedTokens - previous.usedTokens, parts: Object.fromEntries(delta) };
+}
+
 export interface ContextPresentation {
+  delta?: ContextDelta | undefined;
+  certainty?: ContextCall['certainty'];
   kind: 'messages' | 'request' | 'partial' | 'highest' | 'empty';
   tokens: number | null;
   percent: number | null;
@@ -352,7 +392,12 @@ export function presentContext(input: {
 }): ContextPresentation {
   void input.composerWindow;
   const latest = new Map<string, ContextCall>();
-  for (const call of input.calls) latest.set(call.executionId, call);
+  const previous = new Map<string, ContextCall>();
+  for (const call of input.calls) {
+    const last = latest.get(call.executionId);
+    if (last) previous.set(call.executionId, last);
+    latest.set(call.executionId, call);
+  }
   const executionIds = new Set([...latest.keys(), ...(input.executionIds ?? [])]);
   const blank: ContextPresentation = {
     kind: 'empty',
@@ -414,6 +459,8 @@ export function presentContext(input: {
           : null,
       windowTokens: call.windowTokens,
       awaitingRefresh,
+      certainty: call.certainty,
+      delta: awaitingRefresh ? undefined : contextDelta(previous.get(call.executionId), call),
       providerInput: call.providerInput,
       providerCacheRead: call.providerCacheRead,
       providerOutput: call.providerOutput,

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { MeetingHandoffReceipt } from '@corral/contracts';
+import type { MeetingCriteriaSource } from '@corral/contracts';
 import { expect, it, vi } from 'vitest';
 import {
   criteriaBlock,
@@ -31,15 +31,13 @@ const row = (overrides: Partial<CriterionRow> = {}): CriterionRow => ({
   ...overrides,
 });
 
-const receipt = (overrides: Partial<MeetingHandoffReceipt> = {}) =>
-  ({
-    sourceSessionId: 'meeting_session',
-    targetSessionId: 'session',
-    createdAt: '2026-12-01T10:00:00.000Z',
-    criteria: ['Saving a draft keeps the cursor'],
-    criteriaItemMap: [{ itemId: 'item_1', position: 1 }],
-    ...overrides,
-  }) as MeetingHandoffReceipt;
+const source = (overrides: Partial<MeetingCriteriaSource> = {}): MeetingCriteriaSource => ({
+  sessionId: 'meeting_session',
+  title: 'Editor sync',
+  deleted: false,
+  items: [{ itemId: 'item_1' }],
+  ...overrides,
+});
 
 const table = (container: HTMLElement) => {
   const found = container.querySelector('[data-testid="criteria-table"]');
@@ -135,7 +133,7 @@ it('links a criterion back to the meeting that adopted it, with its dissent', as
   const { container } = await render(
     <CriteriaMatrix
       sessionId="session"
-      meetings={[receipt()]}
+      source={source()}
       block={criteriaBlock({
         rows: [
           row({ meetingItemId: 'item_1' }),
@@ -160,7 +158,7 @@ it('names the dissent, a deleted meeting and a criterion changed during the run'
   const live = await render(
     <CriteriaMatrix
       sessionId="session"
-      meetings={[receipt({ criteria: ['Saving keeps the cursor'] })]}
+      source={source({ items: [{ itemId: 'item_1', original: 'Saving keeps the cursor' }] })}
       block={criteriaBlock({ rows: [dissenting] })}
     />,
   );
@@ -168,11 +166,14 @@ it('names the dissent, a deleted meeting and a criterion changed during the run'
   expect(textOf(link)).toBe('Open the meeting card for criterion 1 Dissent · 2');
   expect(link?.getAttribute('href')).toBe('/sessions/meeting_session?card=card_a');
   expect(textOf(table(live.container))).toContain('Changed during this run');
+  expect(table(live.container).querySelector('details')?.textContent).toContain(
+    'Saving keeps the cursor',
+  );
 
   const deleted = await render(
     <CriteriaMatrix
       sessionId="session"
-      meetings={[receipt({ sourceDeleted: true, sourceTitle: 'Editor sync' })]}
+      source={source({ deleted: true })}
       block={criteriaBlock({ rows: [dissenting] })}
     />,
   );
@@ -187,7 +188,7 @@ it('lets the host draw the end of each criterion row', async () => {
   const { container } = await render(
     <CriteriaMatrix
       sessionId="session"
-      meetings={[receipt()]}
+      source={source()}
       block={criteriaBlock({ rows: [row({ meetingItemId: 'item_1' })] })}
       renderCriterionEnd={(item) => <span data-testid="end">end {item.index}</span>}
     />,

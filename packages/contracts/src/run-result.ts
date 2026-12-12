@@ -6,7 +6,11 @@ import type { RunEvidence, RunObservationLevels } from './evidence.ts';
 import { ContentHash } from './harness.ts';
 import { Identifier } from './ids.ts';
 import type { LspProposalSummary } from './lsp.ts';
-import type { CriteriaMatrixBlock, VisualCapturePair } from './proof-brief.ts';
+import type {
+  CriteriaMatrixBlock,
+  MeetingCriteriaSource,
+  VisualCapturePair,
+} from './proof-brief.ts';
 import type { RecipeStopReason } from './review-recipe.ts';
 import type { RunVerdictSummary } from './verdict.ts';
 import type { VerificationReport } from './verification.ts';
@@ -216,6 +220,7 @@ export interface RunResultBundle {
     qualifiesForRunEnd: boolean;
   })[];
   criteria: Pick<CriteriaMatrixBlock, 'rows' | 'latestVerdict'> & {
+    source?: MeetingCriteriaSource | undefined;
     versionId: string | null;
     candidateVersionId: string | null;
   };

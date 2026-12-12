@@ -1,4 +1,4 @@
-import type { ProjectSummary, WorkSession } from '@corral/core';
+import type { ListedSession, ProjectSummary } from '@corral/core';
 import { useNavigate, useRouter } from '@tanstack/react-router';
 import { useRef } from 'react';
 import { useTranslations } from 'use-intl';
@@ -6,6 +6,7 @@ import { useRegisterCommands } from '../commandRegistry.ts';
 import { desktop } from '../desktop.tsx';
 import { remembered } from '../pages/Workbench.tsx';
 import { shortcutLabel } from '../shortcuts.ts';
+import { sessionIdInPath } from './navigation.ts';
 import { holdRegion, regionOf } from './regionFocus.ts';
 import {
   SIDEBAR_COLLAPSED,
@@ -15,7 +16,7 @@ import {
 } from './sessionOrder.ts';
 
 /** Mod+1–9 opens the current project's Nth session in sidebar order (desktop only). */
-export function useSessionJump(sessions: WorkSession[], projectId: string | undefined) {
+export function useSessionJump(sessions: ListedSession[], projectId: string | undefined) {
   const ts = useTranslations('Shortcuts');
   const tp = useTranslations('CommandPalette');
   const navigate = useNavigate();
@@ -52,11 +53,9 @@ export function useSessionJump(sessions: WorkSession[], projectId: string | unde
   );
 }
 
-const openSession = (path: string) => /^\/sessions\/([^/]+)/.exec(path)?.[1];
-
 export function useSessionStep(
   projects: readonly ProjectSummary[],
-  sessions: WorkSession[],
+  sessions: ListedSession[],
   path: string,
 ) {
   const ts = useTranslations('Shortcuts');
@@ -65,7 +64,7 @@ export function useSessionStep(
   const router = useRouter();
   const current = useRef({ projects, sessions, path });
   current.current = { projects, sessions, path };
-  const here = openSession(path);
+  const here = sessionIdInPath(path);
   const elsewhere = sessions.some(
     (session) => !session.triage?.settled && session.sessionId !== here,
   );
@@ -77,7 +76,7 @@ export function useSessionStep(
         now.sessions,
         remembered<Record<string, boolean>>(SIDEBAR_COLLAPSED, {}),
       ),
-      openSession(now.path),
+      sessionIdInPath(now.path),
       by,
     );
     if (!target) return;
@@ -88,7 +87,7 @@ export function useSessionStep(
         region,
         () =>
           router.state.status === 'idle' &&
-          openSession(router.state.resolvedLocation?.pathname ?? '') === target,
+          sessionIdInPath(router.state.resolvedLocation?.pathname ?? '') === target,
       );
   };
   useRegisterCommands('session-step', [

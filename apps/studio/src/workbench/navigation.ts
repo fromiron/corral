@@ -1,6 +1,8 @@
 import type { ProjectSummary } from '@corral/core';
 import { createContext, useContext } from 'react';
 
+export const sessionIdInPath = (path: string) => /^\/sessions\/([^/]+)/.exec(path)?.[1];
+
 export interface SettingsSearch {
   projectId?: string;
   returnTo?: string;
@@ -10,7 +12,7 @@ export interface SettingsSearch {
 export function workHref(value: unknown): string | undefined {
   if (typeof value !== 'string' || value.length > 2048 || /[\\\r\n]/.test(value)) return;
   if (
-    !/^\/(?:projects(?:\/[^/?#]+)?|sessions\/[^/?#]+(?:\/review)?|corrals\/[^/?#]+\/edit|runs\/[^/?#]+|demo|compare|inbox|library(?:\/(?:teams|agents|skills|templates|resources))?)(?:[?#]|$)/.test(
+    !/^\/(?:projects(?:\/[^/?#]+)?|sessions\/[^/?#]+(?:\/review)?|corrals\/[^/?#]+\/edit|runs\/[^/?#]+|demo|compare|inbox|issues|pulls|library(?:\/(?:teams|agents|skills|templates|resources))?)(?:[?#]|$)/.test(
       value,
     )
   )
@@ -62,6 +64,8 @@ export const SettingsNavigationContext = createContext<{
     ) => import('@tanstack/react-router').ParsedLocation['state'];
   };
   close?: () => void;
+  showUsage?: () => void;
+  showLimits?: (provider: string, trigger: HTMLElement) => void;
   finishFirstModel?: () => Promise<void>;
   selectProject?: (projectId: string) => void;
 }>({

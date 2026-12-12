@@ -32,6 +32,7 @@ import {
   type ComposerDraft,
   joinCarriedAnswer,
   mergeTakenBack,
+  trackDraftSelection,
   writeComposerDraft,
 } from '../../sessionDraft.ts';
 
@@ -329,9 +330,17 @@ export function useComposerDraft({
       setJoinRunId(null);
       setText('');
     };
+    const remember = trackDraftSelection(
+      session.sessionId,
+      input.current,
+      () => draftRevision.current,
+    );
     window.addEventListener(COMPOSER_DRAFT_SENT, sent);
-    return () => window.removeEventListener(COMPOSER_DRAFT_SENT, sent);
-  }, [session.sessionId]);
+    return () => {
+      remember();
+      window.removeEventListener(COMPOSER_DRAFT_SENT, sent);
+    };
+  }, [session.sessionId, input]);
 
   // References restored from a draft are checked once: a result version, run or role that is
   // gone is marked, never swapped for another with the same name.

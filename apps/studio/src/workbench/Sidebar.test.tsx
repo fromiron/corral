@@ -350,30 +350,23 @@ function visibleText(element: Element | null | undefined) {
   return copy.textContent?.trim();
 }
 
-function primaryMenu(container: HTMLElement) {
-  const menus = [...container.querySelectorAll<HTMLElement>('[data-sidebar="content"] ul')];
-  const primary = menus.find((menu) => menu.querySelector('a[href="/inbox"]'));
-  if (!primary) throw new Error('Missing primary menu');
-  return primary;
-}
-
-it('shows exactly the three primary entries without a group name, and drops the old rows', async () => {
+it('keeps global navigation outside the scrolling projects and creates chats in the current project', async () => {
   const container = await mount();
-  const primary = primaryMenu(container);
-  const rows = [...primary.querySelectorAll<HTMLElement>(':scope > [data-sidebar="menu-item"]')];
-  expect(rows.map((row) => visibleText(row.querySelector('a')))).toEqual([
-    'New conversation',
-    'Needs you',
-    'Library',
+  const global = container.querySelector('nav[aria-label="Workspace navigation"]');
+  expect(global).not.toBeNull();
+  const links = [...global!.querySelectorAll('a')];
+  expect(links.map((a) => [visibleText(a), a.getAttribute('href')])).toEqual([
+    ['Chats', '/projects/alpha'],
+    ['Needs you', '/inbox'],
+    ['Issues', '/issues'],
+    ['Pull requests', '/pulls'],
+    ['Library', '/library/teams'],
   ]);
-  expect(rows.map((row) => row.querySelector('a')?.getAttribute('href'))).toEqual([
-    '/projects/alpha',
-    '/inbox',
-    '/library/teams',
-  ]);
-  expect(
-    primary.closest('[data-sidebar="group"]')?.querySelector('[data-sidebar="group-label"]'),
-  ).toBeNull();
+  expect(links[0]?.getAttribute('aria-current')).toBe('page');
+  expect(global?.closest('[data-sidebar="content"]')).toBeNull();
+  expect(global?.textContent).toContain('Settings');
+  const start = container.querySelector('[data-sidebar="content"] a[href="/projects/alpha"]');
+  expect(visibleText(start)).toBe('New conversation');
   const sidebar = container.querySelector('[data-testid="app-sidebar"]');
   for (const removed of ['Pending actions', 'Schedules', 'All projects', 'New project'])
     expect(sidebar?.textContent).not.toContain(removed);
@@ -391,9 +384,7 @@ it('puts the number of Needs you items on its badge, never a count of its own', 
   });
   const needsYou = container.querySelector<HTMLAnchorElement>('a[href="/inbox"]');
   expect(visibleText(needsYou)).toBe('Needs you');
-  const badge = needsYou
-    ?.closest('[data-sidebar="menu-item"]')
-    ?.querySelector('[data-sidebar="menu-badge"]');
+  const badge = needsYou?.querySelector('[aria-hidden="true"][data-count]');
   expect(badge?.textContent).toBe('3');
 });
 
@@ -406,9 +397,7 @@ it('keeps Needs you without a number when it holds nothing, whatever the runs', 
   });
   const needsYou = container.querySelector<HTMLAnchorElement>('a[href="/inbox"]');
   expect(needsYou).not.toBeNull();
-  expect(
-    needsYou?.closest('[data-sidebar="menu-item"]')?.querySelector('[data-sidebar="menu-badge"]'),
-  ).toBeNull();
+  expect(needsYou?.querySelector('[aria-hidden="true"][data-count]')).toBeNull();
 });
 
 it('marks the primary entry for the path active', async () => {
@@ -779,9 +768,9 @@ it('without a model, the header word is the one control that opens model setting
 
 it('names New conversation once: its tooltip holds only the shortcut', async () => {
   const container = await mount();
-  const link = [...primaryMenu(container).querySelectorAll('a')].find(
-    (item) => visibleText(item) === messages.Shell.newConversation,
-  );
+  const link = [
+    ...container.querySelectorAll<HTMLAnchorElement>('[data-sidebar="content"] a'),
+  ].find((item) => visibleText(item) === messages.Shell.newConversation);
   if (!link) throw new Error('Missing New conversation');
   // The kit draws a row's label twice (once hidden, to reserve its bold width).
   const before = occurrences(document.body.textContent ?? '', messages.Shell.newConversation);

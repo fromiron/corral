@@ -1,5 +1,5 @@
 import type { WorkspacesApi } from '@corral/client';
-import type { WorkSession } from '@corral/core';
+import type { ListedSession } from '@corral/core';
 import { MenuItem, SidebarMenuAction, Tooltip } from '@corral/react/components';
 import { CircleCheck } from '@corral/react/icons';
 import { useState } from 'react';
@@ -19,7 +19,7 @@ export function SidebarConversationActions({
     WorkspacesApi,
     'markSessionOpened' | 'markSessionUnread' | 'settleSession' | 'undoSessionSettle'
   >;
-  session: WorkSession;
+  session: ListedSession;
   working?: boolean;
   menu?: boolean;
   onError: (error: unknown) => void;

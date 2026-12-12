@@ -3,31 +3,21 @@ import {
   createRootRouteWithContext,
   createRoute,
   createRouter,
+  lazyRouteComponent,
   notFound,
   redirect,
 } from '@tanstack/react-router';
 import { lazy, Suspense } from 'react';
 import { compareSearch, loadCompareEntry } from './compareEntry.ts';
 import { type DemoTemplateId, demoTemplate } from './demo/templates.ts';
-import { ComparePage } from './pages/compare/ComparePage.tsx';
-import { DemoPage, EditorPage } from './pages/editor/EditorPage.tsx';
-import { HarnessDefaultsPage } from './pages/harness/HarnessDefaultsPage.tsx';
-import { HarnessSettingsPage } from './pages/harness/HarnessSettingsPage.tsx';
-import { McpSettingsPage } from './pages/harness/McpSettingsPage.tsx';
-import { HookSettingsPage, SkillSettingsPage } from './pages/harness/ResourceSettingsPage.tsx';
 import { InboxPage, validateInboxSearch } from './pages/inbox/InboxPage.tsx';
 import { LibraryPage, validateLibrarySearch } from './pages/library/LibraryPage.tsx';
-import { ModelSettingsPage } from './pages/models/ModelSettingsPage.tsx';
-import { ProjectsPage } from './pages/projects/ProjectsPage.tsx';
 import { WorkspacePage } from './pages/projects/WorkspacePage.tsx';
-import { ReplayPage } from './pages/replay/ReplayPage.tsx';
-import { BriefReviewPage, loadBriefReview } from './pages/review/BriefReviewPage.tsx';
 import { NoRunsPage, RunPage } from './pages/run/RunPage.tsx';
-import { SessionPage } from './pages/session/SessionPage.tsx';
-import { ScheduleSettingsPage } from './pages/settings/ScheduleSettingsPage.tsx';
 import { ErrorView, NotFoundView, PageErrorView, RootLayout } from './pages/shell/RootLayout.tsx';
 import { currentProject, projectOfRun } from './projects.ts';
 import type { StudioServices } from './services.tsx';
+import { SessionScreen } from './sessionPageEntry.ts';
 import { WORKSPACE_TEMPLATES } from './templates.ts';
 import {
   type SettingsSearch,
@@ -43,7 +33,6 @@ import {
   validateRunSearch,
   validateSessionSearch,
 } from './workbench/panels/routes.ts';
-import { SettingsContent } from './workbench/SettingsContent.tsx';
 
 export { type SessionSearch, validateSessionSearch } from './workbench/panels/routes.ts';
 
@@ -97,6 +86,17 @@ export const inboxRoute = createRoute({
   path: '/inbox',
   validateSearch: validateInboxSearch,
   component: InboxPage,
+});
+
+export const issuesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/issues',
+  component: lazyRouteComponent(() => import('./pages/github/GitHubPage.tsx'), 'IssuesPage'),
+});
+export const pullsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/pulls',
+  component: lazyRouteComponent(() => import('./pages/github/GitHubPage.tsx'), 'PullsPage'),
 });
 
 /** Library views share the project and the address to return to. */
@@ -159,23 +159,25 @@ export const workspaceRoute = createRoute({
   loader: async ({ context, params }) => {
     const { promptStash, repository } = context.services;
     const inventoryStarted = promptStash.now();
-    const [projects, allCorrals, allRuns, originRepository] = await Promise.all([
-      context.services.repository.listProjects(),
-      context.services.repository.list(),
-      context.services.transport.listRuns(),
-      context.services.automation
-        ? context.services.automation.prImages(params.projectId).then(
-            (images) => images.originRepository,
-            () => null,
-          )
-        : null,
-    ]);
-    // Every project's sessions: in-browser runs find their project through them.
-    const sessionLists = await Promise.all(
-      projects.map((p) => context.services.repository.listSessions(p.projectId)),
-    );
+    const [projects, allCorrals, allRuns, originRepository, inventory, projectSessions] =
+      await Promise.all([
+        context.services.repository.listProjects(),
+        context.services.repository.list(),
+        context.services.transport.listRuns(),
+        context.services.automation
+          ? context.services.automation.prImages(params.projectId).then(
+              (images) => images.originRepository,
+              () => null,
+            )
+          : null,
+        repository.sessionInventory?.(),
+        repository.sessionInventory ? repository.listSessions(params.projectId) : undefined,
+      ]);
+    const sessions =
+      projectSessions ??
+      (await Promise.all(projects.map((p) => repository.listSessions(p.projectId)))).flat();
     const sessionProjects = new Map(
-      sessionLists.flat().map((x) => [x.sessionId, x.projectId] as const),
+      (inventory ?? sessions).map((x) => [x.sessionId, x.projectId] as const),
     );
     void promptStash.sweep({
       live: new Set(sessionProjects.keys()),
@@ -199,7 +201,7 @@ export const workspaceRoute = createRoute({
       runs: allRuns.filter(
         (r) => projectOfRun(r, allCorrals, sessionProjects) === project.projectId,
       ),
-      sessions: sessionLists.flat().filter((x) => x.projectId === project.projectId),
+      sessions: sessions.filter((x) => x.projectId === project.projectId),
       totals: { corrals: allCorrals.length, runs: allRuns.length },
       originRepository,
     };
@@ -213,19 +215,19 @@ export const sessionRoute = createRoute({
   path: '/sessions/$sessionId',
   validateSearch: validateSessionSearch,
   loader: async ({ context, params }) => {
-    const session = await context.services.repository.getSession(params.sessionId);
-    if (!session) throw notFound();
-    const [projects, corrals] = await Promise.all([
+    const [session, projects, corrals] = await Promise.all([
+      context.services.repository.getSession(params.sessionId),
       context.services.repository.listProjects(),
       context.services.repository.list(),
     ]);
+    if (!session) throw notFound();
     return {
       session,
       project: projects.find((p) => p.projectId === session.projectId) ?? null,
       corrals: corrals.filter((c) => c.projectId === session.projectId),
     };
   },
-  component: SessionPage,
+  component: SessionScreen,
 });
 
 /** A session's file changes, checks and writes. */
@@ -246,8 +248,14 @@ export const reviewRoute = createRoute({
 export const briefReviewRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/review/$sessionId',
-  loader: ({ context, params }) => loadBriefReview(context.services, params.sessionId),
-  component: BriefReviewPage,
+  loader: async ({ context, params }) => {
+    const { loadBriefReview } = await import('./pages/review/BriefReviewPage.tsx');
+    return loadBriefReview(context.services, params.sessionId);
+  },
+  component: lazyRouteComponent(
+    () => import('./pages/review/BriefReviewPage.tsx'),
+    'BriefReviewPage',
+  ),
 });
 
 export const projectsRoute = createRoute({
@@ -261,7 +269,7 @@ export const projectsRoute = createRoute({
     ]);
     return { projects, corrals, runs };
   },
-  component: ProjectsPage,
+  component: lazyRouteComponent(() => import('./pages/projects/ProjectsPage.tsx'), 'ProjectsPage'),
 });
 
 export const demoRoute = createRoute({
@@ -282,7 +290,7 @@ export const demoRoute = createRoute({
     if (!result.ok) throw new Error(result.message);
     return { record: result.record, template: template.id };
   },
-  component: DemoPage,
+  component: lazyRouteComponent(() => import('./pages/editor/EditorPage.tsx'), 'DemoPage'),
 });
 
 // The parent stays mounted on first save: row selection, viewport, and an in-flight
@@ -290,7 +298,7 @@ export const demoRoute = createRoute({
 const editorsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/corrals',
-  component: EditorPage,
+  component: lazyRouteComponent(() => import('./pages/editor/EditorPage.tsx'), 'EditorPage'),
 });
 
 export const newEditorRoute = createRoute({
@@ -417,7 +425,6 @@ export const settingsRoute = createRoute({
   beforeLoad: ({ search }) => {
     throw settingsDialog(search.section ?? 'general', search);
   },
-  component: () => <SettingsContent section={settingsRoute.useSearch().section ?? 'general'} />,
 });
 
 export const harnessSettingsRoute = createRoute({
@@ -430,7 +437,6 @@ export const harnessSettingsRoute = createRoute({
       search,
     );
   },
-  component: HarnessSettingsPage,
 });
 
 export const personalDefaultsRoute = createRoute({
@@ -440,7 +446,6 @@ export const personalDefaultsRoute = createRoute({
   beforeLoad: ({ search }) => {
     throw settingsDialog('defaults', search);
   },
-  component: () => <HarnessDefaultsPage scope="personal" />,
 });
 export const projectDefaultsRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -449,7 +454,6 @@ export const projectDefaultsRoute = createRoute({
   beforeLoad: ({ search }) => {
     throw settingsDialog('project-defaults', search);
   },
-  component: () => <HarnessDefaultsPage scope="project" />,
 });
 export const scheduleSettingsRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -458,7 +462,6 @@ export const scheduleSettingsRoute = createRoute({
   beforeLoad: ({ search }) => {
     throw settingsDialog('schedules', search);
   },
-  component: () => <ScheduleSettingsPage />,
 });
 
 export const skillSettingsRoute = createRoute({
@@ -468,7 +471,6 @@ export const skillSettingsRoute = createRoute({
   beforeLoad: ({ search }) => {
     throw settingsDialog('skills', search);
   },
-  component: SkillSettingsPage,
 });
 export const hookSettingsRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -477,7 +479,6 @@ export const hookSettingsRoute = createRoute({
   beforeLoad: ({ search }) => {
     throw settingsDialog('hooks', search);
   },
-  component: HookSettingsPage,
 });
 export const mcpSettingsRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -486,7 +487,6 @@ export const mcpSettingsRoute = createRoute({
   beforeLoad: ({ search }) => {
     throw settingsDialog('mcp', search);
   },
-  component: McpSettingsPage,
 });
 
 export const modelSettingsRoute = createRoute({
@@ -496,7 +496,6 @@ export const modelSettingsRoute = createRoute({
   beforeLoad: ({ search }) => {
     throw settingsDialog('models', search);
   },
-  component: ModelSettingsPage,
 });
 
 /** Runs side by side. */
@@ -508,7 +507,7 @@ export const compareRoute = createRoute({
   shouldReload: ({ cause }) => cause !== 'stay',
   loader: ({ context, deps }) => loadCompareEntry(context.services, deps),
   errorComponent: PageErrorView,
-  component: ComparePage,
+  component: lazyRouteComponent(() => import('./pages/compare/ComparePage.tsx'), 'ComparePage'),
 });
 
 export const replayRoute = createRoute({
@@ -516,7 +515,7 @@ export const replayRoute = createRoute({
   path: '/replay',
   validateSearch: (search: Record<string, unknown>): { sample?: true } =>
     search.sample === true || search.sample === 1 || search.sample === '1' ? { sample: true } : {},
-  component: ReplayPage,
+  component: lazyRouteComponent(() => import('./pages/replay/ReplayPage.tsx'), 'ReplayPage'),
 });
 
 function createPerformanceRoute() {
@@ -540,6 +539,8 @@ export function createStudioRouter(
     routeTree: rootRoute.addChildren([
       indexRoute,
       inboxRoute,
+      issuesRoute,
+      pullsRoute,
       libraryRoute,
       libraryTeamsRoute,
       libraryAgentsRoute,

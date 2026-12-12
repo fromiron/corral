@@ -21,7 +21,12 @@ const INTENTS: readonly SessionIntent[] = ['next', 'queue', 'steer', 'explain'];
 const KINDS = ['file', 'folder', 'result', 'run', 'role'];
 export const COMPOSER_DRAFT_SENT = 'corral:composer-draft-sent';
 export const CARRY_ANSWER = 'corral:carry-answer';
-const revisions = new Map<string, { value: string | null; revision: number }>();
+type DraftRevision = {
+  value: string | null;
+  revision: number;
+  selection?: { start: number; end: number; direction: HTMLTextAreaElement['selectionDirection'] };
+};
+const revisions = new Map<string, DraftRevision>();
 const consumed = new Map<string, number>();
 const derived = new Map<string, string | null>();
 
@@ -190,7 +195,8 @@ export function readComposerDraft(sessionId: string): ComposerDraft {
 
 function recordRevision(sessionId: string, value: string | null) {
   const previous = revisions.get(sessionId);
-  const revision = previous?.value === value ? previous.revision : (previous?.revision ?? 0) + 1;
+  if (previous?.value === value) return previous.revision;
+  const revision = (previous?.revision ?? 0) + 1;
   revisions.set(sessionId, { value, revision });
   return revision;
 }
@@ -248,6 +254,27 @@ export function storeComposerDraft(sessionId: string, draft: ComposerDraft): Sto
   }
   recordRevision(sessionId, value);
   return 'stored';
+}
+
+export function trackDraftSelection(
+  sessionId: string,
+  box: HTMLTextAreaElement | null,
+  version: () => number,
+) {
+  const current = revisions.get(sessionId);
+  if (box && current?.selection && current.revision === version()) {
+    const { start, end, direction } = current.selection;
+    box.setSelectionRange(start, end, direction);
+  }
+  return () => {
+    const held = revisions.get(sessionId);
+    if (!box?.value || !held?.value || held.revision !== version()) return;
+    held.selection = {
+      start: box.selectionStart,
+      end: box.selectionEnd,
+      direction: box.selectionDirection,
+    };
+  };
 }
 
 export function composerDraftRevision(sessionId: string) {

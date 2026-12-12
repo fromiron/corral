@@ -1,4 +1,4 @@
-import type { CriteriaMatrixBlock, MeetingHandoffReceipt } from '@corral/contracts';
+import type { CriteriaMatrixBlock, MeetingCriteriaSource } from '@corral/contracts';
 import {
   Button,
   cn,
@@ -10,13 +10,12 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-  Tooltip,
 } from '@corral/react/components';
-import { MessageSquare } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { type ReactNode, useRef } from 'react';
 import { useTranslations } from 'use-intl';
 import type { BriefAnchor } from '../../../workbench/briefAnchor.ts';
+import { MeetingCriterion } from '../../../workbench/MeetingCriterion.tsx';
 import { BriefBlock, NoFinding, UnavailableNotice } from './BriefBlock.tsx';
 
 export type CriterionRow = CriteriaMatrixBlock['rows'][number];
@@ -32,14 +31,14 @@ const findingsOf = (row: CriterionRow) => row.reviewFindings.length + row.counte
 export function CriteriaMatrix({
   block,
   sessionId,
-  meetings = [],
+  source,
   renderCriterionEnd,
   criterionActions,
   anchor = null,
 }: {
   block: CriteriaMatrixBlock;
   sessionId: string;
-  meetings?: readonly MeetingHandoffReceipt[];
+  source?: MeetingCriteriaSource | undefined;
   renderCriterionEnd?: (row: CriterionRow) => ReactNode;
   criterionActions?: ((row: CriterionRow) => ReactNode) | undefined;
   anchor?: BriefAnchor | null;
@@ -63,11 +62,13 @@ export function CriteriaMatrix({
       renderCriterionEnd(row)
     ) : (
       <>
-        <MeetingOrigin row={row} receipt={originOf(row, meetings)} />
+        {source ? <MeetingCriterion row={row} source={source} compact /> : null}
         {criterionActions && findingsOf(row) ? criterionActions(row) : null}
       </>
     );
-  const linked = block.rows.some((row) => row.meetingItemId && originOf(row, meetings));
+  const linked = block.rows.some(
+    (row) => row.meetingItemId && source?.items.some((item) => item.itemId === row.meetingItemId),
+  );
   const ended =
     linked || block.rows.some((row) => renderCriterionEnd || (criterionActions && findingsOf(row)));
   const columns = [
@@ -188,13 +189,6 @@ export function CriteriaMatrix({
   );
 }
 
-function originOf(row: CriterionRow, meetings: readonly MeetingHandoffReceipt[]) {
-  if (!row.meetingItemId) return undefined;
-  return meetings
-    .filter((receipt) => receipt.criteriaItemMap?.some((item) => item.itemId === row.meetingItemId))
-    .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-}
-
 function Criterion({ row }: { row: CriterionRow }) {
   return (
     <span className="flex min-w-0 gap-2 wrap-anywhere">
@@ -261,61 +255,5 @@ function Checks({ checks }: { checks: readonly Check[] }) {
         </li>
       ))}
     </ul>
-  );
-}
-
-function MeetingOrigin({
-  row,
-  receipt,
-}: {
-  row: CriterionRow;
-  receipt: MeetingHandoffReceipt | undefined;
-}) {
-  const t = useTranslations('ProofBrief.criteria');
-  const tc = useTranslations('Criteria');
-  if (!receipt) return null;
-  const position = receipt.criteriaItemMap?.find((item) => item.itemId === row.meetingItemId);
-  const adopted = position ? receipt.criteria?.[position.position - 1] : undefined;
-  const changed = adopted !== undefined && adopted !== row.text;
-  const dissent = row.meetingDissentCardIds?.length ?? 0;
-  const firstDissent = row.meetingDissentCardIds?.[0];
-  const open = t('openMeeting', { n: row.index });
-  const link = (
-    <Link
-      to="/sessions/$sessionId"
-      params={{ sessionId: receipt.sourceSessionId }}
-      search={firstDissent ? { card: firstDissent } : { item: row.meetingItemId }}
-    />
-  );
-  return (
-    <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
-      {receipt.sourceDeleted ? (
-        <span className="text-caption text-muted-foreground">
-          {[
-            tc('decisionDeleted', { title: receipt.sourceTitle || tc('untitled') }),
-            ...(dissent > 0 ? [t('dissent', { count: dissent })] : []),
-          ].join(' · ')}
-        </span>
-      ) : dissent > 0 ? (
-        <Button variant="ghost" data-meeting={row.meetingItemId} render={link}>
-          <MessageSquare aria-hidden />
-          <span className="sr-only">{open} </span>
-          {t('dissent', { count: dissent })}
-        </Button>
-      ) : (
-        <Tooltip content={open}>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={open}
-            data-meeting={row.meetingItemId}
-            render={link}
-          >
-            <MessageSquare aria-hidden />
-          </Button>
-        </Tooltip>
-      )}
-      {changed ? <span className="text-caption text-warning">{tc('changed')}</span> : null}
-    </span>
   );
 }

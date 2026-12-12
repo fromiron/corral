@@ -30,7 +30,8 @@ vi.mock('@tanstack/react-router', () => ({
     <a href={`${to}:${Object.values(params).join('/')}`}>{children}</a>
   ),
 }));
-vi.mock('@corral/react/components', () => ({
+vi.mock('@corral/react/components', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@corral/react/components')>()),
   fontWeights: { normal: '', semibold: '', bold: '' },
   Switch: ({ label, checked, onToggle, disabled }: any) => (
     <button

@@ -1,4 +1,4 @@
-import type { CorralSummary, ProjectSummary, RunSummary, WorkSession } from '@corral/core';
+import type { CorralSummary, ListedSession, ProjectSummary, RunSummary } from '@corral/core';
 import { failureSentence, type Presence, sessionGroupOf, useFailureText } from '@corral/react';
 import {
   Button,
@@ -19,7 +19,6 @@ import {
   MenuPopup,
   MenuTrigger,
   SidebarContent,
-  SidebarFooter,
   SidebarGroup,
   SidebarGroupAction,
   SidebarGroupLabel,
@@ -27,7 +26,6 @@ import {
   SidebarMenu,
   SidebarMenuAction,
   SidebarMenuActions,
-  SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarMenuSub,
@@ -37,19 +35,17 @@ import {
   SidebarSearchField,
   SidebarWorkspaceHeader,
   Tooltip,
+  useSidebar,
   useSize,
 } from '@corral/react/components';
 import {
-  BookOpen,
   ChevronDown,
   Ellipsis,
   Folder,
-  Inbox,
   MessageCircle,
   PanelLeft,
   Pin,
   Plus,
-  Settings,
   SquarePen,
   Users,
 } from '@corral/react/icons';
@@ -64,8 +60,10 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   type ComponentProps,
   type CSSProperties,
+  createContext,
   type KeyboardEvent,
   memo,
+  type ReactNode,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -89,7 +87,7 @@ import { useShortcutBindings } from '../shortcutBindings.ts';
 import { shortcutLabel } from '../shortcuts.ts';
 import { useLiveRunPresences } from './liveRunPresence.ts';
 import { openNewMeeting } from './NewMeeting.tsx';
-import { useSettingsNavigation } from './navigation.ts';
+import { sessionIdInPath, useSettingsNavigation } from './navigation.ts';
 import { useNeedsYou } from './needsYouData.ts';
 import {
   completionBody,
@@ -120,6 +118,7 @@ import {
 import { useModelProfiles } from './useModels.ts';
 import { useSessionAge } from './useSessionAge.ts';
 import { useSettledPresence } from './useSettledPresence.ts';
+import { WorkspaceNav } from './WorkspaceNav.tsx';
 
 const CALM = new Set<Presence['kind']>(['succeeded', 'cancelled', 'ready', 'empty']);
 
@@ -133,7 +132,7 @@ export function useCorralSidebar() {
   const version = useProjectsVersion();
   const current = useCurrentProject();
   const [{ sessions, generation }, setListing] = useState({
-    sessions: [] as WorkSession[],
+    sessions: [] as ListedSession[],
     generation: 0,
   });
   const summary = useSessionSidebar(undefined, generation).value;
@@ -147,12 +146,13 @@ export function useCorralSidebar() {
   const listedSessions = useMemo(() => {
     if (summary?.generation !== generation) return sessions;
     const rows = new Map(summary.rows.map((row) => [row.sessionId, row]));
-    return sessions.map((session) => {
+    const updated = sessions.map((session) => {
       const row = rows.get(session.sessionId);
       if (!row || row.revision !== session.revision) return session;
       const readState = replaceEqualDeep(session.readState, row.readState);
       return readState === session.readState ? session : { ...session, readState };
     });
+    return updated.some((session, index) => session !== sessions[index]) ? updated : sessions;
   }, [sessions, generation, summary]);
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const soundEnabled = useRef(false);
@@ -230,17 +230,26 @@ export function useCorralSidebar() {
           nextAttentionKey !== attentionKey ||
           nextTriageKey !== triageKey
         ) {
-          const [ps, teams] = await Promise.all([repository.listProjects(), repository.list()]);
+          const [ps, teams, navigation] = await Promise.all([
+            repository.listProjects(),
+            repository.list(),
+            repository.navigationSessions?.(),
+          ]);
           const activeProjects = ps.filter((project) => !project.archivedAt);
-          const lists = await Promise.all(
-            activeProjects.map((project) => repository.listSessions(project.projectId)),
-          );
+          const latestSessions =
+            navigation ??
+            (
+              await Promise.all(
+                activeProjects.map((project) => repository.listSessions(project.projectId)),
+              )
+            )
+              .flat()
+              .filter((session) => !session.archivedAt);
           if (!currentRead()) return;
-          const latestSessions = lists.flat().filter((session) => !session.archivedAt);
-          setProjects(activeProjects);
-          setCorrals(teams);
+          setProjects((previous) => replaceEqualDeep(previous, activeProjects));
+          setCorrals((previous) => replaceEqualDeep(previous, teams));
           setListing((previous) => ({
-            sessions: latestSessions,
+            sessions: replaceEqualDeep(previous.sessions, latestSessions),
             generation: previous.generation + 1,
           }));
           runKey = nextRunKey;
@@ -333,12 +342,151 @@ function returnFocusOnClose(
   requestAnimationFrame(() => button?.focus());
 }
 
+const SessionMenuItems = createContext<(session: ListedSession, working: boolean) => ReactNode>(
+  () => null,
+);
+
+const SessionRow = memo(function SessionRow({
+  session,
+  active,
+  tabStop,
+  nested,
+  age,
+  presence,
+  working,
+  waiting,
+  terminal,
+  retained,
+  menuOpen,
+  contextOpen,
+  setOpenMenu,
+  signalActions,
+}: {
+  session: ListedSession;
+  active: boolean;
+  tabStop: boolean;
+  nested: boolean;
+  age: string;
+  presence: Presence | undefined;
+  working: boolean;
+  waiting: boolean;
+  terminal: ReturnType<typeof uncertainSessionTerminal>;
+  retained: boolean;
+  menuOpen: boolean;
+  contextOpen: boolean;
+  setOpenMenu: (key: string | null) => void;
+  signalActions: (session: ListedSession, working: boolean) => ReactNode;
+}) {
+  const t = useTranslations('Desktop');
+  const ts = useTranslations('Sessions');
+  const size = useSize();
+  const { workspaces } = useServices();
+  const calm = !active && !terminal && !waiting && Boolean(presence && CALM.has(presence.kind));
+  const seen = !session.readState?.unread;
+  const unreadDot = !seen && presence?.kind === 'succeeded' && !working && !terminal && !waiting;
+
+  return (
+    <>
+      <SidebarMenuSubButton
+        tabIndex={tabStop ? 0 : -1}
+        aria-describedby="session-list-keys"
+        aria-description={nested ? ts('subSession') : undefined}
+        isActive={active}
+        // Two full lines: the icon sits on the title's line.
+        className={cn(
+          SESSION_ROW[size.variant],
+          'items-start py-1 [&>svg]:mt-0.5',
+          workspaces &&
+            !retained &&
+            'group-hover/menu-sub-item:pr-16 group-focus-within/menu-sub-item:pr-16',
+        )}
+        style={workspaces && retained ? UNDO_GUTTER : undefined}
+        icon={session.meeting ? Users : MessageCircle}
+        render={
+          <Link
+            to="/sessions/$sessionId"
+            params={{ sessionId: session.sessionId }}
+            // A conversation opens as it was left; a terminal to
+            // check opens that terminal (features/session-panel.md).
+            {...(terminal ? { search: { panel: 'terminal', terminal } } : {})}
+          />
+        }
+      >
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span
+            data-session-line="title"
+            data-sidebar-guide-line=""
+            className={cn(size.type.body, 'truncate', !(calm && seen) && 'text-foreground')}
+            style={{
+              fontVariationSettings: active || !seen ? fontWeights.semibold : fontWeights.normal,
+            }}
+          >
+            {session.title}
+          </span>
+          <span
+            data-session-line="state"
+            className={cn(size.type.caption, 'truncate text-muted-foreground')}
+          >
+            {/* The state is the kit mark and its name, never words: the
+                                    body says it (docs/specs/features/presence.md). The slot
+                                    stays without a mark, so the time never moves. */}
+            <span className="mr-1.5 inline-flex align-middle">
+              {unreadDot ? (
+                <span
+                  className="inline-flex size-3 shrink-0 items-center justify-center align-middle"
+                  aria-hidden="true"
+                >
+                  <span data-unread-dot="" className="size-1.5 rounded-full bg-foreground" />
+                </span>
+              ) : (
+                <PresenceMark presence={presence} />
+              )}
+            </span>
+            {terminal ? `${ts('terminalNeedsAttention')} · ` : null}
+            {age}
+          </span>
+          {!seen ? <span className="sr-only">{ts('unread')}</span> : null}
+          {retained ? <span className="sr-only">{ts('settledStatus')}</span> : null}
+        </span>
+        {session.pinned ? <Pin size={12} className="mt-1 shrink-0 text-muted-foreground" /> : null}
+      </SidebarMenuSubButton>
+      {signalActions(session, working)}
+      <Menu open={menuOpen} onOpenChange={(open) => setOpenMenu(open ? session.sessionId : null)}>
+        <Tooltip escapeThrough content={t('sessionActions', { title: session.title })}>
+          <MenuTrigger
+            render={
+              <SidebarMenuAction
+                // The open conversation keeps its menu in view.
+                showOnHover={!active && !contextOpen}
+                className="top-1/2 -translate-y-1/2"
+                data-session-menu
+                aria-label={t('sessionActions', { title: session.title })}
+              />
+            }
+          >
+            <Ellipsis />
+          </MenuTrigger>
+        </Tooltip>
+        <SessionMenuItems.Consumer>
+          {(items) => (
+            <MenuPopup align="start" side="right">
+              {items(session, working)}
+            </MenuPopup>
+          )}
+        </SessionMenuItems.Consumer>
+      </Menu>
+    </>
+  );
+});
+
+type SidebarModel = ReturnType<typeof useCorralSidebar> & { recent?: string | undefined };
+
 export const Sidebar = memo(function Sidebar({
   model,
   mobile = false,
   railProps,
 }: {
-  model: ReturnType<typeof useCorralSidebar>;
+  model: SidebarModel;
   mobile?: boolean;
   railProps?: SidebarRailProps;
 }) {
@@ -359,14 +507,14 @@ export const Sidebar = memo(function Sidebar({
   const navigate = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
   const settingsNavigation = useSettingsNavigation();
-  const [editing, setEditing] = useState<WorkSession | null>(null);
-  const [deleting, setDeleting] = useState<WorkSession | null>(null);
+  const [editing, setEditing] = useState<ListedSession | null>(null);
+  const [deleting, setDeleting] = useState<ListedSession | null>(null);
   const [error, setError] = useState<string | null>(null);
   const projectActions = useSidebarProjects(model.current, path, setError);
   const [busy, setBusy] = useState(false);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [contextRow, setContextRow] = useState<
-    { session: WorkSession; working: boolean } | { projectId: string } | null
+    { session: ListedSession; working: boolean } | { projectId: string } | null
   >(null);
   const [contextOpen, setContextOpen] = useState(false);
   const [collapsed, setCollapsed] = useRemembered<Record<string, boolean>>(SIDEBAR_COLLAPSED, {});
@@ -380,7 +528,7 @@ export const Sidebar = memo(function Sidebar({
   const followed = useLiveRunPresences(
     useMemo(() => model.runs.map((run) => run.runId), [model.runs]),
   );
-  const waiting = model.inbox;
+  const { open: listOpen } = useSidebar();
   // Rows read the held state (exit grace); archiving reads the live one.
   const livePresence = useMemo(
     () => sessionLiveStates(model.sessions, model.runs, followed),
@@ -397,22 +545,22 @@ export const Sidebar = memo(function Sidebar({
       }),
     [model.sessions, receipts],
   );
+  const activeSessionId = sessionIdInPath(path);
   const rows = useMemo(() => {
     const result: (
       | { kind: 'project'; project: ProjectSummary }
-      | { kind: 'session'; session: WorkSession; depth: number }
+      | { kind: 'session'; session: ListedSession; depth: number }
       | { kind: 'empty'; id: string; settled: number }
     )[] = [];
     const settled = new Map<string, number>();
     for (const session of currentSessions)
       if (session.triage?.settled)
         settled.set(session.projectId, (settled.get(session.projectId) ?? 0) + 1);
-    const opened = (id: string) =>
-      path === `/sessions/${id}` || path.startsWith(`/sessions/${id}/`);
     for (const { project, sessions } of projectSessions(
       model.projects,
       currentSessions,
-      (s) => receipts?.get(s.sessionId)?.undoRevision === s.revision || opened(s.sessionId),
+      (s) =>
+        receipts?.get(s.sessionId)?.undoRevision === s.revision || activeSessionId === s.sessionId,
     )) {
       result.push({ kind: 'project', project });
       if (collapsed?.[project.projectId] === true) continue;
@@ -425,7 +573,7 @@ export const Sidebar = memo(function Sidebar({
         });
     }
     return result;
-  }, [model.projects, currentSessions, collapsed, receipts, path]);
+  }, [model.projects, currentSessions, collapsed, receipts, activeSessionId]);
   const virtual = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scroll.current,
@@ -541,7 +689,7 @@ export const Sidebar = memo(function Sidebar({
     visibleGroups.set(group, items);
   }
   const activeIndex = rows.findIndex(
-    (row) => row.kind === 'session' && path.startsWith(`/sessions/${row.session.sessionId}`),
+    (row) => row.kind === 'session' && row.session.sessionId === activeSessionId,
   );
   const hasActive = activeIndex >= 0;
   const sessionTabIndex = virtualItems.some((row) => row.index === activeIndex)
@@ -553,7 +701,7 @@ export const Sidebar = memo(function Sidebar({
     if (hasActive) virtual.scrollToIndex(activeIndex, { align: 'auto' });
   }, [path, hasActive, virtual]);
 
-  const update = async (session: WorkSession, patch: { title?: string; pinned?: boolean }) => {
+  const update = async (session: ListedSession, patch: { title?: string; pinned?: boolean }) => {
     setBusy(true);
     setError(null);
     try {
@@ -589,26 +737,29 @@ export const Sidebar = memo(function Sidebar({
       {projectActions.menu(model.projects.find((project) => project.projectId === projectId))}
     </>
   );
-  const signalActions = (session: WorkSession, working: boolean, menu = false) =>
-    workspaces && (
-      <SidebarConversationActions
-        api={workspaces}
-        session={session}
-        working={working}
-        menu={menu}
-        onError={(e) => setError(failureText(e))}
-        focusAction={() =>
-          requestAnimationFrame(() =>
-            list.current
-              ?.querySelector<HTMLElement>(
-                `[data-session-row="${session.sessionId}"] [data-settle-action]`,
-              )
-              ?.focus(),
-          )
-        }
-      />
-    );
-  const sessionItems = (session: WorkSession, working: boolean) => (
+  const signalActions = useCallback(
+    (session: ListedSession, working: boolean, menu = false) =>
+      workspaces && (
+        <SidebarConversationActions
+          api={workspaces}
+          session={session}
+          working={working}
+          menu={menu}
+          onError={(e) => setError(failureText(e))}
+          focusAction={() =>
+            requestAnimationFrame(() =>
+              list.current
+                ?.querySelector<HTMLElement>(
+                  `[data-session-row="${session.sessionId}"] [data-settle-action]`,
+                )
+                ?.focus(),
+            )
+          }
+        />
+      ),
+    [workspaces, failureText],
+  );
+  const sessionItems = (session: ListedSession, working: boolean) => (
     <>
       {signalActions(session, working, true)}
       <MenuItem onClick={() => setEditing(session)}>{t('rename')}</MenuItem>
@@ -668,15 +819,15 @@ export const Sidebar = memo(function Sidebar({
     </SidebarMenuButton>
   );
 
-  return (
+  const projectsPane = (
     <KitSidebar
-      data-testid="app-sidebar"
+      inert={!mobile && !listOpen}
       variant="inset"
       collapsible={mobile ? 'none' : 'offcanvas'}
       rail={!mobile}
       railProps={railProps}
       style={mobile ? { width: '100%' } : undefined}
-      className="h-full min-h-0"
+      className={mobile ? 'min-h-0 flex-1' : 'h-full min-h-0'}
     >
       <SidebarHeader>
         <div className="flex min-w-0 items-center gap-1">
@@ -816,30 +967,6 @@ export const Sidebar = memo(function Sidebar({
                 ) : (
                   newConversation
                 )}
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  icon={Inbox}
-                  isActive={path === '/inbox'}
-                  aria-description={
-                    waiting ? shell('needsYouCount', { count: waiting }) : undefined
-                  }
-                  render={<Link to="/inbox" />}
-                >
-                  {shell('needsYou')}
-                </SidebarMenuButton>
-                {waiting > 0 ? (
-                  <SidebarMenuBadge aria-hidden="true">{waiting}</SidebarMenuBadge>
-                ) : null}
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  icon={BookOpen}
-                  isActive={path === '/library' || path.startsWith('/library/')}
-                  render={<Link to="/library/teams" />}
-                >
-                  {shell('library')}
-                </SidebarMenuButton>
               </SidebarMenuItem>
             </SidebarMenu>
           </SidebarGroup>
@@ -1038,7 +1165,7 @@ export const Sidebar = memo(function Sidebar({
                               </li>
                             );
                           const session = row.session;
-                          const active = path.startsWith(`/sessions/${session.sessionId}`);
+                          const active = item.index === activeIndex;
                           const live = livePresence.get(session.sessionId)?.presence;
                           const presence = shownPresence.get(session.sessionId) ?? live;
                           const working = Boolean(live && sessionRunOpen(live));
@@ -1046,18 +1173,6 @@ export const Sidebar = memo(function Sidebar({
                             session.sessionId,
                             model.terminalAttention,
                           );
-                          const calm =
-                            !active &&
-                            !terminal &&
-                            !model.waiting.includes(session.sessionId) &&
-                            Boolean(presence && CALM.has(presence.kind));
-                          const seen = !session.readState?.unread;
-                          const unreadDot =
-                            !seen &&
-                            presence?.kind === 'succeeded' &&
-                            !working &&
-                            !terminal &&
-                            !model.waiting.includes(session.sessionId);
                           const retained =
                             receipts?.get(session.sessionId)?.undoRevision === session.revision;
                           return (
@@ -1079,121 +1194,24 @@ export const Sidebar = memo(function Sidebar({
                                 )
                               }
                             >
-                              <SidebarMenuSubButton
-                                tabIndex={item.index === sessionTabIndex ? 0 : -1}
-                                aria-describedby="session-list-keys"
-                                aria-description={row.depth ? ts('subSession') : undefined}
-                                isActive={active}
-                                // Two full lines: the icon sits on the title's line.
-                                className={cn(
-                                  SESSION_ROW[size.variant],
-                                  'items-start py-1 [&>svg]:mt-0.5',
-                                  workspaces &&
-                                    !retained &&
-                                    'group-hover/menu-sub-item:pr-16 group-focus-within/menu-sub-item:pr-16',
-                                )}
-                                style={workspaces && retained ? UNDO_GUTTER : undefined}
-                                icon={session.meeting ? Users : MessageCircle}
-                                render={
-                                  <Link
-                                    to="/sessions/$sessionId"
-                                    params={{ sessionId: session.sessionId }}
-                                    // A conversation opens as it was left; a terminal to
-                                    // check opens that terminal (features/session-panel.md).
-                                    {...(terminal
-                                      ? { search: { panel: 'terminal', terminal } }
-                                      : {})}
-                                  />
+                              <SessionRow
+                                session={session}
+                                active={active}
+                                tabStop={item.index === sessionTabIndex}
+                                nested={row.depth > 0}
+                                age={ago(session.updatedAt)}
+                                presence={presence}
+                                working={working}
+                                waiting={model.waiting.includes(session.sessionId)}
+                                terminal={terminal}
+                                retained={retained}
+                                menuOpen={openMenu === session.sessionId}
+                                contextOpen={
+                                  contextOpen && contextSession?.sessionId === session.sessionId
                                 }
-                              >
-                                <span className="flex min-w-0 flex-1 flex-col">
-                                  <span
-                                    data-session-line="title"
-                                    data-sidebar-guide-line=""
-                                    className={cn(
-                                      size.type.body,
-                                      'truncate',
-                                      !(calm && seen) && 'text-foreground',
-                                    )}
-                                    style={{
-                                      fontVariationSettings:
-                                        active || !seen ? fontWeights.semibold : fontWeights.normal,
-                                    }}
-                                  >
-                                    {session.title}
-                                  </span>
-                                  <span
-                                    data-session-line="state"
-                                    className={cn(
-                                      size.type.caption,
-                                      'truncate text-muted-foreground',
-                                    )}
-                                  >
-                                    {/* The state is the kit mark and its name, never words: the
-                                      body says it (docs/specs/features/presence.md). The slot
-                                      stays without a mark, so the time never moves. */}
-                                    <span className="mr-1.5 inline-flex align-middle">
-                                      {unreadDot ? (
-                                        <span
-                                          className="inline-flex size-3 shrink-0 items-center justify-center align-middle"
-                                          aria-hidden="true"
-                                        >
-                                          <span
-                                            data-unread-dot=""
-                                            className="size-1.5 rounded-full bg-foreground"
-                                          />
-                                        </span>
-                                      ) : (
-                                        <PresenceMark presence={presence} />
-                                      )}
-                                    </span>
-                                    {terminal ? `${ts('terminalNeedsAttention')} · ` : null}
-                                    {ago(session.updatedAt)}
-                                  </span>
-                                  {!seen ? <span className="sr-only">{ts('unread')}</span> : null}
-                                  {retained ? (
-                                    <span className="sr-only">{ts('settledStatus')}</span>
-                                  ) : null}
-                                </span>
-                                {session.pinned ? (
-                                  <Pin size={12} className="mt-1 shrink-0 text-muted-foreground" />
-                                ) : null}
-                              </SidebarMenuSubButton>
-                              {signalActions(session, working)}
-                              <Menu
-                                open={openMenu === session.sessionId}
-                                onOpenChange={(open) =>
-                                  setOpenMenu(open ? session.sessionId : null)
-                                }
-                              >
-                                <Tooltip
-                                  escapeThrough
-                                  content={t('sessionActions', { title: session.title })}
-                                >
-                                  <MenuTrigger
-                                    render={
-                                      <SidebarMenuAction
-                                        // The open conversation keeps its menu in view.
-                                        showOnHover={
-                                          !active &&
-                                          !(
-                                            contextOpen &&
-                                            contextSession?.sessionId === session.sessionId
-                                          )
-                                        }
-                                        className="top-1/2 -translate-y-1/2"
-                                        data-session-menu
-                                        aria-label={t('sessionActions', { title: session.title })}
-                                      />
-                                    }
-                                  >
-                                    <Ellipsis />
-                                  </MenuTrigger>
-                                </Tooltip>
-                                <MenuPopup align="start" side="right">
-                                  {sessionItems(session, working)}
-                                </MenuPopup>
-                              </Menu>
+                                setOpenMenu={setOpenMenu}
+                                signalActions={signalActions}
+                              />
                             </SidebarMenuSubItem>
                           );
                         })}
@@ -1228,18 +1246,6 @@ export const Sidebar = memo(function Sidebar({
           {error}
         </p>
       ) : null}
-      <SidebarFooter>
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              icon={Settings}
-              onClick={() => void navigate(settingsNavigation.link('general'))}
-            >
-              {t('settings')}
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
-      </SidebarFooter>
       {projectActions.confirmation}
       <RenameSessionDialog
         title={editing?.title ?? null}
@@ -1259,7 +1265,7 @@ export const Sidebar = memo(function Sidebar({
             setDeleting(null);
             projectsChanged();
             void router.invalidate();
-            if (path.startsWith(`/sessions/${gone.sessionId}`))
+            if (activeSessionId === gone.sessionId)
               void navigate({
                 to: '/projects/$projectId',
                 params: { projectId: gone.projectId },
@@ -1269,6 +1275,24 @@ export const Sidebar = memo(function Sidebar({
       ) : null}
     </KitSidebar>
   );
+  return (
+    <div
+      data-testid="app-sidebar"
+      className={cn('peer flex min-h-0 shrink-0', mobile ? 'h-full flex-col' : 'h-full')}
+      data-variant="inset"
+      data-side="left"
+      data-state={mobile || listOpen ? 'expanded' : 'collapsed'}
+    >
+      <WorkspaceNav
+        projectId={model.current}
+        sessionId={model.recent}
+        path={path}
+        waiting={model.inbox}
+        mobile={mobile}
+      />
+      <SessionMenuItems.Provider value={sessionItems}>{projectsPane}</SessionMenuItems.Provider>
+    </div>
+  );
 });
 
 export function SidebarDrawer({
@@ -1277,7 +1301,7 @@ export function SidebarDrawer({
   onOpenChange,
   finalFocus,
 }: {
-  model: ReturnType<typeof useCorralSidebar>;
+  model: SidebarModel;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   finalFocus?: ComponentProps<typeof DialogContent>['finalFocus'];

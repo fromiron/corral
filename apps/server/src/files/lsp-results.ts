@@ -3,6 +3,7 @@ import { ToolRefusal } from '@corral/core';
 import { z } from 'zod';
 import { redactToolText } from './check-output.ts';
 import type { LspResponse } from './lsp.ts';
+import { symbolRanges } from './lsp-symbols.ts';
 
 export interface LspDocument {
   path: string;
@@ -41,6 +42,8 @@ export async function lspResults(
 ): Promise<LspReport['result']> {
   if (raw.kind === 'edits')
     throw new ToolRefusal('SCHEMA_INVALID', 'LSP edits require the change proposal broker');
+  if (raw.kind === 'symbols')
+    return { kind: 'symbols', symbols: symbolRanges(raw.symbols, source.text, privateRoot) };
   if (raw.kind === 'diagnostics')
     return {
       kind: 'diagnostics',

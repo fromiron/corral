@@ -19,7 +19,7 @@ import {
   Tooltip,
 } from '@corral/react/components';
 import { ChevronRight, Pencil, Settings } from '@corral/react/icons';
-import type { ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 import { useFormatter, useNow, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { anchorBrief } from '../briefAnchor.ts';
@@ -36,13 +36,14 @@ import { RunMessage } from '../RunMessage.tsx';
 import { countsChangedFiles, RunResult, useRunResult } from '../RunResult.tsx';
 import { RunHead, RunRow, RunTail } from '../RunRow.tsx';
 import { TextAttachmentList } from '../TextAttachments.tsx';
+import { DecisionBrief } from './DecisionBrief.tsx';
 import { EntryStatus } from './EntryStatus.tsx';
 import { type SteerRecord, steerMeta } from './entryMeta.ts';
 import { useRecordRead } from './runRecords.ts';
 
 // The conversation rows: each request, the run it started, and what became of an instruction.
 
-export function EntryCard({
+export const EntryCard = memo(function EntryCard({
   sessionId,
   entry,
   runs,
@@ -294,6 +295,8 @@ export function EntryCard({
                 </div>
               </div>
             ))
+          ) : entry.meetingHandoff ? (
+            <DecisionBrief text={entry.text} />
           ) : (
             <MessageBody text={entry.text} copy={false} />
           )}
@@ -319,7 +322,7 @@ export function EntryCard({
       {runRow}
     </article>
   );
-}
+});
 
 /**
  * The row of a run a request started, before the run list lists it: the three lines the run's
@@ -347,7 +350,7 @@ function RunPlace({ runId }: { runId: string }) {
  * A run in the session. In a conversation it reads as one quiet process line (time, steps and
  * the run's number, which opens its record), then what needs the person, then the answer.
  */
-export function RunCard({
+export const RunCard = memo(function RunCard({
   run,
   number,
   artifactMetadataVersion,
@@ -430,4 +433,4 @@ export function RunCard({
       ) : null}
     </section>
   );
-}
+});
