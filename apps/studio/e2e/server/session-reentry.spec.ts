@@ -108,6 +108,18 @@ test('renaming the active session updates the document title and the path keeps 
     .getByRole('navigation', { name: 'Current location', exact: true })
     .getByRole('heading', { level: 2 });
   await expect(current).toHaveText('Overflow session 17');
+  const tabs = page.getByRole('navigation', { name: 'Session tabs' });
+  const active = tabs.getByRole('link', { name: 'Overflow session 17, My project' });
+  await expect(active).toHaveAttribute('aria-current', 'page');
+  await expect(
+    page.getByRole('banner').getByText('Overflow session 17', { exact: true }),
+  ).toHaveCount(1);
+  await expect(current.getByRole('link')).toHaveAttribute('href', `/sessions/${activeId}`);
+  await tabs.getByRole('button', { name: 'Switch conversation', exact: true }).click();
+  const siblings = page.getByRole('menu', { name: 'Switch conversation' });
+  await expect(siblings.getByRole('menuitemradio')).toHaveCount(18);
+  await page.keyboard.press('Escape');
+  await expect(siblings).toBeHidden();
   await page
     .getByRole('banner')
     .getByRole('button', { name: /Actions for/ })
