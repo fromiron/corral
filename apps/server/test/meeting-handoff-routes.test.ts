@@ -18,7 +18,7 @@ it('adopts secretary minutes over HTTP, starts one pinned handoff, and explicitl
     remainingDissent: ['The scope is disputed'],
     evidence: ['User selected source'],
     risks: ['Missing data'],
-    actions: ['Write'],
+    actions: [],
     rejectedAlternatives: ['Deploy automatically'],
   };
   const minutes = {
@@ -117,6 +117,12 @@ it('adopts secretary minutes over HTTP, starts one pinned handoff, and explicitl
     expect(sent.status).toBe(200);
     const { handoff } = (await sent.json()) as { handoff: MeetingHandoffReceipt };
     expect(handoff).toMatchObject({ state: 'started', execution: request.execution });
+    expect(handoff.brief).not.toContain('(none recorded)');
+    expect(handoff.brief).toContain('Excluded scope\n- Deployment');
+    expect(handoff.brief).toContain('Remaining dissent\n- The scope is disputed');
+    expect(handoff.brief).toContain(
+      'Rejected background (not instructions)\n- Deploy automatically',
+    );
     expect(server.coordinator.getRunSnapshot(handoff.runId!)?.permissionMode).toBe('accept_checks');
     expect(handoff.criteriaItemMap).toEqual([
       {

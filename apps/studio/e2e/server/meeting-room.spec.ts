@@ -501,9 +501,7 @@ test('handoffs preserve existing input and start work only when requested', asyn
   expect((await session(page, started.targetSessionId)).entries).toContainEqual(
     expect.objectContaining({ runId: started.runId, state: 'started' }),
   );
-  await expect(
-    page.getByRole('link', { name: /Open run/ }).filter({ hasText: 'succeeded' }),
-  ).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Open run · Completed', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Discuss this result', exact: true }).click();
   await expect.poll(async () => (await meeting(page, id)).rounds.length).toBe(3);
   const discussion = (await meeting(page, id)).rounds[2]?.message;
@@ -523,6 +521,16 @@ test('handoffs preserve existing input and start work only when requested', asyn
   await origin.press('Enter');
   await expect(whiteboard(page)).toBeVisible();
   await expect(whiteboard(page)).toContainText('Existing clients still work');
+  await expect(
+    whiteboard(page).getByText('Existing clients still work', { exact: true }).first(),
+  ).toBeFocused();
+  await page.goBack();
+  const brief = page.getByTestId('decision-brief');
+  await expect(brief).toContainText('Measure before releasing');
+  await expect(brief.getByText('Existing clients still work', { exact: true })).toBeVisible();
+  await brief.getByText('Handoff details', { exact: true }).click();
+  await expect(brief.getByText('UI redesign', { exact: true })).toBeVisible();
+  await expect(brief.getByText('Split services immediately', { exact: true })).toBeVisible();
   expect(corral.server.coordinator.listRuns()).toHaveLength(count);
   expect(corral.errors).toEqual([]);
 });
