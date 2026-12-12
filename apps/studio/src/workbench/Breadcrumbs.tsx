@@ -1,4 +1,4 @@
-import type { RunSummary, WorkSession } from '@corral/core';
+import type { ListedSession, RunSummary } from '@corral/core';
 import {
   Button,
   fontWeights,
@@ -32,7 +32,7 @@ export function SessionMenu({
   title,
   onOpen,
 }: {
-  sessions: readonly WorkSession[];
+  sessions: readonly ListedSession[];
   runs: readonly RunSummary[];
   projectId: string;
   sessionId: string;

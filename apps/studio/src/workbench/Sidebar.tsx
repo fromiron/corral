@@ -1,4 +1,4 @@
-import type { CorralSummary, ProjectSummary, RunSummary, WorkSession } from '@corral/core';
+import type { CorralSummary, ListedSession, ProjectSummary, RunSummary } from '@corral/core';
 import { failureSentence, type Presence, sessionGroupOf, useFailureText } from '@corral/react';
 import {
   Button,
@@ -135,7 +135,7 @@ export function useCorralSidebar() {
   const [recent, setRecent] = useState(visiting);
   if (visiting && visiting !== recent) setRecent(visiting);
   const [{ sessions, generation }, setListing] = useState({
-    sessions: [] as WorkSession[],
+    sessions: [] as ListedSession[],
     generation: 0,
   });
   const summary = useSessionSidebar(undefined, generation).value;
@@ -232,13 +232,22 @@ export function useCorralSidebar() {
           nextAttentionKey !== attentionKey ||
           nextTriageKey !== triageKey
         ) {
-          const [ps, teams] = await Promise.all([repository.listProjects(), repository.list()]);
+          const [ps, teams, navigation] = await Promise.all([
+            repository.listProjects(),
+            repository.list(),
+            repository.navigationSessions?.(),
+          ]);
           const activeProjects = ps.filter((project) => !project.archivedAt);
-          const lists = await Promise.all(
-            activeProjects.map((project) => repository.listSessions(project.projectId)),
-          );
+          const latestSessions =
+            navigation ??
+            (
+              await Promise.all(
+                activeProjects.map((project) => repository.listSessions(project.projectId)),
+              )
+            )
+              .flat()
+              .filter((session) => !session.archivedAt);
           if (!currentRead()) return;
-          const latestSessions = lists.flat().filter((session) => !session.archivedAt);
           setProjects(activeProjects);
           setCorrals(teams);
           setListing((previous) => ({
@@ -376,14 +385,14 @@ export const Sidebar = memo(function Sidebar({
   const navigate = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
   const settingsNavigation = useSettingsNavigation();
-  const [editing, setEditing] = useState<WorkSession | null>(null);
-  const [deleting, setDeleting] = useState<WorkSession | null>(null);
+  const [editing, setEditing] = useState<ListedSession | null>(null);
+  const [deleting, setDeleting] = useState<ListedSession | null>(null);
   const [error, setError] = useState<string | null>(null);
   const projectActions = useSidebarProjects(model.current, path, setError);
   const [busy, setBusy] = useState(false);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [contextRow, setContextRow] = useState<
-    { session: WorkSession; working: boolean } | { projectId: string } | null
+    { session: ListedSession; working: boolean } | { projectId: string } | null
   >(null);
   const [contextOpen, setContextOpen] = useState(false);
   const [collapsed, setCollapsed] = useRemembered<Record<string, boolean>>(SIDEBAR_COLLAPSED, {});
@@ -417,7 +426,7 @@ export const Sidebar = memo(function Sidebar({
   const rows = useMemo(() => {
     const result: (
       | { kind: 'project'; project: ProjectSummary }
-      | { kind: 'session'; session: WorkSession; depth: number }
+      | { kind: 'session'; session: ListedSession; depth: number }
       | { kind: 'empty'; id: string; settled: number }
     )[] = [];
     const settled = new Map<string, number>();
@@ -570,7 +579,7 @@ export const Sidebar = memo(function Sidebar({
     if (hasActive) virtual.scrollToIndex(activeIndex, { align: 'auto' });
   }, [path, hasActive, virtual]);
 
-  const update = async (session: WorkSession, patch: { title?: string; pinned?: boolean }) => {
+  const update = async (session: ListedSession, patch: { title?: string; pinned?: boolean }) => {
     setBusy(true);
     setError(null);
     try {
@@ -606,7 +615,7 @@ export const Sidebar = memo(function Sidebar({
       {projectActions.menu(model.projects.find((project) => project.projectId === projectId))}
     </>
   );
-  const signalActions = (session: WorkSession, working: boolean, menu = false) =>
+  const signalActions = (session: ListedSession, working: boolean, menu = false) =>
     workspaces && (
       <SidebarConversationActions
         api={workspaces}
@@ -625,7 +634,7 @@ export const Sidebar = memo(function Sidebar({
         }
       />
     );
-  const sessionItems = (session: WorkSession, working: boolean) => (
+  const sessionItems = (session: ListedSession, working: boolean) => (
     <>
       {signalActions(session, working, true)}
       <MenuItem onClick={() => setEditing(session)}>{t('rename')}</MenuItem>
@@ -1110,9 +1119,7 @@ export const Sidebar = memo(function Sidebar({
                                     )}
                                     style={{
                                       fontVariationSettings:
-                                        active || !seen
-                                          ? fontWeights.semibold
-                                          : fontWeights.normal,
+                                        active || !seen ? fontWeights.semibold : fontWeights.normal,
                                     }}
                                   >
                                     {session.title}
@@ -1151,10 +1158,7 @@ export const Sidebar = memo(function Sidebar({
                                   ) : null}
                                 </span>
                                 {session.pinned ? (
-                                  <Pin
-                                    size={12}
-                                    className="mt-1 shrink-0 text-muted-foreground"
-                                  />
+                                  <Pin size={12} className="mt-1 shrink-0 text-muted-foreground" />
                                 ) : null}
                               </SidebarMenuSubButton>
                               {signalActions(session, working)}

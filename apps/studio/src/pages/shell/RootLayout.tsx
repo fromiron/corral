@@ -230,13 +230,12 @@ function RootFrame() {
       const empty = await repository
         .listProjects()
         .then(async (projects) => {
-          const sessions = await Promise.all(
-            projects.map((p) => repository.listSessions(p.projectId)),
-          );
-          return (
-            projects.some((p) => p.projectId === entryProjectId && !p.archivedAt) &&
-            sessions.every((rows) => rows.length === 0)
-          );
+          const empty = repository.sessionInventory
+            ? (await repository.sessionInventory()).length === 0
+            : (await Promise.all(projects.map((p) => repository.listSessions(p.projectId)))).every(
+                (rows) => rows.length === 0,
+              );
+          return projects.some((p) => p.projectId === entryProjectId && !p.archivedAt) && empty;
         })
         .catch(() => false);
       if (empty && router.state.location.href === origin.href)

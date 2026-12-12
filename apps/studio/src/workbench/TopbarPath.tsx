@@ -1,4 +1,4 @@
-import type { ProjectSummary, RunSummary, WorkSession } from '@corral/core';
+import type { ListedSession, ProjectSummary, RunSummary } from '@corral/core';
 
 import {
   Button,
@@ -65,7 +65,7 @@ export function TopbarPath({
   /** The open project once known, from the sidebar or the route's own data. */
   project?: ProjectSummary | undefined;
   pageTitle: string;
-  sessions: readonly WorkSession[];
+  sessions: readonly ListedSession[];
   runs: readonly RunSummary[];
   /** The open session: the path then ends in its menu. */
   sessionId?: string | undefined;
@@ -144,7 +144,7 @@ function ParentCrumb({
   parent,
   onOpen,
 }: {
-  parent: WorkSession;
+  parent: ListedSession;
   onOpen: (sessionId: string) => void;
 }) {
   const n = useTranslations('Navigation');

@@ -134,7 +134,10 @@ test('navigates across projects without downloading other conversations and thei
   await expect(page.getByRole('textbox', { name: 'First request' })).toBeVisible();
   expect(bodyProjects).toEqual(['default']);
   await sidebar.getByText('Project note 1', { exact: true }).click();
-  await expect(page).toHaveURL(/\/sessions\/session_remote_1$/);
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === '/sessions/session_remote_1' && url.searchParams.get('compose') === 'true',
+  );
   await expect(page.getByRole('combobox', { name: 'Request', exact: true })).toBeVisible();
   expect(bodyProjects).toEqual(['default']);
   expect(corral.errors).toEqual([]);

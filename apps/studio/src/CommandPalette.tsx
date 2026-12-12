@@ -1,4 +1,4 @@
-import type { ProjectSummary, RunSummary, WorkSession } from '@corral/core';
+import type { ListedSession, ProjectSummary, RunSummary } from '@corral/core';
 import { useFailureText } from '@corral/react';
 
 import {
@@ -86,7 +86,7 @@ import { SessionSearchDialog } from './workbench/SessionSearchDialog.tsx';
 import { useSettingsSectionLabel } from './workbench/SettingsNavigation.tsx';
 import { useSettingsRowTarget } from './workbench/settingsRowTarget.ts';
 
-const recentUse = (session: WorkSession) =>
+const recentUse = (session: ListedSession) =>
   Math.max(Date.parse(session.updatedAt) || 0, Date.parse(session.readState?.openedAt ?? '') || 0);
 
 /**
@@ -109,12 +109,12 @@ function typing(event: globalThis.KeyboardEvent): boolean {
 
 /** Where session search looks: the sidebar's own lists, so the palette reads nothing twice. */
 interface SessionSource {
-  sessions?: readonly WorkSession[];
+  sessions?: readonly ListedSession[];
   projects?: readonly ProjectSummary[];
   /** The project of the open screen; undefined outside any project. */
   projectId?: string | undefined;
 }
-const NO_SESSIONS: readonly WorkSession[] = [];
+const NO_SESSIONS: readonly ListedSession[] = [];
 const NO_PROJECTS: readonly ProjectSummary[] = [];
 
 /**

@@ -171,23 +171,25 @@ export const workspaceRoute = createRoute({
   loader: async ({ context, params }) => {
     const { promptStash, repository } = context.services;
     const inventoryStarted = promptStash.now();
-    const [projects, allCorrals, allRuns, originRepository] = await Promise.all([
-      context.services.repository.listProjects(),
-      context.services.repository.list(),
-      context.services.transport.listRuns(),
-      context.services.automation
-        ? context.services.automation.prImages(params.projectId).then(
-            (images) => images.originRepository,
-            () => null,
-          )
-        : null,
-    ]);
-    // Every project's sessions: in-browser runs find their project through them.
-    const sessionLists = await Promise.all(
-      projects.map((p) => context.services.repository.listSessions(p.projectId)),
-    );
+    const [projects, allCorrals, allRuns, originRepository, inventory, projectSessions] =
+      await Promise.all([
+        context.services.repository.listProjects(),
+        context.services.repository.list(),
+        context.services.transport.listRuns(),
+        context.services.automation
+          ? context.services.automation.prImages(params.projectId).then(
+              (images) => images.originRepository,
+              () => null,
+            )
+          : null,
+        repository.sessionInventory?.(),
+        repository.sessionInventory ? repository.listSessions(params.projectId) : undefined,
+      ]);
+    const sessions =
+      projectSessions ??
+      (await Promise.all(projects.map((p) => repository.listSessions(p.projectId)))).flat();
     const sessionProjects = new Map(
-      sessionLists.flat().map((x) => [x.sessionId, x.projectId] as const),
+      (inventory ?? sessions).map((x) => [x.sessionId, x.projectId] as const),
     );
     void promptStash.sweep({
       live: new Set(sessionProjects.keys()),
@@ -211,7 +213,7 @@ export const workspaceRoute = createRoute({
       runs: allRuns.filter(
         (r) => projectOfRun(r, allCorrals, sessionProjects) === project.projectId,
       ),
-      sessions: sessionLists.flat().filter((x) => x.projectId === project.projectId),
+      sessions: sessions.filter((x) => x.projectId === project.projectId),
       totals: { corrals: allCorrals.length, runs: allRuns.length },
       originRepository,
     };
@@ -225,12 +227,12 @@ export const sessionRoute = createRoute({
   path: '/sessions/$sessionId',
   validateSearch: validateSessionSearch,
   loader: async ({ context, params }) => {
-    const session = await context.services.repository.getSession(params.sessionId);
-    if (!session) throw notFound();
-    const [projects, corrals] = await Promise.all([
+    const [session, projects, corrals] = await Promise.all([
+      context.services.repository.getSession(params.sessionId),
       context.services.repository.listProjects(),
       context.services.repository.list(),
     ]);
+    if (!session) throw notFound();
     return {
       session,
       project: projects.find((p) => p.projectId === session.projectId) ?? null,

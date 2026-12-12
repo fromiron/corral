@@ -266,6 +266,8 @@ import type {
   SaveResult,
   SessionChange,
   SessionEntryChange,
+  SessionLocation,
+  SessionNavigation,
   SessionResult,
   SessionTitle,
   StartRunResult,
@@ -1573,6 +1575,12 @@ export class RestCorralRepository implements CorralRepository {
     return this.http.json(`/sessions?projectId=${encodeURIComponent(projectId)}`);
   }
 
+  sessionInventory(): Promise<SessionLocation[]> {
+    return this.http.json('/sessions?view=inventory');
+  }
+  navigationSessions(): Promise<SessionNavigation[]> {
+    return this.http.json('/sessions?view=navigation');
+  }
   listSessionTitles(projectId: string): Promise<SessionTitle[]> {
     return this.http.json(`/sessions?projectId=${encodeURIComponent(projectId)}&view=titles`);
   }

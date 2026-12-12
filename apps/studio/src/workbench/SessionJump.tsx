@@ -1,4 +1,4 @@
-import type { ProjectSummary, WorkSession } from '@corral/core';
+import type { ListedSession, ProjectSummary } from '@corral/core';
 import { useNavigate, useRouter } from '@tanstack/react-router';
 import { useRef } from 'react';
 import { useTranslations } from 'use-intl';
@@ -15,7 +15,7 @@ import {
 } from './sessionOrder.ts';
 
 /** Mod+1–9 opens the current project's Nth session in sidebar order (desktop only). */
-export function useSessionJump(sessions: WorkSession[], projectId: string | undefined) {
+export function useSessionJump(sessions: ListedSession[], projectId: string | undefined) {
   const ts = useTranslations('Shortcuts');
   const tp = useTranslations('CommandPalette');
   const navigate = useNavigate();
@@ -56,7 +56,7 @@ const openSession = (path: string) => /^\/sessions\/([^/]+)/.exec(path)?.[1];
 
 export function useSessionStep(
   projects: readonly ProjectSummary[],
-  sessions: WorkSession[],
+  sessions: ListedSession[],
   path: string,
 ) {
   const ts = useTranslations('Shortcuts');

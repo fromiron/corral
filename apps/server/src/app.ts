@@ -4744,6 +4744,14 @@ async function createCorralServer(
     '/api/v1/sessions',
     async (request, reply) => {
       const projectId = request.query.projectId;
+      if (request.query.view === 'navigation' || request.query.view === 'inventory') {
+        if (projectId !== undefined)
+          return fail(reply, 'SCHEMA_INVALID', 'workspace inventory cannot take a project filter');
+        reply.header('Cache-Control', 'private, no-store');
+        if (request.query.view === 'inventory') return signals.inventory();
+        await sessionTriage.refreshList();
+        return signals.navigation();
+      }
       if (request.query.view === 'sidebar') {
         if (projectId && !projectExists(projectId))
           return fail(reply, 'TARGET_NOT_FOUND', 'Project not found.');
