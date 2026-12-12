@@ -22,7 +22,7 @@ async function completedConversation(page: Page) {
         `Requirement ${index + 1}: preserve the selected conversation and its controls.`,
     ).join('\n'),
   );
-  await input.press('Control+Enter');
+  await input.press('Enter');
   await expect(lastRunSucceeded(page)).toBeVisible({ timeout: 20_000 });
 }
 

@@ -99,7 +99,6 @@ test('plain completion is announced once and opening history is silent', async (
     await expect(dock).toHaveAttribute('data-run', 'working');
     await expect(page.getByRole('banner')).not.toContainText('Working');
     await expect(activityLine(page).getByText('Working', { exact: true })).toHaveCount(0);
-    await expect(activityLine(page).getByText('Working', { exact: true })).toHaveCount(0);
     await expect(
       page.getByTestId('chat-timeline').getByText('Created', { exact: true }),
     ).toHaveCount(0);

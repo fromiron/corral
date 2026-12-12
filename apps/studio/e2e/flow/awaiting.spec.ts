@@ -32,11 +32,9 @@ import {
 
 // Scene ④ waiting on the person (docs/guides/testing.md "흐름 장면"; features/composer-flow.md "지금
 // 필요한 것", "활동 바"), in the dark theme. A working run asks to run a command: the approval
-// arrives at the timeline's end, once on screen, and Enter decides nothing. Read from above with
-// the card off screen, the activity bar says it and approves it, and the run works on. Then it
-// asks a question, which arrives while the person still reads above; the bar takes the person to
-// it, the answer goes, and the run works on to its end. A draft typed before the approval is in
-// the request box all along. No item or session row already on screen moves, the input line does
+// arrives above the composer. The dock stays in view while the person reads above; a keyboard
+// decision there lets the run continue to its question. The answer is sent from that same place.
+// A separate draft stays in the request box throughout. No item or session row already on screen moves, the input line does
 // not move, and no target's state name is on screen twice.
 // Held responses as in pending-tray.spec.ts; the working copy and the linked folder as there.
 
@@ -84,7 +82,7 @@ const shownButtons = (page: Page, name: string) =>
 
 test.use({ live: true, codexLogin: true });
 
-test('④ an approval and a question: at the end once, decided from the bar while reading above, never by Enter', async ({
+test('④ one dock keeps the approval and question in reach while the person reads above', async ({
   page,
   corral,
 }) => {
@@ -160,31 +158,37 @@ test('④ an approval and a question: at the end once, decided from the bar whil
     await tray.focus();
     await page.keyboard.press('Enter');
     const toggle = bar.locator('[data-activity-toggle]');
-    await toggle.focus();
-    await page.keyboard.press('Enter');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await toggle.press('Enter');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(card).toBeHidden();
+    await toggle.press('Enter');
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
     await page.keyboard.press('Escape');
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.press('Enter');
     expect(pending()).toBe(1);
     await expect(card).toBeVisible();
     await expect(box).toHaveValue(DRAFT);
 
-    // Read from above: the card leaves the screen and the bar says it, with its buttons.
+    // Read from above: the same card remains the only place that can decide it.
     const timeline = page.getByTestId('chat-timeline');
     await timeline.hover({ position: { x: 16, y: 200 } });
     for (let step = 0; step < 6; step += 1) await page.mouse.wheel(0, -500);
     await waitForStill(page);
-    await expect(tray).not.toBeInViewport();
-    await expect(bar).toHaveAttribute('data-line', 'waiting');
-    const approve = activityLine(page).getByRole('button', { name: new RegExp(`^${allow}`) });
-    // On screen once: the bar's, the card's out of view.
+    const readingAt = await timeline.evaluate((node) => node.scrollTop);
+    await expect(tray).toBeInViewport();
+    const approve = card.getByRole('button', { name: allow, exact: true });
     await expect(approve).toBeInViewport();
-    await expect(card.getByRole('button', { name: allow, exact: true })).not.toBeInViewport();
-    await checkLabels(page, SCENE, 'card off screen');
-    await shot(page, SCENE, 'card-off-screen');
+    await expect(shownButtons(page, allow)).toHaveCount(1);
+    await expect(activityLine(page).getByRole('button', { name: allow })).toHaveCount(0);
+    await checkLabels(page, SCENE, 'reading above');
+    await shot(page, SCENE, 'reading-above');
 
     // Approved from the bar by the keyboard: the reader's rows stay, the run works on.
+    await expect(approve).toBeEnabled();
     await approve.focus();
+    await expect(approve).toBeFocused();
     await measure(
       page,
       SCENE,
@@ -209,40 +213,48 @@ test('④ an approval and a question: at the end once, decided from the bar whil
       async () => {
         questioned.open();
         await expect(form).toHaveCount(1, { timeout: 30_000 });
-        await expect(bar).toHaveAttribute('data-line', 'waiting');
+        await expect(form).toBeVisible();
       },
       { at: 'above' },
     );
-    await expect(tray).not.toBeInViewport();
-    await expect(activityLine(page)).toContainText('Which format should I use?');
-
-    // The bar's View takes the person to it; answered, the run works on to its end.
-    await activityLine(page)
-      .getByRole('button', { name: msg('Activity.view'), exact: true })
-      .focus();
-    await page.keyboard.press('Enter');
+    await expect(form).toContainText('Which format should I use?');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await toggle.press('Enter');
+    await expect(form).toBeHidden();
+    await toggle.press('Enter');
+    await expect(form).toBeVisible();
+    await expect
+      .poll(async () => Math.abs((await timeline.evaluate((node) => node.scrollTop)) - readingAt))
+      .toBeLessThanOrEqual(1);
     await expect(tray).toBeInViewport();
     await expect(page.getByRole('form', { name: msg('Harness.userQuestions') })).toHaveCount(1);
     await waitForStill(page);
     await checkLabels(page, SCENE, 'question in view');
     await form.getByRole('textbox', { name: msg('Harness.yourAnswer') }).fill('A table');
     await waitForStill(page);
-    await measure(page, SCENE, 'question-answered', async () => {
-      await form.getByRole('textbox', { name: msg('Harness.yourAnswer') }).focus();
-      await page.keyboard.press('Tab');
-      await expect(form.getByRole('button', { name: 'Attach files', exact: true })).toBeFocused();
-      await page.keyboard.press('Tab');
-      await expect(
-        form.getByRole('button', { name: msg('Harness.sendAnswer'), exact: true }),
-      ).toBeFocused();
-      await page.keyboard.press('Enter');
-      await expect(page.getByTestId('chat-result')).toContainText('Done, as a table.', {
-        timeout: 30_000,
-      });
-      await expect.poll(() => runs()[0]?.status, { timeout: 30_000 }).toBe('succeeded');
-      await expect(tray).toHaveCount(0);
-    });
+    await measure(
+      page,
+      SCENE,
+      'question-answered',
+      async () => {
+        await form.getByRole('textbox', { name: msg('Harness.yourAnswer') }).focus();
+        await page.keyboard.press('Tab');
+        await expect(form.getByRole('button', { name: 'Attach files', exact: true })).toBeFocused();
+        await page.keyboard.press('Tab');
+        await expect(
+          form.getByRole('button', { name: msg('Harness.sendAnswer'), exact: true }),
+        ).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect.poll(() => runs()[0]?.status, { timeout: 30_000 }).toBe('succeeded');
+        await expect(tray).toHaveCount(0);
+      },
+      { at: 'above' },
+    );
     expect(afterAnswer).toContain('A table');
+    await page.getByRole('button', { name: 'Jump to latest', exact: true }).click();
+    await expect(page.getByTestId('chat-result')).toContainText('Done, as a table.', {
+      timeout: 30_000,
+    });
 
     // The draft is where it was typed.
     await expect(box).toHaveValue(DRAFT);

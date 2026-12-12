@@ -1,4 +1,5 @@
 import {
+  globalSearchButton,
   newConversation,
   openConversationDetails,
   openSessionSearch,
@@ -336,7 +337,7 @@ test('primary icon controls expose tooltips on hover and keyboard focus', async 
       page.getByRole('banner').getByRole('button', { name: /Actions for/ }),
       /Actions for New conversation/,
     ],
-    [page.getByRole('banner').getByRole('button', { name: 'Search', exact: true }), /Search/],
+    [globalSearchButton(page), /Commands and global search/],
     [page.getByRole('button', { name: 'Attachments', exact: true }), /Attachments/],
   ] as const;
   for (const [control, name] of controls) {

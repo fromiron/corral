@@ -56,13 +56,21 @@ const dockTab = (page: Page, name: string) =>
 
 /** Closes a terminal's tab, which ends the terminal; a dialog asks when a command may be running. */
 async function endByClosing(page: Page, name: string) {
+  const tab = dockTab(page, name);
+  const attached = await tab.elementHandle();
   await bottomDock(page)
     .getByRole('button', { name: `Close ${name}`, exact: true })
     .click();
   const ask = page.getByRole('dialog', { name: 'End the terminal?', exact: true });
-  if (await ask.isVisible().catch(() => false))
-    await ask.getByRole('button', { name: 'End', exact: true }).click();
-  await expect(dockTab(page, name)).toHaveCount(0);
+  // While the prompt is open its background disappears from getByRole, not the DOM.
+  await expect
+    .poll(
+      async () => (await ask.isVisible()) || !(await attached.evaluate((node) => node.isConnected)),
+    )
+    .toBe(true);
+  if (await ask.isVisible()) await ask.getByRole('button', { name: 'End', exact: true }).click();
+  await expect(ask).toBeHidden();
+  await expect(tab).toHaveCount(0);
 }
 
 /**

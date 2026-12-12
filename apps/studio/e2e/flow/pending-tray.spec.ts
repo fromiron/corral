@@ -291,6 +291,7 @@ test('the tray takes an approval and a question at the end and folds them once a
         timeout: 30_000,
       });
     });
+    await expect(page.getByTestId('question-receipt')).toBeVisible();
     expect(answered.maxContainerShiftPx ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(1);
     expect(afterAnswer).toContain('A table');
     await expect(tray(page)).toHaveCount(0);

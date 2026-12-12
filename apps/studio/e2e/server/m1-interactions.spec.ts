@@ -13,13 +13,7 @@ import { ToolRefusal } from '@corral/core';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import { collaborationCorral } from '@corral/testkit';
 import type { Page } from '@playwright/test';
-import {
-  activityBar,
-  newConversation,
-  openActivity,
-  openTextSearch,
-  requestBox,
-} from '../workbench.ts';
+import { activityBar, newConversation, openTextSearch, requestBox } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test.use({ live: true, codexLogin: true, reasoningApi: true, imageInput: true });
@@ -223,7 +217,11 @@ test('linked delegation restores the parent and points to the one answer card wi
   await expect(question).toHaveCount(1);
   await expect(question.getByRole('button', { name: 'Remove evidence.txt' })).toBeVisible();
   await expect(question.getByRole('button', { name: 'Remove screenshot.png' })).toBeVisible();
-  await expect(page.locator(`[data-run-response="${childRun.runId}"]`)).toBeFocused();
+  await expect(
+    page
+      .locator(`[data-run-response="${childRun.runId}"] [data-question]`)
+      .getByRole('textbox', { name: 'Your answer', exact: true }),
+  ).toBeFocused();
   await question.getByRole('button', { name: 'Send answer' }).click();
   await expect(question).toHaveCount(0);
   await setPaused('resume');
@@ -821,17 +819,19 @@ test('attachments survive settings; the owned plan and question lead to one comp
   });
   await expect(question).toBeVisible();
   await expect(activityBar(page)).not.toHaveAttribute('data-line', 'waiting');
-  // The plan is one part of the activity bar's line; the person opens the bar to read its steps.
-  await expect(activityBar(page).getByTestId('activity-step')).toContainText(
-    'Read attachment and answer',
-  );
-  await openActivity(page);
+  // The question takes priority. Its own activity control opens the plan for this run.
+  const details = activityBar(page).getByRole('button', { name: 'Activity details', exact: true });
+  await expect(details).toHaveAttribute('aria-pressed', 'false');
+  await details.press('Enter');
+  await expect(details).toHaveAttribute('aria-pressed', 'true');
+  await expect(question).toBeHidden();
   const planItem = page.getByTestId('composer-work-plan').locator('[data-plan-item="answer"]');
   await expect(planItem).toBeVisible();
   await expect(planItem).toContainText('Read attachment and answer');
-  // Product gap: the composer's Todo rows are not AgentSteering plan rows (chat-widgets-contract
-  // §4.1), so the step in progress has no aria-current. Soft, so the journey below still runs.
-  await expect.soft(planItem).toHaveAttribute('aria-current', 'step');
+  await expect(planItem).toHaveAttribute('aria-current', 'step');
+  await details.press('Enter');
+  await expect(planItem).toBeHidden();
+  await expect(question).toBeVisible();
   await expect(page.getByRole('form', { name: 'Waiting for you' })).toHaveCount(1);
   const answer = question.getByRole('textbox', { name: 'Your answer' });
   await answer.fill('A table');
@@ -866,7 +866,10 @@ test('attachments survive settings; the owned plan and question lead to one comp
       .evaluate((element: HTMLImageElement) => element.naturalWidth),
   ).toBe(1);
   expect(Object.keys(current().projection.modelCalls)).toHaveLength(calls);
-  await page.getByRole('button', { name: 'Run #1', exact: true }).click();
+  const historyRun = page.getByTestId('turn-run');
+  await expect(historyRun).toHaveAccessibleName('Run #1');
+  await expect(historyRun).toHaveAttribute('data-history-run', current().runId);
+  await historyRun.click();
   // The run's status parts are rows of Run info's overview.
   await page
     .getByTestId('run-monitor')

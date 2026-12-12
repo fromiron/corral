@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import {
   closePanel,
+  globalSearchButton,
   openActivity,
   openPanelTab,
   panelContent,
@@ -110,7 +111,7 @@ test.describe('a held run', () => {
     );
     const bar = page.getByRole('banner');
     const name = bar.getByRole('heading', { level: 2 });
-    const search = bar.getByRole('button', { name: 'Search', exact: true });
+    const search = globalSearchButton(page);
     // The panel's toggle never folds into the bar's menu (features/session-panel.md 화면 틀).
     const toggle = panelToggle(page);
     const tier = async () => tiers.indexOf((await bar.getAttribute('data-topbar-tier')) ?? '');

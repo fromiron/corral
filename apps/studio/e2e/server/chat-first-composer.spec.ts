@@ -246,7 +246,7 @@ test('a request typed while the lead waits is queued, not started', async ({ pag
   await requestBox(page).fill(draft);
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toHaveAttribute(
     'aria-description',
-    'Join',
+    'Join · Assistant',
   );
   await requestBox(page).press('Alt+Enter');
   await expect
