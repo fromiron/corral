@@ -102,7 +102,8 @@ function SecretCard({
   const request = approval.secretRequest;
   const [values, setValues] = useState<Record<string, string>>({});
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
-  const [busy, setBusy] = useState(false);
+  const [sending, setBusy] = useState(false);
+  const busy = sending || Boolean(page?.held);
   const [refusal, setRefusal] = useState<string | null>(null);
   const card = useRef<HTMLDivElement>(null);
   const slots = useRef<(HTMLInputElement | null)[]>([]);
@@ -132,6 +133,7 @@ function SecretCard({
     else slots.current[empty]?.focus();
   };
   const send = async (response: SecretResponse) => {
+    if (busy) return;
     setValues({});
     setRevealed({});
     setBusy(true);

@@ -148,6 +148,22 @@ it('under StrictMode, lets another approval go a frame and the wait after it com
   expect(held()).toBe(false);
 });
 
+it('holds the original approval again when it takes the place of the second', () => {
+  show(buttons);
+  paint();
+  show({ approval: 'b', decide: true, waiting: true });
+  paint();
+  wait(600);
+  expect(held()).toBe(false);
+  show(buttons);
+  expect(held()).toBe(true);
+  paint();
+  wait(599);
+  expect(held()).toBe(true);
+  wait(1);
+  expect(held()).toBe(false);
+});
+
 it('under StrictMode, holds buttons that come where View was painted', async () => {
   strict = true;
   show(view);

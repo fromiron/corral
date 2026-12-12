@@ -324,8 +324,11 @@ async function show(
                             >
                               Fold
                             </button>
+                            <button type="button" data-details="" onClick={item.showDetails}>
+                              Details
+                            </button>
                             {item.navigation}
-                            <div hidden={!item.expanded}>{item.body}</div>
+                            <div hidden={!item.expanded || item.details}>{item.body}</div>
                           </div>
                         ),
                     }
@@ -2021,6 +2024,61 @@ describe('a question left open by a restart (interrupted-work.md 기다리던 �
     expect(trayOf(meeting.container)).toBeNull();
   });
 });
+
+it.each(['approve', 'reject'] as const)(
+  'holds the next decision after %s without losing focus',
+  async (choice) => {
+    const a = decisions(waitingRun('run_a', { approvals: [decision('same')] }));
+    const b = decisions(waitingRun('run_b', { approvals: [decision('same')] }));
+    const { container } = await show(['run_a', 'run_b'], { docked: true });
+    const active = (label: string) =>
+      buttons(trayOf(container), label).find((el) => !el.closest('[hidden]'));
+    const first = active(choice === 'approve' ? approve : reject);
+    expect(first?.disabled).toBe(false);
+    first?.focus();
+    await act(async () => first?.click());
+    expect(a[0]?.decision).toBe(choice);
+    await a[0]?.settle();
+    await settleFrames();
+    for (const label of [approve, reject]) {
+      const next = active(label);
+      expect(next?.disabled).toBe(true);
+      await act(async () => next?.click());
+    }
+    expect(b).toHaveLength(0);
+    const other = container.querySelector<HTMLInputElement>('input[aria-label="Elsewhere"]');
+    if (choice === 'reject') other?.focus();
+    await act(async () => new Promise((done) => setTimeout(done, 650)));
+    expect(document.activeElement).toBe(choice === 'approve' ? active(approve) : other);
+    const repeat = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      repeat: true,
+      cancelable: true,
+      bubbles: true,
+    });
+    active(approve)?.dispatchEvent(repeat);
+    expect(repeat.defaultPrevented).toBe(true);
+    await act(async () => active(reject)?.click());
+    expect(b[0]?.decision).toBe('reject');
+    await b[0]?.settle();
+  },
+);
+
+it.each(['fold', 'details'])(
+  'protects the same approval after %s replaces its buttons',
+  async (control) => {
+    const sent = decisions(waitingRun('run_a', { approvals: [decision('one')] }));
+    const { container } = await show(['run_a'], { docked: true });
+    const fold = container.querySelector<HTMLButtonElement>(`[data-${control}]`);
+    await act(async () => fold?.click());
+    await settleFrames();
+    await act(async () => fold?.click());
+    const confirm = buttons(trayOf(container), approve)[0];
+    expect(confirm?.disabled).toBe(true);
+    await act(async () => confirm?.click());
+    expect(sent).toHaveLength(0);
+  },
+);
 
 it('holds the selected approval and draft while another tab settles the preceding question', async () => {
   const a = waitingRun('run_a', { questions: ['Which layout?'] });

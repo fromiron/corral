@@ -115,7 +115,13 @@ export function ContinueDecisions({ session }: { session: RunSessionStore }) {
   });
   const decide = async (approvalId: string, choice: 'primary' | 'secondary') => {
     const approval = open.find((item) => item.approvalId === approvalId);
-    if (!approval || inFlight.current.has(approvalId) || answered[approvalId] !== undefined) return;
+    if (
+      page?.held ||
+      !approval ||
+      inFlight.current.has(approvalId) ||
+      answered[approvalId] !== undefined
+    )
+      return;
     inFlight.current.add(approvalId);
     handoff.current = box.current?.contains(document.activeElement)
       ? {
@@ -168,7 +174,7 @@ export function ContinueDecisions({ session }: { session: RunSessionStore }) {
     title: title(approval),
     detail,
     ...answers(approval),
-    pending: sent.has(approval.approvalId),
+    pending: page?.held || sent.has(approval.approvalId),
     ...(answered[approval.approvalId] === undefined
       ? {}
       : { resolution: answered[approval.approvalId] }),

@@ -81,6 +81,7 @@ export interface RequestRun {
 export const RequestPageContext = createContext<{
   id: string;
   kind: 'question' | 'extension' | 'approval' | 'recover';
+  held?: boolean;
 } | null>(null);
 
 export const RequestRunContext = createContext<RequestRun | null>(null);

@@ -60,7 +60,6 @@ export function useLineHold({
   const [hold, setHold] = useState<Hold | null>(null);
   const place = approval ? `${approval}:${decide ? 'decide' : 'view'}` : null;
   const now = useRef({ waiting, viewAlone: waiting && !decide, hold });
-  const first = useRef<string | null>(null);
   const shown = useRef<string | null>(null);
   const last = useRef<string | null>(null);
   const painted = useRef(false);
@@ -80,12 +79,11 @@ export function useLineHold({
   }, []);
   useLayoutEffect(() => {
     now.current = { waiting, viewAlone: waiting && !decide, hold };
-    if (approval && first.current === null) first.current = approval;
     if (place !== shown.current && place !== null) {
-      const another = last.current !== null && place !== last.current && approval !== first.current;
+      const another = last.current !== null && last.current !== approval;
       if (hold || another || (decide && painted.current))
         setHold({ round: (hold?.round ?? 0) + 1, counting: false });
-      last.current = place;
+      last.current = approval;
     }
     shown.current = place;
     if (frame.current !== null || typeof requestAnimationFrame === 'undefined') return;

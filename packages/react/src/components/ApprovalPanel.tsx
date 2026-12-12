@@ -264,7 +264,8 @@ export function ApprovalPanel({
   // The criteria a decision about versions is judged by; a run limit and a tool call have none.
   const criteriaId = approvals.find((a) => !a.limit && !a.tool)?.criteriaVersionId;
   const criteria = useStore(session, (s) => (criteriaId ? s.artifactTexts[criteriaId] : undefined));
-  const [busy, setBusy] = useState(false);
+  const [sending, setBusy] = useState(false);
+  const busy = sending || Boolean(page?.held);
   const [refused, setRefused] = useState<Receipt | null>(null);
   const [toolPlans, setToolPlans] = useState<Record<string, ToolPermissionPlan | null>>({});
   const [checkPlans, setCheckPlans] = useState<Record<string, CheckPlan | null>>({});
@@ -464,6 +465,7 @@ export function ApprovalPanel({
     decision: 'approve' | 'reject',
     options?: { routeId?: string; scope?: 'conversation' },
   ) => {
+    if (busy) return;
     // Focus in this decision's card is handed on when the card leaves.
     handoff.current = document.activeElement?.closest(`[data-approval="${approvalId}"]`)
       ? handedFrom(approvalId)
