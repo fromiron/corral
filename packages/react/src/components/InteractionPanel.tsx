@@ -47,11 +47,13 @@ import {
   fontWeights,
   Input,
   Select,
+  Tooltip,
 } from './index.ts';
 import {
   RequestAreaContext,
   RequestCardFoot,
   RequestCardHead,
+  RequestPageContext,
   RequestRunContext,
   requestCard,
   useRequestOwner,
@@ -410,6 +412,7 @@ function ExtensionPrompt({
   readOnly: boolean;
 }) {
   const t = useTranslations('Harness');
+  const page = useContext(RequestPageContext);
   const format = useFormatter();
   const askedBy = useAskedBy(session, event.payload.executionId, event.payload.attemptNo);
   const titleId = useId();
@@ -476,6 +479,7 @@ function ExtensionPrompt({
       className="text-caption"
       data-testid={`extension-ui-${event.payload.requestId}`}
       data-extension={event.payload.requestId}
+      hidden={!!page && (page.kind !== 'extension' || page.id !== event.payload.requestId)}
     >
       <RequestCardHead
         titleId={titleId}
@@ -590,6 +594,7 @@ function UserQuestionPrompt({
   const t = useTranslations('Harness');
   const askedBy = useAskedBy(session, event.payload.executionId, event.payload.attemptNo);
   const run = useContext(RequestRunContext);
+  const page = useContext(RequestPageContext);
   const form = useRef<HTMLFormElement>(null);
   const stepHeading = useRef<HTMLParagraphElement>(null);
   const headingId = useId();
@@ -796,6 +801,13 @@ function UserQuestionPrompt({
       action={action}
     />
   );
+  const compact =
+    page &&
+    !stepped &&
+    currentQuestion?.kind === 'text' &&
+    !currentQuestion.description &&
+    !currentQuestion.options?.length &&
+    !values[currentQuestion.id]?.attachments?.length;
   const questionFieldset = (q: UserInputRequest['questions'][number], hidden = false) => {
     const value = values[q.id] ?? { questionId: q.id };
     const freeText = q.kind === 'text' || q.allowFreeText;
@@ -806,7 +818,11 @@ function UserQuestionPrompt({
         disabled={busy || reading || Boolean(unconfirmed)}
         hidden={hidden}
         aria-label={q.prompt}
-        className="flex min-w-0 flex-col gap-2"
+        className={
+          compact
+            ? 'flex min-w-0 items-center gap-1 [&>label]:min-w-0 [&>label]:flex-1'
+            : 'flex min-w-0 flex-col gap-2'
+        }
       >
         {q.description ? (
           <p className="whitespace-pre-wrap break-words text-muted-foreground">{q.description}</p>
@@ -904,14 +920,18 @@ function UserQuestionPrompt({
                 void pickFiles(q, files);
               }}
             />
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => document.getElementById(inputId)?.click()}
-            >
-              <FileIcon />
-              {t(reading ? 'answerAttachmentReading' : 'answerAttachFiles')}
-            </Button>
+            <Tooltip content={t(reading ? 'answerAttachmentReading' : 'answerAttachFiles')}>
+              <Button
+                type="button"
+                variant="ghost"
+                aria-label={t(reading ? 'answerAttachmentReading' : 'answerAttachFiles')}
+                {...(compact ? { size: 'icon-compact' as const } : {})}
+                onClick={() => document.getElementById(inputId)?.click()}
+              >
+                <FileIcon />
+                {compact ? null : t(reading ? 'answerAttachmentReading' : 'answerAttachFiles')}
+              </Button>
+            </Tooltip>
             {value.attachments?.map((file) => (
               <span
                 key={questionAttachmentKey(file)}
@@ -980,7 +1000,20 @@ function UserQuestionPrompt({
       </AgentCard>
     );
   return (
-    <AgentCard data-question={event.payload.requestId} className="text-caption">
+    <AgentCard
+      data-question={event.payload.requestId}
+      hidden={
+        !!page &&
+        ((page.kind !== 'question' && page.kind !== 'recover') ||
+          page.id !== event.payload.requestId)
+      }
+      data-compact-question={compact ? '' : undefined}
+      className={
+        page
+          ? 'min-w-0 overflow-visible rounded-none bg-transparent! text-caption shadow-none!'
+          : 'text-caption'
+      }
+    >
       <form
         ref={form}
         data-takes-files=""
@@ -1002,7 +1035,11 @@ function UserQuestionPrompt({
           if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.keyCode === 229))
             event.preventDefault();
         }}
-        className="flex min-w-0 flex-col"
+        className={
+          compact
+            ? 'grid min-w-0 grid-cols-1 items-center gap-x-3 gap-y-2 @xl/composer-surface:grid-cols-[minmax(0,1.3fr)_minmax(9rem,1fr)_auto] [&>[data-request-head]]:p-0 [&>[data-request-head]>svg]:hidden [&_[data-request-owner]]:sr-only [&>[data-request-foot]]:border-none [&>[data-request-foot]]:p-0 [&>[role=alert]]:col-span-full'
+            : 'flex min-w-0 flex-col'
+        }
         onSubmit={(e) => {
           e.preventDefault();
           if (readInFlight.current) return;
@@ -1021,7 +1058,7 @@ function UserQuestionPrompt({
           .join(' · ')}
       >
         {head}
-        <div className={requestCard.body}>
+        <div className={compact ? 'min-w-0' : requestCard.body}>
           {!request ? (
             <span>
               <Button type="button" variant="tertiary" onClick={retry}>
@@ -1049,8 +1086,10 @@ function UserQuestionPrompt({
           ) : (
             request.questions.map((q) => questionFieldset(q))
           )}
-          {asRequest && request ? (
-            <p className="text-caption text-muted-foreground">{t('answerRequestNotice')}</p>
+          {!compact && asRequest && request ? (
+            <p className="text-caption text-muted-foreground">
+              {t(page ? 'recoveryChoice' : 'answerRequestNotice')}
+            </p>
           ) : null}
         </div>
         {request ? (
@@ -1072,6 +1111,7 @@ function UserQuestionPrompt({
             ) : (
               <Button
                 type="button"
+                data-answer-submit=""
                 disabled={busy || reading || (!unconfirmed && !validUserAnswers(request, answers))}
                 onClick={() => void submit()}
               >
@@ -1079,12 +1119,19 @@ function UserQuestionPrompt({
                   unconfirmed
                     ? 'answerCheckReceipt'
                     : asRequest
-                      ? 'sendAnswerAsRequest'
+                      ? page
+                        ? 'sendRecoveryAnswer'
+                        : 'sendAnswerAsRequest'
                       : 'sendAnswer',
                 )}
               </Button>
             )}
           </RequestCardFoot>
+        ) : null}
+        {compact && asRequest ? (
+          <p className="col-span-full text-caption text-muted-foreground">
+            {t(page ? 'recoveryChoice' : 'answerRequestNotice')}
+          </p>
         ) : null}
         <CardAlert message={error} />
       </form>

@@ -256,7 +256,7 @@ test('a request typed while the lead waits is queued, not started', async ({ pag
   expect(corral.errors).toEqual([]);
 });
 
-test('the activity bar tells of a waiting question only while its tray is out of view', async ({
+test('the waiting question stays beside the draft while scrolling through an earlier reply', async ({
   page,
   corral,
 }) => {
@@ -289,8 +289,6 @@ test('the activity bar tells of a waiting question only while its tray is out of
   await expect(tray.getByText('What should I review next?', { exact: true })).toBeVisible();
   const bar = activityBar(page);
   await expect(bar).not.toHaveAttribute('data-line', 'waiting');
-  // The person wheels up to the earlier answer, in the margin beside the column: the tray leaves
-  // the view, and only now does the activity bar tell of it.
   const timeline = page.getByTestId('chat-timeline');
   await timeline.hover({ position: { x: 16, y: 120 } });
   for (let step = 0; step < 40; step += 1) {
@@ -298,22 +296,16 @@ test('the activity bar tells of a waiting question only while its tray is out of
     await page.mouse.wheel(0, -3000);
     await page.waitForTimeout(30);
   }
-  await expect(tray).not.toBeInViewport();
-  await expect(bar).toHaveAttribute('data-line', 'waiting');
-  await expect(bar).toContainText('What should I review next?');
-  // Its View brings the tray into view and gives it focus; the bar lets the question go.
-  await bar.getByRole('button', { name: 'View', exact: true }).click();
   await expect(tray).toBeInViewport();
-  await expect(tray).toBeFocused();
-  await expect(bar).not.toHaveAttribute('data-line', 'waiting');
-  // Away again, and back by Jump to latest.
-  await timeline.hover({ position: { x: 16, y: 120 } });
-  for (let step = 0; step < 40; step += 1) {
-    if (await timeline.evaluate((box) => box.scrollTop === 0)) break;
-    await page.mouse.wheel(0, -3000);
-    await page.waitForTimeout(30);
-  }
-  await expect(bar).toHaveAttribute('data-line', 'waiting');
+  await expect(bar).toHaveAttribute('data-panel-request', 'question');
+  await expect(timeline.locator('[data-question]')).toHaveCount(0);
+  const toggle = bar.locator('[data-activity-toggle]');
+  await toggle.click();
+  await expect(tray).toBeHidden();
+  await expect.poll(() => timeline.evaluate((box) => box.scrollTop)).toBe(0);
+  await toggle.click();
+  await expect(tray).toBeInViewport();
+  await expect.poll(() => timeline.evaluate((box) => box.scrollTop)).toBe(0);
   await page.getByRole('button', { name: 'Jump to latest' }).click();
   await expect(tray).toBeInViewport();
   await expect(bar).not.toHaveAttribute('data-line', 'waiting');

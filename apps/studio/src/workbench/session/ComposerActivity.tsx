@@ -5,9 +5,12 @@ import {
   type ActivityBarLine,
   type ActivityBarRole,
   type ActivityTarget,
+  Button,
   CancelExecutionButton,
   MetaDot,
+  Tooltip,
 } from '@corral/react/components';
+import { ChevronRight, ListChecks, Square } from '@corral/react/icons';
 import { createContext, type RefObject, useContext, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useSessionMissing } from '../../sessionConnection.ts';
@@ -25,6 +28,8 @@ import {
   unansweredAttention,
 } from '../widgets/ChatWidgets.tsx';
 import { OverviewAccess } from '../widgets/OverviewWidgets.tsx';
+import type { ComposerStop } from './composer/ComposerCard.tsx';
+import type { PanelResponse } from './PendingTray.tsx';
 import { revealPendingTray, useRespondInConversation, useTrayStore } from './pendingTrayState.ts';
 import { useLineHold } from './settle.ts';
 import { type ActivityAdvisor, type ActivityRole, roleSeen, useActivity } from './useActivity.ts';
@@ -67,6 +72,9 @@ export function ComposerActivity({
   request,
   line: composerLine = null,
   unsent = false,
+  response,
+  runNumber,
+  stop,
 }: {
   sessionId: string;
   /** The session's run still going, or null. */
@@ -99,8 +107,14 @@ export function ComposerActivity({
   request?: string;
   line?: ActivityBarLine | null;
   unsent?: boolean;
+  response?: PanelResponse | null;
+  runNumber?: (runId: string) => number;
+  stop?: ComposerStop | null;
 }) {
   const t = useTranslations('Activity');
+  const session = useTranslations('Sessions');
+  const events = useTranslations('Events');
+  const harness = useTranslations('Harness');
   const expired = useSessionMissing();
   const tp = useTranslations('Presence');
   const tw = useTranslations('Widgets');
@@ -109,7 +123,12 @@ export function ComposerActivity({
   const changesTabShown = useContext(ChangesTabShownContext);
   const centeredEmpty = useContext(CenteredEmptyContext);
   const anchor = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(false);
+  const [openedRun, setOpenedRun] = useState<string | null>(null);
+  const current = ownActive?.runId ?? sessionId;
+  const open = response
+    ? response.details && response.runId === ownActive?.runId
+    : openedRun === current;
+  if (openedRun && !open) setOpenedRun(null);
   const [deciding, setDeciding] = useState(false);
   // Read at the press itself: two presses before the page draws again send one decision.
   const decidingNow = useRef(false);
@@ -141,7 +160,7 @@ export function ComposerActivity({
       ? (plan.items.find((item) => item.status === 'in_progress')?.title ?? null)
       : null;
   // An ended run it presents is the session's last run, and the line says so.
-  const lastRun = model?.runId && !run?.live && model.lastRun ? tw('lastRun') : null;
+  const lastRun = !runNumber && model?.runId && !run?.live && model.lastRun ? tw('lastRun') : null;
   // Left out of the parts, not only the chip, so no dot stays behind for it.
   const changes = Boolean(
     !changesTabShown &&
@@ -326,7 +345,7 @@ export function ComposerActivity({
           ...(state ? { state } : {}),
           ...(attention && model ? { text: actionLabel(model, tw), warning: true } : {}),
           parts,
-          ...(attention && model
+          ...(attention && model && (model.failedExecutionId || !runNumber)
             ? {
                 action: {
                   label: tw(model.failedExecutionId ? 'actionOpenFailure' : 'actionOpenRun'),
@@ -431,6 +450,44 @@ export function ComposerActivity({
   const status = projection?.status;
   // One command at a time, as the run record's controls send them.
   const sending = activity.sending;
+  const shownId = response?.runId ?? ownActive?.runId ?? model?.runId;
+  const number = shownId && runNumber?.(shownId);
+  // A recovered question is not a verdict on the interrupted operation. Only the run
+  // that owns this question can supply its warning, never an inspected or pinned run.
+  const reviewFirst =
+    response?.kind === 'recover' &&
+    model?.runId === response.runId &&
+    model.action.summary === 'unclear'
+      ? actionLabel(model, tw)
+      : null;
+  const responseLine: ActivityBarLine | null = response
+    ? {
+        glyph: response.kind === 'recover' ? 'failed' : 'waiting',
+        tone: response.kind === 'notice' ? 'neutral' : 'warning',
+        text:
+          response.kind === 'recover'
+            ? events('runInterrupted')
+            : response.kind === 'approval'
+              ? tw('actionApproval')
+              : response.kind === 'question'
+                ? tw('actionQuestion')
+                : response.kind === 'notice'
+                  ? harness('extensionNotice')
+                  : session('neededNow'),
+      }
+    : null;
+  const shownLine =
+    responseLine ??
+    composerLine ??
+    (run?.live && runNumber && !said?.text && !said?.state && tp.has(run.presence.labelKey)
+      ? {
+          ...(said ?? { glyph: run.presence.glyph, tone: run.presence.tone }),
+          text: tp(run.presence.labelKey),
+        }
+      : said) ??
+    (stop ? { glyph: 'running' as const, tone: 'neutral' as const, text: t('bar') } : null);
+  const visible = !!(notice || shownLine || model?.runId);
+  const matched = !response || response.runId === ownActive?.runId;
   return (
     <div
       ref={anchor}
@@ -438,10 +495,17 @@ export function ComposerActivity({
       data-run={run ? run.presence.kind : 'none'}
       data-live={run?.live ? '' : undefined}
       data-line={line.kind}
+      data-panel-run={shownId}
+      data-panel-request={response?.kind}
+      className={
+        runNumber && visible
+          ? 'mx-1 -mb-3 rounded-t-xl bg-subtle pb-3 @sm/composer-surface:mx-5'
+          : undefined
+      }
     >
       <ActivityBar
         line={
-          notice
+          notice && matched
             ? {
                 glyph: said?.glyph ?? 'failed',
                 tone: 'warning',
@@ -450,18 +514,88 @@ export function ComposerActivity({
                 text: notice,
                 ...(said?.action ? { action: said.action } : {}),
               }
-            : (composerLine ?? said)
+            : shownLine
         }
-        keepLine={!centeredEmpty && !unsent}
-        end={model?.runId ? <OverviewAccess /> : undefined}
-        roles={roles}
+        keepLine={!runNumber && !centeredEmpty && !unsent}
+        leading={
+          shownId && number && onViewRun ? (
+            <Tooltip content={session('openRun')}>
+              <Button
+                data-panel-link={shownId}
+                size="compact"
+                variant="ghost"
+                className="gap-0.5 px-1 font-medium tabular-nums"
+                onClick={() => onViewRun(shownId)}
+              >
+                {reviewFirst
+                  ? harness('reviewRecoveryRun', { number })
+                  : session('runNumber', { number })}
+                <ChevronRight className="size-3.5 text-muted-foreground" />
+              </Button>
+            </Tooltip>
+          ) : null
+        }
+        response={
+          response ? (
+            <>
+              {reviewFirst ? (
+                <p data-recovery-warning={shownId} className="mb-1.5 text-caption text-warning">
+                  {reviewFirst}
+                </p>
+              ) : null}
+              {response.body}
+            </>
+          ) : undefined
+        }
+        showActivity={!!response && open}
+        end={
+          visible ? (
+            <>
+              {response?.navigation}
+              {stop && response && matched && projection ? (
+                <Tooltip content={t('details')}>
+                  <Button
+                    variant="ghost"
+                    size="icon-compact"
+                    data-panel-activity=""
+                    aria-pressed={open}
+                    aria-label={t('details')}
+                    onClick={response.showDetails}
+                  >
+                    <ListChecks />
+                  </Button>
+                </Tooltip>
+              ) : null}
+              {stop && matched ? (
+                <Tooltip content={stop.label}>
+                  <Button
+                    variant="ghost"
+                    size="icon-compact"
+                    data-testid="composer-stop"
+                    aria-label={stop.label}
+                    disabled={stop.disabled}
+                    onClick={stop.onStop}
+                  >
+                    <Square className="size-3 fill-current" />
+                  </Button>
+                </Tooltip>
+              ) : null}
+              {model?.runId && shownId === model.runId ? (
+                <OverviewAccess compact={!!response} />
+              ) : null}
+            </>
+          ) : null
+        }
+        roles={matched ? roles : []}
         // Only sections with something in them: an ended run with none leaves no empty panel.
-        plan={activityPlanShown(model) ? <ComposerPlan variant="activity" /> : undefined}
+        plan={matched && activityPlanShown(model) ? <ComposerPlan variant="activity" /> : undefined}
         context={
-          model && activityContextShown(model) ? <ActivityContext model={model} /> : undefined
+          matched && model && activityContextShown(model) ? (
+            <ActivityContext model={model} />
+          ) : undefined
         }
         controls={
-          ownActive && projection
+          matched && ownActive && projection
             ? {
                 paused: status === 'paused',
                 disabled: status === 'cancelling' || status === 'pausing' || sending,
@@ -487,8 +621,10 @@ export function ComposerActivity({
             </p>
           </>
         }
-        open={open}
-        onOpenChange={setOpen}
+        open={response ? response.expanded : open}
+        onOpenChange={
+          response ? response.setExpanded : (value) => setOpenedRun(value ? current : null)
+        }
         onDecisionsChange={setDecisionsShown}
       />
     </div>

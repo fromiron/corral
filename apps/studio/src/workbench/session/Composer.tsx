@@ -99,13 +99,7 @@ import { AdmissionFailed, useWorktreeAdmission } from './composer/admission.tsx'
 import { useAnswerSender } from './composer/answerSend.ts';
 import { composerAvailability, requestTextLimit } from './composer/availability.ts';
 import { CompareLaunch } from './composer/CompareLaunch.tsx';
-import {
-  ComposerCard,
-  type ComposerStop,
-  type SendTarget,
-  sendPlaceStop,
-  stopsSendPlace,
-} from './composer/ComposerCard.tsx';
+import { ComposerCard, type ComposerStop, type SendTarget } from './composer/ComposerCard.tsx';
 import { ComposerNotices } from './composer/ComposerNotices.tsx';
 import {
   AttachMenu,
@@ -148,6 +142,7 @@ import { useComposerIntent } from './composer/useIntent.ts';
 import { useSteerTargets } from './composer/useRunState.ts';
 import { useSendQueuedNow } from './composer/useSendQueuedNow.ts';
 import { useSessionSettings } from './composer/useSessionSettings.ts';
+import type { PanelResponse } from './PendingTray.tsx';
 import { useSettledAppearance } from './settle.ts';
 import { useCommandSending, useStopAsks } from './useActivity.ts';
 
@@ -199,6 +194,7 @@ function SessionComposer({
   folder = UNKNOWN_FOLDER,
   onFolderAction,
   answerRef,
+  response = null,
 }: {
   branchDraft?: ConversationBranchDraft;
   session: WorkSession;
@@ -233,6 +229,7 @@ function SessionComposer({
   /** The one next step, when the notice has one: link or check the folder. */
   onFolderAction?: () => void;
   answerRef?: Ref<AnswerAsRequest>;
+  response?: PanelResponse | null;
 }) {
   useShortcutBindings();
   const t = useTranslations('Sessions');
@@ -733,9 +730,7 @@ function SessionComposer({
   };
   // A run command on its way: Stop waits for its receipt, as the run record's controls do.
   const commandSending = useCommandSending(going?.runId ?? null);
-  // Stop comes to Send's place once a send clears the box and the run goes: the press that sent,
-  // or the next one on the same place, does not stop it.
-  const stopSettled = useSettledAppearance(stopsSendPlace(Boolean(going), text));
+  const stopSettled = useSettledAppearance(Boolean(going) && !text.trim());
   const stop: ComposerStop | null = going
     ? {
         label: tActivity('stop'),
@@ -1263,6 +1258,33 @@ function SessionComposer({
       ((joinTargetChanged || unavailable) && !valueCommand(text, slashCommands)),
     send: (role) => void send({ role }),
   };
+  const activity = (
+    <ComposerActivity
+      sessionId={session.sessionId}
+      ownActive={going}
+      target={going && !heldJoin ? steerTarget || null : null}
+      targets={targets}
+      onJoin={(id) => {
+        chooseTarget(id);
+        input.current?.focus();
+      }}
+      stop={stop}
+      response={response}
+      runNumber={runNumber}
+      onPause={() => void runCommand(runDeps, 'pause', ownActive?.runId)}
+      onResume={() => void runCommand(runDeps, 'resume', ownActive?.runId)}
+      onViewRun={onViewRun}
+      {...(revealRun ? { revealRun } : {})}
+      notice={commandFailed?.text ?? null}
+      line={going ? null : admission.line}
+      unsent={session.entries.length === 0 && runs.length === 0}
+      request={
+        ownActive
+          ? session.entries.find((entry) => entry.runId === ownActive.runId)?.text.slice(0, 80)
+          : undefined
+      }
+    />
+  );
   const compose = (
     <ComposerCard
       label={t('requestLabel')}
@@ -1332,7 +1354,7 @@ function SessionComposer({
                 }
                 onClick={() => void send({ choice: 'queue' })}
               >
-                {tc('sendJoinAsNew')}
+                {response?.kind === 'recover' ? tHarness('sendRecoveryDraft') : tc('sendJoinAsNew')}
               </Button>
             </div>
           ) : null}
@@ -1471,34 +1493,6 @@ function SessionComposer({
           </>
         )
       }
-      // One raised surface the column's width: the activity bar, what waits to start, the
-      // notes for the next request, and the input with its tool line.
-      activity={
-        <ComposerActivity
-          sessionId={session.sessionId}
-          ownActive={going}
-          target={going && !heldJoin ? steerTarget || null : null}
-          targets={targets}
-          onJoin={(id) => {
-            chooseTarget(id);
-            input.current?.focus();
-          }}
-          // Stop stands in one place: among the Reins controls only while Send's place is Send.
-          {...(sendPlaceStop(stop, text) ? {} : { onStop: stopRun })}
-          onPause={() => void runCommand(runDeps, 'pause', ownActive?.runId)}
-          onResume={() => void runCommand(runDeps, 'resume', ownActive?.runId)}
-          onViewRun={onViewRun}
-          {...(revealRun ? { revealRun } : {})}
-          notice={commandFailed?.text ?? null}
-          line={going ? null : admission.line}
-          unsent={session.entries.length === 0 && runs.length === 0}
-          request={
-            ownActive
-              ? session.entries.find((entry) => entry.runId === ownActive.runId)?.text.slice(0, 80)
-              : undefined
-          }
-        />
-      }
       above={
         <>
           <AsideCard
@@ -1539,12 +1533,12 @@ function SessionComposer({
           />
         </>
       }
-      stop={stop}
       pending={admission.busy}
     />
   );
   return (
     <ComposerSurface.Shell>
+      {activity}
       {compose}
       {home && corrals.length > 0 ? (
         <StartSuggestions

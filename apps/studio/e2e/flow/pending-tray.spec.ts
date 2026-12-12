@@ -160,18 +160,19 @@ const buttonsNamed = (page: Page, name: string) =>
     name,
   );
 
-/** The tray stands after every item and inside the timeline, above the composer. */
+/** The tray follows the transcript in the dock; it does not become a transcript item. */
 async function trayAtTheEnd(page: Page) {
   return page.evaluate(() => {
     const element = document.querySelector('[data-pending-tray]');
     const timeline = document.querySelector('[data-testid="chat-timeline"]');
     const items = [...document.querySelectorAll('[data-chat-item]')];
     const last = items.at(-1);
-    const composer = document.querySelector('[data-testid="chat-composer"]');
+    const composer = document.querySelector('[data-slot="composer-card"]');
     if (!element || !timeline || !last || !composer) return null;
     const box = element.getBoundingClientRect();
     return {
       inTimeline: timeline.contains(element),
+      inDock: Boolean(element.closest('[data-testid="chat-composer"]')),
       afterLast: Boolean(
         last.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING &&
           !last.contains(element),
@@ -232,7 +233,8 @@ test('the tray takes an approval and a question at the end and folds them once a
     expect(arrived.maxContainerShiftPx ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(1);
     await expect(tray(page)).toHaveCount(1);
     expect(await trayAtTheEnd(page)).toEqual({
-      inTimeline: true,
+      inTimeline: false,
+      inDock: true,
       afterLast: true,
       aboveComposer: true,
       inView: true,
@@ -244,6 +246,10 @@ test('the tray takes an approval and a question at the end and folds them once a
     await tray(page).focus();
     await page.keyboard.press('Enter');
     await page.keyboard.press('Escape');
+    const expand = page.getByTestId('activity-bar').locator('[data-activity-toggle]');
+    await expect(expand).toHaveAttribute('aria-expanded', 'false');
+    await expand.press('Enter');
+    await expect(card).toBeVisible();
     await card.locator('p').first().click();
     await page.keyboard.press('Enter');
     await page.keyboard.press('Escape');
@@ -253,6 +259,8 @@ test('the tray takes an approval and a question at the end and folds them once a
           .projection.approvals,
       ).filter((approval) => approval.status === 'pending').length;
     expect(pending()).toBe(1);
+    await expect(expand).toHaveAttribute('aria-expanded', 'false');
+    await expand.press('Enter');
     await expect(card).toBeVisible();
 
     // Approved: the card leaves its place and the run goes on to its next request.
@@ -341,7 +349,7 @@ test('a card arriving while the person reads above leaves their place; Respond g
     expect(
       Math.abs((await timeline.evaluate((box) => box.scrollTop)) - before),
     ).toBeLessThanOrEqual(1);
-    await expect(tray(page)).not.toBeInViewport();
+    await expect(tray(page)).toBeInViewport();
 
     // The run record, beside the conversation, says the run waits and sends the person to the
     // tray to answer it: too narrow there for its response area, its head offers Respond.
@@ -372,15 +380,17 @@ test('a card arriving while the person reads above leaves their place; Respond g
     await expect(tray(page)).toBeFocused();
     await expect(tray(page)).toBeInViewport();
     await tray(page).getByRole('button', { name: 'Allow once', exact: true }).click();
-    await expect(page.getByTestId('chat-result')).toContainText('Done.', { timeout: 30_000 });
+    // Respond leaves the reader on earlier rows. Only an explicit jump mounts the reply.
     await expect(tray(page)).toHaveCount(0);
+    await page.getByRole('button', { name: 'Jump to latest' }).click();
+    await expect(page.getByTestId('chat-result')).toContainText('Done.', { timeout: 30_000 });
     expect(corral.errors).toEqual([]);
   } finally {
     await cleanup();
   }
 });
 
-test('a question out of view is told above the composer, and Respond brings its card', async ({
+test('a question docks once while reading earlier entries; unfolding it keeps the reading position', async ({
   page,
   corral,
 }) => {
@@ -408,20 +418,27 @@ test('a question out of view is told above the composer, and Respond brings its 
   await timeline.hover({ position: { x: 16, y: 200 } });
   for (let step = 0; step < 6; step += 1) await page.mouse.wheel(0, -500);
   await waitForStill(page);
+  const before = await timeline.evaluate((box) => box.scrollTop);
   asked.open();
   const form = tray(page).getByRole('form', { name: 'Waiting for you' });
   await expect(form).toHaveCount(1, { timeout: 30_000 });
-  await expect(tray(page)).not.toBeInViewport();
-  // Out of view: the composer's activity bar says what waits.
-  const notice = waitingLine(page);
-  await expect(notice).toContainText('Which format should I use?');
-  await notice.getByRole('button', { name: 'View', exact: true }).click();
-  await expect(tray(page)).toBeFocused();
   await expect(tray(page)).toBeInViewport();
-  // In view, the card says it; the notice does not say it again.
-  await expect(notice).toHaveCount(0);
+  await expect(waitingLine(page)).toHaveCount(0);
+  const expand = page.getByTestId('activity-bar').locator('[data-activity-toggle]');
+  await expand.press('Enter');
+  await expect(form).toBeHidden();
+  await expand.press('Enter');
+  await expect(form).toBeVisible();
+  await expect(expand).toBeFocused();
+  await waitForStill(page);
+  expect(Math.abs((await timeline.evaluate((box) => box.scrollTop)) - before)).toBeLessThanOrEqual(
+    1,
+  );
   await form.getByRole('textbox', { name: 'Your answer' }).fill('A table');
   await form.getByRole('button', { name: 'Send answer' }).click();
+  // Respond leaves the reader on earlier rows. Only an explicit jump mounts the reply.
+  await expect(tray(page)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Jump to latest' }).click();
   await expect(page.getByTestId('chat-result')).toContainText('Done.', { timeout: 30_000 });
   expect(corral.errors).toEqual([]);
 });
@@ -454,7 +471,7 @@ const sampleComposer = () => {
   };
   const sample = () => {
     // Only while it is drawn: a conversation the panel is maximized over keeps its layout, hidden.
-    const composer = document.querySelector('[data-testid="chat-composer"]');
+    const composer = document.querySelector('[data-slot="composer-card"]');
     const drawn = composer?.checkVisibility({ visibilityProperty: true, opacityProperty: true });
     const height = composer && drawn ? composer.getBoundingClientRect().height : null;
     const box = composer?.querySelector('textarea')?.getBoundingClientRect().height ?? 0;
@@ -575,7 +592,7 @@ test('coming back to a conversation whose question is in view brings no notice a
     await expect(form).toBeVisible({ timeout: 30_000 });
     await waitForStill(page);
     await expect(tray(page)).toBeInViewport();
-    const composer = page.getByTestId('chat-composer');
+    const composer = page.locator('[data-slot="composer-card"]');
     /** The composer's size as it stands: width, height, and height around its request box. */
     const composerSize = () =>
       composer.evaluate((element) => {
@@ -687,7 +704,7 @@ test('coming back to a conversation whose question is in view brings no notice a
       async () => {
         await expect(respond).toBeVisible();
         await respond.click();
-        await expect(tray(page)).toBeFocused();
+        await expect(form.getByRole('textbox', { name: 'Your answer' })).toBeFocused();
       },
       'beside the panel',
     );

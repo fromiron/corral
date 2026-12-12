@@ -376,8 +376,9 @@ export function WorkTab({
               )
               .map(groupItem),
           ]}
-          tray={
+          composer={
             <PendingTray
+              key={session.sessionId}
               sessionId={session.sessionId}
               runs={runs}
               entries={session.entries}
@@ -390,48 +391,48 @@ export function WorkTab({
               onOpenArtifact={(run, artifact) =>
                 onPanel('run', { run, view: 'run', artifact, result: undefined })
               }
-            />
-          }
-          composer={
-            <Composer
-              key={session.sessionId}
-              answerRef={answers}
-              {...(branch ? { branchDraft: branch } : {})}
-              conversationInoperable={conversationInoperable}
-              session={session}
-              team={team}
-              corrals={corrals}
-              runs={runs}
-              runsListed={runsListed}
-              active={active}
-              onViewRun={(run, execution) =>
-                onPanel('run', { run, ...(execution ? { execution } : {}) })
-              }
-              revealRun={(run) => {
-                if (!onPlace) return false;
-                // The conversation's own place for it: the request that started it, else the run.
-                const item = run
-                  ? (session.entries.find((entry) => entry.runId === run)?.entryId ??
-                    loose.find((summary) => summary.runId === run)?.runId)
-                  : undefined;
-                if (run && !item) return false;
-                onPlace(item);
-                return true;
-              }}
-              queued={queued}
-              onChange={onChange}
-              onSent={() => setSent((count) => count + 1)}
-              onGoalShown={() => setGoalOpen(true)}
-              onRunStarted={onRunStarted}
-              reference={reference}
-              onReferenceUsed={onReferenceUsed}
-              home={home}
-              folder={folder}
-              {...(folderAction
-                ? { onFolderAction: () => onPanel('changes') }
-                : folderAccess === 'unknown' && home && workspaces && binding === null
-                  ? { onWorkFolder: () => onPanel('changes') }
-                  : {})}
+              render={(response) => (
+                <Composer
+                  response={response}
+                  answerRef={answers}
+                  {...(branch ? { branchDraft: branch } : {})}
+                  conversationInoperable={conversationInoperable}
+                  session={session}
+                  team={team}
+                  corrals={corrals}
+                  runs={runs}
+                  runsListed={runsListed}
+                  active={active}
+                  onViewRun={(run, execution) =>
+                    onPanel('run', { run, ...(execution ? { execution } : {}) })
+                  }
+                  revealRun={(run) => {
+                    if (!onPlace) return false;
+                    // The conversation's own place for it: the request that started it, else the run.
+                    const item = run
+                      ? (session.entries.find((entry) => entry.runId === run)?.entryId ??
+                        loose.find((summary) => summary.runId === run)?.runId)
+                      : undefined;
+                    if (run && !item) return false;
+                    onPlace(item);
+                    return true;
+                  }}
+                  queued={queued}
+                  onChange={onChange}
+                  onSent={() => setSent((count) => count + 1)}
+                  onGoalShown={() => setGoalOpen(true)}
+                  onRunStarted={onRunStarted}
+                  reference={reference}
+                  onReferenceUsed={onReferenceUsed}
+                  home={home}
+                  folder={folder}
+                  {...(folderAction
+                    ? { onFolderAction: () => onPanel('changes') }
+                    : folderAccess === 'unknown' && home && workspaces && binding === null
+                      ? { onWorkFolder: () => onPanel('changes') }
+                      : {})}
+                />
+              )}
             />
           }
         >

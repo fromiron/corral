@@ -124,6 +124,9 @@ export interface ActivityBarControls {
 export interface ActivityBarProps {
   /** Null while the session has no run: the bar says nothing, at its one height if `keepLine`. */
   line: ActivityBarLine | null;
+  leading?: ReactNode;
+  response?: ReactNode;
+  showActivity?: boolean;
   keepLine?: boolean;
   /** The right end: the context pill and the Overview opener. */
   end?: ReactNode;
@@ -275,6 +278,9 @@ function StateWords({ state, said = true }: { state: ActivityState; said?: boole
 
 export function ActivityBar({
   line,
+  leading,
+  response,
+  showActivity = false,
   keepLine = true,
   end,
   roles = [],
@@ -289,18 +295,20 @@ export function ActivityBar({
   className,
 }: ActivityBarProps) {
   const t = useTranslations('Activity');
+  const sessions = useTranslations('Sessions');
   const reduce = useReducedMotion() ?? false;
   const panelId = useId();
   const toggle = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [openState, setOpen] = useControllable(openProp, defaultOpen, onOpenChange);
-  const foldable = Boolean(line && (roles.length || plan || context || controls));
+  const foldable = Boolean(line && (response || roles.length || plan || context || controls));
   const open = foldable && openState;
   // Open with a line that says nothing, the Reins controls stand on the line; the panel keeps no
   // row of its own for them, and folds out only for what else it has.
   const onLine = Boolean(open && controls && line && lineSaysNothing(line));
   const partsOnly = Boolean(line && !line.glyph && !line.state && !line.text && line.parts);
-  const panelShown = open && Boolean(roles.length || plan || context || (controls && !onLine));
+  const panelShown =
+    open && Boolean(response || roles.length || plan || context || (controls && !onLine));
   // The Reins control the focus was on as the controls changed place: their new place gives it
   // back, or the toggle takes it when they went with the panel or that control cannot take it.
   const reinsFocus = useRef<string | null>(null);
@@ -360,7 +368,14 @@ export function ActivityBar({
     }
   });
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.defaultPrevented || event.key !== 'Escape' || !open) return;
+    if (
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.key !== 'Escape' ||
+      !open
+    )
+      return;
     event.preventDefault();
     if (panel.current?.contains(document.activeElement)) back();
     setOpen(false);
@@ -387,6 +402,13 @@ export function ActivityBar({
   // A key held down repeats: its repeats press nothing on the bar, neither the button it went
   // down on nor the one the focus moves to after it.
   const onKeyDownCapture = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      (event.target instanceof HTMLElement &&
+        event.target.matches('input, textarea, [contenteditable]'))
+    )
+      return;
     if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
   };
   return (
@@ -397,7 +419,7 @@ export function ActivityBar({
       data-activity-bar=""
       data-state={line?.glyph ?? 'none'}
       data-tone={line?.tone}
-      className={cn('flex min-w-0 flex-col-reverse', className)}
+      className={cn('flex min-w-0', response ? 'flex-col' : 'flex-col-reverse', className)}
       onKeyDown={onKeyDown}
       onKeyDownCapture={onKeyDownCapture}
     >
@@ -410,9 +432,15 @@ export function ActivityBar({
         ref={row}
         className={cn(
           'group/activity relative flex min-w-0 items-center gap-2 px-3 transition-none',
-          keepLine || line || end ? 'h-8' : 'h-2',
+          leading || response
+            ? 'h-10 @sm/composer-surface:h-9.5'
+            : keepLine || line || end
+              ? 'h-8'
+              : 'h-2',
+          response && '@max-sm/composer-surface:gap-1 @max-sm/composer-surface:px-1',
         )}
       >
+        {leading ? <span className="relative z-10 shrink-0">{leading}</span> : null}
         {line ? (
           <>
             {onLine && controls ? (
@@ -541,7 +569,7 @@ export function ActivityBar({
                 data-activity-toggle=""
                 aria-expanded={open}
                 aria-controls={panelId}
-                aria-label={t('details')}
+                aria-label={response ? sessions('neededNow') : t('details')}
                 onClick={() => setOpen(!open)}
                 className={cn(
                   'grid size-6 shrink-0 cursor-pointer place-items-center rounded-lg text-muted-foreground after:absolute after:inset-0 after:rounded-[inherit] hover:text-foreground',
@@ -558,13 +586,21 @@ export function ActivityBar({
         <section
           ref={panel}
           aria-label={t('details')}
-          className="flex max-h-[min(24rem,45dvh)] flex-col gap-3 overflow-y-auto overscroll-contain border-b border-border/60 px-2.5 pt-2.5 pb-3"
+          className={cn(
+            'max-h-[min(24rem,45dvh)] overflow-y-auto overscroll-contain px-3 pb-3',
+            (!response || showActivity) && 'flex flex-col gap-3 pt-2.5',
+          )}
         >
-          {roles.length ? <RoleList roles={roles} /> : null}
-          {plan}
-          {context}
-          {controls && !onLine ? (
-            <Controls controls={controls} take={open} focus={reinsFocus} />
+          {response ? <div hidden={showActivity}>{response}</div> : null}
+          {!response || showActivity ? (
+            <>
+              {roles.length ? <RoleList roles={roles} /> : null}
+              {plan}
+              {context}
+              {controls && !onLine ? (
+                <Controls controls={controls} take={open} focus={reinsFocus} />
+              ) : null}
+            </>
           ) : null}
         </section>
       </Collapse>
