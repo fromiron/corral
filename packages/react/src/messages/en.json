@@ -350,6 +350,24 @@
     "details": "Details",
     "unavailableSession": "Conversation unavailable"
   },
+  "FirstRequest": {
+    "label": "First request",
+    "heading": "What would you like to work on?",
+    "placeholder": "Describe a task for this project.",
+    "open": "Open in conversation",
+    "openHint": "Continue in the full composer to add files or choose a Crew before sending.",
+    "hold": "The request has changed or its destination is unavailable. Review the draft before sending.",
+    "failed": "Could not open the conversation. Review the draft and try again.",
+    "storage": "Could not move the draft. Your request is still here.",
+    "check": "Review in conversation",
+    "permissions": "Could not read permissions. Open the conversation to review them.",
+    "model": "Connect a model to send your request.",
+    "over": "Keep the request within {max, number} characters.",
+    "worktree": "Worktree",
+    "source": "Source folder",
+    "solo": "Single agent",
+    "busy": "Opening conversation…"
+  },
   "Shell": {
     "issues": "Issues",
     "pulls": "Pull requests",

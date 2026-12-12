@@ -14,6 +14,7 @@ import {
   BannerActions,
   BannerTitle,
   Button,
+  CorralSymbol,
   cn,
   Dialog,
   DialogContent,
@@ -70,6 +71,7 @@ import { createFromTemplate, useTemplateText, WORKSPACE_TEMPLATES } from '../../
 import { CriteriaField } from '../../workbench/CriteriaField.tsx';
 import { rememberCrewMode } from '../../workbench/crewSelection.ts';
 import { rememberEditorView } from '../../workbench/editorView.ts';
+import { readFirstDraft, transferFirstDraft } from '../../workbench/firstRequest.ts';
 import { NewMeetingDialog } from '../../workbench/NewMeeting.tsx';
 import { useSettingsNavigation, workHref } from '../../workbench/navigation.ts';
 import {
@@ -104,9 +106,10 @@ import {
 import { useModelProfiles } from '../../workbench/useModels.ts';
 import { useSessionAge } from '../../workbench/useSessionAge.ts';
 import { useSettledPresence } from '../../workbench/useSettledPresence.ts';
-import { WORKSPACE_CHANGED } from '../../workbench/workspaceEvents.ts';
+import { useWorkspaceReading } from '../../workbench/workspaceReading.ts';
 import { useRemembered, WorkbenchLayout } from '../Workbench.tsx';
 import { CliImportDialog } from './CliImportDialog.tsx';
+import { FirstRequest } from './FirstRequest.tsx';
 import { ProjectPullRequests } from './ProjectPullRequests.tsx';
 
 // A project's workspace (docs/specs/workbench.md#전역-셸과-화면-틀): the kit page frame with the
@@ -394,24 +397,11 @@ type Folder =
 /** The linked source folder; a failed read is "unknown", never "no folder". */
 function useFolder(projectId: string): Folder {
   const { workspaces } = useServices();
-  const [folder, setFolder] = useState<Folder>({ state: 'loading' });
-  const reload = useCallback(async () => {
-    if (!workspaces) return setFolder({ state: 'none' });
-    try {
-      const binding = await workspaces.binding(projectId);
-      setFolder(binding ? { state: 'ready', binding } : { state: 'none' });
-    } catch {
-      setFolder({ state: 'failed' });
-    }
-  }, [workspaces, projectId]);
-  useEffect(() => {
-    void reload();
-    // Linking or unlinking in the settings dialog changes what this shows.
-    const changed = () => void reload();
-    window.addEventListener(WORKSPACE_CHANGED, changed);
-    return () => window.removeEventListener(WORKSPACE_CHANGED, changed);
-  }, [reload]);
-  return folder;
+  const reading = useWorkspaceReading(['project-binding', projectId], 0, async () =>
+    workspaces ? workspaces.binding(projectId) : null,
+  );
+  if (reading.state !== 'ready') return { state: reading.state };
+  return reading.value ? { state: 'ready', binding: reading.value } : { state: 'none' };
 }
 
 function folderState(folder: Folder) {
@@ -627,7 +617,9 @@ function NewConversation({
   const tw = useTranslations('Workspace');
   const tc = useTranslations('Composer');
   const templateText = useTemplateText();
-  const { repository } = useServices();
+  const services = useServices();
+  const { repository } = services;
+  const first = useTranslations('FirstRequest');
   const { sendKey } = usePreferences();
   const navigate = useNavigate();
   const router = useRouter();
@@ -702,8 +694,11 @@ function NewConversation({
         ? chooseTeam((await repository.list()).filter((item) => item.projectId === projectId))
         : team;
       if (!active.current) return;
+      const quick = !hasDetails && !teamId ? readFirstDraft(services, projectId) : null;
       const reused =
-        hasDetails || teamId ? null : latestEmptySession(await repository.listSessions(projectId));
+        hasDetails || teamId || quick
+          ? null
+          : latestEmptySession(await repository.listSessions(projectId));
       if (reused) {
         if (!active.current || router.state.location.search.settings) return;
         await navigate({
@@ -730,7 +725,9 @@ function NewConversation({
       });
       if (!result.ok) return setError(result.message);
       if (teamId === AUTO_TEAM) rememberCrewMode(result.session.sessionId, 'auto');
-      writeDraft(result.session.sessionId, objective);
+      if (quick) {
+        if (!transferFirstDraft(services, result.session, quick)) return setError(first('storage'));
+      } else writeDraft(result.session.sessionId, objective);
       projectsChanged();
       // A completed background creation must not dismiss the person's settings or retarget work.
       if (!active.current || router.state.location.search.settings) return;
@@ -762,10 +759,16 @@ function NewConversation({
     start();
   }, [focus]);
 
+  const variant = into === 'header' ? 'primary' : 'secondary';
   const buttons = (
     <>
       <div className="flex items-center gap-px">
-        <Button disabled={saving} onClick={start} className="rounded-r-none focus-visible:z-10">
+        <Button
+          variant={variant}
+          disabled={saving}
+          onClick={start}
+          className="rounded-r-none focus-visible:z-10"
+        >
           {tw('newConversation')}
         </Button>
         <Menu>
@@ -774,6 +777,7 @@ function NewConversation({
               <Button
                 size="icon"
                 disabled={saving}
+                variant={variant}
                 aria-label={tw('newConversationMenu')}
                 className="rounded-l-none focus-visible:z-10"
               />
@@ -1212,7 +1216,11 @@ function SessionList({
   const entryActions = (
     <>
       {needsModel && startSlot ? (
-        <Button variant="tertiary" size="compact" render={<Link {...navigation.link('models')} />}>
+        <Button
+          variant="tertiary"
+          size="compact"
+          render={<Link data-connect-model="" {...navigation.link('models')} />}
+        >
           {t('connectModel')}
         </Button>
       ) : null}
@@ -1275,12 +1283,45 @@ function SessionList({
       ) : null}
       {none ? (
         <EmptyState
-          title={t('emptyTitle')}
+          className={
+            startSlot
+              ? 'min-h-[min(55dvh,520px)] grid-cols-[minmax(0,1fr)] content-center gap-4 border-0 px-0 py-6'
+              : undefined
+          }
+          title={
+            startSlot ? (
+              <span className="flex flex-col items-center gap-2">
+                <CorralSymbol className="h-10 w-auto text-foreground" aria-hidden="true" />
+                <span className="sr-only">{t('emptyTitle')}</span>
+              </span>
+            ) : (
+              t('emptyTitle')
+            )
+          }
           action={
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              {startSlot ? <div ref={startSlot} className="contents" /> : null}
-              {entryActions}
-            </div>
+            startSlot ? (
+              <>
+                <FirstRequest
+                  key={projectId}
+                  projectId={projectId}
+                  profiles={profiles}
+                  focus={!navigation.overlay}
+                  binding={
+                    folder.state === 'ready'
+                      ? folder.binding
+                      : folder.state === 'none'
+                        ? null
+                        : undefined
+                  }
+                />
+                <div className="flex max-w-full flex-wrap items-center justify-center gap-2">
+                  <div ref={startSlot} className="contents" />
+                  {entryActions}
+                </div>
+              </>
+            ) : (
+              entryActions
+            )
           }
         />
       ) : groups.length === 0 ? (
