@@ -3001,6 +3001,25 @@ export class ProjectAutomationApi {
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
   }
+  githubWork(
+    input: import('@corral/contracts').GitHubWorkQuery,
+  ): Promise<import('@corral/contracts').GitHubWorkList> {
+    const query = new URLSearchParams({ kind: input.kind, state: input.state });
+    if (input.repository) query.set('repository', input.repository);
+    if (input.after) query.set('after', input.after);
+    return this.send('/github/work?' + query);
+  }
+  githubItem(
+    projectId: string,
+    input: import('@corral/contracts').GitHubDetailQuery,
+  ): Promise<import('@corral/contracts').GitHubWorkDetail> {
+    const query = new URLSearchParams({
+      kind: input.kind,
+      repository: input.repository,
+      number: String(input.number),
+    });
+    return this.send('/projects/' + encodeURIComponent(projectId) + '/github-item?' + query);
+  }
   listProjectPullRequests(
     projectId: string,
     filter: ProjectPullRequestFilter,

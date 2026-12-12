@@ -41,6 +41,8 @@ import {
   GitCommitPageQuery,
   GitComparisonQuery,
   GitDiffRequest,
+  GitHubDetailQuery,
+  GitHubWorkQuery,
   GitOid,
   GitRefPageQuery,
   GitShipQuery,
@@ -211,6 +213,7 @@ import { ResultBundles, ResultRefusal } from './files/run-result-bundle.ts';
 import { type ChangeScope, WorkspaceError, WorkspaceService } from './files/service.ts';
 import { COMMIT_MESSAGE_PROMPT, proposedCommitMessage } from './files/user-git-commit-message.ts';
 import { WholeCopyPlanner } from './files/whole-copy-plan.ts';
+import { GitHubWork } from './github-work.ts';
 import { McpCredentials } from './harness/mcp-credentials.ts';
 import { McpService } from './harness/mcp-service.ts';
 import { registerHarnessRoutes } from './harness/routes.ts';
@@ -3532,6 +3535,28 @@ async function createCorralServer(
     const inspection = await prImages.inspectDestination(id);
     return { config: inspection.config, inspection };
   };
+  const githubWork = new GitHubWork({
+    gh,
+    now,
+    project: githubProject,
+    projects: () => corrals.listProjects(),
+    sessions: (id) => corrals.listSessions(id),
+  });
+  app.get('/api/v1/github/work', async (request, reply) => {
+    const query = GitHubWorkQuery.safeParse(request.query);
+    if (!query.success) return fail(reply, 'SCHEMA_INVALID', 'invalid GitHub work query');
+    const result = await githubWork.list(query.data);
+    return result ?? fail(reply, 'SCHEMA_INVALID', 'unknown repository');
+  });
+  app.get<ProjectParams>('/api/v1/projects/:projectId/github-item', async (request, reply) => {
+    const query = GitHubDetailQuery.safeParse(request.query);
+    if (!query.success) return fail(reply, 'SCHEMA_INVALID', 'invalid GitHub item query');
+    const result = await githubWork.detail(request.params.projectId, query.data);
+    if (!result) return fail(reply, 'REVISION_CONFLICT', 'The linked repository changed');
+    return result.ok
+      ? result.detail
+      : fail(reply, result.code, result.message, undefined, result.reason);
+  });
   app.get<ProjectParams>('/api/v1/projects/:projectId/pull-requests', async (request, reply) => {
     const { projectId } = request.params;
     if (!projectExists(projectId)) return fail(reply, 'TARGET_NOT_FOUND', 'no such project');

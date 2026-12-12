@@ -23,6 +23,7 @@ export * from './events.ts';
 export * from './evidence.ts';
 export * from './file-edit.ts';
 export * from './git-advanced.ts';
+export * from './github-work.ts';
 export * from './harness.ts';
 export * from './harness-diff.ts';
 export * from './harness-management.ts';

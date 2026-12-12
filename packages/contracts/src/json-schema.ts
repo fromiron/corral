@@ -14,6 +14,7 @@ import {
 } from './conversation-signals.ts';
 import { CorralDefinition } from './definition.ts';
 import { RunEvent } from './events.ts';
+import { GitHubWorkDetail, GitHubWorkList } from './github-work.ts';
 import { InteractiveCanvas } from './interactive-canvas.ts';
 import { CompareReturnEnvelope } from './navigation.ts';
 import { PlanExecutionOptions } from './plan-options.ts';
@@ -144,6 +145,16 @@ const SOURCES = {
     BranchMessagePoints,
     'urn:corral:branch-message-points:1',
     'BranchMessagePoints',
+  ],
+  'github-work-list.schema.json': [
+    GitHubWorkList,
+    'urn:corral:github-work-list:1',
+    'GitHubWorkList',
+  ],
+  'github-work-detail.schema.json': [
+    GitHubWorkDetail,
+    'urn:corral:github-work-detail:1',
+    'GitHubWorkDetail',
   ],
   'project-pull-request-filter.schema.json': [
     ProjectPullRequestFilter,

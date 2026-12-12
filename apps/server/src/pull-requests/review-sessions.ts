@@ -241,9 +241,14 @@ export class PrReviewSessions {
       throw missing('The pinned review copy is unavailable');
   }
 
-  private async reserve(projectId: string, { commandId, number }: CreatePrReviewSessionRequest) {
+  private async reserve(
+    projectId: string,
+    { commandId, number, expectedRepository }: CreatePrReviewSessionRequest,
+  ) {
     const { db, sessions } = this.deps;
-    const hash = createHash('sha256').update(JSON.stringify({ number })).digest('hex');
+    const hash = createHash('sha256')
+      .update(JSON.stringify({ number, expectedRepository: expectedRepository?.toLowerCase() }))
+      .digest('hex');
     const prior = this.command(projectId, commandId);
     if (prior && prior.request_hash !== hash)
       throw conflict('This command ID was used for a different PR');
@@ -255,6 +260,8 @@ export class PrReviewSessions {
     }
     const binding = this.binding(projectId);
     const repository = await this.repository(binding);
+    if (expectedRepository && repository.toLowerCase() !== expectedRepository.toLowerCase())
+      throw conflict('The linked repository changed');
     const pending =
       prior ??
       db

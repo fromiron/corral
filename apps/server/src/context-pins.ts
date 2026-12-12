@@ -219,8 +219,22 @@ async function pinGitHubNumber(
 ): Promise<ContextPinResult> {
   const targetRepo = await gitHubPinRepository(deps, requester);
   if (!targetRepo.ok) return targetRepo;
-  const { origin, clean, repository } = targetRepo;
-  const { number, kind } = request;
+  return readGitHubAttachment(deps, targetRepo, request);
+}
+
+export async function readGitHubAttachment(
+  deps: Pick<ContextPinDeps, 'gh' | 'now'>,
+  {
+    origin,
+    clean,
+    repository,
+  }: {
+    origin: { owner: string; name: string };
+    clean: (text: string) => string;
+    repository: string;
+  },
+  { number, kind }: Exclude<ContextPinRequest, { kind: 'thread' }>,
+): Promise<ContextPinResult> {
   const read = await readGitHubPin(deps.gh, origin.owner, origin.name, number);
   if (!read.ok) return read;
   const { target } = read;
