@@ -699,22 +699,12 @@ export async function openActivity(page: Page) {
 export const runControls = (page: Page) =>
   activityBar(page).getByRole('region', { name: 'Reins', exact: true });
 
-/** Stop in Send's place: there while the run goes and nothing is written. */
+// The same Stop control stays in the panel header, whether or not the request box has a draft.
 export const sendPlaceStop = (page: Page) => page.getByTestId('composer-stop');
 
-/**
- * Stops the session's run. Stop stands in one place (composer-flow.md "활동 바"): Send's place
- * while nothing is written, the open bar's Reins controls while something is. Stop asks first
- * only for a Crew flow; when it asks, this confirms.
- */
+/** Stop asks first only for a Crew flow; when it asks, confirm it. */
 export async function stopRun(page: Page) {
-  // Something written puts Stop among the open bar's controls. A box read just after a send may
-  // still hold the sent words for a moment, so the press goes to whichever place has Stop then.
-  if ((await requestBox(page).inputValue()).trim()) await openActivity(page);
-  await sendPlaceStop(page)
-    .or(runControls(page).getByRole('button', { name: 'Stop', exact: true }))
-    .first()
-    .click();
+  await sendPlaceStop(page).click();
   const asked = await stopConfirmation(page)
     .waitFor({ state: 'visible', timeout: 2_000 })
     .then(() => true)

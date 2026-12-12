@@ -407,7 +407,7 @@ test('UX-015-07 approvals name exact versions and keep review inside the session
   await graphSession(page, corral, approvalResearchTeam('approval_team'));
   const sessionUrl = new URL(page.url()).pathname;
   // The conversation answers the approval in its needed-now tray, at the timeline's end.
-  const tray = timeline(page).locator('[data-pending-tray]');
+  const tray = page.getByTestId('chat-composer').locator('[data-pending-tray]');
   const decision = tray.locator('[data-testid^="approval-"]').filter({ hasText: 'Your decision' });
   await expect(decision).toBeVisible({ timeout: 15000 });
   // The tray is on screen, so the activity bar does not repeat it; the top bar has no run state.

@@ -18,7 +18,7 @@ import {
   Skeleton,
   Tooltip,
 } from '@corral/react/components';
-import { PanelRight, Pencil, Settings } from '@corral/react/icons';
+import { ChevronRight, Pencil, Settings } from '@corral/react/icons';
 import type { ReactNode } from 'react';
 import { useFormatter, useNow, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
@@ -402,11 +402,12 @@ export function RunCard({
             <Button
               variant="ghost"
               data-testid="turn-run"
+              data-history-run={run.runId}
+              className="gap-1 px-1"
               onClick={() => onPanel('run', { run: run.runId, view: 'run' })}
             >
-              {/* The same mark on every link that opens beside the conversation. */}
-              <PanelRight />
               <span className="tabular-nums">{name}</span>
+              <ChevronRight className="size-3.5" />
             </Button>
           </Tooltip>
         }

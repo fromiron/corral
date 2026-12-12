@@ -28,7 +28,6 @@ import {
   ArrowLeft,
   Bot,
   Brain,
-  ChevronDown,
   ChevronRight,
   Coins,
   FileDiff,
@@ -60,13 +59,19 @@ import {
 import { type ChatWidgetModel, useChatWidget } from './useChatWidgets.tsx';
 
 /** Supporting run information stays available on demand at every conversation width. */
-export function OverviewAccess({ withoutRun = false }: { withoutRun?: boolean }) {
+export function OverviewAccess({
+  withoutRun = false,
+  compact = false,
+}: {
+  withoutRun?: boolean;
+  compact?: boolean;
+}) {
   const model = useChatWidget();
   const previews = useLivePreviews();
   if (!model) return null;
   const showsPreview = Boolean(previews?.leases.length || previews?.state === 'failed');
   return (withoutRun ? !model.runId && showsPreview : Boolean(model.runId)) ? (
-    <OverviewPopover model={model} />
+    <OverviewPopover model={model} compact={compact} />
   ) : null;
 }
 
@@ -74,7 +79,13 @@ export function OverviewAccess({ withoutRun = false }: { withoutRun?: boolean })
 export type OverviewDetail = 'context' | 'usage' | 'agents';
 
 /** A single explicit entry to supporting information, without a permanent side column. */
-export function OverviewPopover({ model }: { model: ChatWidgetModel }) {
+export function OverviewPopover({
+  model,
+  compact = false,
+}: {
+  model: ChatWidgetModel;
+  compact?: boolean;
+}) {
   const t = useTranslations('Widgets');
   const locale = useLocale();
   const [detail, setDetail] = useState<OverviewDetail | null>(null);
@@ -101,7 +112,7 @@ export function OverviewPopover({ model }: { model: ChatWidgetModel }) {
           }
         }}
       >
-        {occupancyName != null && occupancy != null ? (
+        {!compact && occupancyName != null && occupancy != null ? (
           <Tooltip content={occupancyName}>
             <PopoverTrigger
               id="composer-context-occupancy"
@@ -116,18 +127,15 @@ export function OverviewPopover({ model }: { model: ChatWidgetModel }) {
             </PopoverTrigger>
           </Tooltip>
         ) : null}
-        <PopoverTrigger data-testid="session-summary-trigger" className={chipClass}>
-          <LayoutGrid size={14} aria-hidden="true" className="shrink-0" />
-          {/* On the narrowest line the opener is its mark; its name stays for assistive tech. */}
-          <span className="whitespace-nowrap @max-md/composer-surface:sr-only">
-            {t('overview.heading')}
-          </span>
-          <ChevronDown
-            size={12}
-            aria-hidden="true"
-            className="shrink-0 @max-md/composer-surface:hidden"
-          />
-        </PopoverTrigger>
+        <Tooltip content={t('overview.heading')}>
+          <PopoverTrigger
+            data-testid="session-summary-trigger"
+            aria-label={t('overview.heading')}
+            className={chipClass}
+          >
+            <LayoutGrid size={15} aria-hidden="true" className="shrink-0" />
+          </PopoverTrigger>
+        </Tooltip>
         <PopoverPopup
           data-testid="session-summary-popup"
           align="end"

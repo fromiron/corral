@@ -66,7 +66,7 @@ for (const early of [true, false]) {
       release();
     }
     const timeline = page.getByTestId('chat-timeline');
-    const question = timeline.locator('[data-question]');
+    const question = page.getByTestId('chat-composer').locator('[data-question]');
     await expect(question).toContainText(prompt);
     await page.reload();
     await expect(question).toContainText(prompt);
@@ -78,7 +78,7 @@ for (const early of [true, false]) {
     await corral.open(path);
     await expect(question).toContainText(prompt);
     await expect(question.getByRole('button', { name: 'Attach files' })).toHaveCount(0);
-    await expect(question).toContainText('saved in this conversation as a new request');
+    await expect(question).toContainText('Another accepted request closes this question');
     await expect(
       timeline.getByRole('button', { name: 'Run original request again', exact: true }),
     ).toBeVisible();
@@ -88,7 +88,7 @@ for (const early of [true, false]) {
     expect(corral.server.coordinator.listRuns()).toHaveLength(1);
     await input.press('Tab');
     const send = question.getByRole('button', {
-      name: 'Send answer as a new request',
+      name: 'Send this answer as a new request',
       exact: true,
     });
     await expect(send).toBeFocused();
@@ -146,7 +146,7 @@ for (const earlier of [true, false]) {
     await expect(page).toHaveURL(/\/sessions\/session_/);
     const path = new URL(page.url()).pathname;
     const timeline = page.getByTestId('chat-timeline');
-    const question = timeline.locator('[data-question]');
+    const question = page.getByTestId('chat-composer').locator('[data-question]');
     const box = requestBox(page);
     try {
       await box.fill(original);
@@ -225,7 +225,7 @@ for (const cancel of [true, false]) {
     await requestBox(page).fill('Help me choose the list design.');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     const timeline = page.getByTestId('chat-timeline');
-    const question = timeline.locator('[data-question]');
+    const question = page.getByTestId('chat-composer').locator('[data-question]');
     await expect(question).toContainText(prompt);
     await page.reload();
     await expect(question).toContainText(prompt);
@@ -235,7 +235,9 @@ for (const cancel of [true, false]) {
       try {
         await other.goto(page.url());
         const otherTimeline = other.getByTestId('chat-timeline');
-        await expect(otherTimeline.locator('[data-question]')).toContainText(prompt);
+        await expect(other.getByTestId('chat-composer').locator('[data-question]')).toContainText(
+          prompt,
+        );
         await requestBox(other).fill('Unsent next request');
         await page.bringToFront();
         const input = question.getByRole('textbox', { name: 'Your answer' });
@@ -246,7 +248,7 @@ for (const cancel of [true, false]) {
         await expect(send).toBeFocused();
         await send.press('Enter');
         await expect(otherTimeline.getByTestId('question-receipt')).toHaveCount(1);
-        await expect(otherTimeline.locator('[data-question]')).toHaveCount(0);
+        await expect(other.getByTestId('chat-composer').locator('[data-question]')).toHaveCount(0);
         await expect(requestBox(other)).toHaveValue('Unsent next request');
       } finally {
         await other.close();

@@ -78,6 +78,11 @@ export interface RequestRun {
   name: string;
   request: string | null;
 }
+export const RequestPageContext = createContext<{
+  id: string;
+  kind: 'question' | 'extension' | 'approval' | 'recover';
+} | null>(null);
+
 export const RequestRunContext = createContext<RequestRun | null>(null);
 
 export function clipToCodePoints(text: string, longest: number) {

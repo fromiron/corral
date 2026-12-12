@@ -889,16 +889,14 @@ describe('the key line', () => {
 
   it('keeps the send button named Send and describes the send', async () => {
     const f = await mount();
-    // With nothing written while the run goes, Stop takes Send's place (composer-flow.md "활동 바").
-    expect(f.container.querySelector('button[aria-label="Send"]')).toBeNull();
-    expect(
-      f.container.querySelector(`button[aria-label="${messages.Activity.stop}"]`),
-    ).not.toBeNull();
+    expect(f.container.querySelector('button[aria-label="Send"]')).not.toBeNull();
+    const stop = f.container.querySelector('[data-activity-bar] [data-testid="composer-stop"]');
+    expect(stop?.getAttribute('aria-label')).toBe(messages.Activity.stop);
     await f.type('Keep going');
     const send = f.container.querySelector('button[aria-label="Send"]');
     expect(send).not.toBeNull();
     expect(send?.getAttribute('aria-description')).toContain(messages.Composer.sendAs.join);
-    expect(f.container.querySelector('[data-testid="composer-stop"]')).toBeNull();
+    expect(f.container.querySelector('[data-testid="composer-stop"]')).toBe(stop);
   });
 });
 
@@ -1615,7 +1613,7 @@ describe('the composer', () => {
 
 // composer-flow.md "활동 바": with nothing written while the run goes, Send's place is Stop, which
 // asks first only for a Crew flow: a conversation turn stops at once.
-describe('Stop in Send’s place', () => {
+describe('Stop in the status panel', () => {
   const stop = (container: HTMLElement) =>
     container.querySelector<HTMLButtonElement>('[data-testid="composer-stop"]');
   const cancels = (sendCommand: ReturnType<typeof vi.fn>) =>
@@ -1795,11 +1793,11 @@ describe('Stop in Send’s place', () => {
     expect(f.container.querySelector('button[aria-label="Send"]')).not.toBeNull();
   });
 
-  it('takes Send’s place while only spaces are written', async () => {
+  it('keeps Stop separate from Send while only spaces are written', async () => {
     const f = await mount();
     await f.type('   ');
     expect(stop(f.container)).not.toBeNull();
-    expect(f.container.querySelector('button[aria-label="Send"]')).toBeNull();
+    expect(f.container.querySelector('button[aria-label="Send"]')).not.toBeNull();
   });
 
   it('asks first while the run’s definition is not read yet', async () => {
@@ -1992,7 +1990,7 @@ describe('Stop in Send’s place', () => {
             f.container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')?.click(),
           );
         expect(steerPayload(f.sendCommand)).toMatchObject({ delivery: 'next_request' });
-        // Stop is in Send's place at once, but the same place pressed again does not stop.
+        // The panel keeps Stop disabled for the same grace period after a send.
         expect(stop(f.container)?.disabled).toBe(true);
         await act(async () => stop(f.container)?.click());
         expect(cancels(f.sendCommand)).toHaveLength(0);
@@ -2052,9 +2050,6 @@ describe('the activity bar', () => {
   });
 });
 
-// composer-flow.md "활동 바": Stop stands in one place. While Send's place is Stop (nothing
-// written), the open bar's Reins group has no Stop; once something is written, Send's place is
-// Send and the Reins group carries Stop. Never two, never none.
 describe('one Stop', () => {
   const openBar = async (container: HTMLElement) =>
     act(async () => container.querySelector<HTMLButtonElement>('[data-activity-toggle]')?.click());
@@ -2063,39 +2058,43 @@ describe('one Stop', () => {
       (button) => button.textContent === words,
     );
   const stops = (container: HTMLElement) => ({
-    slot: container.querySelectorAll('[data-testid="composer-stop"]').length,
+    slot: container.querySelectorAll('[data-activity-bar] [data-testid="composer-stop"]').length,
     reins: barButton(container, messages.Activity.stop).length,
   });
 
-  it('has Stop only in Send’s place while nothing is written', async () => {
+  it('has Stop only on the panel while nothing is written', async () => {
     const f = await mount();
     await openBar(f.container);
     expect(barButton(f.container, messages.Activity.pause)).toHaveLength(1);
     expect(stops(f.container)).toEqual({ slot: 1, reins: 0 });
   });
 
-  it('moves Stop to the Reins group once something is written, and back when it is cleared', async () => {
+  it('keeps Stop in the same place while editing and clearing a draft', async () => {
     const f = await mount();
     await openBar(f.container);
     await f.type('Keep going');
-    expect(stops(f.container)).toEqual({ slot: 0, reins: 1 });
+    expect(stops(f.container)).toEqual({ slot: 1, reins: 0 });
     expect(f.container.querySelector('button[aria-label="Send"]')).not.toBeNull();
     await f.type('');
     expect(stops(f.container)).toEqual({ slot: 1, reins: 0 });
   });
 
-  it('stops through the same path from the Reins group', async () => {
+  it('stops through the same path from the status panel while writing', async () => {
     const f = await mount();
     await openBar(f.container);
     await f.type('Keep going');
-    await act(async () => barButton(f.container, messages.Activity.stop)[0]?.click());
+    await act(async () =>
+      f.container
+        .querySelector<HTMLButtonElement>('[data-activity-bar] [data-testid="composer-stop"]')
+        ?.click(),
+    );
     const cancels = f.sendCommand.mock.calls.filter(
       ([command]) => (command as { type?: string }).type === 'cancel',
     );
     expect(cancels).toHaveLength(1);
   });
 
-  it('while the run’s record is read: Send’s place is Stop with nothing written', async () => {
+  it('Stop stays in the panel while the run’s record loads', async () => {
     const f = await mount({
       runState: {
         runId: 'run_other',
@@ -2106,7 +2105,7 @@ describe('one Stop', () => {
     expect(stops(f.container)).toEqual({ slot: 1, reins: 0 });
   });
 
-  it('keeps Stop in Send’s place for a draft of attachments alone, as Send’s place does', async () => {
+  it('keeps Stop on the panel for a draft of attachments alone', async () => {
     writeComposerDraft('session', {
       text: '',
       intent: null,

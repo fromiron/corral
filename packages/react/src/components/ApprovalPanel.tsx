@@ -34,6 +34,7 @@ import { RecipeStatusPanel, recipeStatusShown } from './RecipeStatusPanel.tsx';
 import {
   RequestAreaContext,
   RequestCardHead,
+  RequestPageContext,
   requestCard,
   useRequestOwner,
 } from './RequestCard.tsx';
@@ -226,6 +227,7 @@ export function ApprovalPanel({
   const artifacts = useStore(session, (s) => s.projection?.artifacts);
   const owner = useRequestOwner(session);
   const inArea = useContext(RequestAreaContext);
+  const page = useContext(RequestPageContext);
   const toolCalls = useStore(session, (s) => s.projection?.toolCalls);
   const nodes = useStore(session, (s) => s.definition?.nodes);
   const tTurn = useTranslations('Turn');
@@ -668,6 +670,7 @@ export function ApprovalPanel({
             key={approval.approvalId}
             data-testid={`approval-${approval.approvalId}`}
             data-approval={approval.approvalId}
+            hidden={!!page && (page.kind !== 'approval' || page.id !== approval.approvalId)}
             role="article"
             {...(compact
               ? { 'aria-label': headingText(approval) }
@@ -704,6 +707,7 @@ export function ApprovalPanel({
             key={approval.approvalId}
             data-testid={`approval-${approval.approvalId}`}
             data-approval={approval.approvalId}
+            hidden={!!page && (page.kind !== 'approval' || page.id !== approval.approvalId)}
             role="article"
             // Named by its own title: several waiting cards are told apart.
             {...(compact
@@ -838,7 +842,7 @@ export function ApprovalPanel({
             ) : null}
           </AgentCard>
         ))}
-        {!readOnly && plain.length >= 2 ? (
+        {!page && !readOnly && plain.length >= 2 ? (
           <span className="flex justify-end">
             <Button
               variant="secondary"

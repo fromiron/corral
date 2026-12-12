@@ -4,7 +4,7 @@ import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import type { RunSessionStore } from '../run/session.ts';
 import { Banner, BannerTitle, type Decision, DecisionInbox } from './index.ts';
-import { clipToCodePoints, RequestRunContext } from './RequestCard.tsx';
+import { clipToCodePoints, RequestPageContext, RequestRunContext } from './RequestCard.tsx';
 
 const REQUEST_IN_DETAIL = 60;
 
@@ -28,9 +28,16 @@ export function ContinueDecisions({ session }: { session: RunSessionStore }) {
   const all = useStore(session, (s) => s.projection?.approvals);
   // A run limit is the run's, not a role's: with several runs' requests in one place, the run.
   const run = useContext(RequestRunContext);
+  const page = useContext(RequestPageContext);
   const open = useMemo(
-    () => Object.values(all ?? {}).filter((a) => a.status === 'pending' && isContinueDecision(a)),
-    [all],
+    () =>
+      Object.values(all ?? {}).filter(
+        (a) =>
+          a.status === 'pending' &&
+          isContinueDecision(a) &&
+          (!page || (page.kind === 'approval' && page.id === a.approvalId)),
+      ),
+    [all, page],
   );
   // Decisions sent and waiting for their receipt; the ref closes the gap before a render.
   const inFlight = useRef(new Set<string>());

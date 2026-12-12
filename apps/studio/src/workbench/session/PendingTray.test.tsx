@@ -268,11 +268,13 @@ async function show(
   runIds: string[],
   {
     record = false,
+    docked = false,
     entries = [],
     statuses = {},
     answerAsRequest,
   }: {
     record?: boolean;
+    docked?: boolean;
     entries?: Asked[];
     statuses?: Record<string, RunSummary['status']>;
     answerAsRequest?: (requestId: string, text: string) => Promise<string | null>;
@@ -310,6 +312,24 @@ async function show(
                 sessionId={SESSION}
                 runs={runIds.map((runId) => summary(runId, statuses[runId]))}
                 entries={entries}
+                {...(docked
+                  ? {
+                      render: (item) =>
+                        item && (
+                          <div data-panel-id={item.runId} data-expanded={item.expanded}>
+                            <button
+                              type="button"
+                              data-fold=""
+                              onClick={() => item.setExpanded(!item.expanded)}
+                            >
+                              Fold
+                            </button>
+                            {item.navigation}
+                            <div hidden={!item.expanded}>{item.body}</div>
+                          </div>
+                        ),
+                    }
+                  : {})}
                 onOpenArtifact={vi.fn()}
                 {...(answerAsRequest ? { answerAsRequest } : {})}
               />
@@ -2000,4 +2020,66 @@ describe('a question left open by a restart (interrupted-work.md 기다리던 �
     const meeting = await show(['run_a'], { statuses: interrupted });
     expect(trayOf(meeting.container)).toBeNull();
   });
+});
+
+it('holds the selected approval and draft while another tab settles the preceding question', async () => {
+  const a = waitingRun('run_a', { questions: ['Which layout?'] });
+  const b = waitingRun('run_b', { approvals: [decision('approval_b')] });
+  const sent = decisions(b);
+  const { container } = await show(['run_a', 'run_b'], { docked: true });
+  const panel = () => container.querySelector<HTMLElement>('[data-panel-id]');
+  const card = () => panel()?.querySelector<HTMLElement>('[data-approval="approval_b"]');
+  expect(panel()?.dataset.panelId).toBe('run_a');
+  expect(card()?.closest('[hidden]')).not.toBeNull();
+  await act(async () => panel()?.querySelector<HTMLButtonElement>('[data-next-request]')?.click());
+  expect(panel()?.dataset.panelId).toBe('run_b');
+  expect(panel()?.textContent).toContain('2/2');
+  const selected = card();
+  expect(selected?.closest('[hidden]')).toBeNull();
+  const draft = container.querySelector('textarea') as HTMLTextAreaElement;
+  draft.focus();
+  draft.value = 'Keep the mobile layout.';
+  await act(async () => a.setState({ events: [] }));
+  expect(panel()?.dataset.panelId).toBe('run_b');
+  expect(card()).toBe(selected);
+  expect(panel()?.querySelector('[data-next-request]')).toBeNull();
+  expect(draft.value).toBe('Keep the mobile layout.');
+  expect(document.activeElement).toBe(draft);
+  expect(sent).toHaveLength(0);
+  await act(async () => buttons(card(), approve)[0]?.click());
+  expect(sent[0]?.approvalId).toBe('approval_b');
+  await sent[0]?.settle();
+});
+
+it('keeps a folded question folded through updates and expands on a new ID even at the same count', async () => {
+  const store = waitingRun('run_a', { questions: ['First', 'Second'] });
+  const both = store.getState().events;
+  store.setState({ events: both.slice(0, 1) });
+  const { container } = await show(['run_a'], { docked: true });
+  const panel = container.querySelector<HTMLElement>('[data-panel-id]');
+  await act(async () => panel?.querySelector<HTMLButtonElement>('[data-fold]')?.click());
+  await act(async () => store.setState({ events: both.slice(0, 1) }));
+  expect(panel?.dataset.expanded).toBe('false');
+  await act(async () => store.setState({ events: both.slice(1) }));
+  expect(panel?.dataset.expanded).toBe('true');
+  expect(panel?.textContent).toContain('Second');
+  expect(panel?.textContent).not.toContain('First');
+});
+
+it('pages individual cards within the same run without offering a bulk decision for hidden approvals', async () => {
+  waitingRun('run_a', {
+    questions: ['First', 'Second'],
+    approvals: [decision('a1'), decision('a2')],
+  });
+  const { container } = await show(['run_a'], { docked: true });
+  const panel = container.querySelector<HTMLElement>('[data-panel-id]');
+  const current = () =>
+    [...(panel?.querySelectorAll<HTMLElement>('[data-question],[data-approval]') ?? [])]
+      .filter((x) => !x.closest('[hidden]'))
+      .map((x) => x.dataset.question ?? x.dataset.approval);
+  for (const name of ['q_run_a_0', 'q_run_a_1', 'a1', 'a2', 'q_run_a_0']) {
+    expect(current()).toEqual([name]);
+    await act(async () => panel?.querySelector<HTMLButtonElement>('[data-next-request]')?.click());
+  }
+  expect(panel?.textContent).not.toContain('Approve all');
 });

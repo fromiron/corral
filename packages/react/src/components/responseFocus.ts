@@ -19,13 +19,14 @@ export function nextResponseTarget(
     '[data-approval], [data-question], [data-extension], [data-continue-decisions] [data-open="true"]',
   );
   for (const card of cards ?? []) {
+    if (card.closest('[hidden],[inert]')) continue;
     if (answered && (card === answered || answered.contains(card))) continue;
     const target = card.matches('[data-approval]')
       ? (card.querySelector<HTMLElement>('[data-approval-action="primary"]:not(:disabled)') ??
         card.querySelector<HTMLElement>('[data-approval-action]:not(:disabled)'))
       : card.matches('[data-question]')
         ? card.querySelector<HTMLElement>(
-            'form input:not(:disabled), form textarea:not(:disabled), form select:not(:disabled)',
+            'form input:not(:disabled):not([type=file]), form textarea:not(:disabled), form select:not(:disabled)',
           )
         : card.matches('[data-extension]')
           ? // An extension's field (its input or its choice), else its main answer.
@@ -37,6 +38,7 @@ export function nextResponseTarget(
     if (target) return target;
   }
   return chat?.isConnected
-    ? chat.querySelector<HTMLElement>('[data-testid=chat-composer] textarea')
+    ? (chat.querySelector<HTMLElement>('[data-slot=composer-card] textarea') ??
+        chat.querySelector<HTMLElement>('[data-testid=chat-composer] textarea'))
     : null;
 }

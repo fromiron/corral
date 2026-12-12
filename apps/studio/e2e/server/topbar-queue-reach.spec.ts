@@ -63,7 +63,7 @@ test.describe('a held run', () => {
     await expect(top.getByRole('button', { name: /Pause|Stop/ })).toHaveCount(0);
     await openActivity(page);
     const pause = runControls(page).getByRole('button', { name: 'Pause', exact: true });
-    // Nothing is written: Stop is Send's place, and only there (composer-flow.md "활동 바").
+    // A single Stop in the status header remains available even with activity details open.
     const stop = sendPlaceStop(page);
     await expect(runControls(page).getByRole('button', { name: 'Stop' })).toHaveCount(0);
     if (process.env.CORRAL_SCREENSHOT_DIR)

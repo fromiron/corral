@@ -105,6 +105,7 @@ export function RunResult({
 }) {
   const t = useTranslations('RunResult');
   const verdictLabel = useTranslations('RunVerdict');
+  const identity = useTranslations('RunIdentity');
   const traceLabel = useTranslations('RunSummary');
   const tf = useTranslations('Files');
   const ts = useTranslations('Sessions');
@@ -129,6 +130,23 @@ export function RunResult({
         </Button>
       </div>
     ) : null;
+  const { verdict } = bundle;
+  const quietInterruption =
+    verdict?.runStatus === 'interrupted' &&
+    verdict.checks.kind === 'unconfigured' &&
+    !verdict.unresolvedToolFailures &&
+    !verdict.changedFilesCount &&
+    !verdict.retriedBeforeSuccess &&
+    verdict.usageCompleteness !== 'partial_unreported' &&
+    bundle.changes.kind === 'unavailable' &&
+    (bundle.changes.reason === 'no_workspace' || bundle.changes.reason === 'no_command') &&
+    bundle.checkQueue.length === 0 &&
+    bundle.checks.length === 0 &&
+    !bundle.criteria.latestVerdict &&
+    !bundle.captures.length &&
+    !bundle.integrations.length &&
+    !bundle.proposals.length &&
+    !Object.values(resultSummary(bundle).review).some(Boolean);
   return (
     <div data-testid="run-result" className="flex min-w-0 flex-col text-caption">
       <div className="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1">
@@ -146,7 +164,9 @@ export function RunResult({
             focusRing,
           )}
         >
-          {bundle.verdict ? (
+          {quietInterruption ? (
+            identity('details')
+          ) : bundle.verdict ? (
             <RunVerdictLine verdict={bundle.verdict} bundle={bundle} />
           ) : (
             <Summary bundle={bundle} />
@@ -157,7 +177,7 @@ export function RunResult({
           <Button variant="ghost" onClick={() => onOpenChanges({ scope: 'run', runId })}>
             {verdictLabel('review')}
           </Button>
-        ) : bundle.verdict?.nextAction === 'inspect_failure' && onInspect ? (
+        ) : !quietInterruption && bundle.verdict?.nextAction === 'inspect_failure' && onInspect ? (
           <Button variant="ghost" onClick={onInspect}>
             {traceLabel('inspectFailure')}
           </Button>
@@ -191,7 +211,17 @@ export function RunResult({
       </div>
       <Collapse id={id} open={open} hideWhenClosed innerClassName="pt-2">
         {seen ? (
-          <div className="ml-1.5 flex min-w-0 flex-col gap-3 border-l border-border pl-3">
+          <div className="flex min-w-0 flex-col gap-3">
+            {quietInterruption && verdict ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <RunVerdictLine verdict={verdict} bundle={bundle} />
+                {verdict.nextAction === 'inspect_failure' && onInspect ? (
+                  <Button variant="ghost" onClick={onInspect}>
+                    {traceLabel('inspectFailure')}
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
             {bundle.verdict ? (
               <div className="flex flex-wrap items-center gap-x-1.5 empty:hidden">
                 <Summary bundle={bundle} />
