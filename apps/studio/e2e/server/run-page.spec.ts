@@ -5,6 +5,7 @@ import approvalDefinition from '../../../../examples/research-team.corral.json' 
 };
 import {
   activityBar,
+  activityLine,
   closePanel,
   confirmStop,
   lastRunSucceeded,
@@ -425,9 +426,20 @@ test.describe('the inspected call’s live owner', () => {
       await expect(page.getByTestId('run-time-point-at')).toContainText('Event 0 of');
       await expect(detail).toHaveCount(0);
       await playback.getByRole('button', { name: 'Play replay' }).click();
-      await expect(detail).toHaveAttribute('data-trace-call-detail', second.modelCallId, {
-        timeout: 20_000,
-      });
+      // Replay starts with the inspector closed. Read that same call from the recorded steps.
+      await expect(page.getByTestId('run-time-point-at')).toContainText(
+        /Event ([1-9]\d*) of \1\b/,
+        {
+          timeout: 20_000,
+        },
+      );
+      const replayStep = page
+        .getByTestId('trace-ledger')
+        .locator(`[data-step-entry="${second.executionId}"]`);
+      const toggle = replayStep.locator('button[aria-expanded]');
+      if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
+      await replayStep.locator(`[data-trace-call="${second.modelCallId}"] button`).press('Enter');
+      await expect(detail).toHaveAttribute('data-trace-call-detail', second.modelCallId);
       await expect(steer).toHaveCount(0);
       await playback.getByRole('button', { name: 'Back to live', exact: true }).click();
       await expect(steer).toBeVisible();
@@ -545,8 +557,10 @@ test('a run completed behind conversation fits its graph when opened and then pr
   await expect
     .poll(() => corral.server.coordinator.getSnapshot(nextRunId).projection.status)
     .toBe('succeeded');
-  // The activity bar says it is the last run; the turn's link carries its number.
-  await expect(activityBar(page)).toContainText('Last run');
+  // The status panel follows the new run while the prior graph remains hidden.
+  const link = activityLine(page).locator('[data-panel-link]');
+  await expect(link).toHaveAttribute('data-panel-link', nextRunId);
+  await expect(link).toHaveText('Run #2');
   await expect(page.getByTestId('turn-run').last()).toHaveText('Run #2');
   await expect(graph).toBeHidden();
   // The newest run's tab, chosen in the "+" list's run history, opens beside Run #1's.
@@ -1132,7 +1146,7 @@ test('a view-point link opens the run as it stood then, selects no missing execu
   await expect(timePoint).toHaveCount(0);
 });
 
-test('the activity bar names an approval only once its card is off screen, and leaves a person’s decision to its card, even in a narrow window', async ({
+test('scrolling a narrow conversation keeps the approval in one dock and leaves the decision to its card', async ({
   page,
   corral,
 }) => {
@@ -1148,29 +1162,45 @@ test('the activity bar names an approval only once its card is off screen, and l
   const bar = activityBar(page);
   await expect(bar).toHaveAttribute('data-run', 'awaiting_user');
   await expect(bar).not.toHaveAttribute('data-line', 'waiting');
-  await expect(bar.getByRole('button', { name: /^Continue with this version/ })).toHaveCount(0);
-  // Scrolled away, the bar says what waits. A person's decision is more than its line can say,
-  // so the line offers View alone (composer-flow.md "활동 바").
-  // The person scrolls up, as with the wheel: the conversation stops following its end.
-  await page.getByTestId('chat-timeline').hover({ position: { x: 16, y: 120 } });
+  const toggle = bar.locator('[data-activity-toggle]');
+  const timeline = page.getByTestId('chat-timeline');
+  const approve = card.getByRole('button', { name: 'Continue with this version' });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(bar).toHaveAttribute('data-panel-run', started.runId);
+  await expect(page.getByRole('button', { name: /^Continue with this version/ })).toHaveCount(1);
+  const before = await timeline.evaluate((node) => node.scrollTop);
+  // The dock covers the bottom of the timeline. Scroll on the visible transcript,
+  // not a fixed Y coordinate that can fall on the disclosure at 390×600.
+  const shown = await timeline.evaluate((node) => {
+    const surface = document.querySelector('[data-testid="chat-composer"]');
+    if (!surface) throw new Error('Missing composer');
+    return surface.getBoundingClientRect().top - node.getBoundingClientRect().top;
+  });
+  expect(shown).toBeGreaterThan(0);
+  await timeline.hover({ position: { x: 16, y: Math.floor(shown / 2) } });
   for (let step = 0; step < 8; step += 1) await page.mouse.wheel(0, -500);
-  await expect(tray).not.toBeInViewport();
-  await expect(bar).toHaveAttribute('data-line', 'waiting');
-  await expect(bar).toContainText('Your decision');
-  await expect(bar.getByRole('button', { name: /^Continue with this version/ })).toHaveCount(0);
-  await expect(bar.getByRole('button', { name: /^Reject and stop/ })).toHaveCount(0);
-  // Enter on the bar's toggle opens its panel; it decides nothing.
-  await bar.locator('[data-activity-toggle]').press('Enter');
-  await expect(bar.locator('[data-activity-toggle]')).toHaveAttribute('aria-expanded', 'true');
+  await expect.poll(() => timeline.evaluate((node) => node.scrollTop)).toBeLessThan(before);
+  await expect(tray).toBeInViewport();
+  await expect(card).toContainText('Your decision');
+  await expect(
+    activityLine(page).getByRole('button', { name: /^Continue with this version/ }),
+  ).toHaveCount(0);
+  await expect(activityLine(page).getByRole('button', { name: /^Reject and stop/ })).toHaveCount(0);
+  // Folding and reopening this panel, including Escape, decides nothing.
+  await toggle.press('Enter');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(approve).toBeHidden();
+  await toggle.press('Enter');
+  await expect(approve).toBeVisible();
   await page.keyboard.press('Escape');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   const [decided] = Object.values(
     corral.server.coordinator.getSnapshot(started.runId).projection.approvals,
   );
   if (!decided) throw new Error('The approval is missing');
   expect(decided.status).toBe('pending');
-  // View brings the card back, where it is decided.
-  await bar.getByRole('button', { name: 'View', exact: true }).click();
-  const approve = card.getByRole('button', { name: 'Continue with this version' });
+  await toggle.press('Enter');
+  await expect(tray.getByTestId(`approval-${decided.approvalId}`)).toBeVisible();
   await expect(approve).toBeInViewport();
   await approve.click();
   await expect

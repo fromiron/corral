@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import type { FileDiffMetadata } from '@pierre/diffs';
-import { act, type ReactNode } from 'react';
+import { act, type ReactNode, type Ref } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import { DiffCode, SourceCode } from './PierreCode.tsx';
+import { DiffCode, type DiffHandle, SourceCode } from './PierreCode.tsx';
 
 const shown = vi.hoisted(() => ({
   views: [] as {
+    containerRef?: Ref<HTMLDivElement>;
+    className?: string;
     style?: Record<string, unknown>;
     options: {
       unsafeCSS?: string;
@@ -29,7 +31,11 @@ vi.mock('@pierre/diffs/react', () => ({
   useWorkerPool: () => shown.pool,
   CodeView: (props: (typeof shown.views)[number]) => {
     shown.views.push(props);
-    return <div data-testid="code" />;
+    return (
+      <div ref={props.containerRef} className={props.className} data-testid="code" tabIndex={-1}>
+        <div />
+      </div>
+    );
   },
 }));
 vi.mock('./preferences.ts', () => ({ usePreferences: () => ({ theme: 'dark' }) }));
@@ -47,6 +53,22 @@ afterEach(async () => {
 
 async function render(node: ReactNode) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const observed = new Map<Element, () => void>();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      readonly measure: () => void;
+      constructor(measure: () => void) {
+        this.measure = measure;
+      }
+      observe(element: Element) {
+        observed.set(element, this.measure);
+      }
+      disconnect() {
+        observed.clear();
+      }
+    },
+  );
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -55,6 +77,7 @@ async function render(node: ReactNode) {
     container.remove();
   });
   await act(async () => root.render(node));
+  return { container, observed, root };
 }
 
 it.each([
@@ -135,6 +158,50 @@ const sources = [
   ],
   ['source view', () => <SourceCode path="a.ts" text="x" onSelect={() => {}} />],
 ] as const;
+
+it('exposes hunk navigation only while the diff is mounted', async () => {
+  const handle = { current: null as DiffHandle | null };
+  const diff = { name: 'a.ts', hunks: [] } as unknown as FileDiffMetadata;
+  const { root } = await render(
+    <DiffCode diff={diff} layout="unified" comments={[]} handle={handle} />,
+  );
+  expect(handle.current?.revealHunk).toBeTypeOf('function');
+  await act(async () => root.render(null));
+  expect(handle.current).toBeNull();
+});
+
+it.each(sources)('adds a single tab stop for the %s only while it scrolls', async (_, node) => {
+  const { container, observed, root } = await render(node());
+  const box = container.querySelector<HTMLElement>('[data-testid="code"]');
+  if (!box?.firstElementChild) throw new Error('Missing code viewport');
+  const content = box.firstElementChild;
+  expect(box.tabIndex).toBe(-1);
+  let height = 240;
+  let width = 300;
+  Object.defineProperties(box, {
+    clientHeight: { get: () => height },
+    clientWidth: { value: 300 },
+    scrollHeight: { value: 240 },
+    scrollWidth: { get: () => width },
+  });
+  height = 120;
+  observed.get(box)?.();
+  expect(box.tabIndex).toBe(0);
+  expect(box.getAttribute('aria-label')).toContain('a.ts');
+  expect(box.getAttribute('role')).toBe('group');
+  expect(container.querySelectorAll('[tabindex="0"]')).toHaveLength(1);
+  height = 240;
+  observed.get(box)?.();
+  expect(box.tabIndex).toBe(-1);
+  width = 301;
+  observed.get(content)?.();
+  expect(box.tabIndex).toBe(0);
+  width = 300;
+  observed.get(content)?.();
+  expect(box.tabIndex).toBe(-1);
+  await act(async () => root.render(null));
+  expect(observed.size).toBe(0);
+});
 
 it.each(sources)(
   'keeps GitHub light and dark syntax colors in the %s without a named theme',

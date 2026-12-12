@@ -248,7 +248,7 @@ test('the open activity panel names its control row Reins, explained once', asyn
   await teamFromTemplate(page);
   await startSession(page, 'Reins in the activity panel');
   await requestBox(page).fill('Write a short note.');
-  await requestBox(page).press('Control+Enter');
+  await requestBox(page).press('Enter');
   await expect(runGoing(page)).toBeVisible({ timeout: 20_000 });
   await openActivity(page);
   const row = runControls(page);
@@ -365,7 +365,7 @@ test('the open activity panel keeps each role row’s actions whole at 320px', a
   await page.getByRole('button', { name: 'Start chat' }).click();
   await expect(page).toHaveURL(/\/sessions\/session_/);
   await requestBox(page).fill('Find why login is slow.');
-  await requestBox(page).press('Control+Enter');
+  await requestBox(page).press('Enter');
   await expect(runGoing(page)).toBeVisible({ timeout: 20_000 });
   await openActivity(page);
   const rows = page.getByTestId('activity-bar').locator('[data-activity-role]');

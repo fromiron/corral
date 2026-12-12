@@ -1,4 +1,4 @@
-import { createContext, useContext, useSyncExternalStore } from 'react';
+import { createContext, useContext, useMemo, useSyncExternalStore } from 'react';
 import { forgetOnReset } from './viewMemory.ts';
 
 const LIMIT = 200;
@@ -43,4 +43,69 @@ export function useWorkFlowShownBeside(runId: string): boolean {
   return shown === runId && view === WORK_FLOW;
 }
 
-forgetOnReset(() => views.clear());
+type StepDetail = { runId: string; executionId: string; detail: string; visible: boolean };
+const stepDetails = new Map<Element, StepDetail>();
+let detailObserver: IntersectionObserver | undefined;
+
+function measureStepDetails(entries: IntersectionObserverEntry[]) {
+  let changed = false;
+  for (const entry of entries) {
+    const step = stepDetails.get(entry.target);
+    if (!step) continue;
+    const visible =
+      entry.target.isConnected &&
+      entry.isIntersecting &&
+      entry.intersectionRatio === 1 &&
+      entry.intersectionRect.width > 0 &&
+      entry.intersectionRect.height > 0;
+    if (step.visible === visible) continue;
+    step.visible = visible;
+    changed = true;
+  }
+  if (changed) for (const listener of listeners) listener();
+}
+
+function clearStepDetails() {
+  detailObserver?.disconnect();
+  detailObserver = undefined;
+  stepDetails.clear();
+}
+
+export function observeSnapshotDetail(
+  node: HTMLElement,
+  runId: string,
+  executionId: string,
+  detail: string,
+  live: boolean,
+) {
+  if (!live || typeof IntersectionObserver === 'undefined') return;
+  const step = { runId, executionId, detail, visible: false };
+  stepDetails.set(node, step);
+  detailObserver ??= new IntersectionObserver(measureStepDetails, { threshold: 1 });
+  detailObserver.observe(node);
+  return () => {
+    if (stepDetails.get(node) !== step) return;
+    detailObserver?.unobserve(node);
+    stepDetails.delete(node);
+    if (!stepDetails.size) clearStepDetails();
+    if (step.visible) for (const listener of listeners) listener();
+  };
+}
+
+export function useSnapshotDetails(runId: string | null) {
+  const shown = useContext(RunTabShownContext);
+  const read = () =>
+    !runId || shown !== runId
+      ? ''
+      : [...stepDetails.values()]
+          .filter((step) => step.visible && step.runId === runId)
+          .map((step) => JSON.stringify([step.executionId, step.detail]))
+          .join('\n');
+  const value = useSyncExternalStore(subscribe, read, () => '');
+  return useMemo(() => new Set(value ? value.split('\n') : []), [value]);
+}
+
+forgetOnReset(() => {
+  views.clear();
+  clearStepDetails();
+});

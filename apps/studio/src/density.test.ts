@@ -263,6 +263,10 @@ const keptSmall: { file: string; near: RegExp }[] = [
     near: /'attachmentActions'/,
   },
   { file: 'apps/studio/src/workbench/session/composer/ComposerTools.tsx', near: /'workFolder'/ },
+  {
+    file: 'apps/studio/src/workbench/session/Composer.tsx',
+    near: /^<Button\b(?=.*\bsize="icon-compact").*\baria-controls=\{queueOptionsId\}/s,
+  },
   { file: 'apps/studio/src/workbench/WorkFolderNotice.tsx', near: /working-copy-chip/ },
   // A sent message's meta line is caption-sized: its text buttons are the kit's smallest quiet
   // ones, like the actions in a run row's line, never controls the size of the composer's.

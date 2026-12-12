@@ -62,6 +62,32 @@ async function meeting(page: Page, id: string): Promise<MeetingView> {
   return response.json();
 }
 
+// A fan-out can hit both limits. Already issued answers finish, but pending answers
+// in this chain stop. No other message may silently inherit the exhausted budget.
+async function waitForLimitedChain(page: Page, id: string) {
+  await expect
+    .poll(
+      async () => {
+        const { rounds } = await meeting(page, id);
+        return (
+          rounds.some((round) => round.chainLimit) &&
+          rounds.some((round) => round.budgetLimit) &&
+          rounds.every((round) => !round.active)
+        );
+      },
+      { timeout: 120_000 },
+    )
+    .toBe(true);
+  const view = await meeting(page, id);
+  const start = view.rounds.findLastIndex((round) => round.message !== null);
+  const chain = view.rounds.slice(start);
+  expect(chain.filter((round) => round.replyTo)).toHaveLength(8);
+  expect(chain.filter((round) => round.chainLimit)).toHaveLength(1);
+  expect(chain.flatMap((round) => round.budgetLimit ?? [])).toEqual([{ kind: 'total', limit: 18 }]);
+  const statuses = chain.flatMap((round) => round.answers.map((answer) => answer.status));
+  expect(new Set(statuses)).toEqual(new Set(['answered', 'stopped']));
+}
+
 /**
  * Follows the input box's top and bottom edges on screen every frame, from now until the
  * returned stop, which gives how far each moved (max − min); null when the box was not found.
@@ -260,10 +286,10 @@ test.describe('a meeting in the conversation frame', () => {
     let mention = '';
     let quiet = false;
     let opening = true;
-    // The first message gets a plain answer. Then every answer mentions everyone until the
-    // meeting stops; after the next message, nobody mentions anyone.
+    // Mention one other participant at a time to exercise the chain limit alone:
+    // the initial reply and eight follow-ups each have room for one live note.
     corral.fake?.setResponses(
-      Array.from({ length: 120 }, () => () => {
+      answersBesideLiveNotes(() => {
         if (opening) return fauxAssistantMessage('Noted.');
         if (quiet) return fauxAssistantMessage('Agreed, Tuesday it is.');
         return fauxAssistantMessage(`${mention} what do you think?`);
@@ -277,7 +303,11 @@ test.describe('a meeting in the conversation frame', () => {
     await expect(page).toHaveURL(/\/sessions\/session_/);
     id = new URL(page.url()).pathname.split('/').at(-1) ?? '';
     const { config } = await meeting(page, id);
-    mention = config.participants.map((person) => `@${person.participantId}`).join(' ');
+    // The picker starts with participant 2. Self-mentions are ignored, so the pair alternates.
+    mention = config.participants
+      .slice(0, 2)
+      .map((person) => `@${person.participantId}`)
+      .join(' ');
     const composer = page.getByTestId('chat-composer');
     const box = composer.getByRole('textbox', { name: 'Meeting message', exact: true });
     const timeline = page.getByTestId('chat-timeline');
@@ -307,6 +337,8 @@ test.describe('a meeting in the conversation frame', () => {
     await done();
     const held = await meeting(page, id);
     expect(held).not.toHaveProperty('hold');
+    expect(held.rounds.filter((round) => round.replyTo)).toHaveLength(8);
+    expect(held.rounds.some((round) => round.budgetLimit)).toBe(false);
     const stopped = must(
       held.rounds.find((round) => round.chainLimit),
       'the round the chain stopped at',
@@ -413,20 +445,7 @@ test.describe('a meeting in the conversation frame', () => {
 
     const done = await watch(page, 'meeting-answers-start-reading');
     open();
-    await expect
-      .poll(async () => (await meeting(page, id)).rounds.some((round) => round.chainLimit), {
-        timeout: 120_000,
-      })
-      .toBe(true);
-    await expect
-      .poll(
-        async () =>
-          (await meeting(page, id)).rounds.every((round) =>
-            round.answers.every((item) => item.status === 'answered'),
-          ),
-        { timeout: 120_000 },
-      )
-      .toBe(true);
+    await waitForLimitedChain(page, id);
     const result = await done();
     // Where the reader is, nothing moved, on screen or in the conversation.
     expect(result.maxViewportShiftPx ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(1);
@@ -877,13 +896,16 @@ test.describe('V2 a meeting', () => {
     await measureScene(page, SCENE, 'chain-stopped', async () => {
       await page.keyboard.press('Enter');
       await expect(box).toHaveValue('');
-      await expect
-        .poll(async () => (await meeting(page, id)).rounds.some((round) => round.chainLimit), {
-          timeout: 120_000,
-        })
-        .toBe(true);
+      await waitForLimitedChain(page, id);
     });
     const held = await meeting(page, id);
+    await expect(
+      timeline.getByText(
+        'Replies stopped at the limits of 18 model calls and 8 consecutive mentions.',
+        { exact: true },
+      ),
+    ).toHaveCount(1);
+    await expect(timeline.getByText(msg('Meetings.chainLimit'), { exact: true })).toHaveCount(0);
     const stopped = must(
       held.rounds.find((round) => round.chainLimit),
       'the round the chain stopped at',
@@ -908,14 +930,33 @@ test.describe('V2 a meeting', () => {
       .poll(
         async () => {
           const view = await meeting(page, id);
+          const next = view.rounds.slice(held.rounds.length);
           return (
-            view.rounds.some((round) => round.replyTo?.roundId === stopped.roundId) &&
-            view.rounds.every((round) => round.answers.every((item) => item.status === 'answered'))
+            next[0]?.message === 'Tuesday, then?' &&
+            next.some(
+              (round) =>
+                round.replyTo?.roundId === stopped.roundId &&
+                round.replyTo.participantId === stopped.chainLimit?.participantId,
+            ) &&
+            next.every(
+              (round) =>
+                !round.budgetLimit &&
+                round.answers.length > 0 &&
+                round.answers.every((item) => item.status === 'answered'),
+            )
           );
         },
         { timeout: 120_000 },
       )
       .toBe(true);
+    const resumed = await meeting(page, id);
+    const completed = (rounds: MeetingView['rounds']) =>
+      rounds.flatMap((round) =>
+        round.answers
+          .filter((answer) => answer.status === 'answered')
+          .map(({ runId, text }) => ({ runId, text })),
+      );
+    expect(completed(resumed.rounds.slice(0, held.rounds.length))).toEqual(completed(held.rounds));
     await waitForStill(page);
     await checkLabels(page, SCENE, 'end');
     await checkChrome(page, SCENE, 'end', MARKS.meetingChromePx);

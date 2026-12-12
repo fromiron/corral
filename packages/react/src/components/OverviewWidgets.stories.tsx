@@ -235,5 +235,10 @@ export const NarrowOverview: Story = {
     ).toBeVisible();
     await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(canvas.getByTestId('session-summary-trigger')).toHaveFocus());
+    const tip = await body.findByRole('tooltip');
+    await expect(tip).toHaveTextContent('Overview');
+    await waitFor(() =>
+      expect(getComputedStyle(tip.firstElementChild as Element).opacity).toBe('1'),
+    );
   },
 };

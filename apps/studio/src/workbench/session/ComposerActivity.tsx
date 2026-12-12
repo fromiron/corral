@@ -124,6 +124,7 @@ export function ComposerActivity({
   const centeredEmpty = useContext(CenteredEmptyContext);
   const anchor = useRef<HTMLDivElement>(null);
   const [openedRun, setOpenedRun] = useState<string | null>(null);
+  const [showAllKey, setShowAllKey] = useState<string | null>(null);
   const current = ownActive?.runId ?? sessionId;
   const open = response
     ? response.details && response.runId === ownActive?.runId
@@ -263,7 +264,7 @@ export function ComposerActivity({
     line.kind === 'waiting' && line.item?.kind === 'approval' ? line.item.approvalId : null;
   const [decisionsShown, setDecisionsShown] = useState(false);
   const settled = !useLineHold({
-    approval: lineApproval,
+    requestKey: lineApproval,
     decide: decisionsShown,
     waiting: line.kind === 'waiting',
   });
@@ -458,6 +459,7 @@ export function ComposerActivity({
     model.action.summary === 'unclear'
       ? actionLabel(model, tw)
       : null;
+  const approvalShown = response?.kind === 'approval' && response.expanded && !open;
   const responseLine: ActivityBarLine | null = response
     ? {
         glyph: response.kind === 'recover' ? 'failed' : 'waiting',
@@ -466,7 +468,9 @@ export function ComposerActivity({
           response.kind === 'recover'
             ? events('runInterrupted')
             : response.kind === 'approval'
-              ? tw('actionApproval')
+              ? approvalShown
+                ? undefined
+                : tw('actionApproval')
               : response.kind === 'question'
                 ? tw('actionQuestion')
                 : response.kind === 'notice'
@@ -477,12 +481,7 @@ export function ComposerActivity({
   const shownLine =
     responseLine ??
     composerLine ??
-    (run?.live && runNumber && !said?.text && !said?.state && tp.has(run.presence.labelKey)
-      ? {
-          ...(said ?? { glyph: run.presence.glyph, tone: run.presence.tone }),
-          text: tp(run.presence.labelKey),
-        }
-      : said) ??
+    said ??
     (stop ? { glyph: 'running' as const, tone: 'neutral' as const, text: t('bar') } : null);
   const visible = !!(notice || shownLine || model?.runId);
   const matched = !response || response.runId === ownActive?.runId;
@@ -522,7 +521,7 @@ export function ComposerActivity({
                 data-panel-link={shownId}
                 size="compact"
                 variant="ghost"
-                className="gap-0.5 px-1 font-medium tabular-nums"
+                className="gap-0.5 px-1 tabular-nums"
                 onClick={() => onViewRun(shownId)}
               >
                 {reviewFirst
@@ -586,14 +585,22 @@ export function ComposerActivity({
         }
         roles={matched ? roles : []}
         // Only sections with something in them: an ended run with none leaves no empty panel.
-        plan={matched && activityPlanShown(model) ? <ComposerPlan variant="activity" /> : undefined}
+        plan={
+          matched && activityPlanShown(model) ? (
+            <ComposerPlan
+              variant="activity"
+              showAllKey={showAllKey}
+              onShowAllKeyChange={setShowAllKey}
+            />
+          ) : undefined
+        }
         context={
           matched && model && activityContextShown(model) ? (
             <ActivityContext model={model} />
           ) : undefined
         }
         controls={
-          matched && ownActive && projection
+          matched && ownActive && projection && !approvalShown
             ? {
                 paused: status === 'paused',
                 disabled: status === 'cancelling' || status === 'pausing' || sending,

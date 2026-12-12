@@ -1,9 +1,8 @@
-import { createRequire } from 'node:module';
-import { join } from 'node:path';
 import { createTextAttachment } from '@corral/core';
 import { fauxAssistantMessage } from '@corral/server/testing';
 import type { Locator, Page } from '@playwright/test';
 import { expect, type Harness, test } from '../server/harness.ts';
+import { seedWorkspace } from '../server/seed-workspace.ts';
 import { newConversation, requestBox, runGoing } from '../workbench.ts';
 import { waitForStill } from './probe.ts';
 import {
@@ -24,12 +23,7 @@ import {
 
 /** Requests of varied height, some far under and some over the list's estimate of a row. */
 function seed(corral: Harness, sessionId: string, count: number) {
-  const require = createRequire(
-    join(import.meta.dirname, '..', '..', '..', 'server', 'package.json'),
-  );
-  const Database = require('better-sqlite3');
-  const db = new Database(join(corral.workspace, '.corral', 'corral.db'));
-  try {
+  seedWorkspace(corral, (db) => {
     const entries = Array.from({ length: count }, (_, index) => ({
       entryId: `entry_window${index}`,
       intent: 'next',
@@ -44,9 +38,7 @@ function seed(corral: Harness, sessionId: string, count: number) {
     db.prepare(
       'UPDATE work_sessions SET entries_json = ?, revision = revision + 1 WHERE id = ?',
     ).run(JSON.stringify(entries), sessionId);
-  } finally {
-    db.close();
-  }
+  });
 }
 
 async function open(page: Page, corral: Harness, count: number) {

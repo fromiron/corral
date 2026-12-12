@@ -281,6 +281,7 @@ export {
   RunView,
   useRoundInspection,
 } from './RunView.tsx';
+export { nextResponseTarget } from './responseFocus.ts';
 export { OpenMessageLinkContext, SafeMarkdown } from './SafeMarkdown.tsx';
 export { SecretRequestCard } from './SecretRequestCard.tsx';
 export { SettingsPatchPanel } from './SettingsPatchPanel.tsx';

@@ -458,20 +458,22 @@ type CollapseProps = Omit<
   /** Sets `hidden` once fully closed, so a closed fold adds no width
    *  (e.g. a panel under a header pill). */
   hideWhenClosed?: boolean;
+  fitWhileOpen?: boolean;
   /** Class on the inner, measured element. */
   innerClassName?: string;
   children: ReactNode;
 };
 
 /**
- * Height collapse: measures the content and springs to its pixel height (never
- * `"auto"`), fading with it; closed content is `inert`. Re-measures on resize,
- * so growing content stays in step. Don't nest two of these.
+ * Springs to the measured height, fading with it; closed content is `inert`.
+ * `fitWhileOpen` animates the fold only: responsive controls must fit immediately
+ * when they wrap in an open panel. Don't nest two of these.
  */
 function Collapse({
   open = true,
   lift = false,
   hideWhenClosed = false,
+  fitWhileOpen = false,
   innerClassName,
   className,
   children,
@@ -485,7 +487,7 @@ function Collapse({
 
   useIsoLayoutEffect(() => {
     const el = innerRef.current;
-    if (!el) return;
+    if (!el || fitWhileOpen) return;
     // A `hidden` fold has no boxes and reports 0; keep the last real height.
     const measure = () => {
       if (el.getClientRects().length) setHeight(el.offsetHeight);
@@ -495,20 +497,21 @@ function Collapse({
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [fitWhileOpen]);
 
   // Re-measure before paint on open, so the spring targets a fresh height.
   useIsoLayoutEffect(() => {
     const el = innerRef.current;
-    if (open && el?.getClientRects().length) setHeight(el.offsetHeight);
-  }, [open]);
+    if (!fitWhileOpen && open && el?.getClientRects().length) setHeight(el.offsetHeight);
+  }, [fitWhileOpen, open]);
 
   const transition = reduce ? { duration: 0 } : open ? spring.moderate : spring.moderate.exit;
+  const expandedHeight = fitWhileOpen ? 'auto' : (height ?? 'auto');
   return (
     <motion.div
       className={cn('overflow-hidden', className)}
       initial={false}
-      animate={{ height: open ? (height ?? 'auto') : 0, opacity: open ? 1 : 0 }}
+      animate={{ height: open ? expandedHeight : 0, opacity: open ? 1 : 0 }}
       transition={transition}
       inert={!open || undefined}
       hidden={hideWhenClosed && !open && !shown}

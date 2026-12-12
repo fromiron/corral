@@ -15,6 +15,7 @@ export function nextResponseTarget(
 ): HTMLElement | null {
   // Cards in reading order: approvals, questions and continue-or-stop decisions. A card already
   // answered, or one whose decision is on its way, has no control to take focus and is passed over.
+  if (place instanceof HTMLElement && place.hasAttribute('data-decision-held')) return place;
   const cards = place?.querySelectorAll<HTMLElement>(
     '[data-approval], [data-question], [data-extension], [data-continue-decisions] [data-open="true"]',
   );

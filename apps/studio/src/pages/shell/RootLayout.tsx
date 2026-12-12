@@ -490,6 +490,7 @@ function RootFrame() {
                 </div>
               </div>
               <CommandLayer
+                runs={sidebar.runs}
                 sessions={sidebar.sessions}
                 projects={sidebar.projects}
                 projectId={projectId}

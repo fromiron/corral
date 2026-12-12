@@ -94,7 +94,7 @@ test('a completed run explains failed file steps and opens their reasons', async
   await openPanelTab(page, 'Runs');
   const summaryFailures = page.locator('[data-trace-failures]:visible');
   const firstFailure = summaryFailures.getByRole('button', { name: 'Inspect first failed call' });
-  const failureText = `Completed · ${failedCalls.length} failed calls`;
+  const failureText = `Completed · ${failedCalls.length} unresolved tool failures`;
   await expect(summaryFailures).toContainText(failureText);
   await expect(page.getByTestId('trace-context')).not.toBeVisible();
   await firstFailure.press('Enter');
@@ -157,29 +157,49 @@ test('a past run’s usage reads in its Run info while the conversation keeps th
     await expect(page.getByTestId('composer-stats')).toContainText(
       text.startsWith('First') ? '1 run' : '2 runs',
     );
-    // The newest run is the last run; its turn, not the activity bar, names its number.
-    await expect(lastRunSucceeded(page)).toContainText('Last run');
-    await expect(activityLine(page)).not.toContainText(`Run #${index + 1}`);
+    // The status panel and the latest turn must refer to the same concrete run.
+    const latest = corral.server.coordinator.listRuns()[0];
+    if (!latest) throw new Error('The latest run is missing');
+    await expect(lastRunSucceeded(page).locator('[data-panel-link]')).toHaveAttribute(
+      'data-panel-link',
+      latest.runId,
+    );
+    await expect(activityLine(page).locator('[data-panel-link]')).toHaveText(`Run #${index + 1}`);
     await expect(page.getByTestId('turn-run').last()).toHaveText(`Run #${index + 1}`);
   }
-  // The same reading the comparison below makes: the figures wrap, so the laid-out text differs.
-  const totals = (await page.getByTestId('composer-stats').textContent()) ?? '';
+  // The status line can settle before the separate conversation snapshots arrive. Require
+  // the final usage of both runs before comparing totals across navigation and reload.
+  const [first, second] = [...corral.server.coordinator.listRuns()].reverse();
+  if (!first || !second) throw new Error('The runs are missing');
+  const { projection } = corral.server.coordinator.getSnapshot(first.runId);
+  const last = corral.server.coordinator.getSnapshot(second.runId).projection;
+  const tokens = [projection, last].reduce(
+    (sum, run) => sum + (reportedInput(run).input?.tokens ?? 0) + usageTotals(run).outputTokens,
+    0,
+  );
+  const reported = new Intl.NumberFormat('en-US', {
+    notation: 'compact',
+    maximumFractionDigits: 1,
+  }).format(tokens);
+  const stats = page.getByTestId('composer-stats');
+  await expect(stats).toContainText(`· ${reported} reported in/out tokens`);
+  const totals = (await stats.textContent()) ?? '';
   expect(totals).toContain('Conversation total');
   // Run #1 chosen in the "+" list's run history, which lists both runs.
   await openPanelTab(page, 'Runs', { run: 1 });
   // The address selects Run #1's tab beside the conversation; the conversation still speaks of
   // the last run (chat-widgets-contract.md 3.1), and so it does after a reload.
-  expect(new URL(page.url()).searchParams.get('run')).toBeTruthy();
-  await expect(lastRunSucceeded(page)).toContainText('Last run');
+  expect(new URL(page.url()).searchParams.get('run')).toBe(first.runId);
+  const latestLink = lastRunSucceeded(page).locator('[data-panel-link]');
+  await expect(latestLink).toHaveAttribute('data-panel-link', second.runId);
+  await expect(latestLink).toHaveText('Run #2');
   await expect(activityLine(page)).not.toContainText('Selected run');
+  await expect(stats).toHaveText(totals);
   await page.reload();
-  await expect(lastRunSucceeded(page)).toContainText('Last run');
+  await expect(latestLink).toHaveAttribute('data-panel-link', second.runId);
+  await expect(latestLink).toHaveText('Run #2');
   await expect(activityLine(page)).not.toContainText('Selected run');
-  await expect(page.getByTestId('composer-stats')).toHaveText(totals);
-  const [first, second] = [...corral.server.coordinator.listRuns()].reverse();
-  if (!first || !second) throw new Error('The runs are missing');
-  const { projection } = corral.server.coordinator.getSnapshot(first.runId);
-  const last = corral.server.coordinator.getSnapshot(second.runId).projection;
+  await expect(stats).toHaveText(totals);
   // Overview reads the last run's usage and names no other run's scope.
   await page.getByTestId('session-summary-trigger').click();
   const overview = page.getByTestId('session-summary-popup');

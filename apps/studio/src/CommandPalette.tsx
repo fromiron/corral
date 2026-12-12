@@ -123,14 +123,16 @@ const NO_PROJECTS: readonly ProjectSummary[] = [];
  * where it was on close.
  */
 export function CommandLayer({
+  runs,
   sessions,
   projects,
   projectId,
   fallbackFocus,
 }: SessionSource & {
+  runs: readonly RunSummary[];
   /** Where focus returns when the opener has gone, as the narrow sidebar's field does. */
   fallbackFocus?: RefObject<HTMLElement | null>;
-} = {}) {
+}) {
   const bindings = useShortcutBindings();
   const [palette, setPalette] = useState<PaletteRequest | null>(null);
   const [help, setHelp] = useState(false);
@@ -212,7 +214,7 @@ export function CommandLayer({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [palette, help, open, close]);
-  useGlobalCommands(() => open('help'), projectId);
+  useGlobalCommands(() => open('help'), runs, projectId);
   useEffect(() => {
     const sync = () => {
       const field = document.activeElement as HTMLElement | null;
@@ -309,38 +311,20 @@ export function CommandLayer({
 }
 
 /** Commands that work everywhere in Studio: new session, the sidebar, settings, history. */
-function useGlobalCommands(showHelp: () => void, projectId?: string) {
+function useGlobalCommands(showHelp: () => void, runs: readonly RunSummary[], projectId?: string) {
   const navigation = useSettingsNavigation();
   const t = useTranslations('Commands');
   const th = useTranslations('Harness');
   const panels = useTranslations('Docking');
   const navigate = useNavigate();
-  const { transport, runFor, sessionFor } = useServices();
+  const { runFor, sessionFor } = useServices();
   const location = useRouterState({ select: (state) => state.location });
   const sessionId = /^\/sessions\/([^/]+)/.exec(location.pathname)?.[1];
   const explicitRun =
     /^\/runs\/([^/]+)/.exec(location.pathname)?.[1] ??
     (typeof location.search.run === 'string' ? location.search.run : null);
-  const [latest, setLatest] = useState<{ sessionId: string; runId: string } | null>(null);
-  useEffect(() => {
-    if (!sessionId || explicitRun) return;
-    let current = true;
-    const refresh = () =>
-      void transport.listRuns().then(
-        (runs) => {
-          const run = runs.find((run) => run.sessionId === sessionId);
-          if (current) setLatest(run ? { sessionId, runId: run.runId } : null);
-        },
-        () => {},
-      );
-    refresh();
-    const timer = setInterval(refresh, 2000);
-    return () => {
-      current = false;
-      clearInterval(timer);
-    };
-  }, [transport, sessionId, explicitRun]);
-  const runId = explicitRun ?? (latest?.sessionId === sessionId ? latest?.runId : null);
+  const runId =
+    explicitRun ?? (sessionId ? runs.find((run) => run.sessionId === sessionId)?.runId : null);
   const session = runId ? runFor(runId) : sessionFor(sessionId ?? 'navigation');
   const events = useStore(session, (state) => state.events);
   useRegisterCommands(

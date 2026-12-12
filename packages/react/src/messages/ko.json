@@ -1054,6 +1054,7 @@
   "MessageBody": {
     "agentAsked": "에이전트 질문",
     "myAnswer": "내 답변",
+    "answerReceiptCompact": "내 답변 {count}회 · 대화에 원문 미보관",
     "answerReceipt": "에이전트 질문에 내가 {count}회 답변 · 이 대화에는 원문 미보관",
     "copyCode": "코드 복사",
     "copyMessage": "메시지 복사",

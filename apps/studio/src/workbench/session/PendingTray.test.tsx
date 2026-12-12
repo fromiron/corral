@@ -324,8 +324,11 @@ async function show(
                             >
                               Fold
                             </button>
+                            <button type="button" data-details="" onClick={item.showDetails}>
+                              Details
+                            </button>
                             {item.navigation}
-                            <div hidden={!item.expanded}>{item.body}</div>
+                            <div hidden={!item.expanded || item.details}>{item.body}</div>
                           </div>
                         ),
                     }
@@ -1716,6 +1719,7 @@ describe('an extension’s notice after its answered question', () => {
     body_extension_1: JSON.stringify({
       kind: 'confirm',
       title: 'Use the cache?',
+      message: 'Reuse the last build?',
       timeoutMs: 60_000,
     }),
     answer_extension_1: JSON.stringify({ value: true }),
@@ -1731,6 +1735,36 @@ describe('an extension’s notice after its answered question', () => {
     [...(trayOf(container)?.querySelectorAll('[role="status"]') ?? [])].filter(
       (element) => element.textContent === line,
     );
+
+  it('does not confirm an extension with a second press after deciding an approval', async () => {
+    const first = decisions(waitingRun('run_b', { approvals: [decision('one')] }));
+    const store = waitingRun('run_a');
+    const projection = store.getState().projection as RunProjection;
+    projection.executions.exec_extension = execution('exec_extension');
+    projection.executionOrder.push('exec_extension');
+    const sendCommand = vi.fn(async () => ({ commandId: 'command' }) as unknown as Receipt);
+    store.setState({
+      projection: { ...projection, status: 'awaiting_user' },
+      events: [asked],
+      artifactTexts: texts,
+      sendCommand,
+    });
+    const { container } = await show(['run_b', 'run_a'], { docked: true });
+    await act(async () => buttons(trayOf(container), approve)[0]?.click());
+    await first[0]?.settle();
+    const confirm = buttons(trayOf(container), messages.Harness.confirmYes)[0];
+    expect(confirm?.closest('[hidden]')).toBeNull();
+    await act(async () => confirm?.click());
+    expect(sendCommand).not.toHaveBeenCalled();
+    await act(async () => new Promise((done) => setTimeout(done, 650)));
+    await act(async () => confirm?.click());
+    expect(sendCommand).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        type: 'answer_extension_ui',
+        payload: expect.objectContaining({ requestId: target.requestId, value: true }),
+      }),
+    );
+  });
 
   /** The run asks through its extension; the person answers in the tray; the extension says so. */
   async function answeredThenSaid() {
@@ -2022,6 +2056,105 @@ describe('a question left open by a restart (interrupted-work.md 기다리던 �
   });
 });
 
+it.each(['approve', 'reject'] as const)(
+  'holds the next decision after %s without losing focus',
+  async (choice) => {
+    const a = decisions(waitingRun('run_a', { approvals: [decision('same')] }));
+    const b = decisions(waitingRun('run_b', { approvals: [decision('same')] }));
+    const { container } = await show(['run_a', 'run_b'], { docked: true });
+    const active = (label: string) =>
+      buttons(trayOf(container), label).find((el) => !el.closest('[hidden]'));
+    const first = active(choice === 'approve' ? approve : reject);
+    expect(first?.disabled).toBe(false);
+    first?.focus();
+    await act(async () => first?.click());
+    expect(a[0]?.decision).toBe(choice);
+    await a[0]?.settle();
+    await settleFrames();
+    for (const label of [approve, reject]) {
+      const next = active(label);
+      expect(next?.disabled).toBe(true);
+      await act(async () => next?.click());
+    }
+    expect(b).toHaveLength(0);
+    const other = container.querySelector<HTMLInputElement>('input[aria-label="Elsewhere"]');
+    if (choice === 'reject') other?.focus();
+    await act(async () => new Promise((done) => setTimeout(done, 650)));
+    expect(document.activeElement).toBe(choice === 'approve' ? active(approve) : other);
+    const repeat = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      repeat: true,
+      cancelable: true,
+      bubbles: true,
+    });
+    active(approve)?.dispatchEvent(repeat);
+    expect(repeat.defaultPrevented).toBe(true);
+    await act(async () => active(reject)?.click());
+    expect(b[0]?.decision).toBe('reject');
+    await b[0]?.settle();
+  },
+);
+
+it.each(['fold', 'details'])(
+  'protects the same approval after %s replaces its buttons',
+  async (control) => {
+    const sent = decisions(waitingRun('run_a', { approvals: [decision('one')] }));
+    const { container } = await show(['run_a'], { docked: true });
+    const fold = container.querySelector<HTMLButtonElement>(`[data-${control}]`);
+    await act(async () => fold?.click());
+    await settleFrames();
+    await act(async () => fold?.click());
+    const confirm = buttons(trayOf(container), approve)[0];
+    expect(confirm?.disabled).toBe(true);
+    await act(async () => confirm?.click());
+    expect(sent).toHaveLength(0);
+  },
+);
+
+it('holds the first approval when it replaces a question in the same run', async () => {
+  const store = waitingRun('run_a', {
+    questions: ['Which layout?'],
+    approvals: [decision('one')],
+  });
+  const sent = decisions(store);
+  const { container } = await show(['run_a'], { docked: true });
+  await act(async () => recordAnswer(store, 'q_run_a_0', [{ questionId: 'layout', text: 'Wide' }]));
+  const confirm = buttons(trayOf(container), approve)[0];
+  expect(confirm?.closest('[hidden]')).toBeNull();
+  await act(async () => confirm?.click());
+  expect(sent).toHaveLength(0);
+  await act(async () => new Promise((done) => setTimeout(done, 650)));
+  await act(async () => confirm?.click());
+  expect(sent[0]?.approvalId).toBe('one');
+  await sent[0]?.settle();
+});
+
+it('keeps a draft editable but does not send it on a repeated press after another card', async () => {
+  const store = waitingRun('run_a', { questions: ['First', 'Second'] });
+  const sendCommand = vi.fn(async () => ({ commandId: 'command' }) as unknown as Receipt);
+  store.setState({ sendCommand });
+  const { container } = await show(['run_a'], { docked: true });
+  const next = container.querySelector<HTMLButtonElement>('[data-next-request]');
+  const input = container.querySelector<HTMLInputElement>('[data-question="q_run_a_0"] input');
+  if (!input) throw new Error('Expected an input for the first question');
+  await typeInto(input, 'Wide');
+  await act(async () => next?.click());
+  await act(async () => next?.click());
+  expect(input.disabled).toBe(false);
+  expect(input.value).toBe('Wide');
+  const send = input.form?.querySelector<HTMLButtonElement>('[data-answer-submit]');
+  await act(async () => send?.click());
+  expect(sendCommand).not.toHaveBeenCalled();
+  await act(async () => new Promise((done) => setTimeout(done, 650)));
+  await act(async () => send?.click());
+  expect(sendCommand).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      type: 'answer_user',
+      payload: expect.objectContaining({ requestId: 'q_run_a_0' }),
+    }),
+  );
+});
+
 it('holds the selected approval and draft while another tab settles the preceding question', async () => {
   const a = waitingRun('run_a', { questions: ['Which layout?'] });
   const b = waitingRun('run_b', { approvals: [decision('approval_b')] });
@@ -2036,6 +2169,9 @@ it('holds the selected approval and draft while another tab settles the precedin
   expect(panel()?.textContent).toContain('2/2');
   const selected = card();
   expect(selected?.closest('[hidden]')).toBeNull();
+  expect(buttons(selected, approve)[0]?.disabled).toBe(true);
+  await act(async () => new Promise((done) => setTimeout(done, 650)));
+  expect(buttons(selected, approve)[0]?.disabled).toBe(false);
   const draft = container.querySelector('textarea') as HTMLTextAreaElement;
   draft.focus();
   draft.value = 'Keep the mobile layout.';

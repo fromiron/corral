@@ -9,10 +9,16 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { sessionStore } from '../../../../../packages/react/src/stories/fixtures.tsx';
 import { CenteredEmptyContext } from '../centeredEmpty.ts';
-import { forgetRunView, RunTabShownContext, showRunView } from '../shownRunView.ts';
+import {
+  forgetRunView,
+  observeSnapshotDetail,
+  RunTabShownContext,
+  showRunView,
+} from '../shownRunView.ts';
 import { type ContextCall, presentContext } from '../widgets/selectors.ts';
 import type { ChatWidgetModel } from '../widgets/useChatWidgets.tsx';
 import { ChangesTabShownContext, ComposerActivity } from './ComposerActivity.tsx';
+import type { PanelResponse } from './PendingTray.tsx';
 import { createPendingTrayStore, PendingTrayContext } from './pendingTrayState.ts';
 import { SessionConnectionContext } from './SessionConnection.tsx';
 import { stubViewport } from './viewport.testing.ts';
@@ -206,7 +212,9 @@ async function mount(
     centeredEmpty = false,
     unsent = false,
     besideRun = null,
+    runNumber,
   }: {
+    runNumber?: (runId: string) => number;
     /** The run whose tab the session panel shows beside the conversation. */
     besideRun?: string | null;
     /** Nothing was sent: the composer stands under the centered title. */
@@ -239,6 +247,7 @@ async function mount(
   const onResume = vi.fn();
   let conversation: ReactNode = timeline;
   let active = ownActive;
+  let response: PanelResponse | null = null;
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -274,6 +283,8 @@ async function mount(
                         <ComposerActivity
                           sessionId="session_plan"
                           ownActive={active}
+                          response={response}
+                          {...(runNumber ? { runNumber } : {})}
                           target={target}
                           targets={targets as never}
                           onJoin={onJoin}
@@ -316,6 +327,10 @@ async function mount(
     rows: () => container.querySelectorAll('[data-plan-item]'),
     /** Paints again with the same model, as a store change would. */
     repaint: () => paint(lost),
+    setResponse: (next: PanelResponse | null) => {
+      response = next;
+      return paint(lost);
+    },
     /** The conversation's rows change: rows mount or leave. */
     setTimeline: (next: ReactNode) => {
       conversation = next;
@@ -712,6 +727,65 @@ it("says a live run's tool as the work log names it, and its state only off scre
   expect(controls?.textContent).toContain(messages.Activity.stop);
 });
 
+it('keeps a link and live mark but never repeats Working when the run row is visible', async () => {
+  fixture.store = sessionStore({
+    runId: 'run_plan',
+    projection: teamProjection({ exec_plan: { node: 'assistant', status: 'active' } }),
+  });
+  const view = await mount(live(), {
+    ownActive: ownRun,
+    runNumber: () => 3,
+    onViewRun: vi.fn(),
+  });
+  const line = () => visibleText(view.line());
+  expect(line()).toContain(messages.Presence.state.working);
+  await view.setTimeline(
+    <span data-presence-label="run:run_plan">{messages.Presence.state.working}</span>,
+  );
+  expect(line()).not.toContain(messages.Presence.state.working);
+  expect(view.line()?.querySelector('[data-panel-link="run_plan"]')?.textContent).toContain(
+    'Run #3',
+  );
+  expect(view.bar()?.querySelector('[data-activity-bar]')?.getAttribute('data-state')).toBe(
+    'running',
+  );
+  await view.setTimeline(null);
+  expect(line()).toContain(messages.Presence.state.working);
+});
+
+it('keeps Show all for the same plan through a question, but not for a different run', async () => {
+  fixture.store = sessionStore({ runId: 'run_plan', projection: runningProjection() });
+  const view = await mount(model({ live: true }, { runStatus: 'running' }), {
+    ownActive: ownRun,
+    runNumber: () => 1,
+    onViewRun: vi.fn(),
+  });
+  await act(async () => view.toggle()?.click());
+  expect(view.rows()).toHaveLength(5);
+  const all = [...view.container.querySelectorAll('button')].find(
+    (button) => button.textContent === 'Show all 7',
+  );
+  await act(async () => all?.click());
+  expect(view.rows()).toHaveLength(7);
+  await view.setResponse({
+    runId: 'run_plan',
+    kind: 'question',
+    expanded: true,
+    details: false,
+    showDetails: vi.fn(),
+    setExpanded: vi.fn(),
+    navigation: null,
+    body: <input aria-label="Answer" />,
+  });
+  expect(view.rows()).toHaveLength(0);
+  await view.setResponse(null);
+  await view.end(model({ lastRun: true }));
+  await act(async () => view.toggle()?.click());
+  expect(view.rows()).toHaveLength(7);
+  await view.update(model({ runId: 'run_next', lastRun: true }));
+  expect(view.rows()).toHaveLength(5);
+});
+
 it("leaves a role's state to the run's work flow while that is shown beside the conversation", async () => {
   fixture.store = sessionStore({ runId: 'run_plan', projection: runningProjection(), events: [] });
   const away = await mount(model({ live: true }, { runStatus: 'running' }), { ownActive: ownRun });
@@ -752,6 +826,66 @@ it('says nothing of a bare tool name, or of a call whose approval card tells it'
   } as unknown as RunProjection['approvals'][string];
   await act(async () => fixture.store?.setState({ projection, events: [readRequested] }));
   expect(visibleText(view.line())).not.toContain('src/session.ts');
+});
+
+it('keeps the live detail except while the matching snapshot text is fully in view', async () => {
+  const projection = runningProjection();
+  projection.executions.exec_plan = {
+    ...projection.executions.exec_plan,
+    status: 'waiting_children',
+  } as RunProjection['executions'][string];
+  fixture.store = sessionStore({ runId: 'run_plan', projection });
+  const view = await mount(model({ live: true }, { runStatus: 'running' }), {
+    ownActive: ownRun,
+    rowShown: true,
+    besideRun: 'run_plan',
+  });
+  const words = messages.Presence.detail.waiting_agents;
+  const label = document.createElement('span');
+  label.textContent = words;
+  view.container.append(label);
+  const detail = 'detail.waiting_agents';
+  const shown = () => visibleText(view.line()).includes(words);
+  expect(shown()).toBe(true);
+  for (const [runId, executionId, live] of [
+    ['other', 'exec_plan', true],
+    ['run_plan', 'other', true],
+    ['run_plan', 'exec_plan', false],
+  ] as const) {
+    let stop: (() => void) | undefined;
+    await act(async () => {
+      stop = observeSnapshotDetail(label, runId, executionId, detail, live);
+    });
+    expect(shown()).toBe(true);
+    await act(async () => stop?.());
+  }
+  const original = viewport.count();
+  const other = document.createElement('span');
+  view.container.append(other);
+  let removeOther: (() => void) | undefined;
+  let detach: (() => void) | undefined;
+  await act(async () => {
+    removeOther = observeSnapshotDetail(other, 'run_plan', 'exec_plan', 'detail.watching', true);
+  });
+  expect(shown()).toBe(true);
+  await act(async () => {
+    detach = observeSnapshotDetail(label, 'run_plan', 'exec_plan', detail, true);
+  });
+  expect(viewport.count()).toBe(original + 1);
+  expect(shown()).toBe(false);
+  await act(async () => view.toggle()?.click());
+  expect(visibleText(view.panel())).not.toContain(words);
+  await act(async () => view.toggle()?.click());
+  await viewport.scroll((element) => element !== label);
+  expect(shown()).toBe(true);
+  await viewport.scroll((element) => (element === label ? 0.99 : true));
+  expect(shown()).toBe(true);
+  await viewport.scroll(() => true);
+  expect(shown()).toBe(false);
+  await act(async () => detach?.());
+  expect(shown()).toBe(true);
+  await act(async () => removeOther?.());
+  expect(viewport.count()).toBe(original);
 });
 
 it('names a waiting role by its presence detail, not by the tool it waits in', async () => {
@@ -855,6 +989,52 @@ it.each([true, false])(
     expect(visibleText(view.container)).not.toContain(messages.Widgets.actionFailure);
   },
 );
+
+it('leaves an open docked approval to its card and names it again when folded or behind details', async () => {
+  const projection = runningProjection();
+  projection.status = 'awaiting_user';
+  fixture.store = sessionStore({ runId: 'run_plan', projection });
+  const approval = { ...noAction, visible: true, needsUser: true, count: 1, summary: 'approval' };
+  const view = await mount(
+    model(
+      { live: true, action: approval as ChatWidgetModel['action'] },
+      { runStatus: 'awaiting_user' },
+    ),
+    {
+      ownActive: { ...ownRun, status: 'awaiting_user' },
+      runNumber: () => 4,
+      onViewRun: vi.fn(),
+      rowShown: true,
+    },
+  );
+  const card: PanelResponse = {
+    runId: 'run_plan',
+    kind: 'approval',
+    expanded: true,
+    details: false,
+    showDetails: vi.fn(),
+    setExpanded: vi.fn(),
+    navigation: null,
+    body: <span>{messages.Approvals.kind.user_action}</span>,
+  };
+  const prompt = messages.Widgets.actionApproval;
+  await view.setResponse(card);
+  expect(visibleText(view.line())).not.toContain(prompt);
+  expect(view.line()?.querySelector('[data-panel-link="run_plan"]')?.textContent).toContain(
+    'Run #4',
+  );
+  expect(view.bar()?.querySelector('[data-activity-bar]')?.getAttribute('data-state')).toBe(
+    'waiting',
+  );
+  expect(view.line()?.querySelector('[data-reins-control]')).toBeNull();
+  expect(visibleText(view.bar())).toContain(messages.Approvals.kind.user_action);
+  expect(view.bar()?.querySelector('[aria-live="polite"]')?.textContent).toContain(prompt);
+  await view.setResponse({ ...card, expanded: false });
+  expect(visibleText(view.line())).toContain(prompt);
+  await view.setResponse({ ...card, details: true });
+  expect(visibleText(view.line())).toContain(prompt);
+  expect(view.panel()?.querySelector('[data-reins-control]')).not.toBeNull();
+});
 
 it('leaves a waiting approval to its card while the card is on screen, and still announces it', async () => {
   const approval = { ...noAction, visible: true, needsUser: true, count: 1, summary: 'approval' };

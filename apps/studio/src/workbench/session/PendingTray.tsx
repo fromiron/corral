@@ -14,6 +14,7 @@ import {
   cn,
   focusRing,
   InteractionPanel,
+  nextResponseTarget,
   RequestAreaContext,
   RequestPageContext,
   RequestRunContext,
@@ -36,6 +37,7 @@ import { useStore } from 'zustand';
 import { useServices } from '../../services.tsx';
 import { RunResponseArea } from '../RunResponseArea.tsx';
 import { type TrayPlacement, useTrayStore } from './pendingTrayState.ts';
+import { useLineHold } from './settle.ts';
 
 export {
   createPendingTrayStore,
@@ -236,6 +238,14 @@ export function PendingTray({
     });
   }
   const index = page ? items.indexOf(page) : 0;
+  const requestKey = docked && page ? page.key : null;
+  const deciding = !!requestKey && selection.expanded && !selection.details;
+  const hold = useLineHold({
+    requestKey,
+    decide: deciding,
+    waiting: !!requestKey,
+  });
+  const held = deciding && hold;
   // This tray's mark on what it publishes: a tray leaving (another conversation's, replaced by
   // this one) clears only what it wrote itself.
   const [self] = useState(() => ({}));
@@ -251,6 +261,14 @@ export function PendingTray({
   );
 
   const root = useRef<HTMLElement>(null);
+  const attach = useCallback(
+    (node: HTMLElement | null) => {
+      root.current = node;
+      if (!held && node && document.activeElement === node)
+        nextResponseTarget(node, null)?.focus({ preventScroll: true });
+    },
+    [held],
+  );
   // What waits, and what an extension said after its question was answered: the notice stays in
   // this place, one line each, after its answered line has gone (workbench.md).
   const shown = entries.length > 0;
@@ -355,8 +373,18 @@ export function PendingTray({
   if (!first) return render ? render(null) : null;
   const body = (
     <section
-      ref={root}
+      ref={attach}
       data-pending-tray
+      data-decision-held={held ? '' : undefined}
+      onKeyDownCapture={(event) => {
+        if (
+          requestKey &&
+          event.repeat &&
+          (event.key === 'Enter' || event.key === ' ') &&
+          event.target instanceof HTMLButtonElement
+        )
+          event.preventDefault();
+      }}
       tabIndex={-1}
       // Named for assistive tech; on screen the cards and their place say what this is.
       aria-label={t('neededNow')}
@@ -368,7 +396,7 @@ export function PendingTray({
       )}
     >
       <AnswerDraftTarget.Provider value={sessionId}>
-        <RequestPageContext.Provider value={docked && page ? page : null}>
+        <RequestPageContext.Provider value={docked && page ? { ...page, held } : null}>
           {entries.map(({ runId, items }) => (
             <div key={runId} hidden={docked && !!page && page.runId !== runId}>
               <RequestRunContext.Provider

@@ -138,6 +138,61 @@ it('the local fixture policy refuses external origins, arbitrary code and file o
     expect(() => assertBrowserCall(config, name, args)).toThrow();
 });
 
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE).each([true, false])(
+  'the preview browser grants loopback only to a service, never LAN access (service=%s)',
+  async (service) => {
+    const root = mkdtempSync(join(tmpdir(), 'corral-preview-permissions-'));
+    const server = createHttpServer((_req, res) => {
+      res.setHeader('content-type', 'text/html');
+      res.end(`<p>Checking permissions</p><script>
+        Promise.all(['loopback-network', 'local-network'].map(async name =>
+          (await navigator.permissions.query({name})).state === 'granted'
+        )).then(([local, lan]) => document.querySelector('p').textContent =
+          'Loopback ' + local + ' LAN ' + lan);
+      </script>`);
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.2', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('fixture port missing');
+    const origin = `http://127.0.0.2:${address.port}`;
+    const target = {
+      url: `${origin}/lease/index.html`,
+      origin,
+      pathPrefix: '/lease/',
+      webSocketOrigins: service ? [origin.replace('http:', 'ws:')] : [],
+      headers: { 'x-corral-preview': 'fixture-permission-check' },
+    };
+    const transport = createPreviewBrowserTransport(target, {
+      executablePath: process.env.CORRAL_BROWSER_EXECUTABLE!,
+      cwd: root,
+      directory: join(root, 'private'),
+      leaseDirectory: join(root, 'leases'),
+      revalidate: async () => target,
+    });
+    const client = new McpClient({
+      name: 'Preview permissions',
+      version: '1',
+      requestTimeoutMs: 20000,
+    });
+    try {
+      await client.connect(transport);
+      expect((await client.callTool('browser_navigate', { url: target.url })).isError).not.toBe(
+        true,
+      );
+      const permissions = await client.callTool('browser_wait_for', {
+        text: `Loopback ${service} LAN false`,
+      });
+      expect(permissions.isError).not.toBe(true);
+    } finally {
+      await client.close();
+      await transport.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    }
+  },
+  30000,
+);
+
 it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
   'the browser attaches to the same owned preview with HTTP/WS credentials and rejects expired leases',
   async () => {

@@ -1,5 +1,5 @@
 import type { ReviewCommentView } from '@corral/client';
-import { cn } from '@corral/react/components';
+import { cn, focusRingInset } from '@corral/react/components';
 import {
   type CodeViewItem,
   type FileDiffMetadata,
@@ -14,10 +14,12 @@ import {
 } from '@pierre/diffs/react';
 import HighlightWorker from '@pierre/diffs/worker/worker.js?worker';
 import {
+  type ComponentProps,
   type ReactNode,
   type RefObject,
   useCallback,
   useEffect,
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
@@ -68,6 +70,27 @@ const gutterCSS = '[data-utility-button] { margin-right: 0; }';
 
 const viewerClass = 'h-[min(65vh,600px)] min-h-48 overflow-auto rounded-lg fill-group';
 
+function useCodeViewport(label: string) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const box = ref.current;
+    if (!box) return;
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-label', label);
+    const measure = () => {
+      const tabIndex =
+        box.scrollHeight > box.clientHeight || box.scrollWidth > box.clientWidth ? 0 : -1;
+      if (box.tabIndex !== tabIndex) box.tabIndex = tabIndex;
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    for (const content of box.children) observer.observe(content);
+    measure();
+    return () => observer.disconnect();
+  }, [label]);
+  return ref;
+}
+
 /** The syntax themes in effect: GitHub light/dark, or the root tokens under a named theme. */
 function useDiffThemes(): DiffThemes {
   return diffThemes(useAppliedPalette());
@@ -107,6 +130,8 @@ export function SourceCode({
 }) {
   const { theme: themeType } = usePreferences();
   const theme = useDiffThemes();
+  const t = useTranslations('Files');
+  const viewport = useCodeViewport(`${t('raw')}: ${path}`);
   const file = useMemo(() => ({ name: path, contents: text }), [path, text]);
   const [seen, setSeen] = useState({ file, version: 0 });
   if (seen.file !== file) setSeen({ file, version: seen.version + 1 });
@@ -132,7 +157,8 @@ export function SourceCode({
     <CodeFrame theme={theme}>
       <CodeView
         ref={revealRange ? reveal : null}
-        className={viewerClass}
+        containerRef={viewport}
+        className={cn(viewerClass, focusRingInset)}
         items={items}
         {...(revealRange ? { selectedLines: { id: path, range: revealRange } } : {})}
         options={{
@@ -166,7 +192,12 @@ export interface DiffHandle {
  * `selection` back as the highlighted range. Long lines wrap, so the diff never runs wider
  * than its column.
  */
-export function DiffCode({
+export function DiffCode(props: ComponentProps<typeof DiffView> | { diff: null }) {
+  const theme = useDiffThemes();
+  return <CodeFrame theme={theme}>{props.diff ? <DiffView {...props} /> : null}</CodeFrame>;
+}
+
+function DiffView({
   diff,
   layout,
   wrap = true,
@@ -194,6 +225,8 @@ export function DiffCode({
   className?: string;
 }) {
   const t = useTranslations('Review');
+  const context = useTranslations('Context');
+  const viewport = useCodeViewport(`${context('hunkSource')}: ${diff.name}`);
   const { theme: themeType } = usePreferences();
   const theme = useDiffThemes();
   const td = useTranslations('Review.diff');
@@ -242,9 +275,9 @@ export function DiffCode({
     () => [{ id: 'comparison', type: 'diff', fileDiff: diff, annotations, version: seen.version }],
     [diff, annotations, seen.version],
   );
-  useEffect(() => {
-    if (!handle) return;
-    const value: DiffHandle = {
+  useImperativeHandle(
+    handle ?? null,
+    (): DiffHandle => ({
       revealHunk(index) {
         const hunk = diff.hunks[index];
         if (!hunk) return;
@@ -258,60 +291,60 @@ export function DiffCode({
           behavior: prefersReducedMotion() ? 'instant' : 'smooth',
         });
       },
-    };
-    handle.current = value;
-    return () => {
-      if (handle.current === value) handle.current = null;
-    };
-  }, [handle, diff]);
+    }),
+    [diff],
+  );
   return (
-    <CodeFrame theme={theme}>
-      <CodeView
-        ref={attach}
-        className={cn('min-h-24 overflow-auto', className ?? 'max-h-[min(65vh,600px)] rounded-sm')}
-        items={items}
-        selectedLines={selection ? { id: 'comparison', range: selection } : null}
-        onSelectedLinesChange={(next) => {
-          if (next) onSelection?.(next.range);
-        }}
-        options={{
-          ...codeOptions,
-          unsafeCSS: `${codeOptions.unsafeCSS}\n${gutterCSS}`,
-          overflow: wrap ? 'wrap' : 'scroll',
-          theme,
-          themeType,
-          diffStyle: layout,
-          expandUnchanged: reveal !== undefined,
-          enableLineSelection: true,
-          enableGutterUtility: Boolean(onPick),
-          hunkSeparators: 'line-info',
-          // The renderer's own words come from the catalog (diffLabels.ts).
-          onPostRender: (node: HTMLElement, _diff: unknown, phase: string) => {
-            if (phase !== 'unmount' && labels.current)
-              localizeDiffLabels(node.shadowRoot ?? node, labels.current);
-          },
-          ...(onPick
-            ? {
-                onLineSelectionEnd: (range: SelectedLineRange | null) => {
-                  if (range) onPick(range);
-                },
-                onGutterUtilityClick: (range: SelectedLineRange) => onPick(range),
-              }
-            : {}),
-        }}
-        renderAnnotation={(...args) => {
-          const [{ metadata }] = args;
-          return (
-            <p
-              data-testid="inline-comment"
-              className="m-0 border-l-2 border-primary bg-card px-3 py-2 font-sans text-caption"
-            >
-              <CommentBody body={metadata.body} />{' '}
-              <span className="text-muted-foreground">· {t(`commentState.${metadata.state}`)}</span>
-            </p>
-          );
-        }}
-      />
-    </CodeFrame>
+    <CodeView
+      ref={attach}
+      containerRef={viewport}
+      className={cn(
+        'min-h-24 overflow-auto',
+        focusRingInset,
+        className ?? 'max-h-[min(65vh,600px)] rounded-sm',
+      )}
+      items={items}
+      selectedLines={selection ? { id: 'comparison', range: selection } : null}
+      onSelectedLinesChange={(next) => {
+        if (next) onSelection?.(next.range);
+      }}
+      options={{
+        ...codeOptions,
+        unsafeCSS: `${codeOptions.unsafeCSS}\n${gutterCSS}`,
+        overflow: wrap ? 'wrap' : 'scroll',
+        theme,
+        themeType,
+        diffStyle: layout,
+        expandUnchanged: reveal !== undefined,
+        enableLineSelection: true,
+        enableGutterUtility: Boolean(onPick),
+        hunkSeparators: 'line-info',
+        // The renderer's own words come from the catalog (diffLabels.ts).
+        onPostRender: (node: HTMLElement, _diff: unknown, phase: string) => {
+          if (phase !== 'unmount' && labels.current)
+            localizeDiffLabels(node.shadowRoot ?? node, labels.current);
+        },
+        ...(onPick
+          ? {
+              onLineSelectionEnd: (range: SelectedLineRange | null) => {
+                if (range) onPick(range);
+              },
+              onGutterUtilityClick: (range: SelectedLineRange) => onPick(range),
+            }
+          : {}),
+      }}
+      renderAnnotation={(...args) => {
+        const [{ metadata }] = args;
+        return (
+          <p
+            data-testid="inline-comment"
+            className="m-0 border-l-2 border-primary bg-card px-3 py-2 font-sans text-caption"
+          >
+            <CommentBody body={metadata.body} />{' '}
+            <span className="text-muted-foreground">· {t(`commentState.${metadata.state}`)}</span>
+          </p>
+        );
+      }}
+    />
   );
 }

@@ -543,6 +543,16 @@ export async function terminalAction(page: Page, name: string | RegExp) {
   await page.getByRole('menuitem', { name }).click();
 }
 
+/** Unlike the sidebar filter, the top bar searches commands and all projects. */
+export const globalSearchButton = (page: Page) =>
+  page.getByRole('banner').getByRole('button', { name: en.CommandPalette.button, exact: true });
+
+export function commandPalette(page: Page) {
+  const palette = page.getByRole('dialog', { name: en.CommandPalette.label, exact: true });
+  const input = palette.getByRole('combobox', { name: en.CommandPalette.search, exact: true });
+  return { palette, input };
+}
+
 /** The tab that holds each pane the palette opens; a terminal has its own. */
 const PANE_TAB: Record<string, string | RegExp> = {
   Files: 'Files',
@@ -567,8 +577,8 @@ const PANE_TAB: Record<string, string | RegExp> = {
  */
 export async function openPane(page: Page, name: keyof typeof PANE_TAB) {
   await page.keyboard.press('Control+k');
-  const palette = page.getByRole('dialog', { name: 'Command palette' });
-  await palette.getByRole('combobox', { name: 'Search commands' }).fill(`Open ${name}`);
+  const { palette, input } = commandPalette(page);
+  await input.fill(`Open ${name}`);
   await palette
     .getByRole('option')
     .filter({ has: page.getByText(`Open ${name}`, { exact: true }) })

@@ -209,8 +209,9 @@ export const probeOptions = {
   itemSelector: '[data-chat-item]',
   rowSelector: '[data-session-row]',
   partSelector: '[data-chat-part]',
-  // A needed-now tray or a meeting's decision strip after the last item ends the timeline too.
-  tailSelector: '[data-chat-item], [data-pending-tray], [data-decision-strip]',
+  // Only a tray inside the timeline may end it. A docked panel belongs to the composer.
+  tailSelector:
+    '[data-chat-item], [data-testid="chat-timeline"] [data-pending-tray], [data-decision-strip]',
   containerSelector: '[data-testid="chat-timeline"], [data-slot="scroll-area-viewport"]',
 };
 

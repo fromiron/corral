@@ -154,9 +154,13 @@ test('a session works in its own copy, and its changes are reviewed and checked'
     // The finished run says its result in one closed line; opened, it lists the file, which
     // opens this run's review.
     const result = card.getByTestId('run-result-line');
-    await expect(result).toContainText(/1 changed file\s*\+\d+ −0/);
+    const totals = card.getByTestId('run-result').getByText(/^\+[1-9]\d* −0$/);
+    await expect(result).toContainText('1 file changed');
+    await expect(totals).toBeHidden();
     await expect(result).toHaveAttribute('aria-expanded', 'false');
     await result.click();
+    await expect(result).toHaveAttribute('aria-expanded', 'true');
+    await expect(totals).toBeVisible();
     const changedFile = card.getByTestId('run-result-files').getByRole('button', {
       name: /^notes\/team_writer_role\.md · Added/,
     });

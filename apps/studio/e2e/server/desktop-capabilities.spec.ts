@@ -258,11 +258,11 @@ async function prepareSession(page: Page, capability: CapabilityFixture) {
 
 async function approval(page: Page, name: string) {
   const card = page
-    .getByTestId('chat-timeline')
-    .locator('[data-testid^="approval-"]')
+    .locator('[data-pending-tray] [data-testid^="approval-"]')
     .filter({ hasText: `${name} · corral` });
   await expect(card).toBeVisible({ timeout: 30000 });
-  // The exact pending operation can be approved in its conversation turn.
+  // One approval in the dock, never a second decision in the transcript.
+  await expect(page.getByTestId('chat-timeline').locator('[data-approval]')).toHaveCount(0);
   await expect(page).toHaveURL(/\/sessions\/session_/);
   await expect(card.getByRole('link', { name: 'Tool rules for future runs' })).toHaveAttribute(
     'href',

@@ -429,7 +429,9 @@ function ExtensionPrompt({
   } catch {
     /* Invalid private records are never executable UI. */
   }
+  const held = busy || page?.held;
   async function answer(value: string | boolean | null) {
+    if (held) return;
     const state = session.getState();
     if (!state.projection || state.runId !== event.runId) return;
     // As an answered question does: the response place this card stands in, the chat view around
@@ -540,17 +542,17 @@ function ExtensionPrompt({
       </div>
       {readOnly ? null : (
         <RequestCardFoot>
-          <Button variant="tertiary" disabled={busy} onClick={() => void answer(null)}>
+          <Button variant="tertiary" disabled={held} onClick={() => void answer(null)}>
             {t('dismissPrompt')}
           </Button>
           {request?.kind === 'confirm' ? (
             <>
-              <Button variant="tertiary" disabled={busy} onClick={() => void answer(false)}>
+              <Button variant="tertiary" disabled={held} onClick={() => void answer(false)}>
                 {t('confirmNo')}
               </Button>
               <Button
                 data-extension-action="primary"
-                disabled={busy}
+                disabled={held}
                 onClick={() => void answer(true)}
               >
                 {t('confirmYes')}
@@ -559,7 +561,7 @@ function ExtensionPrompt({
           ) : request ? (
             <Button
               data-extension-action="primary"
-              disabled={busy || (request.kind === 'select' && !value)}
+              disabled={held || (request.kind === 'select' && !value)}
               onClick={() => void answer(value)}
             >
               {t('sendExtensionAnswer')}
@@ -725,6 +727,7 @@ function UserQuestionPrompt({
     const state = session.getState();
     if (
       busy ||
+      page?.held ||
       readInFlight.current ||
       !request ||
       (!unconfirmed && !validUserAnswers(request, answers)) ||
@@ -1112,7 +1115,12 @@ function UserQuestionPrompt({
               <Button
                 type="button"
                 data-answer-submit=""
-                disabled={busy || reading || (!unconfirmed && !validUserAnswers(request, answers))}
+                disabled={
+                  busy ||
+                  page?.held ||
+                  reading ||
+                  (!unconfirmed && !validUserAnswers(request, answers))
+                }
                 onClick={() => void submit()}
               >
                 {t(

@@ -247,10 +247,13 @@ test('an opened log stays open, at the same height, when its row leaves the wind
   await expect(row.getByTestId('chat-result')).toContainText('A short answer on one line.', {
     timeout: 30_000,
   });
-  const item = (await row.getAttribute('data-chat-item')) as string;
+  const run = corral.server.coordinator.listRuns()[0];
+  if (!run) throw new Error('Missing the completed run');
   const sessionId = new URL(page.url()).pathname.split('/').at(-1) as string;
   await fillers(page, sessionId);
-  const target = page.locator(`[data-chat-item="${item}"]`);
+  // Before the entry arrives, the run can briefly stand alone. Read the persisted row key
+  // after reloading, and verify the exact run rather than a transient pre-reload item key.
+  const target = row.filter({ has: page.getByRole('region', { name: 'Run #1', exact: true }) });
   await page.reload();
   await expect(page.locator('[data-chat-item]').first()).toBeVisible();
   await waitForStill(page);
@@ -259,6 +262,12 @@ test('an opened log stays open, at the same height, when its row leaves the wind
   await expect(target).toBeVisible();
   await target.scrollIntoViewIfNeeded();
   await waitForStill(page);
+  const item = await target.getAttribute('data-chat-item');
+  if (!item) throw new Error('Missing the persisted item id');
+  await expect(target.getByRole('link', { name: 'Open in Results' })).toHaveAttribute(
+    'href',
+    new RegExp(`[?&]run=${run.runId}(&|$)`),
+  );
   // The person opens the run's log.
   const toggle = target.locator('[data-chat-part="head"] button[aria-expanded]');
   await toggle.click();
