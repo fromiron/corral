@@ -1,5 +1,6 @@
 import { Button, cn, fontWeights } from '@corral/react/components';
 import {
+  Activity,
   BookOpen,
   CircleDot,
   GitPullRequest,
@@ -77,6 +78,7 @@ export function WorkspaceNav({
 }) {
   const shell = useTranslations('Shell');
   const t = useTranslations('Desktop');
+  const usage = useTranslations('Usage');
   const settings = useSettingsNavigation();
   const navigate = useNavigate();
   return (
@@ -85,7 +87,7 @@ export function WorkspaceNav({
       className={cn(
         'gap-1 p-1.5',
         mobile
-          ? 'grid grid-cols-3 border-b border-border'
+          ? 'grid max-h-[45dvh] grid-cols-4 overflow-y-auto border-b border-border'
           : 'flex h-full w-20 shrink-0 flex-col overflow-y-auto border-r border-border/60 py-3',
       )}
     >
@@ -128,6 +130,7 @@ export function WorkspaceNav({
         link={<Link to="/library/teams" />}
       />
       {!mobile ? <div className="flex-1" /> : null}
+      <Destination title={usage('heading')} icon={Activity} onClick={settings.showUsage} />
       <Destination
         title={t('settings')}
         icon={Settings}

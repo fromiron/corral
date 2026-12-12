@@ -25,7 +25,16 @@ import {
   useRouter,
   useRouterState,
 } from '@tanstack/react-router';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { useTranslations } from 'use-intl';
 import { CommandLayer } from '../../CommandPalette.tsx';
 import { OPEN_PALETTE, useRegisterCommands } from '../../commandRegistry.ts';
@@ -73,6 +82,8 @@ import { outsidePage, TopbarPath } from '../../workbench/TopbarPath.tsx';
 import { TopbarBar, TopbarFit, TopbarSlotContext } from '../../workbench/TopbarSlot.tsx';
 import { appliedAppearance, applyAppearance } from '../../workbench/themes/appearance.ts';
 import { personalThemes } from '../../workbench/themes/storage.ts';
+
+const UsageDialog = lazy(() => import('../usage/UsagePage.tsx'));
 
 const ROOT_ANSWER_HOST: AnswerHost = { canvas: renderCanvas };
 
@@ -197,7 +208,15 @@ function RootFrame() {
       });
     }
   };
+  const [usageOpen, setUsageOpen] = useState(false);
+  const usage = useTranslations('Usage');
+  const showUsage = () => {
+    handedOff.current = true;
+    setMobileOpen(false);
+    setUsageOpen(true);
+  };
   const settingsNavigation = {
+    showUsage,
     projects: sidebar.projects,
     projectId: entryProjectId,
     returnTo: workLocation,
@@ -290,6 +309,7 @@ function RootFrame() {
   const [narrow, setNarrow] = useState(() => matchMedia('(max-width: 1023px)').matches);
   const shape = useShape();
   useRegisterCommands('sidebar', [
+    { id: 'view:usage', title: usage('heading'), group: commands('groups.view'), run: showUsage },
     {
       id: 'view:sidebar',
       title: (narrow ? mobileOpen : prefs.sidebarOpen)
@@ -497,6 +517,15 @@ function RootFrame() {
                 fallbackFocus={sidebarTrigger}
               />
               <NewMeetingHost />
+              {usageOpen ? (
+                <Suspense fallback={null}>
+                  <UsageDialog
+                    sessions={sidebar.sessions}
+                    onClose={() => setUsageOpen(false)}
+                    finalFocus={narrow ? () => sidebarTrigger.current : undefined}
+                  />
+                </Suspense>
+              ) : null}
               <QuitHoldHint />
               {overlay && overlaySearch.settings ? (
                 <SettingsDialog section={overlaySearch.settings} inbox={sidebar.inbox} />

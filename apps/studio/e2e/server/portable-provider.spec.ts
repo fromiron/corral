@@ -150,7 +150,7 @@ test('workspace usage aggregates past 50, keeps the project draft, and reads lim
       'INSERT INTO model_attempts(attempt_id,owner_id,record_json) VALUES(?,?,?)',
     );
     for (let i = 0; i < 55; i++) {
-      const id = 'attempt-' + i;
+      const id = `attempt-${i}`;
       insert.run(
         id,
         id,
@@ -203,6 +203,11 @@ test('workspace usage aggregates past 50, keeps the project draft, and reads lim
   await dialog.getByRole('tab', { name: 'Tokens' }).click();
   await expect(dialog.getByTestId('usage-total')).toHaveText('660');
   expect(reads).toBe(1);
+  await dialog.getByRole('button', { name: 'Daily', exact: true }).click();
+  await expect(dialog.getByRole('row').filter({ hasText: '660' })).toHaveCount(1);
+  await dialog.getByRole('button', { name: 'Conversations', exact: true }).click();
+  await expect(dialog.locator(`a[href="/sessions/${sessionId}"]`)).toBeVisible();
+  expect(reads).toBe(1);
   await dialog.getByRole('button', { name: '30 days', exact: true }).click();
   await expect.poll(() => reads).toBe(2);
   expect(limits).toBe(0);
@@ -213,9 +218,13 @@ test('workspace usage aggregates past 50, keeps the project draft, and reads lim
   );
   await expect(dialog.getByRole('progressbar', { name: 'Requests', exact: true })).toHaveCount(0);
   expect(limits).toBe(1);
+  await dialog.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect.poll(() => limits).toBe(2);
+  expect(reads).toBe(2);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(dialog.getByText('25% remaining', { exact: true })).toBeInViewport();
   await page.keyboard.press('Escape');
   await expect(requestBox(page)).toHaveValue('Continue writing here');
+  await expect(page.getByRole('button', { name: 'Show the sidebar', exact: true })).toBeFocused();
   expect(corral.errors).toEqual([]);
 });
