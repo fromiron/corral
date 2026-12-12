@@ -68,6 +68,8 @@ bootstrap 링크는 해당 서버 프로세스가 실행 중인 동안 다른 �
 
 인증된 브라우저 프로필의 같은 호스트·포트에 접속하는 탭은 기존 세션 cookie를 공유한다. 새 탭·새로고침에 bootstrap 재교환을 요구하지 않는다. 같은 탭에서 bootstrap 링크의 fragment만 바뀌어도 인증 초기화를 다시 실행한다. cookie 이름은 실제 수신 포트를 포함해 같은 호스트의 다른 Corral 서버가 인증을 덮어쓰지 않게 한다. 다른 서버의 세션과 CSRF token은 받지 않는다. cookie 이름 분리는 포트 사이의 보안 격리를 뜻하지 않으며 기존 Host/Origin·CSRF 검사를 유지한다.
 
+Studio는 시작할 때 `GET /session`으로 확인한 CSRF 값을 같은 서버 주소와 전송 함수를 쓰는 해당 연결의 클라이언트에만 메모리로 전달한다. 확인을 새로 시작하거나 bootstrap을 교환하면 이전 값을 새 클라이언트에 넘기지 않는다. 별도 연결은 자체 세션을 확인한다. 모델 프로필과 외부 에이전트 목록의 같은 조회가 겹치면 진행 중인 읽기를 공유한다. 응답을 마쳤거나 변경 요청이 시작된 뒤에는 새로 읽는다.
+
 | Method/path | 요청 | 응답·효과 |
 |---|---|---|
 | GET /health | — | `ok`, schemaVersion, version, backendSessionId, workspaceId(작업공간의 고정 ID), agents(`mock`), `pathEngine: {engine: 'fff'｜'builtIn', reason?: 'loadFailed'｜'noBinary'｜'indexCap'｜'callFailed'｜'timeBudget'}`([파일 경로 검색](features/file-search.md)), `sharedDevelopment`(이 host가 Paddock을 공유하는가: 로컬 host는 true, [공유 개발 모드](workbench.md#공유-개발-모드)). 읽기만 하며 secret·경로 없음 |
