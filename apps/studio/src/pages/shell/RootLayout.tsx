@@ -72,6 +72,7 @@ import {
 import { useRecordHistoryActions } from '../../workbench/panel/historyActions.ts';
 import { changePreferences, usePreferences } from '../../workbench/preferences.ts';
 import { useSessionJump, useSessionStep } from '../../workbench/SessionJump.tsx';
+import { SessionTabs, useSessionTabs } from '../../workbench/SessionTabs.tsx';
 import { SettingsDialog } from '../../workbench/SettingsDialog.tsx';
 import {
   SettingsLeavePrompt,
@@ -155,7 +156,13 @@ function RootFrame() {
     | {
         project?: ProjectSummary;
         projectId?: string;
-        session?: { title: string; projectId: string; parentSessionId?: string | null };
+        session?: {
+          sessionId: string;
+          title: string;
+          projectId: string;
+          parentSessionId?: string | null;
+          archivedAt?: string | null;
+        };
         definition?: { name: string };
         newTemplate?: WorkspaceTemplateId;
       }
@@ -355,6 +362,18 @@ function RootFrame() {
   const [crumbsSlot, setCrumbsSlot] = useState<HTMLElement | null>(null);
   const topbarSlots = useMemo(() => ({ actions: slot, crumbs: crumbsSlot }), [slot, crumbsSlot]);
   const openSessionId = sessionIdInPath(location.pathname);
+  const conversations = useSessionTabs(
+    sidebar.projects,
+    sidebar.sessions,
+    sidebar.current,
+    data?.session && !data.session.archivedAt && data.session.sessionId === openSessionId
+      ? openSessionId
+      : undefined,
+  );
+  const navigation = useMemo(
+    () => ({ ...sidebar, recent: conversations.recent }),
+    [sidebar, conversations.recent],
+  );
   useEffect(() => {
     const media = matchMedia('(max-width: 1023px)');
     const update = () => {
@@ -445,13 +464,13 @@ function RootFrame() {
             >
               {narrow ? (
                 <SidebarDrawer
-                  model={sidebar}
+                  model={navigation}
                   open={mobileOpen}
                   onOpenChange={setMobileOpen}
                   finalFocus={() => (handedOff.current ? false : sidebarTrigger.current)}
                 />
               ) : (
-                <Sidebar model={sidebar} railProps={railProps} />
+                <Sidebar model={navigation} railProps={railProps} />
               )}
               {/* The kit's SidebarInset recipe, on a div: each page renders its own <main>. Beside
                   the inset sidebar the work sits one surface up; a narrow drawer leaves the floor. */}
@@ -520,6 +539,7 @@ function RootFrame() {
                     </Button>
                   </Tooltip>
                 </TopbarBar>
+                <SessionTabs {...conversations} />
                 <SettingsOperationStatus />
                 {sessionMissing ? (
                   <Banner status="warning" size="compact">

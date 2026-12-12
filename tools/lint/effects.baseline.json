@@ -169,6 +169,7 @@
     "apps/studio/src/workbench/SessionChangesPanel.tsx": 3,
     "apps/studio/src/workbench/SessionDeletionDialog.tsx": 1,
     "apps/studio/src/workbench/SessionSearchDialog.tsx": 1,
+    "apps/studio/src/workbench/SessionTabs.tsx": 1,
     "apps/studio/src/workbench/SettingsDialog.tsx": 1,
     "apps/studio/src/workbench/SettingsLifecycle.tsx": 3,
     "apps/studio/src/workbench/SettingsNavigation.tsx": 1,

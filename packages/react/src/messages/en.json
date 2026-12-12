@@ -376,6 +376,13 @@
     "solo": "Single agent",
     "busy": "Opening conversation…"
   },
+  "SessionTabs": {
+    "all": "Open conversations",
+    "label": "Session tabs",
+    "tab": "{title}, {project}",
+    "close": "Close {title}, {project}",
+    "keys": "Use Left and Right to move, Enter to open, or Delete to close."
+  },
   "Shell": {
     "issues": "Issues",
     "pulls": "Pull requests",

@@ -376,6 +376,13 @@
     "solo": "단일 에이전트",
     "busy": "대화 여는 중…"
   },
+  "SessionTabs": {
+    "all": "열린 대화",
+    "label": "최근 대화 탭",
+    "tab": "{title}, {project}",
+    "close": "{title}, {project} 탭 닫기",
+    "keys": "좌우 화살표로 이동하고 Enter로 열거나 Delete로 닫습니다."
+  },
   "Shell": {
     "issues": "이슈",
     "pulls": "풀 리퀘스트",

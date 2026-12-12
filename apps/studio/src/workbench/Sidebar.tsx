@@ -131,11 +131,6 @@ export function useCorralSidebar() {
   const navigate = useNavigate();
   const version = useProjectsVersion();
   const current = useCurrentProject();
-  const visiting = useRouterState({
-    select: (s) => sessionIdInPath(s.location.pathname),
-  });
-  const [recent, setRecent] = useState(visiting);
-  if (visiting && visiting !== recent) setRecent(visiting);
   const [{ sessions, generation }, setListing] = useState({
     sessions: [] as ListedSession[],
     generation: 0,
@@ -307,10 +302,6 @@ export function useCorralSidebar() {
       projects,
       corrals,
       sessions: listedSessions,
-      ...(recent &&
-      listedSessions.some((s) => s.sessionId === recent && s.projectId === current && !s.archivedAt)
-        ? { recent }
-        : {}),
       runs,
       inbox,
       waiting,
@@ -318,18 +309,7 @@ export function useCorralSidebar() {
       error,
       current,
     }),
-    [
-      projects,
-      corrals,
-      listedSessions,
-      recent,
-      runs,
-      inbox,
-      waiting,
-      terminalAttention,
-      error,
-      current,
-    ],
+    [projects, corrals, listedSessions, runs, inbox, waiting, terminalAttention, error, current],
   );
 }
 
@@ -500,12 +480,14 @@ const SessionRow = memo(function SessionRow({
   );
 });
 
+type SidebarModel = ReturnType<typeof useCorralSidebar> & { recent?: string | undefined };
+
 export const Sidebar = memo(function Sidebar({
   model,
   mobile = false,
   railProps,
 }: {
-  model: ReturnType<typeof useCorralSidebar>;
+  model: SidebarModel;
   mobile?: boolean;
   railProps?: SidebarRailProps;
 }) {
@@ -1320,7 +1302,7 @@ export function SidebarDrawer({
   onOpenChange,
   finalFocus,
 }: {
-  model: ReturnType<typeof useCorralSidebar>;
+  model: SidebarModel;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   finalFocus?: ComponentProps<typeof DialogContent>['finalFocus'];
