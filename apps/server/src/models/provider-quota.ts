@@ -24,6 +24,34 @@ function integer(header: string | null) {
   return Number.isSafeInteger(number) ? number : null;
 }
 
+function resetAt(seconds: string | null) {
+  const value = integer(seconds);
+  if (!value) return null;
+  const at = new Date(value * 1000);
+  return Number.isFinite(at.getTime()) && at.getUTCFullYear() <= 9999 ? at.toISOString() : null;
+}
+
+function subscriptionWindows(headers: Headers) {
+  const windows: ProviderQuotaWindow[] = [];
+  function add(label: string, raw: string | null, scale: number, reset: string | null) {
+    if (!raw || !/^\d+(?:\.\d+)?$/.test(raw)) return;
+    const used = Number(raw) * scale;
+    if (!Number.isFinite(used) || used > 100) return;
+    windows.push({ label, unit: '%', limit: 100, remaining: 100 - used, resetAt: resetAt(reset) });
+  }
+  for (const key of ['primary', 'secondary']) {
+    const prefix = 'x-codex-' + key + '-';
+    const min = integer(headers.get(prefix + 'window-minutes'));
+    const label = min === 300 ? '5h' : min === 10080 ? '7d' : min ? min + 'm' : key;
+    add(label, headers.get(prefix + 'used-percent'), 1, headers.get(prefix + 'reset-at'));
+  }
+  for (const key of ['5h', '7d']) {
+    const prefix = 'anthropic-ratelimit-unified-' + key + '-';
+    add(key, headers.get(prefix + 'utilization'), 100, headers.get(prefix + 'reset'));
+  }
+  return windows;
+}
+
 function rateLimits(headers: Headers): ProviderQuotaWindow[] {
   const windows: ProviderQuotaWindow[] = [];
   for (const [prefix, order, definitions] of [
@@ -47,7 +75,7 @@ function rateLimits(headers: Headers): ProviderQuotaWindow[] {
         windows.push({ label, unit, remaining, limit, resetAt });
     }
   }
-  return windows;
+  return [...subscriptionWindows(headers), ...windows];
 }
 
 export class ProviderQuota {

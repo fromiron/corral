@@ -332,7 +332,7 @@ it('aggregates the whole usage window once per physical attempt, preserving pric
       usage: { ...base.usage, source: 'unknown', inputTokens: null, outputTokens: null },
     });
     attempts.put(base);
-    for (let i = 0; i < 51; i++)
+    for (let i = 0; i < 525; i++)
       attempts.put({
         ...base,
         attemptId: 'retry-' + i,
@@ -383,21 +383,21 @@ it('aggregates the whole usage window once per physical attempt, preserving pric
   expect(summary.body.buckets).toHaveLength(7);
   expect(summary.body.from).toBe('2026-11-30T15:00:00.000Z');
   expect(summary.body.total).toMatchObject({
-    requests: 55,
+    requests: 529,
     sessions: 1,
-    tokens: 53 * 110,
-    uncached: 53 * 20,
-    read: 53 * 70,
-    write: 53 * 10,
-    output: 53 * 10,
+    tokens: 527 * 110,
+    uncached: 527 * 20,
+    read: 527 * 70,
+    write: 527 * 10,
+    output: 527 * 10,
     unpriced: 1,
     missing: 1,
-    subscriptions: 51,
+    subscriptions: 525,
     reportedUsd: 0,
   });
   expect(summary.body.total.estimatedUsd).toBeCloseTo(0.00014, 8);
-  expect(summary.body.total.subscriptionUsd).toBeCloseTo(51 * 0.00007, 8);
-  expect(summary.body.total.savingsUsd).toBeCloseTo(53 * 0.00005, 8);
+  expect(summary.body.total.subscriptionUsd).toBeCloseTo(525 * 0.00007, 8);
+  expect(summary.body.total.savingsUsd).toBeCloseTo(527 * 0.00005, 8);
   expect(summary.body.conversations[0].sessionId).toBe(sessionId);
   expect(JSON.stringify(summary.body)).not.toMatch(/private-hash|private-owner|Private title/);
   const selected = await send(path + '&provider=service-b');
@@ -407,7 +407,7 @@ it('aggregates the whole usage window once per physical attempt, preserving pric
     tokens: 0,
     unpriced: 0,
   });
-  expect((await send(path + '&projectId=default')).body.total.requests).toBe(54);
+  expect((await send(path + '&projectId=default')).body.total.requests).toBe(528);
   expect((await send(path + '&projectId=none')).body.total.requests).toBe(0);
   expect((await send('/usage-summary?period=24h')).body.buckets).toHaveLength(24);
   expect((await send('/usage-summary?period=forever')).status).toBe(400);

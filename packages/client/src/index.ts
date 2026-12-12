@@ -1923,6 +1923,15 @@ export class ModelsApi {
   constructor(options: HttpOptions) {
     this.http = new Http(options);
   }
+  usageSummary(
+    query: import('@corral/contracts').UsageQuery,
+    signal?: AbortSignal,
+  ): Promise<import('@corral/contracts').UsageSummary> {
+    const search = new URLSearchParams({ period: query.period, offset: String(query.offset) });
+    if (query.provider) search.set('provider', query.provider);
+    if (query.projectId) search.set('projectId', query.projectId);
+    return this.http.json('/usage-summary?' + search, { signal });
+  }
   requests(
     query: { before?: number; limit?: number; runId?: string; sessionId?: string } = {},
     signal?: AbortSignal,

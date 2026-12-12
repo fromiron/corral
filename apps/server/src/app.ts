@@ -106,6 +106,7 @@ import {
   TeamAssistantRequest,
   TextAttachments,
   TrustSharedConfig,
+  UsageQuery,
   WholeCopyApply,
   WorkspaceTarget,
   WorktreeCleanupSettings,
@@ -245,6 +246,7 @@ import {
 } from './models/index.ts';
 import { ProviderQuota, type ProviderQuotaReaders } from './models/provider-quota.ts';
 import type { TeamOperationResult } from './models/registry.ts';
+import { usageSummary } from './models/usage-summary.ts';
 import { PermissionSettings, registerPermissionSettings } from './permission-settings.ts';
 import type { DesktopPreviewBrowser } from './preview/desktop-channel.ts';
 import { registerPreviewRoutes } from './preview/routes.ts';
@@ -2275,6 +2277,17 @@ async function createCorralServer(
         : run;
     }),
   );
+  app.get('/api/v1/usage-summary', async (request, reply) => {
+    const query = UsageQuery.safeParse(request.query);
+    if (!query.success) return fail(reply, 'SCHEMA_INVALID', 'invalid usage window');
+    const report = await usageSummary(
+      db,
+      query.data,
+      now(),
+      () => reply.raw.destroyed || request.raw.aborted,
+    );
+    return reply.header('Cache-Control', 'no-store').send(report);
+  });
   app.get('/api/v1/model-attempts', async (request, reply) => {
     const query = z
       .strictObject({

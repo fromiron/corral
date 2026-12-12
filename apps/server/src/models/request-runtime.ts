@@ -145,14 +145,13 @@ export class ModelRequestRuntime {
           cacheReadTokens: u.cacheRead,
           cacheWriteTokens: u.cacheWrite,
         };
-      if (reported && billing?.rates && !billing.subscription) {
+      if (reported && billing?.rates) {
         const rates = billing.rates;
+        const prices = [rates.input, rates.output, rates.cacheRead, rates.cacheWrite];
         if (
-          [rates.input, rates.output, rates.cacheRead, rates.cacheWrite].every(
-            (rate) => Number.isFinite(rate) && rate >= 0,
-          )
+          prices.every((rate) => Number.isFinite(rate) && rate >= 0) &&
+          (!billing.subscription || prices.some((rate) => rate > 0))
         ) {
-          attempt.usage.costStatus = 'estimated';
           attempt.usage.pricing = {
             source: 'pi-ai-1.3.0-catalog',
             usdPerMillion: {
@@ -162,12 +161,15 @@ export class ModelRequestRuntime {
               cacheWrite: rates.cacheWrite,
             },
           };
-          attempt.usage.costUsd =
-            (u.input * rates.input +
-              u.output * rates.output +
-              u.cacheRead * rates.cacheRead +
-              u.cacheWrite * rates.cacheWrite) /
-            1_000_000;
+          if (!billing.subscription) {
+            attempt.usage.costStatus = 'estimated';
+            attempt.usage.costUsd =
+              (u.input * rates.input +
+                u.output * rates.output +
+                u.cacheRead * rates.cacheRead +
+                u.cacheWrite * rates.cacheWrite) /
+              1_000_000;
+          }
         }
       }
       attempt.endedAt = now();

@@ -70,6 +70,7 @@ export * from './team-assistant.ts';
 export * from './team-composition.ts';
 export * from './team-plan.ts';
 export * from './terminal.ts';
+export * from './usage-summary.ts';
 export * from './user-git.ts';
 export * from './user-input.ts';
 export * from './verdict.ts';
