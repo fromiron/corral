@@ -18,6 +18,7 @@ Corral은 명세 우선(spec-driven)으로 개발한다. **이 디렉터리가 �
 | 권한 칩·새 대화의 기본값·허용 근거·대화 동안 허용한 것·되돌릴 지점이 없는 호출 | [features/permission-surface.md](features/permission-surface.md) |
 | 서버 재시작·일시 장애 뒤 이어지는 작업과 원래 실행의 기록 | [features/interrupted-work.md](features/interrupted-work.md) |
 | 정해진 시각에 요청을 되풀이해 보내기와 회차 기록 | [features/scheduled-runs.md](features/scheduled-runs.md) |
+| 작업 공간의 비용·토큰·한도 | [features/usage-overview.md](features/usage-overview.md) |
 | 사용 한도로 실패한 요청을 한도가 풀린 뒤 다시 보내기 | [features/usage-limit-resend.md](features/usage-limit-resend.md) |
 | 대화의 명령에 비밀 환경 변수 전달 | [features/secret-requests.md](features/secret-requests.md) |
 | 공급자 인계·로컬 CLI 대화 가져오기 | [features/provider-handoff-import.md](features/provider-handoff-import.md) |

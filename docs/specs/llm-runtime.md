@@ -66,6 +66,8 @@ Each physical chooser attempt has 30 seconds from provider SDK dispatch to compl
 
 [Port notices](../../THIRD-PARTY-NOTICES/llm-runtime-ports.md) describe pinned DSH MIT and PI LGPL sources, modifications, corresponding source distribution and rebuild/replacement steps.
 
+The [workspace usage report](features/usage-overview.md) aggregates physical attempts across a selected period. A subscription may retain a catalog price snapshot for a separate API-equivalent estimate while its per-call price remains unknown.
+
 ## Model request history in Settings
 
 Selecting the **Usage** tab under Settings → Models reads the first page of request history with `GET /api/v1/model-attempts` and `limit` 50. It never reads the whole ledger. Nothing is read before the tab is selected, and leaving the tab and selecting it again does not reread on its own. **Refresh** rereads the first page; **Load older requests** appears only when there is a next cursor and appends the next page, read with `before`, after the pages already loaded.

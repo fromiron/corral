@@ -10,8 +10,8 @@ import {
 import { opendir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AgentStartInput } from '@corral/contracts';
-import { openDatabase } from '@corral/storage-sqlite';
+import type { AgentStartInput, ModelAttempt } from '@corral/contracts';
+import { openDatabase, SqliteModelAttemptStore } from '@corral/storage-sqlite';
 import { FakeClock, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CliSessionImport } from '../src/cli-session-import.ts';
@@ -283,6 +283,135 @@ it('enforces the injected total byte ceiling and imports a Codex transcript acro
   expect((await reopened.send(`/sessions/${again.body.sessionId}/imported-history`)).body).toEqual(
     history.body,
   );
+});
+
+it('aggregates the whole usage window once per physical attempt, preserving price sources, session and project scope', async () => {
+  const f = fixture();
+  const { send } = await f.boot();
+  const session = await send('/sessions', 'POST', { projectId: 'default', title: 'Private title' });
+  const sessionId = session.body.session.sessionId;
+  const db = openDatabase(join(f.workspace, '.corral', 'corral.db'));
+  const base: ModelAttempt = {
+    version: 2,
+    attemptId: 'a',
+    intent: {
+      requestId: 'a',
+      purpose: 'turn',
+      owner: { id: 'private-owner', kind: 'execution', sessionId },
+      revision: 0,
+    },
+    provider: 'service-a',
+    modelId: 'a',
+    status: 'completed',
+    startedAt: at,
+    endedAt: at,
+    firstEventAt: null,
+    payloadHash: 'private-hash',
+    payloadBytes: 123,
+    failure: null,
+    usage: {
+      version: 2,
+      inputTokens: 100,
+      cacheReadTokens: 70,
+      cacheWriteTokens: 10,
+      outputTokens: 10,
+      reasoningTokens: 7,
+      source: 'reported',
+      costStatus: 'estimated',
+      costUsd: 0.00007,
+      pricing: {
+        source: 'pi-ai-1.3.0-catalog',
+        usdPerMillion: { input: 1, output: 2, cacheRead: 0.2, cacheWrite: 1.6 },
+      },
+    },
+  };
+  try {
+    const attempts = new SqliteModelAttemptStore(db);
+    attempts.put({
+      ...base,
+      usage: { ...base.usage, source: 'unknown', inputTokens: null, outputTokens: null },
+    });
+    attempts.put(base);
+    for (let i = 0; i < 51; i++)
+      attempts.put({
+        ...base,
+        attemptId: 'retry-' + i,
+        status: 'failed',
+        usage: { ...base.usage, costStatus: 'subscription', costUsd: null },
+      });
+    attempts.put({ ...base, attemptId: 'bound', startedAt: '2026-11-30T15:00:00.000Z' });
+    attempts.put({ ...base, attemptId: 'old', startedAt: '2026-11-30T14:59:59.999Z' });
+    attempts.put({ ...base, attemptId: 'future', startedAt: '2026-12-07T00:00:01.000Z' });
+    attempts.put({
+      ...base,
+      attemptId: 'no-price',
+      provider: 'service-b',
+      intent: { ...base.intent, owner: { kind: 'evaluation', id: 'outside' } },
+      usage: {
+        version: 2,
+        source: 'unknown',
+        costStatus: 'unknown',
+        inputTokens: null,
+        outputTokens: null,
+        cacheReadTokens: null,
+        cacheWriteTokens: null,
+        reasoningTokens: null,
+        costUsd: null,
+      },
+    });
+    attempts.put({
+      ...base,
+      attemptId: 'zero',
+      provider: 'free',
+      usage: {
+        ...base.usage,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        reasoningTokens: 0,
+        costStatus: 'reported',
+        costUsd: 0,
+      },
+    });
+  } finally {
+    db.close();
+  }
+  const path = '/usage-summary?period=7d&offset=540';
+  const summary = await send(path);
+  expect(summary.status).toBe(200);
+  expect(summary.body.buckets).toHaveLength(7);
+  expect(summary.body.from).toBe('2026-11-30T15:00:00.000Z');
+  expect(summary.body.total).toMatchObject({
+    requests: 55,
+    sessions: 1,
+    tokens: 53 * 110,
+    uncached: 53 * 20,
+    read: 53 * 70,
+    write: 53 * 10,
+    output: 53 * 10,
+    unpriced: 1,
+    missing: 1,
+    subscriptions: 51,
+    reportedUsd: 0,
+  });
+  expect(summary.body.total.estimatedUsd).toBeCloseTo(0.00014, 8);
+  expect(summary.body.total.subscriptionUsd).toBeCloseTo(51 * 0.00007, 8);
+  expect(summary.body.total.savingsUsd).toBeCloseTo(53 * 0.00005, 8);
+  expect(summary.body.conversations[0].sessionId).toBe(sessionId);
+  expect(JSON.stringify(summary.body)).not.toMatch(/private-hash|private-owner|Private title/);
+  const selected = await send(path + '&provider=service-b');
+  expect(selected.body.total).toMatchObject({ tokens: null, costUsd: null, requests: 1 });
+  expect((await send(path + '&provider=free')).body.total).toMatchObject({
+    costUsd: 0,
+    tokens: 0,
+    unpriced: 0,
+  });
+  expect((await send(path + '&projectId=default')).body.total.requests).toBe(54);
+  expect((await send(path + '&projectId=none')).body.total.requests).toBe(0);
+  expect((await send('/usage-summary?period=24h')).body.buckets).toHaveLength(24);
+  expect((await send('/usage-summary?period=forever')).status).toBe(400);
+  expect((await send('/usage-summary?offset=-1350')).status).toBe(400);
 });
 
 it('only calls an explicitly configured quota reader and returns bounded, sourced observations', async () => {
