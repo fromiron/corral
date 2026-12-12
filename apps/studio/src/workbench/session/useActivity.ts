@@ -27,7 +27,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { createStore } from 'zustand/vanilla';
 import { useServices } from '../../services.tsx';
 import { executionPlace } from '../composerIntent.ts';
-import { useWorkFlowShownBeside } from '../shownRunView.ts';
+import { useSnapshotDetails, useWorkFlowShownBeside } from '../shownRunView.ts';
 import { currentAgentExecutions, toolRows } from '../widgets/selectors.ts';
 import { type ChatWidgetModel, useChatWidget } from '../widgets/useChatWidgets.tsx';
 import { type TrayPlacement, usePendingTray } from './pendingTrayState.ts';
@@ -602,18 +602,34 @@ export function useActivity({
           roles: 0,
         }
       : null;
-  const visible = useMemo(
+  const details = useSnapshotDetails(runId);
+  const reported = useMemo(
     () =>
-      cardsBeside && roles.length
-        ? new Set([...inConversation, ...roles.map((role) => `execution:${role.id}`)])
-        : inConversation,
-    [cardsBeside, inConversation, roles],
+      new Set(
+        roles
+          .filter(
+            (role) =>
+              role.presence.detailKey &&
+              details.has(JSON.stringify([role.id, role.presence.detailKey])),
+          )
+          .map((role) => role.id),
+      ),
+    [roles, details],
   );
+  const visible = useMemo(() => {
+    if (!cardsBeside && !reported.size) return inConversation;
+    const seen = new Set(inConversation);
+    for (const role of roles)
+      if (cardsBeside || reported.has(role.id)) seen.add(`execution:${role.id}`);
+    return seen;
+  }, [cardsBeside, inConversation, roles, reported]);
   const recordLost = runId ? state.failed : model?.readState === 'error';
   const input: ActivityInput = {
     connection: connection?.lost ? 'lost' : recordLost ? 'record' : 'ok',
     run,
-    roles,
+    roles: reported.size
+      ? roles.map((role) => (reported.has(role.id) ? { ...role, activity: null } : role))
+      : roles,
     advisors,
     flowEnded: projection
       ? flowEnded(projection, Math.max(tray.waiting, interactions.length))

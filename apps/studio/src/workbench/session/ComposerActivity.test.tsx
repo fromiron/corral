@@ -9,7 +9,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { sessionStore } from '../../../../../packages/react/src/stories/fixtures.tsx';
 import { CenteredEmptyContext } from '../centeredEmpty.ts';
-import { forgetRunView, RunTabShownContext, showRunView } from '../shownRunView.ts';
+import {
+  forgetRunView,
+  observeSnapshotDetail,
+  RunTabShownContext,
+  showRunView,
+} from '../shownRunView.ts';
 import { type ContextCall, presentContext } from '../widgets/selectors.ts';
 import type { ChatWidgetModel } from '../widgets/useChatWidgets.tsx';
 import { ChangesTabShownContext, ComposerActivity } from './ComposerActivity.tsx';
@@ -821,6 +826,66 @@ it('says nothing of a bare tool name, or of a call whose approval card tells it'
   } as unknown as RunProjection['approvals'][string];
   await act(async () => fixture.store?.setState({ projection, events: [readRequested] }));
   expect(visibleText(view.line())).not.toContain('src/session.ts');
+});
+
+it('keeps the live detail except while the matching snapshot text is fully in view', async () => {
+  const projection = runningProjection();
+  projection.executions.exec_plan = {
+    ...projection.executions.exec_plan,
+    status: 'waiting_children',
+  } as RunProjection['executions'][string];
+  fixture.store = sessionStore({ runId: 'run_plan', projection });
+  const view = await mount(model({ live: true }, { runStatus: 'running' }), {
+    ownActive: ownRun,
+    rowShown: true,
+    besideRun: 'run_plan',
+  });
+  const words = messages.Presence.detail.waiting_agents;
+  const label = document.createElement('span');
+  label.textContent = words;
+  view.container.append(label);
+  const detail = 'detail.waiting_agents';
+  const shown = () => visibleText(view.line()).includes(words);
+  expect(shown()).toBe(true);
+  for (const [runId, executionId, live] of [
+    ['other', 'exec_plan', true],
+    ['run_plan', 'other', true],
+    ['run_plan', 'exec_plan', false],
+  ] as const) {
+    let stop: (() => void) | undefined;
+    await act(async () => {
+      stop = observeSnapshotDetail(label, runId, executionId, detail, live);
+    });
+    expect(shown()).toBe(true);
+    await act(async () => stop?.());
+  }
+  const original = viewport.count();
+  const other = document.createElement('span');
+  view.container.append(other);
+  let removeOther: (() => void) | undefined;
+  let detach: (() => void) | undefined;
+  await act(async () => {
+    removeOther = observeSnapshotDetail(other, 'run_plan', 'exec_plan', 'detail.watching', true);
+  });
+  expect(shown()).toBe(true);
+  await act(async () => {
+    detach = observeSnapshotDetail(label, 'run_plan', 'exec_plan', detail, true);
+  });
+  expect(viewport.count()).toBe(original + 1);
+  expect(shown()).toBe(false);
+  await act(async () => view.toggle()?.click());
+  expect(visibleText(view.panel())).not.toContain(words);
+  await act(async () => view.toggle()?.click());
+  await viewport.scroll((element) => element !== label);
+  expect(shown()).toBe(true);
+  await viewport.scroll((element) => (element === label ? 0.99 : true));
+  expect(shown()).toBe(true);
+  await viewport.scroll(() => true);
+  expect(shown()).toBe(false);
+  await act(async () => detach?.());
+  expect(shown()).toBe(true);
+  await act(async () => removeOther?.());
+  expect(viewport.count()).toBe(original);
 });
 
 it('names a waiting role by its presence detail, not by the tool it waits in', async () => {

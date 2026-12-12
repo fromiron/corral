@@ -9,6 +9,7 @@ import {
   contextByAgent,
   executionViewPresence,
   type ModelPrices,
+  type Presence,
   type RunTrace,
   type TraceCall,
   traceTiming,
@@ -27,9 +28,10 @@ import {
   useNow,
 } from '@corral/react/components';
 import { ChevronRight } from '@corral/react/icons';
-import { type CSSProperties, type ReactNode, useId, useMemo } from 'react';
+import { type CSSProperties, type ReactNode, useCallback, useId, useMemo } from 'react';
 import { useTranslations } from 'use-intl';
 import { RunVerdictLine } from './RunVerdictLine.tsx';
+import { observeSnapshotDetail } from './shownRunView.ts';
 import { useTraceReducedMotion } from './TraceFlow.tsx';
 import { TraceStepLedger } from './TraceStepLedger.tsx';
 import { TraceContext, TraceUsage } from './TraceTelemetry.tsx';
@@ -187,6 +189,26 @@ export function RunSummary({
   );
 }
 
+function SnapshotPresence({
+  runId,
+  executionId,
+  presence,
+  live,
+}: {
+  runId: string;
+  executionId: string;
+  presence: Presence;
+  live: boolean;
+}) {
+  const detail = presence.detailKey;
+  const track = useCallback(
+    (node: HTMLSpanElement | null) =>
+      node && detail ? observeSnapshotDetail(node, runId, executionId, detail, live) : undefined,
+    [runId, executionId, detail, live],
+  );
+  return <PresenceLabel presence={presence} detailRef={track} />;
+}
+
 function SnapshotSteps({
   trace,
   projection,
@@ -337,7 +359,14 @@ function SnapshotSteps({
                     </button>
                     <span id={`${labelId}-metadata`} className="grid min-w-0 gap-0.5">
                       <span className="flex flex-wrap gap-x-1.5 text-caption text-muted-foreground">
-                        {presence ? <PresenceLabel presence={presence} /> : null}
+                        {presence ? (
+                          <SnapshotPresence
+                            presence={presence}
+                            runId={projection.runId}
+                            executionId={step.executionId}
+                            live={following}
+                          />
+                        ) : null}
                         {round ? <span>· {run('round', { no: round })}</span> : null}
                         {step.attemptNo > 1 ? (
                           <span>· {run('attempt', { no: step.attemptNo })}</span>
