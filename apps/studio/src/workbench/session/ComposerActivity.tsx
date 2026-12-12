@@ -452,8 +452,6 @@ export function ComposerActivity({
   const sending = activity.sending;
   const shownId = response?.runId ?? ownActive?.runId ?? model?.runId;
   const number = shownId && runNumber?.(shownId);
-  // A recovered question is not a verdict on the interrupted operation. Only the run
-  // that owns this question can supply its warning, never an inspected or pinned run.
   const reviewFirst =
     response?.kind === 'recover' &&
     model?.runId === response.runId &&
