@@ -1,5 +1,13 @@
 import { Button, cn, fontWeights } from '@corral/react/components';
-import { BookOpen, Inbox, type LucideIcon, MessagesSquare, Settings } from '@corral/react/icons';
+import {
+  BookOpen,
+  CircleDot,
+  GitPullRequest,
+  Inbox,
+  type LucideIcon,
+  MessagesSquare,
+  Settings,
+} from '@corral/react/icons';
 import { Link, useNavigate } from '@tanstack/react-router';
 import type { ReactElement } from 'react';
 import { useTranslations } from 'use-intl';
@@ -77,7 +85,7 @@ export function WorkspaceNav({
       className={cn(
         'gap-1 p-1.5',
         mobile
-          ? 'grid grid-cols-4 border-b border-border'
+          ? 'grid grid-cols-3 border-b border-border'
           : 'flex h-full w-20 shrink-0 flex-col overflow-y-auto border-r border-border/60 py-3',
       )}
     >
@@ -100,6 +108,18 @@ export function WorkspaceNav({
         link={<Link to="/inbox" />}
         count={waiting}
         description={waiting ? shell('needsYouCount', { count: waiting }) : undefined}
+      />
+      <Destination
+        title={shell('issues')}
+        icon={CircleDot}
+        selected={path === '/issues'}
+        link={<Link to="/issues" />}
+      />
+      <Destination
+        title={shell('pulls')}
+        icon={GitPullRequest}
+        selected={path === '/pulls'}
+        link={<Link to="/pulls" />}
       />
       <Destination
         title={shell('library')}

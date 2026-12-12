@@ -322,7 +322,11 @@ export class GitHubWork {
     if ((await active())?.bindingId !== binding.bindingId) return null;
     return {
       ok: true as const,
-      detail: GitHubWorkDetail.parse({ attachment: result.attachment, sessions }),
+      detail: GitHubWorkDetail.parse({
+        attachment: result.attachment,
+        sections: result.sections,
+        sessions,
+      }),
     };
   }
 }

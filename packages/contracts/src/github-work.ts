@@ -72,6 +72,15 @@ export type GitHubWorkSource = GitHubWorkList['repositories'][number];
 
 export const GitHubWorkDetail = z.strictObject({
   attachment: TextAttachment,
+  sections: z
+    .array(
+      z.strictObject({
+        kind: z.enum(['body', 'files', 'comments']),
+        start: z.int().nonnegative(),
+        end: z.int().positive(),
+      }),
+    )
+    .max(3),
   sessions: z.array(z.strictObject({ sessionId: Identifier, title: z.string() })),
 });
 export type GitHubWorkDetail = z.infer<typeof GitHubWorkDetail>;

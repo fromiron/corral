@@ -81,6 +81,8 @@ export function createDemoAutomation({
     checkPrImages: needsServer('Captures in pull requests'),
     createPrReviewSession: needsServer('PR review'),
     listProjectPullRequests: needsServer('Pull requests'),
+    githubWork: needsServer('GitHub lists'),
+    githubItem: needsServer('GitHub items'),
     refreshPrReviewSession: needsServer('PR review'),
     reviewSharedConfig: async () => ABSENT,
     trustReviewSharedConfig: needsServer('PR review'),

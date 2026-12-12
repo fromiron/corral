@@ -3,6 +3,7 @@ import {
   createRootRouteWithContext,
   createRoute,
   createRouter,
+  lazyRouteComponent,
   notFound,
   redirect,
 } from '@tanstack/react-router';
@@ -97,6 +98,17 @@ export const inboxRoute = createRoute({
   path: '/inbox',
   validateSearch: validateInboxSearch,
   component: InboxPage,
+});
+
+export const issuesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/issues',
+  component: lazyRouteComponent(() => import('./pages/github/GitHubPage.tsx'), 'IssuesPage'),
+});
+export const pullsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/pulls',
+  component: lazyRouteComponent(() => import('./pages/github/GitHubPage.tsx'), 'PullsPage'),
 });
 
 /** Library views share the project and the address to return to. */
@@ -540,6 +552,8 @@ export function createStudioRouter(
     routeTree: rootRoute.addChildren([
       indexRoute,
       inboxRoute,
+      issuesRoute,
+      pullsRoute,
       libraryRoute,
       libraryTeamsRoute,
       libraryAgentsRoute,

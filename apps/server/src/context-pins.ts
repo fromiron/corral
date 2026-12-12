@@ -3,6 +3,7 @@ import {
   type ContextPinRequest,
   type ErrorCode,
   type GitHubPinDeniedReason,
+  type GitHubWorkDetail,
   TERMINAL_RUN_STATUSES,
   type TextAttachment,
   type TextAttachmentProvenance,
@@ -219,7 +220,8 @@ async function pinGitHubNumber(
 ): Promise<ContextPinResult> {
   const targetRepo = await gitHubPinRepository(deps, requester);
   if (!targetRepo.ok) return targetRepo;
-  return readGitHubAttachment(deps, targetRepo, request);
+  const result = await readGitHubAttachment(deps, targetRepo, request);
+  return result.ok ? { ok: true, attachment: result.attachment } : result;
 }
 
 export async function readGitHubAttachment(
@@ -234,7 +236,7 @@ export async function readGitHubAttachment(
     repository: string;
   },
   { number, kind }: Exclude<ContextPinRequest, { kind: 'thread' }>,
-): Promise<ContextPinResult> {
+) {
   const read = await readGitHubPin(deps.gh, origin.owner, origin.name, number);
   if (!read.ok) return read;
   const { target } = read;
@@ -273,6 +275,12 @@ export async function readGitHubAttachment(
   const source = { repository, number, observedAt };
   let provenance: Extract<TextAttachmentProvenance, { kind: 'issue' | 'pull_request' }>;
   let body = clean(target.body);
+  const sections: GitHubWorkDetail['sections'] = [];
+  const appendSection = (kind: GitHubWorkDetail['sections'][number]['kind'], contents: string) => {
+    const start = lines.join('\n').length + 1;
+    lines.push(contents);
+    if (contents) sections.push({ kind, start, end: start + contents.length });
+  };
   if (target.__typename === 'Issue') {
     lines.push(`Updated: ${target.updatedAt}`);
     provenance = {
@@ -302,11 +310,12 @@ export async function readGitHubAttachment(
       '',
       `## Changed files (${files.length} of ${target.files?.totalCount ?? 'unknown'})`,
     );
-    for (const file of files) {
+    const changeLines = files.map((file) => {
       const path = cut(clean(file.path), 300);
       truncated ||= path.cut;
-      lines.push(`- ${path.text} (+${file.additions} −${file.deletions})`);
-    }
+      return `- ${path.text} (+${file.additions} −${file.deletions})`;
+    });
+    if (changeLines.length) appendSection('files', changeLines.join('\n'));
     provenance = {
       ...source,
       kind: 'pull_request',
@@ -315,13 +324,21 @@ export async function readGitHubAttachment(
       baseRefName,
     };
   }
-  lines.push('', '## Description', body || '(empty)');
-  if (comments.length) lines.push('', '## Comments', comments.join('\n\n'));
+  lines.push('', '## Description');
+  if (body) appendSection('body', body);
+  else lines.push('(empty)');
+  if (comments.length) {
+    lines.push('', '## Comments');
+    appendSection('comments', comments.join('\n\n'));
+  }
   const rendered = lines.join('\n');
   const snapshot = fitBytes(rendered, CONTEXT_PIN_LIMITS.bytes);
   provenance.truncated ||= snapshot !== rendered;
   return {
-    ok: true,
+    ok: true as const,
+    sections: sections
+      .filter((s) => s.start < snapshot.length)
+      .map((s) => ({ ...s, end: Math.min(s.end, snapshot.length) })),
     attachment: createTextAttachment(name.value, 'text/markdown', snapshot, provenance),
   };
 }

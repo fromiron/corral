@@ -777,6 +777,39 @@
       ],
       "additionalProperties": false
     },
+    "sections": {
+      "maxItems": 3,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "body",
+              "files",
+              "comments"
+            ]
+          },
+          "start": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "end": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "kind",
+          "start",
+          "end"
+        ],
+        "additionalProperties": false
+      }
+    },
     "sessions": {
       "type": "array",
       "items": {
@@ -800,6 +833,7 @@
   },
   "required": [
     "attachment",
+    "sections",
     "sessions"
   ],
   "additionalProperties": false,

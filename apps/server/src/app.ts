@@ -3555,7 +3555,13 @@ async function createCorralServer(
     if (!result) return fail(reply, 'REVISION_CONFLICT', 'The linked repository changed');
     return result.ok
       ? result.detail
-      : fail(reply, result.code, result.message, undefined, result.reason);
+      : fail(
+          reply,
+          result.code,
+          result.message,
+          undefined,
+          'reason' in result ? result.reason : undefined,
+        );
   });
   app.get<ProjectParams>('/api/v1/projects/:projectId/pull-requests', async (request, reply) => {
     const { projectId } = request.params;
