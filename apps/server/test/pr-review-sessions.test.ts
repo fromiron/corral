@@ -1693,7 +1693,9 @@ it('returns review, CI and change size for GitHub work while dropping results af
           baseRefName: 'main',
           headRefOid: '7'.repeat(40),
           reviewRequests: { nodes: [{ requestedReviewer: { login: 'viewer' } }] },
-          commits: { nodes: [{ commit: { statusCheckRollup: { state: 'FAILURE' } } }] },
+          commits: {
+            nodes: [{ commit: { oid: '7'.repeat(40), statusCheckRollup: { state: 'FAILURE' } } }],
+          },
         },
       ],
       viewer,
@@ -1737,12 +1739,120 @@ it('refuses an unbound GitHub work scope and a review targeting a previous repos
   expect(f.calls).toHaveLength(0);
 });
 
+it('relates GitHub work to the pinned review without promoting checks for a different commit', async () => {
+  let current = false;
+  const f = await fixture(false, async () => ({
+    code: 0,
+    stdout: JSON.stringify({
+      data: {
+        viewer: { id: '101' },
+        repository: {
+          nameWithOwner: 'acme/widgets',
+          issueOrPullRequest: {
+            __typename: 'PullRequest',
+            number: 7,
+            title: 'Fix the release',
+            body: '',
+            prState: 'OPEN',
+            isDraft: false,
+            baseRefName: 'main',
+            headRefName: 'topic',
+            headRefOid: 'b'.repeat(40),
+            headRepository: { nameWithOwner: 'acme/widgets' },
+            labels: { totalCount: 0, nodes: [] },
+            files: { totalCount: 0, nodes: [] },
+            comments: { totalCount: 0, nodes: [] },
+            commits: {
+              nodes: [
+                {
+                  commit: {
+                    oid: (current ? 'b' : 'a').repeat(40),
+                    statusCheckRollup: { state: 'SUCCESS' },
+                  },
+                },
+              ],
+            },
+            closingIssuesReferences: {
+              totalCount: 1,
+              nodes: [
+                {
+                  repository: { nameWithOwner: 'acme/api' },
+                  number: 7,
+                  title: 'Release regression',
+                  state: 'OPEN',
+                },
+              ],
+            },
+          },
+        },
+      },
+    }),
+  }));
+  const { session } = (await f.create()).body;
+  const query =
+    'projects/default/github-item?kind=pull_request&repository=acme/widgets&number=7&expectedViewer=101';
+  const detail = await f.request(query);
+  expect(detail.status).toBe(200);
+  expect(detail.body.sessions).toEqual([
+    { sessionId: session.sessionId, title: session.title, reviewHead: f.head },
+  ]);
+  expect(detail.body.pull).toEqual({ checks: null, state: 'open', isFork: false });
+  expect(detail.body.links).toEqual([
+    {
+      repository: 'acme/api',
+      kind: 'issue',
+      number: 7,
+      title: 'Release regression',
+      state: 'open',
+    },
+  ]);
+  expect(detail.body.attachment.text).not.toContain('Release regression');
+  current = true;
+  expect((await f.request(query)).body.pull.checks).toBe('passed');
+  expect(f.server.coordinator.listRuns()).toHaveLength(0);
+});
+
+it('discards a GitHub item read by a different viewer or from a moved origin', async () => {
+  let owner = 'acme';
+  let viewer = '202';
+  const f = await fixture(false, async () => ({
+    code: 0,
+    stdout: JSON.stringify({
+      data: {
+        viewer: { id: viewer },
+        repository: {
+          nameWithOwner: owner + '/widgets',
+          issueOrPullRequest: {
+            ...issue,
+            __typename: 'Issue',
+            body: 'restricted',
+            labels: { totalCount: 0, nodes: [] },
+            comments: { totalCount: 0, nodes: [] },
+          },
+        },
+      },
+    }),
+  }));
+  const query = 'projects/default/github-item?kind=issue&repository=acme/widgets&number=7';
+  const switched = await f.request(query);
+  expect(switched.status).toBe(409);
+  expect(JSON.stringify(switched.body)).not.toContain('restricted');
+  viewer = '101';
+  owner = 'other';
+  expect((await f.request(query)).status).toBe(409);
+  owner = 'acme';
+  expect((await f.request(query + '&expectedViewer=202')).status).toBe(409);
+  expect((await f.request(query + '&expectedViewer=101')).status).toBe(200);
+});
+
 it('loads an issue snapshot without starting a session or exposing a local path', async () => {
   const f = await fixture(false, async () => ({
     code: 0,
     stdout: JSON.stringify({
       data: {
+        viewer: { id: '101' },
         repository: {
+          nameWithOwner: 'acme/widgets',
           issueOrPullRequest: {
             ...issue,
             __typename: 'Issue',

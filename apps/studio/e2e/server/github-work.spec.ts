@@ -21,7 +21,28 @@ test.use({
           labels: { totalCount: 1, nodes: [{ name: 'bug' }] },
           comments: { totalCount: 0, nodes: [] },
         };
-        const detail = { ...item, __typename: 'Issue', body: 'Keep the receipt visible.' };
+        const detail = {
+          ...item,
+          __typename: 'Issue',
+          body: 'Keep the receipt visible.',
+          closedByPullRequestsReferences: {
+            totalCount: 2,
+            nodes: [
+              {
+                number: 28,
+                title: 'Update invoice',
+                repository: { nameWithOwner: 'team/' + project },
+                state: 'OPEN',
+              },
+              {
+                number: 28,
+                title: 'Vendor change',
+                repository: { nameWithOwner: 'other/api' },
+                state: 'OPEN',
+              },
+            ],
+          },
+        };
         const pr = {
           ...item,
           title: 'Review ' + project,
@@ -34,10 +55,25 @@ test.use({
           isDraft: false,
           reviewDecision: 'REVIEW_REQUIRED',
           reviewRequests: { nodes: [{ requestedReviewer: { login: 'me' } }] },
-          commits: { nodes: [{ commit: { statusCheckRollup: { state: 'FAILURE' } } }] },
+          commits: {
+            nodes: [{ commit: { oid: '1'.repeat(40), statusCheckRollup: { state: 'FAILURE' } } }],
+          },
         };
         const repository = query.includes('ContextPin')
-          ? { issueOrPullRequest: detail }
+          ? {
+              nameWithOwner: 'team/' + project,
+              issueOrPullRequest: args.includes('number=28')
+                ? {
+                    ...pr,
+                    number: 28,
+                    title: 'Update invoice',
+                    __typename: 'PullRequest',
+                    body: 'Leave totals alone.',
+                    prState: 'OPEN',
+                    files: { totalCount: 0, nodes: [] },
+                  }
+                : detail,
+            }
           : {
               nameWithOwner: 'team/' + project,
               items: {
@@ -116,6 +152,29 @@ test('searches across repos, returns to a saved issue view and starts with a pin
   await detail.getByRole('button', { name: 'Start conversation' }).click();
   await expect(page).toHaveURL(/\/sessions\/session_/);
   await expect(page.getByText(/Issue-17 Fix checkout/).first()).toBeVisible();
+  const urlOfDraft = page.url();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await nav.getByRole('link', { name: 'Issues', exact: true }).click();
+  await expect(search).toHaveValue('label:bug repo:team/web');
+  await hit.click();
+  await expect(detail.getByRole('link', { name: /Vendor change/ })).toHaveAttribute(
+    'href',
+    'https://github.com/other/api/pull/28',
+  );
+  await detail.getByRole('button', { name: /Update invoice/ }).click();
+  await expect(detail).toContainText('Leave totals alone.');
+  await expect(detail).toContainText('1111111');
+  await expect(detail).toContainText('Checks failed');
+  await detail.getByRole('button', { name: /Back to #17/ }).click();
+  await expect(detail).toContainText('Keep the receipt visible.');
+  await detail.getByRole('link', { name: /Unsent draft.*Fix checkout/ }).click();
+  await expect(page).toHaveURL(urlOfDraft);
+  await expect(page.getByText(/Issue-17 Fix checkout/).first()).toBeVisible();
+  await nav.getByRole('link', { name: 'Issues', exact: true }).click();
+  await search.clear();
+  await page.getByRole('button', { name: /Check delivery/ }).click();
+  await expect(detail).toContainText('Keep the receipt visible.');
+  await expect(detail.getByRole('link', { name: /Unsent draft/ })).toHaveCount(0);
   expect(corral.server.coordinator.listRuns()).toHaveLength(0);
   expect(corral.errors).toEqual([]);
 });
