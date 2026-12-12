@@ -5400,6 +5400,15 @@
     }
   },
   "Widgets": {
+    "scale": "막대 기준",
+    "fullWindow": "전체 창",
+    "inputOnly": "입력만",
+    "previousChange": "직전 요청 대비 {value}토큰",
+    "categoryDelta": "직전 요청 대비 {value}토큰",
+    "absentParts": "이번 요청에 없는 항목 {count}개",
+    "reportedByProvider": "공급자 보고",
+    "estimatedUse": "사용량 추정",
+    "useRecord": "사용량 기록",
     "runUnavailable": "실행 상태 확인 불가",
     "runLoading": "실행 상태 확인 중",
     "context": "컨텍스트",

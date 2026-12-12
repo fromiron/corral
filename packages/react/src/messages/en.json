@@ -5400,6 +5400,15 @@
     }
   },
   "Widgets": {
+    "scale": "Bar scale",
+    "fullWindow": "Full window",
+    "inputOnly": "Input only",
+    "previousChange": "Since previous request · {value} tokens",
+    "categoryDelta": "{value} tokens since previous request",
+    "absentParts": "{count, plural, one {# category not in this request} other {# categories not in this request}}",
+    "reportedByProvider": "Reported by provider",
+    "estimatedUse": "Estimated usage",
+    "useRecord": "Recorded usage",
     "runUnavailable": "Run state unavailable",
     "runLoading": "Loading run state",
     "context": "Context",

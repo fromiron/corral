@@ -31,13 +31,13 @@ const CATEGORIES = [
   'other',
 ] as const;
 const CATEGORY_FILL: Record<string, string> = {
-  messages: 'bg-primary',
-  system_prompt: 'bg-primary/65',
-  system_tools: 'bg-muted',
-  mcp_tools: 'bg-muted/65',
+  messages: 'bg-emphasis',
+  system_prompt: 'bg-foreground',
+  system_tools: 'bg-muted-foreground',
+  mcp_tools: 'bg-info',
   skills: 'bg-success',
   memory_files: 'bg-warning',
-  instructions: 'bg-foreground/75',
+  instructions: 'bg-emphasis/60',
   other: 'bg-foreground/45',
 };
 
@@ -144,7 +144,6 @@ export function ContextDetail({
   onNavigate?: () => void;
 }) {
   const t = useTranslations('Widgets');
-  const tc = useTranslations('Widgets.category');
   const { context } = model;
   const measured = context.tokens != null;
   const complete = context.coverage === 'request' && context.completeness === 'complete';
@@ -220,44 +219,29 @@ export function ContextDetail({
           ) : null}
         </div>
       ) : null}
-      <SegmentBar parts={context.parts} total={complete ? context.windowTokens : context.tokens} />
-      <ul className="flex flex-col gap-2">
-        {CATEGORIES.map((category) => {
-          const part = context.parts.find((item) => item.category === category);
-          return (
-            <li key={category} className="flex items-start justify-between gap-4 text-caption">
-              <span className="flex items-center gap-2">
-                <span
-                  aria-hidden="true"
-                  className={`size-2 shrink-0 rounded-sm ${part ? CATEGORY_FILL[category] : 'bg-border'}`}
-                />
-                {tc(category)}
-              </span>
-              <span className="max-w-44 text-right tabular-nums text-muted-foreground">
-                {part ? (
-                  `${number(part.tokens)}${part.omission ? ` · ${t('measurementPartial')}` : ''}`
-                ) : complete ? (
-                  t('notInRequest')
-                ) : (
-                  // The badge says the measurement is partial; each unmeasured row is a dash.
-                  <>
-                    <span aria-hidden="true">—</span>
-                    <span className="sr-only">{t('notMeasured')}</span>
-                  </>
-                )}
-              </span>
-            </li>
-          );
-        })}
-        {context.freeTokens != null ? (
-          <li className="mt-1 flex justify-between gap-3 border-t border-border/60 pt-2 text-caption text-muted-foreground">
-            <span>{t(context.freeTokens < 0 ? 'estimatedOverage' : 'estimatedRemaining')}</span>
-            <span className={`tabular-nums ${context.freeTokens < 0 ? 'text-warning' : ''}`}>
-              {number(Math.abs(context.freeTokens))}
-            </span>
-          </li>
-        ) : null}
-      </ul>
+      <ContextParts context={context} />
+      {context.providerInput != null ||
+      context.providerCacheRead != null ||
+      context.providerOutput != null ? (
+        <section className="grid gap-1 border-t border-border/60 pt-3 text-caption">
+          <h3 className="text-muted-foreground">
+            {t(
+              context.certainty === 'reported' && !model.simulated
+                ? 'reportedByProvider'
+                : context.certainty === 'estimated'
+                  ? 'estimatedUse'
+                  : 'useRecord',
+            )}
+          </h3>
+          <p className="tabular-nums">
+            {t('providerNumbers', {
+              input: context.providerInput == null ? '—' : number(context.providerInput),
+              cache: context.providerCacheRead == null ? '—' : number(context.providerCacheRead),
+              output: context.providerOutput == null ? '—' : number(context.providerOutput),
+            })}
+          </p>
+        </section>
+      ) : null}
       {model.attached?.length ? <AttachedReferences items={model.attached} /> : null}
       {model.simulated ||
       context.awaitingRefresh ||
@@ -290,20 +274,6 @@ export function ContextDetail({
           {t('outputReserve', { count: number(model.reserveTokens) })}
         </p>
       ) : null}
-      {context.providerInput != null ||
-      context.providerCacheRead != null ||
-      context.providerOutput != null ? (
-        <details className="text-caption text-muted-foreground">
-          <summary className="cursor-pointer rounded-sm py-1">{t('providerUsage')}</summary>
-          <p className="mt-1 tabular-nums">
-            {t('providerNumbers', {
-              input: context.providerInput == null ? '—' : number(context.providerInput),
-              cache: context.providerCacheRead == null ? '—' : number(context.providerCacheRead),
-              output: context.providerOutput == null ? '—' : number(context.providerOutput),
-            })}
-          </p>
-        </details>
-      ) : null}
       {model.compaction ? <CompactRequest compaction={model.compaction} /> : null}
       <RunLink
         model={model}
@@ -312,6 +282,124 @@ export function ContextDetail({
         {t('contextDetails')}
         <ArrowRight size={14} />
       </RunLink>
+    </div>
+  );
+}
+function ContextParts({ context }: { context: ChatWidgetModel['context'] }) {
+  const t = useTranslations('Widgets');
+  const categoryName = useTranslations('Widgets.category');
+  const locale = useLocale();
+  const [inputOnly, setInputOnly] = useState(false);
+  const { tokens, windowTokens, delta } = context;
+  const full = context.coverage === 'request' && context.completeness === 'complete';
+  const scale =
+    full &&
+    context.measurementStage === 'payload' &&
+    !!windowTokens &&
+    !!tokens &&
+    context.parts.every((part) => !part.omission) &&
+    context.parts.reduce((sum, p) => sum + p.tokens, 0) === tokens;
+  const fit = scale && inputOnly;
+  const measures = new Map(context.parts.map((part) => [part.category, part]));
+  const shown = CATEGORIES.filter((key) => !full || measures.has(key) || delta?.parts[key]);
+  const absent = CATEGORIES.filter((key) => !shown.includes(key));
+  const parts = shown.flatMap((key) => measures.get(key) ?? []);
+  const signed = (value: number) => value.toLocaleString(locale, { signDisplay: 'exceptZero' });
+  return (
+    <div className="grid min-w-0 gap-2.5 text-caption">
+      {scale ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <fieldset aria-label={t('scale')} className="flex items-center gap-0.5">
+            {([false, true] as const).map((input) => (
+              <Button
+                key={String(input)}
+                variant="ghost"
+                size="compact"
+                className="px-2 aria-pressed:bg-foreground/[0.08] aria-pressed:text-foreground"
+                aria-pressed={fit === input}
+                onClick={() => setInputOnly(input)}
+              >
+                {t(input ? 'inputOnly' : 'fullWindow')}
+              </Button>
+            ))}
+          </fieldset>
+          {delta ? (
+            <span className="text-muted-foreground tabular-nums">
+              {t('previousChange', { value: signed(delta.tokens) })}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+      <SegmentBar parts={parts} total={fit ? tokens : full ? windowTokens : tokens} />
+      <ul className="grid min-w-0 gap-2">
+        {shown.map((category) => {
+          const part = measures.get(category);
+          const diff = delta?.parts[category];
+          return (
+            <li
+              key={category}
+              className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-0.5"
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <span
+                  aria-hidden="true"
+                  className={`size-2 shrink-0 rounded-sm ${part ? CATEGORY_FILL[category] : 'bg-border'}`}
+                />
+                {categoryName(category)}
+              </span>
+              <span className="ml-auto flex max-w-full flex-wrap items-baseline justify-end gap-x-2 text-right tabular-nums">
+                {diff ? (
+                  <span
+                    className="text-muted-foreground"
+                    title={t('categoryDelta', { value: signed(diff) })}
+                  >
+                    <span aria-hidden>{signed(diff)}</span>
+                    <span className="sr-only">{t('categoryDelta', { value: signed(diff) })}</span>
+                  </span>
+                ) : null}
+                {fit && tokens && part ? (
+                  <span className="min-w-10 text-muted-foreground">
+                    {(part.tokens / tokens).toLocaleString(locale, {
+                      style: 'percent',
+                      maximumFractionDigits: 1,
+                    })}
+                  </span>
+                ) : null}
+                <span className={part ? 'min-w-10' : 'text-muted-foreground'}>
+                  {part ? (
+                    `${number(part.tokens)}${part.omission ? ` · ${t('measurementPartial')}` : ''}`
+                  ) : full ? (
+                    t('notInRequest')
+                  ) : (
+                    <>
+                      <span aria-hidden>—</span>
+                      <span className="sr-only">{t('notMeasured')}</span>
+                    </>
+                  )}
+                </span>
+              </span>
+            </li>
+          );
+        })}
+        {context.freeTokens != null ? (
+          <li className="mt-1 flex justify-between gap-3 border-t border-border/60 pt-2 text-muted-foreground">
+            <span>{t(context.freeTokens < 0 ? 'estimatedOverage' : 'estimatedRemaining')}</span>
+            <span className={`tabular-nums ${context.freeTokens < 0 ? 'text-warning' : ''}`}>
+              {number(Math.abs(context.freeTokens))}
+            </span>
+          </li>
+        ) : null}
+      </ul>
+      {absent.length ? (
+        <details className="text-muted-foreground">
+          <summary className="cursor-pointer rounded-sm py-1">
+            {t('absentParts', { count: absent.length })}
+          </summary>
+          <p className="mt-1 leading-relaxed">
+            {absent.map((key) => categoryName(key)).join(' · ')}
+          </p>
+        </details>
+      ) : null}
     </div>
   );
 }
