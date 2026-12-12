@@ -553,7 +553,7 @@ function ExtensionPrompt({
               disabled={busy || (request.kind === 'select' && !value)}
               onClick={() => void answer(value)}
             >
-              {t('sendAnswer')}
+              {t('sendExtensionAnswer')}
             </Button>
           ) : null}
         </RequestCardFoot>
@@ -1065,7 +1065,13 @@ function UserQuestionPrompt({
                 disabled={busy || reading || (!unconfirmed && !validUserAnswers(request, answers))}
                 onClick={() => void submit()}
               >
-                {t(unconfirmed ? 'answerCheckReceipt' : 'sendAnswer')}
+                {t(
+                  unconfirmed
+                    ? 'answerCheckReceipt'
+                    : asRequest
+                      ? 'sendAnswerAsRequest'
+                      : 'sendAnswer',
+                )}
               </Button>
             )}
           </RequestCardFoot>

@@ -619,7 +619,7 @@ test.describe('advice a role never read', () => {
     await expect(lastRunSucceeded(page)).toBeVisible({ timeout: 30_000 });
     const row = page.locator('[data-chat-item]').last();
     await expect(row.locator('[data-chat-part="head"]')).not.toContainText(/Cancelled|Stopped/);
-    await expect(row).not.toContainText(/Partial result|Retry request/);
+    await expect(row).not.toContainText(/Partial result|Run original request again/);
     await expect(activityLine(page)).not.toContainText(
       /unconfirmed outcome|usage was not reported/,
     );

@@ -83,7 +83,8 @@ function firstLineOfStartingRequest(entries: readonly Asked[], runId: string) {
 type Asked = Pick<SessionEntry, 'runId' | 'intent' | 'text'> &
   Partial<Pick<SessionEntry, 'createdAt' | 'state'>>;
 
-const ACCEPTED_LATER = (entry: Asked, askedAt: string) =>
+const acceptedAfterQuestion = (entry: Asked, runId: string, askedAt: string) =>
+  entry.runId !== runId &&
   entry.intent !== 'steer' &&
   entry.createdAt !== undefined &&
   Date.parse(entry.createdAt) > Date.parse(askedAt) &&
@@ -171,7 +172,8 @@ export function PendingTray({
         leftOpenRunId
           ? {
               runId: leftOpenRunId,
-              answeredAfter: (askedAt) => asked.some((entry) => ACCEPTED_LATER(entry, askedAt)),
+              answeredAfter: (askedAt) =>
+                asked.some((entry) => acceptedAfterQuestion(entry, leftOpenRunId, askedAt)),
             }
           : null,
       ),
