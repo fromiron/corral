@@ -118,7 +118,7 @@ export function ComposerInput({
   /** The send key the person chose (Settings › General). */
   sendKey: Preferences['sendKey'];
   /** One of the three send keys was pressed (features/composer-flow.md "전송"). */
-  onSend: (role: 'send' | 'interrupt' | 'queue') => void;
+  onSend: (role: 'send' | 'interrupt' | 'queue' | 'join') => void;
   commands: AppCommand[];
   searchMentions: (query: string) => Promise<MentionSearch>;
   sources?: ComposerSources | undefined;
@@ -525,6 +525,10 @@ export function ComposerInput({
         }}
         onKeyDown={(e) => {
           if (composing.current || e.nativeEvent.isComposing || e.keyCode === 229) return;
+          if (e.repeat && sendKeyRole(e, sendKey)) {
+            e.preventDefault();
+            return;
+          }
           if (open && !e.ctrlKey && !e.metaKey && !e.altKey) {
             if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && count) {
               e.preventDefault();

@@ -675,9 +675,9 @@ it('names the selected run and role for an instruction', async () => {
   expect(f.container.querySelector('[data-testid="composer-destination"]')?.textContent).toBe(
     'Send to: Run #2 · Writer · Join',
   );
-  expect(
-    f.container.querySelector('[data-slot="composer-target"]')?.getAttribute('aria-label'),
-  ).toBe(messages.Composer.targetLabel.replace('{name}', 'Writer'));
+  expect(f.container.querySelector('[data-slot="composer-target"]')?.textContent).toContain(
+    'Join · Writer',
+  );
   expect(
     [...f.container.querySelectorAll('button')].some(
       (node) => node.getAttribute('aria-label') === messages.Sessions.intentLabel,
@@ -1205,14 +1205,14 @@ it('removing a queued request records that the person removed it', async () => {
   });
 });
 
-it('shows the send keys on the tool line, never a send mode to choose first', async () => {
+it('describes the available shortcuts without requiring a send mode first', async () => {
   const keys = (container: HTMLElement) =>
     container.querySelector('[data-slot="composer-keys"]')?.textContent ?? '';
   const sessionId = 'idle_intent';
   const finished = { ...active, runId: 'finished', sessionId, status: 'succeeded' as const };
   const f = await mount(sessionId, null, [], [finished]);
   const line = f.container.querySelector('[data-slot="composer-notes"]');
-  // Idle, every key sends a new request: the status line names nothing, and no key line repeats
+  // Idle, Send starts a new request: the status line names nothing, and no key line repeats
   // what Send's own name says.
   expect(line?.textContent).not.toContain(messages.Sessions.intent.next);
   expect(f.container.querySelector('[data-slot="composer-keys"]')).toBeNull();

@@ -1789,6 +1789,7 @@
       "editor": "Crew editor"
     },
     "interrupt": "Interrupt the running response with a request",
+    "joinRun": "Join the current run without interrupting",
     "queueNext": "Send a request for after the run"
   },
   "TeamAssistant": {
@@ -3268,6 +3269,10 @@
     "retryResult": "Try again",
     "teamActivity": "Team activity",
     "moreResults": "Show {count} earlier runs",
+    "followUp": "When a run is active",
+    "followUpJoin": "Join current run",
+    "followUpQueue": "Queue for next run",
+    "followUpHint": "For new drafts. Join {join} · Queue {queue} · Interrupt {interrupt}",
     "sendKey": "Send with",
     "sendEnter": "Enter",
     "sendModEnter": "Ctrl/⌘ + Enter",
@@ -3333,6 +3338,7 @@
       "next": "Send to: new run in this conversation · new request",
       "queue": "Send to: after the current run in this conversation · next request",
       "steer": "Send to: Run #{number} · {name} · Join",
+      "interrupt": "Send to: Run #{number} · {name} · Interrupt",
       "steerUnavailable": "Join {name} · target unavailable",
       "explain": "Send to: new run about the latest result · question"
     },
@@ -3585,8 +3591,15 @@
       "queue": "Next",
       "meeting": "Send"
     },
+    "changeSend": "Change",
+    "changeSendLabel": "Change how to send this draft",
+    "thisMessage": "This message only",
+    "queueOptions": "Next request settings",
+    "queueDestination": "Queue for next run",
+    "interruptUnavailable": "Can’t interrupt right now. Your draft wasn’t sent.",
     "sendMenu": "Send as",
     "targetLabel": "Send to {name}",
+    "readAfterDecision": "Read after decision",
     "targetAwaiting": "{name} · read after the decision",
     "targetNone": "No role can be joined now",
     "lowered": "This role cannot be interrupted now; the message is read at its next request.",

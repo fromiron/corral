@@ -1057,6 +1057,7 @@ export function ShortcutTable({ editable = false }: { editable?: boolean }) {
       rows: local([
         'send',
         'interrupt',
+        'joinRun',
         'queueNext',
         'newline',
         'recall',

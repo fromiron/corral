@@ -10,7 +10,7 @@ export function useAnswerSender(deps: OwnSendDeps & { unconfirmed: string }): An
     const answer: AnswerAsRequest = async (requestId, text, answerLayout) => {
       const outcome = await own.send(`answer:${requestId}`, false, async () => {
         const now = latest.current;
-        const how = now.how('send');
+        const how = now.how('queue');
         if ((how.intent !== 'next' && how.intent !== 'queue') || now.unavailable(how.intent, false))
           return { kind: 'refused' as const, reason: now.refusalText('other') };
         return {

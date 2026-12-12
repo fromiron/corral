@@ -288,17 +288,12 @@ export function MeetingSend({
   const toInput = () => backToInput(input);
   const meeting: SendTarget = {
     badge: null,
-    row: 'meeting',
-    keys: { send: 'meeting', interrupt: 'meeting', queue: 'meeting' },
-    // Send sends to the meeting and says nothing more than its name.
     meaning: t('send'),
-    // Every key sends the same, so there is no send menu; its place is kept, and Send stands
-    // where a conversation's does.
-    menu: (
-      <span aria-hidden="true" data-slot="composer-send-menu-place" className="size-7 shrink-0" />
-    ),
+    menu: null,
     sendDisabled: held || !text.trim(),
-    send: () => void submit(),
+    send: (role) => {
+      if (role !== 'join') void submit();
+    },
   };
   return (
     <ComposerSurface.Shell>

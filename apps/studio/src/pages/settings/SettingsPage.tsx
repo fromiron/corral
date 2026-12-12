@@ -5,7 +5,7 @@ import { ShortcutTable } from '../../CommandPalette.tsx';
 import { DesktopAbout, DesktopWorkspace, desktop } from '../../desktop.tsx';
 import { LOCALES, useLocale } from '../../locale.tsx';
 import { useServices } from '../../services.tsx';
-import { formatChord, sendKeyLabel } from '../../shortcuts.ts';
+import { formatChord, sendKeyLabel, sendKeyLabels } from '../../shortcuts.ts';
 import {
   isProjectSection,
   type SettingsSection,
@@ -106,6 +106,7 @@ export function SettingsPage({
   const target = useSettingsRowTarget();
   const prefs = usePreferences();
   const { sendKey, notify, density } = prefs;
+  const followUpKeys = sendKeyLabels(sendKey, 'Enter');
   const { locale, setLocale } = useLocale();
   const { projectId: project } = useSettingsNavigation();
   // The personal theme editor opens in place of General, with its own head and scrolling body.
@@ -171,6 +172,28 @@ export function SettingsPage({
                 options={[
                   { value: 'enter', label: t('sendEnter') },
                   { value: 'mod-enter', label: t('sendModEnter') },
+                ]}
+              />
+            </section>
+
+            <section {...target('follow-up')} className="settings-row">
+              <div>
+                <h3>{t('followUp')}</h3>
+                <p>
+                  {t('followUpHint', {
+                    join: followUpKeys.join,
+                    queue: followUpKeys.queue,
+                    interrupt: followUpKeys.interrupt,
+                  })}
+                </p>
+              </div>
+              <Select
+                label={t('followUp')}
+                value={prefs.followUp}
+                onValueChange={(followUp) => changePreferences({ followUp })}
+                options={[
+                  { value: 'join', label: t('followUpJoin') },
+                  { value: 'queue', label: t('followUpQueue') },
                 ]}
               />
             </section>

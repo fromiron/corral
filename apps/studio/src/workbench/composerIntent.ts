@@ -6,13 +6,6 @@ import {
 import type { ExecutionView, RunProjection, SessionIntent } from '@corral/core';
 import { awaitsPerson } from '@corral/react';
 
-// How the composer sends (features/composer-flow.md "전송", "합류 대상"). Nothing running: every
-// key starts a new request. A run going: the send key joins the target execution (read at its
-// next model request), the interrupt key cuts its streaming response, Alt+Enter queues a next
-// request. The target is the execution writing the conversation's answer unless the person
-// picks another; a picked target is fixed once there is text, and if it can no longer take the
-// instruction, sending is blocked with the reason instead of quietly going elsewhere.
-
 export interface IntentLock {
   intent: SessionIntent;
   /** The execution an instruction is for; null for other intents. */
@@ -31,8 +24,7 @@ export type SendKind = 'new' | 'join' | 'interrupt' | 'queue';
 /** A send the person picks once: `/steer`, `/interrupt`, `/next` or the send menu. */
 export type SendChoice = 'join' | 'interrupt' | 'queue';
 
-/** The composer's three send keys: send, interrupt, and Alt+Enter. */
-export type SendKeyRole = 'send' | 'interrupt' | 'queue';
+export type SendKeyRole = 'send' | SendChoice;
 
 /** The rows of the send table, and a fixed target that cannot take its instruction. */
 export type Situation = 'idle' | 'join' | 'joinOnly' | 'awaiting' | 'noTarget' | 'blocked';
@@ -48,20 +40,13 @@ export interface SteerTarget {
   awaiting: boolean;
 }
 
-const SEND_KEYS: Record<Exclude<Situation, 'blocked'>, Record<SendKeyRole, SendKind>> = {
-  idle: { send: 'new', interrupt: 'new', queue: 'new' },
-  join: { send: 'join', interrupt: 'interrupt', queue: 'queue' },
-  joinOnly: { send: 'join', interrupt: 'join', queue: 'queue' },
-  awaiting: { send: 'join', interrupt: 'join', queue: 'queue' },
-  noTarget: { send: 'queue', interrupt: 'queue', queue: 'queue' },
-};
-
-/** The key each one-time choice stands for. */
-export const CHOICE_KEY: Record<SendChoice, SendKeyRole> = {
-  join: 'send',
-  interrupt: 'interrupt',
-  queue: 'queue',
-};
+export function menuSends(situation: Situation): Record<SendChoice, boolean> {
+  return {
+    join: situation === 'join' || situation === 'joinOnly' || situation === 'awaiting',
+    interrupt: situation === 'join',
+    queue: situation !== 'idle',
+  };
+}
 
 export interface ResolvedIntent {
   situation: Situation;
@@ -70,8 +55,6 @@ export interface ResolvedIntent {
   blocked: Blocked;
   /** What each key sends now. */
   keys: Record<SendKeyRole, SendKind>;
-  /** What each key sends before a one-time choice; the send menu's sends follow these. */
-  base: Record<SendKeyRole, SendKind>;
 }
 
 export function resolveIntent({
@@ -81,6 +64,7 @@ export function resolveIntent({
   chosenTarget,
   lock,
   chosen,
+  followUp = 'join',
 }: {
   /** This session's run is going (an instruction can still reach it). */
   running: boolean;
@@ -94,19 +78,24 @@ export function resolveIntent({
   lock: IntentLock | null;
   /** A send picked for the next send only. */
   chosen: SendChoice | null;
+  followUp?: 'join' | 'queue';
 }): ResolvedIntent {
   const resolved = (
     situation: Situation,
     target: string | null,
     blocked: Blocked,
-    base: Record<SendKeyRole, SendKind>,
-  ): ResolvedIntent => ({
-    situation,
-    target,
-    blocked,
-    base,
-    keys: chosen ? { ...base, send: base[CHOICE_KEY[chosen]] } : base,
-  });
+  ): ResolvedIntent => {
+    const queue = running ? 'queue' : 'new';
+    const normal =
+      blocked || lock?.intent === 'steer' ? 'join' : !running || !target ? queue : followUp;
+    const send = chosen === 'queue' ? queue : (chosen ?? normal);
+    return {
+      situation,
+      target,
+      blocked,
+      keys: { send, join: 'join', interrupt: 'interrupt', queue },
+    };
+  };
   const situationOf = (target: SteerTarget): Exclude<Situation, 'blocked' | 'idle' | 'noTarget'> =>
     target.awaiting ? 'awaiting' : target.interruptible ? 'join' : 'joinOnly';
 
@@ -114,24 +103,20 @@ export function resolveIntent({
     const fixed = running ? targets.find((item) => item.id === lock.target) : undefined;
     if (fixed) {
       const situation = situationOf(fixed);
-      return resolved(situation, fixed.id, null, SEND_KEYS[situation]);
+      return resolved(situation, fixed.id, null);
     }
     // Blocked: the fixed instruction goes nowhere else. Only an explicit other send leaves it,
     // and with no run going that send is a new request.
-    return resolved('blocked', lock.target, running ? 'target' : 'run', {
-      send: 'join',
-      interrupt: 'join',
-      queue: running ? 'queue' : 'new',
-    });
+    return resolved('blocked', lock.target, running ? 'target' : 'run');
   }
-  if (!running) return resolved('idle', null, null, SEND_KEYS.idle);
+  if (!running) return resolved('idle', null, null);
   const target =
     targets.find((item) => item.id === chosenTarget) ??
     targets.find((item) => item.id === lead) ??
     targets[0];
-  if (!target) return resolved('noTarget', null, null, SEND_KEYS.noTarget);
+  if (!target) return resolved('noTarget', null, null);
   const situation = situationOf(target);
-  return resolved(situation, target.id, null, SEND_KEYS[situation]);
+  return resolved(situation, target.id, null);
 }
 
 /** The session entry intent and instruction delivery of a send. */

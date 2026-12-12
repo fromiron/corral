@@ -220,9 +220,7 @@ test.describe('sending while a run goes', () => {
       expect(corral.errors).toEqual([]);
     });
 
-  // The key line shows whole or not at all, and the tool line keeps one line: where room runs
-  // short the folder notice gives way first, so all three keys fit at both widths.
-  test('the three keys show whole on one tool line at 1280 and 760, in English and Korean', async ({
+  test('one destination and one Send; shortcuts stay in Change at 1280, 760 and 390', async ({
     page,
     corral,
   }) => {
@@ -248,47 +246,24 @@ test.describe('sending while a run goes', () => {
           await page.evaluate(() => localStorage.setItem('corral:locale', 'ko'));
           await page.reload();
         }
-        for (const width of [1280, 760]) {
+        await page.locator('[data-slot="composer-host"] textarea').fill('Also check the logs');
+        const change = page.locator('[data-slot="composer-send-menu"]');
+        const target = page.locator('[data-slot="composer-route"]');
+        for (const width of [1280, 760, 390]) {
           await page.setViewportSize({ width, height: 800 });
-          await expect(page.locator('[data-slot="composer-keys"]')).toContainText(interrupt);
-          await waitForStill(page);
-          const line = await page.evaluate(() => {
-            const keys = document.querySelector('[data-slot="composer-keys"]');
-            // The tool line: the nearest box holding both the keys and the send menu.
-            let row = keys?.parentElement ?? null;
-            while (row && !row.querySelector('[data-slot="composer-send-menu"]'))
-              row = row.parentElement;
-            if (!keys || !row) return null;
-            // The keys sit right before Send: nothing on the line follows them but Send.
-            const after = [...row.querySelectorAll('button')].filter(
-              (node) =>
-                keys.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING &&
-                node.getBoundingClientRect().width > 0,
-            );
-            if (after.length > 3) return { after: after.map((node) => node.ariaLabel) };
-            const box = keys.getBoundingClientRect();
-            const items = [...keys.querySelectorAll('[data-slot="composer-key"]')].map((node) =>
-              node.getBoundingClientRect(),
-            );
-            const tallest = Math.max(
-              ...[...row.querySelectorAll('button')].map(
-                (node) => node.getBoundingClientRect().height,
-              ),
-            );
-            return {
-              items: items.length,
-              whole: items.filter(
-                (item) =>
-                  item.width > 0 &&
-                  item.left >= box.left - 0.5 &&
-                  item.right <= box.right + 0.5 &&
-                  item.top >= box.top - 0.5 &&
-                  item.bottom <= box.bottom + 0.5,
-              ).length,
-              oneLine: row.getBoundingClientRect().height <= tallest + 1,
-            };
-          });
-          expect(line, `${locale} ${width}`).toEqual({ items: 3, whole: 3, oneLine: true });
+          await expect(change).toHaveAccessibleDescription(new RegExp(interrupt));
+          await expect(target).toBeVisible();
+          await expect(change.locator('svg')).toHaveCount(0);
+          await change.focus();
+          await page.keyboard.press('Enter');
+          const rows = page.getByRole('menuitemradio');
+          await expect(rows).toHaveCount(3);
+          for (const [index, key] of ['Alt+Shift+↵', 'Alt+↵', 'Ctrl+↵'].entries())
+            await expect(rows.nth(index)).toContainText(key);
+          await page.keyboard.press('Escape');
+          await expect(page.locator('[data-slot="composer-host"] textarea')).toBeFocused();
+          const whole = await target.evaluate((node) => node.scrollWidth <= node.clientWidth);
+          expect(whole, `${locale} ${width}`).toBe(true);
         }
       }
     } finally {
