@@ -11,12 +11,14 @@ Corral은 명세 우선(spec-driven)으로 개발한다. **이 디렉터리가 �
 | 제품 범위·기본 흐름·비협상 항목 | [product.md](product.md), [constitution.md](constitution.md) |
 | 제품·Reins·사용량·보안 상세 | [product-contract.md](product-contract.md) |
 | 상태 소유·실행·취소·파일 효과 | [architecture.md](architecture.md), [execution-and-safety.md](execution-and-safety.md), [technical-design.md](technical-design.md) |
+| 전역 GitHub 이슈·PR과 저장한 보기 | [features/github-work.md](features/github-work.md) |
 | 프로젝트·세션·컴포저·편집기·Git·터미널 | [workbench.md](workbench.md) |
 | 작업 사본 회수·자동 정리 설정 | [작업 사본 정리](features/worktree-cleanup.md) |
 | 대화의 입력·전송·활동 바·응답 자리·튐 없는 본문 | [features/composer-flow.md](features/composer-flow.md), [features/presence.md](features/presence.md), [features/reply-citation.md](features/reply-citation.md) |
 | 권한 칩·새 대화의 기본값·허용 근거·대화 동안 허용한 것·되돌릴 지점이 없는 호출 | [features/permission-surface.md](features/permission-surface.md) |
 | 서버 재시작·일시 장애 뒤 이어지는 작업과 원래 실행의 기록 | [features/interrupted-work.md](features/interrupted-work.md) |
 | 정해진 시각에 요청을 되풀이해 보내기와 회차 기록 | [features/scheduled-runs.md](features/scheduled-runs.md) |
+| 작업 공간의 비용·토큰·한도 | [features/usage-overview.md](features/usage-overview.md) |
 | 사용 한도로 실패한 요청을 한도가 풀린 뒤 다시 보내기 | [features/usage-limit-resend.md](features/usage-limit-resend.md) |
 | 대화의 명령에 비밀 환경 변수 전달 | [features/secret-requests.md](features/secret-requests.md) |
 | 공급자 인계·로컬 CLI 대화 가져오기 | [features/provider-handoff-import.md](features/provider-handoff-import.md) |

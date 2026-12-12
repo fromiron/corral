@@ -1,7 +1,7 @@
 import { type MeetingConfig, MeetingState } from '@corral/contracts';
 import { FakeClock } from '@corral/testkit';
 import { describe, expect, it, vi } from 'vitest';
-import { createKeyValueCorralRepository } from '../src/index.ts';
+import { createKeyValueCorralRepository, decisionBrief, decisionSections } from '../src/index.ts';
 import {
   activeMeetingDecision,
   MeetingDecisionsService,
@@ -28,6 +28,25 @@ const content = {
   actions: ['Keep the service', 'Check latency'],
   rejectedAlternatives: ['Split services'],
 };
+it('keeps user wording while omitting only empty handoff sections, including on an older saved brief', () => {
+  const original = decisionBrief({ ...content, risks: ['(none recorded)'], evidence: [] });
+  expect(original).toContain('Risks\n- (none recorded)');
+  expect(original).not.toContain('Selected evidence');
+  const legacy = original.replace(
+    'Next actions\n',
+    'Selected evidence\n(none recorded)\n\nNext actions\n',
+  );
+  const view = decisionSections(legacy);
+  expect(view).toEqual(decisionSections(original));
+  expect(view?.sections.find((s) => s.field === 'risks')?.lines).toEqual(['(none recorded)']);
+  expect(view?.sections.find((s) => s.field === 'rejectedAlternatives')?.lines).toEqual([
+    'Split services',
+  ]);
+  expect(
+    decisionSections(decisionBrief({ ...content, goal: 'Two lines\nDo not truncate' })),
+  ).toBeNull();
+  expect(decisionSections(original + '\n\nUnexpected text')).toBeNull();
+});
 const document = {
   issues: ['Split the service?'],
   claims: [{ roundId: 'r1', participantId: 'a', text: 'Keep one service.' }],

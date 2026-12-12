@@ -438,7 +438,7 @@ describe('direct folder file access', () => {
       expect(filePaths(listed)).not.toContain('outside/secret.txt');
       expect(await s.call('read_file', { path: 'a.txt' })).toMatchObject({ text: 'needle\n' });
       const found = await s.call('list_files', { query: 'needle' });
-      expect(found.files).toEqual([{ path: 'a.txt', bytes: 7 }]);
+      expect(found.files).toEqual([{ path: 'a.txt', bytes: 7, match: { line: 1, offset: 0 } }]);
       expect((await s.call('list_files', { query: 'secret' })).files).toEqual([]);
       const folderName = s.root.split('/').at(-1) ?? 'missing';
       for (const path of ['../secret.txt', '/etc/passwd', 'outside/secret.txt', 'linked.txt']) {

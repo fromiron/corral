@@ -13,6 +13,8 @@ import {
   emptyCompletionBoundary,
   encodeCompletionCursor,
   laterCompletionBoundary,
+  type SessionLocation,
+  type SessionNavigation,
 } from '@corral/core';
 import { type Db, publishedWorkSessions } from '@corral/storage-sqlite';
 
@@ -34,6 +36,67 @@ export class ConversationSignals {
   constructor(db: Db, clock: Clock) {
     this.db = db;
     this.clock = clock;
+  }
+
+  inventory() {
+    return this.db
+      .prepare<[], SessionLocation>(`
+   SELECT s.id AS sessionId,s.project_id AS projectId
+   FROM ${publishedWorkSessions} s JOIN projects p ON p.id=s.project_id
+   WHERE p.deleted_at IS NULL`)
+      .all();
+  }
+
+  navigation(): SessionNavigation[] {
+    const seen = new Map(this.rows(null, null, true).map((s) => [s.sessionId, s.readState]));
+    type Row = SessionLocation & {
+      revision: number;
+      title: string;
+      objective: string;
+      autoTitle: number;
+      pinned: number;
+      updatedAt: string;
+      meeting: number;
+      parentSessionId: string | null;
+      delegation: string | null;
+      triage: string | null;
+      hasContent: number;
+      pending: string | null;
+    };
+    const rows = this.db
+      .prepare<[], Row>(`
+     SELECT s.id AS sessionId, s.project_id AS projectId,s.title,s.objective,s.revision,s.auto_title AS autoTitle,
+       s.updated_at AS updatedAt,s.pinned,s.meeting_json IS NOT NULL AS meeting,s.parent_session_id AS parentSessionId,
+       s.delegation_origin_json AS delegation,s.triage_json AS triage,
+       (length(s.objective)>0 OR s.meeting_json IS NOT NULL OR json_array_length(s.entries_json)>0
+         OR coalesce((SELECT json_extract(origin_json,'$.messageCount') FROM imported_cli_sessions WHERE session_id=s.id),0)>0) AS hasContent,
+       CASE WHEN s.auto_start THEN (
+        SELECT json_group_array(CASE WHEN json_extract(e.value,'$.state')='queued' THEN NULL ELSE json_extract(e.value,'$.runId') END)
+        FROM json_each(s.entries_json) e
+        WHERE json_extract(e.value,'$.state')='queued' OR
+          (json_extract(e.value,'$.state')='started' AND json_extract(e.value,'$.runId') IS NOT NULL)
+       ) END AS pending
+     FROM ${publishedWorkSessions} s WHERE ${listedSession}
+     ORDER BY s.pinned DESC,s.updated_at DESC,s.id`)
+      .all();
+    return rows.map(
+      ({ meeting, pinned, autoTitle, hasContent, delegation, triage, pending, ...row }) => {
+        const running: (string | null)[] = pending ? JSON.parse(pending) : [];
+        return {
+          ...row,
+          meeting: Boolean(meeting),
+          pinned: Boolean(pinned),
+          autoTitle: Boolean(autoTitle),
+          hasContent: Boolean(hasContent),
+          archivedAt: null,
+          delegationOrigin: delegation ? JSON.parse(delegation) : null,
+          ...(triage ? { triage: JSON.parse(triage) } : {}),
+          queued: running.includes(null),
+          started: running.filter((id) => id !== null),
+          readState: seen.get(row.sessionId),
+        };
+      },
+    );
   }
 
   rows(

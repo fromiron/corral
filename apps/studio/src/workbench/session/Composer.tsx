@@ -69,6 +69,7 @@ import { useComposerSources } from '../conversationToolsData.ts';
 import { type CrewSelection, savedCrew, useCrewSelection } from '../crewSelection.ts';
 import type { FileReference } from '../FilePanel.tsx';
 import { FileDropContext, useFileDropArea } from '../fileDrop.ts';
+import { useFirstSend } from '../firstRequest.ts';
 import { StopCommandContext } from '../panel/runHeadControls.ts';
 import { usePreferences } from '../preferences.ts';
 import {
@@ -301,7 +302,8 @@ function SessionComposer({
   const [autoModelOpen, setAutoModelOpen] = useState(false);
   const [modelsOpen, setModelsOpen] = useState(false);
   // UX-06: which model each role uses, and whether it is connected.
-  const profiles = useModelProfiles();
+  const profileRead = useModelProfiles(true);
+  const profiles = profileRead === 'failed' ? null : profileRead;
   const failed = (message: string) => t('failed', { message });
   const {
     autoChoice,
@@ -612,6 +614,47 @@ function SessionComposer({
     }
     if (outcome.startedRunId) onRunStarted?.(outcome.startedRunId);
   };
+
+  const first = useTranslations('FirstRequest');
+  useFirstSend({
+    router,
+    session,
+    folder,
+    model: autoChoice,
+    profile: profiles?.find((p) => p.profileId === autoChoice.modelProfile),
+    permission: permission.mode,
+    text,
+    attachments,
+    ready:
+      (!live || profileRead !== null) &&
+      (mode === 'browser' || folder.access !== 'unknown' || Boolean(folder.failed)) &&
+      (permission.mode !== null || permission.unread),
+    blocked: !!(
+      busy ||
+      going ||
+      active ||
+      intent !== 'next' ||
+      admission.busy ||
+      permission.unread ||
+      permission.saving ||
+      folder.failed ||
+      folder.access === 'copy' ||
+      (folder.git && workPlace !== 'worktree') ||
+      autoChoice.externalAgent ||
+      session.advisor ||
+      (profileRead === 'failed' && live) ||
+      teamMode !== 'none' ||
+      draft.skill ||
+      images.length ||
+      references.length ||
+      text.trimStart().startsWith('/')
+    ),
+    hold: () => setNotice(first('hold')),
+    send: () => {
+      if (unavailable) setNotice(first('hold'));
+      else void send('send');
+    },
+  });
 
   // Browser annotation reads the draft's side (features/browser-annotate.md 계약): its counts
   // against the limits and whether the send key would carry an image now.

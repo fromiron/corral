@@ -959,7 +959,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
             name === 'run_check'
               ? 'Run a selected registered check against a frozen copy. Corral may request permission for this exact launch. Read state, verdict and stale separately; a stale or inconclusive report does not prove a pass.'
               : name === 'lsp_query'
-                ? 'Query a selected language server for diagnostics, definition, references, rename or code_actions. Positions are zero-based UTF-16. Corral may request launch permission. Rename/code actions only create immutable proposals; the user must review and apply them after the run ends. Results include file hashes; use read_file before other edits.'
+                ? 'Query a selected language server. symbols (optional name query) gives declaration ranges [offset,endOffset) for read_file and zero-based UTF-16 positions for definition or references. Also supports diagnostics. Launch may require approval. rename and code_actions only propose edits for user review after the run. Read files before editing.'
                 : TOOL_TEXT[name],
           parameters:
             name === 'lsp_query' || name === 'run_check'

@@ -95,6 +95,78 @@ it('preserves fresh tool evidence and compacts an oversized first input', () => 
   ).toEqual({ start: 0, end: 0 });
 });
 
+it('retains middle failures and unresolved command or check evidence after another turn', () => {
+  const text = 'a'.repeat(5000) + 'ONLY_DIAGNOSTIC' + 'b'.repeat(5500);
+  for (const [toolName, isError, details] of [
+    ['run_command', false, { state: 'failed', exitCode: 2 }],
+    ['run_command', false, { state: 'uncertain', exitCode: null }],
+    ['run_check', false, { state: 'completed', exitCode: 0, verdict: 'fail' }],
+    ['run_check', false, { state: 'completed', exitCode: 0, verdict: 'pass', stale: true }],
+    ['read_file', true, {}],
+  ] as const) {
+    const result = {
+      role: 'toolResult' as const,
+      toolCallId: 'session_tool',
+      toolName,
+      isError,
+      timestamp: 1,
+      content: [{ type: 'text' as const, text }],
+      details: { ...details, contextSource: { toolCallId: 'host_tool' } },
+    };
+    const ctx: Context = { messages: [result, fauxAssistantMessage('Continue.')] };
+    expect(pruneToolResults(ctx).messages[0]).toBe(result);
+  }
+});
+
+it('only folds another complete observation of the exact same read range and attempt', () => {
+  const text = '😀'.repeat(1800);
+  const first = {
+    path: 'source.ts',
+    sha256: 'a'.repeat(64),
+    offset: 125,
+    nextOffset: 1925,
+    totalCharacters: 4050,
+    complete: false,
+    text,
+    contextSource: { toolCallId: 'host_1', scope: 'same' },
+  };
+  const read = (details: typeof first, toolCallId: string) => ({
+    role: 'toolResult' as const,
+    toolName: 'read_file',
+    toolCallId,
+    isError: false,
+    timestamp: 1,
+    content: [{ type: 'text' as const, text: JSON.stringify(details) }],
+    details,
+  });
+  const prior = read(first, 'pi_1');
+  const next = { ...first, contextSource: { toolCallId: 'host_2', scope: 'same' } };
+  const turn = fauxAssistantMessage('Read again.');
+  for (const change of [
+    { path: 'other.ts' },
+    { offset: 10 },
+    { nextOffset: 155 },
+    { sha256: 'b'.repeat(64) },
+    { text: '?' + text },
+    { contextSource: { toolCallId: 'host_2', scope: 'other' } },
+  ]) {
+    const ctx: Context = { messages: [prior, turn, read({ ...next, ...change }, 'pi_2')] };
+    expect(pruneToolResults(ctx).messages[0]).toBe(prior);
+  }
+  const newest = read(next, 'pi_2');
+  const ctx: Context = { messages: [prior, turn, newest] };
+  const reduced = pruneToolResults(ctx);
+  expect(reduced.messages[2]).toBe(newest);
+  expect(reduced.messages[1]).toBe(turn);
+  expect(reduced.messages[0]).toMatchObject({
+    toolCallId: 'pi_1',
+    content: [{ type: 'text', text: expect.stringContaining('host_1') }],
+  });
+  expect(measureContext(reduced)).toBeLessThan(measureContext(ctx));
+  expect(pruneToolResults(reduced)).toEqual(reduced);
+  expect(ctx.messages[0]).toBe(prior);
+});
+
 it('reports parent questions already present in current host state', () => {
   const question = {
     questionId: 'question_1',

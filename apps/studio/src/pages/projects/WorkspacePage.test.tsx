@@ -487,6 +487,9 @@ it('puts the setup actions beside the start and keeps the sample in an archived 
     (node) => node.getAttribute('aria-label') ?? node.textContent,
   );
   expect(names).toEqual([
+    messages.Composer.attachText,
+    messages.FirstRequest.open,
+    messages.Sessions.send,
     'New conversation',
     messages.Workspace.newConversationMenu,
     messages.Sessions.connectModel,

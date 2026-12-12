@@ -1,6 +1,5 @@
 import { ApiError, type FileChangeView, type VerificationResultView } from '@corral/client';
 import {
-  type MeetingHandoffReceipt,
   type ProofBriefView,
   type ReviewGuideView,
   TERMINAL_RUN_STATUSES,
@@ -97,7 +96,6 @@ const AnswerBlocks = lazy(() =>
 export function ProofBrief({
   brief,
   reports,
-  meetings,
   scenarios,
   imageUrl,
   onCapture,
@@ -118,7 +116,6 @@ export function ProofBrief({
   fileLink?: ((path: string) => ReactElement) | undefined;
   anchor?: BriefAnchor | null | undefined;
   reports?: ReadonlyMap<string, VerificationResultView>;
-  meetings?: readonly MeetingHandoffReceipt[];
   scenarios?: readonly VisualScenarioConfig[];
   imageUrl: (captureId: string) => string;
   onCapture?: (scenarioId: string) => Promise<unknown>;
@@ -240,7 +237,7 @@ export function ProofBrief({
         <CriteriaMatrix
           block={brief.criteriaMatrix}
           sessionId={brief.sessionId}
-          {...(meetings ? { meetings } : {})}
+          source={brief.criteriaSource}
           {...(renderCriterionEnd ? { renderCriterionEnd } : {})}
           criterionActions={criterionActions}
           anchor={anchor ?? null}
@@ -302,7 +299,6 @@ export function ProofBrief({
 
 interface Loaded {
   reports: ReadonlyMap<string, VerificationResultView>;
-  meetings: MeetingHandoffReceipt[];
   scenarios: VisualScenarioConfig[];
   files: FileChangeView[] | null;
   workingHead: string | null;
@@ -316,7 +312,7 @@ async function loadBriefDetails(
   session: WorkSession,
   brief: ProofBriefView,
 ): Promise<Loaded> {
-  const { workspaces, harnesses, meetingHandoffs, transport } = services;
+  const { workspaces, harnesses, transport } = services;
   const { sessionId, projectId } = session;
   if (!workspaces) throw new Error('No workspace service');
   const [changes, reports, tools, runs, git] = await Promise.all([
@@ -329,17 +325,9 @@ async function loadBriefDetails(
   const mine = (runs ?? [])
     .filter((run) => run.sessionId === sessionId)
     .toSorted((a, b) => a.startedAt.localeCompare(b.startedAt));
-  const linked = brief.criteriaMatrix.rows.some((row) => row.meetingItemId);
-  const meetings =
-    linked && meetingHandoffs
-      ? (await meetingHandoffs.list(sessionId).catch(() => ({ handoffs: [] }))).handoffs.filter(
-          (receipt) => receipt.targetSessionId === sessionId,
-        )
-      : [];
   const active = !runs || mine.some((run) => !TERMINAL_RUN_STATUSES.has(run.status));
   return {
     reports: new Map(reports.map((report) => [report.verificationId, report])),
-    meetings,
     scenarios: tools?.visualScenarios ?? [],
     files:
       changes &&
@@ -504,9 +492,7 @@ export function ProofBriefPanel({
         ) : null}
         <ProofBrief
           brief={displayedBrief}
-          {...(loaded
-            ? { reports: loaded.reports, meetings: loaded.meetings, scenarios: loaded.scenarios }
-            : {})}
+          {...(loaded ? { reports: loaded.reports, scenarios: loaded.scenarios } : {})}
           files={loaded?.files}
           workingHead={loaded?.workingHead}
           application={application.state === 'ready' ? application.value : null}

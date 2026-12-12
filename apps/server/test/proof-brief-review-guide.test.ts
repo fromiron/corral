@@ -211,6 +211,16 @@ it('keeps reads free of generation and computes coverage only from verified Head
   const brief = await reloaded.proofBrief(sessionId);
   expect(brief.reviewGuide).toEqual(guide);
   expect(publicProof(brief)).not.toHaveProperty('reviewGuide');
+  const attributed = {
+    ...brief,
+    criteriaSource: {
+      sessionId: 'meeting_private',
+      title: 'Private meeting title',
+      deleted: false,
+      items: [{ itemId: 'original_issue', original: 'Earlier private scope' }],
+    },
+  };
+  expect(publicProof(attributed)).toEqual(publicProof(brief));
   expect(await reloaded.generateReviewGuide(sessionId)).toEqual(guide);
   expect(model).toHaveBeenCalledOnce();
 });

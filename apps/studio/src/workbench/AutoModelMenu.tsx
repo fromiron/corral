@@ -5,14 +5,18 @@ import {
 } from '@corral/contracts';
 
 import {
+  Button,
   type ModelOption,
   ModelPicker,
   type ModelPickerChoice,
   profileChoices,
+  Tooltip,
 } from '@corral/react/components';
+import { Gauge } from '@corral/react/icons';
 import { useTranslations } from 'use-intl';
 import { reasoningFrom, reasoningValue } from './autoChoice.ts';
 import { externalModelOptionId, externalModelOptions } from './externalModelOptions.ts';
+import { useSettingsNavigation } from './navigation.ts';
 import type { ProfileInfo } from './useModels.ts';
 
 export function AutoModelMenu({
@@ -20,6 +24,7 @@ export function AutoModelMenu({
   profiles,
   agents,
   showReasoning,
+  limitShortcut,
   disabled,
   open,
   onOpenChange,
@@ -30,6 +35,7 @@ export function AutoModelMenu({
   profiles: ProfileInfo[];
   agents?: ExternalAgentView[];
   showReasoning: boolean;
+  limitShortcut?: boolean;
   disabled: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -43,6 +49,8 @@ export function AutoModelMenu({
     tn = useTranslations('Connections'),
     te = useTranslations('ExternalAgents'),
     ti = useTranslations('Inspector');
+  const { showLimits } = useSettingsNavigation();
+  const usage = useTranslations('WorkspaceUsage');
   const chosen = value.externalAgent;
   const externals = externalModelOptions(agents ?? [], {
     group: te('reportedGroup'),
@@ -127,7 +135,11 @@ export function AutoModelMenu({
       disabled: true,
     });
 
-  return (
+  const provider = limitShortcut && !chosen && profile?.available ? profile.provider : undefined;
+  const label = provider
+    ? usage('checkLimits', { provider: profile?.providerName || provider })
+    : '';
+  const picker = (
     <ModelPicker
       models={models}
       value={chosenId ?? value.modelProfile}
@@ -189,5 +201,23 @@ export function AutoModelMenu({
           : null
       }
     />
+  );
+  if (!provider || !showLimits) return picker;
+  return (
+    <>
+      {picker}
+      <Tooltip content={label}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-compact"
+          aria-label={label}
+          disabled={disabled}
+          onClick={(event) => showLimits(provider, event.currentTarget)}
+        >
+          <Gauge aria-hidden="true" className="size-3.5" />
+        </Button>
+      </Tooltip>
+    </>
   );
 }

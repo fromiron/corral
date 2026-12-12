@@ -64,6 +64,52 @@ const payload = (modelCallId: string) =>
     },
   });
 
+it('compares consecutive complete payloads of the same execution without filling an intervening measurement gap', () => {
+  const one = payload('first');
+  const two = payload('second');
+  two.payload.contextUsage = {
+    ...one.payload.contextUsage!,
+    usedTokens: 460,
+    parts: [
+      { category: 'messages', tokens: 300 },
+      { category: 'skills', tokens: 160 },
+    ],
+  };
+  const compare = (gap: RunEvent[], profileChanged = false) => {
+    const calls = contextCalls(
+      [
+        request('first'),
+        one,
+        request('parallel'),
+        payload('parallel'),
+        ...gap,
+        request('second'),
+        two,
+      ],
+      {
+        first: call('work', 'first'),
+        parallel: call('other', 'parallel'),
+        gap: call('work', 'gap'),
+        second: { ...call('work', 'second'), configRevision: profileChanged ? 1 : 0 },
+      },
+      { shared: initial },
+      [],
+    );
+    return presentContext({ calls, compactions: [], selectedExecutionId: 'work' });
+  };
+  expect(compare([])).toMatchObject({
+    tokens: 460,
+    percent: 46,
+    delta: { tokens: 60, parts: { messages: -100, skills: 160 } },
+  });
+  expect(compare([request('gap')]).delta).toBeUndefined();
+  expect(compare([], true).delta).toBeUndefined();
+  const compaction = request('gap');
+  compaction.payload.purpose = 'compaction';
+  expect(compare([compaction, payload('gap')]).delta).toBeUndefined();
+  two.payload.contextUsage.usedTokens = 459;
+  expect(compare([]).delta).toBeUndefined();
+});
 it('CTX-06 binds each request to its activated model snapshot, including inherited prompt patches', () => {
   const events: RunEvent[] = [
     request('call_initial'),

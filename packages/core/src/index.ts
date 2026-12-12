@@ -85,6 +85,7 @@ export {
   meetingDecisionBrief,
   meetingNoteLine,
 } from './meeting-board.ts';
+export { decisionBrief, decisionSections } from './meeting-brief.ts';
 export {
   type MeetingBudgetPolicy,
   type MeetingBudgetState,

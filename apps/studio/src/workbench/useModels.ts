@@ -30,9 +30,11 @@ export function modelsChanged() {
   window.dispatchEvent(new Event(MODELS_CHANGED));
 }
 
-export function useModelProfiles(): ProfileInfo[] | null {
+export function useModelProfiles(): ProfileInfo[] | null;
+export function useModelProfiles(includeFailure: true): ProfileInfo[] | null | 'failed';
+export function useModelProfiles(includeFailure = false) {
   const read = useModelProfileRead();
-  return read === 'failed' ? null : read;
+  return read === 'failed' && !includeFailure ? null : read;
 }
 
 /** The profiles, null while they load, or `failed` when the list could not be read. */

@@ -464,6 +464,9 @@ export function MeetingPage({
                     view={view}
                     onChange={refresh}
                     link={trailLink}
+                    focusItem={
+                      linkFocus && !linkFocus.card && !boardFocus ? search.item : undefined
+                    }
                     onAskSecretary={view.rounds.length ? () => void askSecretary() : undefined}
                     askDisabled={minutesDisabled}
                   />

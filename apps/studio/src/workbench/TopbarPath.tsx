@@ -1,4 +1,4 @@
-import type { ProjectSummary, RunSummary, WorkSession } from '@corral/core';
+import type { ListedSession, ProjectSummary, RunSummary } from '@corral/core';
 
 import {
   Button,
@@ -15,6 +15,7 @@ import {
 } from '@corral/react/components';
 import { ChevronDown, Folder, MessagesSquare } from '@corral/react/icons';
 import { useNavigate } from '@tanstack/react-router';
+import type { ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
 import { projectName } from '../projects.ts';
 import { SessionMenu } from './Breadcrumbs.tsx';
@@ -27,7 +28,7 @@ import { useTopbarLayout } from './TopbarSlot.tsx';
 // would take at full length (topbarTier.ts).
 
 type OutsidePage =
-  | ['Shell', 'needsYou' | 'library' | 'allProjects']
+  | ['Shell', 'needsYou' | 'library' | 'allProjects' | 'issues' | 'pulls']
   | ['Navigation', 'compare' | 'demo' | 'replay']
   | ['ProofBrief', 'tab'];
 
@@ -35,6 +36,8 @@ type OutsidePage =
 export function outsidePage(pathname: string): OutsidePage | undefined {
   const under = (base: string) => pathname === base || pathname.startsWith(`${base}/`);
   if (pathname === '/inbox') return ['Shell', 'needsYou'];
+  if (pathname === '/issues') return ['Shell', 'issues'];
+  if (pathname === '/pulls') return ['Shell', 'pulls'];
   if (under('/library')) return ['Shell', 'library'];
   if (pathname === '/projects') return ['Shell', 'allProjects'];
   if (pathname === '/compare') return ['Navigation', 'compare'];
@@ -54,6 +57,7 @@ export function TopbarPath({
   runs,
   sessionId,
   parentSessionId,
+  sessionTab,
   onOpenSession,
   crumbs,
 }: {
@@ -63,11 +67,12 @@ export function TopbarPath({
   /** The open project once known, from the sidebar or the route's own data. */
   project?: ProjectSummary | undefined;
   pageTitle: string;
-  sessions: readonly WorkSession[];
+  sessions: readonly ListedSession[];
   runs: readonly RunSummary[];
   /** The open session: the path then ends in its menu. */
   sessionId?: string | undefined;
   parentSessionId?: string | null | undefined;
+  sessionTab?: ((switcher: ReactNode) => ReactNode) | undefined;
   onOpenSession: (sessionId: string) => void;
   /** Where a page portals further path segments. */
   crumbs: (node: HTMLElement | null) => void;
@@ -80,6 +85,18 @@ export function TopbarPath({
   const parent = parentSessionId
     ? sessions.find((item) => item.sessionId === parentSessionId)
     : undefined;
+  const menu =
+    sessionId && projectId ? (
+      <SessionMenu
+        sessions={sessions}
+        runs={runs}
+        projectId={projectId}
+        sessionId={sessionId}
+        title={pageTitle}
+        onOpen={onOpenSession}
+        iconOnly={!!sessionTab}
+      />
+    ) : null;
   return (
     <nav
       aria-label={n('location')}
@@ -112,15 +129,8 @@ export function TopbarPath({
               </span>
             </>
           ) : null}
-          {sessionId && projectId ? (
-            <SessionMenu
-              sessions={sessions}
-              runs={runs}
-              projectId={projectId}
-              sessionId={sessionId}
-              title={pageTitle}
-              onOpen={onOpenSession}
-            />
+          {menu ? (
+            (sessionTab?.(menu) ?? menu)
           ) : (
             <h2
               data-crumb="current"
@@ -142,7 +152,7 @@ function ParentCrumb({
   parent,
   onOpen,
 }: {
-  parent: WorkSession;
+  parent: ListedSession;
   onOpen: (sessionId: string) => void;
 }) {
   const n = useTranslations('Navigation');

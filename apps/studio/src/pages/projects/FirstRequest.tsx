@@ -1,0 +1,293 @@
+import type { WorkspaceBindingView } from '@corral/client';
+import type { AutoModelChoice, TextAttachment } from '@corral/contracts';
+import { REQUEST_TEXT_MAX } from '@corral/core';
+import { Button, fontWeights, Tooltip } from '@corral/react/components';
+import { MessagesSquare, Paperclip, Shield } from '@corral/react/icons';
+import { useRouter } from '@tanstack/react-router';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { useTranslations } from 'use-intl';
+import { projectsChanged } from '../../projects.ts';
+import { useServices } from '../../services.tsx';
+import { prepareSessionScreen } from '../../sessionPageEntry.ts';
+import { AutoModelMenu } from '../../workbench/AutoModelMenu.tsx';
+import {
+  autoChoiceFor,
+  autoNotReady,
+  autoReasoningUnsupported,
+  sessionRunMode,
+} from '../../workbench/autoChoice.ts';
+import { beginFirstSend, firstDraftKey, transferFirstDraft } from '../../workbench/firstRequest.ts';
+import { usePreferences } from '../../workbench/preferences.ts';
+import { ComposerCard } from '../../workbench/session/composer/ComposerCard.tsx';
+import { parseComposerDraft, serializeComposerDraft } from '../../workbench/sessionDraft.ts';
+import { TextAttachmentPicker } from '../../workbench/TextAttachments.tsx';
+import type { ProfileInfo } from '../../workbench/useModels.ts';
+import { usePermissionSetting } from '../../workbench/usePermissionSetting.ts';
+import { useRemembered } from '../Workbench.tsx';
+
+export function FirstRequest({
+  projectId,
+  profiles,
+  binding,
+  focus,
+}: {
+  projectId: string;
+  profiles: ProfileInfo[] | null;
+  binding: WorkspaceBindingView | null | undefined;
+  focus: boolean;
+}) {
+  const services = useServices();
+  const router = useRouter();
+  const t = useTranslations('FirstRequest');
+  const tc = useTranslations('Composer');
+  const ts = useTranslations('Sessions');
+  const policy = useTranslations('Composer.permissionMode');
+  const { sendKey } = usePreferences();
+  const { repository, mode, live } = services;
+  const [raw, remember] = useRemembered<string | null>(firstDraftKey(services, projectId), null);
+  const draft = useMemo(() => parseComposerDraft(typeof raw === 'string' ? raw : null), [raw]);
+  const { text, attachments = [] } = draft;
+  const [selected, choose] = useState<AutoModelChoice | null>(null);
+  const [picking, pick] = useState(false);
+  const [reading, read] = useState(false);
+  const [busy, working] = useState(false);
+  const [failure, fail] = useState<string | null>(null);
+  const sending = useRef(false);
+  const present = useRef(false);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const permission = usePermissionSetting(
+    mode === 'browser'
+      ? { kind: 'conversation', simulated: true, sessionId: `new:${projectId}` }
+      : { kind: 'project', projectId },
+  );
+  const level = permission.value
+    ? 'effective' in permission.value
+      ? permission.value.effective.mode
+      : (permission.value.permissionMode ?? permission.value.inherited.mode)
+    : null;
+  const runMode = sessionRunMode(mode, live);
+  const choice = autoChoiceFor(selected, profiles);
+  const profile = profiles?.find((p) => p.profileId === choice.modelProfile);
+  const blocked =
+    autoNotReady(choice, profiles, runMode) || autoReasoningUnsupported(choice, profiles, runMode);
+  const command = text.trimStart().startsWith('/');
+  const tooLong = text.length > REQUEST_TEXT_MAX;
+  const disabled = busy || reading;
+  const canSend =
+    !disabled && text.trim().length > 0 && !tooLong && !blocked && binding !== undefined && !!level;
+  const attached = useCallback(
+    (node: HTMLDivElement | null) => {
+      present.current = node !== null;
+      if (node && focus && document.activeElement === document.body)
+        input.current?.focus({ preventScroll: true });
+    },
+    [focus],
+  );
+  const edit = (body: string, files: TextAttachment[]) => {
+    if (sending.current) return;
+    prepareSessionScreen();
+    fail(null);
+    remember(
+      serializeComposerDraft({
+        text: body,
+        attachments: files,
+        intent: null,
+        target: null,
+        targetLabel: null,
+        references: [],
+      }),
+    );
+  };
+  const open = async (deliver: boolean) => {
+    if (sending.current || disabled || (!text.trim() && !attachments.length)) return;
+    if (deliver && !canSend) {
+      if (blocked && profiles) {
+        fail(t('model'));
+        input.current
+          ?.closest('[data-slot="empty-state"]')
+          ?.querySelector<HTMLAnchorElement>('a[data-connect-model]')
+          ?.focus();
+      }
+      return;
+    }
+    const origin = router.state.location.href;
+    const current = () =>
+      present.current &&
+      router.state.location.href === origin &&
+      !router.state.location.search.settings;
+    sending.current = true;
+    working(true);
+    fail(null);
+    let cancel: (() => void) | undefined;
+    try {
+      const result = await repository.createSession({
+        projectId,
+        title: ts('new'),
+        autoTitle: true,
+        corralId: null,
+      });
+      if (!result.ok) throw new Error();
+      let session = result.session;
+      if (!transferFirstDraft(services, session, draft)) {
+        if (current()) fail(t('storage'));
+        return;
+      }
+      if (!current()) {
+        projectsChanged();
+        return;
+      }
+      if (selected) {
+        const saved = await repository.updateSession(session.sessionId, {
+          auto: selected,
+          expectedRevision: session.revision,
+        });
+        if (!saved.ok) throw new Error();
+        session = saved.session;
+      }
+      if (!current()) {
+        projectsChanged();
+        return;
+      }
+      if (deliver && !command)
+        cancel = beginFirstSend(router, session, {
+          model: choice,
+          profile,
+          permission: level,
+          text,
+          attachments,
+          folder: {
+            bindingId: binding?.bindingId ?? null,
+            git: binding?.isGit ?? false,
+            missing: binding?.missing ?? false,
+            setupRevision: binding?.setupRevision ?? null,
+          },
+        });
+      await router.navigate({
+        to: '/sessions/$sessionId',
+        params: { sessionId: session.sessionId },
+      });
+      if (router.state.location.pathname !== `/sessions/${session.sessionId}`) cancel?.();
+      projectsChanged();
+    } catch {
+      cancel?.();
+      if (current()) fail(t('failed'));
+    } finally {
+      sending.current = false;
+      if (present.current) working(false);
+    }
+  };
+  const problem =
+    failure ??
+    (tooLong ? t('over', { max: REQUEST_TEXT_MAX }) : permission.error ? t('permissions') : null);
+  return (
+    <div
+      ref={attached}
+      data-testid="project-request"
+      className="mx-auto grid w-full min-w-0 max-w-2xl gap-3 text-left"
+    >
+      <div
+        className="mb-2 text-balance text-center text-title text-foreground sm:text-display"
+        style={{ fontVariationSettings: fontWeights.semibold }}
+      >
+        {t('heading')}
+      </div>
+      <fieldset disabled={busy} className="min-w-0">
+        <ComposerCard
+          label={t('label')}
+          placeholder={t('placeholder')}
+          inputRef={input}
+          text={text}
+          onText={(next) => edit(next, attachments)}
+          sendKey={sendKey}
+          sendLabel={command ? t('check') : ts('send')}
+          target={{
+            badge: null,
+            menu: null,
+            meaning: command ? t('check') : ts('send'),
+            sendDisabled: !canSend,
+            send: (role) => {
+              if (role === 'send') void open(true);
+            },
+          }}
+          pending={busy}
+          menus={null}
+          above={
+            <div className="px-3 pt-3 text-left [&_button]:max-w-full [&_button]:whitespace-normal [&_button]:[overflow-wrap:anywhere]">
+              <TextAttachmentPicker
+                enabled
+                disabled={busy}
+                inputRef={picker}
+                value={attachments}
+                onChange={(next) => edit(text, next)}
+                onLoading={read}
+              />
+            </div>
+          }
+          attach={
+            <Tooltip content={tc('attachText')}>
+              <Button
+                size="icon-compact"
+                variant="ghost"
+                disabled={disabled}
+                aria-label={tc('attachText')}
+                onClick={() => picker.current?.click()}
+              >
+                <Paperclip aria-hidden="true" />
+              </Button>
+            </Tooltip>
+          }
+          beforeTarget={
+            <Tooltip content={t('openHint')}>
+              <Button
+                size="icon-compact"
+                variant="ghost"
+                disabled={disabled || (!text.trim() && !attachments.length)}
+                aria-label={t('open')}
+                onClick={() => void open(false)}
+              >
+                <MessagesSquare aria-hidden="true" />
+              </Button>
+            </Tooltip>
+          }
+          settings={
+            <>
+              {profiles?.length ? (
+                <AutoModelMenu
+                  limitShortcut
+                  value={choice}
+                  profiles={profiles}
+                  showReasoning
+                  disabled={busy}
+                  open={picking}
+                  onOpenChange={pick}
+                  onChange={choose}
+                />
+              ) : runMode === 'mock' ? (
+                <span className="text-caption text-muted-foreground">{tc('modelPicker.demo')}</span>
+              ) : null}
+              {level ? (
+                <Tooltip content={policy(`${level}Hint`)}>
+                  <span className="inline-flex items-center gap-1 whitespace-nowrap px-1 text-caption text-muted-foreground">
+                    <Shield className="size-3.5" aria-hidden="true" />
+                    {policy(level)}
+                  </span>
+                </Tooltip>
+              ) : null}
+            </>
+          }
+        />
+      </fieldset>
+      {problem ? (
+        <div role="alert" className="text-center text-body text-destructive">
+          {problem}
+        </div>
+      ) : null}
+      {binding && !binding.missing ? (
+        <div className="text-center text-caption text-muted-foreground">
+          {t('solo')} · {t(binding.isGit ? 'worktree' : 'source')}
+        </div>
+      ) : null}
+    </div>
+  );
+}

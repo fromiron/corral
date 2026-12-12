@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Transform } from 'node:stream';
 import { pathToFileURL } from 'node:url';
-import type { Clock, Scheduler } from '@corral/contracts';
+import type { Clock, LspQuery, Scheduler } from '@corral/contracts';
 import {
   type ToolCancellation,
   ToolExecutionError,
@@ -22,6 +22,7 @@ import {
   type Diagnostic,
   DidOpenTextDocumentNotification,
   DocumentDiagnosticRequest,
+  DocumentSymbolRequest,
   ExitNotification,
   InitializedNotification,
   InitializeRequest,
@@ -36,6 +37,7 @@ import {
   ShutdownRequest,
 } from 'vscode-languageserver-protocol/node';
 import { HostProcessCapacityError, spawnOwnedProcess } from '../processes/owned-process.ts';
+import { documentSymbols, type OutlineEntry } from './lsp-symbols.ts';
 import { killProcessGroup, processGroupGone } from './process-group.ts';
 
 // The protocol validator requires an edit even for an unresolved literal action.
@@ -60,13 +62,15 @@ interface LspInput {
   argv: string[];
   timeoutMs: number;
   document: { uri: string; text: string; languageId: string; version: number };
-  operation: 'definition' | 'references' | 'diagnostics' | 'rename' | 'code_actions';
+  operation: LspQuery['operation'];
+  query?: string;
   position?: Position;
   range?: Range;
   newName?: string;
   only?: string[];
 }
 type LspBody =
+  | { kind: 'symbols'; symbols: OutlineEntry[] }
   | { kind: 'locations'; locations: (Location | LocationLink)[] }
   | { kind: 'diagnostics'; diagnostics: Diagnostic[] }
   | {
@@ -288,6 +292,7 @@ export class LspRunner {
               textDocument: {
                 publishDiagnostics: { versionSupport: true },
                 definition: { linkSupport: true },
+                documentSymbol: { hierarchicalDocumentSymbolSupport: true },
                 rename: { prepareSupport: false },
                 codeAction: {
                   dataSupport: true,
@@ -336,6 +341,19 @@ export class LspRunner {
         if (!Array.isArray(items)) throw new LspFailure('invalid language server diagnostics');
         truncated = items.length > 256;
         response = { kind: 'diagnostics', diagnostics: items.slice(0, 256) };
+      } else if (input.operation === 'symbols') {
+        if (!initialized.capabilities.documentSymbolProvider)
+          throw new LspFailure('language server does not support document symbols');
+        const result = await wait(
+          connection.sendRequest(
+            DocumentSymbolRequest.type,
+            { textDocument: { uri: input.document.uri } },
+            token.token,
+          ),
+        );
+        const outline = documentSymbols(result, input.document.uri, input.query);
+        truncated = outline.truncated;
+        response = { kind: 'symbols', symbols: outline.symbols };
       } else if (input.operation === 'rename') {
         if (!initialized.capabilities.renameProvider)
           throw new LspFailure('language server does not support rename');

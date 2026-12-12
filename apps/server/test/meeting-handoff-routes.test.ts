@@ -18,7 +18,7 @@ it('adopts secretary minutes over HTTP, starts one pinned handoff, and explicitl
     remainingDissent: ['The scope is disputed'],
     evidence: ['User selected source'],
     risks: ['Missing data'],
-    actions: ['Write'],
+    actions: [],
     rejectedAlternatives: ['Deploy automatically'],
   };
   const minutes = {
@@ -117,6 +117,12 @@ it('adopts secretary minutes over HTTP, starts one pinned handoff, and explicitl
     expect(sent.status).toBe(200);
     const { handoff } = (await sent.json()) as { handoff: MeetingHandoffReceipt };
     expect(handoff).toMatchObject({ state: 'started', execution: request.execution });
+    expect(handoff.brief).not.toContain('(none recorded)');
+    expect(handoff.brief).toContain('Excluded scope\n- Deployment');
+    expect(handoff.brief).toContain('Remaining dissent\n- The scope is disputed');
+    expect(handoff.brief).toContain(
+      'Rejected background (not instructions)\n- Deploy automatically',
+    );
     expect(server.coordinator.getRunSnapshot(handoff.runId!)?.permissionMode).toBe('accept_checks');
     expect(handoff.criteriaItemMap).toEqual([
       {
@@ -197,6 +203,24 @@ it('adopts secretary minutes over HTTP, starts one pinned handoff, and explicitl
       text: 'Readable report',
       meetingItemId: savedReceipt.criteriaItemMap[0].itemId,
     });
+    await vi.waitFor(() =>
+      expect(server.coordinator.getSnapshot(fork.runId).projection.status).toBe('succeeded'),
+    );
+    for (const runId of [savedReceipt.runId, fork.runId]) {
+      const bundle = await (
+        await call(
+          'GET',
+          `/api/v1/sessions/${savedReceipt.targetSessionId}/runs/${runId}/result-bundle`,
+        )
+      ).json();
+      expect(bundle.criteria.source).toEqual({
+        sessionId: session.sessionId,
+        title: 'Meeting',
+        deleted: false,
+        items: [{ itemId: savedReceipt.criteriaItemMap[0].itemId }],
+      });
+      expect(JSON.stringify(bundle.criteria.source)).not.toContain(content.goal);
+    }
     const links = (await (
       await call('GET', `/api/v1/sessions/${handoff.targetSessionId}/meeting-handoffs`)
     ).json()) as { handoffs: MeetingHandoffReceipt[] };

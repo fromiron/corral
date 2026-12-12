@@ -65,8 +65,11 @@ test('explicit material selection survives reload and pins the submitted version
     .fill('Use a different convention.');
   await page.getByRole('button', { name: 'Save new version', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Coding style · v2', exact: true })).toBeVisible();
-  // Back to the conversation from the sidebar (the session tab strip is gone).
-  await page.getByTestId('app-sidebar').locator(`a[href="${sessionPath}"]`).click();
+  // Back to the conversation from the sidebar.
+  await page
+    .getByTestId('app-sidebar')
+    .locator(`[data-session-row] a[href="${sessionPath}"]`)
+    .click();
   await expect(requestBox(page)).toHaveValue('Review my code');
   corral.fake?.answerWith('The selected instructions were reviewed.');
   await page.getByRole('button', { name: 'Send', exact: true }).click();

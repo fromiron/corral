@@ -437,6 +437,7 @@ export function RequestTools({
       {showModel && (intent === 'next' || intent === 'queue') && (profiles || browserMode) ? (
         profiles ? (
           <ModelMenu
+            limitShortcut
             value={autoChoice}
             profiles={profiles}
             showReasoning={intent === 'next' || intent === 'queue'}

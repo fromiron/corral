@@ -37,6 +37,8 @@ export type ProjectAutomationClient = Pick<
   | 'createPrReviewSession'
   | 'refreshPrReviewSession'
   | 'listProjectPullRequests'
+  | 'githubWork'
+  | 'githubItem'
   | 'reviewSharedConfig'
   | 'trustReviewSharedConfig'
 >;

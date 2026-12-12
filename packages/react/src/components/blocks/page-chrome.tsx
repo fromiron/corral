@@ -118,12 +118,14 @@ export function SectionLabel({ children, count }: { children: ReactNode; count?:
  * it (a term's info icon), so the title still reads as itself.
  */
 export function EmptyState({
+  className,
   title,
   titleAction,
   text,
   action,
 }: {
   title: ReactNode;
+  className?: string;
   titleAction?: ReactNode;
   text?: string | undefined;
   action?: ReactNode;
@@ -136,6 +138,7 @@ export function EmptyState({
       className={cn(
         shape.container,
         'grid justify-items-center gap-1 border border-dashed border-border px-6 py-10 text-center',
+        className,
       )}
     >
       {titleAction ? (

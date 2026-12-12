@@ -156,13 +156,15 @@ test.describe('active work and credentials', () => {
     const sidebar = page.getByTestId('app-sidebar');
     await expect(sidebar.getByText('Local · live models', { exact: true })).toHaveCount(0);
     await expect(sidebar.getByTestId('sidebar-status')).toHaveCount(0);
-    // The main menu ends with Library; the projects follow it (workbench.md 전역 셸).
-    const library = await sidebar.getByRole('link', { name: 'Library', exact: true }).boundingBox();
+    const navigation = sidebar.getByRole('navigation', { name: 'Workspace navigation' });
+    const library = await navigation
+      .getByRole('link', { name: 'Library', exact: true })
+      .boundingBox();
     const project = await sidebar
       .getByRole('link', { name: 'My project', exact: true })
       .boundingBox();
     if (!library || !project) throw new Error('Missing sidebar navigation');
-    expect(project.y).toBeGreaterThanOrEqual(library.y + library.height);
+    expect(project.x).toBeGreaterThanOrEqual(library.x + library.width);
     // All projects is in the workspace menu at the top of the sidebar.
     await openAllProjects(page);
     await expect(page.getByRole('table', { name: 'Projects', exact: true })).toBeVisible();

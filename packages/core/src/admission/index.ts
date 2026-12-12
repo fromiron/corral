@@ -864,6 +864,16 @@ function fileArgsValid(name: string, args: Record<string, unknown>): boolean {
             !/[\r\n\0]/.test(args.query)))
       );
     case 'read_file':
+      return (
+        only('path', 'offset', 'limit') &&
+        isPath(args.path) &&
+        (args.offset === undefined ||
+          (Number.isSafeInteger(args.offset) && Number(args.offset) >= 0)) &&
+        (args.limit === undefined ||
+          (Number.isSafeInteger(args.limit) &&
+            Number(args.limit) >= 1 &&
+            Number(args.limit) <= 8192))
+      );
     case 'delete_file':
       return only('path') && isPath(args.path);
     case 'write_file':

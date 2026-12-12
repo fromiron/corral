@@ -1,8 +1,4 @@
-import {
-  contextTextTokens,
-  isLibraryDiscoveryEntry,
-  sessionBoundResources,
-} from '@corral/pi-runtime-port/budget';
+import { contextTextTokens, isLibraryDiscoveryEntry } from '@corral/pi-runtime-port/budget';
 import type { SdkStartFrame } from './protocol.ts';
 
 const refKey = (ref: { hash: string; entry?: string }) => `${ref.hash}:${ref.entry}`;
@@ -28,17 +24,23 @@ export function sessionSkillIndex(
   },
 ) {
   const limit = start.conversation?.window?.hardLimit;
-  if (!limit || !sessionBoundResources(limit, start.harness.resources)) return null;
-  const library = new Set(start.harness.resources.filter(isLibraryDiscoveryEntry).map(refKey));
+  if (!limit) return null;
+  const entries = start.harness.resources.filter(isLibraryDiscoveryEntry);
+  if (!entries.length) return null;
+  const library = new Set(entries.map(refKey));
   const visible = start.resources.skills.filter(
     (skill) => skill.mode === 'auto' && library.has(refKey(skill)),
   );
   if (!visible.length) return null;
   const indexed = new Set(visible.map(refKey));
+  const shorten = contextTextTokens(JSON.stringify(entries)) > limit * 0.15;
   const perEntry = Math.max(8, Math.floor((limit * 0.08) / visible.length));
   return {
     descriptions: new Map(
-      visible.map((skill) => [refKey(skill), excerpt(skill.description, perEntry)]),
+      visible.map((skill) => [
+        refKey(skill),
+        shorten ? excerpt(skill.description, perEntry) : skill.description,
+      ]),
     ),
     taskBrief: start.taskBrief && {
       ...start.taskBrief,

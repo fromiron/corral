@@ -314,7 +314,18 @@ export const ReviewDecisionRequest = z.strictObject({
   }).optional(),
 });
 export type ReviewDecisionRequest = z.infer<typeof ReviewDecisionRequest>;
+export const MeetingCriteriaSource = z.strictObject({
+  sessionId: Identifier,
+  title: z.string().max(200),
+  deleted: z.boolean(),
+  items: z
+    .array(z.strictObject({ itemId: Identifier, original: z.string().max(4000).optional() }))
+    .min(1)
+    .max(100),
+});
+export type MeetingCriteriaSource = z.infer<typeof MeetingCriteriaSource>;
 export const ProofBriefView = z.strictObject({
+  criteriaSource: MeetingCriteriaSource.optional(),
   reviewComparison: z
     .strictObject({
       origin: ReviewPrOrigin,
@@ -344,6 +355,7 @@ export const ProofBriefView = z.strictObject({
 });
 export type ProofBriefView = z.infer<typeof ProofBriefView>;
 export const PublicProofBriefView = ProofBriefView.omit({
+  criteriaSource: true,
   reviewGuide: true,
   reviewComparison: true,
 });
