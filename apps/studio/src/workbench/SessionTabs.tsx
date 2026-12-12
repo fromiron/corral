@@ -296,7 +296,7 @@ export const SessionTabs = memo(function SessionTabs({
                     {mixed ? (
                       <span
                         aria-hidden="true"
-                        className="max-w-20 truncate rounded bg-foreground/[0.06] px-1 text-caption"
+                        className="max-w-20 truncate rounded-sm bg-foreground/[0.06] px-1 text-caption"
                       >
                         {tab.project}
                       </span>

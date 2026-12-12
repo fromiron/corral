@@ -201,7 +201,7 @@
     "changed": "목록을 연 뒤 원본이 바뀌었습니다. 아래는 새로 읽은 내용입니다.",
     "searchIssues": "이슈 검색",
     "searchPulls": "풀 리퀘스트 검색",
-    "hint": "{name} 또는 label:bug",
+    "hint": "{name} 또는 {example}",
     "filters": "필터",
     "views": "보기",
     "saveView": "현재 보기 저장",
@@ -360,7 +360,7 @@
   },
   "FirstRequest": {
     "label": "첫 요청",
-    "heading": "무엇을 도와드릴까요?",
+    "heading": "첫 작업을 시작하세요",
     "placeholder": "이 프로젝트에서 할 일을 적어 주세요.",
     "open": "대화에서 열기",
     "openHint": "전송하지 않고 대화에서 첨부와 크루를 설정합니다.",
@@ -371,7 +371,7 @@
     "permissions": "권한을 읽을 수 없습니다. 대화에서 설정을 확인하세요.",
     "model": "모델 연결 후 보낼 수 있습니다.",
     "over": "요청은 최대 {max, number}자까지 가능합니다.",
-    "worktree": "분리된 작업 사본",
+    "worktree": "워크트리",
     "source": "원본 폴더",
     "solo": "단일 에이전트",
     "busy": "대화 여는 중…"

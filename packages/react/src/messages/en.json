@@ -201,7 +201,7 @@
     "changed": "The item changed since the list loaded. This is the latest snapshot.",
     "searchIssues": "Search issues",
     "searchPulls": "Search pull requests",
-    "hint": "{name} or label:bug",
+    "hint": "{name} or {example}",
     "filters": "Filters",
     "views": "Views",
     "saveView": "Save current view",

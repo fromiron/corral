@@ -314,7 +314,6 @@ function ContextParts({ context }: { context: ChatWidgetModel['context'] }) {
               <Button
                 key={String(input)}
                 variant="ghost"
-                size="compact"
                 className="px-2 aria-pressed:bg-foreground/[0.08] aria-pressed:text-foreground"
                 aria-pressed={fit === input}
                 onClick={() => setInputOnly(input)}

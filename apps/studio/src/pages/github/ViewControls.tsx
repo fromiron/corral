@@ -182,7 +182,7 @@ export function ViewControls({
               type="search"
               label={searchLabel}
               labelHidden
-              placeholder={t('hint', { name: searchLabel })}
+              placeholder={t('hint', { name: searchLabel, example: 'label:bug' })}
               value={filters.search}
               onChange={(search) => patch({ search })}
             />
