@@ -525,6 +525,13 @@ it('compares only changes since a check of this run, even after later edits and 
   seedCheck(s, 'pending_check', scope.from, owner(run), null);
   seedCheck(s, 'manual_check', scope.from, { kind: 'manual', sessionId: s.sessionId });
   seedCheck(s, 'missing_check', scope.from, { ...owner(run), executionId: 'absent' });
+  seedCheck(s, 'wrong_generation', scope.from, owner(run));
+  const target =
+    s.db.prepare(`INSERT INTO result_check_targets(verification_id,run_id,workspace_json,generation,copy_identity)
+   SELECT ?,run_id,json_object('kind','session_paddock','sessionId',session_id),json_extract(target_json,'$.copyGeneration')+?,copy_identity
+   FROM result_run_targets WHERE run_id=?`);
+  target.run('receipt_check', 0, run);
+  target.run('wrong_generation', 1, run);
   const later = await s.finishRun({ 'receipt.txt': 'twice\n' });
   const route = (id: string, runId = run) => `/runs/${runId}/checks/${id}/changes`;
   const endpoint = route('receipt_check');
@@ -553,7 +560,8 @@ it('compares only changes since a check of this run, even after later edits and 
   for (const id of ['manual_check', 'pending_check', 'missing_check', 'end_check']) {
     expect((await s.get(route(id))).status).toBe(404);
   }
-  expect(s.count('verifications')).toBe(5);
+  expect((await s.get(route('wrong_generation'))).status).toBe(404);
+  expect(s.count('verifications')).toBe(6);
   expect(s.server.coordinator.getSnapshot(run).projection.lastSeq).toBe(observed);
   const again = await s.reopen();
   expect(await (await again(endpoint)).json()).toEqual(changes);
