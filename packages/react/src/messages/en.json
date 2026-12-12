@@ -9338,6 +9338,18 @@
     }
   },
   "RunVerdict": {
+    "earlierOnly": "{count, plural, one {# check on earlier files only} other {# checks on earlier files only}}",
+    "incomplete": "{count, plural, one {# check cancelled or interrupted} other {# checks cancelled or interrupted}}",
+    "sinceCheck": "Changes since check",
+    "openChecks": "Open checks",
+    "compareCheck": "What changed after the check",
+    "checkedTree": "Checked files",
+    "endedTree": "At the end of the run",
+    "chooseCheck": "Choose a check",
+    "recordedOnly": "The result applies only to the checked files.",
+    "checkUnavailable": "The snapshots needed for this comparison are unavailable.",
+    "noPaths": "No file differences found.",
+    "comparing": "Reading changes…",
     "noCheckRecord": "No check record",
     "unconfigured": "Checks not configured",
     "notRun": "Checks not run",

@@ -17,8 +17,15 @@ import { readCheckQueue } from '../background-checks/queue-read.ts';
 import { checkClaims } from '../evidence/claims.ts';
 import { criteriaMatrix, reviewInputs } from '../proof-brief/assemble.ts';
 import { readWatchedPullRequest } from '../pull-requests/watch.ts';
-import { qualifiedEndCheck, type RunEvidenceRow, retainedRunStart } from './run-end-evidence.ts';
+import { treeEnv } from './integration-files.ts';
+import {
+  boundCheckTarget,
+  qualifiedEndCheck,
+  type RunEvidenceRow,
+  retainedRunStart,
+} from './run-end-evidence.ts';
 import type { WorkspaceService } from './service.ts';
+import { readGitBlob } from './user-git.ts';
 
 export class ResultRefusal extends Error {
   readonly code: ErrorCode;
@@ -72,6 +79,48 @@ export class ResultBundles {
     const start = await retainedRunStart(this.db, row, root);
     if (!seal || !start) return null;
     return { root, from: row.start_tree, to: row.end_tree };
+  }
+  async changesSinceCheck(sessionId: string, runId: string, verificationId: string, path?: string) {
+    const { projection } = this.selected(sessionId, runId);
+    const entry = this.db
+      .prepare<[string, string], { report: string }>(`
+      SELECT json_set(report_json,'$.output.text','') AS report FROM verifications
+      WHERE id=? AND session_id=? AND report_json IS NOT NULL AND
+        json_extract(report_json,'$.tree')=tree AND
+        json_extract(report_json,'$.commandId')=command_id`)
+      .get(verificationId, sessionId);
+    const report = entry && VerificationReport.safeParse(JSON.parse(entry.report)).data;
+    if (
+      !report ||
+      report.verificationId !== verificationId ||
+      report.sessionId !== sessionId ||
+      report.owner.kind !== 'execution' ||
+      report.owner.runId !== runId ||
+      report.state !== 'completed'
+    )
+      throw new ResultRefusal('TARGET_NOT_FOUND');
+    await this.files.waitRunEnd(runId)?.catch(() => null);
+    const row = this.target(sessionId, runId);
+    if (!row || !boundCheckTarget(this.db, row, projection, report))
+      throw new ResultRefusal('TARGET_NOT_FOUND');
+    const interval = await this.interval(row);
+    if (!interval) throw new ResultRefusal('REVISION_CONFLICT', 'snapshot_missing');
+    const { root, to } = interval;
+    const from = report.tree;
+    if (from === to) throw new ResultRefusal('TARGET_NOT_FOUND');
+    const files = await this.files
+      .recordedTreeChanges(null, null, root, from, to, path ? { path } : {})
+      .catch(() => null);
+    if (!files) throw new ResultRefusal('REVISION_CONFLICT', 'snapshot_missing');
+    if (path === undefined) return { from, to, files };
+    const file = files.find((change) => change.path === path);
+    if (!file) throw new ResultRefusal('TARGET_NOT_FOUND');
+    const sides = await Promise.all([
+      readGitBlob(root, file.beforeBlob, treeEnv),
+      readGitBlob(root, file.afterBlob, treeEnv),
+    ]).catch(() => null);
+    if (!sides) throw new ResultRefusal('REVISION_CONFLICT', 'snapshot_missing');
+    return { before: sides[0], after: sides[1] };
   }
   private sessionReview(sessionId: string, runId: string): SessionResultReview | null {
     const latest = this.db

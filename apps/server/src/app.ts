@@ -4474,6 +4474,26 @@ async function createCorralServer(
       bundles.read(request.params.sessionId, request.params.runId),
     ),
   );
+  type CheckDiff = { Params: { sessionId: string; runId: string; verificationId: string } };
+  app.get<CheckDiff>(
+    '/api/v1/sessions/:sessionId/runs/:runId/checks/:verificationId/changes',
+    guarded(async (request: FastifyRequest<CheckDiff>, reply) => {
+      const query = z
+        .strictObject({
+          path: z
+            .string()
+            .min(1)
+            .max(4096)
+            .regex(/^[^\0]+$/)
+            .optional(),
+        })
+        .safeParse(request.query);
+      if (!query.success) return fail(reply, 'SCHEMA_INVALID', 'invalid check comparison');
+      const { sessionId, runId, verificationId } = request.params;
+      reply.header('cache-control', 'no-store');
+      return bundles.changesSinceCheck(sessionId, runId, verificationId, query.data.path);
+    }),
+  );
   app.post<SessionParams>(
     '/api/v1/sessions/:sessionId/decisions',
     guarded(async (request, reply) => {

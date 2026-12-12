@@ -9338,6 +9338,18 @@
     }
   },
   "RunVerdict": {
+    "earlierOnly": "이전 버전만 확인한 검사 {count}개",
+    "incomplete": "취소·오류로 미완료 {count}개",
+    "sinceCheck": "검사 뒤 변경 보기",
+    "openChecks": "검사 열기",
+    "compareCheck": "검사 뒤 바뀐 내용",
+    "checkedTree": "검사한 내용",
+    "endedTree": "실행 종료 시점",
+    "chooseCheck": "검사 선택",
+    "recordedOnly": "이 결과는 검사 당시 파일에만 해당합니다.",
+    "checkUnavailable": "두 시점의 기록을 확인할 수 없어 비교를 열지 못했습니다.",
+    "noPaths": "파일 내용의 차이가 없습니다.",
+    "comparing": "변경을 읽는 중…",
     "noCheckRecord": "검사 기록 없음",
     "unconfigured": "검사 미설정",
     "notRun": "검사 미실행",

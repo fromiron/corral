@@ -3233,6 +3233,18 @@ export class ProjectAutomationApi {
   }
 }
 
+function checkChangesPath(sessionId: string, runId: string, verificationId: string) {
+  return (
+    '/sessions/' +
+    encodeURIComponent(sessionId) +
+    '/runs/' +
+    encodeURIComponent(runId) +
+    '/checks/' +
+    encodeURIComponent(verificationId) +
+    '/changes'
+  );
+}
+
 /** Folders, working copies, changes and checks on the local server. */
 export class WorkspacesApi {
   private readonly http: Http;
@@ -4188,6 +4200,23 @@ export class WorkspacesApi {
     runId: string,
   ): Promise<import('@corral/contracts').RunResultBundle> {
     return this.send(`${this.s(sessionId)}/runs/${encodeURIComponent(runId)}/result-bundle`);
+  }
+  changesSinceCheck?(
+    sessionId: string,
+    runId: string,
+    verificationId: string,
+  ): Promise<{ from: string; to: string; files: FileChangeView[] }> {
+    return this.send(checkChangesPath(sessionId, runId, verificationId));
+  }
+  fileSinceCheck?(
+    sessionId: string,
+    runId: string,
+    verificationId: string,
+    path: string,
+  ): Promise<{ before: FileSideView; after: FileSideView }> {
+    return this.send(
+      checkChangesPath(sessionId, runId, verificationId) + '?path=' + encodeURIComponent(path),
+    );
   }
   wholeCopyPlan?(
     sessionId: string,
