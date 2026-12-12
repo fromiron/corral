@@ -18,7 +18,14 @@ test.use({
           state: 'OPEN',
           updatedAt: '2026-12-11T11:00:00Z',
           assignees: { nodes: [{ login: 'sam' }] },
-          labels: { totalCount: 1, nodes: [{ name: 'bug' }] },
+          labels: {
+            totalCount: 3,
+            nodes: [
+              { name: 'bug' },
+              { name: project === 'web' ? 'area:editor' : 'area:api' },
+              { name: project === 'web' ? 'Good first issue' : 'good' },
+            ],
+          },
           comments: { totalCount: 0, nodes: [] },
         };
         const detail = {
@@ -128,8 +135,15 @@ test('searches across repos, returns to a saved issue view and starts with a pin
   await expect(hit).toBeVisible();
   await expect(page.getByText('Check delivery', { exact: true })).toBeVisible();
   const search = page.getByRole('searchbox', { name: 'Search issues' });
+  await search.fill('label:area:api');
+  await expect(hit).toHaveCount(0);
+  await expect(page.getByText('Check delivery', { exact: true })).toBeVisible();
   await search.fill('label:bug repo:team/web');
+  await expect(hit).toBeVisible();
   await expect(page.getByText('Check delivery', { exact: true })).toHaveCount(0);
+  const checkout = 'label:area:editor label:"good first issue" repo:team/web';
+  await search.fill(checkout);
+  await expect(hit).toBeVisible();
   await page.getByRole('button', { name: 'Views', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Save current view' }).click();
   await page.getByRole('textbox', { name: 'View name' }).fill('Checkout');
@@ -138,10 +152,16 @@ test('searches across repos, returns to a saved issue view and starts with a pin
   await nav.getByRole('link', { name: 'Pull requests' }).click();
   await expect(page.getByRole('heading', { name: /Review requested/ })).toBeVisible();
   await expect(page.getByText('Checks failed', { exact: true })).toHaveCount(2);
+  await page
+    .getByRole('searchbox', { name: 'Search pull requests' })
+    .fill('label:"good first issue"');
+  await expect(page.getByText('Review api', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Review web', { exact: true })).toBeVisible();
   await nav.getByRole('link', { name: 'Issues', exact: true }).click();
   await page.getByRole('button', { name: 'Views', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Checkout', exact: true }).click();
-  await expect(search).toHaveValue('label:bug repo:team/web');
+  await expect(search).toHaveValue(checkout);
+  await expect(page.getByText('Check delivery', { exact: true })).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 844 });
   await hit.press('Enter');
   const detail = page.getByRole('dialog');
@@ -155,7 +175,7 @@ test('searches across repos, returns to a saved issue view and starts with a pin
   const urlOfDraft = page.url();
   await page.setViewportSize({ width: 1280, height: 800 });
   await nav.getByRole('link', { name: 'Issues', exact: true }).click();
-  await expect(search).toHaveValue('label:bug repo:team/web');
+  await expect(search).toHaveValue(checkout);
   await hit.click();
   await expect(detail.getByRole('link', { name: /Vendor change/ })).toHaveAttribute(
     'href',
