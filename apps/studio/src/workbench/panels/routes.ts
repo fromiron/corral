@@ -4,6 +4,7 @@ import { comparisonReturn } from '../traceInspection.ts';
 import { type PanelDescriptor, SESSION_PANELS, type SessionPanel } from './registry.ts';
 
 export interface RunDetailSearch {
+  followRun?: true | undefined;
   compare?: CompareReturnEnvelope | undefined;
   atSeq?: number | undefined;
   execution?: string | undefined;
@@ -35,7 +36,6 @@ export interface SessionSearch extends RunDetailSearch, ReviewSearch {
   browser?: string | undefined;
   merge?: string | undefined;
   trace?: true | undefined;
-  followRun?: true | undefined;
   card?: string | undefined;
   item?: string | undefined;
 }

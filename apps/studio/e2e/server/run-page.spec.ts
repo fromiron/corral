@@ -1663,6 +1663,60 @@ test.describe('current and explicitly selected runs', () => {
     pending?.resolve();
     pending = null;
   });
+  test('Back to live restores automatic following, but not a pinned run', async ({
+    page,
+    corral,
+  }) => {
+    const first = await startRun(page, corral, { definition: linearCorral(['writer']) });
+    const status = (id: string) => corral.server.coordinator.getSnapshot(id).projection.status;
+    await expect.poll(() => status(first.runId)).toBe('succeeded');
+    const session = `${corral.server.url}/sessions/${first.sessionId}`;
+    await page.goto(session);
+    await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
+    const query = () => new URL(page.url()).searchParams;
+    const replay = page
+      .getByTestId('run-monitor')
+      .filter({ visible: true })
+      .getByRole('button', { name: 'Replay run', exact: true });
+    const back = page
+      .getByTestId('run-time-point')
+      .getByRole('button', { name: 'Back to live', exact: true });
+    await expect.poll(() => query().get('followRun')).toBe('true');
+    await replay.press('Enter');
+    await expect(back).toBeVisible();
+    expect(query().has('followRun')).toBe(false);
+    await back.press('Enter');
+    await expect(replay).toBeFocused();
+    await expect.poll(() => query().get('followRun')).toBe('true');
+    const second = await startAnotherRun(page, first, 'next-after-replay');
+    await expect.poll(() => query().get('run')).toBe(second);
+    await expect.poll(() => status(second)).toBe('succeeded');
+    await replay.press('Enter');
+    await expect(back).toBeVisible();
+    pending = Promise.withResolvers<void>();
+    const third = await startAnotherRun(page, first, 'next-during-replay');
+    await expect.poll(() => status(third)).toBe('running');
+    await expect(page.getByTestId('run-active-elsewhere')).toBeVisible();
+    expect(query().get('run')).toBe(second);
+    await back.press('Enter');
+    await expect.poll(() => query().get('run')).toBe(third);
+    expect(query().get('followRun')).toBe('true');
+    expect(query().has('atSeq')).toBe(false);
+    await expect(panelTabNamed(page, 'Run #3')).toBeFocused();
+    await page.goto(`${session}?panel=run&trace=true&run=${first.runId}`);
+    await replay.press('Enter');
+    await back.press('Enter');
+    await expect(replay).toBeFocused();
+    expect(query().get('run')).toBe(first.runId);
+    expect(query().has('followRun')).toBe(false);
+    pending.resolve();
+    pending = null;
+    await expect.poll(() => status(third)).toBe('succeeded');
+    await expect(page.getByTestId('run-active-elsewhere')).toBeHidden();
+    expect(query().get('run')).toBe(first.runId);
+    expect(corral.errors).toEqual([]);
+  });
+
   test('automatic Trace follows new runs; choosing history pins it across later runs and reload', async ({
     page,
     corral,

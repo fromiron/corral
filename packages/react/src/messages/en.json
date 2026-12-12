@@ -964,6 +964,7 @@
     "cancelling": "Stopping what it started",
     "unconfirmedRequests": "{count, plural, one {# model request: termination unconfirmed} other {# model requests: termination unconfirmed}}",
     "elapsed": "Elapsed time",
+    "runId": "Run ID",
     "copyRunId": "Copy run ID",
     "runIdCopied": "Run ID copied",
     "stats": {
@@ -9146,6 +9147,21 @@
     "runSteps": "Total steps"
   },
   "RunSummary": {
+    "reportedTool": {
+      "read": "Read",
+      "edit": "Edit",
+      "delete": "Delete",
+      "move": "Move",
+      "search": "Search",
+      "execute": "Run command",
+      "think": "Think",
+      "fetch": "Fetch",
+      "switch_mode": "Switch mode",
+      "other": "Tool call"
+    },
+    "numberedTool": "{label} {index}/{total}",
+    "reportedName": "{name} · {source}",
+    "reportedEvidence": "Agent-reported · This is separate from file changes or commands verified by Corral.",
     "inspectFailure": "Inspect failure",
     "includedCached": "of which cached",
     "activity": "Run activity",

@@ -5,7 +5,7 @@ import { Button, cn, focusRing, fontWeights } from '@corral/react/components';
 import { ChevronRight, CircleAlert } from '@corral/react/icons';
 import { type CSSProperties, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { useTraceCallState } from './trace-call-text.ts';
+import { useTraceCallName, useTraceCallState } from './trace-call-text.ts';
 import { useSpanText } from './trace-clock.ts';
 import { traceRoleTones } from './trace-role.ts';
 
@@ -32,6 +32,7 @@ export function TraceStepLedger({
   const state = useTranslations('Presence.state');
   const span = useSpanText();
   const callState = useTraceCallState();
+  const nameCall = useTraceCallName();
   const nameOf = useAgentName(definition);
   const ink = traceRoleTones(definition);
   const heading = useId();
@@ -204,9 +205,7 @@ export function TraceStepLedger({
                         onClick={() => onSelectCall(call)}
                         aria-pressed={selectedCall === call}
                       >
-                        <span className="truncate">
-                          {call.kind === 'tool' ? (call.name ?? t('toolCall')) : t('modelRequest')}
-                        </span>
+                        <span className="truncate">{nameCall(call)}</span>
                         <span className="ml-auto shrink-0 text-caption tabular-nums">
                           {[
                             call.status !== 'succeeded' || call.durationMs === null
