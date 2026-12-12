@@ -1,5 +1,11 @@
 import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
-import type { DirectiveView, RunSummary, SessionEntry, SessionEntryDismissal } from '@corral/core';
+import {
+  type DirectiveView,
+  type RunSummary,
+  readAnswerRequest,
+  type SessionEntry,
+  type SessionEntryDismissal,
+} from '@corral/core';
 import { runPresence } from '@corral/react';
 import {
   Button,
@@ -100,6 +106,7 @@ export function EntryCard({
   // A started carried request right under the instruction it came from belongs to it: that
   // message edits and branches it (features/composer-flow.md).
   const request = steer?.kind === 'carriedStarted' && carried && carriedHere ? carried : entry;
+  const reply = readAnswerRequest(entry.text, entry.answerLayout);
   const requestRun = request.runId ? runs.find((r) => r.runId === request.runId) : undefined;
   // The time alone on the day it was sent; the date joins it afterwards and in the tooltip.
   const created = new Date(entry.createdAt);
@@ -263,7 +270,22 @@ export function EntryCard({
             />
           }
         >
-          <MessageBody text={entry.text} copy={false} />
+          {reply ? (
+            reply.map(({ question, answer, end }) => (
+              <div key={end} data-testid="recovered-answer" className="flex min-w-0 flex-col gap-2">
+                <blockquote className="text-muted-foreground">
+                  <p className="text-caption">{tm('agentAsked')}</p>
+                  <p className="whitespace-pre-wrap wrap-anywhere text-body">{question}</p>
+                </blockquote>
+                <div>
+                  <p className="text-caption text-muted-foreground">{tm('myAnswer')}</p>
+                  <MessageBody text={answer} copy={false} />
+                </div>
+              </div>
+            ))
+          ) : (
+            <MessageBody text={entry.text} copy={false} />
+          )}
           {attachments?.length ? (
             <SentQuotes attachments={attachments} owner={entry.entryId} />
           ) : null}

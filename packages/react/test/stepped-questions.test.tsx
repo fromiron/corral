@@ -102,7 +102,7 @@ const title = () => form().querySelector<HTMLElement>('[data-request-head] p') a
 /** The line under the title: who asks, and which step this is. */
 const step = () => form().querySelector<HTMLElement>('[data-request-owner]');
 const next = () => within(form()).getByRole('button', { name: 'Next' });
-const send = () => within(form()).getByRole('button', { name: 'Send answer' });
+const send = () => within(form()).getByRole('button', { name: 'Send answer to this run' });
 
 it('steps through the questions and sends every answer once, from the review step', async () => {
   const { session, sendCommand } = setup();
@@ -112,7 +112,9 @@ it('steps through the questions and sends every answer once, from the review ste
   expect(screen.getByRole('group', { name: 'Choose format' })).toBeVisible();
   expect(screen.queryByRole('group', { name: 'Which parts?' })).not.toBeInTheDocument();
   expect(within(form()).queryByRole('button', { name: 'Previous' })).not.toBeInTheDocument();
-  expect(within(form()).queryByRole('button', { name: 'Send answer' })).not.toBeInTheDocument();
+  expect(
+    within(form()).queryByRole('button', { name: 'Send answer to this run' }),
+  ).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole('radio', { name: 'Short' }));
   await userEvent.click(next());
   expect(step()).toHaveTextContent('Question 2/3');

@@ -1892,12 +1892,16 @@ describe('a question left open by a restart (interrupted-work.md 기다리던 �
     const { container, tray } = await show(['run_a'], { statuses: interrupted, answerAsRequest });
     const form = trayOf(container)?.querySelector('form') as HTMLFormElement;
     expect(form).not.toBeNull();
+    expect(buttons(form, messages.Harness.sendAnswerAsRequest)).toHaveLength(1);
+    expect(buttons(form, messages.Harness.sendAnswer)).toHaveLength(0);
     expect(tray.getState().waiting).toBe(1);
     // The answer goes into a new request, which takes no files from the card.
     expect(buttons(form, messages.Harness.answerAttachFiles)).toHaveLength(0);
     await typeInto(form.querySelector('input') as HTMLInputElement, 'Wide');
-    await act(async () => buttons(form, messages.Harness.sendAnswer)[0]?.click());
-    expect(answerAsRequest).toHaveBeenCalledWith('q_run_a', 'Which layout should I keep?\nWide');
+    await act(async () => buttons(form, messages.Harness.sendAnswerAsRequest)[0]?.click());
+    expect(answerAsRequest).toHaveBeenCalledWith('q_run_a', 'Which layout should I keep?\nWide', [
+      ['Which layout should I keep?'.length, 4],
+    ]);
     expect(sendCommand).not.toHaveBeenCalled();
   });
 
@@ -1926,10 +1930,11 @@ describe('a question left open by a restart (interrupted-work.md 기다리던 �
     for (const box of form.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
       await act(async () => box.click());
     await typeInto(form.querySelector('input:not([type])') as HTMLInputElement, 'and a sidebar');
-    await act(async () => buttons(form, messages.Harness.sendAnswer)[0]?.click());
+    await act(async () => buttons(form, messages.Harness.sendAnswerAsRequest)[0]?.click());
     expect(answerAsRequest).toHaveBeenCalledWith(
       'q_run_a',
       'Which layouts should stay?\nWide, Narrow, and a sidebar',
+      [['Which layouts should stay?'.length, 'Wide, Narrow, and a sidebar'.length]],
     );
   });
 
@@ -1939,7 +1944,7 @@ describe('a question left open by a restart (interrupted-work.md 기다리던 �
     const { container } = await show(['run_a'], { statuses: interrupted, answerAsRequest });
     const form = trayOf(container)?.querySelector('form') as HTMLFormElement;
     await typeInto(form.querySelector('input') as HTMLInputElement, 'Wide');
-    await act(async () => buttons(form, messages.Harness.sendAnswer)[0]?.click());
+    await act(async () => buttons(form, messages.Harness.sendAnswerAsRequest)[0]?.click());
     expect(form.textContent).toContain('The conversation is archived.');
     expect((form.querySelector('input') as HTMLInputElement).value).toBe('Wide');
   });
@@ -1952,7 +1957,17 @@ describe('a question left open by a restart (interrupted-work.md 기다리던 �
       createdAt,
       state,
     });
+    const start: Asked = {
+      ...asked('2026-11-09T00:00:00.017Z', 'started'),
+      runId: 'run_a',
+      intent: 'next',
+    };
     const cases: [Asked[], boolean][] = [
+      [[start], true],
+      [[{ ...start, createdAt: '2026-11-09T00:00:00.000Z' }], true],
+      [[start, { ...start, intent: 'steer', state: 'sent' }], true],
+      [[start, asked('2026-11-09T00:00:00.022Z', 'refused')], true],
+      [[start, asked('2026-11-09T00:00:00.022Z', 'queued')], false],
       // A request queued before the agent asked, or one the server refused, leaves it.
       [[asked('2026-11-08T23:59:00.000Z', 'queued')], true],
       [[asked('2026-11-09T00:05:00.000Z', 'refused')], true],

@@ -1520,7 +1520,7 @@ test.describe('cancel recovery', () => {
     await confirmStop(page);
     holdLifecycleReplies = false;
     for (const release of lifecycleReplies.splice(0)) release();
-    const retry = page.getByRole('button', { name: 'Retry request', exact: true });
+    const retry = page.getByRole('button', { name: 'Run original request again', exact: true });
     await expect(retry).toBeEnabled();
     await requestBox(page).fill('Keep my next draft');
     await retry.click();

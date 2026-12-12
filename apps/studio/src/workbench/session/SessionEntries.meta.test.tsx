@@ -509,6 +509,25 @@ it('a request whose automatic resend was dropped says only who dropped it', asyn
   }
 });
 
+it('quotes the agent separately from my answer only for an explicitly recovered request', async () => {
+  const question = 'Which\n\nstyle?';
+  const answer = 'Compact\nplease';
+  const text = question + '\n' + answer;
+  const marked = await show(request({ text, answerLayout: [[question.length, answer.length]] }));
+  const quote = marked.container.querySelector('blockquote');
+  expect(quote?.textContent).toContain('Agent asked');
+  expect(quote?.textContent).toContain('Which');
+  expect(quote?.textContent).not.toContain('Compact');
+  expect(marked.container.textContent).toContain('My answer');
+  expect(marked.container.textContent).toContain('Compact');
+  const plain = await show(request({ text }));
+  expect(plain.container.querySelector('blockquote')).toBeNull();
+  expect(plain.container.textContent).not.toContain('Agent asked');
+  const stale = await show(request({ text, answerLayout: [[1, 1]] }));
+  expect(stale.container.querySelector('blockquote')).toBeNull();
+  expect(stale.container.textContent).toContain('Compact');
+});
+
 it('a started request leaves its number and state to the run row', async () => {
   const f = await show(request());
   expect(f.meta()).not.toBeNull();

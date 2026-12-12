@@ -332,6 +332,7 @@ export interface RunProjection {
   modelCalls: Record<string, ModelCallView>;
   artifacts: Record<string, ArtifactVersionView>;
   toolCalls: Record<string, ToolCallView>;
+  questionReplyCount?: number;
   effects: Record<string, EffectView>;
   iterations: Record<string, IterationView>;
   questions: Record<string, QuestionView>;
@@ -1118,6 +1119,8 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
           [event.payload.scope === 'team' ? 'team' : event.payload.executionId]: event.payload,
         },
       };
+    case 'user_input.answered':
+      return { ...p, questionReplyCount: (p.questionReplyCount ?? 0) + 1 };
     case 'usage.recorded':
       return { ...p, usage: applyUsageRecord(p.usage, event.payload) };
     // Committed facts that later phases project (review P5, Reins P6). Until then
@@ -1129,7 +1132,6 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
     case 'recipe.stopped':
     case 'harness.load_failed':
     case 'user_input.requested':
-    case 'user_input.answered':
     case 'user_input.closed':
     case 'extension.ui_requested':
     case 'extension.ui_answered':

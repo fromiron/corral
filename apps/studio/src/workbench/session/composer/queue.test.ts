@@ -136,6 +136,18 @@ describe('starting a queued request', () => {
     expect(h.startAuto).not.toHaveBeenCalled();
   });
 
+  it('keeps the agent quote separate when retrying an interrupted answer unchanged', async () => {
+    const h = deps();
+    const answerLayout: [number, number][] = [[5, 3]];
+    const text = 'Keep?\nYes';
+    await startQueued(h.deps, { ...entry, text, answerLayout }, true);
+    expect(h.deps.services.repository.addSessionEntry).toHaveBeenCalledWith(
+      'session',
+      expect.objectContaining({ intent: 'next', text, answerLayout }),
+    );
+    expect(h.startAuto.mock.calls[0]?.[0]).not.toHaveProperty('answerLayout');
+  });
+
   it('sent again after a failed run, it is a new request with today’s choices, and records them', async () => {
     const h = deps();
     await startQueued(h.deps, entry, true);

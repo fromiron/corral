@@ -5,6 +5,7 @@ import {
   type UserAnswers,
   type UserInputRequest,
 } from '@corral/contracts';
+import { z } from 'zod';
 import type { RunProjection } from './projection.ts';
 
 export type InteractionView =
@@ -69,14 +70,51 @@ export function questionsLeftOpen(
   return [...open.values()];
 }
 
-export function answerRequestText(request: UserInputRequest, answers: UserAnswers): string {
-  return request.questions
+export const AnswerLayout = z
+  .array(z.tuple([z.int().min(1).max(2000), z.int().min(1).max(20000)]))
+  .min(1)
+  .max(4);
+export type AnswerLayout = z.infer<typeof AnswerLayout>;
+
+export function answerRequest(request: UserInputRequest, answers: UserAnswers) {
+  const answerLayout: AnswerLayout = [];
+  const text = request.questions
     .map((question) => {
       const answer = answers.find((item) => item.questionId === question.id);
       const picked = (answer?.optionIds ?? []).map(
-        (id) => question.options?.find((option) => option.id === id)?.label ?? id,
+        (id) => question.options?.find((option) => option.id === id)?.label,
       );
-      return `${question.prompt}\n${[...picked, answer?.text?.trim() ?? ''].filter(Boolean).join(', ')}`;
+      const reply = [...picked, answer?.text?.trim()].filter(Boolean).join(', ');
+      answerLayout.push([question.prompt.length, reply.length]);
+      return question.prompt + '\n' + reply;
     })
     .join('\n\n');
+  return { text, answerLayout };
+}
+
+export function answerRequestText(request: UserInputRequest, answers: UserAnswers): string {
+  return answerRequest(request, answers).text;
+}
+
+export function readAnswerRequest(text: string, layout?: AnswerLayout) {
+  if (!layout) return null;
+  const parsed = AnswerLayout.safeParse(layout);
+  if (!parsed.success) return null;
+  const parts: { question: string; answer: string; end: number }[] = [];
+  let offset = 0;
+  for (const [questionLength, answerLength] of parsed.data) {
+    if (offset > 0) {
+      if (!text.startsWith('\n\n', offset)) return null;
+      offset += 2;
+    }
+    const question = text.slice(offset, offset + questionLength);
+    offset += questionLength;
+    if (text[offset] !== '\n') return null;
+    offset++;
+    const answer = text.slice(offset, offset + answerLength);
+    offset += answerLength;
+    if (!question.trim() || !answer.trim()) return null;
+    parts.push({ question, answer, end: offset });
+  }
+  return offset === text.length ? parts : null;
 }

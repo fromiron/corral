@@ -7,14 +7,15 @@ export function useAnswerSender(deps: OwnSendDeps & { unconfirmed: string }): An
   latest.current = deps;
   const [send] = useState(() => {
     const own = createOwnSender(() => latest.current);
-    return async (requestId: string, text: string) => {
+    const answer: AnswerAsRequest = async (requestId, text, answerLayout) => {
       const outcome = await own.send(`answer:${requestId}`, false, async () => {
         const now = latest.current;
         const how = now.how('send');
-        if (now.unavailable(how.intent, false))
+        if ((how.intent !== 'next' && how.intent !== 'queue') || now.unavailable(how.intent, false))
           return { kind: 'refused' as const, reason: now.refusalText('other') };
         return {
           body: text,
+          answerLayout,
           intent: how.intent,
           delivery: how.delivery,
           steerTarget: now.steerTarget(),
@@ -28,6 +29,7 @@ export function useAnswerSender(deps: OwnSendDeps & { unconfirmed: string }): An
       if (outcome.kind === 'accepted') return null;
       return outcome.kind === 'refused' ? outcome.reason : latest.current.unconfirmed;
     };
+    return answer;
   });
   return send;
 }
