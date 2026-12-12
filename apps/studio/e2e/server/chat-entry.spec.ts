@@ -4,6 +4,85 @@ import { expect, test } from './harness.ts';
 test.describe('ordinary chat entry', () => {
   test.use({ live: true, codexLogin: true });
 
+  test('sends the first project request once without opening a blank session or losing an attachment', async ({
+    page,
+    corral,
+  }) => {
+    await corral.open('/projects/default');
+    const starter = page.getByRole('textbox', { name: 'First request', exact: true });
+    await expect(starter).toBeFocused();
+    await page.keyboard.type('Check the release notes.');
+    await page
+      .getByTestId('project-request')
+      .locator('input[type=file]')
+      .setInputFiles({
+        name: 'notes.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from('Synthetic release notes.'),
+      });
+    await expect(page.getByTestId('project-request').getByText(/notes\.txt/)).toBeVisible();
+    await starter.dispatchEvent('keydown', { key: 'Enter', code: 'Enter', isComposing: true });
+    await page.reload();
+    await expect(starter).toHaveValue('Check the release notes.');
+    await expect(page.getByTestId('project-request').getByText(/notes\.txt/)).toBeVisible();
+    const initial = await page.request.get(
+      corral.server.url + '/api/v1/sessions?projectId=default',
+    );
+    expect(await initial.json()).toEqual([]);
+    expect(corral.server.coordinator.listRuns()).toHaveLength(0);
+    corral.fake?.answerWith('Release notes checked.');
+    await expect(
+      page.getByTestId('project-request').getByRole('button', { name: 'Send', exact: true }),
+    ).toBeEnabled();
+    await starter.press('Enter');
+    await expect(page).toHaveURL(/\/sessions\/session_/);
+    await expect
+      .poll(() => corral.server.coordinator.listRuns().map((r) => r.status))
+      .toEqual(['succeeded']);
+    const stored = await page.request.get(
+      corral.server.url + '/api/v1' + new URL(page.url()).pathname,
+    );
+    expect(await stored.json()).toMatchObject({
+      projectId: 'default',
+      corralId: null,
+      entries: [{ text: 'Check the release notes.', attachments: [{ name: 'notes.txt' }] }],
+    });
+    await page.reload();
+    await expect(page.getByTestId('chat-timeline')).toContainText('Release notes checked.');
+    expect(corral.server.coordinator.listRuns()).toHaveLength(1);
+    expect(corral.errors).toEqual([]);
+  });
+
+  test('leaves a first request unsent when the project permission changes between composing and delivery', async ({
+    page,
+    corral,
+  }) => {
+    await corral.open('/projects/default');
+    const starter = page.getByRole('textbox', { name: 'First request', exact: true });
+    await starter.fill('Keep this in the draft.');
+    const send = page
+      .getByTestId('project-request')
+      .getByRole('button', { name: 'Send', exact: true });
+    await expect(send).toBeEnabled();
+    await page.route('**/api/v1/sessions/*/permission-mode*', async (route) => {
+      const response = await route.fetch();
+      const value = await response.json();
+      const mode = value.effective.mode === 'ask' ? 'auto' : 'ask';
+      await route.fulfill({ response, json: { ...value, effective: { mode, source: 'project' } } });
+    });
+    await send.click();
+    await expect(requestBox(page)).toHaveValue('Keep this in the draft.');
+    await expect(
+      page.getByText(
+        'The request has changed or its destination is unavailable. Review the draft before sending.',
+      ),
+    ).toBeVisible();
+    await page.reload();
+    await expect(requestBox(page)).toHaveValue('Keep this in the draft.');
+    expect(corral.server.coordinator.listRuns()).toHaveLength(0);
+    expect(corral.errors).toEqual([]);
+  });
+
   test('a fresh project starts a conversation without creating a Crew', async ({
     page,
     corral,
@@ -38,6 +117,22 @@ test.describe('ordinary chat entry', () => {
     expect(await corrals.json()).toEqual([]);
     expect(corral.errors).toEqual([]);
   });
+});
+
+test('keeps the first project draft when switching views and opens the full composer without sending', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/projects/default');
+  const starter = page.getByRole('textbox', { name: 'First request', exact: true });
+  await starter.fill('A note to keep.');
+  await page.getByRole('tab', { name: /^Runs/ }).click();
+  await page.getByRole('tab', { name: /^Conversations/ }).click();
+  await expect(starter).toHaveValue('A note to keep.');
+  await page.getByRole('button', { name: 'Open in conversation', exact: true }).click();
+  await expect(requestBox(page)).toHaveValue('A note to keep.');
+  expect(corral.server.coordinator.listRuns()).toHaveLength(0);
+  expect(corral.errors).toEqual([]);
 });
 
 test('an explicit optional Crew choice and draft survive project navigation', async ({
