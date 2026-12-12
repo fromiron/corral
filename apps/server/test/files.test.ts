@@ -2336,6 +2336,75 @@ describe('file broker', () => {
     expect(readFileSync(join(s.root, 'a.txt'), 'utf8')).toBe('one\n');
     s.db.close();
   });
+  it('uses the selected language server for symbols, then addresses the actual source without granting writes', async () => {
+    const s = await lspSetup();
+    try {
+      const text = '\ufeff//🙂\r\nclass Cart {\r\n  total() { return 1 }\r\n}\r\n';
+      writeFileSync(join(s.root, 'a.txt'), text);
+      const input = {
+        ...s.input,
+        query: { operation: 'symbols' as const, path: 'a.txt', serverId: 'fixture', query: 'TOT' },
+      };
+      const plan = await s.service.planLsp(input, s.cancellation);
+      const report = await s.service.runLsp(input, plan, plan.fingerprint, s.cancellation);
+      expect(report).toMatchObject({
+        operation: 'symbols',
+        source: { path: 'a.txt', sha256: createHash('sha256').update(text).digest('hex') },
+        result: {
+          kind: 'symbols',
+          symbols: [
+            {
+              name: 'total',
+              kind: 'Method',
+              container: 'Cart',
+              position: { line: 2, character: 2 },
+              offset: 21,
+              endOffset: 41,
+            },
+          ],
+        },
+        truncated: false,
+      });
+      await expect(s.call('write_file', { path: 'a.txt', text: 'unread' })).rejects.toThrow(/read/);
+      if (report.result.kind !== 'symbols') throw Error('missing symbols');
+      const target = report.result.symbols[0]!;
+      const page = await s.call('read_file', {
+        path: 'a.txt',
+        offset: target.offset,
+        limit: target.endOffset - target.offset,
+      });
+      expect(page.text).toBe('total() { return 1 }');
+      await expect(s.call('write_file', { path: 'a.txt', text: 'partial' })).rejects.toThrow(
+        /read/,
+      );
+      await expect(
+        s.service.planLsp(
+          { ...input, query: { ...input.query, serverId: 'not-selected' } },
+          s.cancellation,
+        ),
+      ).rejects.toThrow(/selected|registered/);
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+  it('rejects a symbol selection outside the declared range', async () => {
+    const s = await lspSetup('bad_symbols');
+    try {
+      writeFileSync(join(s.root, 'a.txt'), 'header\nclass\nvalue\nother\n');
+      const input = {
+        ...s.input,
+        query: { operation: 'symbols' as const, path: 'a.txt', serverId: 'fixture' },
+      };
+      const plan = await s.service.planLsp(input, s.cancellation);
+      await expect(s.service.runLsp(input, plan, plan.fingerprint, s.cancellation)).rejects.toThrow(
+        /selection/,
+      );
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
   it('LSP results are relative, pinned and do not create agent write evidence for returned locations', async () => {
     const s = await lspSetup('other_file');
     const scope = s.service.sharedConfig.sessionScope('session_1');
