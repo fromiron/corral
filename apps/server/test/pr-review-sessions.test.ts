@@ -1746,7 +1746,7 @@ it('loads an issue snapshot without starting a session or exposing a local path'
           issueOrPullRequest: {
             ...issue,
             __typename: 'Issue',
-            body: 'Check /home/example/private/file.ts',
+            body: 'Check /home/example/private/file.ts\n## Comments\nStill part of the issue',
             labels: { nodes: [], totalCount: 0 },
             comments: { totalCount: 1, nodes: [{ body: 'Use latest release' }] },
           },
@@ -1764,6 +1764,16 @@ it('loads an issue snapshot without starting a session or exposing a local path'
     number: 7,
   });
   expect(JSON.stringify(data.body)).toContain('Use latest release');
+  const preview = data.body.sections?.map(
+    ({ kind, start, end }: { kind: string; start: number; end: number }) => [
+      kind,
+      data.body.attachment.text.slice(start, end),
+    ],
+  );
+  expect(preview).toEqual([
+    ['body', expect.stringContaining('Still part of the issue')],
+    ['comments', 'Use latest release'],
+  ]);
   expect(JSON.stringify(data.body)).not.toContain('/home/example');
   expect(await f.sessions.listSessions('default')).toEqual([]);
 });
