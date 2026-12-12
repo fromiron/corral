@@ -193,7 +193,7 @@ test('500 conversations retain source project hierarchy and offscreen keyboard n
   });
   await page.reload();
   const sidebar = page.getByTestId('app-sidebar');
-  const conversations = sidebar.locator('a[href^="/sessions/"]');
+  const conversations = sidebar.locator('[data-session-row] a[href^="/sessions/"]');
   const project = sidebar.getByRole('link', { name: 'My project', exact: true });
   await expect(project).toBeVisible();
   await expect(conversations.first()).toContainText('Pinned conversation');
@@ -215,7 +215,7 @@ test('500 conversations retain source project hierarchy and offscreen keyboard n
 
   await page.screenshot({ path: test.info().outputPath('sidebar-kit-overview.png') });
   // A session link carries no search: the conversation opens as it remembered itself.
-  const last = sidebar.locator('a[href^="/sessions/session_sidebar_499"]');
+  const last = sidebar.locator('[data-session-row] a[href^="/sessions/session_sidebar_499"]');
   await expect(last).toHaveCount(0);
   const actions = sidebar.getByRole('button', {
     name: 'Actions for Pinned conversation',

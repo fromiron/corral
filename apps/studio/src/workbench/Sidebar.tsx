@@ -387,7 +387,6 @@ const SessionRow = memo(function SessionRow({
 
   return (
     <>
-      {' '}
       <SidebarMenuSubButton
         tabIndex={tabStop ? 0 : -1}
         aria-describedby="session-list-keys"

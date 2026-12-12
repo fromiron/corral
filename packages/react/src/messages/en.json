@@ -377,11 +377,15 @@
     "busy": "Opening conversation…"
   },
   "SessionTabs": {
+    "pin": "Pin {title}, {project}",
+    "unpin": "Unpin {title}, {project}",
+    "failed": "Could not change the pin for “{title}”. {reason}",
+    "dismiss": "Dismiss notice",
     "all": "Open conversations",
     "label": "Session tabs",
     "tab": "{title}, {project}",
     "close": "Close {title}, {project}",
-    "keys": "Use Left and Right to move, Enter to open, or Delete to close."
+    "keys": "Use Left and Right to move, Enter to open, or Delete to close an unpinned tab."
   },
   "Shell": {
     "issues": "Issues",

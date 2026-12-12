@@ -1,4 +1,5 @@
 import type { ListedSession, ProjectSummary } from '@corral/core';
+import { useFailureText } from '@corral/react';
 import {
   Button,
   cn,
@@ -9,47 +10,43 @@ import {
   MenuRadioItem,
   MenuTrigger,
   Tooltip,
+  tabStripList,
 } from '@corral/react/components';
-import { ChevronDown, MessageCircle, Users, X } from '@corral/react/icons';
+import { ChevronDown, MessageCircle, Pin, Users, X } from '@corral/react/icons';
 import { Link, useNavigate, useRouter } from '@tanstack/react-router';
 import { type KeyboardEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { remembered, useRemembered } from '../pages/Workbench.tsx';
-import { projectName } from '../projects.ts';
+import { projectName, projectsChanged } from '../projects.ts';
 import { useServices } from '../services.tsx';
 
-const MAX_TABS = 20;
+type Tab = Pick<ListedSession, 'sessionId' | 'projectId' | 'title' | 'pinned' | 'revision'> & {
+  project: string;
+  meeting: boolean;
+};
 
-type Visit = { sessionId: string; last: number };
-type Tab = Visit & { title: string; projectId: string; project: string; meeting: boolean };
+type Memory = { order: string[]; latest: string | null };
 
-function visits(raw: unknown): Visit[] {
-  if (!Array.isArray(raw)) return [];
-  const ids = new Set<string>();
-  const result: Visit[] = [];
-  for (const item of raw) {
-    if (!item || typeof item.sessionId !== 'string' || ids.has(item.sessionId)) continue;
-    const last = Number.isSafeInteger(item.last) && item.last >= 0 ? item.last : result.length;
-    ids.add(item.sessionId);
-    result.push({ sessionId: item.sessionId, last });
-  }
-  return result.slice(-MAX_TABS);
+function readTabs(value: unknown): Memory {
+  if (!value || typeof value !== 'object') return { order: [], latest: null };
+  const { order, latest } = value as Partial<Memory>;
+  return {
+    order: Array.isArray(order) ? [...new Set(order.filter((id) => typeof id === 'string'))] : [],
+    latest: typeof latest === 'string' ? latest : null,
+  };
 }
 
-function visit(list: Visit[], id: string) {
-  const latest = list.reduce((max, v) => Math.max(v.last, max), -1);
-  if (list.some((v) => v.sessionId === id && v.last === latest)) return list;
-  if (list.some((v) => v.sessionId === id))
-    return list.map((v) => (v.sessionId === id ? { sessionId: id, last: latest + 1 } : v));
-  const oldest = Math.min(...list.map((v) => v.last));
-  const next =
-    list.length === MAX_TABS
-      ? list.toSpliced(
-          list.findIndex((v) => v.last === oldest),
-          1,
-        )
-      : list;
-  return [...next, { sessionId: id, last: latest + 1 }];
+function previousTabs(scope: string): Memory {
+  const old =
+    remembered<unknown>(`corral:session-tabs:v2:${scope}`, null) ??
+    remembered<unknown>('corral:session-tabs:v1', []);
+  if (!Array.isArray(old)) return readTabs(null);
+  const items = old.filter((x) => typeof x?.sessionId === 'string');
+  return readTabs({
+    order: items.map((x) => x.sessionId),
+    latest: items.toSorted((a, b) => (Number(a.last) || 0) - (Number(b.last) || 0)).at(-1)
+      ?.sessionId,
+  });
 }
 
 export function useSessionTabs(
@@ -60,47 +57,73 @@ export function useSessionTabs(
 ) {
   const { workspaceId, mode, persistent } = useServices();
   const projectLabel = useTranslations('Projects');
-  const key = `corral:session-tabs:v2:${mode}:${workspaceId ?? (persistent ? 'local' : 'demo')}`;
-  const previous = useMemo(() => visits(remembered<unknown>('corral:session-tabs:v1', [])), []);
-  const [raw, save] = useRemembered<unknown>(key, previous);
-  const saved = useMemo(() => visits(raw), [raw]);
+  const scope = `${mode}:${workspaceId ?? (persistent ? 'local' : 'demo')}`;
+  const legacy = useMemo(() => previousTabs(scope), [scope]);
+  const [stored, save] = useRemembered<unknown>(`corral:session-tabs:v3:${scope}`, legacy);
+  const memory = useMemo(() => readTabs(stored), [stored]);
+  const { lastByProject } = useMemo(
+    () => ({ scope, lastByProject: new Map<string, string>() }),
+    [scope],
+  );
   const available = useMemo(() => {
-    const scope = new Map(
+    const labels = new Map(
       projects
         .filter((p) => !p.archivedAt)
         .map((p) => [p.projectId, projectName(p, projectLabel('defaultName'))]),
     );
-    const known = new Map<string, Omit<Tab, 'last'>>();
-    for (const session of sessions) {
-      const { sessionId, title, projectId, archivedAt, meeting } = session;
-      const project = scope.get(projectId);
+    const known = new Map<string, Tab>();
+    for (const { sessionId, title, projectId, archivedAt, meeting, pinned, revision } of sessions) {
+      const project = labels.get(projectId);
       if (project && !archivedAt)
-        known.set(sessionId, { sessionId, title, projectId, project, meeting: Boolean(meeting) });
+        known.set(sessionId, {
+          sessionId,
+          title,
+          projectId,
+          project,
+          meeting: Boolean(meeting),
+          pinned,
+          revision,
+        });
     }
     return known;
   }, [projects, sessions, projectLabel]);
-  const open = useMemo(() => {
-    if (!activeId || !available.has(activeId)) return saved;
-    const valid = saved.filter((v) => available.has(v.sessionId));
-    return visit(valid.length === saved.length ? saved : valid, activeId);
-  }, [activeId, available, saved]);
+  const latest = activeId ?? memory.latest;
+  const active = latest ? available.get(latest) : undefined;
+  const order = useMemo(() => {
+    const pinned = new Set([...available.values()].filter((s) => s.pinned).map((s) => s.sessionId));
+    const kept = memory.order.filter((id) => pinned.delete(id));
+    return kept.concat([...pinned].reverse());
+  }, [available, memory.order]);
+  const tabs = useMemo(() => {
+    const visible = order.flatMap((id) => available.get(id) ?? []);
+    if (active && !active.pinned) visible.push(active);
+    return visible;
+  }, [active, available, order]);
   useEffect(() => {
-    if (open !== saved) save(open);
-  }, [open, saved, save]);
-  const tabs = useMemo(
-    () =>
-      open.flatMap((v) => {
-        const tab = available.get(v.sessionId);
-        return tab ? [{ ...tab, last: v.last }] : [];
-      }),
-    [available, open],
-  );
-  const recent = tabs
-    .filter((tab) => tab.projectId === current)
-    .sort((a, b) => b.last - a.last)[0]?.sessionId;
+    if (!available.size || (activeId && !active)) return;
+    if (active) lastByProject.set(active.projectId, active.sessionId);
+    if (
+      memory.latest !== latest ||
+      order.length !== memory.order.length ||
+      order.some((id, i) => id !== memory.order[i])
+    )
+      save({ order, latest });
+  }, [active, activeId, available.size, lastByProject, latest, memory, order, save]);
+  const previous = lastByProject.get(current);
+  const recent =
+    active?.projectId === current
+      ? active.sessionId
+      : previous && available.get(previous)?.projectId === current
+        ? previous
+        : undefined;
   const remove = useCallback(
-    (id: string) => save(open.filter((v) => v.sessionId !== id)),
-    [open, save],
+    (id: string) => {
+      if (latest !== id) return;
+      const project = available.get(id)?.projectId;
+      if (project && lastByProject.get(project) === id) lastByProject.delete(project);
+      save({ order, latest: null });
+    },
+    [available, lastByProject, latest, order, save],
   );
   return { tabs, activeId, recent, remove };
 }
@@ -108,8 +131,9 @@ export function useSessionTabs(
 function reveal(strip: HTMLElement, item: HTMLElement) {
   const outer = strip.getBoundingClientRect(),
     inner = item.getBoundingClientRect();
-  if (inner.left < outer.left) strip.scrollLeft += inner.left - outer.left - 6;
-  else if (inner.right > outer.right) strip.scrollLeft += inner.right - outer.right + 6;
+  const inset = Math.min(16, Math.max(0, (outer.width - inner.width) / 2));
+  if (inner.left < outer.left + inset) strip.scrollLeft += inner.left - outer.left - inset;
+  else if (inner.right > outer.right - inset) strip.scrollLeft += inner.right - outer.right + inset;
 }
 
 export const SessionTabs = memo(function SessionTabs({
@@ -120,6 +144,11 @@ export const SessionTabs = memo(function SessionTabs({
   const t = useTranslations('SessionTabs');
   const router = useRouter();
   const navigate = useNavigate();
+  const { repository } = useServices();
+  const failureText = useFailureText();
+  const [pending, setPending] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const saving = useRef(false);
   const strip = useRef<HTMLElement | null>(null);
   const [overflow, setOverflow] = useState(false);
   const mixed = tabs.some((tab) => tab.projectId !== tabs[0]?.projectId);
@@ -157,22 +186,39 @@ export const SessionTabs = memo(function SessionTabs({
     }
   };
   const close = async (tab: Tab, index: number) => {
+    if (tab.pinned || saving.current) return;
     const active = tab.sessionId === activeId;
-    const next = active
-      ? tabs.filter((other) => other !== tab).sort((a, b) => b.last - a.last)[0]
-      : (tabs[index + 1] ?? tabs[index - 1]);
     if (active) {
-      if (next)
-        await navigate({ to: '/sessions/$sessionId', params: { sessionId: next.sessionId } });
-      else await navigate({ to: '/projects/$projectId', params: { projectId: tab.projectId } });
-      const path = next ? `/sessions/${next.sessionId}` : `/projects/${tab.projectId}`;
-      if (router.state.location.pathname !== path) return;
+      await navigate({ to: '/projects/$projectId', params: { projectId: tab.projectId } });
+      if (router.state.location.pathname !== `/projects/${tab.projectId}`) return;
     }
     remove(tab.sessionId);
+    const next = tabs[index - 1];
     requestAnimationFrame(() => {
       if (next) focus(next.sessionId);
       else document.querySelector<HTMLElement>('[data-topbar-part="path"] button')?.focus();
     });
+  };
+  const togglePin = async (tab: Tab) => {
+    if (saving.current) return;
+    saving.current = true;
+    setPending(tab.sessionId);
+    setError(null);
+    try {
+      const result = await repository.updateSession(tab.sessionId, {
+        pinned: !tab.pinned,
+        expectedRevision: tab.revision,
+      });
+      if (!result.ok) setError(t('failed', { title: tab.title, reason: failureText(result) }));
+      projectsChanged();
+      await router.invalidate();
+    } catch (cause) {
+      setError(t('failed', { title: tab.title, reason: failureText(cause) }));
+      projectsChanged();
+    } finally {
+      saving.current = false;
+      setPending(null);
+    }
   };
   const move = (e: KeyboardEvent, tab: Tab, index: number) => {
     if (e.ctrlKey || e.shiftKey || e.altKey || e.metaKey || e.nativeEvent.isComposing) return;
@@ -194,131 +240,177 @@ export const SessionTabs = memo(function SessionTabs({
     } else if (tabs[to]) focus(tabs[to].sessionId);
   };
   return (
-    <div className="flex min-w-0 shrink-0 items-center border-b border-border/50">
-      <nav
-        ref={show}
-        aria-label={t('label')}
-        aria-description={t('keys')}
-        className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overscroll-x-contain px-2 py-1 [scrollbar-width:none]"
-      >
-        {tabs.map((tab, index) => {
-          const active = tab === selected;
-          const label = t('tab', { title: tab.title, project: tab.project });
-          const closeLabel = t('close', { title: tab.title, project: tab.project });
-          const Icon = tab.meeting ? Users : MessageCircle;
-          return (
-            <div
-              key={tab.sessionId}
-              data-selected={active ? '' : undefined}
-              className={cn(
-                'group/tab flex min-w-0 shrink-0 items-center gap-0.5 rounded-lg pr-1',
-                active ? 'bg-foreground/[0.08]' : 'hover:bg-hover',
-              )}
-            >
-              <Tooltip content={label}>
-                <Button
-                  size="compact"
-                  variant="ghost"
-                  render={
-                    <Link
-                      to="/sessions/$sessionId"
-                      params={{ sessionId: tab.sessionId }}
-                      activeOptions={{ exact: true, includeSearch: false }}
-                    />
-                  }
-                  aria-label={label}
-                  onKeyDown={(e) => move(e, tab, index)}
-                  data-session-tab={tab.sessionId}
-                  aria-current={active ? 'page' : undefined}
-                  tabIndex={tab === target ? 0 : -1}
-                  className={cn(
-                    'min-w-0 max-w-52 gap-1.5 px-2 text-ui',
-                    active ? 'text-foreground' : 'text-muted-foreground',
-                  )}
-                  style={{
-                    fontVariationSettings: active ? fontWeights.semibold : fontWeights.normal,
-                  }}
-                >
-                  {mixed ? (
-                    <span
-                      aria-hidden="true"
-                      className="max-w-20 truncate rounded bg-foreground/[0.06] px-1 text-caption"
-                    >
-                      {tab.project}
-                    </span>
-                  ) : (
-                    <Icon aria-hidden="true" />
-                  )}
-                  <span className="min-w-0 truncate">{tab.title}</span>
-                </Button>
-              </Tooltip>
-              <Button
-                size="icon-compact"
-                variant="ghost"
+    <>
+      <div className="flex min-w-0 shrink-0 items-center border-b border-border/50">
+        <nav
+          ref={show}
+          aria-label={t('label')}
+          aria-description={t('keys')}
+          className={cn(
+            tabStripList,
+            'flex flex-1 items-center gap-1 overscroll-x-contain px-2 py-1',
+          )}
+        >
+          {tabs.map((tab, index) => {
+            const active = tab === selected;
+            const label = t('tab', { title: tab.title, project: tab.project });
+            const closeLabel = t('close', { title: tab.title, project: tab.project });
+            const pinLabel = t(tab.pinned ? 'unpin' : 'pin', {
+              title: tab.title,
+              project: tab.project,
+            });
+            const Icon = tab.meeting ? Users : MessageCircle;
+            return (
+              <div
+                key={tab.sessionId}
+                data-selected={active ? '' : undefined}
                 className={cn(
-                  'size-6 shrink-0 text-muted-foreground',
-                  !active &&
-                    'pointer-fine:opacity-0 group-hover/tab:opacity-100 group-focus-within/tab:opacity-100',
+                  'flex min-w-0 shrink-0 items-center gap-0.5 rounded-lg pr-1',
+                  active ? 'bg-foreground/[0.08]' : 'hover:bg-hover',
                 )}
-                aria-label={closeLabel}
-                onKeyDown={(e) => move(e, tab, index)}
-                tabIndex={tab === target ? 0 : -1}
-                onClick={() => void close(tab, index)}
               >
-                <X aria-hidden="true" className="size-3.5" />
-              </Button>
-            </div>
-          );
-        })}
-      </nav>
-      {overflow ? (
-        <Menu>
-          <Tooltip content={t('all')}>
-            <MenuTrigger
-              render={
-                <Button
-                  aria-label={t('all')}
-                  size="icon-compact"
-                  variant="ghost"
-                  className="mr-1 shrink-0"
-                />
-              }
-            >
-              <ChevronDown aria-hidden="true" />
-            </MenuTrigger>
-          </Tooltip>
-          <MenuPopup aria-label={t('all')} align="end" className="min-w-56 max-w-80">
-            <MenuRadioGroup
-              value={selected?.sessionId ?? ''}
-              onValueChange={(id) =>
-                void navigate({ to: '/sessions/$sessionId', params: { sessionId: String(id) } })
-              }
-            >
-              {tabs.map((tab) => {
-                const label = t('tab', { title: tab.title, project: tab.project });
-                return (
-                  <MenuRadioItem
-                    closeOnClick
-                    key={tab.sessionId}
-                    value={tab.sessionId}
+                <Tooltip content={label}>
+                  <Button
+                    size="compact"
+                    variant="ghost"
+                    render={
+                      <Link
+                        to="/sessions/$sessionId"
+                        params={{ sessionId: tab.sessionId }}
+                        activeOptions={{ exact: true, includeSearch: false }}
+                      />
+                    }
                     aria-label={label}
-                    label={label}
+                    onKeyDown={(e) => move(e, tab, index)}
+                    data-session-tab={tab.sessionId}
+                    aria-current={active ? 'page' : undefined}
+                    tabIndex={tab === target ? 0 : -1}
+                    className={cn(
+                      'min-w-0 max-w-52 gap-1.5 px-2 text-ui',
+                      active ? 'text-foreground' : 'text-muted-foreground',
+                    )}
+                    style={{
+                      fontVariationSettings: active ? fontWeights.semibold : fontWeights.normal,
+                    }}
                   >
-                    <span className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
-                      <span className="truncate" title={tab.title}>
-                        {tab.title}
-                      </span>
-                      <span className="max-w-24 truncate text-caption text-muted-foreground">
+                    {mixed ? (
+                      <span
+                        aria-hidden="true"
+                        className="max-w-20 truncate rounded bg-foreground/[0.06] px-1 text-caption"
+                      >
                         {tab.project}
                       </span>
-                    </span>
-                  </MenuRadioItem>
-                );
-              })}
-            </MenuRadioGroup>
-          </MenuPopup>
-        </Menu>
+                    ) : (
+                      <Icon aria-hidden="true" />
+                    )}
+                    <span className="min-w-0 truncate">{tab.title}</span>
+                  </Button>
+                </Tooltip>
+                <Tooltip content={pinLabel}>
+                  <Button
+                    size="icon-compact"
+                    variant="ghost"
+                    className={cn(
+                      'size-6 shrink-0',
+                      tab.pinned ? 'text-foreground' : 'text-muted-foreground',
+                    )}
+                    aria-label={pinLabel}
+                    tabIndex={tab === target ? 0 : -1}
+                    aria-busy={pending === tab.sessionId}
+                    aria-disabled={pending !== null}
+                    onKeyDown={(e) => move(e, tab, index)}
+                    onClick={() => void togglePin(tab)}
+                  >
+                    <Pin
+                      aria-hidden="true"
+                      className={cn('size-3.5', tab.pinned && 'fill-current')}
+                    />
+                  </Button>
+                </Tooltip>
+                {!tab.pinned ? (
+                  <Button
+                    size="icon-compact"
+                    variant="ghost"
+                    className="size-6 shrink-0 text-muted-foreground"
+                    aria-label={closeLabel}
+                    aria-disabled={pending !== null}
+                    title={closeLabel}
+                    onKeyDown={(e) => move(e, tab, index)}
+                    tabIndex={tab === target ? 0 : -1}
+                    onClick={() => void close(tab, index)}
+                  >
+                    <X aria-hidden="true" className="size-3.5" />
+                  </Button>
+                ) : null}
+              </div>
+            );
+          })}
+        </nav>
+        {overflow ? (
+          <Menu>
+            <Tooltip content={t('all')}>
+              <MenuTrigger
+                render={
+                  <Button
+                    aria-label={t('all')}
+                    size="icon-compact"
+                    variant="ghost"
+                    className="mr-1 shrink-0"
+                  />
+                }
+              >
+                <ChevronDown aria-hidden="true" />
+              </MenuTrigger>
+            </Tooltip>
+            <MenuPopup aria-label={t('all')} align="end" className="min-w-56 max-w-80">
+              <MenuRadioGroup
+                value={selected?.sessionId ?? ''}
+                onValueChange={(id) =>
+                  void navigate({ to: '/sessions/$sessionId', params: { sessionId: String(id) } })
+                }
+              >
+                {tabs.map((tab) => {
+                  const label = t('tab', { title: tab.title, project: tab.project });
+                  return (
+                    <MenuRadioItem
+                      closeOnClick
+                      key={tab.sessionId}
+                      value={tab.sessionId}
+                      aria-label={label}
+                      label={label}
+                    >
+                      <span className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+                        <span className="truncate" title={tab.title}>
+                          {tab.title}
+                        </span>
+                        <span className="max-w-24 truncate text-caption text-muted-foreground">
+                          {tab.project}
+                        </span>
+                      </span>
+                    </MenuRadioItem>
+                  );
+                })}
+              </MenuRadioGroup>
+            </MenuPopup>
+          </Menu>
+        ) : null}
+      </div>
+      {error ? (
+        <div
+          role="alert"
+          className="flex shrink-0 items-center gap-2 px-3 py-1 text-caption text-danger"
+        >
+          <span>{error}</span>
+          <Button
+            size="icon-compact"
+            variant="ghost"
+            aria-label={t('dismiss')}
+            onClick={() => setError(null)}
+          >
+            <X aria-hidden="true" />
+          </Button>
+        </div>
       ) : null}
-    </div>
+    </>
   );
 });

@@ -228,7 +228,7 @@ test('recent tabs keep separate drafts and keyboard focus across projects, reloa
   await request.fill('Only in My project');
   await tabs.getByRole('button', { name: 'Pin Notes, My project', exact: true }).click();
   await expect(tabs.getByRole('button', { name: 'Unpin Notes, My project' })).toBeVisible();
-  await side.locator('a[href^="/sessions/session_b"]').click();
+  await side.locator('[data-session-row] a[href^="/sessions/session_b"]').click();
   await expect(request).toHaveValue('');
   await request.fill('Only in Paper Street');
   await side
@@ -269,7 +269,7 @@ test('recent tabs keep separate drafts and keyboard focus across projects, reloa
   await current.press('Delete');
   await expect(page).toHaveURL(/\/projects\/beta$/);
   await expect(tabs).toHaveCount(0);
-  await side.locator('a[href^="/sessions/session_a"]').click();
+  await side.locator('[data-session-row] a[href^="/sessions/session_a"]').click();
   await expect(request).toHaveValue('Only in My project');
   await side.getByText('Layout', { exact: true }).click();
   await expect(current).toContainText('Layout');

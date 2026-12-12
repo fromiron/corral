@@ -377,11 +377,15 @@
     "busy": "대화 여는 중…"
   },
   "SessionTabs": {
+    "pin": "{title}, {project} 고정",
+    "unpin": "{title}, {project} 고정 해제",
+    "failed": "‘{title}’의 고정을 변경하지 못했습니다. {reason}",
+    "dismiss": "알림 닫기",
     "all": "열린 대화",
     "label": "최근 대화 탭",
     "tab": "{title}, {project}",
     "close": "{title}, {project} 탭 닫기",
-    "keys": "좌우 화살표로 이동하고 Enter로 열거나 Delete로 닫습니다."
+    "keys": "화살표로 이동하고 Enter로 엽니다. Delete로 고정하지 않은 탭을 닫습니다."
   },
   "Shell": {
     "issues": "이슈",
