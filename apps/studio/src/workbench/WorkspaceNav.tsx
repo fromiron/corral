@@ -1,4 +1,4 @@
-import { Button, cn, fontWeights, Tooltip } from '@corral/react/components';
+import { Button, CorralSymbol, cn, fontWeights, Tooltip } from '@corral/react/components';
 import {
   Activity,
   BookOpen,
@@ -10,8 +10,9 @@ import {
   Settings,
 } from '@corral/react/icons';
 import { Link, useNavigate } from '@tanstack/react-router';
-import type { ReactElement } from 'react';
+import { isValidElement, type ReactElement } from 'react';
 import { useTranslations } from 'use-intl';
+import { CHOSEN_BUTTON_ROW } from './chosenRow.ts';
 import { useSettingsNavigation } from './navigation.ts';
 
 function Destination({
@@ -25,7 +26,7 @@ function Destination({
   description,
 }: {
   iconsOnly: boolean;
-  icon: LucideIcon;
+  icon: LucideIcon | ReactElement;
   title: string;
   selected?: boolean;
   link?: ReactElement;
@@ -33,39 +34,52 @@ function Destination({
   count?: number;
   description?: string;
 }) {
-  return (
-    <Tooltip content={title} side="right" {...(iconsOnly ? {} : { forceOpen: false })}>
-      <Button
-        variant="ghost"
-        render={link}
-        aria-current={selected ? 'page' : undefined}
-        aria-description={description}
-        onClick={onClick}
-        className={cn(
-          'h-auto w-full min-w-0 flex-col gap-1 px-0.5 py-2',
-          iconsOnly ? 'min-h-11' : 'min-h-14',
-          selected && 'bg-foreground/[0.08] text-foreground',
-        )}
-      >
+  const button = (
+    <Button
+      variant="ghost"
+      render={link}
+      aria-current={selected ? 'page' : undefined}
+      aria-description={description}
+      onClick={onClick}
+      className={cn(
+        'h-auto w-full min-w-0',
+        iconsOnly ? 'min-h-10 p-0' : 'min-h-14 flex-col gap-1 px-0.5 py-2',
+        selected && CHOSEN_BUTTON_ROW,
+      )}
+    >
+      {isValidElement(Icon) ? (
+        Icon
+      ) : (
         <Icon className="size-5" strokeWidth={selected ? 2 : 1.65} aria-hidden="true" />
+      )}
+      <span
+        className={
+          iconsOnly ? 'sr-only' : 'whitespace-normal text-center text-caption leading-tight'
+        }
+        style={{ fontVariationSettings: selected ? fontWeights.semibold : fontWeights.normal }}
+      >
+        {title}
+      </span>
+      {count ? (
         <span
-          className={
-            iconsOnly ? 'sr-only' : 'whitespace-normal text-center text-caption leading-tight'
-          }
-          style={{ fontVariationSettings: selected ? fontWeights.semibold : fontWeights.normal }}
+          data-count={count}
+          aria-hidden="true"
+          className={cn(
+            'absolute min-w-4 rounded-lg bg-emphasis px-1 text-center text-background tabular-nums',
+            iconsOnly
+              ? '-top-2 right-0.5 text-micro'
+              : '-top-1 left-1/2 ml-1 text-caption leading-4',
+          )}
         >
-          {title}
+          {count > 99 ? '99+' : count}
         </span>
-        {count ? (
-          <span
-            data-count={count}
-            aria-hidden="true"
-            className="absolute -top-1 left-1/2 ml-1 min-w-4 rounded-lg bg-emphasis px-1 text-center text-caption leading-4 text-background tabular-nums"
-          >
-            {count > 99 ? '99+' : count}
-          </span>
-        ) : null}
-      </Button>
+      ) : null}
+    </Button>
+  );
+  if (!iconsOnly) return button;
+  return (
+    <Tooltip content={description ? `${title} · ${description}` : title} side="right">
+      {button}
     </Tooltip>
   );
 }
@@ -76,15 +90,14 @@ export function WorkspaceNav({
   path,
   waiting,
   mobile,
-  iconsOnly,
 }: {
   projectId: string;
   sessionId?: string;
   path: string;
   waiting: number;
   mobile: boolean;
-  iconsOnly: boolean;
 }) {
+  const iconsOnly = !mobile;
   const shell = useTranslations('Shell');
   const t = useTranslations('Desktop');
   const usage = useTranslations('Usage');
@@ -97,15 +110,26 @@ export function WorkspaceNav({
         'gap-1 overflow-y-auto',
         mobile
           ? 'grid max-h-[45dvh] grid-cols-4 border-b border-border p-1.5'
-          : 'flex h-full shrink-0 flex-col border-r border-border/60 py-3',
-        !mobile && (iconsOnly ? 'w-13 px-0.5' : 'w-20 px-1.5'),
+          : 'flex h-full w-13 shrink-0 scroll-py-1 flex-col px-1.5 py-3',
       )}
     >
+      {!mobile && (
+        <>
+          <Destination
+            iconsOnly
+            title={shell('allProjects')}
+            icon={<CorralSymbol className="size-6 text-foreground" />}
+            selected={path === '/projects'}
+            link={<Link to="/projects" activeOptions={{ exact: true }} />}
+          />
+          <div aria-hidden="true" className="mx-auto my-0.5 h-px w-5 shrink-0 bg-border/60" />
+        </>
+      )}
       <Destination
         iconsOnly={iconsOnly}
         title={shell('chats')}
         icon={MessagesSquare}
-        selected={path.startsWith('/sessions/') || path.startsWith('/projects')}
+        selected={path.startsWith('/sessions/') || path.startsWith('/projects/')}
         link={
           sessionId ? (
             <Link to="/sessions/$sessionId" params={{ sessionId }} />

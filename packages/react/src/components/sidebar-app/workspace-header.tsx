@@ -40,7 +40,7 @@ export interface SidebarWorkspaceHeaderProps {
   /** Workspace or product name shown in the row. */
   name: ReactNode;
   /** 20px leading mark (e.g. WorkspaceTile, a logo); the mark owns its look. */
-  tile: ReactNode;
+  tile?: ReactNode;
   /** Dropdown content (MenuItem rows). Omit for a non-interactive logo row. */
   menu?: ReactNode;
   /** Index of the checked menu row, forwarded to DropdownContent. */
@@ -65,7 +65,8 @@ export function SidebarWorkspaceHeader({
   const { isPeeking } = useSidebar();
 
   // left-1.5 centres the 20px tile on the rows' leading icon axis.
-  const tileSlot = (
+  const leadingPadding = tile || isPeeking ? 'pl-8' : 'pl-2';
+  const tileSlot = tile ? (
     <span
       aria-hidden
       className={`pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 transition-opacity duration-80 ${
@@ -74,7 +75,7 @@ export function SidebarWorkspaceHeader({
     >
       {tile}
     </span>
-  );
+  ) : null;
   // Hide the Button's bg layer (first child): its box is off-axis from the
   // tile slot. [&_svg]:size-4 matches the topbar trigger's 16px glyph.
   const triggerFade = `[&>span:first-child]:hidden [&_svg]:size-4 transition-opacity duration-80 ${
@@ -93,7 +94,7 @@ export function SidebarWorkspaceHeader({
     // Not interactive, so it renders outside SidebarMenu — a menu row would
     // track the traveling hover background.
     return (
-      <div className="relative flex h-8 items-center pl-8 pr-2">
+      <div className={`relative flex h-8 items-center pr-2 ${leadingPadding}`}>
         <SidebarTrigger
           size="icon-compact"
           {...toggleName}
@@ -120,7 +121,7 @@ export function SidebarWorkspaceHeader({
         <DropdownMenu>
           <DropdownTrigger
             render={
-              <SidebarMenuButton aria-label={labels.switchWorkspace} className="pl-8">
+              <SidebarMenuButton aria-label={labels.switchWorkspace} className={leadingPadding}>
                 {tileSlot}
                 {nameSpan}
                 <span className="ml-auto inline-flex @max-[7rem]:hidden">
