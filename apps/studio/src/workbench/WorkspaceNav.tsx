@@ -24,7 +24,6 @@ function Destination({
   onClick,
   count,
   description,
-  className,
 }: {
   iconsOnly: boolean;
   icon: LucideIcon | ReactElement;
@@ -34,7 +33,6 @@ function Destination({
   onClick?: () => void;
   count?: number;
   description?: string;
-  className?: string;
 }) {
   const button = (
     <Button
@@ -45,9 +43,8 @@ function Destination({
       onClick={onClick}
       className={cn(
         'h-auto w-full min-w-0',
-        iconsOnly ? 'min-h-11 p-0' : 'min-h-14 flex-col gap-1 px-0.5 py-2',
+        iconsOnly ? 'min-h-10 p-0' : 'min-h-14 flex-col gap-1 px-0.5 py-2',
         selected && CHOSEN_BUTTON_ROW,
-        className,
       )}
     >
       {isValidElement(Icon) ? (
@@ -69,7 +66,9 @@ function Destination({
           aria-hidden="true"
           className={cn(
             'absolute min-w-4 rounded-lg bg-emphasis px-1 text-center text-background tabular-nums',
-            iconsOnly ? '-top-3 right-0 text-micro' : '-top-1 left-1/2 ml-1 text-caption leading-4',
+            iconsOnly
+              ? '-top-2 right-0.5 text-micro'
+              : '-top-1 left-1/2 ml-1 text-caption leading-4',
           )}
         >
           {count > 99 ? '99+' : count}
@@ -111,18 +110,20 @@ export function WorkspaceNav({
         'gap-1 overflow-y-auto',
         mobile
           ? 'grid max-h-[45dvh] grid-cols-4 border-b border-border p-1.5'
-          : 'flex h-full w-12 shrink-0 scroll-py-1 flex-col px-1 py-3',
+          : 'flex h-full w-13 shrink-0 scroll-py-1 flex-col px-1.5 py-3',
       )}
     >
       {!mobile && (
-        <Destination
-          iconsOnly
-          title={shell('allProjects')}
-          icon={<CorralSymbol className="size-6 text-foreground" />}
-          selected={path === '/projects'}
-          link={<Link to="/projects" activeOptions={{ exact: true }} />}
-          className="mb-2 min-h-10"
-        />
+        <>
+          <Destination
+            iconsOnly
+            title={shell('allProjects')}
+            icon={<CorralSymbol className="size-6 text-foreground" />}
+            selected={path === '/projects'}
+            link={<Link to="/projects" activeOptions={{ exact: true }} />}
+          />
+          <div aria-hidden="true" className="mx-auto my-0.5 h-px w-5 shrink-0 bg-border/60" />
+        </>
       )}
       <Destination
         iconsOnly={iconsOnly}
