@@ -29,12 +29,14 @@ vi.mock('@tanstack/react-router', () => ({
     params,
     search,
     hash,
+    activeOptions: _activeOptions,
     ...props
   }: ComponentProps<'a'> & {
     to: string;
     params?: Record<string, string>;
     search?: unknown;
     hash?: string;
+    activeOptions?: unknown;
   }) => (
     <a
       {...props}
@@ -356,19 +358,21 @@ it('keeps global navigation outside the scrolling projects and creates chats in 
   expect(global).not.toBeNull();
   const links = [...global!.querySelectorAll('a')];
   expect(links.map((a) => [visibleText(a), a.getAttribute('href')])).toEqual([
+    ['All projects', '/projects'],
     ['Chats', '/projects/alpha'],
     ['Needs you', '/inbox'],
     ['Issues', '/issues'],
     ['Pull requests', '/pulls'],
     ['Library', '/library/teams'],
   ]);
-  expect(links[0]?.getAttribute('aria-current')).toBe('page');
+  expect(global?.querySelector('[aria-current="page"]')).toBe(links[1]);
   expect(global?.closest('[data-sidebar="content"]')).toBeNull();
   expect(global?.textContent).toContain('Settings');
   const start = container.querySelector('[data-sidebar="content"] a[href="/projects/alpha"]');
   expect(visibleText(start)).toBe('New conversation');
   const sidebar = container.querySelector('[data-testid="app-sidebar"]');
-  for (const removed of ['Pending actions', 'Schedules', 'All projects', 'New project'])
+  expect(occurrences(sidebar?.textContent ?? '', 'All projects')).toBe(1);
+  for (const removed of ['Pending actions', 'Schedules', 'New project'])
     expect(sidebar?.textContent).not.toContain(removed);
 });
 
@@ -725,13 +729,18 @@ it('shows no state word or mark for a live server with a model', async () => {
 
 // The logo is the symbol and the wordmark drawn as vectors in the text color; the name stays as
 // text for screen readers and is not read twice.
-it('shows the Corral symbol and wordmark in the header, with the name as text once', async () => {
+it('selects only the rail symbol on All projects and keeps the wordmark in the header', async () => {
+  fixture.pathname = '/projects';
   fixture.services = { repository: {}, mode: 'server', live: true };
   fixture.profiles = [{ available: true }];
   const container = await mount();
   const header = container.querySelector<HTMLElement>('[data-sidebar="header"]');
-  const symbol = header?.querySelector('svg[data-brand="symbol"]');
+  const overview = container.querySelector('nav a[href="/projects"]');
+  const symbol = overview?.querySelector('svg[data-brand="symbol"]');
   const wordmark = header?.querySelector('svg[data-brand="wordmark"]');
+  expect(header?.querySelector('[data-brand="symbol"]')).toBeNull();
+  expect(overview?.getAttribute('aria-current')).toBe('page');
+  expect(overview?.closest('nav')?.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
   expect(symbol?.getAttribute('fill')).toBe('currentColor');
   expect(wordmark?.getAttribute('fill')).toBe('currentColor');
   for (const mark of [symbol, wordmark])
@@ -1590,6 +1599,10 @@ it('names the narrow drawer as the navigation region, not as the command that op
   const drawer = document.querySelector('[role="dialog"]');
   const title = document.getElementById(drawer?.getAttribute('aria-labelledby') ?? '');
   expect(title?.textContent).toBe(messages.Shell.title);
+  const header = drawer?.querySelector('[data-sidebar="header"]');
+  expect(header?.querySelector('svg[data-brand="symbol"]')).toBeTruthy();
+  expect(header?.querySelector('svg[data-brand="wordmark"]')).toBeTruthy();
+  expect(drawer?.querySelector('nav a[href="/projects"]')).toBeNull();
 });
 
 it('gives unseen success one static mark, keeps waiting and failure glyphs, and makes every unread title strong', async () => {

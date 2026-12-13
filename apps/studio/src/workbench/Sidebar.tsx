@@ -484,12 +484,10 @@ type SidebarModel = ReturnType<typeof useCorralSidebar> & { recent?: string | un
 export const Sidebar = memo(function Sidebar({
   model,
   mobile = false,
-  iconsOnly = false,
   railProps,
 }: {
   model: SidebarModel;
   mobile?: boolean;
-  iconsOnly?: boolean;
   railProps?: SidebarRailProps;
 }) {
   useShortcutBindings();
@@ -865,7 +863,7 @@ export const Sidebar = memo(function Sidebar({
                   )}
                 </span>
               }
-              tile={<CorralSymbol className="block h-5 w-auto text-foreground" />}
+              tile={mobile ? <CorralSymbol className="block h-5 w-auto text-foreground" /> : null}
               labels={{
                 menu: shell('workspace'),
                 switchWorkspace: shell('workspaceMenuState', { state: connection }),
@@ -1303,7 +1301,6 @@ export const Sidebar = memo(function Sidebar({
         path={path}
         waiting={model.inbox}
         mobile={mobile}
-        iconsOnly={iconsOnly}
       />
       <SessionMenuItems.Provider value={sessionItems}>{projectsPane}</SessionMenuItems.Provider>
     </div>

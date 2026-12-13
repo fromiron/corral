@@ -104,10 +104,10 @@ const setSidebarWidth = (width: string) =>
   changePreferences({ sidebarWidth: Number.parseFloat(width) });
 
 const drawerQuery = '(max-width: 1023px)';
-const labeledMenuQuery = '(min-width: 1344px)';
-function navigationLayout() {
+const wideDesktopQuery = '(min-width: 1344px)';
+function readSidebarLayout() {
   if (matchMedia(drawerQuery).matches) return 'drawer';
-  return matchMedia(labeledMenuQuery).matches ? 'labels' : 'icons';
+  return matchMedia(wideDesktopQuery).matches ? 'wide' : 'compact';
 }
 
 function RootFrame() {
@@ -344,10 +344,9 @@ function RootFrame() {
       data?.session?.title ??
       data?.definition?.name ??
       (selectedRun ? tn('runDetails') : ''));
-  const [menuLayout, setMenuLayout] = useState(navigationLayout);
-  const narrow = menuLayout === 'drawer';
-  const iconsOnly = menuLayout === 'icons';
-  const sidebarWidth = prefs.sidebarWidth ?? (iconsOnly ? 220 : 256);
+  const [sidebarLayout, setSidebarLayout] = useState(readSidebarLayout);
+  const narrow = sidebarLayout === 'drawer';
+  const sidebarWidth = prefs.sidebarWidth ?? (sidebarLayout === 'compact' ? 220 : 256);
   const shape = useShape();
   useRegisterCommands('sidebar', [
     { id: 'view:usage', title: usage('heading'), group: commands('groups.view'), run: showUsage },
@@ -396,9 +395,9 @@ function RootFrame() {
     [sidebar, conversations.recent],
   );
   useEffect(() => {
-    const queries = [matchMedia(drawerQuery), matchMedia(labeledMenuQuery)];
+    const queries = [matchMedia(drawerQuery), matchMedia(wideDesktopQuery)];
     const update = () => {
-      setMenuLayout(navigationLayout());
+      setSidebarLayout(readSidebarLayout());
       setMobileOpen(false);
     };
     for (const query of queries) query.addEventListener('change', update);
@@ -493,7 +492,7 @@ function RootFrame() {
                   finalFocus={() => (handedOff.current ? false : sidebarTrigger.current)}
                 />
               ) : (
-                <Sidebar model={navigation} railProps={railProps} iconsOnly={iconsOnly} />
+                <Sidebar model={navigation} railProps={railProps} />
               )}
               {/* The kit's SidebarInset recipe, on a div: each page renders its own <main>. Beside
                   the inset sidebar the work sits one surface up; a narrow drawer leaves the floor. */}
