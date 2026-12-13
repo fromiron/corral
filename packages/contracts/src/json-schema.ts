@@ -56,6 +56,7 @@ import {
 } from './run-recovery.ts';
 import { WholeCopyApply } from './run-result.ts';
 import { Schedule, ScheduleDraft, ScheduledOccurrence } from './schedules.ts';
+import { CreateSessionWorktree, WorktreeSourceReason } from './user-git.ts';
 
 // JSON Schema is generated from the Zod source. The files under
 // packages/contracts/generated are build output: regenerate with `pnpm contracts:generate`.
@@ -242,6 +243,16 @@ const SOURCES = {
     PlanExecutionOptions,
     'urn:corral:plan-options:0.1',
     'PlanExecutionOptions',
+  ],
+  'create-session-worktree.schema.json': [
+    CreateSessionWorktree,
+    'urn:corral:create-session-worktree:1',
+    'CreateSessionWorktree',
+  ],
+  'worktree-source-reason.schema.json': [
+    WorktreeSourceReason,
+    'urn:corral:worktree-source-reason:1',
+    'WorktreeSourceReason',
   ],
   'structural-pair.schema.json': [StructuralPair, 'urn:corral:structural-pair:1', 'StructuralPair'],
   'proof-brief.schema.json': [ProofBriefView, 'urn:corral:proof-brief:0.1', 'ProofBriefView'],

@@ -10,6 +10,7 @@ import type {
   ContextPinRequest,
   CreateProposal,
   CreateRegressionEval,
+  CreateSessionWorktree,
   DeploymentAction,
   DeploymentInspect,
   DeploymentList,
@@ -3850,7 +3851,7 @@ export class WorkspacesApi {
     const s = encodeURIComponent(sessionId);
     return (await this.send<{ worktree: WorktreeView | null }>(`/sessions/${s}/worktree`)).worktree;
   }
-  async createWorktree(sessionId: string, options?: { baseRef?: string }): Promise<WorktreeView> {
+  async createWorktree(sessionId: string, options?: CreateSessionWorktree): Promise<WorktreeView> {
     const s = encodeURIComponent(sessionId);
     return (await this.send<{ worktree: WorktreeView }>(`/sessions/${s}/worktree`, 'POST', options))
       .worktree;

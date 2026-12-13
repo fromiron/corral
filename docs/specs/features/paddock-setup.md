@@ -11,6 +11,7 @@
   - 검사는 인자 목록이고 셸 없이 돈다. 준비 명령은 셸이 읽는 글이다.
   - 사람이 직접 저장한 셸 글은 그 저장으로 신뢰한다. 그 글이 저장소의 준비 스크립트나 패키지 설치 명령을 가리키면, 실제로 선택되는 저장소 실행 내용은 [실행 기록](repo-config.md#execution-record)에 남는다.
   - 비우고 저장하면 준비 명령이 없다.
+  - pnpm과 uv의 잠금 파일을 따르는 설치 예시를 선택해 명령 끝에 한 줄씩 넣을 수 있다. 예시를 넣어도 저장을 누르기 전에는 적용하지 않는다. 각 워크트리가 설치 폴더를 따로 유지하고 패키지 관리자의 다운로드 캐시를 재사용하는 방법과 실패하면 확인할 잠금 파일·캐시 설정을 안내한다. 무시한 비밀 파일은 저절로 전파하지 않는다.
 - **언제 도는가.** 새로 만든 워크트리마다 한 번, 사본이 다 만들어진 뒤에 돈다.
   - 사본 만들기, 대화에서 갈라 만든 세션의 사본, [서브세션](sub-sessions.md#사용자-관측-동작)의 사본이 모두 같다. 갈라 만든 사본과 서브세션 사본은 받은 파일이 사본에 놓인 뒤, 곧 사본 준비가 끝난 뒤에 돈다.
   - 사본을 지우고 다시 만들면(copy generation이 오른다) 새 사본에서 다시 돈다.
@@ -95,7 +96,7 @@
 - **실행 내용.** 준비 직전에 실제 사본의 저장소 진입 파일을 읽는다. 사람이 저장한 준비는 묻지 않고 지금 내용으로 돈다. [PR 검토 사본](#pr-검토-사본)의 자동 준비만 신뢰한 정의 규칙을 따른다. 준비 receipt의 상세에는 [어떤 명령이 시작됐는지](repo-config.md#execution-record)와 받아들인 판에서 바뀐 입력이 남는다.
 - **환경 변수.** 넘기는 것은 이 목록뿐이다. 그 밖의 서버 환경은 넘기지 않는다.
   - 에이전트 명령(`commandEnvironment`, `apps/server/src/processes/shells.ts`)과 같은 것: host의 `PATH`와 Windows의 시스템 변수, `TEMP`, `TMP`, 그리고 `LANG=C.UTF-8`, `CI=1`, `GIT_TERMINAL_PROMPT=0`.
-  - 사람의 실제 값: `HOME`, `USERPROFILE`, host에 있으면 `XDG_CONFIG_HOME` · `XDG_DATA_HOME` · `XDG_CACHE_HOME` · `XDG_STATE_HOME`, Windows의 `APPDATA` · `LOCALAPPDATA`, `SSH_AUTH_SOCK`.
+  - 사람의 실제 값: `HOME`, `USERPROFILE`, host에 있으면 `XDG_CONFIG_HOME` · `XDG_DATA_HOME` · `XDG_CACHE_HOME` · `XDG_STATE_HOME`, Windows의 `APPDATA` · `LOCALAPPDATA`, `SSH_AUTH_SOCK`. 패키지 캐시 경로 `UV_CACHE_DIR`, `NPM_CONFIG_CACHE`, `npm_config_cache`, `PNPM_HOME`은 호스트에 설정된 절대 경로만 전달한다. 해당 경로는 준비 출력에서 가린다.
   - 두지 않는 것: 에이전트 명령이 쓰고 버리는 홈에 맞춰 두는 `NPM_CONFIG_USERCONFIG`, `NPM_CONFIG_GLOBALCONFIG`, `GIT_CONFIG_NOSYSTEM`. 도구는 시스템과 홈의 기본 설정을 읽는다.
   - 더하는 것: `CORRAL_PROCESS_OWNER`(이 준비의 operation ID), `CORRAL_SOURCE_DIR`(프로젝트 원본 폴더의 절대 경로).
 - **출력.** 명령 출력과 같은 한도와 가림으로 남긴다(`apps/server/src/files/check-output.ts`). receipt에 저장해 재시작 뒤에도 읽는다. 실행 이벤트, 세션과 기록의 내보내기, 모델 요청에 싣지 않는다. 세션이나 사본 receipt를 지우면 함께 지운다.

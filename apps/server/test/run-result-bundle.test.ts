@@ -3028,3 +3028,21 @@ it('records the approval at consent separately from the effective review when ea
   });
   expect(await s.ws.decisions(s.sessionId)).toEqual([]);
 });
+
+it('previews the entire file-to-directory transition as conflicting before writing anything', async () => {
+  const s = await setup();
+  const run = await s.finishRun(() => {
+    rmSync(join(s.copy, 'base.txt'));
+    mkdirSync(join(s.copy, 'base.txt'));
+    writeFileSync(join(s.copy, 'base.txt', 'inside'), 'nested\n');
+  });
+  const files = [
+    { path: 'base.txt', outcome: 'conflict', reason: 'unsupported' },
+    { path: 'base.txt/inside', outcome: 'conflict', reason: 'unsupported' },
+  ];
+  expect((await (await s.preview(run)).json()).files).toMatchObject(files);
+  expect((await (await s.get('/integration-plan')).json()).files).toMatchObject(files);
+  const applied = await (await s.apply(await s.command(run))).json();
+  expect(applied).toMatchObject({ state: 'conflict', beforeCheckpointId: null });
+  expect(readFileSync(join(s.original, 'base.txt'), 'utf8')).toBe('initial\n');
+});

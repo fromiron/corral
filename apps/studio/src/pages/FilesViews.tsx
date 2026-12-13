@@ -19,7 +19,12 @@ import { CopyRemovalDialog } from '../workbench/CopyRemovalDialog.tsx';
 import { useWorktreeCleanupReceipts } from '../workbench/cleanupData.ts';
 import { useFolderRefusal } from '../workbench/folderRefusal.ts';
 import { GitBranchPicker } from '../workbench/GitBranchPicker.tsx';
-import { createFromBranch, unavailableBase } from '../workbench/gitBrowseData.ts';
+import {
+  createFromBranch,
+  INCLUDE_CHANGES,
+  unavailableBase,
+  worktreeFailure,
+} from '../workbench/gitBrowseData.ts';
 import { useSettingsNavigation } from '../workbench/navigation.ts';
 import { useSettingsForm, useSettingsTask } from '../workbench/SettingsLifecycle.tsx';
 import {
@@ -287,6 +292,35 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
                 aria-label={t('setupHeading')}
                 className="font-mono"
               />
+              <p className="m-0 text-caption text-muted-foreground">{t('setupCache')}</p>
+              <div className="flex flex-wrap items-center gap-2">
+                {(
+                  [
+                    ['pnpm', 'pnpm install --frozen-lockfile --prefer-offline'],
+                    ['uv', 'uv sync --frozen'],
+                  ] as const
+                ).map(([name, command]) => (
+                  <Button
+                    key={name}
+                    type="button"
+                    size="compact"
+                    variant="ghost"
+                    disabled={
+                      pending ||
+                      (setup ?? binding.setupCommand ?? '').split(/\r?\n/).includes(command)
+                    }
+                    onClick={() =>
+                      setSetup((current) =>
+                        [(current ?? binding.setupCommand ?? '').trimEnd(), command]
+                          .filter(Boolean)
+                          .join('\n'),
+                      )
+                    }
+                  >
+                    {t(name === 'pnpm' ? 'setupPnpm' : 'setupUv')}
+                  </Button>
+                ))}
+              </div>
               <Button
                 variant="tertiary"
                 type="button"
@@ -412,10 +446,15 @@ export function WorkingCopyPanel({
       // The header and panels showing the copy follow it.
       window.dispatchEvent(new Event(WORKSPACE_CHANGED));
     } catch (failure) {
+      const sourceFailure = worktreeFailure(failure);
       setError(
-        !worktree && unavailableBase(baseRef, failure)
-          ? tg('baseMissing')
-          : t('failed', { message: failure instanceof Error ? failure.message : String(failure) }),
+        !worktree && sourceFailure
+          ? tg(`sourceFailure.${sourceFailure}`)
+          : !worktree && unavailableBase(baseRef, failure)
+            ? tg('baseMissing')
+            : t('failed', {
+                message: failure instanceof Error ? failure.message : String(failure),
+              }),
       );
     } finally {
       setBusy(false);
@@ -425,15 +464,17 @@ export function WorkingCopyPanel({
   // copy.
   if (!worktree) {
     const folderSettings = <Link {...navigation.link('workspace', projectId)} />;
-    // The button names the commit the copy starts from. The one thing it cannot say is that
-    // uncommitted changes in the folder stay behind, so that is told only when there are some.
     const left = binding?.status?.changed ?? 0;
     const next: { text?: string; action: EmptyViewAction } = !binding
       ? { text: t('noFolder'), action: { label: t('openFolderSettings'), render: folderSettings } }
       : !binding.isGit
         ? { text: t('notGitCopy'), action: { label: tc('makeCopy'), disabled: true } }
         : {
-            ...(left > 0 ? { text: t('createHint', { changed: left }) } : {}),
+            ...(baseRef === INCLUDE_CHANGES
+              ? { text: t('includeHint') }
+              : left > 0
+                ? { text: t('createHint', { changed: left }) }
+                : {}),
             action: {
               label: baseRef
                 ? tc('makeCopy')

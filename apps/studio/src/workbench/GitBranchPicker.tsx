@@ -2,7 +2,8 @@ import type { FileBrowseScope } from '@corral/client';
 import { Select } from '@corral/react/components';
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { branchLabel, useGitRefs } from './gitBrowseData.ts';
+import { useServices } from '../services.tsx';
+import { branchLabel, INCLUDE_CHANGES, useGitRefs } from './gitBrowseData.ts';
 
 export function GitBranchPicker({
   scope,
@@ -18,6 +19,7 @@ export function GitBranchPicker({
   disabled?: boolean;
 }) {
   const t = useTranslations('Git');
+  const { mode } = useServices();
   const [open, setOpen] = useState(false);
   const [started, setStarted] = useState(false);
   const [cursor, setCursor] = useState({ offset: 0, previous: [] as string[] });
@@ -29,10 +31,12 @@ export function GitBranchPicker({
     ...new Set([
       ...cursor.previous,
       ...(page?.refs.map((tip) => tip.ref) ?? []),
-      ...(value ? [value] : []),
+      ...(value && value !== INCLUDE_CHANGES ? [value] : []),
     ]),
   ];
   const options = refs.map((ref) => ({ value: ref, label: branchLabel(ref) }));
+  if (original && mode === 'server')
+    options.unshift({ value: INCLUDE_CHANGES, label: t('includeChanges') });
   if (original) options.unshift({ value: 'original', label: t('originalHead') });
   if (read.state === 'failed') options.push({ value: 'retry', label: t('retry') });
   else if (page?.nextOffset != null) options.push({ value: 'more', label: t('moreBranches') });

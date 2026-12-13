@@ -80,9 +80,26 @@ export type GitComparisonView = { from: string; to: string } & (
   | { kind: 'files'; files: GitComparisonFile[]; nextOffset: number | null }
   | { kind: 'patch'; path: string; patch: string; binary: boolean; truncated: boolean }
 );
+export const WorktreeSourceReason = z.enum([
+  'source_head',
+  'source_changed',
+  'intent_to_add',
+  'nested_repository',
+  'dirty_submodule',
+  'git_filter',
+  'git_operation',
+  'hidden_index',
+  'snapshot_limit',
+  'unsupported_path',
+]);
+export type WorktreeSourceReason = z.infer<typeof WorktreeSourceReason>;
 export const CreateSessionWorktree = z
-  .strictObject({ baseRef: GitBranchRef.optional() })
+  .strictObject({
+    baseRef: GitBranchRef.optional(),
+    source: z.enum(['commit', 'working_tree']).optional(),
+  })
   .default({});
+export type CreateSessionWorktree = z.infer<typeof CreateSessionWorktree>;
 export const UserGitTarget = z.discriminatedUnion('kind', [
   WorkspaceTarget.extend({ kind: z.literal('session') }),
   WorkspaceTarget.pick({ hostId: true, projectId: true, bindingId: true }).extend({

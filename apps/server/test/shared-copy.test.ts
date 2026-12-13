@@ -1519,3 +1519,58 @@ it('five terminals on a shared host leave one person hold beside the writing Run
   expect(await owners()).toEqual([expect.objectContaining({ id: 'writer', kind: 'run' })]);
   s.service.releaseRun('writer', true);
 }, 90000);
+
+it('does not promote a restored checkpoint to a confirmed Join after a crash between the two receipts', async () => {
+  const { s, call, seal } = await split(2);
+  await call(0, 'left', 'write_file', 'proposal', 'from arm');
+  const gate = await seal();
+  const apply = () =>
+    s.service.finishBranchJoin('crew', gate, 'apply_and_continue', 'restore_only', () => {});
+  const first = await apply();
+  expect(first?.state).toBe('applied');
+  s.db
+    .prepare("UPDATE run_branch_joins SET outcome='applying' WHERE operation_id='restore_only'")
+    .run();
+  writeFileSync(join(s.path, 'proposal'), 'later human edit');
+  await s.restart();
+  expect(s.service.branchApplyReceipt('crew', 'restore_only')).toMatchObject({
+    state: 'uncertain',
+    beforeCheckpointId: first!.beforeCheckpointId,
+  });
+  await expect(apply()).rejects.toMatchObject({ result: { state: 'uncertain' } });
+  expect(readFileSync(join(s.path, 'proposal'), 'utf8')).toBe('later human edit');
+  expect(await s.service.verifiedBranchArms('crew', 'split1')).toHaveLength(2);
+  const moved = gate.arms[0]!;
+  await git.git(s.path, ['update-ref', moved.ref, 'HEAD']);
+  expect((await s.service.verifiedBranchArms('crew', 'split1')).map((a) => a.armIndex)).toEqual([
+    1,
+  ]);
+});
+it('keeps an earlier installed file and restores the displaced original when a later link fails', async () => {
+  let failAt = '';
+  const { s, call, seal } = await split(2, {
+    link: async (from, to) => {
+      if (String(to) === failAt && String(from).includes('after'))
+        throw Object.assign(Error('installation failed'), { code: 'EIO' });
+      return link(from, to);
+    },
+  });
+  const initial = readFileSync(join(s.path, 'server.cjs'), 'utf8');
+  for (const path of ['a.txt', 'server.cjs']) {
+    await call(0, 'author', 'read_file', path);
+    await call(0, 'author', 'write_file', path, 'proposed\n');
+  }
+  const gate = await seal();
+  failAt = join(s.path, 'server.cjs');
+  const apply = () =>
+    s.service.finishBranchJoin('crew', gate, 'apply_and_continue', 'two_files', () => {});
+  await expect(apply()).rejects.toMatchObject({
+    result: { state: 'partial', beforeCheckpointId: expect.any(String) },
+  });
+  expect(readFileSync(join(s.path, 'a.txt'), 'utf8')).toBe('proposed\n');
+  expect(readFileSync(failAt, 'utf8')).toBe(initial);
+  await s.restart();
+  expect(s.service.branchApplyReceipt('crew', 'two_files')?.state).toBe('partial');
+  await expect(apply()).rejects.toMatchObject({ result: { state: 'partial' } });
+  expect(readFileSync(failAt, 'utf8')).toBe(initial);
+});

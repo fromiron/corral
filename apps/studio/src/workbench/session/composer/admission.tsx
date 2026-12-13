@@ -1,4 +1,5 @@
 import type { PaddockSetup, WorkspacesApi, WorktreeView } from '@corral/client';
+import type { WorktreeSourceReason } from '@corral/contracts';
 import {
   type ActivityBarLine,
   Banner,
@@ -9,7 +10,7 @@ import {
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../../services.tsx';
-import { createFromBranch, unavailableBase } from '../../gitBrowseData.ts';
+import { createFromBranch, unavailableBase, worktreeFailure } from '../../gitBrowseData.ts';
 import { SetupOutput } from '../../PaddockSetupStatus.tsx';
 import { readWorkspaceAgain } from '../../workspaceEvents.ts';
 
@@ -20,7 +21,12 @@ export type AdmissionStep = { kind: 'making' } | { kind: 'setup'; setup: Paddock
 export type AdmissionEnd =
   | { kind: 'ready' }
   | { kind: 'gone' }
-  | { kind: 'unmade'; message: string; baseMissing?: true }
+  | {
+      kind: 'unmade';
+      message: string;
+      baseMissing?: true;
+      sourceFailure?: WorktreeSourceReason | undefined;
+    }
   | { kind: 'unset'; setup: PaddockSetup | null; message: string | null };
 
 export interface AdmissionDeps {
@@ -60,6 +66,7 @@ export async function admitWorktree(deps: AdmissionDeps): Promise<AdmissionEnd> 
     return {
       kind: 'unmade',
       message: messageOf(failure),
+      sourceFailure: worktreeFailure(failure),
       ...(unavailableBase(deps.baseRef, failure) ? { baseMissing: true as const } : {}),
     };
   }
@@ -179,9 +186,11 @@ export function useWorktreeAdmission(sessionId: string, mounted: { current: bool
     }
     const line =
       end.kind === 'unmade'
-        ? end.baseMissing
-          ? tg('baseMissing')
-          : tc('workPlace.createFailed', { message: end.message })
+        ? end.sourceFailure
+          ? tg(`sourceFailure.${end.sourceFailure}`)
+          : end.baseMissing
+            ? tg('baseMissing')
+            : tc('workPlace.createFailed', { message: end.message })
         : end.message !== null
           ? `${tc('workPlace.setupFailed', { reason: 'other', code: '' })} ${end.message}`
           : end.setup

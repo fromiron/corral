@@ -48,6 +48,7 @@ import {
   type ContentLaunchOwner,
   ContentSearch,
   type ContentSearchResult,
+  type CreateSessionWorktree,
   canonicalJson,
   type DeploymentAction,
   type DeploymentInspect,
@@ -242,6 +243,7 @@ import {
   readDirectRunSnapshot,
   type TargetValidation,
 } from './run-end-evidence.ts';
+import { copySource, WorktreeSourceError } from './source-snapshot.ts';
 import { discardPreparingCopy } from './unpublished-draft.ts';
 import { assertGitRevision, readUserGitDiff, readUserGitStatus } from './user-git.ts';
 import { ProjectGitAuthors } from './user-git-author.ts';
@@ -1033,7 +1035,9 @@ export class WorkspaceService implements FileTools {
         const head = await gitText(row.root_path, ['rev-parse', '--short', 'HEAD']).catch(
           () => null,
         );
-        const porcelain = await git(row.root_path, ['status', '--porcelain=v1', '-z']);
+        const porcelain = await git(row.root_path, ['status', '--porcelain=v1', '-z'], {
+          env: { ...(await checkGitEnvironment(row.root_path)), GIT_OPTIONAL_LOCKS: '0' },
+        });
         const changed = porcelain.stdout.toString('utf8').split('\0').filter(Boolean).length;
         status = { branch, head, changed };
       } catch {
@@ -1778,7 +1782,7 @@ export class WorkspaceService implements FileTools {
     sessionId: string,
     projectId: string,
     baseCommit?: string,
-    options: { branchTitle?: string; draft?: boolean; baseRef?: string } = {},
+    options: CreateSessionWorktree & { branchTitle?: string; draft?: boolean } = {},
   ): Promise<WorktreeView> {
     await this.prepareWorktree(sessionId, projectId, baseCommit, options);
     return this.worktreeView(sessionId) as WorktreeView;
@@ -1788,7 +1792,7 @@ export class WorkspaceService implements FileTools {
     sessionId: string,
     projectId: string,
     baseCommit: string | undefined,
-    options: { branchTitle?: string; draft?: boolean; baseRef?: string },
+    options: CreateSessionWorktree & { branchTitle?: string; draft?: boolean },
     remember?: (copy: PreparedScheduleCopy) => void,
   ) {
     this.assertReviewWritable(sessionId);
@@ -1801,7 +1805,13 @@ export class WorkspaceService implements FileTools {
       throw new WorkspaceError('CAPABILITY_DENIED', 'working copies need a Git repository');
     if (this.worktree(sessionId))
       throw new WorkspaceError('REVISION_CONFLICT', 'this session already has a working copy');
-    const protectedCheckout = options.draft || hasReviewOrigin(this.db, sessionId);
+    const carry = options.source === 'working_tree';
+    if (
+      carry &&
+      (options.draft || remember || baseCommit !== undefined || hasReviewOrigin(this.db, sessionId))
+    )
+      throw new WorktreeSourceError('source_head');
+    const protectedCheckout = carry || options.draft || hasReviewOrigin(this.db, sessionId);
     const env = protectedCheckout ? await this.draftGitEnvironment(binding.root_path) : undefined;
     if (options.baseRef) baseCommit = await resolveGitBranch(binding.root_path, options.baseRef);
     let head: string;
@@ -1842,6 +1852,58 @@ export class WorkspaceService implements FileTools {
       branch,
       setupRevision: binding.setup_revision,
     };
+    if (carry && env) {
+      const identity = this.folderIdentity(binding.root_path);
+      return this.lease(binding.root_path, () =>
+        this.workspaceAccess.captureDraft(
+          accessKey(binding.root_path),
+          sessionId,
+          'worktree_' + sessionId,
+          async () => {
+            const current = () => {
+              const currentBinding = this.bindingOfSession(sessionId);
+              if (
+                this.disposing ||
+                this.worktree(sessionId) ||
+                !currentBinding ||
+                currentBinding.id !== binding.id ||
+                this.folderIdentity(currentBinding.root_path) !== identity
+              )
+                throw new WorktreeSourceError('source_changed');
+            };
+            const generation =
+              (this.db
+                .prepare<[string], { copy_generation: number }>(
+                  'SELECT copy_generation FROM session_worktrees WHERE session_id=?',
+                )
+                .get(sessionId)?.copy_generation ?? 0) + 1;
+            const snapshot = await copySource(
+              { ...copy, generation },
+              env,
+              this.forbidden,
+              current,
+            );
+            const seeded = { ...copy, tree: snapshot.tree };
+            current();
+            this.db
+              .transaction(() => {
+                this.registerWorktree(seeded);
+                this.saveCopyLineage(
+                  sessionId,
+                  this.worktree(sessionId)!,
+                  identity,
+                  snapshot.tree,
+                  snapshot.tree,
+                  [],
+                );
+              })
+              .immediate();
+            this.previewCandidates.refresh(sessionId);
+            return seeded;
+          },
+        ),
+      );
+    }
     remember?.(copy);
     if (options.draft) this.registerWorktree(copy);
     await git(
@@ -9960,15 +10022,28 @@ export class WorkspaceService implements FileTools {
   branchApplyReceipt(runId: string, operationId: string) {
     const row = this.db
       .prepare(
-        'SELECT r.result_json,j.outcome FROM run_branch_joins j LEFT JOIN checkpoint_restores r ON r.id=j.operation_id WHERE j.run_id=? AND j.operation_id=?',
+        `SELECT r.result_json,j.outcome, json_extract(j.target_json,'$.tree') AS original, json_extract(j.gate_json,'$.mergedTreeHash') AS merged
+        FROM run_branch_joins j JOIN runs owner ON owner.id=j.run_id
+        LEFT JOIN checkpoint_restores r ON r.id=j.operation_id AND r.session_id=owner.session_id
+        WHERE j.run_id=? AND j.operation_id=?`,
       )
-      .get(runId, operationId) as { result_json: string | null; outcome: string } | undefined;
+      .get(runId, operationId) as
+      | { result_json: string | null; outcome: string; original: string; merged: string | null }
+      | undefined;
     if (!row) return undefined;
     const result = row.result_json ? (JSON.parse(row.result_json) as CheckpointRestore) : null;
     return {
       operationId,
       beforeCheckpointId: result?.beforeCheckpointId ?? null,
-      state: result && result.state !== 'applying' ? result.state : ('uncertain' as const),
+      state:
+        result &&
+        result.operationId === operationId &&
+        result.state !== 'applying' &&
+        result.state === row.outcome &&
+        result.from === row.original &&
+        result.to === row.merged
+          ? result.state
+          : ('uncertain' as const),
     };
   }
 

@@ -212,6 +212,7 @@ import { ReviewService } from './files/review.ts';
 import { type IntegrationIo, RunIntegrations } from './files/run-integrations.ts';
 import { ResultBundles, ResultRefusal } from './files/run-result-bundle.ts';
 import { type ChangeScope, WorkspaceError, WorkspaceService } from './files/service.ts';
+import { WorktreeSourceError } from './files/source-snapshot.ts';
 import { COMMIT_MESSAGE_PROMPT, proposedCommitMessage } from './files/user-git-commit-message.ts';
 import { WholeCopyPlanner } from './files/whole-copy-plan.ts';
 import { GitHubWork } from './github-work.ts';
@@ -3211,6 +3212,8 @@ async function createCorralServer(
           recovery: { kind: 'review_repository_trust' },
         },
       });
+    if (error instanceof WorktreeSourceError)
+      return fail(reply, error.code, error.message, undefined, error.reason);
     if (error instanceof WorkspaceError) return fail(reply, error.code, error.message);
     if (error instanceof ToolRefusal) return fail(reply, error.code, error.message, error.owner);
     // Git's message can name local paths; only the step is reported.

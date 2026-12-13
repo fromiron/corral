@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   closePanel,
   closeSettings,
+  newConversation,
   openConversationDetails,
   openFolderSettings,
   openLibraryTeams,
@@ -411,4 +412,68 @@ test.describe('single conversation results', () => {
       rmSync(original, { recursive: true, force: true });
     }
   });
+});
+
+test('the composer can include uncommitted changes and keeps the request on an unsafe checkout', async ({
+  page,
+  corral,
+}) => {
+  const original = gitRepo();
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: original, encoding: 'utf8' });
+  try {
+    writeFileSync(join(original, 'README.md'), 'staged\n');
+    git('add', 'README.md');
+    writeFileSync(join(original, 'README.md'), 'work in progress\n');
+    writeFileSync(join(original, 'new.txt'), 'unstaged\n');
+    git('add', '-N', 'new.txt');
+    await corral.open('/projects/default');
+    const folder = await openFolderSettings(page);
+    await folder.getByLabel('Path on this computer').fill(original);
+    await folder.getByRole('button', { name: 'Link folder' }).click();
+    await expect(folder.getByRole('button', { name: 'Save checks' })).toBeVisible();
+    await closeSettings(page);
+    await newConversation(page);
+    const picker = page.getByRole('combobox', { name: 'Base branch', exact: true });
+    await expect(picker).toContainText('Source HEAD');
+    await picker.click();
+    await page
+      .getByRole('option', { name: 'Source HEAD + uncommitted changes', exact: true })
+      .click();
+    const text = 'Check the draft';
+    const denied = page.waitForResponse(
+      (response) => response.request().method() === 'POST' && response.url().endsWith('/worktree'),
+    );
+    await requestBox(page).fill(text);
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    const refusal = await denied;
+    expect(refusal.status()).toBe(403);
+    expect(await refusal.json()).toMatchObject({
+      error: { code: 'CAPABILITY_DENIED', reason: 'intent_to_add' },
+    });
+    await expect(page.getByText(/git add -N/)).toBeVisible();
+    await expect(requestBox(page)).toHaveValue(text);
+    await expect(picker).toContainText('uncommitted changes');
+    expect(corral.server.coordinator.listRuns()).toHaveLength(0);
+    git('add', 'new.txt');
+    const made = page.waitForResponse(
+      (response) => response.request().method() === 'POST' && response.url().endsWith('/worktree'),
+    );
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    expect((await made).status()).toBe(201);
+    const path = git('worktree', 'list', '--porcelain')
+      .split('\n')
+      .filter((line) => line.startsWith('worktree '))[1]!
+      .slice(9);
+    expect(readFileSync(join(path, 'README.md'), 'utf8')).toBe('work in progress\n');
+    expect(execFileSync('git', ['show', ':README.md'], { cwd: path, encoding: 'utf8' })).toBe(
+      'staged\n',
+    );
+    expect(readFileSync(join(original, 'README.md'), 'utf8')).toBe('work in progress\n');
+    await expect.poll(() => corral.server.coordinator.listRuns().length).toBe(1);
+    expect(corral.errors).toEqual([
+      'Failed to load resource: the server responded with a status of 403 (Forbidden)',
+    ]);
+  } finally {
+    rmSync(original, { recursive: true, force: true });
+  }
 });
