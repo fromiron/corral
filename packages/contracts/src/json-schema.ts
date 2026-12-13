@@ -30,8 +30,10 @@ import {
   PreviewControlViewer,
 } from './preview-control.ts';
 import { DefineProjectTask, ProjectLifecycleCommand } from './project-lifecycle.ts';
+import { ProofAuthProfile, ProofAuthSelection } from './proof-auth.ts';
 import {
   ProofBriefView,
+  ProofCaptureRequest,
   ReviewDecisionRequest,
   StructuralPair,
   VisualScenarioConfig,
@@ -258,6 +260,21 @@ const SOURCES = {
   'structural-pair.schema.json': [StructuralPair, 'urn:corral:structural-pair:1', 'StructuralPair'],
   'recall-request.schema.json': [RecallRequest, 'urn:corral:recall-request:1', 'RecallRequest'],
   'recall-result.schema.json': [RecallResult, 'urn:corral:recall-result:1', 'RecallResult'],
+  'proof-auth-profile.schema.json': [
+    ProofAuthProfile,
+    'urn:corral:proof-auth-profile:0.1',
+    'ProofAuthProfile',
+  ],
+  'proof-auth-selection.schema.json': [
+    ProofAuthSelection,
+    'urn:corral:proof-auth-selection:0.1',
+    'ProofAuthSelection',
+  ],
+  'proof-capture-request.schema.json': [
+    ProofCaptureRequest,
+    'urn:corral:proof-capture-request:0.1',
+    'ProofCaptureRequest',
+  ],
   'proof-brief.schema.json': [ProofBriefView, 'urn:corral:proof-brief:0.1', 'ProofBriefView'],
   'review-decision-request.schema.json': [
     ReviewDecisionRequest,

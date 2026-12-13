@@ -506,3 +506,26 @@ it.each(['pi-sdk', 'pi-core'] as const)(
     expect(observed).toEqual(original);
   },
 );
+
+it('does not persist private preview text or screenshots in the checkpoint after handoff', () => {
+  const observation = {
+    role: 'toolResult',
+    toolName: 'preview_action',
+    toolCallId: 'private_preview',
+    content: [{ type: 'text', text: 'human form contents' }],
+    details: { private: true, result: { text: 'human form contents' } },
+  };
+  const normal = {
+    ...observation,
+    toolCallId: 'before',
+    details: { result: { text: 'anonymous' } },
+    content: [{ type: 'text', text: 'anonymous' }],
+  };
+  const { value } = checkpointContext({ messages: [normal, observation] }, 'pi-sdk');
+  expect(value.context.messages[0]).toEqual(normal);
+  expect(JSON.stringify(value)).not.toContain('human form contents');
+  expect(value.context.messages[1]).toMatchObject({
+    toolCallId: 'private_preview',
+    content: [{ type: 'text', text: expect.stringMatching(/private/i) }],
+  });
+});

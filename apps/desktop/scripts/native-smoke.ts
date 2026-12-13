@@ -26,6 +26,9 @@ import {
   teamFromTemplate,
 } from '../../studio/e2e/workbench.ts';
 
+import { signedInCapture, signedInService } from './proof-auth-smoke.ts';
+
+const verifyLogin = process.env.CORRAL_NATIVE_PROOF_AUTH === '1';
 // Real packaged window, native menu and persisted server. Only model replies use the
 // already-supported mock mode; no production workspace or provider credential is opened.
 const desktop = resolve(import.meta.dirname, '..');
@@ -68,6 +71,7 @@ writeFileSync(
 );
 writeFileSync(join(original, 'style.css'), 'h1 { color: rgb(25, 90, 40); }');
 writeFileSync(join(original, 'example.ts'), 'export function inspect() { debugger; }\n');
+if (verifyLogin) writeFileSync(join(original, 'signed-in.cjs'), signedInService);
 git('add', '.');
 git('commit', '-q', '-m', 'Native preview fixture');
 const env: Record<string, string> = Object.fromEntries(
@@ -76,6 +80,7 @@ const env: Record<string, string> = Object.fromEntries(
   ),
 );
 delete env.ELECTRON_RUN_AS_NODE;
+env.CORRAL_CONFIG_DIR = join(data, 'test-configuration');
 if (process.platform === 'win32')
   env.PATH = `${join(process.env.SystemRoot ?? 'C:/Windows', 'System32')};${dirname(gitPath)}`;
 if (process.platform === 'linux') {
@@ -244,6 +249,7 @@ try {
   await expect(structural).toBeVisible({ timeout: 15000 });
   await structural.getByText(/Already present/).click();
   await expect(structural.getByText('no-debugger', { exact: true })).toBeVisible();
+  if (verifyLogin) await signedInCapture(application, page);
   await closePanel(page);
   console.log('Native code helper scanned both snapshots and displayed the existing finding.');
   await openPanelTab(page, 'Files');

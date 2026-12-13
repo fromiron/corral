@@ -382,6 +382,8 @@ export function setup(
     openExternal: vi.fn(),
     showItemInFolder: vi.fn(),
     resolveLease: vi.fn(async () => structuredClone(lease)),
+    saveProofAuth: vi.fn(async (_input: object) => {}),
+    clearProofAuth: vi.fn(async (_projectId: string) => {}),
     previewControl: options.shared
       ? vi.fn(
           async (

@@ -529,6 +529,7 @@ export class PreviewService {
       void authorized(request)
         .then(() =>
           proxyWebSocket({
+            origin: view.origin,
             ...input,
             request,
             client,

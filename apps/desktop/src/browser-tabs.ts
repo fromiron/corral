@@ -22,6 +22,7 @@ import type {
   WindowOpenHandlerResponse,
 } from 'electron';
 import type { PreviewControlState } from '../../../packages/contracts/src/preview-control.ts';
+import type { ProofAuthSelection } from '../../../packages/contracts/src/proof-auth.ts';
 import {
   ANNOTATE_CALLS,
   configureOverlaySession,
@@ -74,6 +75,7 @@ import {
   validatePreviewTarget,
 } from './preview-policy.ts';
 import { applyLeaseRules } from './preview-session.ts';
+import { proofSelection, selectedTestState } from './proof-auth.ts';
 
 /** What the manager needs from Electron and main; tests give it stand-ins. */
 export interface BrowserTabsPorts {
@@ -95,6 +97,8 @@ export interface BrowserTabsPorts {
   showItemInFolder(path: string): void;
   /** The current preview target of a lease (from the server); throws when it is gone. */
   resolveLease(sessionId: string, leaseId: string): Promise<unknown>;
+  saveProofAuth?(input: object): Promise<void>;
+  clearProofAuth?(projectId: string): Promise<void>;
   previewControl?(
     action: 'connect' | 'disconnect' | 'take' | 'release' | 'revoke',
     sessionId: string,
@@ -951,6 +955,72 @@ export class BrowserTabs {
   }
 
   // ---- project storage ----
+
+  async saveProofAuth(tabId: string, raw: ProofAuthSelection, expectedEpoch?: number) {
+    try {
+      const selection = proofSelection(raw);
+      const tab = this.tabs.get(tabId);
+      const contents = tab?.contents;
+      const save = this.ports.saveProofAuth;
+      if (!tab || !contents || !save) throw new Error();
+      const revision = tab.documentRevision;
+      const lease = tab.lease;
+      const shared = lease?.shared;
+      const viewerId = shared?.viewerId;
+      const address = contents.getURL();
+      const url = new URL(address);
+      const validate = () => {
+        if (
+          this.tabs.get(tabId) !== tab ||
+          !this.rects.get(tabId) ||
+          tab.page !== 'live' ||
+          tab.loading ||
+          tab.documentRevision !== revision ||
+          tab.contents !== contents ||
+          contents.isDestroyed() ||
+          contents.isLoadingMainFrame() ||
+          contents.getURL() !== address ||
+          url.origin !== selection.origin ||
+          url.username ||
+          url.password
+        )
+          throw new Error();
+        if (lease) {
+          if (
+            !shared?.input ||
+            shared.state.phase !== 'human' ||
+            shared.state.epoch !== expectedEpoch ||
+            !viewerId ||
+            shared.viewerId !== viewerId ||
+            lease.sessionId !== selection.sessionId ||
+            lease.target.origin !== url.origin ||
+            lease.session !== contents.session ||
+            url.hostname !== '127.0.0.2'
+          )
+            throw new Error();
+        } else if (
+          tab.kind !== 'page' ||
+          tab.project?.projectId !== selection.projectId ||
+          contents.session !== tab.project.session ||
+          expectedEpoch !== undefined ||
+          !['localhost', '127.0.0.1'].includes(url.hostname)
+        )
+          throw new Error();
+      };
+      validate();
+      const storageState = await selectedTestState(contents, selection, this.ports.now);
+      validate();
+      await save({
+        selection,
+        storageState,
+        source: lease
+          ? { kind: 'managed', leaseId: lease.leaseId, viewerId, expectedEpoch }
+          : { kind: 'page' },
+      });
+    } catch {
+      throw new Error('Test sign-in unavailable');
+    }
+  }
 
   async clearProjectData(projectId: string) {
     const project = this.project(projectId);
@@ -1960,6 +2030,7 @@ export class BrowserTabs {
     // clearStorageData leaves HTTP sign-ins in Chromium's auth cache (S5 spike).
     await Promise.all([
       project.session.clearStorageData(),
+      this.ports.clearProofAuth?.(project.projectId),
       project.session.clearCache(),
       project.session.clearAuthCache(),
     ]);

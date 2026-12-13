@@ -180,3 +180,60 @@ it('points to the scenario setup instead of a slider or a zero when none is conf
   expect(container.querySelector('[data-testid="pixel-share"]')).toBeNull();
   expect(textOf(container)).not.toContain('Capture pair');
 });
+
+it('offers a separate signed-in action for the exact saved scenario and identifies private pairs', async () => {
+  const profile = {
+    profileId: 'auth_local',
+    scenarioId: 'home',
+    scenarioRevision: 1,
+    origin: 'http://localhost:4100',
+    expiresAt: '2026-12-31T00:00:00Z',
+  };
+  const capture = vi.fn(async () => undefined),
+    forget = vi.fn(async () => undefined);
+  const { container } = await render(
+    <VisualCompare
+      block={visualBlock({ pairs: [{ ...pair(), private: true }], provenance: observed() })}
+      scenarios={[scenario]}
+      profiles={[profile]}
+      imageUrl={imageUrl}
+      onCapture={capture}
+      onForget={forget}
+    />,
+  );
+  const action = (name: string) =>
+    [...container.querySelectorAll('button')].find((b) => textOf(b) === name);
+  expect(textOf(container)).toContain('Private');
+  expect(textOf(container)).toContain(profile.origin);
+  await click(action('Capture pair'));
+  expect(capture).toHaveBeenCalledExactlyOnceWith('home');
+  await click(action('Capture signed in'));
+  expect(capture).toHaveBeenLastCalledWith('home', profile.profileId);
+  await click(action('Forget sign-in'));
+  expect(forget).toHaveBeenCalledExactlyOnceWith('home', profile.profileId);
+});
+
+it('reports a refused new sign-in instead of silently leaving the previous images visible', async () => {
+  const profile = {
+    profileId: 'auth_local',
+    scenarioId: 'home',
+    scenarioRevision: 1,
+    origin: 'http://localhost:4100',
+    expiresAt: '2026-12-31T00:00:00Z',
+  };
+  const { container } = await render(
+    <VisualCompare
+      block={visualBlock({ pairs: [pair()], provenance: observed() })}
+      scenarios={[scenario]}
+      profiles={[profile]}
+      imageUrl={imageUrl}
+      onCapture={async () => visualBlock({ provenance: unavailable('auth_unavailable') })}
+    />,
+  );
+  await click(
+    [...container.querySelectorAll('button')].find(
+      (button) => textOf(button) === 'Capture signed in',
+    ),
+  );
+  expect(textOf(container.querySelector('[role="alert"]'))).toContain('sign-in');
+});

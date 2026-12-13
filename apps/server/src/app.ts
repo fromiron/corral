@@ -73,6 +73,8 @@ import {
   PermissionMode,
   ProjectLifecycleCommand,
   ProjectPullRequestFilter,
+  type ProofAuthProfile,
+  ProofCaptureRequest,
   type PullRequestDraft,
   PullRequestDraftRequest,
   PullRequestImagesConfig,
@@ -257,6 +259,8 @@ import { PTY_INTERACTIVE_ROUTES, registerTerminalRoutes } from './processes/pty-
 import { changeProject, projectTasks } from './project-lifecycle.ts';
 import { registerAgentLibraryRoutes } from './projects/agent-library-routes.ts';
 import { registerProjectRoutes } from './projects/routes.ts';
+import { ProofAuth } from './proof-brief/auth.ts';
+import { ProofAuthStore } from './proof-brief/auth-state.ts';
 import { type ReviewGuideModel, ReviewGuideService } from './proof-brief/review-guide.ts';
 import { ProofBriefService } from './proof-brief/service.ts';
 import { PrBlockInputs } from './pull-requests/block-inputs.ts';
@@ -339,6 +343,7 @@ export interface ServerOptions {
   cliSessionImport?: CliSessionImportOptions;
   providerQuotaReader?: ProviderQuotaReaders;
   desktopPreviewBrowser?: DesktopPreviewBrowser;
+  proofAuthDirectory?: string;
   externalAgentProber?: AgentProber;
   externalAgentCatalogProvider?: ExternalAgentCatalogProvider;
   acpRegistryInstaller?: RegistryInstaller;
@@ -434,6 +439,8 @@ export interface CorralServer {
   bootstrapUrl: string;
   policy: InstallationPolicy;
   coordinator: Coordinator;
+  saveProofAuthState(input: unknown): Promise<ProofAuthProfile>;
+  clearProofAuthStates(projectId: string): void;
   desktopPreviewTarget(
     sessionId: string,
     leaseId: string,
@@ -802,6 +809,20 @@ async function createCorralServer(
   files.confirmWorkerRecovery(protectedRuns());
   await files.recoverRetiredLanguageProcesses();
 
+  const privateProofRoot =
+    options.proofAuthDirectory ??
+    join(
+      options.live?.configDir ?? userConfigDir(),
+      'proof',
+      createHash('sha256')
+        .update(JSON.stringify([workspace.root, workspace.id]))
+        .digest('hex'),
+    );
+  assertOutsideWorkspace(privateProofRoot, workspace.root);
+  const testLogins = new ProofAuthStore(join(privateProofRoot, 'profiles'), () =>
+    Date.parse(clock.nowIso()),
+  );
+  const proofAuth = new ProofAuth(db, files, testLogins);
   const previews: PreviewService = new PreviewService({
     ...(options.desktopPreviewBrowser ? { desktopBrowser: options.desktopPreviewBrowser } : {}),
     now,
@@ -834,6 +855,7 @@ async function createCorralServer(
   });
   resources.defer(() => previews.dispose());
   const previewTools = new PreviewToolsBroker(previews, {
+    privateDirectory: join(privateProofRoot, 'previews'),
     sessionOfRun: (runId) => files.sessionOfRun(runId),
     directory: join(workspace.root, '.corral', 'previews'),
   });
@@ -1391,6 +1413,8 @@ async function createCorralServer(
       const cmd = parse(ProjectLifecycleCommand, request, reply);
       if (!cmd) return reply;
       const result = changeProject(db, clock, request.params.projectId, cmd);
+      if (result.ok && result.event.type === 'project.deleted')
+        testLogins.removeProject(request.params.projectId);
       return result.ok ? result.event : fail(reply, result.code, result.code);
     },
   );
@@ -1917,6 +1941,8 @@ async function createCorralServer(
   });
   resources.defer(() => reviewGuides.close());
   const proofBriefs = new ProofBriefService({
+    auth: proofAuth,
+    privateDirectory: privateProofRoot,
     db,
     files,
     store,
@@ -2060,7 +2086,7 @@ async function createCorralServer(
     reviewView: (session, remote) => prReviews.view(session, remote),
     images: prImages,
     projectOf: async (sessionId) => (await corrals.getSession(sessionId))?.projectId ?? null,
-    image: (sessionId, id) => proofBriefs.image(sessionId, id),
+    image: (sessionId, id) => proofBriefs.image(sessionId, id, true),
     imageSize: async (sessionId, id) => {
       if (!/^capture_[a-f0-9-]{36}$/.test(id))
         throw new PrImagesError('capture_unavailable', 'TARGET_NOT_FOUND');
@@ -4208,6 +4234,7 @@ async function createCorralServer(
     const session = await sessionOr404(reply, request.params.sessionId);
     if (!session) return reply;
     try {
+      reply.header('cache-control', 'private, no-store');
       return await proofBriefs.view(session.sessionId, session.projectId);
     } catch (error) {
       return workspaceFail(reply, error);
@@ -4247,14 +4274,21 @@ async function createCorralServer(
       }
     },
   );
+  app.delete<{ Params: { sessionId: string; scenarioId: string; profileId: string } }>(
+    '/api/v1/sessions/:sessionId/proof-brief/auth/:scenarioId/:profileId',
+    async (request, reply) => {
+      const { sessionId, scenarioId, profileId } = request.params;
+      const session = await sessionOr404(reply, sessionId);
+      if (!session) return reply;
+      if (!proofAuth.forget({ sessionId, scenarioId, projectId: session.projectId }, profileId))
+        return fail(reply, 'REVISION_CONFLICT', 'The test sign-in changed.');
+      return reply.code(204).send();
+    },
+  );
   app.post<SessionParams>(
     '/api/v1/sessions/:sessionId/proof-brief/capture',
     async (request, reply) => {
-      const body = parse(
-        z.strictObject({ scenarioId: Identifier, operationId: Identifier.optional() }),
-        request,
-        reply,
-      );
+      const body = parse(ProofCaptureRequest, request, reply);
       if (!body) return reply;
       const session = await sessionOr404(reply, request.params.sessionId);
       if (!session) return reply;
@@ -4268,6 +4302,7 @@ async function createCorralServer(
           body.scenarioId,
           controller.signal,
           body.operationId,
+          body.authState,
         );
       } catch (error) {
         return workspaceFail(reply, error);
@@ -5550,6 +5585,10 @@ async function createCorralServer(
         return workspaceFail(reply, error);
       }
     }
+    const ownerProject = db
+      .prepare<[string], string>('SELECT project_id FROM work_sessions WHERE id=?')
+      .pluck()
+      .get(sessionId);
     const removed = deleteSessionRecords(db, sessionId, body.expectedRevision, worktreeRoot);
     if (!removed.ok) {
       if (removed.error === 'not_found') return fail(reply, 'TARGET_NOT_FOUND', 'no such session');
@@ -5561,6 +5600,8 @@ async function createCorralServer(
         );
       return fail(reply, 'RUN_ALREADY_ACTIVE', 'a run in this session has not finished');
     }
+    if (ownerProject) testLogins.removeSession(ownerProject, sessionId);
+    await previewTools.removePrivateEvidence(sessionId);
     await proofBriefs.removeImages(sessionId);
     await external.closeSession(sessionId);
     return reply.code(204).send();
@@ -6282,6 +6323,8 @@ async function createCorralServer(
     policy: workspace.policy,
     coordinator,
     desktopCanvasTarget: (id) => canvases.get(id)?.url ?? null,
+    saveProofAuthState: (raw) => proofAuth.save(raw, url, previews),
+    clearProofAuthStates: (projectId) => testLogins.removeProject(Identifier.parse(projectId)),
     desktopPreviewTarget: (sessionId, leaseId) => previews.desktopTarget(sessionId, leaseId),
     desktopPreviewControl: (message) => previewTools.desktopControl(message),
     desktopEditorTarget: (sessionId, expectedGeneration, expectedBindingId) =>

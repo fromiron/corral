@@ -415,6 +415,16 @@ export function checkpointContext(context: { messages: unknown[] }, runtime: 'pi
       delete message.details;
       message.content = [{ type: 'text', text: 'Private project recall. Search again if needed.' }];
     }
+    if (
+      message.role === 'toolResult' &&
+      message.toolName === 'preview_action' &&
+      (message.details as { private?: boolean } | null)?.private === true
+    ) {
+      delete message.details;
+      message.content = [
+        { type: 'text', text: 'Private preview observation. Request a fresh snapshot.' },
+      ];
+    }
   }
   const text = canonicalJson(contextValue);
   const value: import('@corral/contracts').RuntimeContext = {

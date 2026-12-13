@@ -33,6 +33,8 @@ PR 검토 사본과 그 검토 계보를 물려받은 사본은 결과 묶음에
 
 ## 캡처 게시
 
+[로그인한 로컬 앱 비교](proof-brief.md#로그인한-로컬-앱-비교)의 비공개 쌍은 대상이 비공개 저장소여도 게시 후보, 동의 지문, 본문과 보고서에 포함하지 않는다.
+
 프로젝트마다 캡처 게시를 끄거나(`off`, 기본값), 같은 GitHub 저장소의 별도 orphan 브랜치(`same_repo_branch`, 기본 이름 `corral-proof-assets`), 다른 GitHub 저장소와 브랜치(`dedicated_repo`)를 선택한다. 설정은 [PR에 싣는 것](#pr에-싣는-것)의 창에 있고 로컬 DB에 저장한다. 저장소의 `.corral/` 파일에서 지정할 수 없으며 ProjectToolConfig revision과 launch fingerprint에 영향을 주지 않는다.
 
 `GET /api/v1/projects/:projectId/pr-images`는 로컬에서 `{ config, originRepository }`를 읽는다. 같은 경로에 `PUT`으로 설정 객체를 보내면 저장하고, `POST /api/v1/projects/:projectId/pr-images/check`는 현재 설정을 다시 확인한다. 둘 다 `{ config, inspection }`을 반환한다. 저장하거나 확인할 때 사용자 계정의 `gh api`로 저장소 공개 범위, 실제 기본 브랜치, push 권한과 브랜치 상태를 확인한다. 빈 저장소, push 권한이 없는 대상, 대상 저장소의 기본 브랜치, 같은 저장소의 PR head와 Corral 표식이 없는 기존 브랜치에는 쓰지 않는다. 같은 저장소에서는 전체 clone 크기가 커지고 브랜치 CI가 실행될 수 있다. 비공개 프로젝트의 이미지도 공개 대상에 게시하면 누구나 읽거나 포크할 수 있다.

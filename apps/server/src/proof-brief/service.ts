@@ -5,6 +5,7 @@ import { PARSER_VERSION } from '@corral/code-intelligence';
 import {
   type Clock,
   ProofBriefView,
+  type ProofCaptureRequest,
   type ProofProvenance,
   type ReviewGuideFileRequest,
   type Scheduler,
@@ -20,6 +21,7 @@ import { verifyPreviewBrowserPreflight } from '../preview/preflight.ts';
 import { lastPrReviewObservation, remoteReviewDrift } from '../pull-requests/review-sessions.ts';
 import { ContentReviewRequired } from '../repo-config/decisions.ts';
 import { checksCompare, criteriaMatrix, reviewInputs } from './assemble.ts';
+import type { ProofAuth } from './auth.ts';
 import { browserCapture } from './browser.ts';
 import { metricRecords, reportMetrics } from './metrics.ts';
 import { CaptureFailure, capturePair, unavailable } from './pair-capture.ts';
@@ -27,6 +29,8 @@ import type { ProofComparisonTrees, ReviewGuideService } from './review-guide.ts
 import { extraBlocks } from './visual-artifacts.ts';
 
 type Dependencies = {
+  auth?: ProofAuth;
+  privateDirectory?: string;
   db: Db;
   files: WorkspaceService;
   store: RunStore;
@@ -41,15 +45,17 @@ export class ProofBriefService {
   constructor(deps: Dependencies) {
     this.deps = deps;
   }
-  private imageDirectory(sessionId: string) {
-    return join(
-      this.deps.directory,
-      'images',
-      createHash('sha256').update(sessionId).digest('hex'),
-    );
+  private imageDirectory(sessionId: string, restricted = false) {
+    const directory = restricted ? this.deps.privateDirectory : this.deps.directory;
+    if (!directory) throw new WorkspaceError('TARGET_NOT_FOUND', 'No such capture');
+    return join(directory, 'images', createHash('sha256').update(sessionId).digest('hex'));
   }
   removeImages(sessionId: string) {
-    return rm(this.imageDirectory(sessionId), { force: true, recursive: true });
+    return Promise.all(
+      [false, ...(this.deps.privateDirectory ? [true] : [])].map((restricted) =>
+        rm(this.imageDirectory(sessionId, restricted), { force: true, recursive: true }),
+      ),
+    );
   }
   private async trees(sessionId: string): Promise<ProofComparisonTrees> {
     const { files } = this.deps;
@@ -213,6 +219,7 @@ export class ProofBriefService {
         scenarioId: scenario.scenarioId,
         scenarioRevision: scenario.revision,
         provenance: block.provenance,
+        ...(block.private ? { private: true as const } : {}),
       }));
       visual = {
         kind: 'visual_compare',
@@ -242,7 +249,16 @@ export class ProofBriefService {
             currentTree: reviewComparison.workingTree,
           }
         : overall;
+    const authProfiles = blocks.flatMap(({ scenario }) => {
+      const auth = this.deps.auth?.describe({
+        projectId,
+        sessionId,
+        scenarioId: scenario.scenarioId,
+      });
+      return auth ? [auth] : [];
+    });
     const view = ProofBriefView.parse({
+      ...(authProfiles.length ? { authProfiles } : {}),
       ...(reviewComparison ? { reviewComparison } : {}),
       ...(run ? { externalTurns: externalTurnViews(run.projection.usage) } : {}),
       sessionId,
@@ -277,6 +293,7 @@ export class ProofBriefService {
     scenarioId: string,
     signal?: AbortSignal,
     operationId = 'capture_' + randomUUID(),
+    authState?: ProofCaptureRequest['authState'],
   ): Promise<VisualCompareBlock> {
     const { files, db, directory, clock, timers } = this.deps;
     const scope = await files.contentScope(sessionId);
@@ -293,7 +310,21 @@ export class ProofBriefService {
       await files.resolvePreviewRoot(sessionId);
       const trees = await this.trees(sessionId);
       let executable = '';
+      const profile = () =>
+        authState && config
+          ? this.deps.auth?.read({ sessionId, projectId, scenarioId }, authState.profileId, config)
+          : null;
+      const login = profile();
+      if (
+        authState &&
+        (!login ||
+          authState.baseTree !== trees.baseTree ||
+          authState.headTree !== trees.headTree ||
+          !this.deps.privateDirectory)
+      )
+        throw new CaptureFailure('auth_unavailable');
       const authorizeLaunch = () => {
+        if (authState && !profile()) throw new CaptureFailure('auth_unavailable');
         if (
           !files.sessionLinked(sessionId) ||
           files.projectTools.latest(projectId)?.revision !== base?.revision
@@ -367,6 +398,15 @@ export class ProofBriefService {
         );
       };
       const result = await capturePair({
+        ...(login
+          ? {
+              authState: {
+                origin: login.origin,
+                signedInText: login.signedInText,
+                storageState: login.storageState,
+              },
+            }
+          : {}),
         scenario,
         signal,
         ...trees,
@@ -401,9 +441,17 @@ export class ProofBriefService {
             )
               throw new CaptureFailure('source_drift');
           };
-          return browserCapture(service, executable, timers, check, signal, () => {
-            if (evidence) files.sharedConfig.decisions.started(recordId);
-          })(input);
+          return browserCapture(
+            service,
+            executable,
+            timers,
+            check,
+            signal,
+            () => {
+              if (evidence) files.sharedConfig.decisions.started(recordId);
+            },
+            authorizeLaunch,
+          )(input);
         },
       });
       if (
@@ -417,14 +465,16 @@ export class ProofBriefService {
       const stored: string[] = [];
       try {
         if (result.images.size) {
-          await mkdir(this.imageDirectory(sessionId), { recursive: true, mode: 0o700 });
+          const destination = this.imageDirectory(sessionId, Boolean(authState));
+          await mkdir(destination, { recursive: true, mode: 0o700 });
           for (const [id, bytes] of result.images) {
-            const path = join(this.imageDirectory(sessionId), id + '.png');
+            const path = join(destination, id + '.png');
             await writeFile(path, bytes, { mode: 0o600, flag: 'wx' });
             stored.push(path);
           }
           if (!(await current())) throw new CaptureFailure('source_drift');
         }
+        if (signal?.aborted && result.images.size) throw new CaptureFailure('not_run');
         db.transaction(() => {
           const row = db
             .prepare(
@@ -450,17 +500,19 @@ export class ProofBriefService {
       this.active.delete(sessionId);
     }
   }
-  async image(sessionId: string, id: string) {
-    if (
-      !/^capture_[a-f0-9-]{36}$/.test(id) ||
-      !this.deps.db
-        .prepare(
-          'SELECT 1 FROM proof_images i JOIN proof_captures c ON c.id=i.capture WHERE i.id=? AND c.session_id=?',
+  async image(sessionId: string, id: string, publish = false) {
+    const record =
+      /^capture_[a-f0-9-]{36}$/.test(id) &&
+      this.deps.db
+        .prepare<[string, string], { restricted: number }>(
+          `SELECT coalesce(json_extract(c.block_json,'$.private'),0) AS restricted
+       FROM proof_images i JOIN proof_captures c ON c.id=i.capture JOIN work_sessions s ON s.id=c.session_id
+       JOIN projects p ON p.id=s.project_id AND p.deleted_at IS NULL WHERE i.id=? AND c.session_id=?`,
         )
-        .get(id, sessionId)
-    )
+        .get(id, sessionId);
+    if (!record || (publish && record.restricted))
       throw new WorkspaceError('TARGET_NOT_FOUND', 'No such capture');
-    return readFile(join(this.imageDirectory(sessionId), id + '.png'));
+    return readFile(join(this.imageDirectory(sessionId, Boolean(record.restricted)), id + '.png'));
   }
 }
 function recheck(p: ProofProvenance, currentTree: string): ProofProvenance {

@@ -99,6 +99,7 @@ export function ProofBrief({
   scenarios,
   imageUrl,
   onCapture,
+  onForget,
   onGenerateReviewGuide,
   setupAction,
   renderCriterionEnd,
@@ -118,7 +119,8 @@ export function ProofBrief({
   reports?: ReadonlyMap<string, VerificationResultView>;
   scenarios?: readonly VisualScenarioConfig[];
   imageUrl: (captureId: string) => string;
-  onCapture?: (scenarioId: string) => Promise<unknown>;
+  onCapture?: (scenarioId: string, profileId?: string) => Promise<unknown>;
+  onForget?: ((scenarioId: string, profileId: string) => Promise<unknown>) | undefined;
   onGenerateReviewGuide?: (() => Promise<void>) | undefined;
   setupAction?: ReactNode;
   renderCriterionEnd?: (row: CriterionRow) => ReactNode;
@@ -256,6 +258,8 @@ export function ProofBrief({
           block={brief.visualCompare}
           imageUrl={imageUrl}
           onCapture={onCapture}
+          profiles={brief.authProfiles}
+          onForget={onForget}
           setupAction={setupAction}
           {...(scenarios ? { scenarios } : {})}
         />
@@ -509,8 +513,28 @@ export function ProofBriefPanel({
           }
           onCapture={
             desk
-              ? async (scenarioId) => {
-                  await workspaces?.captureProofBrief(session.sessionId, scenarioId);
+              ? async (scenarioId, profileId) => {
+                  const result = profileId
+                    ? await workspaces?.captureProofBrief(
+                        session.sessionId,
+                        scenarioId,
+                        undefined,
+                        {
+                          profileId,
+                          baseTree: displayedBrief.baseTree,
+                          headTree: displayedBrief.headTree,
+                        },
+                      )
+                    : await workspaces?.captureProofBrief(session.sessionId, scenarioId);
+                  again();
+                  return result;
+                }
+              : undefined
+          }
+          onForget={
+            desk && workspaces
+              ? async (scenarioId, profileId) => {
+                  await workspaces.forgetProofSignIn(session.sessionId, scenarioId, profileId);
                   again();
                 }
               : undefined

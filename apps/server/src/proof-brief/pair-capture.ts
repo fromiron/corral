@@ -7,6 +7,8 @@ import { PNG } from 'pngjs';
 import { checkGitEnvironment, git } from '../files/git.ts';
 import { disposableTreeCommit } from '../files/verification.ts';
 
+import type { ProofLogin } from './auth-state.ts';
+
 type Reason = Extract<ProofProvenance, { kind: 'unavailable' }>['reason'];
 export class CaptureFailure extends Error {
   readonly reason: Reason;
@@ -16,6 +18,7 @@ export class CaptureFailure extends Error {
   }
 }
 export interface CaptureInput {
+  authState?: ProofLogin;
   scenario: VisualScenarioConfig | undefined;
   baseTree: string;
   headTree: string;
@@ -26,6 +29,7 @@ export interface CaptureInput {
   preflight: () => Promise<boolean>;
   current: () => Promise<boolean>;
   capture: (input: {
+    authState?: ProofLogin;
     tree: string;
     side: 'base' | 'head';
     directory: string;
@@ -79,7 +83,15 @@ async function captureSide(
     added = true;
     if (input.signal?.aborted) throw new CaptureFailure('not_run');
     if (!(await input.current())) throw new CaptureFailure('source_drift');
-    return await input.capture({ directory, home, port, scenario, tree, side });
+    return await input.capture({
+      directory,
+      home,
+      port,
+      scenario,
+      tree,
+      side,
+      ...(input.authState ? { authState: structuredClone(input.authState) } : {}),
+    });
   } catch (error) {
     processClean = !(error instanceof CaptureFailure && error.reason === 'cleanup_unconfirmed');
     throw error;
@@ -93,6 +105,7 @@ export async function capturePair(
   input: CaptureInput,
 ): Promise<{ block: VisualCompareBlock; images: Map<string, Buffer> }> {
   const scenario = input.scenario;
+  const privacy = input.authState ? { private: true as const } : {};
   const images = new Map<string, Buffer>();
   try {
     if (!scenario) throw new CaptureFailure('scenario_not_configured');
@@ -149,6 +162,7 @@ export async function capturePair(
         for (let i = 0; i < left.pixels.length; i += 4)
           if (left.pixels.readUInt32BE(i) !== right.pixels.readUInt32BE(i)) changed++;
         pairs.push({
+          ...privacy,
           baseTree: input.baseTree,
           headTree: input.headTree,
           scenarioId: scenario.scenarioId,
@@ -163,10 +177,16 @@ export async function capturePair(
       }
     const firstPair = pairs[0];
     if (!firstPair) throw new CaptureFailure('fixture_mismatch');
-    return { block: { kind: 'visual_compare', pairs, provenance: firstPair.provenance }, images };
+    return {
+      block: { ...privacy, kind: 'visual_compare', pairs, provenance: firstPair.provenance },
+      images,
+    };
   } catch (error) {
     return {
-      block: unavailable(error instanceof CaptureFailure ? error.reason : 'build_failed'),
+      block: {
+        ...privacy,
+        ...unavailable(error instanceof CaptureFailure ? error.reason : 'build_failed'),
+      },
       images: new Map(),
     };
   }

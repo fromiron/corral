@@ -1,6 +1,6 @@
 # Corral Native Architecture Upgrade Plan
 
-2026-12-13 · 워킹 플랜 · 진행 중
+2026-12-13 · 워킹 플랜 · Stage 0~4 구현 및 로컬 검증 완료
 
 > 이 문서는 다단계 작업의 진행 상태·범위·다음 단계를 추적하는 워킹 플랜이다([AGENTS.md](../../AGENTS.md)). 제품의 단일 정본 스펙은 [docs/specs/README.md](../specs/README.md)이며, 장기 방향과 원칙은 [VISION.md](../../VISION.md), 동결된 제품 헌장은 [constitution.md](../specs/constitution.md)를 따른다. 각 단계가 끝나면 해당 커밋에서 진행 표를 갱신하고, 전체 작업이 끝나면 이 문서를 삭제한다.
 
@@ -53,7 +53,7 @@
 | **Stage 1** · FreeHand 컨텍스트 보강 & 정직한 사용량 | 완료 | `UsageInspector` 실측/추정 분리, Pi `read` 폴딩, 현재 턴 오프로딩, 셸 노이즈 요약, MCP 지연 카탈로그, 읽기 전용 배치, 컴팩션 파일 복원 | pnpm contracts:generate·check, lint·typecheck, Vitest 23개 파일 513건과 Chromium 2건 통과. DeepSeek 단일 합성 과제별 비교는 아래 기록. 실제 공급자 결과를 사전 추정에 합산하지 않음. |
 | **Stage 2** · `@corral/code-intelligence` & 상주형 동적 LSP | 완료 | 전체 31개 언어 내장 `corral-code-helper`(CI/CD 내장), 상주형 동적 LSP, AST 탐색 도구, 8개 규칙군(60 YAML) AST 슬롭 체크 × `Proof Brief` | Linux x64 Rust 246건, 31개 언어·60개 규칙 프로토콜, LSP 재사용·미설치 전용 대체와 권한 거절, 실제 CLI와 상주 스캔, 비교·중단·재개 및 패키지 창 스모크 통과. 계약·내장 자산·의존성·린트·타입 검사 통과. macOS·Windows는 CI 설정만 확인. |
 | **Stage 3** · 비파괴 더티 워크트리 & 조인 신뢰성 | 완료 | Direct→Worktree 비파괴 이중-트리 더티 스냅샷 옵션, `setupCommand` 캐시 친화 개선, 조인 충돌 프리뷰·복구 증거 강화 | 일반 생성을 원본 HEAD와 미커밋 변경 중 선택한다. 실제 Git에서 인덱스 바이트·HEAD·staged/unstaged·삭제·미추적 복원, 준비 순서, 8개 거절 사유, 캡처 중 변경과 참조 저장 실패 정리 확인. 경로 충돌·부분 설치·동시 편집·재시작 Join 증거 검증. pnpm contracts:generate·check, lint, typecheck, Studio build, 대상 Vitest와 Chromium 전송·거절·재시도 1건 통과. |
-| **Stage 4** · 2계층 SQLite 메모리 & 로컬 인증 화면 검증 | 4.1 완료 · 4.2 진행 | `ProjectMaterials`+`ProjectExperience`+`FTS5`+`local-intelligence`+TS `ko_morph` 통합 2계층 메모리, 로컬 개발용 인증 화면 `Proof Brief` 검증 | 회상·검색·삭제·경험 후보·역할·어댑터·SQLite 대상 394건 통과(재적용 3건 수정 후 해당 사례 재실행). 로컬 GPU에서 한·영 혼합 질의 텍스트 후보 2개만 재정렬. DeepSeek 합성 과제는 recall로 이전 세션 식별자 제출, 3요청·보고 입력 6,954·캐시 읽기 512·출력 206토큰. 로그인 인계와 인증 캡처는 다음 검증 범위. |
+| **Stage 4** · 2계층 SQLite 메모리 & 로컬 인증 화면 검증 | 완료 | `ProjectMaterials`+`ProjectExperience`+`FTS5`+`local-intelligence`+TS `ko_morph` 통합 2계층 메모리, 로컬 개발용 인증 화면 `Proof Brief` 검증 | 회상·원문 삭제와 지문·로컬 AI 경합·제안 경계·권한 회귀 394건 통과. 실제 Electron 인계와 선택 저장, Chromium 네 출처 비교, 만료·회전·리디렉션·서비스 기동 중 로그인 삭제, 비공개 표시와 공개 내보내기·PR 차단 확인. Linux 패키지와 계약·내장 자산·의존성·린트·타입 검사 통과. 세부 범위는 아래 기록. |
 
 
 ### Stage 1 측정 기록
@@ -79,6 +79,16 @@ Linux x64, Rust 1.97.1의 최적화 빌드는 54,411,456바이트다. 새 프로
 - `pnpm contracts:generate`·`contracts:check`·`builtin:generate`·`builtin:check`·`deps:record`·`deps:check`·`lint`·`typecheck` 통과. 대상 Vitest 17개 파일 224건 외에 도구, 권한, 스캔 중단, LSP 전송, 작업 폴더와 비교 화면 테스트 통과. Windows 전용 슬롯 검사는 현 호스트에서 실행되지 않았다.
 - `pnpm --filter @corral/studio build`, `pnpm --filter @corral/desktop prepare:runtime`, `pnpm --filter @corral/desktop package --dir`, `node apps/desktop/scripts/native-smoke.ts apps/desktop/release/linux-unpacked/corral` 통과. 디스크의 무관한 미추적 자료는 빌드 원본에서 제외했다. 패키지 창에서 워크트리·실제 양쪽 스캔·미리보기 격리와 종료·단축키 복원·재시작을 확인했다. 서명과 배포, 다른 운영체제의 실제 빌드는 실행하지 않았다.
 - 실모델 DeepSeek V4.1 Flash 단일 합성 과제는 Coordinator에서 `code_graph`를 두 번 호출해 호출 대상과 디버거 규칙을 정확히 제출했다. 3회 요청에서 보고 입력 8,592토큰, 캐시 읽기 0토큰, 출력 410토큰이다.
+
+### Stage 4 측정 기록
+
+- 이전 대화 검색은 역할별로 직접 켠다. SQLite에서 현재 세션과 다른 프로젝트, 보관·삭제한 원문, 회의 발언과 사용자 원문을 제외하고, 확정 답변·회의록·요약의 참조만 도구 기록에 남기는 것을 확인했다. 같은 검색을 반복해도 파생 행은 하나다. 사람이 저장한 메모리 파일의 바이트는 그대로였고 경험 후보도 추가되지 않았다. 모델 대기 중에 원문을 지우면 문서 임베딩과 모델 응답에 넣지 않았다.
+- 설치된 로컬 AI 3판의 GPU 준비는 3,709ms였다. 한·영 혼합 합성 질의 한 건에서 텍스트 검색 10.7ms, 로컬 재정렬 포함 55.9ms였다. 같은 두 후보의 순서만 바뀌었다. 별도 합성 과제에서 모의 서버와 실모델 DeepSeek V4.1 Flash가 모두 이전 대화의 배포 식별자를 정확히 찾아 제출했다. 실모델은 `recall` → `write_artifact` → `submit_result` 순으로 도구를 호출했다. 3요청의 보고 입력은 6,954토큰, 그중 캐시 읽기 512토큰, 출력 206토큰이다.
+- Chromium에서 `proof.test`, `127.0.0.2`, `127.0.0.1`, `localhost`의 정확한 HTTP origin을 유지한 채 독립적으로 시드했다. 쿠키와 localStorage, IndexedDB, CSRF용 Origin·Referer를 확인했다. 로그인 페이지 이동, 401, 쿠키·키·DB 변경, 전용 문구 누락 때는 어느 이미지도 제공하지 않았다. 기동 중 로그인 삭제 반례에서 이미 시작한 서버가 받은 인증 요청은 수정 전 1건에서 수정 후 0건이 됐다.
+- 실제 Electron의 관리형 미리보기에서 제어를 가져오고 돌려준 뒤 에이전트가 새 스냅샷으로 조작했다. 관리형 탭과 영속 프로젝트 탭에서 고른 항목만 전달했고 Studio가 값 원문을 받지 않았다. 기록·체크포인트·공개 브리프·PR 본문과 이전 동의를 통한 업로드를 검사했다. PR 검증은 로컬 모의 GitHub에서 실행했고 외부로 게시하지 않았다.
+- 회상 회귀 Vitest 16개 파일 중 391건이 먼저 통과했다. 기존 DB에 구조 검사 마이그레이션을 다시 적용할 때 실패한 3건을 수정해 해당 사례를 재실행했다. 화면·미리보기·권한·공개 기록 22개 파일 276건 통과, 별도 Chromium 사전 점검 1건 통과, Windows 전용 2건 미실행. 브라우저 안내 패키지 1.1.0과 내장 자산 관련 186건, 최종 타입 정리 후 변경 경로 7건이 통과했다. 추가로 API와 실제 브라우저, IPC, PR 승인 중 변경, 서비스 시작 중 로그인 삭제, 실패 표시와 결과 화면을 검증했다.
+- `pnpm contracts:generate`, `pnpm contracts:check`, `pnpm builtin:generate`, `pnpm builtin:check`, `pnpm deps:check`, `pnpm lint`, `pnpm typecheck` 모두 통과했다. 기존 린트 경고가 있으며 래칫 상한을 높이지 않았다. 스크립트의 전체 패키지 빌드는 Stage 2와 같다. `CORRAL_NATIVE_PROOF_AUTH=1 node apps/desktop/scripts/native-smoke.ts apps/desktop/release/linux-unpacked/corral`에서 원래 로그인 서버를 내린 뒤에도 양쪽 비교, 로그인 삭제, 이미지 비공개 표시, 패키지 재시작이 통과했다.
+- 실기기는 Linux x64다. macOS는 lsof의 양 끝 주소·포트와 프로세스 그룹 판정 사례만, Windows는 타입·경로·빌드 설정만 확인했다. 외부 인증 제공자와 실제 MFA, HTTPS 개발 서버, 서명·배포를 실행하지 않았다. 테스트 로그인은 로컬 HTTP 출처에 한정하며 HTTPS를 HTTP로 바꾸지 않는다. IndexedDB는 JSON으로 온전히 보존할 수 있는 선택 DB만 지원한다.
 
 ---
 
@@ -258,8 +268,8 @@ pnpm --filter @corral/code-intelligence build:helper
 ```
 
 ### 매 단계 자체 감사 항목
-- [ ] 동작 변경·비목표 조정에 대해 `docs/specs/` 선개정 및 대표 반례 테스트가 반영됐는가?
-- [ ] FreeHand 조건부 프롬프트·원문 `read_artifact` 접근 및 TokenEconomizer `ProjectExperience` 루프가 훼손되지 않았는가?
-- [ ] `git diff`에 참조 프로젝트명이 0건인가?
-- [ ] 허용 예외 외 문서·UI·스크립트에 `Paddock`/`패독`이 0건인가?
-- [ ] 실행한 명령과 결과, 미검증 범위를 구분해 보고했는가?
+- [x] 동작 변경·비목표 조정에 대해 `docs/specs/` 선개정 및 대표 반례 테스트가 반영됐는가?
+- [x] FreeHand 조건부 프롬프트·원문 `read_artifact` 접근 및 TokenEconomizer `ProjectExperience` 루프가 훼손되지 않았는가?
+- [x] `git diff`에 참조 프로젝트명이 0건인가?
+- [x] 허용 예외 외 문서·UI·스크립트에 `Paddock`/`패독`이 0건인가?
+- [x] 실행한 명령과 결과, 미검증 범위를 구분해 보고했는가?

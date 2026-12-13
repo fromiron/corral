@@ -123,6 +123,7 @@ export * from './plan-compiler.ts';
 export * from './pr-block.ts';
 export * from './profile-context.ts';
 export * from './projection.ts';
+export { shareableVisuals } from './public-event.ts';
 export * from './pull-request-watch.ts';
 export { fixedReasoning } from './reasoning.ts';
 export * from './redact.ts';

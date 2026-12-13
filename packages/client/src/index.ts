@@ -3346,11 +3346,19 @@ export class WorkspacesApi {
     sessionId: string,
     scenarioId: string,
     operationId?: string,
+    authState?: import('@corral/contracts').ProofCaptureRequest['authState'],
   ): Promise<import('@corral/contracts').VisualCompareBlock> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/proof-brief/capture`, 'POST', {
       scenarioId,
       operationId,
+      authState,
     });
+  }
+  forgetProofSignIn(sessionId: string, scenarioId: string, profileId: string): Promise<void> {
+    return this.send(
+      `/sessions/${encodeURIComponent(sessionId)}/proof-brief/auth/${encodeURIComponent(scenarioId)}/${encodeURIComponent(profileId)}`,
+      'DELETE',
+    );
   }
   proofCaptureImageUrl(sessionId: string, captureId: string): string {
     return `${this.http.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/proof-brief/captures/${encodeURIComponent(captureId)}/image`;

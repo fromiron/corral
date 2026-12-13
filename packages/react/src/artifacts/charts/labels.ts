@@ -42,6 +42,8 @@ export const defaultVisualBlockLabels: VisualBlockLabels = {
     browser_unavailable: 'No browser was available',
     build_failed: 'The build failed',
     readiness_failed: 'The page never became ready',
+    auth_failed: 'Sign-in did not hold',
+    auth_unavailable: 'The test sign-in is unavailable',
     fixture_mismatch: 'The fixtures did not match',
     cleanup_unconfirmed: 'Cleanup could not be confirmed',
     source_drift: 'The source changed during the comparison',

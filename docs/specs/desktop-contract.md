@@ -110,6 +110,7 @@ flowchart LR
 - 관리형 서비스 미리보기의 전용 Chromium에서만 lease가 승인한 WebSocket origin이 있을 때 해당 HTTP origin에 루프백 연결 권한을 준다. 허용 대상은 계속 같은 lease의 origin과 경로로 제한한다. 일반 사설망 접근 권한은 주지 않으며 정적 미리보기와 일반 브라우저 탭에는 이 권한을 적용하지 않는다. 루프백만 따로 허용할 수 없을 때 더 넓은 권한으로 대체하지 않는다.
 - 현재 Linux fixture browser의 제약을 origin 문자열 한 줄만 바꿔 제거하지 않는다. launcher, MCP tool policy, proxy/요청 검증, 다운로드·업로드·새 창 정책을 같이 확장한다.
 - 명시적으로 요청한 screenshot·검증 결과는 불변 evidence로 저장하며 화면 생성 성공과 실제 동작 성공을 구분한다.
+- [테스트 로그인 저장](features/browser-tab.md#로컬-앱의-테스트-로그인)은 신뢰한 앱 프레임의 명시적 요청에만 응답한다. 호스트의 전용 IPC로 선택한 로그인 상태만 넘기며 미리보기 프로필 전체를 넘기거나 모델 브라우저에 사이트 저장소 읽기 권한을 주지 않는다.
 - Desktop에서 사람이 보는 preview는 세션 패널의 미리보기 탭으로 연다. 대상의 공유·제어권·저장소 수명은 [브라우저 탭](features/browser-tab.md)이 정하고, 이 절의 lease 정책은 모든 미리보기 대상에 적용한다.
 - 같은 브라우저 탭의 일반 페이지(아무 http(s) 주소, 프로젝트마다 하나인 영속 저장소)는 이 절의 lease가 아니다. lease 머리글·origin 검증·서비스 소유 확인을 받지 않고, 모델의 browser 도구와 그 Chromium 프로필은 일반 페이지와 그 저장소를 보거나 조작하지 않는다.
 

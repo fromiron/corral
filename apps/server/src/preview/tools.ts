@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   assertBrowserCall,
@@ -14,7 +14,7 @@ import {
   PreviewControlViewer,
 } from '@corral/contracts';
 import type { ToolCancellation } from '@corral/core';
-import { ToolExecutionError, ToolRefusal } from '@corral/core';
+import { redactCredentials, ToolExecutionError, ToolRefusal } from '@corral/core';
 import { McpClient, McpTimeoutError, type McpTransport } from '@earendil-works/pi-mcp';
 import { z } from 'zod';
 import { createPreviewBrowserVerifier } from './preflight.ts';
@@ -55,6 +55,7 @@ export class PreviewToolsBroker {
   private readonly options: {
     sessionOfRun: (runId: string) => string | null;
     directory: string;
+    privateDirectory?: string;
     browserExecutable?: string;
   };
   private readonly browsers = new Map<string, Promise<Browser>>();
@@ -326,7 +327,12 @@ export class PreviewToolsBroker {
           : null;
       const observation =
         shared && shared.epoch > 0
-          ? { epoch: shared.epoch, snapshotRef, isError: result.isError === true }
+          ? {
+              private: true as const,
+              epoch: shared.epoch,
+              snapshotRef,
+              isError: result.isError === true,
+            }
           : null;
       const evidence = JSON.stringify({
         sessionId,
@@ -339,7 +345,7 @@ export class PreviewToolsBroker {
         ...(observation ?? { result }),
       });
       const evidenceId = hash(evidence);
-      await this.saveEvidence(sessionId, evidenceId, evidence);
+      await this.saveEvidence(sessionId, evidenceId, evidence, !!observation);
       const safe = structuredClone(result) as {
         content?: { type: string; data?: string; mimeType?: string; text?: string }[];
         isError?: boolean;
@@ -347,24 +353,36 @@ export class PreviewToolsBroker {
       for (const item of safe.content ?? []) {
         if (item.type === 'image' && item.data) {
           const bytes = Buffer.from(item.data, 'base64');
-          const imageId = hash(bytes);
+          const imageId = hash(
+            observation ? Buffer.concat([Buffer.from('private:'), bytes]) : bytes,
+          );
           await this.saveEvidence(
             sessionId,
             imageId,
-            JSON.stringify({ sessionId, mimeType: item.mimeType, data: item.data }),
+            JSON.stringify({
+              sessionId,
+              ...(observation ? { private: true } : {}),
+              mimeType: item.mimeType,
+              data: item.data,
+            }),
+            !!observation,
           );
           delete item.data;
           Object.assign(item, {
+            ...(observation ? { private: true } : {}),
             evidenceId: imageId,
             url: `/api/v1/sessions/${encodeURIComponent(sessionId)}/preview-evidence/${imageId}`,
           });
         }
         if (item.text) item.text = item.text.replaceAll(this.options.directory, '[preview]');
+        if (item.text && this.options.privateDirectory)
+          item.text = item.text.replaceAll(this.options.privateDirectory, '[preview]');
+        if (observation && item.text) item.text = redactCredentials(item.text, true);
       }
       const response = {
         evidenceId,
         result: safe,
-        ...(observation ? { recordedResult: { evidenceId, ...observation } } : {}),
+        ...(observation ? { private: true, recordedResult: { evidenceId, ...observation } } : {}),
       };
       if (tool !== 'browser_snapshot') return response;
       const browserTools = z
@@ -415,8 +433,21 @@ export class PreviewToolsBroker {
     }
   }
 
-  private async saveEvidence(sessionId: string, id: string, body: string) {
-    const directory = join(this.options.directory, 'evidence', hash(sessionId));
+  async removePrivateEvidence(sessionId: string) {
+    if (!this.options.privateDirectory) return;
+    const root = this.options.privateDirectory;
+    await Promise.all(
+      ['browsers', 'evidence'].map((folder) =>
+        rm(join(root, folder, hash(sessionId)), { force: true, recursive: true }),
+      ),
+    );
+  }
+
+  private async saveEvidence(sessionId: string, id: string, body: string, restricted: boolean) {
+    const root = restricted
+      ? (this.options.privateDirectory ?? this.options.directory)
+      : this.options.directory;
+    const directory = join(root, 'evidence', hash(sessionId));
     await mkdir(directory, { recursive: true, mode: 0o700 });
     try {
       await writeFile(join(directory, `${id}.json`), body, { flag: 'wx', mode: 0o600 });
@@ -430,23 +461,22 @@ export class PreviewToolsBroker {
     id: string,
   ): Promise<{ contentType: string; bytes: Buffer } | null> {
     if (!/^[a-f0-9]{64}$/.test(id)) return null;
-    try {
-      const record = JSON.parse(
-        await readFile(
-          join(this.options.directory, 'evidence', hash(sessionId), `${id}.json`),
-          'utf8',
-        ),
-      );
-      if (record.sessionId !== sessionId) return null;
-      if (
-        typeof record.data === 'string' &&
-        ['image/png', 'image/jpeg', 'image/webp'].includes(record.mimeType)
-      )
-        return { contentType: record.mimeType, bytes: Buffer.from(record.data, 'base64') };
-      return { contentType: 'application/json', bytes: Buffer.from(JSON.stringify(record)) };
-    } catch {
-      return null;
+    for (const root of [this.options.privateDirectory, this.options.directory]) {
+      if (!root) continue;
+      try {
+        const record = JSON.parse(
+          await readFile(join(root, 'evidence', hash(sessionId), `${id}.json`), 'utf8'),
+        );
+        if (record.sessionId !== sessionId) continue;
+        if (
+          typeof record.data === 'string' &&
+          ['image/png', 'image/jpeg', 'image/webp'].includes(record.mimeType)
+        )
+          return { contentType: record.mimeType, bytes: Buffer.from(record.data, 'base64') };
+        return { contentType: 'application/json', bytes: Buffer.from(JSON.stringify(record)) };
+      } catch {}
     }
+    return null;
   }
 
   private browser(
@@ -465,7 +495,10 @@ export class PreviewToolsBroker {
     const starting = (async () => {
       const target = validatedTarget ?? (await this.previews.desktopTarget(sessionId, leaseId));
       if (!target) throw new ToolRefusal('TARGET_NOT_FOUND', 'preview is no longer available');
-      const directory = join(this.options.directory, 'browsers', leaseId);
+      const directory =
+        target.shared && this.options.privateDirectory
+          ? join(this.options.privateDirectory, 'browsers', hash(sessionId), leaseId)
+          : join(this.options.directory, 'browsers', leaseId);
       await mkdir(directory, { recursive: true, mode: 0o700 });
       const desktop = target.shared
         ? this.previews.desktopBrowser?.connect(sessionId, leaseId, target, () => {

@@ -712,6 +712,12 @@ function createBrowserTabs() {
     showItemInFolder: (path) => shell.showItemInFolder(path),
     resolveLease: async (sessionId, leaseId) =>
       (await sidecarRequest({ type: 'preview-target', sessionId, leaseId })).target,
+    saveProofAuth: async (input) => {
+      await sidecarRequest({ type: 'proof-auth-save', input }, 15000);
+    },
+    clearProofAuth: async (projectId) => {
+      await sidecarRequest({ type: 'proof-auth-clear', projectId });
+    },
     previewControl: async (...fields) => {
       const { result } = await sidecarRequest({ type: 'preview-control', fields }, 45_000);
       return result as Awaited<ReturnType<CorralServer['desktopPreviewControl']>>;

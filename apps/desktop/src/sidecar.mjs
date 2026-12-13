@@ -149,6 +149,19 @@ process.on('message', (message) => {
         send({ type: 'preview-target', id: message.id, error: true });
       });
   }
+  if (message?.type === 'proof-auth-save' || message?.type === 'proof-auth-clear') {
+    void Promise.resolve()
+      .then(async () => {
+        if (!server || stopping) throw new Error();
+        if (message.type === 'proof-auth-save') await server.saveProofAuthState(message.input);
+        else server.clearProofAuthStates(message.projectId);
+      })
+      .then(
+        () => send({ id: message.id }),
+        () => send({ id: message.id, error: true }),
+      );
+    return;
+  }
   if (message?.type === 'preview-control') {
     void server?.desktopPreviewControl(message.fields).then(
       (result) => send({ id: message.id, result }),

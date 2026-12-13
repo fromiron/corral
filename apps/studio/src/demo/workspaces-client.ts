@@ -75,6 +75,7 @@ export function createDemoWorkspaces(
     proofBrief: noGit,
     generateReviewGuide: noGit,
     reviewGuideFile: noGit,
+    forgetProofSignIn: noGit,
     captureProofBrief: async () => ({
       kind: 'visual_compare',
       pairs: [],

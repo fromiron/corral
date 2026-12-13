@@ -52,11 +52,69 @@ export async function ownedConnection(
   }
 }
 
-function headers(request: IncomingMessage, port: number) {
+function headers(request: IncomingMessage, origin: string, port: number) {
+  const url = new URL(request.url ?? '/', origin);
+  const service = 'http://127.0.0.1:' + port;
   const result: IncomingHttpHeaders = { ...request.headers, host: `127.0.0.1:${port}` };
-  for (const key of ['proxy-authorization', 'x-corral-preview']) delete result[key];
-  if (result.origin) result.origin = `http://127.0.0.1:${port}`;
+  for (const key of Object.keys(result))
+    if (
+      key.startsWith('x-forwarded-') ||
+      ['forwarded', 'proxy-authorization', 'proxy-connection', 'x-corral-preview'].includes(key)
+    )
+      delete result[key];
+  const denied = () =>
+    new ToolRefusal('CAPABILITY_DENIED', 'The request does not belong to this preview');
+  if (
+    url.origin !== origin ||
+    url.username ||
+    url.password ||
+    !request.url?.startsWith('/') ||
+    request.url.startsWith('//')
+  )
+    throw denied();
+  if (result.origin !== undefined) {
+    if (result.origin !== origin) throw denied();
+    result.origin = service;
+  }
+  if (result.referer !== undefined) {
+    const ref = new URL(result.referer);
+    if (ref.origin !== origin || ref.username || ref.password) throw denied();
+    result.referer = service + ref.pathname + ref.search;
+  }
   return result;
+}
+
+function cookiesForHost(cookies: string[], origin: string) {
+  const hosts = new Set(['127.0.0.1', 'localhost', new URL(origin).hostname]);
+  return cookies.flatMap((cookie) => {
+    const [first, ...attrs] = cookie.split(';');
+    const safe = [first];
+    for (const attr of attrs) {
+      const domain = /^\s*domain\s*=\s*\.?([^;\s]+)\s*$/i.exec(attr);
+      if (domain) {
+        if (!domain[1] || !hosts.has(domain[1].toLowerCase()) || first?.startsWith('__Host-'))
+          return [];
+      } else if (/^\s*domain\s*=/i.test(attr)) return [];
+      else safe.push(attr);
+    }
+    return [safe.join(';')];
+  });
+}
+
+function redirect(location: string, request: string, origin: string, port: number) {
+  try {
+    const service = 'http://127.0.0.1:' + port;
+    const target = new URL(location, new URL(request, service));
+    if (
+      target.username ||
+      target.password ||
+      ![service, origin, 'http://localhost:' + port].includes(target.origin)
+    )
+      return;
+    return origin + target.pathname + target.search + target.hash;
+  } catch {
+    return;
+  }
 }
 
 /** A fresh Agent consumes exactly the already-attested socket; no pool can reconnect it. */
@@ -67,6 +125,7 @@ function socketAgent(socket: Socket) {
 }
 
 export async function proxyHttp(input: {
+  beforeWrite?: () => void;
   operationId: string;
   port: number;
   origin: string;
@@ -74,14 +133,21 @@ export async function proxyHttp(input: {
   response: ServerResponse;
   attest: ConnectionAttestation;
 }) {
+  const forwarded = headers(input.request, input.origin, input.port);
   const socket = await ownedConnection(input.operationId, input.port, input.attest);
+  try {
+    input.beforeWrite?.();
+  } catch (error) {
+    socket.destroy();
+    throw error;
+  }
   const agent = socketAgent(socket);
   const upstream = httpRequest({
     hostname: '127.0.0.1',
     port: input.port,
     path: input.request.url,
     method: input.request.method,
-    headers: headers(input.request, input.port),
+    headers: forwarded,
     agent,
   });
   input.response.once('close', () => {
@@ -94,22 +160,20 @@ export async function proxyHttp(input: {
   });
   upstream.once('response', (response) => {
     const output = { ...response.headers };
-    // Only the private lease's isolated desktop/browser context reaches this proxy.
-    // Preserve the application's own sessions while keeping cookies host-only on the proxy.
     if (output['set-cookie'])
-      output['set-cookie'] = output['set-cookie'].map((cookie) =>
-        cookie.replace(/;\s*domain=127\.0\.0\.1(?=;|$)/gi, ''),
-      );
+      output['set-cookie'] = cookiesForHost(output['set-cookie'], input.origin);
+    output['referrer-policy'] =
+      output['referrer-policy'] === 'no-referrer' ? 'no-referrer' : 'same-origin';
     delete output['content-security-policy'];
     delete output['x-frame-options'];
     if (output.location) {
-      const target = new URL(output.location, `http://127.0.0.1:${input.port}`);
-      if (target.origin !== `http://127.0.0.1:${input.port}`) {
+      const target = redirect(output.location, input.request.url ?? '/', input.origin, input.port);
+      if (!target) {
         response.destroy();
         input.response.writeHead(403).end('Preview redirects cannot leave their owned service');
         return;
       }
-      output.location = `${input.origin}${target.pathname}${target.search}${target.hash}`;
+      output.location = target;
     }
     input.response.writeHead(response.statusCode ?? 502, output);
     response.pipe(input.response);
@@ -118,6 +182,7 @@ export async function proxyHttp(input: {
 }
 
 export async function proxyWebSocket(input: {
+  origin: string;
   operationId: string;
   port: number;
   request: IncomingMessage;
@@ -125,6 +190,7 @@ export async function proxyWebSocket(input: {
   head: Buffer;
   attest: ConnectionAttestation;
 }) {
+  const forwarded = headers(input.request, input.origin, input.port);
   const socket = await ownedConnection(input.operationId, input.port, input.attest);
   const agent = socketAgent(socket);
   const upstream = httpRequest({
@@ -132,7 +198,7 @@ export async function proxyWebSocket(input: {
     port: input.port,
     path: input.request.url,
     method: 'GET',
-    headers: headers(input.request, input.port),
+    headers: forwarded,
     agent,
   });
   input.client.once('close', () => {
@@ -146,6 +212,8 @@ export async function proxyWebSocket(input: {
     input.client.destroy();
   });
   upstream.once('upgrade', (response, upgraded, head) => {
+    if (response.headers['set-cookie'])
+      response.headers['set-cookie'] = cookiesForHost(response.headers['set-cookie'], input.origin);
     const responseHeaders = Object.entries(response.headers).flatMap(([name, value]) =>
       value === undefined
         ? []

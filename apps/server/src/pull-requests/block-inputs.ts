@@ -22,7 +22,7 @@ import {
   type RunStatus,
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
-import type { RunSnapshot } from '@corral/core';
+import { type RunSnapshot, shareableVisuals } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 import { groupFor } from '../attempt-groups/read.ts';
 import { readCheckQueue } from '../background-checks/queue-read.ts';
@@ -112,7 +112,8 @@ const status = (provenance: ProofProvenance, tree: string) =>
 
 export function proofBriefFact(view: ProofBriefView | null): Fact<PrProofBrief> {
   if (!view) return { state: 'missing', reason: 'not_recorded' };
-  const { baseTree, headTree, criteriaMatrix, checksCompare, visualCompare } = view;
+  const { baseTree, headTree, criteriaMatrix, checksCompare } = view;
+  const visualCompare = shareableVisuals(view.visualCompare);
   const count = (key: 'reviewFindings' | 'counterFindings') =>
     criteriaMatrix.rows.reduce((sum, row) => sum + row[key].length, 0);
   const side = (value: (typeof checksCompare.rows)[number]['head'], tree: string) =>

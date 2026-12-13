@@ -825,3 +825,38 @@ it('lists the automatic checks still waiting or left out beside the ones with a 
     'typesCheckQueue.skipped{"reason":"CheckQueue.reason.untrusted_content"}',
   ]);
 });
+
+it('marks private comparison images in the completed run result', async () => {
+  const p = {
+    kind: 'observed' as const,
+    sourceKind: 'capture' as const,
+    sourceId: 'id',
+    tree: 'a'.repeat(40),
+    recordedAt: new Date(0).toISOString(),
+  };
+  const image = { width: 200, height: 200, provenance: p };
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({
+        captures: [
+          {
+            scenarioId: 'account',
+            scenarioRevision: 1,
+            private: true,
+            viewport: { label: 'phone', width: 200, height: 200 },
+            theme: 'light',
+            baseTree: p.tree,
+            headTree: p.tree,
+            provenance: p,
+            base: { captureId: 'before', ...image },
+            head: { captureId: 'after', ...image },
+          },
+        ],
+      }),
+    ),
+  );
+  await open(container);
+  const row = container.querySelector('[data-testid="run-result-captures"]');
+  expect(row?.querySelectorAll('img')).toHaveLength(2);
+  expect(row?.textContent).toContain('ProofBrief.visual.private');
+});
