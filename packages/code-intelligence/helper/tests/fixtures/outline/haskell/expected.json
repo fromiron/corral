@@ -1,0 +1,128 @@
+[
+  {
+    "name": "Demo.Accounts",
+    "symbolType": "module",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "module"
+  },
+  {
+    "name": "Data.Text",
+    "symbolType": "module",
+    "isImport": true,
+    "isExported": false,
+    "corralKind": "import"
+  },
+  {
+    "name": "Data.Map",
+    "symbolType": "module",
+    "isImport": true,
+    "isExported": false,
+    "corralKind": "import"
+  },
+  {
+    "name": "Control.Monad",
+    "symbolType": "module",
+    "isImport": true,
+    "isExported": false,
+    "corralKind": "import"
+  },
+  {
+    "name": "User",
+    "symbolType": "struct",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "data"
+  },
+  {
+    "name": "UserId",
+    "symbolType": "struct",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "newtype"
+  },
+  {
+    "name": "Name",
+    "symbolType": "struct",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "type"
+  },
+  {
+    "name": "Render",
+    "symbolType": "interface",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "class"
+  },
+  {
+    "name": "render",
+    "symbolType": "method",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  },
+  {
+    "name": "renderPrec",
+    "symbolType": "method",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  },
+  {
+    "name": "renderPrec",
+    "symbolType": "method",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  },
+  {
+    "name": "Render",
+    "symbolType": "object",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "instance"
+  },
+  {
+    "name": "render",
+    "symbolType": "method",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  },
+  {
+    "name": "greet",
+    "symbolType": "function",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  },
+  {
+    "name": "greet",
+    "symbolType": "function",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  },
+  {
+    "name": "fromMap",
+    "symbolType": "function",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  },
+  {
+    "name": "fromMap",
+    "symbolType": "function",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  },
+  {
+    "name": "answer",
+    "symbolType": "function",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  }
+]

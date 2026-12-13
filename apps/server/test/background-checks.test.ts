@@ -63,6 +63,7 @@ const check = (id: string, script: string): RegisteredCheck => ({
 async function setup(
   files: Record<string, string> | ((root: string) => Record<string, string>) = {},
   worktree = true,
+  code?: ConstructorParameters<typeof WorkspaceService>[0]['code'],
 ) {
   const root = mkdtempSync(join(tmpdir(), 'corral-background-checks-'));
   const original = join(root, 'original');
@@ -92,6 +93,7 @@ async function setup(
     startCorralServer({
       workspace,
       worktreeRoot: copies,
+      ...(code ? { code } : {}),
       bootstrapToken: token,
       port: 0,
       clock: new FakeClock(stamp),
@@ -240,6 +242,73 @@ async function setup(
     },
   };
 }
+
+it('pairs fixed structural checks without a registered command, survives reopen and never reuses the wrong head', async () => {
+  const seen: string[][] = [];
+  const s = await setup(
+    { 'app.ts': 'debugger;\n', 'stable.ts': 'export const value=2;\n', '.env.ts': 'hidden' },
+    true,
+    {
+      available: true,
+      close: async () => {},
+      async query(_binding, request, authorize) {
+        authorize();
+        seen.push(request.files.map((f) => f.path));
+        const text = request.files.find((f) => f.path === 'app.ts')!.text;
+        const items = [...text.matchAll(/debugger;/g)].map((match) => {
+          const line = text.slice(0, match.index).split('\n').length - 1;
+          return {
+            file: 'app.ts',
+            ruleId: 'no-debugger' as const,
+            severity: 'error' as const,
+            lang: 'typescript',
+            message: 'Remove debugger.',
+            range: {
+              start: { line, column: 0 },
+              end: { line, column: 9 },
+              byteOffset: [match.index, match.index + 9] as [number, number],
+            },
+          };
+        });
+        return {
+          id: 1,
+          items,
+          rules: ['no-debugger'],
+          unsupported: [],
+          truncated: false,
+          summary: { files: request.files.length, errors: [], matches: items.length },
+        };
+      },
+    },
+  );
+  const edited = '// moved\ndebugger;\ndebugger;\n';
+  await s.finishRun({ 'app.ts': edited });
+  const read = async () => (await s.ws.proofBrief(s.sessionId)).checksCompare;
+  await vi.waitFor(
+    async () =>
+      expect((await read()).structural?.changes).toMatchObject({
+        added: [{ line: 3 }],
+        existing: [{ line: 2 }],
+        resolved: [],
+      }),
+    WAIT,
+  );
+  expect(seen).toEqual([
+    ['app.ts', 'stable.ts'],
+    ['app.ts', 'stable.ts'],
+  ]);
+  expect(s.reports()).toHaveLength(0);
+  const recorded = await read();
+  expect(recorded).toMatchObject({
+    rows: [],
+    provenance: { kind: 'observed', sourceKind: 'structural_scan' },
+  });
+  expect(JSON.stringify(recorded)).not.toContain('debugger;');
+  await s.reopen();
+  expect(await read()).toEqual(recorded);
+  writeFileSync(join(s.copy!, 'app.ts'), 'export const clean=1;');
+  expect((await read()).structural).toBeUndefined();
+});
 
 it('does not return an empty terminal bundle while automatic checks are still being registered', async () => {
   const s = await setup({ 'check.cjs': "console.log('checked')\n" });
@@ -632,3 +701,59 @@ it('closing for an update stops a running automatic check and leaves it waiting'
   expect(s.queue()).toMatchObject([{ state: 'waiting', verification_id: null }]);
   expect(s.queue()[0]!.attempts).toBeGreaterThanOrEqual(1);
 });
+
+it('preempts a structural scan for a foreground run and discards its late reply', async () => {
+  const entered = new Gate();
+  const interrupted = new Gate();
+  let calls = 0;
+  const s = await setup({ 'app.ts': 'export const ready=true;\n' }, true, {
+    available: true,
+    close: async () => {},
+    async query(_binding, request, authorize, signal) {
+      authorize();
+      calls++;
+      const first = calls === 1;
+      if (first) {
+        entered.open();
+        signal!.addEventListener('abort', () => interrupted.open(), { once: true });
+        await interrupted.wait();
+      }
+      return {
+        id: calls,
+        items: [],
+        rules: ['no-debugger'],
+        unsupported: [],
+        truncated: first,
+        summary: { files: request.files.length, errors: [], matches: 0 },
+      };
+    },
+  });
+  await s.finishRun();
+  await entered.wait();
+  const release = new Gate();
+  const foreground = await s.start(() => release.wait());
+  try {
+    await interrupted.wait();
+    await vi.waitFor(
+      () =>
+        expect(s.db.prepare('SELECT state,attempt FROM structural_scans').get()).toEqual({
+          state: 'waiting',
+          attempt: 1,
+        }),
+      WAIT,
+    );
+    expect(calls).toBe(1);
+  } finally {
+    release.open();
+  }
+  await s.ended(foreground);
+  await vi.waitFor(
+    () =>
+      expect(s.db.prepare('SELECT state,attempt FROM structural_scans').all()).toEqual([
+        { state: 'done', attempt: 1 },
+      ]),
+    WAIT,
+  );
+  expect((await s.ws.proofBrief(s.sessionId)).checksCompare.structural?.head.verdict).toBe('pass');
+  expect(calls).toBe(3);
+}, 30000);

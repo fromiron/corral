@@ -1,12 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { PARSER_VERSION } from '@corral/code-intelligence';
 import {
   type Clock,
   ProofBriefView,
   type ProofProvenance,
   type ReviewGuideFileRequest,
   type Scheduler,
+  StructuralPair,
   VerificationReport,
   VisualCompareBlock,
 } from '@corral/contracts';
@@ -157,7 +159,31 @@ export class ProofBriefService {
       reports,
       inputs.itemMap,
     );
-    const checks = checksCompare(baseTree, headTree, config?.checks ?? [], reports);
+    const structural = trees.copy
+      ? db
+          .prepare<
+            [string, string, number, string, string, string],
+            { result_json: string; id: string }
+          >(
+            `SELECT result_json,id FROM structural_scans WHERE session_id=? AND binding_id=? AND generation=? AND base_tree=? AND head_tree=? AND parser=? AND state='done'`,
+          )
+          .get(
+            sessionId,
+            trees.copy.bindingId,
+            trees.copy.copyGeneration,
+            baseTree,
+            headTree,
+            PARSER_VERSION,
+          )
+      : undefined;
+    const pair = structural ? StructuralPair.safeParse(JSON.parse(structural.result_json)) : null;
+    const checks = checksCompare(
+      baseTree,
+      headTree,
+      config?.checks ?? [],
+      reports,
+      pair?.success && pair.data.sourceId === structural?.id ? pair.data : undefined,
+    );
     const blocks = (config?.visualScenarios ?? []).map((scenario) => {
       const saved = db
         .prepare(

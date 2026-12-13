@@ -71,6 +71,7 @@ export const LspDiagnostic = z.strictObject({
   source: z.string().max(200).optional(),
 });
 export const LspReport = z.strictObject({
+  provenance: z.literal('semantic').optional(),
   serverId: Identifier,
   operation: z.enum([
     'diagnostics',
@@ -83,7 +84,7 @@ export const LspReport = z.strictObject({
   configRevision: z.int().min(1),
   fingerprint: ContentHash,
   tree: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
-  source: z.strictObject({ path: ResourcePath, sha256: ContentHash, version: z.literal(1) }),
+  source: z.strictObject({ path: ResourcePath, sha256: ContentHash, version: z.int().positive() }),
   result: z.discriminatedUnion('kind', [
     z.strictObject({
       kind: z.literal('proposals'),

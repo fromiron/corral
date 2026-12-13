@@ -615,3 +615,72 @@ it('omits contextSource when the effective harness restricts read_artifact', asy
     );
   }
 });
+
+it('admits only scoped structural reads and records a single graph authorization', async () => {
+  const clock = new FakeClock(),
+    store = new InMemoryRunStore(),
+    entered = new Gate(),
+    finish = new Gate();
+  let host!: AgentHost;
+  const coordinator = new Coordinator({
+    clock,
+    timers: clock,
+    store,
+    ids: new SequentialIdFactory(),
+    files: {
+      available: () => true,
+      execute: async () => {
+        throw Error('unexpected file edit or read');
+      },
+      async codeGraph(input, _cancel, dispatch) {
+        dispatch();
+        return { provenance: 'structural', items: [{ file: input.query.paths[0], name: 'total' }] };
+      },
+    },
+    agents: {
+      start: async (_input, h) => {
+        host = h;
+        entered.open();
+        return {
+          cancel: async () => finish.open(),
+          waitForSettlement: async () => {
+            await finish.wait();
+            return { outcome: 'failed' as const };
+          },
+        };
+      },
+    },
+  });
+  const definition = linearCorral(['writer']);
+  definition.roles[0]!.allowedWorkTools = ['read_file', 'code_graph'];
+  const { runId } = coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'graph',
+    mode: 'mock',
+    definition,
+  });
+  if (!runId) throw new Error('structural tools rejected');
+  await entered.wait();
+  try {
+    const invoke = (args: Record<string, unknown>) => host.invokeTool({ name: 'code_graph', args });
+    for (const args of [
+      { op: 'outline', paths: ['../file.ts'] },
+      { op: 'outline', paths: ['skills/a/file.ts'] },
+      { op: 'scan', paths: ['a.ts'], fix: true },
+      { op: 'search', paths: ['a.ts'] },
+    ])
+      expect(await invoke(args)).toMatchObject({ ok: false });
+    expect(await invoke({ op: 'calls', paths: ['a.ts'], query: 'total' })).toMatchObject({
+      ok: true,
+      result: { provenance: 'structural', items: [{ name: 'total' }] },
+    });
+    expect(
+      store
+        .readEvents(runId, 0)
+        .filter((e) => e.type === 'tool.authorized')
+        .map((e) => e.payload.target.tool),
+    ).toEqual(['code_graph']);
+  } finally {
+    finish.open();
+  }
+});

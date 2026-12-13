@@ -1,0 +1,65 @@
+[
+  {
+    "name": "socket.http",
+    "symbolType": "module",
+    "isImport": true,
+    "isExported": false,
+    "corralKind": "import"
+  },
+  {
+    "name": "json",
+    "symbolType": "module",
+    "isImport": true,
+    "isExported": false,
+    "corralKind": "import"
+  },
+  {
+    "name": "config.loader",
+    "symbolType": "module",
+    "isImport": true,
+    "isExported": false,
+    "corralKind": "import"
+  },
+  {
+    "name": "greet",
+    "symbolType": "function",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  },
+  {
+    "name": "helper",
+    "symbolType": "function",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  },
+  {
+    "name": "encode",
+    "symbolType": "function",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  },
+  {
+    "name": "reset",
+    "symbolType": "function",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  },
+  {
+    "name": "deep",
+    "symbolType": "function",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  },
+  {
+    "name": "run",
+    "symbolType": "function",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  }
+]

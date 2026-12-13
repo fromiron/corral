@@ -901,6 +901,13 @@ function offeredTools(input: AgentStartInput): WorkerTool[] {
   )
     tools.push('read_batch');
   if (
+    !input.meeting &&
+    role.allowedWorkTools.includes('code_graph') &&
+    role.allowedWorkTools.includes('read_file') &&
+    (!input.harness || input.harness.allowedTools.includes('read_file'))
+  )
+    tools.push('code_graph');
+  if (
     role.allowedWorkTools.includes('run_command') &&
     input.harness?.policy === 'trusted-native' &&
     input.taskBrief?.taskScope !== 'review_only'

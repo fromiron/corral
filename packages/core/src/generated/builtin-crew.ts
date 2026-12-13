@@ -272,6 +272,7 @@ export const BUILTIN_AGENTS: readonly BuiltinAgent[] = [
       "write_artifact",
       "list_files",
       "read_file",
+      "code_graph",
       "run_command",
       "preview_file",
       "preview_app",
@@ -305,6 +306,7 @@ export const BUILTIN_AGENTS: readonly BuiltinAgent[] = [
       "write_artifact",
       "list_files",
       "read_file",
+      "code_graph",
       "preview_file"
     ],
     "collaborationTools": [
@@ -340,6 +342,7 @@ export const BUILTIN_AGENTS: readonly BuiltinAgent[] = [
       "write_artifact",
       "list_files",
       "read_file",
+      "code_graph",
       "write_file",
       "delete_file",
       "move_file",
@@ -391,6 +394,7 @@ export const BUILTIN_AGENTS: readonly BuiltinAgent[] = [
       "write_artifact",
       "list_files",
       "read_file",
+      "code_graph",
       "run_command",
       "preview_file",
       "preview_app",
@@ -424,6 +428,7 @@ export const BUILTIN_AGENTS: readonly BuiltinAgent[] = [
       "write_artifact",
       "list_files",
       "read_file",
+      "code_graph",
       "run_command",
       "preview_file",
       "preview_app",
@@ -462,6 +467,7 @@ export const BUILTIN_AGENTS: readonly BuiltinAgent[] = [
       "write_artifact",
       "list_files",
       "read_file",
+      "code_graph",
       "preview_file"
     ],
     "collaborationTools": [
@@ -492,6 +498,7 @@ export const BUILTIN_AGENTS: readonly BuiltinAgent[] = [
       "write_artifact",
       "list_files",
       "read_file",
+      "code_graph",
       "preview_file"
     ],
     "collaborationTools": [
@@ -522,6 +529,7 @@ export const BUILTIN_AGENTS: readonly BuiltinAgent[] = [
       "write_artifact",
       "list_files",
       "read_file",
+      "code_graph",
       "preview_file"
     ],
     "collaborationTools": [
@@ -557,6 +565,7 @@ export const BUILTIN_AGENTS: readonly BuiltinAgent[] = [
       "write_artifact",
       "list_files",
       "read_file",
+      "code_graph",
       "run_command",
       "preview_file",
       "preview_app",
@@ -600,6 +609,7 @@ export const BUILTIN_AGENTS: readonly BuiltinAgent[] = [
       "write_artifact",
       "list_files",
       "read_file",
+      "code_graph",
       "preview_file"
     ],
     "collaborationTools": [

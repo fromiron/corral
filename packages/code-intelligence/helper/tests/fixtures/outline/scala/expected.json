@@ -1,0 +1,107 @@
+[
+  {
+    "name": "com.acme.User",
+    "symbolType": "module",
+    "isImport": true,
+    "isExported": false,
+    "corralKind": "import"
+  },
+  {
+    "name": "com.acme.util",
+    "symbolType": "module",
+    "isImport": true,
+    "isExported": false,
+    "corralKind": "import"
+  },
+  {
+    "name": "com.acme.legacy",
+    "symbolType": "module",
+    "isImport": true,
+    "isExported": false,
+    "corralKind": "import"
+  },
+  {
+    "name": "scala.concurrent.Future",
+    "symbolType": "module",
+    "isImport": true,
+    "isExported": false,
+    "corralKind": "import"
+  },
+  {
+    "name": "Repository",
+    "symbolType": "interface",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "trait"
+  },
+  {
+    "name": "find",
+    "symbolType": "function",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  },
+  {
+    "name": "UserService",
+    "symbolType": "class",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "class"
+  },
+  {
+    "name": "find",
+    "symbolType": "function",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  },
+  {
+    "name": "save",
+    "symbolType": "function",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  },
+  {
+    "name": "UserService",
+    "symbolType": "object",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "object"
+  },
+  {
+    "name": "apply",
+    "symbolType": "function",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  },
+  {
+    "name": "Clock",
+    "symbolType": "class",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "class"
+  },
+  {
+    "name": "Id",
+    "symbolType": "object",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "object"
+  },
+  {
+    "name": "next",
+    "symbolType": "function",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  },
+  {
+    "name": "topLevelHelper",
+    "symbolType": "function",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  }
+]

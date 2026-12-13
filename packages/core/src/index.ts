@@ -38,6 +38,7 @@ export {
   type FileTools,
   type HarnessResolver,
   JoinApplyRefusal,
+  LanguageServerMissing,
   type ModelResolution,
   type ModelResolver,
   type OneShotCommandEnvironment,

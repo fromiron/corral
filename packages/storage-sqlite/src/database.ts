@@ -1504,6 +1504,21 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
     WHEN NEW.deleted_at IS NOT NULL
     BEGIN DELETE FROM experience_candidate_states WHERE project_id=NEW.id; END;`,
   },
+  {
+    name: '0100_structural_scans',
+    sql: `CREATE TABLE structural_scans (
+      id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+      run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+      binding_id TEXT NOT NULL, generation INTEGER NOT NULL,
+      base_tree TEXT NOT NULL, head_tree TEXT NOT NULL, parser TEXT NOT NULL,
+      state TEXT NOT NULL CHECK(state IN ('waiting','running','done','skipped')),
+      attempt INTEGER NOT NULL DEFAULT 0,
+      result_json TEXT CHECK(result_json IS NULL OR json_valid(result_json)),
+      UNIQUE(session_id,binding_id,generation,base_tree,head_tree,parser)
+    ) STRICT;
+    CREATE INDEX structural_scans_waiting ON structural_scans(state) WHERE state='waiting';`,
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

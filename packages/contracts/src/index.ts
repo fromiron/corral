@@ -8,6 +8,7 @@ export * from './auto-team.ts';
 export { canonicalJson } from './canonical-json.ts';
 export * from './checkpoints.ts';
 export * from './claims.ts';
+export * from './code-intelligence.ts';
 export * from './coding.ts';
 export * from './command-execution.ts';
 export * from './commands.ts';

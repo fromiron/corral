@@ -414,7 +414,7 @@
             ]
           },
           "allowedWorkTools": {
-            "maxItems": 14,
+            "maxItems": 15,
             "type": "array",
             "items": {
               "type": "string",
@@ -425,6 +425,7 @@
                 "list_files",
                 "read_file",
                 "read_batch",
+                "code_graph",
                 "write_file",
                 "delete_file",
                 "move_file",

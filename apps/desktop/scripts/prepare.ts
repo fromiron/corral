@@ -12,6 +12,7 @@ import {
 } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import ts from '@typescript/typescript6';
+import { codeHelperFileName } from '../../../packages/code-intelligence/src/index.ts';
 import { helperFileName } from '../../../packages/local-intelligence/src/engine/helper.ts';
 import { candidateFiles, candidateHash } from '../../../tools/release/candidate.ts';
 import {
@@ -179,29 +180,24 @@ for (const path of internal) {
   );
   compile(path);
 }
-// The local AI helper is native: build it for this host from the pinned crates and ship it in the
-// deployed package's bin/, where the engine looks first.
-const localAi = [...internal].find(
-  (path) =>
-    JSON.parse(readFileSync(join(path, 'package.json'), 'utf8')).name ===
-    '@corral/local-intelligence',
-);
-assert(localAi, 'the server deployment must include @corral/local-intelligence');
-const helperCrate = join(root, 'packages/local-intelligence/helper');
-try {
+for (const [project, helperName] of [
+  ['local-intelligence', helperFileName(target.platform)],
+  ['code-intelligence', codeHelperFileName(target.platform)],
+] as const) {
+  const deployed = [...internal].find(
+    (path) =>
+      JSON.parse(readFileSync(join(path, 'package.json'), 'utf8')).name === `@corral/${project}`,
+  );
+  assert(deployed, `the server deployment must include @corral/${project}`);
+  const crate = join(root, 'packages', project, 'helper');
   execFileSync(
     'cargo',
-    ['build', '--release', '--locked', '--manifest-path', join(helperCrate, 'Cargo.toml')],
+    ['build', '--release', '--locked', '--manifest-path', join(crate, 'Cargo.toml')],
     { cwd: root, stdio: 'inherit', windowsHide: true },
   );
-} catch (error) {
-  throw new Error('Building the local AI helper failed; it needs a Rust toolchain (cargo).', {
-    cause: error,
-  });
+  mkdirSync(join(deployed, 'bin'), { recursive: true });
+  cpSync(join(crate, 'target/release', helperName), join(deployed, 'bin', helperName));
 }
-const helperName = helperFileName(target.platform);
-mkdirSync(join(localAi, 'bin'), { recursive: true });
-cpSync(join(helperCrate, 'target/release', helperName), join(localAi, 'bin', helperName));
 const cliOutput = join(staging, 'server/cli/src');
 mkdirSync(cliOutput, { recursive: true });
 compile(cliSource, cliOutput);
@@ -270,5 +266,5 @@ writeFileSync(
   ),
 );
 console.log(
-  `Prepared ${target.platform} ${target.arch} runtime: Node ${NODE_VERSION}, SQLite, both Pi workers, local AI assets and helper, PTY runtime, Studio and the corral CLI; ${inventory.files} physical files, zero links.`,
+  `Prepared ${target.platform} ${target.arch} runtime: Node ${NODE_VERSION}, SQLite, both Pi workers, local AI and code helpers, PTY runtime, Studio and the corral CLI; ${inventory.files} physical files, zero links.`,
 );

@@ -64,7 +64,7 @@ connection.onNotification(DidOpenTextDocumentNotification.type, async (params) =
   }
   await connection.sendNotification(PublishDiagnosticsNotification.type, {
     uri: document.uri,
-    version: mode === 'wrong_version' ? 2 : document.version,
+    version: mode === 'wrong_version' ? document.version + 1 : document.version,
     diagnostics: [diagnostic],
   });
 });
@@ -123,7 +123,10 @@ connection.onRequest(ReferencesRequest.type, (params) => [
 connection.onRequest(RenameRequest.type, (params) => ({
   documentChanges: [
     {
-      textDocument: { uri: document.uri, version: mode === 'rename_wrong_version' ? 2 : 1 },
+      textDocument: {
+        uri: document.uri,
+        version: mode === 'rename_wrong_version' ? document.version + 1 : document.version,
+      },
       edits: [
         {
           range: {

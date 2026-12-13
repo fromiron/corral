@@ -1,7 +1,7 @@
 ---
 name: architect
 description: "Decides the shape of a change before code is written: the data, the boundaries and the order of work. Use for design, planning and choosing between approaches."
-tools: Read, Glob, Grep
+tools: Read, Glob, Grep, code_graph
 skills:
   - shape-first
   - engineering-principles

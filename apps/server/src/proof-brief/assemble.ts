@@ -1,8 +1,10 @@
 import type {
   ChecksCompareBlock,
+  CodeFinding,
   CorralDefinition,
   CriteriaMatrixBlock,
   ProofProvenance,
+  StructuralPair,
   VerificationReport,
 } from '@corral/contracts';
 import { MeetingHandoffOrigin } from '@corral/contracts';
@@ -45,12 +47,38 @@ function settled(views: Report[]) {
     )
     .sort((a, b) => b.source.recordedAt.localeCompare(a.source.recordedAt));
 }
+function compareFindings(pair: StructuralPair) {
+  const { base, head } = pair;
+  if ([base, head].some((scan) => scan.verdict === 'inconclusive' || scan.errors > 0)) return null;
+  const remaining = [...base.findings];
+  const added: CodeFinding[] = [],
+    existing: CodeFinding[] = [];
+  for (const finding of head.findings) {
+    const index = remaining.findIndex(
+      (old) =>
+        old.fingerprint === finding.fingerprint &&
+        old.ruleId === finding.ruleId &&
+        old.file === finding.file,
+    );
+    if (index < 0) added.push(finding);
+    else {
+      remaining.splice(index, 1);
+      existing.push(finding);
+    }
+  }
+  return { added, existing, resolved: remaining };
+}
 export function checksCompare(
   baseTree: string,
   headTree: string,
   registered: { id: string; name: string }[],
   views: Report[],
+  pair?: StructuralPair,
 ): ChecksCompareBlock {
+  const structural =
+    pair?.baseTree === baseTree && pair.headTree === headTree
+      ? { ...pair, changes: compareFindings(pair) }
+      : undefined;
   const reports = settled(views);
   const names = new Map(registered.map((c) => [c.id, c.name]));
   for (const r of reports) if (!names.has(r.commandId)) names.set(r.commandId, r.name);
@@ -80,10 +108,19 @@ export function checksCompare(
   const latest = reports.find((r) => r.source.tree === headTree) ?? reports[0];
   return {
     kind: 'checks_compare',
+    ...(structural ? { structural } : {}),
     rows,
     provenance: latest
       ? resolveProvenance(latest.verificationId, headTree, [latest.source])
-      : notRun,
+      : structural
+        ? {
+            kind: 'observed',
+            sourceKind: 'structural_scan',
+            sourceId: structural.sourceId,
+            recordedAt: structural.recordedAt,
+            tree: headTree,
+          }
+        : notRun,
   };
 }
 type Finding = CriteriaMatrixBlock['rows'][number]['reviewFindings'][number] & {

@@ -1,4 +1,5 @@
 import {
+  CodeGraphQuery,
   canonicalJson,
   type DeliveredDirective,
   GenerateImageArgs,
@@ -58,6 +59,8 @@ export const TOOL_TEXT: Record<WorkerTool, string> = {
     'Save your output text as a new immutable version. Returns its artifactVersionId.',
   list_files:
     'List relative paths and sizes in the session folder. A one-line query filters UTF-8 files. For the first 20 hits, match.offset starts the match for read_file and match.line is one-based. Search grants no edit evidence.',
+  code_graph:
+    'Inspect up to 16 source paths. Structural approximations only. Use query for a name, calls by caller or callee, or an AST search pattern. Scan checks code quality. Read files before editing.',
   read_batch: 'Read file pages (path, up to 1024 characters) or search (query). Results in order.',
   read_file: `${READ_FILE_TEXT} Use read_hashline for line-based edits.`,
   write_file:
@@ -80,8 +83,13 @@ export const TOOL_TEXT: Record<WorkerTool, string> = {
 
 export function hasResourcePathParameters(
   name: string,
-): name is 'preview_file' | 'run_command' | 'edit_hashline' {
-  return name === 'preview_file' || name === 'run_command' || name === 'edit_hashline';
+): name is 'preview_file' | 'run_command' | 'edit_hashline' | 'code_graph' {
+  return (
+    name === 'code_graph' ||
+    name === 'preview_file' ||
+    name === 'run_command' ||
+    name === 'edit_hashline'
+  );
 }
 
 function parametersWithResourcePaths(schema: z.ZodType, target: 'contract' | 'provider') {
@@ -163,6 +171,8 @@ export function parametersOf(
         path: Type.Optional(Type.String({ maxLength: 500 })),
         query: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
       });
+    case 'code_graph':
+      return parametersWithResourcePaths(CodeGraphQuery, target);
     case 'read_batch':
       return Type.Object(
         {

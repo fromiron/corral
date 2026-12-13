@@ -17,6 +17,7 @@ const observations = new Set([
   'read',
   'read_file',
   'read_batch',
+  'code_graph',
   'list_files',
   'read_hashline',
   'read_artifact',

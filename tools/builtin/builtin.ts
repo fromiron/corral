@@ -33,7 +33,7 @@ export const PACK_IDS = Object.keys(PACKS);
 
 /** The frontmatter of an agent file, and the tools it may name. */
 const AGENT_FIELDS = ['name', 'description', 'tools', 'skills', 'metadata'];
-const AGENT_TOOLS = ['Read', 'Glob', 'Grep', 'Bash', 'Edit', 'Write'];
+const AGENT_TOOLS = ['Read', 'Glob', 'Grep', 'Bash', 'Edit', 'Write', 'code_graph'];
 const AGENT_METADATA = ['corral-output', 'corral-model-slot'];
 const MODEL_SLOTS = ['a', 'b'];
 

@@ -40,6 +40,43 @@ function report(commandId: string, tree: string, verdict: 'pass' | 'fail') {
     } as VerificationReport,
   };
 }
+it('compares structural duplicates by occurrence and never infers fixes from partial or mismatched scans', () => {
+  const side = (hashes: string[]) => ({
+    verdict: 'warning' as const,
+    files: 1,
+    errors: 0,
+    unsupported: 0,
+    rules: [{ ruleId: 'todo-marker' as const, count: hashes.length, verdict: 'warning' as const }],
+    findings: hashes.map((h, i) => ({
+      file: 'a.ts',
+      line: i + 1,
+      column: 1,
+      ruleId: 'todo-marker' as const,
+      severity: 'warning' as const,
+      fingerprint: h.repeat(64),
+    })),
+  });
+  const pair = {
+    baseTree: base,
+    headTree: head,
+    sourceId: 'scan_1',
+    recordedAt: source.recordedAt,
+    base: side(['a', 'b']),
+    head: side(['c', 'a', 'a']),
+  };
+  expect(checksCompare(base, head, [], [], pair).structural?.changes).toMatchObject({
+    added: [{ line: 1 }, { line: 3 }],
+    existing: [{ line: 2 }],
+    resolved: [{ line: 2 }],
+  });
+  expect(
+    checksCompare(base, head, [], [], {
+      ...pair,
+      head: { ...pair.head, errors: 1, verdict: 'inconclusive' },
+    }).structural?.changes,
+  ).toBeNull();
+  expect(checksCompare(base, base, [], [], pair).structural).toBeUndefined();
+});
 it('compares exact reports, separates unlinked checks and never assigns criterion pass', () => {
   const reports = [
     report('fixed', head, 'pass'),

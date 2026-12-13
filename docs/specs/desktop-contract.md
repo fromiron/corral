@@ -148,7 +148,7 @@ flowchart LR
 - 설정의 **정보**에서 **오픈소스 고지 보기**를 누르면 앱에 포함된 `THIRD-PARTY-NOTICES`의 파일을 골라 원문을 읽을 수 있다. 번들 Node의 라이선스와 배포 패키지 목록도 포함한다. 인터넷 연결은 필요 없다.
 - 데스크톱에서 연결 인증이 만료되면 **작업 공간 다시 열기**로 같은 창에서 현재 작업 공간의 마지막 화면을 연다. 앱은 현재 번들 서버의 시작 링크로 연결 인증을 다시 받는다. 이 동작은 폴더 선택이나 서버 재시작 없이 진행 중인 Run을 유지한다. 일반 브라우저에서는 터미널의 현재 시작 링크로 다시 연결한다.
 - Desktop이 번들하는 Node는 [CI와 같은 버전 고정값](../../.node-version)을 사용한다. Studio의 Desktop 정보에는 실제로 시작한 sidecar가 보고한 Node 버전을 표시한다. 패키지한 앱의 sidecar는 health의 `version`으로 앱 버전을 보고한다. 개발 실행(`electron .`)의 sidecar는 서버 패키지의 버전을 그대로 보고한다.
-- Windows 패키지를 첫 사용 가능 단계에 둔다. `prepare.ts`의 Linux assert만 제거하지 말고 OS/arch별 bundled Node·native SQLite·로컬 AI 패키지 자산과 헬퍼 실행·worker 경로·서버 시작/종료를 검증한다.
+- Windows 패키지를 첫 사용 가능 단계에 둔다. `prepare.ts`의 Linux assert만 제거하지 말고 OS/arch별 bundled Node·native SQLite·로컬 AI 패키지 자산과 헬퍼 실행과 [코드 탐색](features/code-intelligence.md) 헬퍼의 31개 언어·내장 규칙·JSONL 응답·worker 경로·서버 시작/종료를 검증한다.
 - Windows 설치형/portable, macOS dmg/zip, 기존 Linux AppImage를 release matrix로 관리한다. 실제 검증한 arch만 지원으로 표시한다.
 - Windows 포터블 EXE는 처음 실행하는 사용자 환경에서 설치 과정 없이 번들 서버를 시작하고 4분 안에 조작할 수 있는 Studio 창을 연다.
 - 데스크톱은 번들 서버가 준비되기를 4분까지 기다린다. 번들 서버의 표준 출력과 오류는 앱 로그 폴더의 `server.log`에 시작할 때마다 새로 쓴다. 시작이 15초를 넘기면 시작 화면은 기다린 시간과 그 파일의 위치를 한 줄로 보이고, 시작에 실패했을 때도 그 위치를 보인다.

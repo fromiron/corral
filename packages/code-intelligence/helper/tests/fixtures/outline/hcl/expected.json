@@ -1,0 +1,58 @@
+[
+  {
+    "name": "hashicorp/aws",
+    "symbolType": "module",
+    "isImport": true,
+    "isExported": false,
+    "corralKind": "import"
+  },
+  {
+    "name": "aws",
+    "symbolType": "object",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "provider"
+  },
+  {
+    "name": "region",
+    "symbolType": "variable",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "variable"
+  },
+  {
+    "name": "locals",
+    "symbolType": "object",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "locals"
+  },
+  {
+    "name": "vpc",
+    "symbolType": "module",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "module"
+  },
+  {
+    "name": "aws_ami.ubuntu",
+    "symbolType": "object",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "data"
+  },
+  {
+    "name": "aws_instance.web",
+    "symbolType": "object",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "resource"
+  },
+  {
+    "name": "public_ip",
+    "symbolType": "property",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "output"
+  }
+]

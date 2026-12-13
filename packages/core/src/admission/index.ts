@@ -1,5 +1,6 @@
 import {
   type AgentStartInput,
+  CodeGraphQuery,
   CommandProposalArgs,
   deferredMcpNames,
   type ErrorCode,
@@ -537,6 +538,21 @@ const roleAllowlist: Gate<ToolGateView> = {
         String(args[keys[0] ?? '']).length > 0
         ? allow
         : refuse('SCHEMA_INVALID', 'read_document requires one documentId or sourceId');
+    }
+    if (proposal.name === 'code_graph') {
+      if (
+        !view.fileTools ||
+        !input.role.allowedWorkTools.includes('read_file') ||
+        !input.role.allowedWorkTools.includes('code_graph') ||
+        input.meeting ||
+        (harness && !harness.allowedTools.includes('read_file'))
+      )
+        return denied('structural queries require read access');
+      const parsed = CodeGraphQuery.safeParse(args);
+      if (!parsed.success) return refuse('SCHEMA_INVALID', 'invalid structural query');
+      if (parsed.data.paths.some((path) => path.startsWith('skills/')))
+        return denied('skill resources are unavailable to structural queries');
+      return allow;
     }
     if (proposal.name === 'read_batch') {
       if (!view.fileTools || !input.role.allowedWorkTools.includes('read_batch') || input.meeting)

@@ -1,0 +1,23 @@
+{
+  "name": "@corral/code-intelligence",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "build:helper": "cargo build --release --locked --manifest-path helper/Cargo.toml",
+    "test:helper": "cargo test --locked --manifest-path helper/Cargo.toml"
+  },
+  "dependencies": {
+    "@corral/contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11"
+  },
+  "files": [
+    "src"
+  ]
+}

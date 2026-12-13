@@ -51,8 +51,8 @@
 | --- | --- | --- | --- |
 | **Stage 0** · 기반 정합성 & 실전 버그 2건 | 완료 | 용어 누락 3곳 + 스펙 산문 정리 + 가드, `CheckOutput` UTF-8 경계 수정, HTTP 400 `CONTEXT_OVERFLOW` 수정, 20+턴 장시간 회의 회귀 고정 | 수정 전 UTF-8·400·413·용어 실패 확인. 22개 메시지 회의, HTTP 404 비오탐, 16 KiB 경계와 가림 뒤 긴 출력, AUR 메타데이터 포함 용어 검사, Chromium 워크트리 생성·검토·검사 통과. pnpm lint·typecheck 통과. 실제 공급자 초과 강제 전송은 하지 않음. 패키지 실행은 Stage 2에서 확인. |
 | **Stage 1** · FreeHand 컨텍스트 보강 & 정직한 사용량 | 완료 | `UsageInspector` 실측/추정 분리, Pi `read` 폴딩, 현재 턴 오프로딩, 셸 노이즈 요약, MCP 지연 카탈로그, 읽기 전용 배치, 컴팩션 파일 복원 | pnpm contracts:generate·check, lint·typecheck, Vitest 23개 파일 513건과 Chromium 2건 통과. DeepSeek 단일 합성 과제별 비교는 아래 기록. 실제 공급자 결과를 사전 추정에 합산하지 않음. |
-| **Stage 2** · `@corral/code-intelligence` & 상주형 동적 LSP | 진행 | 전체 31개 언어 내장 `corral-code-helper`(CI/CD 내장), 상주형 동적 LSP, AST 탐색 도구, 8개 규칙군(60 YAML) AST 슬롭 체크 × `Proof Brief` | 3 OS 빌드·프로토콜 검증, LSP 유휴 종료·AST 폴백, verdict 어댑터 + Base/Head finding 비교 |
-| **Stage 3** · 비파괴 더티 워크트리 & 조인 신뢰성 | 대기 | Direct→Worktree 비파괴 이중-트리 더티 스냅샷 옵션, `setupCommand` 캐시 친화 개선, 조인 충돌 프리뷰·복구 증거 강화 | 원본 무손상 staged/unstaged/untracked 복원, 비지원 Git 상태 거절, 충돌·롤백·복구 검증 |
+| **Stage 2** · `@corral/code-intelligence` & 상주형 동적 LSP | 완료 | 전체 31개 언어 내장 `corral-code-helper`(CI/CD 내장), 상주형 동적 LSP, AST 탐색 도구, 8개 규칙군(60 YAML) AST 슬롭 체크 × `Proof Brief` | Linux x64 Rust 246건, 31개 언어·60개 규칙 프로토콜, LSP 재사용·미설치 전용 대체와 권한 거절, 실제 CLI와 상주 스캔, 비교·중단·재개 및 패키지 창 스모크 통과. 계약·내장 자산·의존성·린트·타입 검사 통과. macOS·Windows는 CI 설정만 확인. |
+| **Stage 3** · 비파괴 더티 워크트리 & 조인 신뢰성 | 진행 | Direct→Worktree 비파괴 이중-트리 더티 스냅샷 옵션, `setupCommand` 캐시 친화 개선, 조인 충돌 프리뷰·복구 증거 강화 | 원본 무손상 staged/unstaged/untracked 복원, 비지원 Git 상태 거절, 충돌·롤백·복구 검증 |
 | **Stage 4** · 2계층 SQLite 메모리 & 로컬 인증 화면 검증 | 대기 | `ProjectMaterials`+`ProjectExperience`+`FTS5`+`local-intelligence`+TS `ko_morph` 통합 2계층 메모리, 로컬 개발용 인증 화면 `Proof Brief` 검증 | `curated_memories` 불변·한/영 `recall`·삭제 전파, 로컬 인증 `pair-capture` + 비공개 마킹 |
 
 
@@ -70,6 +70,15 @@ Linux x64, Node 26.14.0에서 DeepSeek V4.1 Flash에 같은 합성 입력으로 
 | 요약 후 관측 ID 찾기 | 68 → 122 | 57 → 108 | 3 → 7 | 0 → 0 | 원래는 미상, 참조가 있을 때 정확한 관측 ID를 찾음. 최대 3개 힌트는 추가 비용이 든다 |
 
 유료 자동 유휴 압축은 켜지 않았다. 모의 SDK, 오프라인 권한·재열람·컨텍스트·하네스 회귀 검사와 유료 단일 공급자 측정의 범위는 다르다. 공급자별 최대 컨텍스트 강제 실패와 다른 모델의 비용은 측정하지 않았다.
+
+### Stage 2 측정 기록
+
+Linux x64, Rust 1.97.1의 최적화 빌드는 54,411,456바이트다. 새 프로세스 5개에서 각각 같은 짧은 TypeScript 함수를 읽었다. 시작과 프로토콜 확인 중앙값 1.395ms, 첫 선언 조회 17.105ms(16.978~18.067), 프로세스당 30회 반복 조회의 중앙값 0.056ms, 첫 규칙 검사 13.285ms다. 전 언어 추출기를 한 번에 준비하던 빌드의 첫 선언 조회는 34.27ms였다. 파일 읽기·승인과 모델 요청 시간을 포함하지 않는다.
+
+- `cargo test --locked --manifest-path packages/code-intelligence/helper/Cargo.toml -- --test-threads=3` 246건, `pnpm --filter @corral/code-intelligence build:helper` 통과. 규칙 YAML 서식 변경 뒤 파싱 결과 96개 파일과 25개 언어별 호출 예시의 의미를 대조했다. 규칙 팩은 16개 언어, 8개 규칙군이다. `--scan` 정상 종료에서도 실제 통과·실패·구문 오류를 구분하고, 두 트리 모두 실패한 사례에서 기존 1건과 새 1건을 분리했다.
+- `pnpm contracts:generate`·`contracts:check`·`builtin:generate`·`builtin:check`·`deps:record`·`deps:check`·`lint`·`typecheck` 통과. 대상 Vitest 17개 파일 224건 외에 도구, 권한, 스캔 중단, LSP 전송, 작업 폴더와 비교 화면 테스트 통과. Windows 전용 슬롯 검사는 현 호스트에서 실행되지 않았다.
+- `pnpm --filter @corral/studio build`, `pnpm --filter @corral/desktop prepare:runtime`, `pnpm --filter @corral/desktop package --dir`, `node apps/desktop/scripts/native-smoke.ts apps/desktop/release/linux-unpacked/corral` 통과. 디스크의 무관한 미추적 자료는 빌드 원본에서 제외했다. 패키지 창에서 워크트리·실제 양쪽 스캔·미리보기 격리와 종료·단축키 복원·재시작을 확인했다. 서명과 배포, 다른 운영체제의 실제 빌드는 실행하지 않았다.
+- 실모델 DeepSeek V4.1 Flash 단일 합성 과제는 Coordinator에서 `code_graph`를 두 번 호출해 호출 대상과 디버거 규칙을 정확히 제출했다. 3회 요청에서 보고 입력 8,592토큰, 캐시 읽기 0토큰, 출력 410토큰이다.
 
 ---
 

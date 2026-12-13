@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AcpToolOutcome, EvidenceAuthority } from './acp-outcomes.ts';
+import { CodeGraphQuery, CodeResponse, CodeScan } from './code-intelligence.ts';
 import { ReadBatchArgs } from './coding.ts';
 import { CreateRunRequest, RunCommand } from './commands.ts';
 import {
@@ -29,7 +30,12 @@ import {
   PreviewControlViewer,
 } from './preview-control.ts';
 import { DefineProjectTask, ProjectLifecycleCommand } from './project-lifecycle.ts';
-import { ProofBriefView, ReviewDecisionRequest, VisualScenarioConfig } from './proof-brief.ts';
+import {
+  ProofBriefView,
+  ReviewDecisionRequest,
+  StructuralPair,
+  VisualScenarioConfig,
+} from './proof-brief.ts';
 import {
   CreatePrReviewSessionRequest,
   ProjectPullRequestFilter,
@@ -60,6 +66,13 @@ import { GitWriteCommand, RewrittenPush } from './user-git.ts';
 import { ChecksRollup, RunVerdictSummary } from './verdict.ts';
 
 const SOURCES = {
+  'code-graph-query.schema.json': [
+    CodeGraphQuery,
+    'urn:corral:code-graph-query:1',
+    'CodeGraphQuery',
+  ],
+  'code-response.schema.json': [CodeResponse, 'urn:corral:code-response:1', 'CodeResponse'],
+  'code-scan.schema.json': [CodeScan, 'urn:corral:code-scan:1', 'CodeScan'],
   'read-batch.schema.json': [ReadBatchArgs, 'urn:corral:read-batch:1', 'ReadBatchArgs'],
   'prepared-input.schema.json': [PreparedInput, 'urn:corral:prepared-input:1', 'PreparedInput'],
   'experience-candidate.schema.json': [
@@ -230,6 +243,7 @@ const SOURCES = {
     'urn:corral:plan-options:0.1',
     'PlanExecutionOptions',
   ],
+  'structural-pair.schema.json': [StructuralPair, 'urn:corral:structural-pair:1', 'StructuralPair'],
   'proof-brief.schema.json': [ProofBriefView, 'urn:corral:proof-brief:0.1', 'ProofBriefView'],
   'review-decision-request.schema.json': [
     ReviewDecisionRequest,

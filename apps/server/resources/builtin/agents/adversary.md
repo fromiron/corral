@@ -1,7 +1,7 @@
 ---
 name: adversary
 description: "Tries to make a piece of work fail and reports only the failures shown by a run or a step-by-step trace. Use for adversarial review and for stress-testing work that looks finished."
-tools: Read, Glob, Grep, Bash
+tools: Read, Glob, Grep, Bash, code_graph
 skills:
   - break-it
   - change-impact

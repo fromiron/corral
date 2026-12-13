@@ -1,7 +1,7 @@
 ---
 name: reviewer
 description: "Judges a piece of work against its criteria by reading it and returns pass, revise or inconclusive with evidence. Use for reviewing a change, a design or a document."
-tools: Read, Glob, Grep
+tools: Read, Glob, Grep, code_graph
 skills:
   - corral-review
   - change-impact

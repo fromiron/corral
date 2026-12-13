@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CodeFinding, CodeScan } from './code-intelligence.ts';
 import { ContentHash, ResourcePath } from './harness.ts';
 import { Identifier } from './ids.ts';
 import { ExternalTurnView } from './model-requests.ts';
@@ -9,6 +10,7 @@ export type TreeHash = z.infer<typeof TreeHash>;
 const Source = {
   sourceKind: z.enum([
     'verification_report',
+    'structural_scan',
     'checkpoint',
     'capture',
     'review_record',
@@ -151,8 +153,21 @@ const Side = z.strictObject({
   verdict: z.enum(['pass', 'fail', 'inconclusive', 'not_run']),
   provenance: ProofProvenance,
 });
+export const StructuralPair = z.strictObject({
+  baseTree: TreeHash,
+  headTree: TreeHash,
+  sourceId: Identifier,
+  recordedAt: z.iso.datetime(),
+  base: CodeScan,
+  head: CodeScan,
+});
+export type StructuralPair = z.infer<typeof StructuralPair>;
+const findings = z.array(CodeFinding).max(512);
 export const ChecksCompareBlock = z.strictObject({
   kind: z.literal('checks_compare'),
+  structural: StructuralPair.extend({
+    changes: z.strictObject({ added: findings, existing: findings, resolved: findings }).nullable(),
+  }).optional(),
   rows: z.array(
     z.strictObject({
       commandId: Identifier,

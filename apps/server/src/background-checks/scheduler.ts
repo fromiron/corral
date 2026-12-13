@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { PARSER_VERSION } from '@corral/code-intelligence';
 import type { CheckQueueReason, Clock, Scheduler } from '@corral/contracts';
+import { StructuralPair } from '@corral/contracts';
 import type { Db } from '@corral/storage-sqlite';
 import type {
   BackgroundCheckEnd,
@@ -7,6 +9,7 @@ import type {
   WorkspaceService,
 } from '../files/service.ts';
 import { directRunTree } from './queue-read.ts';
+import type { ScanTarget } from './scan-trees.ts';
 
 const SETTLE_MS = 3000;
 
@@ -24,7 +27,11 @@ export interface BackgroundCheckOptions {
   db: Db;
   files: Pick<
     WorkspaceService,
-    'automaticChecks' | 'planBackgroundCheck' | 'backgroundCheckSlots' | 'stopBackgroundChecks'
+    | 'scanStructural'
+    | 'automaticChecks'
+    | 'planBackgroundCheck'
+    | 'backgroundCheckSlots'
+    | 'stopBackgroundChecks'
   >;
   clock: Clock;
   timers: Scheduler;
@@ -44,6 +51,7 @@ export class BackgroundChecks {
   private again = false;
   private held = false;
   private closed = false;
+  private scan?: { controller: AbortController; done: Promise<void> };
 
   constructor(options: BackgroundCheckOptions) {
     this.db = options.db;
@@ -55,6 +63,14 @@ export class BackgroundChecks {
   }
 
   start() {
+    this.db
+      .prepare(
+        "UPDATE structural_scans SET state='waiting',attempt=attempt+1 WHERE state='running'",
+      )
+      .run();
+    this.db
+      .prepare("UPDATE structural_scans SET state='skipped' WHERE state='waiting' AND parser<>?")
+      .run(PARSER_VERSION);
     this.db
       .prepare(
         "UPDATE background_checks SET state='waiting', reason=NULL, verification_id=NULL, attempts=attempts+1, updated_at=? WHERE state='running'",
@@ -80,6 +96,7 @@ export class BackgroundChecks {
   }
 
   preempt() {
+    this.scan?.controller.abort();
     try {
       const stopped = this.files.stopBackgroundChecks().map((check) => check.id);
       if (stopped.length) setImmediate(() => this.guarded(() => this.requeue(stopped)));
@@ -88,12 +105,13 @@ export class BackgroundChecks {
 
   async pause() {
     this.held = true;
+    this.scan?.controller.abort();
     const stopped = this.files.stopBackgroundChecks();
     this.guarded(() => this.requeue(stopped.map((check) => check.id)));
-    if (!stopped.length) return;
+    if (!stopped.length && !this.scan) return;
     let cancel = () => {};
     await Promise.race([
-      Promise.allSettled(stopped.map((check) => check.completion)),
+      Promise.allSettled([...stopped.map((check) => check.completion), this.scan?.done]),
       new Promise<void>((resolve) => {
         cancel = this.timers.after(SETTLE_MS, resolve);
       }),
@@ -106,8 +124,10 @@ export class BackgroundChecks {
     this.kick();
   }
 
-  close() {
+  async close() {
     this.closed = true;
+    this.scan?.controller.abort();
+    await Promise.allSettled([this.scan?.done, ...this.enqueuing.values()]);
   }
 
   private get stopped() {
@@ -137,6 +157,23 @@ export class BackgroundChecks {
     );
     this.db
       .transaction(() => {
+        if (checks.structural) {
+          const target = checks.structural;
+          this.db
+            .prepare(`INSERT OR IGNORE INTO structural_scans
+             (id,session_id,run_id,binding_id,generation,base_tree,head_tree,parser,state)
+             VALUES (?,?,?,?,?,?,?,?,'waiting')`)
+            .run(
+              this.newId(),
+              target.sessionId,
+              runId,
+              target.bindingId,
+              target.generation,
+              target.baseTree,
+              target.headTree,
+              PARSER_VERSION,
+            );
+        }
         for (const commandId of checks.commandIds)
           insert.run(
             this.newId(),
@@ -172,6 +209,7 @@ export class BackgroundChecks {
   }
 
   private async pass() {
+    this.beginScan();
     const waiting = this.db
       .prepare<[], QueueRow>(
         "SELECT id, session_id, run_id, tree, command_id, config_revision, attempts FROM background_checks WHERE state='waiting' ORDER BY enqueued_at, rowid",
@@ -183,6 +221,57 @@ export class BackgroundChecks {
       if (blocked) return this.wait(blocked);
       await this.begin(row);
     }
+  }
+
+  private beginScan() {
+    if (this.stopped || this.scan || this.liveRuns()) return;
+    const target = this.db
+      .prepare<
+        [string],
+        ScanTarget & { id: string; attempt: number }
+      >(`SELECT id,run_id runId,session_id sessionId,binding_id bindingId,
+      generation,base_tree baseTree,head_tree headTree,attempt FROM structural_scans WHERE state='waiting' AND parser=? ORDER BY rowid LIMIT 1`)
+      .get(PARSER_VERSION);
+    if (!target) return;
+    const claim = this.db
+      .prepare(
+        "UPDATE structural_scans SET state='running' WHERE id=? AND state='waiting' AND attempt=?",
+      )
+      .run(target.id, target.attempt);
+    if (!claim.changes) return;
+    const controller = new AbortController();
+    const done = this.files
+      .scanStructural(target, controller.signal)
+      .then((pair) => {
+        if (!pair) return null;
+        return StructuralPair.parse({
+          ...pair,
+          baseTree: target.baseTree,
+          headTree: target.headTree,
+          sourceId: target.id,
+          recordedAt: this.clock.nowIso(),
+        });
+      })
+      .catch(() => null)
+      .then((pair) => {
+        const suspended = controller.signal.aborted || this.stopped || this.liveRuns();
+        this.db
+          .prepare(`UPDATE structural_scans SET state=?,result_json=?,attempt=attempt+?
+        WHERE id=? AND state='running' AND attempt=?`)
+          .run(
+            suspended ? 'waiting' : pair ? 'done' : 'skipped',
+            suspended || !pair ? null : JSON.stringify(pair),
+            Number(suspended),
+            target.id,
+            target.attempt,
+          );
+      })
+      .finally(() => {
+        delete this.scan;
+        this.kick();
+      });
+    this.scan = { controller, done };
+    void done.catch(() => {});
   }
 
   private blocked(): CheckQueueReason | null {

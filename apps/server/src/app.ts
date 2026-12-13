@@ -331,6 +331,7 @@ function defaultWorktreeRoot(env: NodeJS.ProcessEnv = process.env): string {
   return join(env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'corral', 'worktrees');
 }
 export interface ServerOptions {
+  code?: ConstructorParameters<typeof WorkspaceService>[0]['code'];
   recoveryJobs?: { dispatch(job: { sourceRunId: string; run(): Promise<void> }): void };
   integrationIo?: IntegrationIo;
   cliSessionImport?: CliSessionImportOptions;
@@ -749,6 +750,7 @@ async function createCorralServer(
   });
   resources.defer(() => evidence.close());
   const files: WorkspaceService = new WorkspaceService({
+    ...(options.code ? { code: options.code } : {}),
     db,
     clock,
     evidence,
@@ -6280,6 +6282,7 @@ async function createCorralServer(
       files.desktopEditorTarget(sessionId, expectedGeneration, expectedBindingId),
     desktopStorageVersion: () => Number(db.pragma('user_version', { simple: true })),
     async closeIfIdle(backupForUpdate = false) {
+      await files.closeIdleServers();
       const busy = () =>
         restartClosing ||
         mutations.size > 0 ||

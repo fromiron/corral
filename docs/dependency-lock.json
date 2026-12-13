@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-11T02:20:31.945Z",
+  "generatedAt": "2026-12-13T06:14:34.661Z",
   "node": "v26.14.0",
   "packageManager": "pnpm@12.26.0",
   "note": "Registry facts for pinned direct dependencies. Compatibility evidence is the CI gate result, not this file.",
@@ -496,6 +496,7 @@
       "usedBy": [
         "@corral/adapter-acp",
         "@corral/adapter-pi",
+        "@corral/code-intelligence",
         "@corral/desktop",
         "@corral/live-tests",
         "@corral/local-intelligence",
