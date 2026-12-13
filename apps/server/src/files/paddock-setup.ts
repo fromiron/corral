@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
+import { isAbsolute } from 'node:path';
 import {
   type HostProcessReservation,
   restoreHostProcessGroupReservation,
@@ -94,6 +95,7 @@ const PASSED = [
   'SSH_AUTH_SOCK',
 ];
 
+const cachePaths = ['PNPM_HOME', 'UV_CACHE_DIR', 'NPM_CONFIG_CACHE', 'npm_config_cache'];
 export function setupEnvironment(
   host: NodeJS.ProcessEnv,
   sourceDir: string,
@@ -103,6 +105,11 @@ export function setupEnvironment(
   for (const key of PASSED) {
     const value = host[key];
     if (value !== undefined) environment[key] = value;
+  }
+  for (const key of cachePaths) {
+    const directory = host[key];
+    if (directory && isAbsolute(directory) && !directory.includes('\0'))
+      environment[key] = directory;
   }
   if (!environment.HOME && !environment.USERPROFILE) environment.HOME = homedir();
   return {
@@ -411,7 +418,12 @@ export class PaddockSetups {
         timeoutMs: this.options.timeoutMs ?? SETUP_TIMEOUT_MS,
         environment,
         ownEnvironment: true,
-        hiddenPaths: [copy.sourceDir, environment.HOME ?? '', environment.USERPROFILE ?? ''],
+        hiddenPaths: [
+          copy.sourceDir,
+          environment.HOME ?? '',
+          environment.USERPROFILE ?? '',
+          ...cachePaths.map((key) => environment[key] ?? ''),
+        ],
       },
       noCancel,
       undefined,

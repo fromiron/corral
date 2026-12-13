@@ -1,0 +1,135 @@
+[
+  {
+    "name": "package:demo/a.dart",
+    "symbolType": "module",
+    "isImport": true,
+    "isExported": false,
+    "corralKind": "import"
+  },
+  {
+    "name": "./local.dart",
+    "symbolType": "module",
+    "isImport": true,
+    "isExported": false,
+    "corralKind": "import"
+  },
+  {
+    "name": "package:demo/a.dart",
+    "symbolType": "module",
+    "isImport": true,
+    "isExported": true,
+    "corralKind": "import"
+  },
+  {
+    "name": "sample.g.dart",
+    "symbolType": "module",
+    "isImport": true,
+    "isExported": false,
+    "corralKind": "import"
+  },
+  {
+    "name": "User",
+    "symbolType": "class",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "class"
+  },
+  {
+    "name": "greet",
+    "symbolType": "method",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "method"
+  },
+  {
+    "name": "label",
+    "symbolType": "method",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "method"
+  },
+  {
+    "name": "label",
+    "symbolType": "method",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "method"
+  },
+  {
+    "name": "+",
+    "symbolType": "method",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "method"
+  },
+  {
+    "name": "_secret",
+    "symbolType": "method",
+    "isImport": false,
+    "isExported": false,
+    "corralKind": "method"
+  },
+  {
+    "name": "Loggable",
+    "symbolType": "class",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "mixin"
+  },
+  {
+    "name": "log",
+    "symbolType": "method",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "method"
+  },
+  {
+    "name": "Status",
+    "symbolType": "enum",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "enum"
+  },
+  {
+    "name": "StatusX",
+    "symbolType": "class",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "extension"
+  },
+  {
+    "name": "isReady",
+    "symbolType": "method",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "method"
+  },
+  {
+    "name": "_Hidden",
+    "symbolType": "class",
+    "isImport": false,
+    "isExported": false,
+    "corralKind": "class"
+  },
+  {
+    "name": "add",
+    "symbolType": "function",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  },
+  {
+    "name": "_privateTopLevel",
+    "symbolType": "function",
+    "isImport": false,
+    "isExported": false,
+    "corralKind": "function"
+  },
+  {
+    "name": "_PrivateMixin",
+    "symbolType": "class",
+    "isImport": false,
+    "isExported": false,
+    "corralKind": "mixin"
+  }
+]

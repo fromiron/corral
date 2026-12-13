@@ -136,6 +136,29 @@ describe('UsageInspector input and cached input', () => {
   };
   const value = (label: string) => screen.getByText(label).nextElementSibling;
 
+  it('keeps prepared estimates separate from zero and missing provider input', () => {
+    showCalls(
+      {
+        ...reported('a', 0, 0),
+        preparedInput: { estimatedInputTokens: 2345, measurement: 'usage-anchor-v2' },
+      },
+      {
+        ...reported('b', null, null),
+        preparedInput: { estimatedInputTokens: 12, measurement: 'dsh-density-v2' },
+      },
+    );
+    expect(value('Reported input tokens')).toHaveTextContent(/^0$/);
+    expect(value('Estimated input · 2 requests')).toHaveTextContent('2,357');
+    expect(screen.getByTestId('usage-call-a')).toHaveTextContent(
+      'Estimated input 2,345 · Prior usage',
+    );
+    expect(screen.getByTestId('usage-call-a')).toHaveTextContent('Reported input 0');
+    expect(screen.getByTestId('usage-call-b')).toHaveTextContent(
+      'Estimated input 12 · Text density',
+    );
+    expect(screen.getByTestId('usage-call-b')).toHaveTextContent('Reported input Not reported');
+  });
+
   it('sums the reported input of finished calls with its cached part and share', () => {
     // A call still going is left out: its usage is not final.
     showCalls(reported('a', 2_000, 1_500), reported('b', 1_000, 0), reported('c', 999, 999, false));

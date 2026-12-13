@@ -138,3 +138,38 @@ it("the overlay's preload exposes exactly its calls under corralAnnotate, and no
   expect(preload).toMatch(/exposeInMainWorld\(\s*'corralAnnotate'/);
   expect(preload).not.toMatch(/corralDesktop|desktop:|ipcRenderer\.(send|invoke)\(\s*[a-z]/);
 });
+
+it('only accepts local test sign-in names on the trusted browser channel, never values or arbitrary origins', async () => {
+  const { tabs, calls } = fakeTabs();
+  const save = browserHandlers(tabs)['browser-save-proof-auth'];
+  const selection = {
+    sessionId: 'session',
+    projectId: 'project',
+    scenarioId: 'account',
+    scenarioRevision: 1,
+    origin: 'http://localhost:4141',
+    signedInText: 'Sign out',
+    bindingId: 'binding',
+    copyGeneration: 2,
+    cookies: ['fixture'],
+    localStorage: [],
+    indexedDB: [],
+  };
+  expect(save).toBeTypeOf('function');
+  for (const patch of [
+    { origin: 'https://outside.example' },
+    { origin: 'http://localhost:4100/path' },
+    { cookies: [] },
+    { cookies: [''] },
+    { cookies: ['one', 'one'] },
+    { cookies: [{ name: 'one', value: 'example' }] },
+    { storageState: {} },
+    { copyGeneration: 0 },
+  ]) {
+    expect(() => save?.('tab', { ...selection, ...patch })).toThrow();
+  }
+  expect(() => save?.('tab', selection, -2)).toThrow();
+  expect(calls).toEqual([]);
+  await save?.('tab', selection);
+  expect(calls).toEqual([['saveProofAuth', ['tab', selection, undefined]]]);
+});

@@ -13395,6 +13395,28 @@
         "payload": {
           "type": "object",
           "properties": {
+            "preparedInput": {
+              "type": "object",
+              "properties": {
+                "estimatedInputTokens": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "measurement": {
+                  "type": "string",
+                  "enum": [
+                    "dsh-density-v2",
+                    "usage-anchor-v2"
+                  ]
+                }
+              },
+              "required": [
+                "estimatedInputTokens",
+                "measurement"
+              ],
+              "additionalProperties": false
+            },
             "executionId": {
               "type": "string",
               "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"

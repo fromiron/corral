@@ -4,7 +4,7 @@ import { createConnection } from 'node:net';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { OwnedBrowserLaunch } from './browser-policy.ts';
+import { MANAGED_REDIRECT_LIMIT, OwnedBrowserLaunch } from './browser-policy.ts';
 
 const launch = OwnedBrowserLaunch.parse(JSON.parse(readFileSync(process.argv[2]!, 'utf8')));
 const fixture = launch.kind === 'fixture' ? launch.server : undefined;
@@ -97,6 +97,7 @@ try {
     const context = page.context();
     const policy = ${JSON.stringify({
       origin: target.origin,
+      redirects: launch.kind === 'preview' ? MANAGED_REDIRECT_LIMIT : 0,
       pathPrefix: 'pathPrefix' in target ? target.pathPrefix : undefined,
       webSocketOrigins: launch.kind === 'preview' ? launch.target.webSocketOrigins : [],
     })};
@@ -111,9 +112,17 @@ try {
     await context.route('**/*', async route => {
       try {
         if (!allowed(route.request().url())) return await route.abort('blockedbyclient');
-        const response = await route.fetch({ maxRedirects: 0, timeout: 5000 });
-        if (response.status() >= 300 && response.status() < 400) return await route.abort('blockedbyclient');
-        await route.fulfill({ response });
+        let url=route.request().url();
+        const method=route.request().method();
+        for(let hop=0;;hop++){
+          const response=await route.fetch({url,maxRedirects:0,timeout:5000});
+          if(response.status()<300 || response.status()>=400) return await route.fulfill({response});
+          const to=response.headers().location;
+          if(hop>=policy.redirects || !to || !['GET','HEAD'].includes(method) || ![301,302,303,307,308].includes(response.status()))return await route.abort('blockedbyclient');
+          url=new URL(to,url).href;
+          if(!allowed(url))return await route.abort('blockedbyclient');
+          await response.dispose();
+        }
       } catch { await route.abort().catch(() => {}); }
     });
     await context.routeWebSocket('**/*', ws => {

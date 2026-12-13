@@ -219,6 +219,8 @@ it('keeps Source HEAD usable when branches fail, pages on demand, and creates fr
     value: () => [],
   });
   fixture.copy = null;
+  fixture.server = true;
+  vi.stubGlobal('fetch', async () => Response.json([]));
   const ref = 'refs/heads/release';
   fixture.refs
     .mockRejectedValueOnce(new Error('offline'))
@@ -271,6 +273,14 @@ it('keeps Source HEAD usable when branches fail, pages on demand, and creates fr
     await pick('Source HEAD');
     await act(async () => row('Make a worktree from main')?.click());
     expect(fixture.create).toHaveBeenLastCalledWith('session');
+    await pick('Source HEAD + uncommitted changes');
+    fixture.create.mockRejectedValueOnce(
+      new ApiError(403, 'CAPABILITY_DENIED', 'internal', { reason: 'intent_to_add' }),
+    );
+    await act(async () => row(messages.Commands.makeCopy)?.click());
+    expect(fixture.create).toHaveBeenLastCalledWith('session', { source: 'working_tree' });
+    expect(container.textContent).toContain('git add -N');
+    expect(picker()?.textContent).toContain('uncommitted changes');
   } finally {
     await act(async () => root.unmount());
     container.remove();
@@ -278,6 +288,7 @@ it('keeps Source HEAD usable when branches fail, pages on demand, and creates fr
     if (animation) Object.defineProperty(Element.prototype, 'getAnimations', animation);
     else Reflect.deleteProperty(Element.prototype, 'getAnimations');
     fixture.refs.mockReset();
+    fixture.server = false;
     fixture.create.mockClear();
   }
 });

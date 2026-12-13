@@ -171,3 +171,16 @@ it('shows a failed setup with its kept output and runs it again on request', asy
     target,
   });
 });
+
+it('appends the locked install example to a draft without saving or copying the source environment', async () => {
+  const container = await render(<WorkFolderSection projectId="project" />);
+  const preset = button(container, 'Add uv sync');
+  expect(preset).toBeDefined();
+  await act(async () => preset!.click());
+  const field = container.querySelector<HTMLTextAreaElement>(
+    `textarea[aria-label="${messages.Files.setupHeading}"]`,
+  );
+  expect(field?.value).toBe('pnpm install\nuv sync --frozen');
+  expect(field?.placeholder).not.toContain('.env');
+  expect(fixture.configure).not.toHaveBeenCalled();
+});

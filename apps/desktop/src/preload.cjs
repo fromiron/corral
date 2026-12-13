@@ -90,6 +90,8 @@ contextBridge.exposeInMainWorld(
         ipcRenderer.invoke('desktop:browser-navigate', tabId, projectId, address),
       openPreview: (tabId, sessionId, leaseId) =>
         ipcRenderer.invoke('desktop:browser-open-preview', tabId, sessionId, leaseId),
+      saveProofAuth: (tabId, selection, epoch) =>
+        ipcRenderer.invoke('desktop:browser-save-proof-auth', tabId, selection, epoch),
       previewControl: (tabId, action, epoch) =>
         ipcRenderer.invoke('desktop:browser-preview-control', tabId, action, epoch),
       previewControlStatus: (tabId) =>

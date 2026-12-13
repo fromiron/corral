@@ -97,7 +97,7 @@ The display name of the default project uses the same localized value in project
 
 ## Coined names
 
-Corral uses the horse metaphor in its brand, logo and slogan. Choose screen names for what people can do or recognize. Use established technical terms such as Git’s worktree.
+Corral uses the horse metaphor in its brand, logo and slogan. Choose screen names for what people can do or recognize. Use established technical terms such as Git’s worktree. These names also apply to spec prose, packaging descriptions and smoke checks. File names, URLs, message keys and stored identifiers keep their original spellings.
 
 - English labels are Crew, Harness, Worktree, Advisor, Run controls and Brief. Write Crew, Harness, Advisor and Brief with capitals in sentences too. Their plurals are Crews, Harnesses, Advisors and Briefs. Write worktree and run controls in lowercase in ordinary prose.
 - Korean screens and user guides use 크루, 하네스, 워크트리, 어드바이저, 실행 제어 and 브리프, with no plural suffix. Korean specs can use the English names for concepts and quote Korean labels as displayed.
@@ -126,7 +126,6 @@ The editor’s palette explains each step kind, including Loop and Advisor, besi
 
 ## Remaining inconsistencies
 
-- Many specs still write Paddock for the worktree and Corral for the Crew in their prose. Code, URL and message key names keep those words on purpose (the table above), so stored addresses and data stay readable.
 - "Join / 합류" is both a step kind in the editor and a send mode of the composer. The two names appear only on different screens.
 - The following still have several names for one concept or several meanings for one name. When a name is decided, add a row to the table above and remove it from here.
   - Decision: Korean splits into 판정·판단·결정 (the graph's decision node, a review's judgment and an approval's decision are mixed).

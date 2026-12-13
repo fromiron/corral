@@ -9,6 +9,8 @@ const REASONS: readonly UnavailableReason[] = [
   'browser_unavailable',
   'build_failed',
   'readiness_failed',
+  'auth_failed',
+  'auth_unavailable',
   'fixture_mismatch',
   'cleanup_unconfirmed',
   'source_drift',

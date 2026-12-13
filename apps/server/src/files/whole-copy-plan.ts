@@ -447,6 +447,16 @@ export class WholeCopyPlanner {
       });
     }
     const aliased = new Set([...entries.values()].filter((p) => p.length > 1).flat());
+    const affected = new Set(files.map((file) => file.path));
+    for (const { path } of files) {
+      for (let i = path.indexOf('/'); i !== -1; i = path.indexOf('/', i + 1)) {
+        const parent = path.slice(0, i);
+        if (affected.has(parent)) {
+          aliased.add(path);
+          aliased.add(parent);
+        }
+      }
+    }
     for (const file of files)
       if (aliased.has(file.path))
         Object.assign(file, { outcome: 'conflict', reason: 'unsupported' });

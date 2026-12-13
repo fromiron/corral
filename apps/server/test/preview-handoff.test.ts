@@ -1,4 +1,6 @@
+import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -215,6 +217,7 @@ it.runIf(electron)(
       observeControl: (_runId, observation) => observations.push(observation),
     });
     const broker = new PreviewToolsBroker(previews, {
+      privateDirectory: join(root, 'private'),
       sessionOfRun: () => sessionId,
       directory: root,
     });
@@ -331,6 +334,7 @@ it.runIf(electron)(
       await ask('test-unblock');
       await Promise.all([active, stale, taking]);
       expect(await ask('test-shield')).toBe(false);
+      expect(await ask('test-save-login', { source: 'managed' })).toEqual({ saved: 1 });
 
       const edit = 'Unsaved native viewer edit';
       expect(await ask('test-edit', { text: edit })).toBe(edit);
@@ -342,8 +346,25 @@ it.runIf(electron)(
       expect(await ask('test-shield')).toBe(true);
       const fresh = await call('fresh_snapshot', 'browser_snapshot', { boxes: false });
       expect(JSON.stringify(fresh)).toContain(edit);
+      expect(fresh).toMatchObject({ private: true, recordedResult: { private: true } });
+      const rawRecord = await broker.evidence(sessionId, String(fresh.evidenceId));
+      assert(rawRecord);
+      expect(JSON.parse(rawRecord.bytes.toString('utf8'))).toMatchObject({
+        private: true,
+        tool: 'browser_snapshot',
+      });
+      expect(JSON.stringify(fresh.recordedResult)).not.toContain(edit);
       expect(fresh.snapshotRef).toBe((released as { snapshotRef: string }).snapshotRef);
       const binding = { expectedEpoch: fresh.epoch, snapshotRef: fresh.snapshotRef };
+      const picture = await call('private_capture', 'browser_take_screenshot', {}, binding);
+      expect(picture).toMatchObject({ private: true, recordedResult: { private: true } });
+      const image = (
+        picture.result as { content: { type: string; private?: boolean; evidenceId?: string }[] }
+      ).content.find((item) => item.type === 'image');
+      expect(image).toMatchObject({ private: true, evidenceId: expect.any(String) });
+      assert(image?.evidenceId);
+      expect((await broker.evidence(sessionId, image.evidenceId))?.contentType).toMatch(/^image\//);
+
       const verified = await call(
         'verify_edit',
         'browser_verify_value',
@@ -418,6 +439,7 @@ it.runIf(electron)(
       );
       expect(await ask('test-button')).toBe('Clicked in background');
       await ask('test-general', { url: `http://127.0.0.1:${port}/` });
+      expect(await ask('test-save-login', { source: 'page' })).toEqual({ saved: 2 });
       const staticLease = await previews.start(sessionId, { path: 'local.html', runId });
       for (const [sid, lid] of [
         [sessionId, staticLease.leaseId],
@@ -459,12 +481,26 @@ it.runIf(electron)(
       });
       expect(await previews.desktopTarget(sessionId, leaseId)).toBeNull();
       const evidence = await filesUnder(join(root, 'evidence'));
-      const logs = await filesUnder(join(root, 'browsers', leaseId));
-      expect(evidence.some((record) => record.includes('fresh_snapshot'))).toBe(true);
+      const logs = await filesUnder(
+        join(
+          root,
+          'private',
+          'browsers',
+          createHash('sha256').update(sessionId).digest('hex'),
+          leaseId,
+        ),
+      );
+      const restricted = await filesUnder(join(root, 'private', 'evidence'));
+      expect(evidence.some((record) => record.includes('private_capture'))).toBe(false);
+      expect(restricted.some((record) => record.includes('private_capture'))).toBe(true);
+      expect(restricted.some((record) => record.includes(edit))).toBe(false);
+      expect(restricted.some((record) => record.includes('fresh_snapshot'))).toBe(true);
+      await broker.removePrivateEvidence(sessionId);
+      expect(await broker.evidence(sessionId, String(fresh.evidenceId))).toBeNull();
       for (const value of [edit, diagnostic, exception]) {
         expect
           .soft(
-            evidence.some((record) => record.includes(value)),
+            [...evidence, ...restricted].some((record) => record.includes(value)),
             'preview evidence',
           )
           .toBe(false);

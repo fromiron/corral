@@ -108,6 +108,15 @@ export function providerFailure(
       : Number.isFinite(Number(after))
         ? Math.max(0, Number(after) * 1000)
         : Math.max(0, Date.parse(after) - now);
+  const overflow =
+    status === 413 ||
+    ((status === null ||
+      status < 400 ||
+      (status === 400 &&
+        /context|prompt|token|input length|request_too_large|decoded body|length of the messages/i.test(
+          text,
+        ))) &&
+      isContextOverflow({ stopReason: 'error', errorMessage: text } as AssistantMessage));
   const code = /insufficient_quota|quota.exceed|usage.limit|credit|billing|account.balance/i.test(
     text,
   )
@@ -116,10 +125,10 @@ export function providerFailure(
       ? 'AUTH'
       : status === 429
         ? 'RATE_LIMIT'
-        : status !== null && status >= 400 && status < 500
-          ? 'UNKNOWN'
-          : isContextOverflow({ stopReason: 'error', errorMessage: text } as AssistantMessage)
-            ? 'CONTEXT_OVERFLOW'
+        : overflow
+          ? 'CONTEXT_OVERFLOW'
+          : status !== null && status >= 400 && status < 500
+            ? 'UNKNOWN'
             : status !== null && status >= 500
               ? 'SERVER'
               : /abort|cancel/i.test(text)

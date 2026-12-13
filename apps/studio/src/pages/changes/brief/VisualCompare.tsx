@@ -1,6 +1,7 @@
-import type { VisualCompareBlock, VisualScenarioConfig } from '@corral/contracts';
+import type { ProofAuthProfile, VisualCompareBlock, VisualScenarioConfig } from '@corral/contracts';
 import {
   Button,
+  fontWeights,
   Select,
   Slider,
   shortTree,
@@ -27,12 +28,16 @@ export function VisualCompare({
   scenarios = [],
   imageUrl,
   onCapture,
+  profiles,
+  onForget,
   setupAction,
 }: {
   block: VisualCompareBlock;
   scenarios?: readonly VisualScenarioConfig[];
   imageUrl: (captureId: string) => string;
-  onCapture?: ((scenarioId: string) => Promise<unknown>) | undefined;
+  onCapture?: ((scenarioId: string, profileId?: string) => Promise<unknown>) | undefined;
+  onForget?: ((scenarioId: string, profileId: string) => Promise<unknown>) | undefined;
+  profiles?: readonly ProofAuthProfile[] | undefined;
   setupAction?: ReactNode;
 }) {
   const t = useTranslations('ProofBrief.visual');
@@ -67,16 +72,39 @@ export function VisualCompare({
     : block.provenance;
   const name = (id: string) => scenarios.find((item) => item.scenarioId === id)?.name ?? id;
   const configured = scenarios.some((item) => item.scenarioId === scenarioId);
-  const take = async () => {
+  const profile = profiles?.find(
+    (item) =>
+      item.scenarioId === scenarioId &&
+      scenarios.some((s) => s.scenarioId === scenarioId && s.revision === item.scenarioRevision),
+  );
+  const take = async (action: 'anonymous' | 'signed' | 'forget' = 'anonymous') => {
     if (!onCapture || !scenarioId) return;
     setCapture({ busy: true, failed: null });
     try {
-      await onCapture(scenarioId);
+      if (action === 'anonymous') await onCapture(scenarioId);
+      else if (profile) {
+        if (action === 'forget') await onForget?.(scenarioId, profile.profileId);
+        else {
+          const outcome = (await onCapture(scenarioId, profile.profileId)) as
+            | VisualCompareBlock
+            | undefined;
+          if (
+            outcome?.provenance?.kind === 'unavailable' &&
+            outcome.provenance.reason === 'auth_unavailable'
+          )
+            throw new Error();
+        }
+      }
       setCapture({ busy: false, failed: null });
     } catch (cause) {
       setCapture({
         busy: false,
-        failed: cause instanceof Error ? cause.message : String(cause),
+        failed:
+          action !== 'anonymous'
+            ? t('privateFailure')
+            : cause instanceof Error
+              ? cause.message
+              : String(cause),
       });
     }
   };
@@ -142,6 +170,26 @@ export function VisualCompare({
             theme,
           )}
           {pair ? <span className="ml-auto">{captureButton}</span> : null}
+        </div>
+      ) : null}
+      {pair?.private ? (
+        <p className="m-0 text-caption" style={{ fontVariationSettings: fontWeights.semibold }}>
+          {t('private')}
+        </p>
+      ) : null}
+      {profile && onCapture ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="m-0 basis-full text-caption text-muted-foreground">
+            {t('signedHint', { origin: profile.origin })}
+          </p>
+          <Button variant="secondary" disabled={capture.busy} onClick={() => void take('signed')}>
+            {t('captureSigned')}
+          </Button>
+          {onForget ? (
+            <Button variant="tertiary" disabled={capture.busy} onClick={() => void take('forget')}>
+              {t('forgetSignIn')}
+            </Button>
+          ) : null}
         </div>
       ) : null}
       {capture.failed ? (

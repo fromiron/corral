@@ -10,6 +10,7 @@ import type {
   ContextPinRequest,
   CreateProposal,
   CreateRegressionEval,
+  CreateSessionWorktree,
   DeploymentAction,
   DeploymentInspect,
   DeploymentList,
@@ -3345,11 +3346,19 @@ export class WorkspacesApi {
     sessionId: string,
     scenarioId: string,
     operationId?: string,
+    authState?: import('@corral/contracts').ProofCaptureRequest['authState'],
   ): Promise<import('@corral/contracts').VisualCompareBlock> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/proof-brief/capture`, 'POST', {
       scenarioId,
       operationId,
+      authState,
     });
+  }
+  forgetProofSignIn(sessionId: string, scenarioId: string, profileId: string): Promise<void> {
+    return this.send(
+      `/sessions/${encodeURIComponent(sessionId)}/proof-brief/auth/${encodeURIComponent(scenarioId)}/${encodeURIComponent(profileId)}`,
+      'DELETE',
+    );
   }
   proofCaptureImageUrl(sessionId: string, captureId: string): string {
     return `${this.http.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/proof-brief/captures/${encodeURIComponent(captureId)}/image`;
@@ -3850,7 +3859,7 @@ export class WorkspacesApi {
     const s = encodeURIComponent(sessionId);
     return (await this.send<{ worktree: WorktreeView | null }>(`/sessions/${s}/worktree`)).worktree;
   }
-  async createWorktree(sessionId: string, options?: { baseRef?: string }): Promise<WorktreeView> {
+  async createWorktree(sessionId: string, options?: CreateSessionWorktree): Promise<WorktreeView> {
     const s = encodeURIComponent(sessionId);
     return (await this.send<{ worktree: WorktreeView }>(`/sessions/${s}/worktree`, 'POST', options))
       .worktree;

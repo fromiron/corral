@@ -73,6 +73,8 @@ import {
   PermissionMode,
   ProjectLifecycleCommand,
   ProjectPullRequestFilter,
+  type ProofAuthProfile,
+  ProofCaptureRequest,
   type PullRequestDraft,
   PullRequestDraftRequest,
   PullRequestImagesConfig,
@@ -212,6 +214,7 @@ import { ReviewService } from './files/review.ts';
 import { type IntegrationIo, RunIntegrations } from './files/run-integrations.ts';
 import { ResultBundles, ResultRefusal } from './files/run-result-bundle.ts';
 import { type ChangeScope, WorkspaceError, WorkspaceService } from './files/service.ts';
+import { WorktreeSourceError } from './files/source-snapshot.ts';
 import { COMMIT_MESSAGE_PROMPT, proposedCommitMessage } from './files/user-git-commit-message.ts';
 import { WholeCopyPlanner } from './files/whole-copy-plan.ts';
 import { GitHubWork } from './github-work.ts';
@@ -256,6 +259,8 @@ import { PTY_INTERACTIVE_ROUTES, registerTerminalRoutes } from './processes/pty-
 import { changeProject, projectTasks } from './project-lifecycle.ts';
 import { registerAgentLibraryRoutes } from './projects/agent-library-routes.ts';
 import { registerProjectRoutes } from './projects/routes.ts';
+import { ProofAuth } from './proof-brief/auth.ts';
+import { ProofAuthStore } from './proof-brief/auth-state.ts';
 import { type ReviewGuideModel, ReviewGuideService } from './proof-brief/review-guide.ts';
 import { ProofBriefService } from './proof-brief/service.ts';
 import { PrBlockInputs } from './pull-requests/block-inputs.ts';
@@ -297,6 +302,7 @@ import {
 } from './session-branches.ts';
 import { readInbox } from './session-inbox.ts';
 import { conversationRun, createSessionQueue } from './session-queue.ts';
+import { SessionRecall } from './session-recall.ts';
 import { SessionSearch } from './session-search.ts';
 import { TITLE_PROMPT, titleMessages, titleTurn } from './session-title.ts';
 import { SessionTriage } from './session-triage.ts';
@@ -331,11 +337,13 @@ function defaultWorktreeRoot(env: NodeJS.ProcessEnv = process.env): string {
   return join(env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'corral', 'worktrees');
 }
 export interface ServerOptions {
+  code?: ConstructorParameters<typeof WorkspaceService>[0]['code'];
   recoveryJobs?: { dispatch(job: { sourceRunId: string; run(): Promise<void> }): void };
   integrationIo?: IntegrationIo;
   cliSessionImport?: CliSessionImportOptions;
   providerQuotaReader?: ProviderQuotaReaders;
   desktopPreviewBrowser?: DesktopPreviewBrowser;
+  proofAuthDirectory?: string;
   externalAgentProber?: AgentProber;
   externalAgentCatalogProvider?: ExternalAgentCatalogProvider;
   acpRegistryInstaller?: RegistryInstaller;
@@ -431,6 +439,8 @@ export interface CorralServer {
   bootstrapUrl: string;
   policy: InstallationPolicy;
   coordinator: Coordinator;
+  saveProofAuthState(input: unknown): Promise<ProofAuthProfile>;
+  clearProofAuthStates(projectId: string): void;
   desktopPreviewTarget(
     sessionId: string,
     leaseId: string,
@@ -749,6 +759,7 @@ async function createCorralServer(
   });
   resources.defer(() => evidence.close());
   const files: WorkspaceService = new WorkspaceService({
+    ...(options.code ? { code: options.code } : {}),
     db,
     clock,
     evidence,
@@ -798,6 +809,20 @@ async function createCorralServer(
   files.confirmWorkerRecovery(protectedRuns());
   await files.recoverRetiredLanguageProcesses();
 
+  const privateProofRoot =
+    options.proofAuthDirectory ??
+    join(
+      options.live?.configDir ?? userConfigDir(),
+      'proof',
+      createHash('sha256')
+        .update(JSON.stringify([workspace.root, workspace.id]))
+        .digest('hex'),
+    );
+  assertOutsideWorkspace(privateProofRoot, workspace.root);
+  const testLogins = new ProofAuthStore(join(privateProofRoot, 'profiles'), () =>
+    Date.parse(clock.nowIso()),
+  );
+  const proofAuth = new ProofAuth(db, files, testLogins);
   const previews: PreviewService = new PreviewService({
     ...(options.desktopPreviewBrowser ? { desktopBrowser: options.desktopPreviewBrowser } : {}),
     now,
@@ -830,6 +855,7 @@ async function createCorralServer(
   });
   resources.defer(() => previews.dispose());
   const previewTools = new PreviewToolsBroker(previews, {
+    privateDirectory: join(privateProofRoot, 'previews'),
     sessionOfRun: (runId) => files.sessionOfRun(runId),
     directory: join(workspace.root, '.corral', 'previews'),
   });
@@ -910,7 +936,9 @@ async function createCorralServer(
     new SqliteMeetingBudgetStore(db),
     options.meetingBudget,
   );
+  const recall = new SessionRecall(db, local?.engine, options.timers ?? systemTimers);
   const coordinator = new Coordinator({
+    recall: recall.search.bind(recall),
     meetingBudgets,
     continuations,
     goalStore: new SqliteGoalStore(db, corrals, clock),
@@ -1385,6 +1413,8 @@ async function createCorralServer(
       const cmd = parse(ProjectLifecycleCommand, request, reply);
       if (!cmd) return reply;
       const result = changeProject(db, clock, request.params.projectId, cmd);
+      if (result.ok && result.event.type === 'project.deleted')
+        testLogins.removeProject(request.params.projectId);
       return result.ok ? result.event : fail(reply, result.code, result.code);
     },
   );
@@ -1911,6 +1941,8 @@ async function createCorralServer(
   });
   resources.defer(() => reviewGuides.close());
   const proofBriefs = new ProofBriefService({
+    auth: proofAuth,
+    privateDirectory: privateProofRoot,
     db,
     files,
     store,
@@ -2054,7 +2086,7 @@ async function createCorralServer(
     reviewView: (session, remote) => prReviews.view(session, remote),
     images: prImages,
     projectOf: async (sessionId) => (await corrals.getSession(sessionId))?.projectId ?? null,
-    image: (sessionId, id) => proofBriefs.image(sessionId, id),
+    image: (sessionId, id) => proofBriefs.image(sessionId, id, true),
     imageSize: async (sessionId, id) => {
       if (!/^capture_[a-f0-9-]{36}$/.test(id))
         throw new PrImagesError('capture_unavailable', 'TARGET_NOT_FOUND');
@@ -3209,6 +3241,8 @@ async function createCorralServer(
           recovery: { kind: 'review_repository_trust' },
         },
       });
+    if (error instanceof WorktreeSourceError)
+      return fail(reply, error.code, error.message, undefined, error.reason);
     if (error instanceof WorkspaceError) return fail(reply, error.code, error.message);
     if (error instanceof ToolRefusal) return fail(reply, error.code, error.message, error.owner);
     // Git's message can name local paths; only the step is reported.
@@ -4200,6 +4234,7 @@ async function createCorralServer(
     const session = await sessionOr404(reply, request.params.sessionId);
     if (!session) return reply;
     try {
+      reply.header('cache-control', 'private, no-store');
       return await proofBriefs.view(session.sessionId, session.projectId);
     } catch (error) {
       return workspaceFail(reply, error);
@@ -4239,14 +4274,21 @@ async function createCorralServer(
       }
     },
   );
+  app.delete<{ Params: { sessionId: string; scenarioId: string; profileId: string } }>(
+    '/api/v1/sessions/:sessionId/proof-brief/auth/:scenarioId/:profileId',
+    async (request, reply) => {
+      const { sessionId, scenarioId, profileId } = request.params;
+      const session = await sessionOr404(reply, sessionId);
+      if (!session) return reply;
+      if (!proofAuth.forget({ sessionId, scenarioId, projectId: session.projectId }, profileId))
+        return fail(reply, 'REVISION_CONFLICT', 'The test sign-in changed.');
+      return reply.code(204).send();
+    },
+  );
   app.post<SessionParams>(
     '/api/v1/sessions/:sessionId/proof-brief/capture',
     async (request, reply) => {
-      const body = parse(
-        z.strictObject({ scenarioId: Identifier, operationId: Identifier.optional() }),
-        request,
-        reply,
-      );
+      const body = parse(ProofCaptureRequest, request, reply);
       if (!body) return reply;
       const session = await sessionOr404(reply, request.params.sessionId);
       if (!session) return reply;
@@ -4260,6 +4302,7 @@ async function createCorralServer(
           body.scenarioId,
           controller.signal,
           body.operationId,
+          body.authState,
         );
       } catch (error) {
         return workspaceFail(reply, error);
@@ -5542,6 +5585,10 @@ async function createCorralServer(
         return workspaceFail(reply, error);
       }
     }
+    const ownerProject = db
+      .prepare<[string], string>('SELECT project_id FROM work_sessions WHERE id=?')
+      .pluck()
+      .get(sessionId);
     const removed = deleteSessionRecords(db, sessionId, body.expectedRevision, worktreeRoot);
     if (!removed.ok) {
       if (removed.error === 'not_found') return fail(reply, 'TARGET_NOT_FOUND', 'no such session');
@@ -5553,6 +5600,8 @@ async function createCorralServer(
         );
       return fail(reply, 'RUN_ALREADY_ACTIVE', 'a run in this session has not finished');
     }
+    if (ownerProject) testLogins.removeSession(ownerProject, sessionId);
+    await previewTools.removePrivateEvidence(sessionId);
     await proofBriefs.removeImages(sessionId);
     await external.closeSession(sessionId);
     return reply.code(204).send();
@@ -6274,12 +6323,15 @@ async function createCorralServer(
     policy: workspace.policy,
     coordinator,
     desktopCanvasTarget: (id) => canvases.get(id)?.url ?? null,
+    saveProofAuthState: (raw) => proofAuth.save(raw, url, previews),
+    clearProofAuthStates: (projectId) => testLogins.removeProject(Identifier.parse(projectId)),
     desktopPreviewTarget: (sessionId, leaseId) => previews.desktopTarget(sessionId, leaseId),
     desktopPreviewControl: (message) => previewTools.desktopControl(message),
     desktopEditorTarget: (sessionId, expectedGeneration, expectedBindingId) =>
       files.desktopEditorTarget(sessionId, expectedGeneration, expectedBindingId),
     desktopStorageVersion: () => Number(db.pragma('user_version', { simple: true })),
     async closeIfIdle(backupForUpdate = false) {
+      await files.closeIdleServers();
       const busy = () =>
         restartClosing ||
         mutations.size > 0 ||

@@ -1,14 +1,25 @@
 import { z } from 'zod';
+import { CodeFinding, CodeScan } from './code-intelligence.ts';
 import { ContentHash, ResourcePath } from './harness.ts';
 import { Identifier } from './ids.ts';
 import { ExternalTurnView } from './model-requests.ts';
+import { ProofAuthProfile } from './proof-auth.ts';
 import { ReviewPrOrigin } from './pull-requests.ts';
 
 export const TreeHash = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
 export type TreeHash = z.infer<typeof TreeHash>;
+export const ProofCaptureRequest = z.strictObject({
+  scenarioId: Identifier,
+  operationId: Identifier.optional(),
+  authState: z
+    .strictObject({ profileId: Identifier, baseTree: TreeHash, headTree: TreeHash })
+    .optional(),
+});
+export type ProofCaptureRequest = z.infer<typeof ProofCaptureRequest>;
 const Source = {
   sourceKind: z.enum([
     'verification_report',
+    'structural_scan',
     'checkpoint',
     'capture',
     'review_record',
@@ -38,6 +49,8 @@ export const ProofProvenance = z.discriminatedUnion('kind', [
       'browser_unavailable',
       'build_failed',
       'readiness_failed',
+      'auth_unavailable',
+      'auth_failed',
       'fixture_mismatch',
       'cleanup_unconfirmed',
       'source_drift',
@@ -86,6 +99,7 @@ const Image = z.strictObject({
   provenance: ProofProvenance,
 });
 export const VisualCapturePair = z.strictObject({
+  private: z.literal(true).optional(),
   baseTree: TreeHash,
   headTree: TreeHash,
   scenarioId: Identifier,
@@ -99,11 +113,13 @@ export const VisualCapturePair = z.strictObject({
 });
 export type VisualCapturePair = z.infer<typeof VisualCapturePair>;
 export const VisualCompareBlock = z.strictObject({
+  private: z.literal(true).optional(),
   kind: z.literal('visual_compare'),
   pairs: z.array(VisualCapturePair),
   scenarioStatuses: z
     .array(
       z.strictObject({
+        private: z.literal(true).optional(),
         scenarioId: Identifier,
         scenarioRevision: z.int().positive(),
         provenance: ProofProvenance,
@@ -151,8 +167,21 @@ const Side = z.strictObject({
   verdict: z.enum(['pass', 'fail', 'inconclusive', 'not_run']),
   provenance: ProofProvenance,
 });
+export const StructuralPair = z.strictObject({
+  baseTree: TreeHash,
+  headTree: TreeHash,
+  sourceId: Identifier,
+  recordedAt: z.iso.datetime(),
+  base: CodeScan,
+  head: CodeScan,
+});
+export type StructuralPair = z.infer<typeof StructuralPair>;
+const findings = z.array(CodeFinding).max(512);
 export const ChecksCompareBlock = z.strictObject({
   kind: z.literal('checks_compare'),
+  structural: StructuralPair.extend({
+    changes: z.strictObject({ added: findings, existing: findings, resolved: findings }).nullable(),
+  }).optional(),
   rows: z.array(
     z.strictObject({
       commandId: Identifier,
@@ -325,6 +354,7 @@ export const MeetingCriteriaSource = z.strictObject({
 });
 export type MeetingCriteriaSource = z.infer<typeof MeetingCriteriaSource>;
 export const ProofBriefView = z.strictObject({
+  authProfiles: z.array(ProofAuthProfile).max(16).optional(),
   criteriaSource: MeetingCriteriaSource.optional(),
   reviewComparison: z
     .strictObject({
@@ -355,7 +385,13 @@ export const ProofBriefView = z.strictObject({
 });
 export type ProofBriefView = z.infer<typeof ProofBriefView>;
 export const PublicProofBriefView = ProofBriefView.omit({
+  authProfiles: true,
   criteriaSource: true,
   reviewGuide: true,
   reviewComparison: true,
-});
+}).refine(
+  ({ visualCompare }) =>
+    !visualCompare.private &&
+    !visualCompare.pairs.some((pair) => pair.private) &&
+    !visualCompare.scenarioStatuses?.some((status) => status.private),
+);

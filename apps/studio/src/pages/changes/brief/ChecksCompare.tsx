@@ -122,9 +122,10 @@ export function ChecksCompare({
   };
   return (
     <BriefBlock title={t('title')} provenance={block.provenance} testId="brief-checks">
-      {block.provenance.kind === 'unavailable' ? (
+      {block.structural ? <StructuralChecks pair={block.structural} /> : null}
+      {block.provenance.kind === 'unavailable' && !block.structural ? (
         <UnavailableNotice provenance={block.provenance} block="checks" />
-      ) : (
+      ) : rows.length ? (
         <>
           <div className="hidden overflow-hidden rounded-lg @min-[36rem]/block:block">
             <Table data-testid="checks-table">
@@ -186,8 +187,82 @@ export function ChecksCompare({
             })}
           </ol>
         </>
-      )}
+      ) : null}
     </BriefBlock>
+  );
+}
+
+function StructuralChecks({ pair }: { pair: NonNullable<ChecksCompareBlock['structural']> }) {
+  const t = useTranslations('ProofBrief.checks');
+  const { changes } = pair;
+  return (
+    <section className="flex min-w-0 flex-col gap-3" aria-label={t('structural')}>
+      <h4 className="m-0 text-body">{t('structural')}</h4>
+      <dl className="m-0 grid gap-3 @min-[36rem]/block:grid-cols-2">
+        {(['base', 'head'] as const).map((side) => {
+          const scan = pair[side];
+          const { verdict } = scan;
+          const extra = verdict === 'warning' || verdict === 'info';
+          return (
+            <div key={side} className="flex min-w-0 flex-col gap-1">
+              <dt className="flex flex-wrap items-center gap-2 text-caption">
+                {t.rich(side, {
+                  mono,
+                  sha: shortTree(side === 'base' ? pair.baseTree : pair.headTree),
+                })}
+                <StatusBadge
+                  status={extra ? (verdict === 'warning' ? 'expired' : 'info') : STATUS[verdict]}
+                  label={extra ? t(verdict) : t(`verdict.${verdict}`)}
+                />
+              </dt>
+              <dd className="m-0 text-caption text-muted-foreground">
+                {t('coverage', {
+                  files: scan.files,
+                  unsupported: scan.unsupported,
+                  errors: scan.errors,
+                })}
+              </dd>
+            </div>
+          );
+        })}
+      </dl>
+      {!changes ? (
+        <p className="m-0 text-caption">{t('incomplete')}</p>
+      ) : !changes.added.length && !changes.existing.length && !changes.resolved.length ? (
+        <p className="m-0 text-caption text-muted-foreground">{t('clean')}</p>
+      ) : (
+        (['added', 'existing', 'resolved'] as const).map((kind) => {
+          const findings = changes[kind];
+          return findings.length ? (
+            <details key={kind} open={kind === 'added'} className="min-w-0">
+              <summary className="cursor-pointer text-body">
+                {t(kind)} · {findings.length}
+              </summary>
+              <ul className="m-0 mt-1 flex max-h-64 list-none flex-col gap-1 overflow-auto p-0">
+                {findings.map((f) => (
+                  <li
+                    key={f.fingerprint + '-' + f.line + '-' + f.column}
+                    className="flex flex-wrap items-baseline gap-x-2 text-caption wrap-anywhere"
+                  >
+                    <span
+                      className={
+                        f.severity === 'error' ? 'text-destructive' : 'text-muted-foreground'
+                      }
+                    >
+                      {t(f.severity)}
+                    </span>
+                    <code>{f.ruleId}</code>
+                    <span className="font-mono">
+                      {f.file}:{f.line}:{f.column}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : null;
+        })
+      )}
+    </section>
   );
 }
 

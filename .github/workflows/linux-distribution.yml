@@ -26,6 +26,19 @@ jobs:
         with:
           node-version-file: .node-version
           cache: pnpm
+      - id: rust
+        shell: bash
+        run: echo "toolchain=$(rustc --version | cut -d ' ' -f 2)" >> "$GITHUB_OUTPUT"
+      - name: Cache native helpers
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          key: helpers-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.toolchain }}-release-${{ hashFiles('packages/*/helper/Cargo.lock') }}
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            packages/code-intelligence/helper/target/release
+            packages/local-intelligence/helper/target/release
       - run: pnpm install --frozen-lockfile
       - run: node apps/desktop/node_modules/electron/install.js
       - run: pnpm --filter @corral/studio build

@@ -1,0 +1,114 @@
+[
+  {
+    "name": "Demo.Accounts",
+    "symbolType": "module",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "module"
+  },
+  {
+    "name": "Ecto.Query",
+    "symbolType": "module",
+    "isImport": true,
+    "isExported": false,
+    "corralKind": "import"
+  },
+  {
+    "name": "Demo.Repo",
+    "symbolType": "module",
+    "isImport": true,
+    "isExported": false,
+    "corralKind": "import"
+  },
+  {
+    "name": "Demo.Accounts.{User, Profile}",
+    "symbolType": "module",
+    "isImport": true,
+    "isExported": false,
+    "corralKind": "import"
+  },
+  {
+    "name": "Logger",
+    "symbolType": "module",
+    "isImport": true,
+    "isExported": false,
+    "corralKind": "import"
+  },
+  {
+    "name": "GenServer",
+    "symbolType": "module",
+    "isImport": true,
+    "isExported": false,
+    "corralKind": "import"
+  },
+  {
+    "name": "start_link",
+    "symbolType": "function",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  },
+  {
+    "name": "get",
+    "symbolType": "function",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  },
+  {
+    "name": "dump",
+    "symbolType": "function",
+    "isImport": false,
+    "isExported": false,
+    "corralKind": "function"
+  },
+  {
+    "name": "debug",
+    "symbolType": "function",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "macro"
+  },
+  {
+    "name": "hush",
+    "symbolType": "function",
+    "isImport": false,
+    "isExported": false,
+    "corralKind": "macro"
+  },
+  {
+    "name": "ping",
+    "symbolType": "function",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  },
+  {
+    "name": "Demo.Renderable",
+    "symbolType": "module",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "module"
+  },
+  {
+    "name": "render",
+    "symbolType": "function",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  },
+  {
+    "name": "Demo.Renderable",
+    "symbolType": "module",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "module"
+  },
+  {
+    "name": "render",
+    "symbolType": "function",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  }
+]

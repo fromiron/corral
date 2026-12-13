@@ -24,7 +24,7 @@ D&D·협업·Loop·실행 제어와 Coordinator 소유권은 유지한다. 상�
 
 주 대상은 자신만의 LLM 에이전트 팀을 구성하려는 개발자·파워유저다. Bell의 프런트엔드 포트폴리오로서 편집 UX, 실시간 상태 관리, 접근성, 성능, 오류 복구 설계를 드러낸다. 코딩 전용 제품으로 제한하지 않지만, MVP 실사용 시나리오는 조사→작성→검토 하나로 검증한다.
 
-**배포 형태:** 브라우저 Studio + 로컬 Node.js 서버 + SQLite 및 Electron Desktop. 한 Run 안의 병렬 작업과 과거 Run 보관을 지원한다. 모든 시작 입구의 admission, host 전체 모델·worker·process 상한, `(hostId, runId)`별 제어·SSE·사용량·자료 소유를 함께 구현해야 하며, 같은 Paddock의 동시 writer를 허용한다는 뜻은 아니다.
+**배포 형태:** 브라우저 Studio + 로컬 Node.js 서버 + SQLite 및 Electron Desktop. 한 Run 안의 병렬 작업과 과거 Run 보관을 지원한다. 모든 시작 입구의 admission, host 전체 모델·worker·process 상한, `(hostId, runId)`별 제어·SSE·사용량·자료 소유를 함께 구현해야 하며, 같은 워크트리의 동시 writer를 허용한다는 뜻은 아니다.
 
 **포트폴리오 모드:** 동일한 편집기·상태 투영·실행 제어를 사용하되 실행 어댑터만 결정론적 mock으로 바꾼 정적 웹 데모를 제공한다. 실제 LLM처럼 가장하지 않으며 `Demo / Simulated agents`를 항상 표시한다.
 
@@ -38,17 +38,17 @@ D&D·협업·Loop·실행 제어와 Coordinator 소유권은 유지한다. 상�
 
 ### 2.1 은유는 제품 이해를 돕는 곳에만 사용한다
 
-**Corral은 제품명인 동시에, 팀·작업 그래프·도구 권한을 감싸는 실행 경계다.** Loop와 같은 의미로 사용하지 않는다. 팀 하나가 여러 번 반복될 수 있으므로 팀의 경계와 반복 제어는 분리해야 한다.
+**크루는 팀·작업 그래프·도구 권한을 감싸는 실행 경계다.** Loop와 같은 의미로 사용하지 않는다. 팀 하나가 여러 번 반복될 수 있으므로 팀의 경계와 반복 제어는 분리해야 한다.
 
-캔버스 전체가 하나의 Corral이다. 그 안에 Loop·Team 상자와 Agent·Decision·Join·Output을 배치한다. Team 상자는 같은 정의 안의 묶음이거나 저장된 다른 Corral의 고정 revision이며, 실행할 때는 하나의 Corral 안으로 펼쳐진다. 그래서 Team은 새 실행 경계를 만들지 않는다. 규칙은 [팀 그래프 모델](features/team-graph.md)을 따른다.
+캔버스 전체가 하나의 크루다. 그 안에 Loop·Team 상자와 Agent·Decision·Join·Output을 배치한다. Team 상자는 같은 정의 안의 묶음이거나 저장된 다른 크루의 고정 revision이며, 실행할 때는 하나의 크루 안으로 펼쳐진다. 그래서 Team은 새 실행 경계를 만들지 않는다. 규칙은 [팀 그래프 모델](features/team-graph.md)을 따른다.
 
 | 제품/UI 용어 | 코드의 정식 타입·단위 | 의미와 경계 |
 |---|---|---|
 | **Corral Studio** | `apps/studio` | 설계·실행·협업·개입을 제공하는 웹 앱 |
-| **Corral** | `CorralDefinition` | 하나의 팀, 그래프, 권한, 상한을 묶는 저장 가능한 정의 |
-| Workspace | `Workspace` | Corral 정의·자료·실행 이력을 보관하는 로컬 디렉터리 |
+| **Crew / 크루** | `CorralDefinition` | 하나의 팀, 그래프, 권한, 상한을 묶는 저장 가능한 정의 |
+| Workspace | `Workspace` | 크루 정의·자료·실행 이력을 보관하는 로컬 디렉터리 |
 | Agent | `AgentNode` / `AgentRole` | 노드는 배치, Role은 책임·프롬프트·허용 도구의 정의 |
-| Loop | `LoopNode` / `LoopIteration` | 반복 범위와 특정 회차. Corral의 별명이 아님 |
+| Loop | `LoopNode` / `LoopIteration` | 반복 범위와 특정 회차. 크루의 별명이 아님 |
 | Decision | `DecisionNode` | 규칙·검토 결과·사람 승인 분기 |
 | Run | `CorralRun` | 특정 정의 버전과 입력으로 시작한 실행 한 번 |
 | Agent execution | `ExecutionInstance` | 특정 역할의 실제 실행 시도. 노드와 1:N |
@@ -73,7 +73,7 @@ D&D·협업·Loop·실행 제어와 Coordinator 소유권은 유지한다. 상�
 | 영역 | 필수 제공 |
 |---|---|
 | 편집 | 실제 노드 D&D·연결·삭제·속성 편집·저장·불러오기·복제·Undo/Redo |
-| 그래프 | Agent / Decision / Loop / Team / Join / Output. 정의와 실행 규칙은 [팀 그래프 모델](features/team-graph.md). 실행 입력은 Corral 설정 |
+| 그래프 | Agent / Decision / Loop / Team / Join / Output. 정의와 실행 규칙은 [팀 그래프 모델](features/team-graph.md). 실행 입력은 크루 설정 |
 | 협업 | 고정 담당 작업, 질문·답변·결과 제출, 명시된 상대 역할, 동적 자식 호출 |
 | 산출물 | Markdown/일반 텍스트와 구조화된 JSON 검토 결과. 불변 버전·diff·읽은 버전 기록 |
 | 관찰 | 설계 그래프의 상태 겹침, 실제 실행 트리, 협업 로그, 대기 대상, 사용량 |
@@ -88,7 +88,7 @@ D&D·협업·Loop·실행 제어와 Coordinator 소유권은 유지한다. 상�
 
 ### 3.2 현재 경계와 별도 후속 범위
 
-실행 중 그래프 구조 변경, 임의 역할 생성, 다중 사용자 편집, 과거 산출물 직접 수정, 공유를 허용하지 않는 서버에서 같은 Paddock의 동시 writer(로컬 host는 [공유 개발 모드](workbench.md#공유-개발-모드)로 사본을 사람의 작업과 나눠 쓴다)와 재시작 후 외부 효과 자동 replay는 지원 계약에 포함하지 않는다. 재접속·기록 재열람·checkpoint에서 새 Run 시작과 crash resume은 구별한다. 병렬 분기·Join·여러 Loop·상자 중첩·Team은 정의하고 실행할 수 있다.
+실행 중 그래프 구조 변경, 임의 역할 생성, 다중 사용자 편집, 과거 산출물 직접 수정, 공유를 허용하지 않는 서버에서 같은 워크트리의 동시 writer(로컬 host는 [공유 개발 모드](workbench.md#공유-개발-모드)로 사본을 사람의 작업과 나눠 쓴다)와 재시작 후 외부 효과 자동 replay는 지원 계약에 포함하지 않는다. 재접속·기록 재열람·checkpoint에서 새 Run 시작과 crash resume은 구별한다. 병렬 분기·Join·여러 Loop·상자 중첩·Team은 정의하고 실행할 수 있다.
 
 일반 명령·service와 Hashline은 승인 범위다. 등록 검사와 일반 명령의 실행 사본, 효과·승인·process lease를 구분하며 미지원 환경의 차단을 유지한다. 세부는 [Desktop 계약](desktop-contract.md)을 따른다.
 
@@ -97,7 +97,7 @@ D&D·협업·Loop·실행 제어와 Coordinator 소유권은 유지한다. 상�
 
 ## 4. Studio 정보 구조와 UX
 
-후속 UX 계약은 일반 사용자의 새 대화와 요청 전송을 기본 입구로 둔다. Corral 제작·템플릿·팀 선택은 선택 사항이며, 기존 auto 실행 경로·명시 Corral·D&D·실행 제어를 보존한다. 아래 초기 설계 중심 정보 구조가 대화 시작의 선행 조건이 되어서는 안 된다.
+후속 UX 계약은 일반 사용자의 새 대화와 요청 전송을 기본 입구로 둔다. 크루 제작·템플릿·팀 선택은 선택 사항이며, 기존 auto 실행 경로·명시 크루·D&D·실행 제어를 보존한다. 아래 초기 설계 중심 정보 구조가 대화 시작의 선행 조건이 되어서는 안 된다.
 
 ### 4.1 화면
 
@@ -320,7 +320,7 @@ SQLite에 정의 revision, 실행 이벤트, Task/Execution 투영, 입력 스�
 
 ### 10.2 기본 보안
 
-localhost만 bind하더라도 임의 웹페이지의 요청을 신뢰하지 않는다. 시작 시 발급한 세션, Host/Origin 검사, 상태 변경 요청의 CSRF 방어, rate/size 제한을 적용한다. API 키와 OAuth 토큰은 backend 환경/서버 측 credential store에서만 읽으며 Corral JSON·SQLite·클라이언트 번들·이벤트 payload·export·로그에 저장하지 않는다. OAuth 로그인은 provider 자체 흐름에서 사용자가 완료한다.
+localhost만 bind하더라도 임의 웹페이지의 요청을 신뢰하지 않는다. 시작 시 발급한 세션, Host/Origin 검사, 상태 변경 요청의 CSRF 방어, rate/size 제한을 적용한다. API 키와 OAuth 토큰은 backend 환경/서버 측 credential store에서만 읽으며 크루 JSON·SQLite·클라이언트 번들·이벤트 payload·export·로그에 저장하지 않는다. OAuth 로그인은 provider 자체 흐름에서 사용자가 완료한다.
 
 외부 decision provider(v0.2)는 live Run에서 workspace의 명시적 opt-in이 있을 때만 쓴다. mock Run·공개 데모·CI에서는 시작 시 거절한다. 보내는 입력은 정해진 특징 값과 UTF-8 1,500자 이하 발췌로 제한하고, 전송 전에 그 사실을 effect로 기록한다. 이벤트·export에는 발췌 본문 대신 hash만 남긴다.
 

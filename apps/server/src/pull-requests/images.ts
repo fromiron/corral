@@ -6,6 +6,7 @@ import {
   PullRequestImagesConfig,
   type PullRequestImagesInspection,
 } from '@corral/contracts';
+import { shareableVisuals } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 import { z } from 'zod';
 import { observedPair } from './evidence.ts';
@@ -401,7 +402,7 @@ export function draftImages(
           visibility: inspection.visibility,
         }
       : null;
-  const pairs = brief?.visualCompare.pairs ?? [];
+  const pairs = brief ? shareableVisuals(brief.visualCompare).pairs : [];
   const unavailableReason =
     brief && brief.headTree !== headTree
       ? 'uncommitted'

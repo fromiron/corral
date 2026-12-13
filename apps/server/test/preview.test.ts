@@ -181,7 +181,7 @@ it('a reader preview serves its pinned snapshot while a writer changes the live 
   expect((await fetch(new URL('image.svg', lease.url))).status).toBe(404);
 });
 
-it.skipIf(!['win32', 'linux'].includes(process.platform))(
+it.skipIf(!['win32', 'linux', 'darwin'].includes(process.platform))(
   'owned HTTP and HMR sockets attest the actual service job and revoke together',
   async () => {
     const root = await mkdtemp(join(tmpdir(), 'corral-preview-service-'));
@@ -650,4 +650,89 @@ it('refuses an invalid final browser action without authorizing it or opening a 
     ),
   ).rejects.toThrow();
   expect(grant).not.toHaveBeenCalled();
+});
+
+it('binds sign-in requests, referers, session cookies and redirects to the owned service', async () => {
+  const { root } = await setup();
+  const seen: string[] = [];
+  const app = new Server((req, res) => {
+    seen.push(req.url ?? '');
+    if (req.url === '/forms/login') {
+      res
+        .writeHead(302, {
+          location: '../account',
+          'set-cookie': [
+            'sess=synthetic; Path=/; HttpOnly; Domain=.localhost; SameSite=Strict; Secure',
+            'bad=wrong; Domain=outside.example; SameSite=Lax',
+          ],
+        })
+        .end();
+    } else if (req.url === '/outside') {
+      res.writeHead(307, { location: '//outside.example/secret' }).end();
+    } else if (req.url === '/credentials') {
+      res.writeHead(302, { location: 'http://user:password@' + req.headers.host + '/' }).end();
+    } else
+      res.end(
+        JSON.stringify({
+          origin: req.headers.origin,
+          host: req.headers.host,
+          referer: req.headers.referer,
+          proof: req.headers['x-corral-preview'],
+          spoof: req.headers['x-forwarded-host'],
+        }),
+      );
+  });
+  await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok));
+  const port = (app.address() as { port: number }).port;
+  cleanup.push(
+    () =>
+      new Promise<void>((ok) => {
+        app.closeAllConnections();
+        app.close(() => ok());
+      }),
+  );
+  const previews = new PreviewService({
+    resolveRoot: async () => root,
+    operationRun: async () => 'run_1',
+    attestConnection: async () => true,
+  });
+  cleanup.push(() => previews.dispose());
+  const lease = await previews.start('session_1', { operationId: 'operation', port });
+  const target = await previews.desktopTarget('session_1', lease.leaseId);
+  if (!target) throw new Error('no managed target');
+  const request = (path: string, fields: Record<string, string> = {}) =>
+    fetch(target.origin + path, {
+      redirect: 'manual',
+      method: 'POST',
+      headers: { ...target.headers, ...fields },
+    });
+  const service = 'http://127.0.0.1:' + port;
+  expect(
+    await (
+      await request('/proof', {
+        origin: target.origin,
+        referer: target.origin + '/settings?panel=login',
+        'x-forwarded-host': 'outside.example',
+      })
+    ).json(),
+  ).toEqual({
+    host: '127.0.0.1:' + port,
+    origin: service,
+    referer: service + '/settings?panel=login',
+  });
+  for (const bad of [
+    { origin: 'null' },
+    { origin: 'http://localhost:' + port },
+    { referer: 'https://outside.example/' },
+  ] as Record<string, string>[])
+    expect((await request('/foreign', bad)).status).toBe(403);
+  expect(seen).not.toContain('/foreign');
+  const redirect = await request('/forms/login');
+  expect(redirect.status).toBe(302);
+  expect(redirect.headers.get('location')).toBe(target.origin + '/account');
+  expect(redirect.headers.getSetCookie()).toEqual([
+    'sess=synthetic; Path=/; HttpOnly; SameSite=Strict; Secure',
+  ]);
+  expect((await request('/outside')).status).toBe(403);
+  expect((await request('/credentials')).status).toBe(403);
 });

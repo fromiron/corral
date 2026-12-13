@@ -1,7 +1,7 @@
 # 기능 명세: 데모·출시 — 측정 가능한 출시 근거
 
 - 기준: [제품 계약](../product-contract.md) §10.3.
-- 비목표: 자동 공개 배포, 비용 발생 공급자 호출 자동화, v0.2 DecisionProvider, v0.3 중첩 Corral, crash resume.
+- 비목표: 자동 공개 배포, 비용 발생 공급자 호출 자동화, v0.2 DecisionProvider, v0.3 중첩 크루, crash resume.
 
 ## 수용 조건
 

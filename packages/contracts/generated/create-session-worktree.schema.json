@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "default": {},
+  "type": "object",
+  "properties": {
+    "baseRef": {
+      "type": "string",
+      "maxLength": 1024
+    },
+    "source": {
+      "type": "string",
+      "enum": [
+        "commit",
+        "working_tree"
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "$id": "urn:corral:create-session-worktree:1",
+  "title": "CreateSessionWorktree"
+}

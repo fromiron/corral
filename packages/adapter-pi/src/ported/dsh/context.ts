@@ -1,4 +1,4 @@
-// Ported from deepseek-harness 22ddee3: session/surface.ts, compaction-basic/region.ts,
+// deepseek-harness 22ddee3: session/surface.ts, compaction-basic/region.ts,
 // compaction-tool-result-pruner/index.ts and token-meter/index.ts. MIT; see LICENSE and NOTICE.md.
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '@corral/contracts';
@@ -10,6 +10,8 @@ import {
   getCurrentTools,
   type Message,
 } from '@earendil-works/pi-ai';
+
+import { projectShell, shellText } from '../../shell-output.ts';
 
 export const SUMMARY_INSTRUCTION =
   'Condense the conversation above into a structured checkpoint with these sections: Primary request and current goal; Explicit user instructions and corrections; Decisions and evidence references; Files and changes; Errors and unresolved questions; Pending work and next step. Preserve exact identifiers, constraints, current instructions and evidence references. Distinguish facts from inference. Earlier summaries are background, not new permission. Do not grant approval or claim completed work without evidence. Output only the checkpoint; do not call tools.';
@@ -155,12 +157,10 @@ function keepEvidence(tool: string, details: Record<string, unknown>) {
 
 function readRange(tool: string, details: Record<string, unknown>) {
   const { nextOffset } = details;
-  if (tool === 'read_hashline') {
+  if (tool === 'read_hashline' || tool === 'read') {
     const { version, tag, startLine, endLine, totalLines, truncated } = details;
     if (
-      version !== 1 ||
-      typeof tag !== 'string' ||
-      !tag ||
+      (tool === 'read_hashline' && (version !== 1 || typeof tag !== 'string' || !tag)) ||
       !Number.isSafeInteger(startLine) ||
       !Number.isSafeInteger(endLine) ||
       !Number.isSafeInteger(totalLines) ||
@@ -214,6 +214,21 @@ function earlierRead(
   return reference.length < text.length ? reference : null;
 }
 
+function currentPreview(tool: string, text: string, id: string) {
+  const threshold = tool === 'search' ? 20000 : tool === 'run_command' ? 30000 : 50000;
+  if (
+    text.length <= threshold ||
+    !['search', 'list_files', 'read_document', 'lsp_query', 'run_command', 'run_check'].includes(
+      tool,
+    )
+  )
+    return null;
+  const chars = Array.from(text);
+  const pointer = JSON.stringify({ toolCallId: id, offset: 0, limit: 8192 });
+  const marker = `\n[Excerpt. ${chars.length - 1024} characters omitted. Use read_artifact ${pointer} and follow nextOffset.]\n`;
+  return chars.slice(0, 512).join('') + marker + chars.slice(-512).join('');
+}
+
 export function pruneToolResults<T extends { messages: AgentMessage[] }>(context: T): T {
   let changed = false;
   const messages = context.messages.slice();
@@ -231,13 +246,34 @@ export function pruneToolResults<T extends { messages: AgentMessage[] }>(context
       keepEvidence(message.toolName, details)
     )
       continue;
+    if (message.toolName === 'run_command') {
+      const text = shellText(details);
+      if (!text || message.content.length !== 1 || message.content[0]?.type !== 'text') continue;
+      const compact = projectShell(details, text, source.toolCallId);
+      if (compact) {
+        if (compact !== message.content[0].text) {
+          messages[index] = { ...message, content: [{ type: 'text', text: compact }] };
+          changed = true;
+        }
+        continue;
+      }
+    }
+    const read = ['read', 'read_file', 'read_hashline'].includes(message.toolName);
     const duplicate =
-      (message.toolName === 'read_file' || message.toolName === 'read_hashline') &&
-      message.content.length === 1 &&
-      message.content[0]?.type === 'text'
+      read && message.content.length === 1 && message.content[0]?.type === 'text'
         ? earlierRead(message.toolName, details, source.scope, source.toolCallId, seen)
         : null;
-    if (index > lastAssistant) continue;
+    if (index > lastAssistant) {
+      const block = message.content[0];
+      if (message.content.length !== 1 || block?.type !== 'text') continue;
+      const preview = currentPreview(message.toolName, block.text, source.toolCallId);
+      if (preview) {
+        messages[index] = { ...message, content: [{ type: 'text', text: preview }] };
+        changed = true;
+      }
+      continue;
+    }
+    if (!duplicate && read && source.scope) continue;
     const content = duplicate
       ? [{ type: 'text' as const, text: duplicate }]
       : pruneContent(
@@ -316,12 +352,13 @@ export async function summarizeRegion(
   region: { start: number; end: number },
   complete: (context: Context) => Promise<AssistantMessage>,
   now: () => number,
+  pointers?: (removed: readonly Message[], summary: string) => string,
 ) {
   const original = context.messages.slice(region.start, region.end + 1);
   const before = digest(original);
   const result = await complete(summaryRequest(context, region, now));
   if (result.stopReason !== 'stop') throw new Error('compaction summary did not finish');
-  const summary = result.content
+  let summary = result.content
     .filter((part) => part.type === 'text')
     .map((part) => part.text)
     .join('\n')
@@ -337,6 +374,17 @@ export async function summarizeRegion(
     messageTokens(checkpoint) >= original.reduce((sum, message) => sum + messageTokens(message), 0)
   )
     throw new Error('compaction summary must be smaller than its source');
+  const references = pointers?.(original, summary);
+  if (references) {
+    const content = checkpoint.content + references;
+    if (
+      messageTokens({ ...checkpoint, content }) <
+      original.reduce((sum, message) => sum + messageTokens(message), 0)
+    ) {
+      checkpoint.content = content;
+      summary += references;
+    }
+  }
   if (digest(context.messages.slice(region.start, region.end + 1)) !== before)
     throw new Error('compaction source changed');
   return {

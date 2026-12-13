@@ -37,7 +37,7 @@ Feature: Corral MVP의 설계·협업·실시간 개입
     When Writer 노드의 미래 모델 프로필을 B로 변경한다
     Then w1의 모델은 유지되어야 한다
     And 다음 Writer 활성화는 B를 사용해야 한다
-    And 원본 Corral 정의와 그래프 구조는 바뀌지 않아야 한다
+    And 원본 크루 정의와 그래프 구조는 바뀌지 않아야 한다
 
   Scenario: 일시정지 중 승인해도 자동 재개되지 않는다
     Given Run이 paused이며 최종 승인도 대기 중이다

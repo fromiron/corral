@@ -16,6 +16,9 @@ import type { RunStore, StoredRun } from './store/run-store.ts';
 const observations = new Set([
   'read',
   'read_file',
+  'read_batch',
+  'code_graph',
+  'recall',
   'list_files',
   'read_hashline',
   'read_artifact',

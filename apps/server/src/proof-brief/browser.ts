@@ -3,6 +3,7 @@ import { realpath } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { assertOwnedBrowserOrigin } from '@corral/adapter-pi';
 import type { ProjectToolConfig, Scheduler } from '@corral/contracts';
 import { type BrowserServer, chromium } from 'playwright';
 import { killProcessGroup, processGroupGone } from '../files/process-group.ts';
@@ -10,6 +11,7 @@ import { ownedConnection, proxyHttp } from '../preview/proxy.ts';
 import { attestProcessConnection } from '../processes/connection-owner.ts';
 import { spawnOwnedProcess } from '../processes/owned-process.ts';
 import { commandEnvironment, resolveShellCommand } from '../processes/shells.ts';
+import { matchesLogin } from './auth-state.ts';
 import { CaptureFailure, type CaptureInput } from './pair-capture.ts';
 
 export function browserCapture(
@@ -19,8 +21,9 @@ export function browserCapture(
   authorizeLaunch: () => void,
   signal?: AbortSignal,
   started?: () => void,
+  authorizeSignIn?: () => void,
 ): CaptureInput['capture'] {
-  return async ({ directory, home, port, scenario }) => {
+  return async ({ directory, home, port, scenario, authState }) => {
     const cwd = await realpath(resolve(directory, service.cwd ?? '.'));
     if (cwd !== directory && !cwd.startsWith(directory + sep))
       throw new CaptureFailure('fixture_mismatch');
@@ -38,19 +41,36 @@ export function browserCapture(
     child.once('error', () => {
       failed = true;
     });
-    const origin = 'http://proof.test';
+    const origin = authState?.origin ?? 'http://proof.test';
     const secret = randomUUID();
     const attest = (_: string, listener: number, peer: number) =>
       attestProcessConnection(child, listener, peer);
+    let revoked = false;
+    const beforeWrite = () => {
+      if (signal?.aborted) throw new CaptureFailure('not_run');
+      if (authState)
+        try {
+          authorizeSignIn?.();
+        } catch {
+          revoked = true;
+          throw new CaptureFailure('auth_unavailable');
+        }
+    };
     const proxy = createServer((request, response) => {
       try {
-        const url = new URL(request.url ?? '');
-        if (request.headers['x-corral-preview'] !== secret || url.origin !== origin)
+        const url = assertOwnedBrowserOrigin(request.url ?? '', { origin });
+        if (request.headers['x-corral-preview'] !== secret || request.headers.host !== url.host)
           throw new Error();
         request.url = url.pathname + url.search;
-        void proxyHttp({ operationId: secret, port, origin, request, response, attest }).catch(() =>
-          response.writeHead(502).end(),
-        );
+        void proxyHttp({
+          operationId: secret,
+          port,
+          origin,
+          request,
+          response,
+          attest,
+          beforeWrite,
+        }).catch(() => response.writeHead(502).end());
       } catch {
         response.writeHead(403).end();
       }
@@ -115,17 +135,50 @@ export function browserCapture(
       for (const viewport of scenario.viewports)
         for (const theme of scenario.themes) {
           if (signal?.aborted) throw new CaptureFailure('not_run');
+          beforeWrite();
           const context = await client.newContext({
             viewport: { width: viewport.width, height: viewport.height },
             colorScheme: theme,
             deviceScaleFactor: 1,
+            ...(authState ? { storageState: structuredClone(authState.storageState) } : {}),
             serviceWorkers: 'block',
             acceptDownloads: false,
             extraHTTPHeaders: { 'x-corral-preview': secret },
           });
           try {
+            await context.route('**/*', async (route) => {
+              try {
+                assertOwnedBrowserOrigin(route.request().url(), { origin });
+                await route.continue();
+              } catch {
+                await route.abort('blockedbyclient').catch(() => {});
+              }
+            });
+            await context.routeWebSocket('**/*', (socket) => socket.close());
+            let refused = false;
+            if (authState)
+              context.on('response', (response) => {
+                const code = response.status();
+                if (code === 401 || code === 403 || (code >= 300 && code < 400 && code !== 304))
+                  refused = true;
+              });
             const page = await context.newPage();
-            const response = await page.goto(origin + scenario.route, {
+            page.on('popup', (popup) => void popup.close().catch(() => {}));
+            page.on('download', (download) => void download.cancel().catch(() => {}));
+            const target = new URL(origin + scenario.route).href;
+            const authenticated = async () => {
+              if (!authState) return;
+              beforeWrite();
+              if (refused || page.url() !== target) throw new CaptureFailure('auth_failed');
+              await page
+                .getByText(authState.signedInText, { exact: true })
+                .first()
+                .waitFor({ state: 'visible', timeout: scenario.readiness.timeoutMs });
+              const actual = await context.storageState({ indexedDB: true });
+              if (refused || page.url() !== target || !matchesLogin(authState, actual))
+                throw new CaptureFailure('auth_failed');
+            };
+            const response = await page.goto(target, {
               timeout: scenario.readiness.timeoutMs,
               waitUntil: 'domcontentloaded',
             });
@@ -136,6 +189,7 @@ export function browserCapture(
                 ? page.getByText(ready.value, { exact: true })
                 : page.locator(ready.value);
             await locator.first().waitFor({ state: 'visible', timeout: ready.timeoutMs });
+            await authenticated();
             screenshots.push(
               await page.screenshot({
                 type: 'png',
@@ -143,8 +197,12 @@ export function browserCapture(
                 timeout: ready.timeoutMs,
               }),
             );
+            await authenticated();
           } catch {
-            throw new CaptureFailure('readiness_failed');
+            if (revoked) throw new CaptureFailure('auth_unavailable');
+            throw new CaptureFailure(
+              signal?.aborted ? 'not_run' : authState ? 'auth_failed' : 'readiness_failed',
+            );
           } finally {
             await context.close();
           }

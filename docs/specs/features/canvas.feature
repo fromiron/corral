@@ -137,7 +137,7 @@ Feature: 팀 편집기 — 사용자가 정의를 만든다
 
   Scenario: check Decision이 있는 팀은 시험 실행으로 시작하지 않는다
     Given check Decision이 있는 팀의 시험 실행 패널이 열려 있다
-    Then 실행이 비활성이고 세션의 Paddock에서만 돈다는 이유가 보인다
+    Then 실행이 비활성이고 세션의 워크트리에서만 돈다는 이유가 보인다
 
   Scenario: 유효한 참조와 모델을 두 화면이 같이 판정한다
     Given 고정 revision의 저장 팀을 참조하는 초안이 있다

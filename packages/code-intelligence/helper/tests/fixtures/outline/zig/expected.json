@@ -1,0 +1,65 @@
+[
+  {
+    "name": "std",
+    "symbolType": "module",
+    "isImport": true,
+    "isExported": false,
+    "corralKind": "import"
+  },
+  {
+    "name": "./util.zig",
+    "symbolType": "module",
+    "isImport": true,
+    "isExported": false,
+    "corralKind": "import"
+  },
+  {
+    "name": "Config",
+    "symbolType": "struct",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "struct"
+  },
+  {
+    "name": "init",
+    "symbolType": "function",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  },
+  {
+    "name": "Mode",
+    "symbolType": "enum",
+    "isImport": false,
+    "isExported": false,
+    "corralKind": "enum"
+  },
+  {
+    "name": "Payload",
+    "symbolType": "struct",
+    "isImport": false,
+    "isExported": false,
+    "corralKind": "union"
+  },
+  {
+    "name": "greet",
+    "symbolType": "function",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  },
+  {
+    "name": "helper",
+    "symbolType": "function",
+    "isImport": false,
+    "isExported": false,
+    "corralKind": "function"
+  },
+  {
+    "name": "main",
+    "symbolType": "function",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  }
+]

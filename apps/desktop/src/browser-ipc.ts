@@ -4,6 +4,7 @@ import type { BrowserRect } from './browser-bridge.ts';
 import { pageShortcuts, SITE_PERMISSIONS, type SitePermission } from './browser-policy.ts';
 import type { BrowserTabs } from './browser-tabs.ts';
 import { previewCaptureOptions } from './preview-capture.ts';
+import { proofSelection } from './proof-auth.ts';
 
 // The studio's browser calls (preload.cjs `browser`), each registered by main's `handle()`,
 // which accepts only the app's own main frame. Every argument is checked again here.
@@ -80,6 +81,14 @@ export function browserHandlers(
       tabs.navigate(token(tabId), project(projectId), text(address, 8192)),
     'browser-open-preview': (tabId, sessionId, leaseId) =>
       tabs.openPreview(token(tabId), lease(sessionId), lease(leaseId)),
+    'browser-save-proof-auth': (tabId, selection, epoch) => {
+      if (
+        epoch !== undefined &&
+        (typeof epoch !== 'number' || !Number.isSafeInteger(epoch) || epoch < 1)
+      )
+        throw new Error('Invalid preview control');
+      return tabs.saveProofAuth(token(tabId), proofSelection(selection), epoch);
+    },
     'browser-preview-control-status': (tabId) => tabs.controlStatus(token(tabId)),
     'browser-preview-control': (tabId, action, epoch) => {
       if (

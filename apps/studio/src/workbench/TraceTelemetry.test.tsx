@@ -83,6 +83,18 @@ it('uses measured and estimated context only with the recorded per-role window',
   expect(host.querySelector('[data-trace-context="writer"]')?.textContent).toContain('0 tokens');
 });
 
+it('separates prepared input from reported input and excludes it from usage totals', () => {
+  const projection = emptyProjection('run');
+  projection.modelCalls.request = {
+    ...call(9),
+    preparedInput: { estimatedInputTokens: 1234, measurement: 'usage-anchor-v2' },
+  };
+  const host = usage(projection);
+  expect(host.querySelector('[data-trace-usage="input"] dd')?.textContent).toBe('0');
+  expect(host.querySelector('[data-trace-usage="estimate"] dd')?.textContent).toBe('1,234');
+  expect(host.querySelector('strong')?.textContent).toBe('9');
+});
+
 it('preserves missing output reports versus a genuine reported zero', () => {
   const projection = emptyProjection('run');
   const unknown = usage({ ...projection, modelCalls: { request: call(null) } });

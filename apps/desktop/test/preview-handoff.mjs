@@ -14,7 +14,41 @@ void app
     const input = createInterface({ input: process.stdin });
     const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
     let target;
+    let saved = 0;
     const tabs = new BrowserTabs({
+      saveProofAuth: async ({ selection, source, storageState }) => {
+        const { origin } = selection;
+        assert.equal(source.kind, origin.startsWith('http://127.0.0.2:') ? 'managed' : 'page');
+        if (source.kind === 'managed') assert.equal(source.expectedEpoch, 1);
+        assert.equal(storageState.cookies.length, 1);
+        const cookie = storageState.cookies[0];
+        assert.equal(cookie.name, 'app_test');
+        assert.equal(cookie.domain, new URL(origin).hostname);
+        assert.equal(cookie.path, '/account');
+        assert.equal(cookie.secure, false);
+        assert.equal(cookie.httpOnly, true);
+        assert.equal(cookie.sameSite, 'Strict');
+        assert.ok(cookie.expires > Date.now() / 1000);
+        const stores = storageState.origins;
+        assert.equal(stores.length, 1);
+        assert.equal(stores[0].origin, origin);
+        assert.deepEqual(
+          stores[0].localStorage.map((item) => item.name),
+          ['selected'],
+        );
+        assert.deepEqual(
+          stores[0].indexedDB.map((item) => item.name),
+          ['testSelected'],
+        );
+        const data = stores[0].indexedDB[0].stores[0];
+        assert.equal(data.name, 'account');
+        assert.equal(data.keyPath, 'key');
+        assert.deepEqual(data.records, [{ value: { key: 'login', code: 42 } }]);
+        assert.deepEqual(data.indexes, [
+          { name: 'code', keyPath: 'code', unique: true, multiEntry: false },
+        ]);
+        saved++;
+      },
       surface: () => window.contentView,
       session: (partition) => session.fromPartition(partition),
       createView: ({ session, webPreferences }) => {
@@ -113,6 +147,60 @@ void app
               setTimeout(() => { throw new Error(${JSON.stringify(message.exception)}); }, 0);
               setTimeout(resolve, 0);
             })`);
+          case 'test-save-login': {
+            const managed = message.source === 'managed';
+            const active = managed ? pages[0] : pages.at(-1);
+            if (active.isLoading())
+              await new Promise((resolve) => active.once('did-stop-loading', resolve));
+            const origin = new URL(active.getURL()).origin;
+            await active.session.cookies.set({
+              url: origin + '/account',
+              name: 'app_test',
+              path: '/account',
+              value: 'synthetic',
+              expirationDate: Math.floor(Date.now() / 1000) + 1800,
+              httpOnly: true,
+              sameSite: 'strict',
+            });
+            await active.executeJavaScript(`(async()=>{
+              localStorage.setItem('selected','example');
+              localStorage.setItem('unselected','ignore');
+              await Promise.all(['testSelected','testOther'].map(name=>new Promise((ok,bad)=>{
+                const open=indexedDB.open(name,1);
+                open.onupgradeneeded=()=>{const store=open.result.createObjectStore('account',{keyPath:'key'});store.createIndex('code','code',{unique:true});store.put({key:'login',code:42})};
+                open.onerror=bad;
+                open.onsuccess=()=>{open.result.close();ok()};
+              })));
+            })()`);
+            const tab = managed ? tabId : 'ordinary';
+            if (!managed) tabs.place(tab, { x: 0, y: 0, width: 480, height: 360 });
+            const selection = {
+              sessionId: 'session_main',
+              projectId: 'project_fixture',
+              bindingId: 'binding',
+              copyGeneration: 1,
+              scenarioId: 'account',
+              scenarioRevision: 1,
+              origin,
+              signedInText: 'Sign out',
+              cookies: ['app_test'],
+              localStorage: ['selected'],
+              indexedDB: ['testSelected'],
+            };
+            const before = saved;
+            const epoch = managed ? 1 : undefined;
+            for (const wrong of [
+              { origin: 'http://localhost:15555' },
+              managed ? { sessionId: 'another' } : { projectId: 'another' },
+            ])
+              await assert.rejects(tabs.saveProofAuth(tab, { ...selection, ...wrong }, epoch));
+            if (managed) await assert.rejects(tabs.saveProofAuth(tab, selection, 0));
+            assert.equal(saved, before);
+            const reply = await tabs.saveProofAuth(tab, selection, epoch);
+            assert.equal(reply, undefined);
+            assert.equal(saved, before + 1);
+            return { saved };
+          }
           case 'test-general': {
             tabs.navigate('ordinary', 'project_fixture', message.url);
             assert.equal(tabs.controlStatus('ordinary'), null);

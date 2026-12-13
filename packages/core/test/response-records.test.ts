@@ -58,6 +58,63 @@ describe('model and document response lifetimes', () => {
     ).toContain('turn 2');
   });
 
+  it('binds each broker input estimate to its own call without filling in absent usage', async () => {
+    const store = new InMemoryRunStore();
+    const coordinator = new Coordinator({
+      store,
+      clock: new FakeClock(),
+      ids: new SequentialIdFactory(),
+      agents: new ScriptedAgentAdapter({
+        turns: 1,
+        script: async (input, host) => {
+          for (const tokens of [123, 456]) {
+            const { modelCallId } = await host.prepareModelRequest();
+            const slot = coordinator.adoptModelSlot({
+              requestId: modelCallId,
+              purpose: 'turn',
+              revision: input.attemptNo,
+              owner: {
+                kind: 'execution',
+                id: input.executionId,
+                runId: input.runId,
+                executionId: input.executionId,
+                modelCallId,
+              },
+            });
+            await host.modelRequestDispatched?.(modelCallId);
+            slot.prepared?.({ estimatedInputTokens: tokens, measurement: 'usage-anchor-v2' });
+            slot.release();
+            await host.observe({
+              kind: 'model_completed',
+              modelCallId,
+              text: '',
+              usage: { inputTokens: null, outputTokens: null },
+            });
+          }
+          return { outcome: 'failed', error: 'finished fixture' };
+        },
+      }),
+    });
+    const transport = new InProcessTransport(coordinator);
+    const { runId } = await transport.startRun({
+      schemaVersion: '0.1',
+      commandId: 'estimated-input',
+      definition: linearCorral(['writer']),
+      mode: 'mock',
+    });
+    if (!runId) throw new Error('run start failed');
+    const p = await waitForProjection(transport, runId, (v) => v.status === 'failed');
+    expect(
+      Object.values(p.modelCalls).map((c) => [
+        c.preparedInput?.estimatedInputTokens,
+        c.usage?.inputTokens,
+      ]),
+    ).toEqual([
+      [123, null],
+      [456, null],
+    ]);
+  });
+
   it('records adapter-observed failure without publishing a partial reply as success', async () => {
     const store = new InMemoryRunStore();
     const transport = new InProcessTransport(

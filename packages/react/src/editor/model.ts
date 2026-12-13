@@ -123,6 +123,7 @@ export interface NodeChange {
   inputBindings?: InputBinding[];
   /** Lets the role change files in the session's working copy: all file tools. */
   fileTools?: boolean;
+  recall?: boolean;
   runCommand?: boolean;
   generateImage?: boolean;
   previewFile?: boolean;
@@ -567,6 +568,7 @@ export function updateNode(draft: EditorDraft, nodeId: string, change: NodeChang
     if (change.imageProfile !== undefined)
       roleChange.imageProfile = change.imageProfile ?? undefined;
     for (const [key, tool] of [
+      ['recall', 'recall'],
       ['runCommand', 'run_command'],
       ['generateImage', 'generate_image'],
       ['previewFile', 'preview_file'],

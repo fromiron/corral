@@ -6,6 +6,7 @@ import {
   DisclosureChevron,
   FileChangeRow,
   focusRing,
+  fontWeights,
   MetaDot,
 } from '@corral/react/components';
 import {
@@ -502,6 +503,7 @@ function Changes({
 }
 
 function Captures({ bundle }: { bundle: RunResultBundle }) {
+  const visual = useTranslations('ProofBrief.visual');
   const t = useTranslations('RunResult');
   const { workspaces } = useServices();
   if (!bundle.captures.length || !workspaces) return null;
@@ -512,10 +514,15 @@ function Captures({ bundle }: { bundle: RunResultBundle }) {
       className="m-0 flex list-none flex-col gap-2 p-0"
     >
       {bundle.captures.map((pair) => (
-        <li
-          key={`${pair.scenarioId}:${pair.viewport.width}x${pair.viewport.height}:${pair.theme}`}
-          className="grid min-w-0 grid-cols-2 gap-2"
-        >
+        <li key={pair.base.captureId} className="grid min-w-0 grid-cols-2 gap-2">
+          {pair.private ? (
+            <p
+              className="col-span-2 m-0 text-caption"
+              style={{ fontVariationSettings: fontWeights.semibold }}
+            >
+              {visual('private')}
+            </p>
+          ) : null}
           {(['base', 'head'] as const).map((side) => (
             <figure key={side} className="relative m-0 min-w-0">
               <img

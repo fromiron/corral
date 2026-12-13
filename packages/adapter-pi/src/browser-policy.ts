@@ -39,6 +39,7 @@ export const OwnedBrowserLaunch = z.discriminatedUnion('kind', [
   }),
 ]);
 
+export const MANAGED_REDIRECT_LIMIT = 5;
 export const BROWSER_TOOLS = new Set([
   'browser_navigate',
   'browser_snapshot',

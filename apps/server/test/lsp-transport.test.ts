@@ -51,6 +51,47 @@ it('validates the query before granting and starts no language server if the gra
   expect(spawn).not.toHaveBeenCalled();
 });
 
+it('keeps a bound server warm, reauthorizes every document and retires it with its generation', async () => {
+  const start = vi.fn((...args: Parameters<typeof spawn>) =>
+    (spawnOwnedProcess as typeof spawn)(...args),
+  );
+  const grant = vi.fn();
+  const runner = new LspRunner({
+    clock: new FakeClock(),
+    timers: systemTimers,
+    spawn: start,
+    idleMs: 150,
+  });
+  const input = { ...fixture(), operation: 'diagnostics' as const, binding: 'copy-1-generation-1' };
+  try {
+    for (const text of ['first', 'second'])
+      expect(
+        await runner.query({ ...input, document: { ...input.document, text } }, live, grant),
+      ).toMatchObject({ kind: 'diagnostics', diagnostics: [{ message: 'Fixture diagnostic' }] });
+    expect(grant).toHaveBeenCalledTimes(2);
+    expect(start).toHaveBeenCalledTimes(1);
+    await expect(
+      runner.query(input, live, () => {
+        throw Error('no grant');
+      }),
+    ).rejects.toThrow();
+    expect(start).toHaveBeenCalledTimes(1);
+    await runner.query({ ...input, binding: 'copy-1-generation-2' }, live, grant);
+    expect(start).toHaveBeenCalledTimes(2);
+    await expect
+      .poll(
+        () =>
+          start.mock.results.every((r) => r.value.signalCode != null || r.value.exitCode != null),
+        { timeout: 12000 },
+      )
+      .toBe(true);
+    await runner.query(input, live, grant);
+    expect(start).toHaveBeenCalledTimes(3);
+  } finally {
+    await runner.dispose?.();
+  }
+});
+
 it('obtains rename and resolved code-action edits without applying them or running commands', async () => {
   const runner = new LspRunner({ clock: new FakeClock(), timers: systemTimers });
   const input = fixture();

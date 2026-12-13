@@ -1,16 +1,21 @@
 import {
   type AgentStartInput,
+  CodeGraphQuery,
   CommandProposalArgs,
+  deferredMcpNames,
   type ErrorCode,
   FILE_TOOLS,
   GenerateImageArgs,
   HashlineEditInput,
   LspQuery,
+  MCP_SEARCH_SOURCE,
   PiEditInput,
   PiWriteInput,
   PreviewActionArgs,
   PreviewAppArgs,
   PreviewFileArgs,
+  ReadBatchArgs,
+  RecallRequest,
   ReportClaimsArgs,
   ResourcePath,
   RunCommandArgs,
@@ -92,6 +97,7 @@ export interface ToolGateView extends ModelGateView {
   };
   /** Whether search/read_document have a backend in this runtime. */
   externalTools: boolean;
+  recall?: boolean;
   /** Whether this run's session has a managed worktree for file tools. */
   fileTools: boolean;
   /** A check Decision's own execution: the run's pinned project checks, in place of a harness. */
@@ -352,6 +358,17 @@ const roleAllowlist: Gate<ToolGateView> = {
     const harness = advisor ? undefined : input.harness;
     if (harness && !view.descriptor && !view.simulation && !hostPublishes)
       return denied('tool is absent from the loaded harness');
+    if (proposal.name === 'tool_search' && view.descriptor?.source === MCP_SEARCH_SOURCE) {
+      return harness?.policy === 'trusted-native' &&
+        !proposal.parentToolCallId &&
+        deferredMcpNames(harness.allowedTools, harness.projectTools?.mcpServerIds ?? []).size &&
+        typeof args.query === 'string' &&
+        args.query.trim() &&
+        (args.limit === undefined ||
+          (Number.isSafeInteger(args.limit) && Number(args.limit) > 0 && Number(args.limit) <= 8))
+        ? allow
+        : denied('tool discovery is unavailable');
+    }
     if (harness && !harness.allowedTools.includes(proposal.name) && !hostPublishes)
       return denied('tool is not allowed by this harness');
     if (view.descriptor?.source.startsWith('extension:')) {
@@ -523,6 +540,42 @@ const roleAllowlist: Gate<ToolGateView> = {
         String(args[keys[0] ?? '']).length > 0
         ? allow
         : refuse('SCHEMA_INVALID', 'read_document requires one documentId or sourceId');
+    }
+    if (proposal.name === 'recall') {
+      if (
+        !view.recall ||
+        !input.sessionId ||
+        input.meeting ||
+        input.role.externalAgentId ||
+        !input.role.allowedWorkTools.includes('recall') ||
+        (view.descriptor && view.descriptor.source !== 'corral')
+      )
+        return denied('project recall is unavailable');
+      return RecallRequest.safeParse(args).success
+        ? allow
+        : refuse('SCHEMA_INVALID', 'invalid recall request');
+    }
+    if (proposal.name === 'code_graph') {
+      if (
+        !view.fileTools ||
+        !input.role.allowedWorkTools.includes('read_file') ||
+        !input.role.allowedWorkTools.includes('code_graph') ||
+        input.meeting ||
+        (harness && !harness.allowedTools.includes('read_file'))
+      )
+        return denied('structural queries require read access');
+      const parsed = CodeGraphQuery.safeParse(args);
+      if (!parsed.success) return refuse('SCHEMA_INVALID', 'invalid structural query');
+      if (parsed.data.paths.some((path) => path.startsWith('skills/')))
+        return denied('skill resources are unavailable to structural queries');
+      return allow;
+    }
+    if (proposal.name === 'read_batch') {
+      if (!view.fileTools || !input.role.allowedWorkTools.includes('read_batch') || input.meeting)
+        return denied('batch reading is unavailable');
+      return ReadBatchArgs.safeParse(args).success
+        ? allow
+        : refuse('SCHEMA_INVALID', 'invalid batch items');
     }
     if ((FILE_TOOLS as readonly string[]).includes(proposal.name)) {
       if (

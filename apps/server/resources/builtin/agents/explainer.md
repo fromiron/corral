@@ -1,7 +1,7 @@
 ---
 name: explainer
 description: "Explains how a part of the code works and why it is that way, with a reference for every claim. Use for onboarding questions, walkthroughs and questions about past decisions."
-tools: Read, Glob, Grep, Bash
+tools: Read, Glob, Grep, Bash, code_graph
 skills:
   - trace-the-code
   - ask-the-record

@@ -71,6 +71,7 @@ async function setup(worktree = true, files: Record<string, string> = {}, shared
   const server = await startCorralServer({
     workspace,
     worktreeRoot: copies,
+    proofAuthDirectory: join(root, 'private-auth'),
     bootstrapToken: token,
     allowSharedDevelopment: shared,
     ...{
@@ -3028,3 +3029,225 @@ it('records the approval at consent separately from the effective review when ea
   });
   expect(await s.ws.decisions(s.sessionId)).toEqual([]);
 });
+
+it('previews the entire file-to-directory transition as conflicting before writing anything', async () => {
+  const s = await setup();
+  const run = await s.finishRun(() => {
+    rmSync(join(s.copy, 'base.txt'));
+    mkdirSync(join(s.copy, 'base.txt'));
+    writeFileSync(join(s.copy, 'base.txt', 'inside'), 'nested\n');
+  });
+  const files = [
+    { path: 'base.txt', outcome: 'conflict', reason: 'unsupported' },
+    { path: 'base.txt/inside', outcome: 'conflict', reason: 'unsupported' },
+  ];
+  expect((await (await s.preview(run)).json()).files).toMatchObject(files);
+  expect((await (await s.get('/integration-plan')).json()).files).toMatchObject(files);
+  const applied = await (await s.apply(await s.command(run))).json();
+  expect(applied).toMatchObject({ state: 'conflict', beforeCheckpointId: null });
+  expect(readFileSync(join(s.original, 'base.txt'), 'utf8')).toBe('initial\n');
+});
+
+async function privateCaptureFixture(guard?: string) {
+  const s = await setup(true, {
+    'server.cjs': `const guard=${JSON.stringify(guard ?? '')};
+async function serve(){
+ if(guard)await fetch(guard+'/ready');
+ require('node:http').createServer(async(req,res)=>{
+  if(req.headers.cookie!=='fixture=synthetic-session-marker' || req.headers['x-corral-preview'])return res.writeHead(302,{location:'/login'}).end();
+  if(guard)await fetch(guard+'/received');
+  res.setHeader('content-type','text/html').end('<h1>Test account</h1><button>Sign out</button>');
+ }).listen(Number(process.env.PORT),process.env.HOST); } serve();`,
+  });
+  await s.harness.saveProjectTools(
+    'default',
+    (await s.harness.projectTools('default'))?.revision ?? 0,
+    {
+      checks: [],
+      lspServers: [],
+      previewServices: [{ id: 'serve', command: 'node server.cjs' }],
+      visualScenarios: [
+        {
+          scenarioId: 'local',
+          revision: 1,
+          name: 'Test account',
+          serviceCommandId: 'serve',
+          route: '/',
+          themes: ['light'],
+          viewports: [{ width: 400, height: 160, label: 'Test' }],
+          readiness: { kind: 'text', value: 'Test account', timeoutMs: 4000 },
+        },
+      ],
+    },
+  );
+  const tree = await s.ws.worktree(s.sessionId);
+  assert(tree);
+  const selection = {
+    projectId: 'default',
+    sessionId: s.sessionId,
+    scenarioId: 'local',
+    scenarioRevision: 1,
+    bindingId: tree.bindingId,
+    copyGeneration: tree.copyGeneration,
+    origin: 'http://localhost:4183',
+    cookies: ['fixture'],
+    localStorage: [],
+    indexedDB: [],
+    signedInText: 'Sign out',
+  };
+  const storageState = {
+    cookies: [
+      {
+        name: 'fixture',
+        value: 'synthetic-session-marker',
+        domain: 'localhost',
+        expires: -1,
+        path: '/',
+        secure: false,
+        httpOnly: true,
+        sameSite: 'Lax',
+      },
+    ],
+    origins: [],
+  };
+  const save = (patch: Record<string, unknown> = {}) =>
+    s.server.saveProofAuthState({ selection, source: { kind: 'page' }, storageState, ...patch });
+  return { ...s, selection, storageState, save };
+}
+it('accepts sign-in data only on the host and checks project, lease, selection, profile, tree and revision before use', async () => {
+  const s = await privateCaptureFixture();
+  const { selection, storageState } = s;
+  for (const wrong of [
+    { projectId: 'other' },
+    { copyGeneration: 9 },
+    { scenarioRevision: 2 },
+    { bindingId: 'other' },
+    { cookies: ['missing'] },
+    { origin: 'http://127.0.0.2:4183' },
+    { origin: s.server.url },
+  ]) {
+    await expect(s.save({ selection: { ...selection, ...wrong } })).rejects.toThrow(
+      /^Test sign-in unavailable$/,
+    );
+  }
+  await expect(
+    s.save({ source: { kind: 'managed', leaseId: 'missing', viewerId: 'one', expectedEpoch: 1 } }),
+  ).rejects.toThrow(/^Test sign-in unavailable$/);
+  const saved = await s.save();
+  const brief = await s.ws.proofBrief(s.sessionId);
+  expect(brief.authProfiles).toEqual([saved]);
+  expect(JSON.stringify(brief)).not.toContain('synthetic-session-marker');
+  expect(JSON.stringify(brief)).not.toContain('Sign out');
+  const authState = {
+    baseTree: brief.baseTree,
+    headTree: brief.headTree,
+    profileId: saved.profileId,
+  };
+  const raw = await s.post(s.base + '/proof-brief/capture', {
+    scenarioId: 'local',
+    authState: { ...authState, storageState },
+  });
+  expect(raw.ok).toBe(false);
+  expect(await raw.text()).not.toContain('synthetic-session-marker');
+  for (const patch of [{ profileId: 'missing' }, { headTree: 'e'.repeat(40) }]) {
+    expect(
+      await s.ws.captureProofBrief(s.sessionId, 'local', undefined, { ...authState, ...patch }),
+    ).toMatchObject({ pairs: [], provenance: { kind: 'unavailable', reason: 'auth_unavailable' } });
+  }
+  const fresh = await s.save();
+  await expect(s.ws.forgetProofSignIn(s.sessionId, 'local', saved.profileId)).rejects.toThrow();
+  expect((await s.ws.proofBrief(s.sessionId)).authProfiles).toEqual([fresh]);
+  await s.ws.forgetProofSignIn(s.sessionId, 'local', fresh.profileId);
+  expect((await s.ws.proofBrief(s.sessionId)).authProfiles ?? []).toEqual([]);
+  expect(s.count('proof_captures')).toBe(0);
+  expect(
+    readFileSync(join(s.workspace, '.corral', 'corral.db')).includes('synthetic-session-marker'),
+  ).toBe(false);
+});
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'uses a host-bound test sign-in for a real private Base and Head pair through the authenticated local API',
+  async () => {
+    const s = await privateCaptureFixture();
+    const saved = await s.save();
+    const { baseTree, headTree } = await s.ws.proofBrief(s.sessionId);
+    const block = await s.ws.captureProofBrief(s.sessionId, 'local', undefined, {
+      profileId: saved.profileId,
+      baseTree,
+      headTree,
+    });
+    expect(block).toMatchObject({
+      private: true,
+      provenance: { kind: 'observed' },
+      pairs: [{ private: true, baseTree, headTree }],
+    });
+    const stored = await s.ws.proofBrief(s.sessionId);
+    expect(stored.visualCompare.pairs).toHaveLength(1);
+    expect(JSON.stringify(stored)).not.toContain('synthetic-session-marker');
+    const [pair] = block.pairs;
+    assert(pair);
+    for (const side of [pair.base, pair.head]) {
+      const url = s.ws.proofCaptureImageUrl(s.sessionId, side.captureId);
+      expect((await fetch(url)).ok).toBe(false);
+      const response = await s.call(url);
+      expect(response.headers.get('cache-control')).toContain('private');
+      expect(response.headers.get('content-type')).toContain('image/png');
+      expect((await response.arrayBuffer()).byteLength).toBeGreaterThan(120);
+      expect(
+        existsSync(
+          join(
+            s.workspace,
+            '.corral',
+            'proof-brief',
+            'images',
+            hash(s.sessionId),
+            side.captureId + '.png',
+          ),
+        ),
+      ).toBe(false);
+    }
+    await s.ws.forgetProofSignIn(s.sessionId, 'local', saved.profileId);
+    expect((await s.ws.proofBrief(s.sessionId)).visualCompare.pairs[0]?.private).toBe(true);
+  },
+);
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'revoking a test sign-in during service startup withholds even the first signed-in request',
+  async () => {
+    const { createServer } = await import('node:http');
+    let received = 0,
+      cleared = false;
+    let forget!: () => Promise<void>;
+    const gate = createServer(async (req, res) => {
+      if (req.url === '/ready') {
+        await forget();
+        cleared = true;
+      }
+      if (req.url === '/received') received++;
+      res.end();
+    });
+    await new Promise<void>((ok) => gate.listen(0, '127.0.0.1', ok));
+    try {
+      const s = await privateCaptureFixture(
+        'http://127.0.0.1:' + (gate.address() as { port: number }).port,
+      );
+      const { profileId } = await s.save();
+      const { baseTree, headTree } = await s.ws.proofBrief(s.sessionId);
+      forget = () => s.ws.forgetProofSignIn(s.sessionId, 'local', profileId);
+      const outcome = await s.ws.captureProofBrief(s.sessionId, 'local', undefined, {
+        profileId,
+        baseTree,
+        headTree,
+      });
+      expect(cleared).toBe(true);
+      expect(received).toBe(0);
+      expect(outcome).toMatchObject({
+        pairs: [],
+        provenance: { kind: 'unavailable', reason: 'auth_unavailable' },
+      });
+    } finally {
+      gate.closeAllConnections();
+      await new Promise<void>((ok) => gate.close(() => ok()));
+    }
+  },
+);

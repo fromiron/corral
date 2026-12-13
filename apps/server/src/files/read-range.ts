@@ -40,6 +40,8 @@ export function piLineRange(text: string, offset: number, limit: number) {
     start = next + 1;
   }
   let end = start,
+    shownEnd = start,
+    count = 0,
     bytes = 0;
   for (let i = 0; i < Math.min(2000, limit) && end < text.length; i++) {
     const next = text.indexOf('\n', end);
@@ -49,7 +51,34 @@ export function piLineRange(text: string, offset: number, limit: number) {
         throw new ToolRefusal('LIMIT_REACHED', 'the requested line exceeds the read size limit');
       break;
     }
+    shownEnd = next < 0 ? text.length : next;
     end = next < 0 ? text.length : next + 1;
+    count++;
   }
-  return { start, end };
+  let totalLines = 1;
+  for (let newline = text.indexOf('\n'); newline !== -1; newline = text.indexOf('\n', newline + 1))
+    totalLines++;
+  if (
+    end === text.length &&
+    offset + count <= totalLines &&
+    count < Math.min(limit, 2000) &&
+    bytes < 50 * 1024
+  ) {
+    shownEnd = end;
+    count++;
+  }
+  const endLine = offset + count - 1;
+  const truncated = endLine < totalLines;
+  return {
+    start,
+    end,
+    readPage: {
+      text: text.slice(start, shownEnd),
+      startLine: offset,
+      endLine,
+      totalLines,
+      truncated,
+      ...(truncated ? { nextOffset: endLine + 1 } : {}),
+    },
+  };
 }

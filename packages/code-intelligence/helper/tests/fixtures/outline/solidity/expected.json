@@ -1,0 +1,114 @@
+[
+  {
+    "name": "./LibMath.sol",
+    "symbolType": "module",
+    "isImport": true,
+    "isExported": false,
+    "corralKind": "import"
+  },
+  {
+    "name": "forge-std/Test.sol",
+    "symbolType": "module",
+    "isImport": true,
+    "isExported": false,
+    "corralKind": "import"
+  },
+  {
+    "name": "Point",
+    "symbolType": "struct",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "struct"
+  },
+  {
+    "name": "Kind",
+    "symbolType": "enum",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "enum"
+  },
+  {
+    "name": "freeAdd",
+    "symbolType": "function",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  },
+  {
+    "name": "IVault",
+    "symbolType": "interface",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "interface"
+  },
+  {
+    "name": "Deposited",
+    "symbolType": "event",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "event"
+  },
+  {
+    "name": "deposit",
+    "symbolType": "method",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  },
+  {
+    "name": "LibMath",
+    "symbolType": "class",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "library"
+  },
+  {
+    "name": "add",
+    "symbolType": "method",
+    "isImport": false,
+    "isExported": false,
+    "corralKind": "function"
+  },
+  {
+    "name": "Vault",
+    "symbolType": "class",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "contract"
+  },
+  {
+    "name": "Status",
+    "symbolType": "enum",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "enum"
+  },
+  {
+    "name": "Position",
+    "symbolType": "struct",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "struct"
+  },
+  {
+    "name": "Deposited",
+    "symbolType": "event",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "event"
+  },
+  {
+    "name": "deposit",
+    "symbolType": "method",
+    "isImport": false,
+    "isExported": true,
+    "corralKind": "function"
+  },
+  {
+    "name": "_hidden",
+    "symbolType": "method",
+    "isImport": false,
+    "isExported": false,
+    "corralKind": "function"
+  }
+]

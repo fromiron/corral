@@ -1,7 +1,7 @@
 ---
 name: investigator
 description: "Finds out what is happening and why by reproducing, measuring and tracing, and does not fix it. Use for defects, regressions, slow paths and behavior nobody can explain."
-tools: Read, Glob, Grep, Bash
+tools: Read, Glob, Grep, Bash, code_graph
 skills:
   - root-cause
   - measure-first
