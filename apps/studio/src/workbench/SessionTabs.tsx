@@ -12,7 +12,7 @@ import {
   Tooltip,
   tabStripList,
 } from '@corral/react/components';
-import { ChevronDown, MessageCircle, Pin, Users, X } from '@corral/react/icons';
+import { ChevronDown, MessageCircle, Pin, Rows3, Users, X } from '@corral/react/icons';
 import { Link, useNavigate, useRouter } from '@tanstack/react-router';
 import {
   Fragment,
@@ -218,9 +218,11 @@ export function useSessionTabs(
 function reveal(strip: HTMLElement, item: HTMLElement) {
   const outer = strip.getBoundingClientRect(),
     inner = item.getBoundingClientRect();
-  const inset = Math.min(16, Math.max(0, (outer.width - inner.width) / 2));
+  const trailing = strip.querySelector<HTMLElement>('[data-tab-trailing]')?.offsetWidth ?? 0;
+  const rightEdge = outer.right - trailing;
+  const inset = Math.min(16, Math.max(0, (rightEdge - outer.left - inner.width) / 2));
   if (inner.left < outer.left + inset) strip.scrollLeft += inner.left - outer.left - inset;
-  else if (inner.right > outer.right - inset) strip.scrollLeft += inner.right - outer.right + inset;
+  else if (inner.right > rightEdge - inset) strip.scrollLeft += inner.right - rightEdge + inset;
 }
 
 export const SessionTabs = memo(function SessionTabs({
@@ -245,6 +247,7 @@ export const SessionTabs = memo(function SessionTabs({
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const groups = useMemo(() => groupTabsByProject(tabs, activeId), [tabs, activeId]);
   const mixed = groups.length > 1;
+  const grouped = mixed || Boolean(inline?.projectSwitcher);
   const singleInline = Boolean(inline && tabs.length === 1 && tabs[0]?.sessionId === activeId);
   const inTopbar = Boolean(inline || inlineBar);
   const isCollapsed = (group: TabGroup) => !group.hasActive && Boolean(collapsed[group.projectId]);
@@ -351,18 +354,21 @@ export const SessionTabs = memo(function SessionTabs({
           aria-current={active ? 'page' : undefined}
           tabIndex={tab === target ? 0 : -1}
           className={cn(
-            'min-w-0 gap-1.5 rounded-full text-ui',
-            inlineActive ? 'pl-2.5 pr-1' : 'pl-2.5 pr-1.5',
-            singleInline ? 'max-w-full' : inlineActive ? 'max-w-60' : 'max-w-44',
+            'min-w-0 max-w-48 gap-1.5 rounded-full pl-2.5 pr-1.5 text-ui',
             active ? 'text-foreground' : 'text-muted-foreground',
           )}
           style={{
             fontVariationSettings: active ? fontWeights.semibold : fontWeights.normal,
           }}
         >
-          {inlineActive ? null : <Icon aria-hidden="true" />}
-          <span data-crumb-label={inlineActive ? '' : undefined} className="min-w-0 truncate">
-            {title}
+          <Icon aria-hidden="true" />
+          <span className="session-tab-label" data-label={title}>
+            <span
+              data-crumb-label={inlineActive ? '' : undefined}
+              className="col-start-1 row-start-1 min-w-0 truncate"
+            >
+              {title}
+            </span>
           </span>
         </Button>
       </Tooltip>
@@ -371,24 +377,17 @@ export const SessionTabs = memo(function SessionTabs({
       <div
         key={tab.sessionId}
         data-selected={active ? '' : undefined}
-        data-crumb={inlineActive && !singleInline ? 'current' : undefined}
+        data-crumb={inlineActive ? 'current' : undefined}
         className={cn(
           'flex min-w-0 items-center gap-0.5 rounded-full pr-1 transition-colors duration-(--duration-fast)',
-          !singleInline && 'shrink-0',
-          active
-            ? singleInline
-              ? 'bg-muted dark:bg-surface-3'
-              : 'bg-surface-4 shadow-surface-2'
-            : 'hover:bg-hover',
+          singleInline ? 'max-w-64' : 'shrink-0',
+          active ? 'bg-surface-4 shadow-surface-2' : 'hover:bg-hover',
         )}
       >
         {inlineActive && inline ? (
-          <>
-            <h2 className="flex min-w-0 max-w-60" aria-label={title}>
-              {link}
-            </h2>
-            {inline.switcher}
-          </>
+          <h2 className="flex min-w-0" aria-label={title}>
+            {link}
+          </h2>
         ) : (
           link
         )}
@@ -430,15 +429,11 @@ export const SessionTabs = memo(function SessionTabs({
   };
   return (
     <div
-      data-crumb={singleInline ? 'current' : undefined}
+      data-topbar-single-tab={singleInline ? '' : undefined}
       data-topbar-tabs={inTopbar && !singleInline ? '' : undefined}
       className={cn(
         'flex min-w-0 items-center',
-        singleInline
-          ? 'max-w-80'
-          : inTopbar
-            ? 'min-w-0 flex-1'
-            : 'shrink-0 border-b border-border/50',
+        inTopbar ? 'min-w-0 flex-1' : 'shrink-0 border-b border-border/50',
       )}
     >
       <nav
@@ -447,14 +442,11 @@ export const SessionTabs = memo(function SessionTabs({
         aria-description={t('keys')}
         className={cn(
           'flex min-w-0 items-center gap-1.5',
-          !singleInline && [
-            tabStripList,
-            'overscroll-x-contain',
-            inTopbar ? 'px-1 py-1.5' : 'flex-1 px-2 py-1',
-          ],
+          !singleInline && [tabStripList, 'overscroll-x-contain'],
+          inTopbar ? 'px-1 py-1.5' : 'flex-1 px-2 py-1',
         )}
       >
-        {mixed ? (
+        {grouped ? (
           groups.map((group) => {
             const folded = isCollapsed(group);
             const activeProject = group.hasActive && Boolean(inline?.projectSwitcher);
@@ -468,7 +460,8 @@ export const SessionTabs = memo(function SessionTabs({
                 data-project-group={group.projectId}
                 data-active-group={group.hasActive ? '' : undefined}
                 className={cn(
-                  'flex shrink-0 items-center gap-0.5 rounded-full p-0.5 ring-1 ring-inset transition-colors duration-(--duration-fast)',
+                  'flex items-center gap-0.5 rounded-full p-0.5 ring-1 ring-inset transition-colors duration-(--duration-fast)',
+                  singleInline ? 'min-w-0' : 'shrink-0',
                   group.hasActive
                     ? 'bg-muted ring-border/40 dark:bg-background dark:ring-border/60'
                     : 'bg-muted/75 ring-border/30 dark:bg-background/70 dark:ring-border/45',
@@ -484,10 +477,7 @@ export const SessionTabs = memo(function SessionTabs({
                       data-project-group-toggle={group.projectId}
                       aria-expanded={!folded}
                       aria-label={groupAction}
-                      className={cn(
-                        'h-7 max-w-36 shrink-0 gap-1.5 rounded-full text-caption text-muted-foreground hover:text-foreground',
-                        folded ? 'pl-2.5 pr-1.5' : 'pl-2.5 pr-2',
-                      )}
+                      className="h-7 max-w-36 shrink-0 gap-1 rounded-full pl-2.5 pr-1.5 text-caption text-muted-foreground hover:text-foreground"
                       style={{ fontVariationSettings: fontWeights.semibold }}
                       onClick={() =>
                         setCollapsed((current) => ({
@@ -505,6 +495,13 @@ export const SessionTabs = memo(function SessionTabs({
                           {group.tabs.length}
                         </span>
                       ) : null}
+                      <ChevronDown
+                        aria-hidden="true"
+                        className={cn(
+                          'size-3.5 shrink-0 text-muted-foreground transition-transform duration-(--duration-fast)',
+                          folded && '-rotate-90',
+                        )}
+                      />
                     </Button>
                   </Tooltip>
                 )}
@@ -532,13 +529,24 @@ export const SessionTabs = memo(function SessionTabs({
               </div>
             );
           })
-        ) : singleInline ? (
-          visibleTabs.map((tab, index) => renderTab(tab, index))
         ) : (
-          <div className="flex shrink-0 items-center gap-0.5 rounded-full bg-muted p-0.5 ring-1 ring-inset ring-border/40 dark:bg-background dark:ring-border/60">
+          <div
+            className={cn(
+              'flex items-center gap-0.5 rounded-full bg-muted p-0.5 ring-1 ring-inset ring-border/40 dark:bg-background dark:ring-border/60',
+              singleInline ? 'min-w-0' : 'shrink-0',
+            )}
+          >
             {visibleTabs.map((tab, index) => renderTab(tab, index))}
           </div>
         )}
+        {inline?.switcher ? (
+          <div
+            data-tab-trailing=""
+            className="sticky right-0 flex shrink-0 items-center rounded-full bg-muted p-0.5 ring-1 ring-inset ring-border/40 dark:bg-background dark:ring-border/60"
+          >
+            {inline.switcher}
+          </div>
+        ) : null}
       </nav>
       {!singleInline && (overflow || hasCollapsed) ? (
         <Menu>
@@ -553,7 +561,7 @@ export const SessionTabs = memo(function SessionTabs({
                 />
               }
             >
-              <ChevronDown aria-hidden="true" />
+              <Rows3 aria-hidden="true" className="size-3.5 text-muted-foreground" />
             </MenuTrigger>
           </Tooltip>
           <MenuPopup aria-label={t('all')} align="end" className="min-w-56 max-w-80">

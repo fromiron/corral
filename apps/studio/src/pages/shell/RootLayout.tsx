@@ -390,8 +390,7 @@ function RootFrame() {
       conversations.bar.activeId &&
       conversations.bar.tabs.some((tab) => tab.sessionId === conversations.bar.activeId),
   );
-  const mixedTabs = new Set(conversations.bar.tabs.map((tab) => tab.projectId)).size > 1;
-  const inlineTabStrip = activeSessionTab && conversations.bar.tabs.length > 1;
+  const inlineTabStrip = activeSessionTab;
   const desktopSideTabs = !narrow && !activeSessionTab && conversations.bar.tabs.length > 0;
   const navigation = useMemo(
     () => ({ ...sidebar, recent: conversations.recent }),
@@ -543,7 +542,7 @@ function RootFrame() {
                     }
                     parentSessionId={data?.session?.parentSessionId}
                     inlineTabStrip={inlineTabStrip}
-                    ownsProjectCrumb={activeSessionTab && mixedTabs}
+                    ownsProjectCrumb={activeSessionTab}
                     sessionTab={
                       activeSessionTab
                         ? ({ switcher, projectSwitcher, parentCrumb }) => (
@@ -553,8 +552,8 @@ function RootFrame() {
                               inline={{
                                 title: pageTitle,
                                 switcher,
-                                projectSwitcher: mixedTabs ? projectSwitcher : undefined,
-                                parentCrumb: mixedTabs ? parentCrumb : undefined,
+                                projectSwitcher,
+                                parentCrumb,
                               }}
                             />
                           )

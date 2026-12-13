@@ -257,17 +257,17 @@ function ProjectSwitcher({
               data-crumb="project"
               // A project name is never cut mid-word to make room: the session name gives first.
               className={cn(
-                'max-w-52 shrink-0 gap-1',
-                pill ? 'rounded-full pl-2.5 pr-1.5 text-caption' : 'px-2',
+                'shrink-0 gap-1',
+                pill ? 'h-7 max-w-36 rounded-full pl-2.5 pr-1.5 text-caption' : 'max-w-52 px-2',
               )}
               style={pill ? { fontVariationSettings: fontWeights.semibold } : undefined}
             />
           }
         >
-          <span data-crumb-label="" className="truncate">
+          <span data-crumb-label="" className="min-w-0 truncate">
             {name}
           </span>
-          <ChevronDown className="size-3.5 text-muted-foreground" />
+          <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
         </MenuTrigger>
       )}
       <MenuPopup align="start" className="min-w-56">

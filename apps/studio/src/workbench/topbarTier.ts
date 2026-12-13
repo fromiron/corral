@@ -116,6 +116,18 @@ function tabsWidth(node: HTMLElement, room: PathRoom) {
   return Math.min(full, minimum);
 }
 
+function singleTabWidth(node: HTMLElement, room: PathRoom) {
+  const nav = node.querySelector<HTMLElement>('nav');
+  const project = node.querySelector<HTMLElement>('[data-crumb="project"]');
+  const current = node.querySelector<HTMLElement>('[data-crumb="current"]');
+  const container = nav ?? node;
+  if (!current) return container.offsetWidth;
+  let desired = container.offsetWidth;
+  if (project) desired += crumbWidth(project, room) - project.offsetWidth;
+  desired += crumbWidth(current, room) - current.offsetWidth;
+  return Math.max(0, desired);
+}
+
 function rowWidth(items: readonly number[], gap: number) {
   return items.reduce((total, width) => total + width, 0) + gap * Math.max(0, items.length - 1);
 }
@@ -153,9 +165,11 @@ export function measureTopbar(bar: HTMLElement, layout: TopbarLayout): number {
       boxes(child).map((item) =>
         item.hasAttribute('data-topbar-tabs')
           ? tabsWidth(item, layout.path)
-          : item.dataset.crumb
-            ? crumbWidth(item, layout.path)
-            : item.offsetWidth,
+          : item.hasAttribute('data-topbar-single-tab')
+            ? singleTabWidth(item, layout.path)
+            : item.dataset.crumb
+              ? crumbWidth(item, layout.path)
+              : item.offsetWidth,
       ),
       pathGap,
     );

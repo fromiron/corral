@@ -220,3 +220,114 @@ it('keeps single-project tabs flat without project group capsules', async () => 
   expect(container.querySelectorAll('a[data-session-tab]')).toHaveLength(2);
   expect(container.querySelector('h2')?.textContent).toContain('Recent');
 });
+
+it('keeps active and inactive tab anatomy invariant and parks the conversation switcher outside tab pills', async () => {
+  const tabs = [
+    tab('s1', 'alpha', 'Alpha', 'Meeting', true, true),
+    tab('s2', 'beta', 'Beta', 'Design review', true),
+  ];
+  const { container, rerender } = await mount({
+    tabs,
+    activeId: 's2',
+    remove: vi.fn(),
+    pending: null,
+    togglePin: vi.fn(async () => {}),
+    desktop: true,
+    inline: {
+      title: 'Design review',
+      switcher: <button type="button" aria-label="Switch conversation" />,
+      projectSwitcher: (
+        <button type="button" data-crumb="project" aria-label="Switch project: Beta">
+          Beta
+        </button>
+      ),
+    },
+  });
+
+  const checkInvariants = (activeId: string, inactiveProject: string) => {
+    const nav = container.querySelector('nav[aria-label="Session tabs"]');
+    const switcher = nav?.querySelector('button[aria-label="Switch conversation"]');
+    expect(switcher).not.toBeNull();
+    expect(switcher?.closest('[data-tab-trailing]')).not.toBeNull();
+    expect(switcher?.closest('[data-selected]')).toBeNull();
+
+    const links = [...container.querySelectorAll<HTMLAnchorElement>('a[data-session-tab]')];
+    expect(links).toHaveLength(2);
+    for (const link of links) {
+      expect(link.querySelector('svg')).not.toBeNull();
+      expect(link.className).toContain('max-w-48');
+      expect(link.querySelector('.session-tab-label')?.getAttribute('data-label')).toBe(
+        link.textContent,
+      );
+    }
+    const activeLink = container.querySelector(`a[data-session-tab="${activeId}"]`);
+    expect(activeLink?.getAttribute('aria-current')).toBe('page');
+    const toggle = container.querySelector(`[data-project-group-toggle="${inactiveProject}"]`);
+    expect(toggle?.querySelector('svg')).not.toBeNull();
+  };
+
+  checkInvariants('s2', 'alpha');
+
+  await rerender({
+    tabs,
+    activeId: 's1',
+    remove: vi.fn(),
+    pending: null,
+    togglePin: vi.fn(async () => {}),
+    desktop: true,
+    inline: {
+      title: 'Meeting',
+      switcher: <button type="button" aria-label="Switch conversation" />,
+      projectSwitcher: (
+        <button type="button" data-crumb="project" aria-label="Switch project: Alpha">
+          Alpha
+        </button>
+      ),
+    },
+  });
+
+  checkInvariants('s1', 'beta');
+});
+
+it('keeps single-project desktop inline tabs in a project capsule across 1-tab and multi-tab states', async () => {
+  const one = [tab('s1', 'alpha', 'Alpha', 'Meeting', true, true)];
+  const two = [...one, tab('s2', 'alpha', 'Alpha', 'Notes', false)];
+  const inline = {
+    title: 'Meeting',
+    switcher: <button type="button" aria-label="Switch conversation" />,
+    projectSwitcher: (
+      <button type="button" data-crumb="project" aria-label="Switch project: Alpha">
+        Alpha
+      </button>
+    ),
+  };
+  const { container, rerender } = await mount({
+    tabs: one,
+    activeId: 's1',
+    remove: vi.fn(),
+    pending: null,
+    togglePin: vi.fn(async () => {}),
+    desktop: true,
+    inline,
+  });
+
+  expect(container.querySelectorAll('[data-project-group="alpha"]')).toHaveLength(1);
+  expect(container.querySelector('[data-topbar-single-tab]')).not.toBeNull();
+  expect(
+    container.querySelector('[data-project-group="alpha"] [data-crumb="project"]'),
+  ).not.toBeNull();
+
+  await rerender({
+    tabs: two,
+    activeId: 's2',
+    remove: vi.fn(),
+    pending: null,
+    togglePin: vi.fn(async () => {}),
+    desktop: true,
+    inline: { ...inline, title: 'Notes' },
+  });
+
+  expect(container.querySelectorAll('[data-project-group="alpha"]')).toHaveLength(1);
+  expect(container.querySelector('[data-topbar-tabs]')).not.toBeNull();
+  expect(container.querySelectorAll('a[data-session-tab]')).toHaveLength(2);
+});
