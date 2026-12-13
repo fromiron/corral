@@ -117,7 +117,7 @@ export function TopbarPath({
           : n(outside[1])}
     </PathCrumb>
   ) : (
-    <ProjectSwitcher projects={projects} projectId={projectId} />
+    <ProjectSwitcher projects={projects} projectId={projectId} pill={ownsProjectCrumb} />
   );
   const parentCrumb =
     sessionId && projectId && parent ? (
@@ -215,9 +215,11 @@ function ParentCrumb({
 function ProjectSwitcher({
   projects,
   projectId,
+  pill = false,
 }: {
   projects: ProjectSummary[];
   projectId?: string | undefined;
+  pill?: boolean;
 }) {
   const t = useTranslations('Projects');
   const n = useTranslations('Navigation');
@@ -238,7 +240,7 @@ function ProjectSwitcher({
                 size="icon-compact"
                 aria-label={n('switchProject', { name })}
                 data-crumb="project"
-                className="shrink-0"
+                className={cn('shrink-0', pill && 'rounded-full')}
               />
             }
           >
@@ -254,7 +256,11 @@ function ProjectSwitcher({
               aria-label={n('switchProject', { name })}
               data-crumb="project"
               // A project name is never cut mid-word to make room: the session name gives first.
-              className="max-w-52 shrink-0 gap-1 px-2"
+              className={cn(
+                'max-w-52 shrink-0 gap-1',
+                pill ? 'rounded-full pl-2.5 pr-1.5 text-caption' : 'px-2',
+              )}
+              style={pill ? { fontVariationSettings: fontWeights.semibold } : undefined}
             />
           }
         >

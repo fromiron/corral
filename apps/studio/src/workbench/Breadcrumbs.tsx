@@ -70,7 +70,7 @@ export const SessionMenu = memo(function SessionMenu({
               <Button
                 variant="ghost"
                 size="icon-compact"
-                className="size-6 shrink-0"
+                className="size-6 shrink-0 rounded-full"
                 aria-label={n('switchSession')}
               />
             }

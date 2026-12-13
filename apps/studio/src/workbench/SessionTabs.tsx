@@ -351,7 +351,8 @@ export const SessionTabs = memo(function SessionTabs({
           aria-current={active ? 'page' : undefined}
           tabIndex={tab === target ? 0 : -1}
           className={cn(
-            'min-w-0 gap-1.5 px-2 text-ui',
+            'min-w-0 gap-1.5 rounded-full text-ui',
+            inlineActive ? 'pl-2.5 pr-1' : 'pl-2.5 pr-1.5',
             singleInline ? 'max-w-full' : inlineActive ? 'max-w-60' : 'max-w-44',
             active ? 'text-foreground' : 'text-muted-foreground',
           )}
@@ -372,9 +373,13 @@ export const SessionTabs = memo(function SessionTabs({
         data-selected={active ? '' : undefined}
         data-crumb={inlineActive && !singleInline ? 'current' : undefined}
         className={cn(
-          'flex min-w-0 items-center gap-0.5 rounded-lg pr-1',
+          'flex min-w-0 items-center gap-0.5 rounded-full pr-1 transition-colors duration-(--duration-fast)',
           !singleInline && 'shrink-0',
-          active ? 'bg-foreground/[0.08]' : 'hover:bg-hover',
+          active
+            ? singleInline
+              ? 'bg-muted dark:bg-surface-3'
+              : 'bg-surface-4 shadow-surface-2'
+            : 'hover:bg-hover',
         )}
       >
         {inlineActive && inline ? (
@@ -392,7 +397,7 @@ export const SessionTabs = memo(function SessionTabs({
             size="icon-compact"
             variant="ghost"
             className={cn(
-              'size-6 shrink-0',
+              'size-6 shrink-0 rounded-full',
               tab.pinned ? 'text-foreground' : 'text-muted-foreground',
             )}
             aria-label={pinLabel}
@@ -409,7 +414,7 @@ export const SessionTabs = memo(function SessionTabs({
           <Button
             size="icon-compact"
             variant="ghost"
-            className="size-6 shrink-0 text-muted-foreground"
+            className="size-6 shrink-0 rounded-full text-muted-foreground"
             aria-label={closeLabel}
             aria-disabled={pending !== null}
             title={closeLabel}
@@ -449,85 +454,91 @@ export const SessionTabs = memo(function SessionTabs({
           ],
         )}
       >
-        {mixed
-          ? groups.map((group) => {
-              const folded = isCollapsed(group);
-              const activeProject = group.hasActive && Boolean(inline?.projectSwitcher);
-              const groupAction = t(folded ? 'expandGroup' : 'collapseGroup', {
-                project: group.project,
-                count: group.tabs.length,
-              });
-              return (
-                <div
-                  key={group.projectId}
-                  data-project-group={group.projectId}
-                  data-active-group={group.hasActive ? '' : undefined}
-                  className={cn(
-                    'flex shrink-0 items-center gap-0.5 rounded-lg border p-0.5',
-                    group.hasActive
-                      ? 'border-border bg-foreground/[0.04]'
-                      : 'border-border/50 bg-foreground/[0.025]',
-                  )}
-                >
-                  {activeProject ? (
-                    inline?.projectSwitcher
-                  ) : (
-                    <Tooltip content={groupAction}>
-                      <Button
-                        size="compact"
-                        variant="ghost"
-                        data-project-group-toggle={group.projectId}
-                        aria-expanded={!folded}
-                        aria-label={groupAction}
-                        className="h-7 max-w-32 shrink-0 gap-1 px-1.5 text-caption text-muted-foreground hover:text-foreground"
-                        style={{ fontVariationSettings: fontWeights.semibold }}
-                        onClick={() =>
-                          setCollapsed((current) => ({
-                            ...current,
-                            [group.projectId]: !folded,
-                          }))
-                        }
-                      >
-                        <span className="min-w-0 truncate">{group.project}</span>
-                        {folded ? (
-                          <span
-                            aria-hidden="true"
-                            className="rounded-sm bg-foreground/[0.08] px-1 text-micro text-foreground tabular-nums"
-                          >
-                            {group.tabs.length}
-                          </span>
-                        ) : null}
-                      </Button>
-                    </Tooltip>
-                  )}
-                  {!folded ? (
-                    <>
-                      <span
-                        aria-hidden="true"
-                        className="mx-0.5 h-3.5 w-px shrink-0 bg-border/60"
-                      />
-                      {group.tabs.map((tab) => {
-                        const index = visibleTabs.indexOf(tab);
-                        return (
-                          <Fragment key={tab.sessionId}>
-                            {tab.sessionId === activeId && inline?.parentCrumb ? (
-                              <>
-                                {inline.parentCrumb}
-                                <span aria-hidden="true" className="px-0.5 text-muted-foreground">
-                                  /
-                                </span>
-                              </>
-                            ) : null}
-                            {renderTab(tab, index)}
-                          </Fragment>
-                        );
-                      })}
-                    </>
-                  ) : null}
-                </div>
-              );
-            })
-          : visibleTabs.map((tab, index) => renderTab(tab, index))}
+        {mixed ? (
+          groups.map((group) => {
+            const folded = isCollapsed(group);
+            const activeProject = group.hasActive && Boolean(inline?.projectSwitcher);
+            const groupAction = t(folded ? 'expandGroup' : 'collapseGroup', {
+              project: group.project,
+              count: group.tabs.length,
+            });
+            return (
+              <div
+                key={group.projectId}
+                data-project-group={group.projectId}
+                data-active-group={group.hasActive ? '' : undefined}
+                className={cn(
+                  'flex shrink-0 items-center gap-0.5 rounded-full p-0.5 ring-1 ring-inset transition-colors duration-(--duration-fast)',
+                  group.hasActive
+                    ? 'bg-muted ring-border/40 dark:bg-background dark:ring-border/60'
+                    : 'bg-muted/75 ring-border/30 dark:bg-background/70 dark:ring-border/45',
+                )}
+              >
+                {activeProject ? (
+                  inline?.projectSwitcher
+                ) : (
+                  <Tooltip content={groupAction}>
+                    <Button
+                      size="compact"
+                      variant="ghost"
+                      data-project-group-toggle={group.projectId}
+                      aria-expanded={!folded}
+                      aria-label={groupAction}
+                      className={cn(
+                        'h-7 max-w-36 shrink-0 gap-1.5 rounded-full text-caption text-muted-foreground hover:text-foreground',
+                        folded ? 'pl-2.5 pr-1.5' : 'pl-2.5 pr-2',
+                      )}
+                      style={{ fontVariationSettings: fontWeights.semibold }}
+                      onClick={() =>
+                        setCollapsed((current) => ({
+                          ...current,
+                          [group.projectId]: !folded,
+                        }))
+                      }
+                    >
+                      <span className="min-w-0 truncate">{group.project}</span>
+                      {folded ? (
+                        <span
+                          aria-hidden="true"
+                          className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-surface-4 px-1.5 text-micro text-foreground shadow-surface-2 tabular-nums"
+                        >
+                          {group.tabs.length}
+                        </span>
+                      ) : null}
+                    </Button>
+                  </Tooltip>
+                )}
+                {!folded ? (
+                  <>
+                    <span aria-hidden="true" className="mx-0.5 h-3.5 w-px shrink-0 bg-border/70" />
+                    {group.tabs.map((tab) => {
+                      const index = visibleTabs.indexOf(tab);
+                      return (
+                        <Fragment key={tab.sessionId}>
+                          {tab.sessionId === activeId && inline?.parentCrumb ? (
+                            <>
+                              {inline.parentCrumb}
+                              <span aria-hidden="true" className="px-0.5 text-muted-foreground">
+                                /
+                              </span>
+                            </>
+                          ) : null}
+                          {renderTab(tab, index)}
+                        </Fragment>
+                      );
+                    })}
+                  </>
+                ) : null}
+              </div>
+            );
+          })
+        ) : singleInline ? (
+          visibleTabs.map((tab, index) => renderTab(tab, index))
+        ) : (
+          <div className="flex shrink-0 items-center gap-0.5 rounded-full bg-muted p-0.5 ring-1 ring-inset ring-border/40 dark:bg-background dark:ring-border/60">
+            {visibleTabs.map((tab, index) => renderTab(tab, index))}
+          </div>
+        )}
       </nav>
       {!singleInline && (overflow || hasCollapsed) ? (
         <Menu>
@@ -538,7 +549,7 @@ export const SessionTabs = memo(function SessionTabs({
                   aria-label={t('all')}
                   size="icon-compact"
                   variant="ghost"
-                  className={cn('shrink-0', inTopbar ? 'ml-0.5' : 'mr-1')}
+                  className={cn('shrink-0 rounded-full', inTopbar ? 'ml-0.5' : 'mr-1')}
                 />
               }
             >
