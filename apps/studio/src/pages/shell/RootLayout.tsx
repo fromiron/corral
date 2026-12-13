@@ -159,7 +159,8 @@ function RootFrame() {
         : [],
     );
   }, [sidebar.sessions, sidebar.runs]);
-  const data = useRouterState({ select: (s) => s.matches.at(-1)?.loaderData }) as
+  const match = useRouterState({ select: (s) => s.matches.at(-1) });
+  const data = match?.loaderData as
     | {
         project?: ProjectSummary;
         projectId?: string;
@@ -370,7 +371,7 @@ function RootFrame() {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const [crumbsSlot, setCrumbsSlot] = useState<HTMLElement | null>(null);
   const topbarSlots = useMemo(() => ({ actions: slot, crumbs: crumbsSlot }), [slot, crumbsSlot]);
-  const openSessionId = sessionIdInPath(location.pathname);
+  const openSessionId = sessionIdInPath(match?.pathname ?? '');
   const openSession = useCallback(
     (sessionId: string) => void navigate({ to: '/sessions/$sessionId', params: { sessionId } }),
     [navigate],
@@ -383,15 +384,16 @@ function RootFrame() {
       ? openSessionId
       : undefined,
   );
-  const activeSessionTab = Boolean(
+  const homeProjectId = match?.routeId === '/projects/$projectId' ? projectId : undefined;
+  const inlineProjectTabs = Boolean(
     !narrow &&
       projectId &&
-      pageTitle &&
-      conversations.bar.activeId &&
-      conversations.bar.tabs.some((tab) => tab.sessionId === conversations.bar.activeId),
+      (homeProjectId
+        ? conversations.bar.tabs.some((tab) => tab.projectId === homeProjectId)
+        : pageTitle &&
+          conversations.bar.tabs.some((tab) => tab.sessionId === conversations.bar.activeId)),
   );
-  const inlineTabStrip = activeSessionTab;
-  const desktopSideTabs = !narrow && !activeSessionTab && conversations.bar.tabs.length > 0;
+  const desktopSideTabs = !narrow && !inlineProjectTabs && conversations.bar.tabs.length > 0;
   const navigation = useMemo(
     () => ({ ...sidebar, recent: conversations.recent }),
     [sidebar, conversations.recent],
@@ -534,6 +536,7 @@ function RootFrame() {
                     projects={sidebar.projects}
                     projectId={projectId}
                     project={project}
+                    projectLabelOnly={desktopSideTabs && Boolean(homeProjectId)}
                     pageTitle={pageTitle}
                     sessions={sidebar.sessions}
                     runs={sidebar.runs}
@@ -541,18 +544,16 @@ function RootFrame() {
                       openSessionId && data?.session ? decodeURIComponent(openSessionId) : undefined
                     }
                     parentSessionId={data?.session?.parentSessionId}
-                    inlineTabStrip={inlineTabStrip}
-                    ownsProjectCrumb={activeSessionTab}
                     sessionTab={
-                      activeSessionTab
-                        ? ({ switcher, projectSwitcher, parentCrumb }) => (
+                      inlineProjectTabs
+                        ? ({ switcher, parentCrumb }) => (
                             <SessionTabs
                               {...conversations.bar}
                               desktop
+                              projectId={homeProjectId}
                               inline={{
                                 title: pageTitle,
                                 switcher,
-                                projectSwitcher,
                                 parentCrumb,
                               }}
                             />
@@ -565,7 +566,12 @@ function RootFrame() {
                   {desktopSideTabs ? (
                     <>
                       <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-border/60" />
-                      <SessionTabs {...conversations.bar} desktop inlineBar />
+                      <SessionTabs
+                        {...conversations.bar}
+                        desktop
+                        inlineBar
+                        projectId={homeProjectId}
+                      />
                     </>
                   ) : null}
                   <div

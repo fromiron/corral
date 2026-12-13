@@ -144,18 +144,23 @@ export async function newConversationFromSidebar(page: Page) {
   await expect(page).toHaveURL(/\/sessions\/session_/);
 }
 
-/**
- * Opens a project's workspace: the named project, else the open one, from the top bar's path
- * (its project item is the menu that changes projects; its current entry goes home). A screen
- * outside any project names itself there instead, so the named project opens from the sidebar.
- */
+/** The grouped strip leaves project navigation to the sidebar. Other paths have a picker. */
 export async function openProject(page: Page, name?: string) {
   const switcher = page
     .getByRole('navigation', { name: 'Current location', exact: true })
     .getByRole('button', { name: /^Switch project: / });
-  if (name && !(await switcher.isVisible()))
-    await page.getByTestId('app-sidebar').getByRole('link', { name, exact: true }).first().click();
-  else {
+  if (!(await switcher.isVisible())) {
+    const sidebar = page.getByTestId('app-sidebar');
+    const project = name
+      ? sidebar.getByRole('link', { name, exact: true }).first()
+      : sidebar
+          .locator('[data-sidebar-index]')
+          .filter({
+            has: page.locator('[data-session-row] a[aria-current="page"]'),
+          })
+          .locator('a[data-project-row]');
+    await project.click();
+  } else {
     await switcher.click();
     await (name
       ? page.getByRole('menuitemradio', { name, exact: true })

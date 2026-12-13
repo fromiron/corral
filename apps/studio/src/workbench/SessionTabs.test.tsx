@@ -110,17 +110,17 @@ it('groups multi-project tabs by first-seen project without repeating per-tab pr
     inline: {
       title: 'Current chat',
       switcher: <button type="button" aria-label="Switch conversation" />,
-      projectSwitcher: (
-        <button type="button" data-crumb="project" aria-label="Switch project: Beta">
-          Beta
-        </button>
-      ),
     },
   });
 
   const groups = [...container.querySelectorAll<HTMLElement>('[data-project-group]')];
   expect(groups.map((group) => group.dataset.projectGroup)).toEqual(['alpha', 'beta']);
 
+  const recent = container.querySelector('[data-tab-recent] a');
+  expect(recent?.getAttribute('data-session-tab')).toBe('s4');
+  expect(recent?.closest('[data-project-group]')).toBeNull();
+  expect(container.querySelector('a[data-session-tab]')).toBe(recent);
+  expect(container.querySelector('[data-project-group-toggle]')).toBeNull();
   const alphaLinks = [
     ...(groups[0]?.querySelectorAll<HTMLAnchorElement>('a[data-session-tab]') ?? []),
   ];
@@ -128,16 +128,17 @@ it('groups multi-project tabs by first-seen project without repeating per-tab pr
     ...(groups[1]?.querySelectorAll<HTMLAnchorElement>('a[data-session-tab]') ?? []),
   ];
   expect(alphaLinks.map((a) => a.dataset.sessionTab)).toEqual(['s1', 's3']);
-  expect(betaLinks.map((a) => a.dataset.sessionTab)).toEqual(['s2', 's4']);
+  expect(betaLinks.map((a) => a.dataset.sessionTab)).toEqual(['s2']);
 
   expect(groups[0]?.textContent?.split('Alpha').length).toBe(2);
   expect(groups[1]?.textContent?.split('Beta').length).toBe(2);
-  expect(groups[1]?.querySelector('[data-crumb="project"]')).not.toBeNull();
-  expect(groups[1]?.querySelector('h2')?.textContent).toContain('Current chat');
+  expect(groups[1]?.querySelector('[aria-expanded]')).toBeNull();
+  expect(groups[1]?.querySelector('[data-crumb="project"]')).toBeNull();
+  expect(container.querySelector('h2')?.textContent).toBe('Current chat');
   expect(container.querySelector('[data-topbar-tabs]')).not.toBeNull();
 });
 
-it('collapses and expands an inactive project group while keeping all tabs reachable via Open conversations', async () => {
+it('collapses and expands a narrow strip’s inactive project group while keeping all tabs reachable via Open conversations', async () => {
   const { container, rerender } = await mount({
     tabs: [
       tab('s1', 'alpha', 'Alpha', 'Meeting', true, true),
@@ -148,16 +149,7 @@ it('collapses and expands an inactive project group while keeping all tabs reach
     remove: vi.fn(),
     pending: null,
     togglePin: vi.fn(async () => {}),
-    desktop: true,
-    inline: {
-      title: 'Active chat',
-      switcher: <button type="button" aria-label="Switch conversation" />,
-      projectSwitcher: (
-        <button type="button" data-crumb="project" aria-label="Switch project: Beta">
-          Beta
-        </button>
-      ),
-    },
+    desktop: false,
   });
 
   const toggle = container.querySelector<HTMLButtonElement>('[data-project-group-toggle="alpha"]');
@@ -172,6 +164,12 @@ it('collapses and expands an inactive project group while keeping all tabs reach
   expect(container.querySelector('a[data-session-tab="s3"]')).not.toBeNull();
   expect(container.querySelector('button[aria-label="Open conversations"]')).not.toBeNull();
 
+  await act(async () => toggle?.click());
+  expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+  expect(container.querySelectorAll('a[data-session-tab]')).toHaveLength(3);
+  expect(container.querySelector('button[aria-label="Open conversations"]')).toBeNull();
+  await act(async () => toggle?.click());
+
   // Counterexample: navigating into a session inside a collapsed group always shows that group open.
   await rerender({
     tabs: [
@@ -183,45 +181,53 @@ it('collapses and expands an inactive project group while keeping all tabs reach
     remove: vi.fn(),
     pending: null,
     togglePin: vi.fn(async () => {}),
-    desktop: true,
-    inline: {
-      title: 'Meeting',
-      switcher: <button type="button" aria-label="Switch conversation" />,
-      projectSwitcher: (
-        <button type="button" data-crumb="project" aria-label="Switch project: Alpha">
-          Alpha
-        </button>
-      ),
-    },
+    desktop: false,
   });
 
   expect(container.querySelector('a[data-session-tab="s1"]')).not.toBeNull();
   expect(container.querySelector('a[data-session-tab="s2"]')).not.toBeNull();
+  expect(container.querySelector('[data-project-group-toggle="alpha"]')).toBeNull();
+  expect(container.querySelector('[data-project-group-toggle="beta"]')).not.toBeNull();
 });
 
-it('keeps single-project tabs flat without project group capsules', async () => {
+it('shows available pins from another project when the open project has no tabs', async () => {
+  const { container } = await mount({
+    tabs: [tab('s1', 'alpha', 'Alpha', 'Pinned'), tab('s2', 'alpha', 'Alpha', 'Recent', false)],
+    activeId: undefined,
+    remove: vi.fn(),
+    pending: null,
+    togglePin: vi.fn(async () => {}),
+    inlineBar: true,
+    projectId: 'beta',
+  });
+  expect(container.querySelector('[data-project-group-toggle]')).toBeNull();
+  expect(container.querySelector('[data-project-group="alpha"] a')?.textContent).toBe('Pinned');
+  expect(container.querySelectorAll('a[data-session-tab]')).toHaveLength(2);
+  expect(container.querySelector('a[data-session-tab]')?.textContent).toBe('Recent');
+  expect(container.querySelector('button[aria-label="Open conversations"]')).toBeNull();
+});
+
+it('omits the project heading for one project beside a non-conversation path', async () => {
   const { container } = await mount({
     tabs: [
       tab('s1', 'alpha', 'Alpha', 'Pinned', true),
       tab('s2', 'alpha', 'Alpha', 'Recent', false),
     ],
-    activeId: 's2',
+    activeId: undefined,
     remove: vi.fn(),
     pending: null,
     togglePin: vi.fn(async () => {}),
     desktop: true,
-    inline: {
-      title: 'Recent',
-      switcher: <button type="button" aria-label="Switch conversation" />,
-    },
+    inlineBar: true,
   });
 
   expect(container.querySelectorAll('[data-project-group]')).toHaveLength(0);
   expect(container.querySelectorAll('a[data-session-tab]')).toHaveLength(2);
-  expect(container.querySelector('h2')?.textContent).toContain('Recent');
+  expect(container.querySelector('h2')).toBeNull();
+  expect(container.querySelector('[aria-current="page"]')).toBeNull();
 });
 
-it('keeps active and inactive tab anatomy invariant and parks the conversation switcher outside tab pills', async () => {
+it('keeps one title and a separate conversation picker when the active project changes', async () => {
   const tabs = [
     tab('s1', 'alpha', 'Alpha', 'Meeting', true, true),
     tab('s2', 'beta', 'Beta', 'Design review', true),
@@ -236,11 +242,6 @@ it('keeps active and inactive tab anatomy invariant and parks the conversation s
     inline: {
       title: 'Design review',
       switcher: <button type="button" aria-label="Switch conversation" />,
-      projectSwitcher: (
-        <button type="button" data-crumb="project" aria-label="Switch project: Beta">
-          Beta
-        </button>
-      ),
     },
   });
 
@@ -249,7 +250,12 @@ it('keeps active and inactive tab anatomy invariant and parks the conversation s
     const switcher = nav?.querySelector('button[aria-label="Switch conversation"]');
     expect(switcher).not.toBeNull();
     expect(switcher?.closest('[data-tab-trailing]')).not.toBeNull();
-    expect(switcher?.closest('[data-selected]')).toBeNull();
+    expect(switcher?.closest('[data-project-group]')).toBeNull();
+    expect(nav?.querySelectorAll('h2')).toHaveLength(1);
+    expect(nav?.querySelector('h2 a')?.getAttribute('href')).toBe(`/sessions/${activeId}`);
+    expect(nav?.querySelector('[data-project-group-toggle]')).toBeNull();
+    expect(nav?.querySelector('[data-active-group] [aria-expanded]')).toBeNull();
+    expect(container.querySelector('button[aria-label="Open conversations"]')).toBeNull();
 
     const links = [...container.querySelectorAll<HTMLAnchorElement>('a[data-session-tab]')];
     expect(links).toHaveLength(2);
@@ -261,9 +267,10 @@ it('keeps active and inactive tab anatomy invariant and parks the conversation s
       );
     }
     const activeLink = container.querySelector(`a[data-session-tab="${activeId}"]`);
-    expect(activeLink?.getAttribute('aria-current')).toBe('page');
-    const toggle = container.querySelector(`[data-project-group-toggle="${inactiveProject}"]`);
-    expect(toggle?.querySelector('svg')).not.toBeNull();
+    expect(nav?.querySelectorAll('[data-selected]')).toHaveLength(1);
+    expect(nav?.querySelector('[data-selected] a')).toBe(activeLink);
+    expect(nav?.querySelector('[data-crumb="current"]')).toBe(activeLink);
+    expect(nav?.querySelector(`[data-project-group="${inactiveProject}"] a`)).not.toBeNull();
   };
 
   checkInvariants('s2', 'alpha');
@@ -278,28 +285,18 @@ it('keeps active and inactive tab anatomy invariant and parks the conversation s
     inline: {
       title: 'Meeting',
       switcher: <button type="button" aria-label="Switch conversation" />,
-      projectSwitcher: (
-        <button type="button" data-crumb="project" aria-label="Switch project: Alpha">
-          Alpha
-        </button>
-      ),
     },
   });
 
   checkInvariants('s1', 'beta');
 });
 
-it('keeps single-project desktop inline tabs in a project capsule across 1-tab and multi-tab states', async () => {
+it('keeps a non-interactive project caption before one or several inline tabs', async () => {
   const one = [tab('s1', 'alpha', 'Alpha', 'Meeting', true, true)];
   const two = [...one, tab('s2', 'alpha', 'Alpha', 'Notes', false)];
   const inline = {
     title: 'Meeting',
     switcher: <button type="button" aria-label="Switch conversation" />,
-    projectSwitcher: (
-      <button type="button" data-crumb="project" aria-label="Switch project: Alpha">
-        Alpha
-      </button>
-    ),
   };
   const { container, rerender } = await mount({
     tabs: one,
@@ -313,9 +310,8 @@ it('keeps single-project desktop inline tabs in a project capsule across 1-tab a
 
   expect(container.querySelectorAll('[data-project-group="alpha"]')).toHaveLength(1);
   expect(container.querySelector('[data-topbar-single-tab]')).not.toBeNull();
-  expect(
-    container.querySelector('[data-project-group="alpha"] [data-crumb="project"]'),
-  ).not.toBeNull();
+  expect(container.querySelector('[data-project-group="alpha"]')?.textContent).toBe('AlphaMeeting');
+  expect(container.querySelector('[data-project-group-toggle]')).toBeNull();
 
   await rerender({
     tabs: two,
@@ -330,4 +326,11 @@ it('keeps single-project desktop inline tabs in a project capsule across 1-tab a
   expect(container.querySelectorAll('[data-project-group="alpha"]')).toHaveLength(1);
   expect(container.querySelector('[data-topbar-tabs]')).not.toBeNull();
   expect(container.querySelectorAll('a[data-session-tab]')).toHaveLength(2);
+  expect(container.querySelector('h2')?.textContent).toBe('Notes');
+  expect(container.querySelector('[data-project-group="alpha"]')?.textContent).toBe('AlphaMeeting');
+  expect(container.querySelector('[data-tab-recent]')?.textContent).toBe('Notes');
+  expect(
+    container.querySelector('[data-tab-recent] button[aria-label="Close Notes, Alpha"]'),
+  ).not.toBeNull();
+  expect(container.querySelector('[data-project-group-toggle]')).toBeNull();
 });

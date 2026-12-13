@@ -9,10 +9,13 @@ import {
   MenuRadioGroup,
   MenuRadioItem,
   MenuTrigger,
+  Popover,
+  PopoverPopup,
+  PopoverTrigger,
   Tooltip,
   tabStripList,
 } from '@corral/react/components';
-import { ChevronDown, MessageCircle, Pin, Rows3, Users, X } from '@corral/react/icons';
+import { ChevronDown, Clock3, MessageCircle, Pin, Rows3, Users, X } from '@corral/react/icons';
 import { Link, useNavigate, useRouter } from '@tanstack/react-router';
 import {
   Fragment,
@@ -46,22 +49,25 @@ type TabGroup = {
 export interface InlineSessionTabChrome {
   title: string;
   switcher: ReactNode;
-  projectSwitcher?: ReactNode;
   parentCrumb?: ReactNode;
 }
 
-function groupTabsByProject(tabs: Tab[], activeId: string | undefined): TabGroup[] {
+function groupTabsByProject(tabs: Tab[], projectId: string | undefined): TabGroup[] {
   const groups: TabGroup[] = [];
   const byProject = new Map<string, TabGroup>();
   for (const tab of tabs) {
     let group = byProject.get(tab.projectId);
     if (!group) {
-      group = { projectId: tab.projectId, project: tab.project, tabs: [], hasActive: false };
+      group = {
+        projectId: tab.projectId,
+        project: tab.project,
+        tabs: [],
+        hasActive: tab.projectId === projectId,
+      };
       byProject.set(tab.projectId, group);
       groups.push(group);
     }
     group.tabs.push(tab);
-    if (tab.sessionId === activeId) group.hasActive = true;
   }
   return groups;
 }
@@ -232,11 +238,13 @@ export const SessionTabs = memo(function SessionTabs({
   pending,
   togglePin,
   inline,
+  projectId: homeProjectId,
   inlineBar = false,
   desktop = true,
 }: ReturnType<typeof useSessionTabs>['bar'] & {
   desktop?: boolean;
   inlineBar?: boolean;
+  projectId?: string | undefined;
   inline?: InlineSessionTabChrome;
 }) {
   const t = useTranslations('SessionTabs');
@@ -244,33 +252,70 @@ export const SessionTabs = memo(function SessionTabs({
   const navigate = useNavigate();
   const strip = useRef<HTMLElement | null>(null);
   const [overflow, setOverflow] = useState(false);
+  const [foldAt, setFoldAt] = useState<{ content: string; width: number } | null>(null);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
-  const groups = useMemo(() => groupTabsByProject(tabs, activeId), [tabs, activeId]);
-  const mixed = groups.length > 1;
-  const grouped = mixed || Boolean(inline?.projectSwitcher);
-  const singleInline = Boolean(inline && tabs.length === 1 && tabs[0]?.sessionId === activeId);
-  const inTopbar = Boolean(inline || inlineBar);
-  const isCollapsed = (group: TabGroup) => !group.hasActive && Boolean(collapsed[group.projectId]);
-  const hasCollapsed = mixed && groups.some(isCollapsed);
-  const visibleTabs = useMemo(
-    () =>
-      mixed
-        ? groups.flatMap((group) =>
-            !group.hasActive && collapsed[group.projectId] ? [] : group.tabs,
-          )
-        : tabs,
-    [mixed, groups, tabs, collapsed],
-  );
   const selected = tabs.find((item) => item.sessionId === activeId);
-  const target = visibleTabs.find((item) => item.sessionId === activeId) ?? visibleTabs[0];
+  const projectId = selected?.projectId ?? homeProjectId;
+  const projectStrip = Boolean(inline || homeProjectId);
+  const recent = projectStrip ? tabs.find((tab) => !tab.pinned) : undefined;
+  const groups = useMemo(
+    () => groupTabsByProject(recent ? tabs.filter((tab) => tab !== recent) : tabs, projectId),
+    [tabs, recent, projectId],
+  );
+  const mixed = groups.length > 1;
+  const grouped = mixed || projectStrip;
+  const singleInline = Boolean(inline && tabs.length === 1 && selected);
+  const inTopbar = Boolean(inline || inlineBar);
+  const content = useMemo(
+    () => JSON.stringify(tabs.map((tab) => [tab.projectId, tab.project, tab.title, tab.pinned])),
+    [tabs],
+  );
+  const foldProjects = projectStrip && foldAt !== null;
+  const folded = useMemo(
+    () =>
+      new Set(
+        groups
+          .filter(
+            (group) =>
+              !group.hasActive &&
+              (projectStrip ? foldProjects : mixed && collapsed[group.projectId]),
+          )
+          .map((group) => group.projectId),
+      ),
+    [groups, projectStrip, foldProjects, mixed, collapsed],
+  );
+  const visibleTabs = useMemo(() => {
+    const shown = groups.flatMap((group) => (folded.has(group.projectId) ? [] : group.tabs));
+    return recent ? [recent, ...shown] : shown;
+  }, [groups, folded, recent]);
+  const target = selected ?? visibleTabs[0];
   const show = useCallback(
     (node: HTMLElement | null) => {
       strip.current = node;
       if (!node) return;
       const activeIndex = visibleTabs.findIndex((item) => item.sessionId === activeId);
       const measure = () => {
-        setOverflow(node.scrollWidth > node.clientWidth + 1);
-        const item = activeIndex >= 0 ? node.querySelector<HTMLElement>('[data-selected]') : null;
+        const menuWidth = node.querySelector<HTMLElement>('[data-tab-overflow]')?.offsetWidth ?? 0;
+        const available = node.parentElement?.clientWidth ?? node.clientWidth;
+        const needsScroll = node.scrollWidth - menuWidth > available + 1;
+        setOverflow(needsScroll);
+        if (projectStrip && groups.some((group) => !group.hasActive)) {
+          const controls =
+            (node.querySelector<HTMLElement>('[data-tab-trailing]')?.offsetWidth ?? 0) - menuWidth;
+          if (foldProjects) {
+            const preview = node.querySelector('[data-project-group-toggle][aria-expanded="true"]');
+            if (
+              available - controls + 1 >= foldAt.width ||
+              (!preview && foldAt.content !== content)
+            )
+              setFoldAt(null);
+          } else if (needsScroll) {
+            setFoldAt({ content, width: node.scrollWidth - menuWidth - controls });
+          }
+        }
+        const item =
+          node.querySelector<HTMLElement>('[data-tab-item]:focus-within') ??
+          (activeIndex >= 0 ? node.querySelector<HTMLElement>('[data-selected]') : null);
         if (item) reveal(node, item);
       };
       measure();
@@ -280,7 +325,7 @@ export const SessionTabs = memo(function SessionTabs({
       for (const child of node.children) observer.observe(child);
       return () => observer.disconnect();
     },
-    [activeId, visibleTabs],
+    [activeId, visibleTabs, projectStrip, groups, foldProjects, foldAt, content],
   );
   if (!tabs.length) return null;
   const focus = (id: string) => {
@@ -290,7 +335,7 @@ export const SessionTabs = memo(function SessionTabs({
     );
     if (node && link) {
       link.focus({ preventScroll: true });
-      reveal(node, link.parentElement ?? link);
+      reveal(node, link.closest<HTMLElement>('[data-tab-item]') ?? link);
     }
   };
   const close = async (tab: Tab, index: number) => {
@@ -326,7 +371,7 @@ export const SessionTabs = memo(function SessionTabs({
       if (!e.repeat) void close(tab, index);
     } else if (visibleTabs[to]) focus(visibleTabs[to].sessionId);
   };
-  const renderTab = (tab: Tab, index: number) => {
+  const renderTab = (tab: Tab, index = -1) => {
     const active = tab === selected;
     const inlineActive = Boolean(inline && active);
     const title = inlineActive && inline ? inline.title : tab.title;
@@ -336,9 +381,15 @@ export const SessionTabs = memo(function SessionTabs({
       title,
       project: tab.project,
     });
-    const Icon = tab.meeting ? Users : MessageCircle;
+    const Icon = tab === recent ? Clock3 : tab.meeting ? Users : MessageCircle;
+    const inPopup = index < 0;
+    const tabIndex = inPopup || tab === target ? 0 : -1;
+    const onKeyDown = inPopup ? undefined : (e: KeyboardEvent) => move(e, tab, index);
     const link = (
-      <Tooltip content={label}>
+      <Tooltip
+        escapeThrough={inPopup}
+        content={tab === recent ? t('recent', { title, project: tab.project }) : label}
+      >
         <Button
           size="compact"
           variant="ghost"
@@ -349,12 +400,13 @@ export const SessionTabs = memo(function SessionTabs({
             />
           }
           aria-label={label}
-          onKeyDown={(e) => move(e, tab, index)}
+          onKeyDown={onKeyDown}
           data-session-tab={tab.sessionId}
-          aria-current={active ? 'page' : undefined}
-          tabIndex={tab === target ? 0 : -1}
+          data-crumb={inlineActive ? 'current' : undefined}
+          tabIndex={tabIndex}
           className={cn(
-            'min-w-0 max-w-48 gap-1.5 rounded-full pl-2.5 pr-1.5 text-ui',
+            'min-w-0 max-w-48 gap-1.5 rounded-lg pl-2.5 pr-1.5 text-ui',
+            inPopup && 'flex-1 justify-start',
             active ? 'text-foreground' : 'text-muted-foreground',
           )}
           style={{
@@ -376,12 +428,12 @@ export const SessionTabs = memo(function SessionTabs({
     return (
       <div
         key={tab.sessionId}
+        data-tab-item=""
         data-selected={active ? '' : undefined}
-        data-crumb={inlineActive ? 'current' : undefined}
         className={cn(
-          'flex min-w-0 items-center gap-0.5 rounded-full pr-1 transition-colors duration-(--duration-fast)',
+          'flex min-w-0 items-center gap-0.5 rounded-lg pr-1 transition-colors duration-(--duration-fast)',
           singleInline ? 'max-w-64' : 'shrink-0',
-          active ? 'bg-surface-4 shadow-surface-2' : 'hover:bg-hover',
+          active ? 'bg-active' : 'hover:bg-hover',
         )}
       >
         {inlineActive && inline ? (
@@ -391,19 +443,16 @@ export const SessionTabs = memo(function SessionTabs({
         ) : (
           link
         )}
-        <Tooltip content={pinLabel}>
+        <Tooltip escapeThrough={inPopup} content={pinLabel}>
           <Button
             size="icon-compact"
             variant="ghost"
-            className={cn(
-              'size-6 shrink-0 rounded-full',
-              tab.pinned ? 'text-foreground' : 'text-muted-foreground',
-            )}
+            className="size-6 shrink-0 text-muted-foreground"
             aria-label={pinLabel}
-            tabIndex={tab === target ? 0 : -1}
+            tabIndex={tabIndex}
             aria-busy={pending === tab.sessionId}
             aria-disabled={pending !== null}
-            onKeyDown={(e) => move(e, tab, index)}
+            onKeyDown={onKeyDown}
             onClick={() => void togglePin(tab)}
           >
             <Pin aria-hidden="true" className={cn('size-3.5', tab.pinned && 'fill-current')} />
@@ -413,12 +462,12 @@ export const SessionTabs = memo(function SessionTabs({
           <Button
             size="icon-compact"
             variant="ghost"
-            className="size-6 shrink-0 rounded-full text-muted-foreground"
+            className="size-6 shrink-0 text-muted-foreground"
             aria-label={closeLabel}
             aria-disabled={pending !== null}
             title={closeLabel}
-            onKeyDown={(e) => move(e, tab, index)}
-            tabIndex={tab === target ? 0 : -1}
+            onKeyDown={onKeyDown}
+            tabIndex={tabIndex}
             onClick={() => void close(tab, index)}
           >
             <X aria-hidden="true" className="size-3.5" />
@@ -427,6 +476,73 @@ export const SessionTabs = memo(function SessionTabs({
       </div>
     );
   };
+  const renderInlineTab = (tab: Tab) => (
+    <Fragment key={tab.sessionId}>
+      {tab === selected && inline?.parentCrumb ? (
+        <>
+          {inline.parentCrumb}
+          <span aria-hidden="true" className="text-muted-foreground">
+            /
+          </span>
+        </>
+      ) : null}
+      {renderTab(tab, visibleTabs.indexOf(tab))}
+    </Fragment>
+  );
+  const separator = <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border" />;
+  const openMenu =
+    !singleInline && (overflow || folded.size > 0) ? (
+      <Menu>
+        <Tooltip content={t('all')}>
+          <MenuTrigger
+            render={
+              <Button
+                aria-label={t('all')}
+                size="icon-compact"
+                variant="ghost"
+                data-tab-overflow=""
+                className={cn('shrink-0', !inTopbar && 'mr-1')}
+              />
+            }
+          >
+            <Rows3 aria-hidden="true" className="size-3.5 text-muted-foreground" />
+          </MenuTrigger>
+        </Tooltip>
+        <MenuPopup aria-label={t('all')} align="end" className="min-w-56 max-w-80">
+          <MenuRadioGroup
+            value={selected?.sessionId ?? ''}
+            onValueChange={(id) => {
+              const picked = tabs.find((item) => item.sessionId === String(id));
+              if (picked && !projectStrip)
+                setCollapsed((current) => ({ ...current, [picked.projectId]: false }));
+              void navigate(sessionTabLink(String(id), desktop));
+            }}
+          >
+            {tabs.map((tab) => {
+              const label = t('tab', { title: tab.title, project: tab.project });
+              return (
+                <MenuRadioItem
+                  closeOnClick
+                  key={tab.sessionId}
+                  value={tab.sessionId}
+                  aria-label={label}
+                  label={label}
+                >
+                  <span className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+                    <span className="truncate" title={tab.title}>
+                      {tab.title}
+                    </span>
+                    <span className="max-w-24 truncate text-caption text-muted-foreground">
+                      {tab.project}
+                    </span>
+                  </span>
+                </MenuRadioItem>
+              );
+            })}
+          </MenuRadioGroup>
+        </MenuPopup>
+      </Menu>
+    ) : null;
   return (
     <div
       data-topbar-single-tab={singleInline ? '' : undefined}
@@ -441,163 +557,156 @@ export const SessionTabs = memo(function SessionTabs({
         aria-label={t('label')}
         aria-description={t('keys')}
         className={cn(
-          'flex min-w-0 items-center gap-1.5',
+          'flex min-w-0 flex-1 items-center gap-1.5',
           !singleInline && [tabStripList, 'overscroll-x-contain'],
-          inTopbar ? 'px-1 py-1.5' : 'flex-1 px-2 py-1',
+          inTopbar ? 'px-1 py-1.5' : 'px-2 py-1',
+          inline && 'session-tab-strip @container/strip pr-0',
         )}
       >
+        {recent ? (
+          <div
+            data-tab-recent=""
+            className={cn('flex items-center gap-1', singleInline ? 'min-w-0' : 'shrink-0')}
+          >
+            {renderInlineTab(recent)}
+            {!groups.some((group) => group.projectId === recent.projectId) ? (
+              <ProjectLabel name={recent.project} />
+            ) : null}
+          </div>
+        ) : null}
         {grouped ? (
-          groups.map((group) => {
-            const folded = isCollapsed(group);
-            const activeProject = group.hasActive && Boolean(inline?.projectSwitcher);
-            const groupAction = t(folded ? 'expandGroup' : 'collapseGroup', {
-              project: group.project,
-              count: group.tabs.length,
-            });
-            return (
+          groups.map((group, groupIndex) => (
+            <Fragment key={group.projectId}>
+              {recent || groupIndex > 0 ? separator : null}
               <div
-                key={group.projectId}
                 data-project-group={group.projectId}
                 data-active-group={group.hasActive ? '' : undefined}
-                className={cn(
-                  'flex items-center gap-0.5 rounded-full p-0.5 ring-1 ring-inset transition-colors duration-(--duration-fast)',
-                  singleInline ? 'min-w-0' : 'shrink-0',
-                  group.hasActive
-                    ? 'bg-muted ring-border/40 dark:bg-background dark:ring-border/60'
-                    : 'bg-muted/75 ring-border/30 dark:bg-background/70 dark:ring-border/45',
-                )}
+                className={cn('flex items-center gap-1', singleInline ? 'min-w-0' : 'shrink-0')}
               >
-                {activeProject ? (
-                  inline?.projectSwitcher
+                {group.hasActive || (projectStrip && !foldProjects) ? (
+                  <ProjectLabel name={group.project} />
                 ) : (
-                  <Tooltip content={groupAction}>
-                    <Button
-                      size="compact"
-                      variant="ghost"
-                      data-project-group-toggle={group.projectId}
-                      aria-expanded={!folded}
-                      aria-label={groupAction}
-                      className="h-7 max-w-36 shrink-0 gap-1 rounded-full pl-2.5 pr-1.5 text-caption text-muted-foreground hover:text-foreground"
-                      style={{ fontVariationSettings: fontWeights.semibold }}
-                      onClick={() =>
-                        setCollapsed((current) => ({
-                          ...current,
-                          [group.projectId]: !folded,
-                        }))
-                      }
-                    >
-                      <span className="min-w-0 truncate">{group.project}</span>
-                      {folded ? (
-                        <span
-                          aria-hidden="true"
-                          className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-surface-4 px-1.5 text-micro text-foreground shadow-surface-2 tabular-nums"
-                        >
-                          {group.tabs.length}
-                        </span>
-                      ) : null}
-                      <ChevronDown
-                        aria-hidden="true"
-                        className={cn(
-                          'size-3.5 shrink-0 text-muted-foreground transition-transform duration-(--duration-fast)',
-                          folded && '-rotate-90',
-                        )}
-                      />
-                    </Button>
-                  </Tooltip>
+                  <ProjectDisclosure
+                    group={group}
+                    folded={folded.has(group.projectId)}
+                    onPreviewClose={() => {
+                      if (foldAt?.content !== content) setFoldAt(null);
+                    }}
+                    onToggle={() =>
+                      setCollapsed((current) => ({
+                        ...current,
+                        [group.projectId]: !current[group.projectId],
+                      }))
+                    }
+                  >
+                    {projectStrip ? group.tabs.map((tab) => renderTab(tab)) : null}
+                  </ProjectDisclosure>
                 )}
-                {!folded ? (
-                  <>
-                    <span aria-hidden="true" className="mx-0.5 h-3.5 w-px shrink-0 bg-border/70" />
-                    {group.tabs.map((tab) => {
-                      const index = visibleTabs.indexOf(tab);
-                      return (
-                        <Fragment key={tab.sessionId}>
-                          {tab.sessionId === activeId && inline?.parentCrumb ? (
-                            <>
-                              {inline.parentCrumb}
-                              <span aria-hidden="true" className="px-0.5 text-muted-foreground">
-                                /
-                              </span>
-                            </>
-                          ) : null}
-                          {renderTab(tab, index)}
-                        </Fragment>
-                      );
-                    })}
-                  </>
-                ) : null}
+                {!folded.has(group.projectId) && group.tabs.map(renderInlineTab)}
               </div>
-            );
-          })
+            </Fragment>
+          ))
         ) : (
-          <div
-            className={cn(
-              'flex items-center gap-0.5 rounded-full bg-muted p-0.5 ring-1 ring-inset ring-border/40 dark:bg-background dark:ring-border/60',
-              singleInline ? 'min-w-0' : 'shrink-0',
-            )}
-          >
+          <div className="flex shrink-0 items-center gap-1">
             {visibleTabs.map((tab, index) => renderTab(tab, index))}
           </div>
         )}
         {inline?.switcher ? (
           <div
             data-tab-trailing=""
-            className="sticky right-0 flex shrink-0 items-center rounded-full bg-muted p-0.5 ring-1 ring-inset ring-border/40 dark:bg-background dark:ring-border/60"
+            className="sticky right-0 ml-auto flex shrink-0 items-center bg-surface-2 px-1"
           >
+            {openMenu}
             {inline.switcher}
           </div>
         ) : null}
       </nav>
-      {!singleInline && (overflow || hasCollapsed) ? (
-        <Menu>
-          <Tooltip content={t('all')}>
-            <MenuTrigger
-              render={
-                <Button
-                  aria-label={t('all')}
-                  size="icon-compact"
-                  variant="ghost"
-                  className={cn('shrink-0 rounded-full', inTopbar ? 'ml-0.5' : 'mr-1')}
-                />
-              }
-            >
-              <Rows3 aria-hidden="true" className="size-3.5 text-muted-foreground" />
-            </MenuTrigger>
-          </Tooltip>
-          <MenuPopup aria-label={t('all')} align="end" className="min-w-56 max-w-80">
-            <MenuRadioGroup
-              value={selected?.sessionId ?? ''}
-              onValueChange={(id) => {
-                const picked = tabs.find((item) => item.sessionId === String(id));
-                if (picked) setCollapsed((current) => ({ ...current, [picked.projectId]: false }));
-                void navigate(sessionTabLink(String(id), desktop));
-              }}
-            >
-              {tabs.map((tab) => {
-                const label = t('tab', { title: tab.title, project: tab.project });
-                return (
-                  <MenuRadioItem
-                    closeOnClick
-                    key={tab.sessionId}
-                    value={tab.sessionId}
-                    aria-label={label}
-                    label={label}
-                  >
-                    <span className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
-                      <span className="truncate" title={tab.title}>
-                        {tab.title}
-                      </span>
-                      <span className="max-w-24 truncate text-caption text-muted-foreground">
-                        {tab.project}
-                      </span>
-                    </span>
-                  </MenuRadioItem>
-                );
-              })}
-            </MenuRadioGroup>
-          </MenuPopup>
-        </Menu>
-      ) : null}
+      {!inline && openMenu}
     </div>
   );
 });
+
+function ProjectLabel({ name }: { name: string }) {
+  return (
+    <span
+      className="max-w-36 shrink-0 truncate px-1 text-caption text-muted-foreground"
+      title={name}
+    >
+      {name}
+    </span>
+  );
+}
+
+function ProjectDisclosure({
+  group,
+  folded,
+  onToggle,
+  onPreviewClose,
+  children,
+}: {
+  children: ReactNode;
+  group: TabGroup;
+  folded: boolean;
+  onToggle: () => void;
+  onPreviewClose: () => void;
+}) {
+  const t = useTranslations('SessionTabs');
+  const disclosure = useRef<HTMLButtonElement>(null);
+  const caption = (
+    <>
+      <ChevronDown
+        aria-hidden="true"
+        className={cn(
+          'size-3.5 shrink-0 transition-transform duration-(--duration-fast)',
+          folded && '-rotate-90',
+          children && 'group-data-[popup-open]:rotate-0',
+        )}
+      />
+      <span className="min-w-0 truncate">{group.project}</span>
+      {folded ? (
+        <span
+          aria-hidden="true"
+          className="min-w-5 shrink-0 rounded-full bg-muted px-1 text-center text-micro tabular-nums"
+        >
+          {group.tabs.length}
+        </span>
+      ) : null}
+    </>
+  );
+  const className = 'h-7 max-w-36 shrink-0 gap-1 px-1 text-caption text-muted-foreground';
+  const action = t(folded ? 'expandGroup' : 'collapseGroup', {
+    project: group.project,
+    count: group.tabs.length,
+  });
+  const trigger = (
+    <Button
+      size="compact"
+      variant="ghost"
+      data-project-group-toggle={group.projectId}
+      aria-label={action}
+      className={className}
+      {...(children ? {} : { 'aria-expanded': !folded, onClick: onToggle })}
+    >
+      {caption}
+    </Button>
+  );
+  return children ? (
+    <Popover
+      onOpenChangeComplete={(open) => {
+        if (!open) onPreviewClose();
+      }}
+    >
+      <PopoverTrigger ref={disclosure} openOnHover render={trigger} />
+      <PopoverPopup
+        align="start"
+        padding="compact"
+        aria-label={group.project}
+        finalFocus={() => disclosure.current ?? false}
+      >
+        <div className="flex min-w-48 flex-col gap-1">{children}</div>
+      </PopoverPopup>
+    </Popover>
+  ) : (
+    <Tooltip content={action}>{trigger}</Tooltip>
+  );
+}

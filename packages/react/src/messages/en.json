@@ -377,6 +377,7 @@
     "busy": "Opening conversation…"
   },
   "SessionTabs": {
+    "recent": "Recent conversation: {title}, {project}",
     "pin": "Pin {title}, {project}",
     "unpin": "Unpin {title}, {project}",
     "failed": "Could not change the pin for “{title}”. {reason}",
@@ -4803,6 +4804,7 @@
     "prepareExecution": "Prepare a run",
     "closeResult": "Close result",
     "personalDefaults": "Personal default Harness",
+    "conversation": "Conversation",
     "switchSession": "Switch conversation",
     "openParent": "Open parent conversation: {title}"
   },

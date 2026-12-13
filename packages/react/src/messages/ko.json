@@ -377,6 +377,7 @@
     "busy": "대화 여는 중…"
   },
   "SessionTabs": {
+    "recent": "최근 대화: {title}, {project}",
     "pin": "{title}, {project} 고정",
     "unpin": "{title}, {project} 고정 해제",
     "failed": "‘{title}’의 고정을 변경하지 못했습니다. {reason}",
@@ -4803,6 +4804,7 @@
     "prepareExecution": "실행 준비",
     "closeResult": "결과 닫기",
     "personalDefaults": "개인 기본 하네스",
+    "conversation": "대화",
     "switchSession": "대화 바꾸기",
     "openParent": "부모 대화 열기: {title}"
   },

@@ -118,14 +118,22 @@ function tabsWidth(node: HTMLElement, room: PathRoom) {
 
 function singleTabWidth(node: HTMLElement, room: PathRoom) {
   const nav = node.querySelector<HTMLElement>('nav');
-  const project = node.querySelector<HTMLElement>('[data-crumb="project"]');
+  const group = node.querySelector<HTMLElement>('[data-project-group], [data-tab-recent]');
+  const trailing = node.querySelector<HTMLElement>('[data-tab-trailing]');
   const current = node.querySelector<HTMLElement>('[data-crumb="current"]');
-  const container = nav ?? node;
-  if (!current) return container.offsetWidth;
-  let desired = container.offsetWidth;
-  if (project) desired += crumbWidth(project, room) - project.offsetWidth;
-  desired += crumbWidth(current, room) - current.offsetWidth;
-  return Math.max(0, desired);
+  if (!nav || !current || !group || !trailing) return node.offsetWidth;
+  const style = getComputedStyle(nav);
+  const spacing =
+    Number.parseFloat(style.paddingLeft) +
+    Number.parseFloat(style.paddingRight) +
+    Number.parseFloat(style.columnGap);
+  return (
+    group.offsetWidth -
+    current.offsetWidth +
+    crumbWidth(current, room) +
+    trailing.offsetWidth +
+    spacing
+  );
 }
 
 function rowWidth(items: readonly number[], gap: number) {

@@ -53,6 +53,26 @@
 [data-session-tab] > span[aria-hidden] {
   display: none;
 }
+@supports (animation-timeline: scroll()) {
+  .session-tab-strip.scroll-fade-x {
+    --session-end-fade: calc(1 - var(--sf-end));
+    mask-image: linear-gradient(
+      to right,
+      rgb(0 0 0 / var(--sf-start)),
+      black var(--scroll-fade-size)
+    );
+  }
+  .session-tab-strip.scroll-fade-x [data-tab-trailing]::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    right: 100%;
+    width: var(--scroll-fade-size);
+    background: linear-gradient(to right, transparent, var(--surface-2));
+    opacity: var(--session-end-fade);
+    pointer-events: none;
+  }
+}
 .app-outlet {
   flex: 1;
   min-height: 0;
