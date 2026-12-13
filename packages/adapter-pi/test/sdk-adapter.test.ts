@@ -26,6 +26,7 @@ import {
   type FauxResponseStep,
   fauxAssistantMessage,
   fauxToolCall,
+  getCurrentSystemMessage,
   getCurrentSystemPrompt,
   getCurrentTools,
 } from '@earendil-works/pi-ai';
@@ -326,6 +327,72 @@ it('offers and finishes a claim report under a harness that omits the tool', asy
 });
 
 describe('role MCP snapshots at the SDK boundary', () => {
+  it('discovers a large direct MCP set without disclosing unpicked tools or calling them on activation', async () => {
+    const names = Array.from({ length: 32 }, (_, i) => (i === 0 ? 'orchard' : `entry_${i}`));
+    const cwd = mcpCopy([...names, 'privileged']);
+    const allowed = names.map((name) => 'mcp__docs__' + name);
+    const views: string[][] = [];
+    let initial = '';
+    const proposals: string[] = [];
+    const run = runtime(
+      [
+        (context) => {
+          const tools = getCurrentTools(context.messages);
+          views.push(tools.map((t) => t.name));
+          initial = getCurrentSystemPrompt(context.messages);
+          const cost =
+            JSON.stringify(tools).length +
+            (getCurrentSystemMessage(context.messages)?.sections?.mcp_catalog?.length ?? 0);
+          expect(cost).toBeLessThan(
+            allowed.length *
+              JSON.stringify({
+                name: allowed[0],
+                description: 'Read fixture',
+                parameters: { type: 'object', properties: {} },
+              }).length,
+          );
+          return fauxAssistantMessage(
+            [fauxToolCall('tool_search', { query: 'orchard', limit: 1 })],
+            { stopReason: 'toolUse' },
+          );
+        },
+        (context) => {
+          views.push(getCurrentTools(context.messages).map((t) => t.name));
+          return fauxAssistantMessage([fauxToolCall('mcp__docs__orchard', {})], {
+            stopReason: 'toolUse',
+          });
+        },
+        fauxAssistantMessage('done'),
+      ],
+      '',
+      {
+        authorizeTool: async ({ name }) => {
+          proposals.push(name);
+          return { ok: true, toolCallId: 'tool_' + proposals.length };
+        },
+        mcpAuthorization: async () => undefined,
+        updateHarnessTools: async () => {},
+      },
+      undefined,
+      undefined,
+      [],
+      mcpResources(cwd, ['docs']),
+    );
+    run.input.role.mcpTools = allowed.map((name) => ({ name, serverId: 'docs' }));
+    run.input.harness!.allowedTools = [...allowed, 'submit_result'];
+    run.input.harness!.projectTools = mcpProjectTools(['docs']);
+    expect(await (await run.adapter.start(run.input, run.host)).waitForSettlement()).toMatchObject({
+      outcome: 'succeeded',
+    });
+    expect(views[0]).toContain('tool_search');
+    expect(views[0]?.filter((n) => n.startsWith('mcp__'))).toEqual([]);
+    expect(initial).toContain('mcp__docs__orchard');
+    expect(initial).not.toContain('privileged');
+    expect(views[1]?.filter((n) => n.startsWith('mcp__'))).toEqual(['mcp__docs__orchard']);
+    expect(proposals).toEqual(['tool_search', 'mcp__docs__orchard']);
+    expect(readFileSync(join(cwd, 'calls'), 'utf8')).toBe('orchard\n');
+  });
+
   it.each(roleMcpCases.filter((c) => c.offered !== undefined))(
     'offers the resolved tools: $title',
     async ({ picks, offered = [], servers = [] }) => {
@@ -1768,6 +1835,56 @@ describe('SDK worker through the product adapter (H2)', () => {
       expect(turns).toBe(mode === 'cancel' ? 2 : 3);
     },
   );
+  it('projects only a prior identical Pi read while retaining the new display and source', async () => {
+    const body = 'hello '.repeat(300);
+    let shown: string[] = [];
+    const request = () =>
+      fauxAssistantMessage([fauxToolCall('read', { path: 'notes.txt', offset: 2, limit: 1 })], {
+        stopReason: 'toolUse',
+      });
+    const run = runtime(
+      [
+        request,
+        request,
+        (context) => {
+          shown = context.messages
+            .filter((m) => m.role === 'toolResult')
+            .map((m) => JSON.stringify(m.content));
+          return fauxAssistantMessage('Done.');
+        },
+      ],
+      '',
+      {
+        executeTool: async (toolCallId) => ({
+          ok: true,
+          toolCallId,
+          result: {
+            path: 'notes.txt',
+            text: 'hidden\n' + body + '\nprivate',
+            sha256: hash,
+            contextSource: { scope: 'active', toolCallId },
+            readPage: {
+              startLine: 2,
+              endLine: 2,
+              totalLines: 3,
+              nextOffset: 3,
+              truncated: true,
+              text: body,
+            },
+          },
+        }),
+      },
+      { text: 'auto', mode: 'auto' },
+    );
+    expect(await (await run.adapter.start(run.input, run.host)).waitForSettlement()).toMatchObject({
+      outcome: 'succeeded',
+    });
+    expect(shown).toHaveLength(2);
+    expect(shown[0]).toContain('read_artifact');
+    expect(shown[1]).toContain(body);
+    expect(shown.join('')).not.toContain('private');
+  });
+
   it('lists auto skills virtually and formats broker reads with Pi offset and limit behavior', async () => {
     let observed = '';
     const run = runtime(

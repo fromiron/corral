@@ -1,5 +1,6 @@
 import type { AgentHost, AgentSettlement, ToolOutcome } from '@corral/contracts';
 import { FakeClock, Gate, linearCorral, SequentialIdFactory } from '@corral/testkit';
+import { utf8ToBytes } from '@noble/hashes/utils.js';
 import { expect, it, vi } from 'vitest';
 import {
   Coordinator,
@@ -135,6 +136,154 @@ it('admits only safe read_file pages without adding range arguments to other too
     await waitForProjection(s.transport, s.runId, (p) => p.status === 'failed');
   }
 });
+it('checks each batch item, preserves partial failures and records only successful file reads', async () => {
+  const done = new Gate();
+  const started = new Gate();
+  let host!: AgentHost;
+  const store = new InMemoryRunStore();
+  const coordinator = new Coordinator({
+    store,
+    clock: new FakeClock(),
+    ids: new SequentialIdFactory(),
+    files: {
+      available: () => true,
+      execute: async (input, _cancel, grant) => {
+        if (input.args.path === 'missing') throw new ToolRefusal('TARGET_NOT_FOUND', 'missing');
+        grant?.();
+        return {
+          path: input.args.path,
+          sha256: 'a'.repeat(64),
+          text: '💡'.repeat(Number(input.args.limit)),
+          offset: 0,
+          nextOffset: input.args.limit,
+        };
+      },
+    },
+    agents: {
+      start: async (_input, h) => {
+        host = h;
+        started.open();
+        return {
+          cancel: async () => done.open(),
+          waitForSettlement: async () => {
+            await done.wait();
+            return { outcome: 'failed' as const };
+          },
+        };
+      },
+    },
+  });
+  const definition = linearCorral(['writer']);
+  definition.roles[0]!.allowedWorkTools = ['read_file', 'read_batch'];
+  const { runId } = coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'batch',
+    mode: 'mock',
+    definition,
+  });
+  if (!runId) throw new Error('batch role refused');
+  await started.wait();
+  try {
+    const invoke = (items: unknown[]) => host.invokeTool({ name: 'read_batch', args: { items } });
+    expect(await invoke(Array.from({ length: 9 }, () => ({ path: 'a' })))).toMatchObject({
+      ok: false,
+      error: { code: 'SCHEMA_INVALID' },
+    });
+    expect(await invoke([{ path: 'a', text: 'overwrite' }])).toMatchObject({ ok: false });
+    const reply = await invoke([{ path: 'a' }, { path: 'missing' }, { query: 'a' }, { path: 'b' }]);
+    expect(reply).toMatchObject({
+      ok: true,
+      result: {
+        items: [
+          { ok: true, nextOffset: 1024 },
+          { ok: false, code: 'TARGET_NOT_FOUND' },
+          { ok: false, code: 'CAPABILITY_DENIED' },
+          { ok: true, nextOffset: 1024 },
+        ],
+      },
+    });
+    if (!reply.ok) throw Error('not readable');
+    const events = store.readEvents(runId, 0);
+    expect(
+      events.filter((e) => e.type === 'tool.authorized' && e.payload.target.tool === 'read_file'),
+    ).toHaveLength(2);
+    expect(
+      events.some((e) => e.type === 'tool.authorized' && e.payload.target.tool === 'list_files'),
+    ).toBe(false);
+    const big = await invoke(Array.from({ length: 8 }, (_, i) => ({ path: 'file' + i })));
+    expect(big.ok).toBe(true);
+    expect(utf8ToBytes(JSON.stringify(big)).length).toBeLessThanOrEqual(65536);
+  } finally {
+    done.open();
+  }
+});
+
+it('cancels an active batch page before it can deliver or start another item', async () => {
+  const started = new Gate(),
+    finished = new Gate(),
+    done = new Gate();
+  const clock = new FakeClock(),
+    store = new InMemoryRunStore();
+  const paths: unknown[] = [];
+  let pending!: Promise<ToolOutcome>;
+  const coordinator = new Coordinator({
+    store,
+    clock,
+    timers: clock,
+    ids: new SequentialIdFactory(),
+    files: {
+      available: () => true,
+      execute: async (input, cancel) => {
+        paths.push(input.args.path);
+        started.open();
+        cancel.onCancel(() => finished.open());
+        await finished.wait();
+        return { path: input.args.path, text: 'late' };
+      },
+    },
+    agents: {
+      start: async (_input, host) => {
+        pending = host.invokeTool({
+          name: 'read_batch',
+          args: { items: [{ path: 'a' }, { path: 'b' }] },
+        });
+        return {
+          cancel: async () => done.open(),
+          waitForSettlement: async () => {
+            await done.wait();
+            return { outcome: 'cancelled' as const };
+          },
+        };
+      },
+    },
+  });
+  const definition = linearCorral(['writer']);
+  definition.roles[0]!.allowedWorkTools = ['read_file', 'read_batch'];
+  const { runId } = coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'batch_cancel',
+    mode: 'mock',
+    definition,
+  });
+  if (!runId) throw Error('batch run refused');
+  await started.wait();
+  await coordinator.submit({
+    schemaVersion: '0.1',
+    runId,
+    commandId: 'cancel',
+    type: 'cancel',
+    payload: { scope: { kind: 'run' }, reason: 'stop' },
+  });
+  expect(await pending).toMatchObject({ ok: false });
+  expect(paths).toEqual(['a']);
+  const final = await waitForProjection(
+    new InProcessTransport(coordinator),
+    runId,
+    (p) => p.status === 'cancelled',
+  );
+  expect(Object.values(final.toolCalls).some((c) => c.resultRef)).toBe(false);
+});
+
 it('large tool results keep a scoped immutable source that can be read in ranges', async () => {
   const s = await setup('normal', 'success', '가🙂'.repeat(6000));
   try {

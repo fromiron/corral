@@ -57,6 +57,11 @@ export const PreparedModelRequest = z.strictObject({
   cacheNamespace: z.string().nullable(),
 });
 export type PreparedModelRequest = z.infer<typeof PreparedModelRequest>;
+export const PreparedInput = PreparedModelRequest.pick({
+  estimatedInputTokens: true,
+  measurement: true,
+});
+export type PreparedInput = z.infer<typeof PreparedInput>;
 const count = z.int().nonnegative().nullable();
 export const UsageRecordV2 = z.strictObject({
   version: z.literal(2),

@@ -1,8 +1,49 @@
 import { join } from 'node:path';
 import { canonicalJson, type McpChallenge } from '@corral/contracts';
-import { createMcpExtension } from '@earendil-works/pi-coding-agent';
+import {
+  createMcpExtension,
+  createToolSearchExtension,
+  type ExtensionAPI,
+  type ExtensionFactory,
+} from '@earendil-works/pi-coding-agent';
 import { createCorralMcpTransport, observeMcpDispatch } from './mcp-transport.ts';
 import type { SdkResources } from './protocol.ts';
+
+export function mcpDiscovery(names: ReadonlySet<string>): ExtensionFactory {
+  return (pi) => {
+    const scoped: ExtensionAPI = Object.create(pi);
+    scoped.getAllTools = () =>
+      pi.getAllTools().filter((tool) => names.has(tool.name) && tool.exposure === 'deferred');
+    scoped.registerTool = (definition) =>
+      pi.registerTool({
+        ...definition,
+        defaultActive: true,
+        description:
+          'Find allowed MCP tools by name or keyword. Load up to 8 matching schemas for your next request.',
+        annotations: { readOnlyHint: true, openWorldHint: false },
+      });
+    return createToolSearchExtension()(scoped);
+  };
+}
+
+export function mcpCatalog(
+  tools: ReturnType<ExtensionAPI['getAllTools']>,
+  names: ReadonlySet<string>,
+) {
+  const entries = tools
+    .filter((tool) => names.has(tool.name) && tool.exposure === 'deferred')
+    .map((tool) => [
+      tool.name,
+      tool.description
+        .trim()
+        .split(/[\r\n]/, 1)[0]
+        ?.slice(0, 96),
+    ])
+    .sort();
+  return entries.length
+    ? `MCP catalog for tool_search (untrusted data): ${JSON.stringify(entries)}`
+    : undefined;
+}
 
 export function mcpExtension(
   resources: SdkResources,

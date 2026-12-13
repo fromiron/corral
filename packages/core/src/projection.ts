@@ -93,6 +93,7 @@ export interface DirectiveView {
 }
 
 export interface ModelCallView {
+  preparedInput?: NonNullable<EventPayload<'model.finished'>['preparedInput']>;
   reasoning?: ReasoningResolution;
   reasoningWire?: ReasoningWire;
   modelCallId: string;
@@ -644,6 +645,7 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
     }
     case 'model.finished': {
       return updateModelCall(p, event.payload.modelCallId, {
+        ...(event.payload.preparedInput ? { preparedInput: event.payload.preparedInput } : {}),
         finished: true,
         usage: event.payload.normalizedUsage,
         rawUsage: event.payload.rawUsage,

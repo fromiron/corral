@@ -50,10 +50,26 @@
 | 단계 | 상태 | 범위 | 핵심 검증 게이트 |
 | --- | --- | --- | --- |
 | **Stage 0** · 기반 정합성 & 실전 버그 2건 | 완료 | 용어 누락 3곳 + 스펙 산문 정리 + 가드, `CheckOutput` UTF-8 경계 수정, HTTP 400 `CONTEXT_OVERFLOW` 수정, 20+턴 장시간 회의 회귀 고정 | 수정 전 UTF-8·400·413·용어 실패 확인. 22개 메시지 회의, HTTP 404 비오탐, 16 KiB 경계와 가림 뒤 긴 출력, AUR 메타데이터 포함 용어 검사, Chromium 워크트리 생성·검토·검사 통과. pnpm lint·typecheck 통과. 실제 공급자 초과 강제 전송은 하지 않음. 패키지 실행은 Stage 2에서 확인. |
-| **Stage 1** · FreeHand 컨텍스트 보강 & 정직한 사용량 | 진행 | `UsageInspector` 실측/추정 분리, Pi `read` 폴딩, 현재 턴 오프로딩, 셸 노이즈 요약, MCP 지연 카탈로그, 읽기 전용 배치, 컴팩션 파일 복원 | 항목별 1:1 비교 계측 + FreeHand 테스트·`onPayload`·`TraceCallInspector` 무손실 확인 |
-| **Stage 2** · `@corral/code-intelligence` & 상주형 동적 LSP | 대기 | 전체 31개 언어 내장 `corral-code-helper`(CI/CD 내장), 상주형 동적 LSP, AST 탐색 도구, 8개 규칙군(60 YAML) AST 슬롭 체크 × `Proof Brief` | 3 OS 빌드·프로토콜 검증, LSP 유휴 종료·AST 폴백, verdict 어댑터 + Base/Head finding 비교 |
+| **Stage 1** · FreeHand 컨텍스트 보강 & 정직한 사용량 | 완료 | `UsageInspector` 실측/추정 분리, Pi `read` 폴딩, 현재 턴 오프로딩, 셸 노이즈 요약, MCP 지연 카탈로그, 읽기 전용 배치, 컴팩션 파일 복원 | pnpm contracts:generate·check, lint·typecheck, Vitest 23개 파일 513건과 Chromium 2건 통과. DeepSeek 단일 합성 과제별 비교는 아래 기록. 실제 공급자 결과를 사전 추정에 합산하지 않음. |
+| **Stage 2** · `@corral/code-intelligence` & 상주형 동적 LSP | 진행 | 전체 31개 언어 내장 `corral-code-helper`(CI/CD 내장), 상주형 동적 LSP, AST 탐색 도구, 8개 규칙군(60 YAML) AST 슬롭 체크 × `Proof Brief` | 3 OS 빌드·프로토콜 검증, LSP 유휴 종료·AST 폴백, verdict 어댑터 + Base/Head finding 비교 |
 | **Stage 3** · 비파괴 더티 워크트리 & 조인 신뢰성 | 대기 | Direct→Worktree 비파괴 이중-트리 더티 스냅샷 옵션, `setupCommand` 캐시 친화 개선, 조인 충돌 프리뷰·복구 증거 강화 | 원본 무손상 staged/unstaged/untracked 복원, 비지원 Git 상태 거절, 충돌·롤백·복구 검증 |
 | **Stage 4** · 2계층 SQLite 메모리 & 로컬 인증 화면 검증 | 대기 | `ProjectMaterials`+`ProjectExperience`+`FTS5`+`local-intelligence`+TS `ko_morph` 통합 2계층 메모리, 로컬 개발용 인증 화면 `Proof Brief` 검증 | `curated_memories` 불변·한/영 `recall`·삭제 전파, 로컬 인증 `pair-capture` + 비공개 마킹 |
+
+
+### Stage 1 측정 기록
+
+Linux x64, Node 26.14.0에서 DeepSeek V4.1 Flash에 같은 합성 입력으로 변경 하나씩 비교했다. 각 쌍은 조건별 한 번이며 일반 성공률이나 속도에 관한 결론을 내리지 않는다. 사전 추정은 Corral 요청 계측, 보고 입력은 공급자 응답의 캐시 포함 값이다. Pi 읽기, 현재 턴, 셸, MCP, 복원은 고정 도구 기록을 관리형 요청 런타임에서 재생했고, 배치만 실제 워크트리와 Coordinator를 거쳤다.
+
+| 과제 | 사전 추정 입력 | 보고 입력 | 보고 출력 | 캐시 읽기 | 확인 |
+| --- | --- | --- | --- | --- | --- |
+| Pi 읽기 두 건 | 2,898 → 1,557 | 2,261 → 1,249 | 3 → 3 | 0 → 0 | 양쪽 마지막 값 일치, 최신 페이지 유지 |
+| 현재 턴 목록 61,395자 | 15,402 → 342 | 18,322 → 410 | 3 → 3 | 0 → 0 | 양쪽 마지막 값 일치, 중간 탐색의 추가 비용은 미측정 |
+| 성공한 셸 출력 6,667자 | 1,721 → 163 | 2,077 → 180 | 3 → 3 | 0 → 0 | 양쪽 마지막 값 일치 |
+| MCP 도구 32개에서 이름 찾기 | 887 → 448 | 1,356 → 766 | 8 → 8 | 0 → 0 | 양쪽 이름 일치. 실제 stdio SDK에서 선언+목록 4,744 → 3,013자. 활성화 추가 요청 비용은 제외 |
+| 파일 4개에서 순서대로 값 읽기 | 6,932 → 6,927 | 7,518 → 7,443 | 366 → 239 | 0 → 3,328 | 양쪽 3요청에 정확히 제출. 초기 배치 8,199, 응답 단순화 7,564 후 선언도 줄임. 명시적 역할 도구로 유지 |
+| 요약 후 관측 ID 찾기 | 68 → 122 | 57 → 108 | 3 → 7 | 0 → 0 | 원래는 미상, 참조가 있을 때 정확한 관측 ID를 찾음. 최대 3개 힌트는 추가 비용이 든다 |
+
+유료 자동 유휴 압축은 켜지 않았다. 모의 SDK, 오프라인 권한·재열람·컨텍스트·하네스 회귀 검사와 유료 단일 공급자 측정의 범위는 다르다. 공급자별 최대 컨텍스트 강제 실패와 다른 모델의 비용은 측정하지 않았다.
 
 ---
 

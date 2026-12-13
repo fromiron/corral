@@ -1,16 +1,19 @@
 import {
   type AgentStartInput,
   CommandProposalArgs,
+  deferredMcpNames,
   type ErrorCode,
   FILE_TOOLS,
   GenerateImageArgs,
   HashlineEditInput,
   LspQuery,
+  MCP_SEARCH_SOURCE,
   PiEditInput,
   PiWriteInput,
   PreviewActionArgs,
   PreviewAppArgs,
   PreviewFileArgs,
+  ReadBatchArgs,
   ReportClaimsArgs,
   ResourcePath,
   RunCommandArgs,
@@ -352,6 +355,17 @@ const roleAllowlist: Gate<ToolGateView> = {
     const harness = advisor ? undefined : input.harness;
     if (harness && !view.descriptor && !view.simulation && !hostPublishes)
       return denied('tool is absent from the loaded harness');
+    if (proposal.name === 'tool_search' && view.descriptor?.source === MCP_SEARCH_SOURCE) {
+      return harness?.policy === 'trusted-native' &&
+        !proposal.parentToolCallId &&
+        deferredMcpNames(harness.allowedTools, harness.projectTools?.mcpServerIds ?? []).size &&
+        typeof args.query === 'string' &&
+        args.query.trim() &&
+        (args.limit === undefined ||
+          (Number.isSafeInteger(args.limit) && Number(args.limit) > 0 && Number(args.limit) <= 8))
+        ? allow
+        : denied('tool discovery is unavailable');
+    }
     if (harness && !harness.allowedTools.includes(proposal.name) && !hostPublishes)
       return denied('tool is not allowed by this harness');
     if (view.descriptor?.source.startsWith('extension:')) {
@@ -523,6 +537,13 @@ const roleAllowlist: Gate<ToolGateView> = {
         String(args[keys[0] ?? '']).length > 0
         ? allow
         : refuse('SCHEMA_INVALID', 'read_document requires one documentId or sourceId');
+    }
+    if (proposal.name === 'read_batch') {
+      if (!view.fileTools || !input.role.allowedWorkTools.includes('read_batch') || input.meeting)
+        return denied('batch reading is unavailable');
+      return ReadBatchArgs.safeParse(args).success
+        ? allow
+        : refuse('SCHEMA_INVALID', 'invalid batch items');
     }
     if ((FILE_TOOLS as readonly string[]).includes(proposal.name)) {
       if (

@@ -407,6 +407,8 @@ export class McpService {
     const selection = input.harness?.projectTools;
     if (input.harness?.policy !== 'trusted-native' || !selection?.mcpServerIds?.length)
       throw new Error('MCP server is not selected');
+    if (name.startsWith('mcp__') && !input.harness.allowedTools.includes(name))
+      throw new Error('MCP tool is not selected');
     const id =
       /^mcp__(.+?)__/.exec(name)?.[1] ??
       (typeof args.server === 'string' ? args.server : undefined);

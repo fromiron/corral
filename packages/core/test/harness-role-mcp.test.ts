@@ -107,6 +107,45 @@ function setup(
 }
 
 describe('role MCP selection at run start', () => {
+  it('admits only the bound discovery helper and still refuses an unpicked native tool', async () => {
+    const names = Array.from({ length: 16 }, (_, i) => 'mcp__docs__read_' + i);
+    const effective = snapshot(names, ['docs']);
+    const s = setup(() => effective);
+    expect(s.start(worker()).receipt.error).toBeUndefined();
+    const { host } = await s.execution();
+    try {
+      await host.reportHarness!({
+        ok: true,
+        snapshotHash: effective.snapshotHash,
+        diagnostics: [],
+        tools: [
+          {
+            source: 'extension:pi-tool-search@1.3.0',
+            name: 'tool_search',
+            schemaHash: sha256Hex('search'),
+            exposure: 'model-only',
+            sideEffect: 'none',
+          },
+          {
+            source: 'extension:pi-mcp@1.3.0',
+            name: names[0]!,
+            schemaHash: sha256Hex('read'),
+            exposure: 'deferred',
+            sideEffect: 'none',
+          },
+        ],
+      });
+      expect(
+        await host.authorizeTool!({ name: 'tool_search', args: { query: 'read', limit: 1 } }),
+      ).toMatchObject({ ok: true });
+      expect(await host.authorizeTool!({ name: 'mcp__docs__unpicked', args: {} })).toMatchObject({
+        ok: false,
+      });
+    } finally {
+      s.stop.open();
+    }
+  });
+
   it.each(roleMcpCases)('$title', async (row) => {
     const definition = worker(row.picks, row.binding !== 'none');
     const role = definition.roles[0]!;

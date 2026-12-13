@@ -1544,6 +1544,11 @@
     "imageCostUnknown": "비용 보고가 없는 이미지",
     "spawns": "하위 실행 단위",
     "tokens": "{count, number}",
+    "estimateTotal": "추정 입력 · 요청 {count, number}건",
+    "estimateRow": "추정 입력 {count, number} · {method}",
+    "priorUsage": "이전 보고량 기준",
+    "density": "글자 밀도 기준",
+    "reportedRow": "보고 입력 {value}",
     "byRequest": "요청별 사용량",
     "requestName": "{role} · 요청 {number}",
     "imageRequestName": "이미지 생성 {number}",
@@ -9440,6 +9445,8 @@
     "runSteps": "전체 단계"
   },
   "RunSummary": {
+    "outputTruncated": "명령 출력이 잘렸습니다.",
+    "outputSuppressed": "명령 출력을 보관하지 않았습니다.",
     "reportedTool": {
       "read": "읽기",
       "edit": "수정",

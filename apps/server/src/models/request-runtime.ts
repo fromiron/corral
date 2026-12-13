@@ -6,6 +6,7 @@ import type {
   ModelAttempt,
   ModelAttemptStore,
   ModelRequestIntent,
+  PreparedInput,
 } from '@corral/contracts';
 import { accountModelStream } from '@corral/pi-runtime-port';
 import {
@@ -43,6 +44,7 @@ export interface RequestRuntimeOptions {
   adopt?(intent: ModelRequestIntent): {
     release(): void;
     queueWaitMs?: number;
+    prepared?(estimate: PreparedInput): void;
     lateUsage(
       usage: import('@corral/contracts').ModelUsage,
       rawUsage: Record<string, unknown>,
@@ -375,6 +377,10 @@ export class ModelRequestRuntime {
                 cacheNamespace: options.sessionId ?? null,
               };
               save();
+              lease?.prepared?.({
+                estimatedInputTokens,
+                measurement: attempt.prepared.measurement,
+              });
               return prepared;
             },
             onResponse: async (received, selected) => {

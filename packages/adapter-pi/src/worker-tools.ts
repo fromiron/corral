@@ -58,6 +58,7 @@ export const TOOL_TEXT: Record<WorkerTool, string> = {
     'Save your output text as a new immutable version. Returns its artifactVersionId.',
   list_files:
     'List relative paths and sizes in the session folder. A one-line query filters UTF-8 files. For the first 20 hits, match.offset starts the match for read_file and match.line is one-based. Search grants no edit evidence.',
+  read_batch: 'Read file pages (path, up to 1024 characters) or search (query). Results in order.',
   read_file: `${READ_FILE_TEXT} Use read_hashline for line-based edits.`,
   write_file:
     'Create or replace a UTF-8 text file by relative path. An existing file must be read first; if it changed since, the write is refused.',
@@ -162,6 +163,24 @@ export function parametersOf(
         path: Type.Optional(Type.String({ maxLength: 500 })),
         query: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
       });
+    case 'read_batch':
+      return Type.Object(
+        {
+          items: Type.Array(
+            Type.Object(
+              {
+                path: Type.Optional(Type.String({ maxLength: 500 })),
+                query: Type.Optional(Type.String({ maxLength: 200 })),
+                offset: Type.Optional(Type.Integer({ minimum: 0 })),
+                limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 1024 })),
+              },
+              { additionalProperties: false },
+            ),
+            { minItems: 1, maxItems: 8 },
+          ),
+        },
+        { additionalProperties: false },
+      );
     case 'read_file':
       return Type.Object({
         path: Type.String({ minLength: 1, maxLength: 500 }),

@@ -11714,10 +11714,14 @@ export class WorkspaceService implements FileTools {
     authorizeDispatch?: () => void,
   ) {
     if (name !== 'read') return this.fileRange(path, text, hash, args, reads, authorizeDispatch);
-    const { start, end } = piLineRange(text, Number(args.offset ?? 1), Number(args.limit ?? 2000));
+    const { start, end, readPage } = piLineRange(
+      text,
+      Number(args.offset ?? 1),
+      Number(args.limit ?? 2000),
+    );
     authorizeDispatch?.();
     this.observeRange(reads, path, hash, start, end, text.length);
-    return { path, text, sha256: hash };
+    return { path, text, sha256: hash, readPage };
   }
 
   private fileRange(

@@ -10,6 +10,32 @@ export type BrokerFileToolName =
   | 'read_hashline'
   | 'edit_hashline';
 
+export const ReadBatchArgs = z.strictObject({
+  items: z
+    .array(
+      z
+        .strictObject({
+          path: z.string().min(1).max(500).optional(),
+          query: z
+            .string()
+            .min(1)
+            .max(200)
+            .regex(/^[^\r\n]+$/)
+            .optional(),
+          offset: z.int().nonnegative().optional(),
+          limit: z.int().min(1).max(1024).optional(),
+        })
+        .refine((item) =>
+          item.query === undefined
+            ? !!item.path
+            : item.offset === undefined && item.limit === undefined,
+        ),
+    )
+    .min(1)
+    .max(8),
+});
+export type ReadBatchArgs = z.infer<typeof ReadBatchArgs>;
+
 const Text = z.string().max(1024 * 1024);
 export const HashlineEditInput = z.strictObject({
   version: z.literal(1),

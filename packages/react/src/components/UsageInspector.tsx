@@ -8,7 +8,7 @@ import { useRunCostText } from '../run/cost-text.ts';
 import { useRunDisplay } from '../run/display.tsx';
 import type { RunSessionStore } from '../run/session.ts';
 import { usageByAgent } from '../run/usage-by-agent.ts';
-import { reportedInput } from '../run/usage-input.ts';
+import { preparedInput, reportedInput } from '../run/usage-input.ts';
 import {
   Accordion,
   AccordionContent,
@@ -69,6 +69,7 @@ export function UsageInspector({
   const labelOf = nameOf;
   // Each agent's share, counted as the totals above are, so the rows add up to them.
   const agents = usageByAgent(projection);
+  const estimate = preparedInput(projection);
   const calls = Object.values(projection.modelCalls);
   const others = usageOutsideModelCalls(projection);
   const imageNo = new Map(
@@ -92,9 +93,19 @@ export function UsageInspector({
       <CardContent className="flex flex-col gap-3">
         <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1">
           <dt>{t('outputTokens')}</dt>
-          <dd>{t('tokens', { count: totals.outputTokens })}</dd>
+          <dd>
+            {agents.some((agent) => agent.reported)
+              ? t('tokens', { count: totals.outputTokens })
+              : t('usageUnknown')}
+          </dd>
           <dt>{t('requests')}</dt>
           <dd>{totals.requests}</dd>
+          {estimate && (
+            <>
+              <dt>{t('estimateTotal', { count: estimate.count })}</dt>
+              <dd>{t('tokens', { count: estimate.tokens })}</dd>
+            </>
+          )}
           {input ? (
             <>
               <dt>{t('inputTokens')}</dt>
@@ -198,6 +209,13 @@ export function UsageInspector({
                 <ul className="mt-1 flex flex-col gap-1">
                   {calls.map((call, index) => {
                     const output = call.usage?.outputTokens ?? null;
+                    const input =
+                      call.finished &&
+                      call.certainty !== 'estimated' &&
+                      call.certainty !== 'unknown'
+                        ? call.usage?.inputTokens
+                        : null;
+                    const prepared = call.preparedInput;
                     const running =
                       output === null &&
                       !call.finished &&
@@ -213,6 +231,25 @@ export function UsageInspector({
                         {output !== null
                           ? t('tokens', { count: output })
                           : t(running ? 'running' : 'usageUnknown')}
+                        {prepared && (
+                          <div className="flex flex-wrap gap-x-3 gap-y-1 text-caption text-muted-foreground tabular-nums">
+                            <span>
+                              {t('estimateRow', {
+                                count: prepared.estimatedInputTokens,
+                                method: t(
+                                  prepared.measurement === 'usage-anchor-v2'
+                                    ? 'priorUsage'
+                                    : 'density',
+                                ),
+                              })}
+                            </span>
+                            <span>
+                              {t('reportedRow', {
+                                value: input == null ? t('usageUnknown') : format.number(input),
+                              })}
+                            </span>
+                          </div>
+                        )}
                         <Diagnostics label={t('diagnostics')} ids={[call.modelCallId]} />
                       </li>
                     );

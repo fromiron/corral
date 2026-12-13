@@ -58,6 +58,25 @@ function positionTime(ms: number) {
   return fraction ? `${whole}.${String(fraction).padStart(3, '0')}` : whole;
 }
 
+function outputNote(call: TraceCall, output: CallOutput | null) {
+  if (
+    !output?.readable ||
+    !output.text ||
+    call.kind !== 'tool' ||
+    (call.name !== 'run_command' && call.name !== 'run_check')
+  )
+    return null;
+  try {
+    const report = JSON.parse(output.text);
+    if (report?.output?.truncated === true) return 'outputTruncated';
+    if (call.name === 'run_command' && report?.operationId && !Object.hasOwn(report, 'output'))
+      return 'outputSuppressed';
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 function Excerpt({ text }: { text: string }) {
   const limit = 600;
   return (
@@ -108,6 +127,7 @@ export function TraceCallInspector({
   const artifact = useTranslations('Artifact');
   const outputLink = useTranslations('Composer.workPlace');
   const tools = useTranslations('Transcript.tools');
+  const note = outputNote(call, output);
   const callState = useTraceCallState();
   const nameOf = useAgentName(definition);
   const spanText = useSpanText();
@@ -292,6 +312,7 @@ export function TraceCallInspector({
           <h3 className="text-caption text-muted-foreground" style={semibold}>
             {tools('result')}
           </h3>
+          {note && <p className="text-caption text-muted-foreground">{t(note)}</p>}
           {output.readable && output.text !== undefined ? <Excerpt text={output.text} /> : null}
           {output.readable ? (
             <Button variant="tertiary" className="justify-self-start" onClick={output.open}>

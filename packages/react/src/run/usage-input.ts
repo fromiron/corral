@@ -22,6 +22,17 @@ export interface ReportedInput {
   inputUnreported: number;
 }
 
+export function preparedInput(projection: Pick<RunProjection, 'modelCalls'>) {
+  let tokens = 0;
+  let count = 0;
+  for (const call of Object.values(projection.modelCalls)) {
+    if (!call.finished || !call.preparedInput) continue;
+    tokens += call.preparedInput.estimatedInputTokens;
+    count++;
+  }
+  return count ? { tokens, count } : null;
+}
+
 export function reportedInput(projection: Pick<RunProjection, 'modelCalls'>): ReportedInput {
   const finished = Object.values(projection.modelCalls).filter((call) => call.finished);
   let tokens = 0;
@@ -32,7 +43,7 @@ export function reportedInput(projection: Pick<RunProjection, 'modelCalls'>): Re
   for (const call of finished) {
     const input = call.usage?.inputTokens;
     const cache = call.usage?.cachedInputTokens;
-    if (input == null) continue;
+    if (input == null || call.certainty === 'estimated' || call.certainty === 'unknown') continue;
     tokens += input;
     reported += 1;
     if (cache == null) continue;

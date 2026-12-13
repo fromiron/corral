@@ -1544,6 +1544,11 @@
     "imageCostUnknown": "Images without a reported cost",
     "spawns": "Child executions",
     "tokens": "{count, number}",
+    "estimateTotal": "Estimated input · {count, plural, one {# request} other {# requests}}",
+    "estimateRow": "Estimated input {count, number} · {method}",
+    "priorUsage": "Prior usage",
+    "density": "Text density",
+    "reportedRow": "Reported input {value}",
     "byRequest": "Usage by request",
     "requestName": "{role} · Request {number}",
     "imageRequestName": "Image generation {number}",
@@ -9440,6 +9445,8 @@
     "runSteps": "Total steps"
   },
   "RunSummary": {
+    "outputTruncated": "The command output was truncated.",
+    "outputSuppressed": "Command output was not retained.",
     "reportedTool": {
       "read": "Read",
       "edit": "Edit",

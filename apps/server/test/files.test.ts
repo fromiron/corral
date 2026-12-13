@@ -868,6 +868,9 @@ describe('repository execution trust', () => {
         attemptNo: 1,
         harness: snapshot,
       };
+      await expect(mcp.checkTool(call, 'mcp__installed__unpicked', {})).rejects.toThrow(
+        'not selected',
+      );
       await expect(mcp.checkTool(call, 'mcp__installed__echo', {})).resolves.toMatchObject({
         source: 'personal',
       });
@@ -1321,7 +1324,16 @@ describe('file broker', () => {
       const root = s.service.copyOf('session_1')!.worktree;
       const path = 'range.txt';
       writeFileSync(join(root, path), '\ufeffA🙂\r\n둘\r\nlast');
-      await s.call('read', { path, offset: 2, limit: 1 });
+      expect(await s.call('read', { path, offset: 2, limit: 1 })).toMatchObject({
+        readPage: {
+          startLine: 2,
+          endLine: 2,
+          totalLines: 3,
+          truncated: true,
+          nextOffset: 3,
+          text: '둘\r',
+        },
+      });
       const replace = () => s.call('write_file', { path, text: 'now covered' });
       await expect(replace()).rejects.toThrow(/read/);
       expect(await s.call('read_file', { path, offset: 0, limit: 4 })).toMatchObject({
@@ -1351,7 +1363,10 @@ describe('file broker', () => {
         ['bytes.txt', '🙂'.repeat(8000) + '\n' + 'x'.repeat(22000)],
       ] as const) {
         writeFileSync(join(root, path), body);
-        await s.call('read', { path });
+        const endLine = path === 'lines.txt' ? 2000 : 1;
+        expect(await s.call('read', { path })).toMatchObject({
+          readPage: { startLine: 1, endLine, truncated: true, nextOffset: endLine + 1 },
+        });
         await expect(s.call('write_file', { path, text: 'replace' })).rejects.toThrow(/read/);
         await s.call('read', { path, offset: path === 'lines.txt' ? 2001 : 2 });
         await s.call('write_file', { path, text: 'covered' });

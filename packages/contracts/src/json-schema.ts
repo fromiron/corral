@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AcpToolOutcome, EvidenceAuthority } from './acp-outcomes.ts';
+import { ReadBatchArgs } from './coding.ts';
 import { CreateRunRequest, RunCommand } from './commands.ts';
 import {
   BranchMessagePoints,
@@ -17,6 +18,7 @@ import { RunEvent } from './events.ts';
 import { GitHubWorkDetail, GitHubWorkList } from './github-work.ts';
 import { CreateProposal, ExperienceCandidate } from './harness-diff.ts';
 import { InteractiveCanvas } from './interactive-canvas.ts';
+import { PreparedInput } from './model-requests.ts';
 import { CompareReturnEnvelope } from './navigation.ts';
 import { PlanExecutionOptions } from './plan-options.ts';
 import { OpenPreviewCandidate, PreviewCandidateList } from './preview-candidates.ts';
@@ -58,6 +60,8 @@ import { GitWriteCommand, RewrittenPush } from './user-git.ts';
 import { ChecksRollup, RunVerdictSummary } from './verdict.ts';
 
 const SOURCES = {
+  'read-batch.schema.json': [ReadBatchArgs, 'urn:corral:read-batch:1', 'ReadBatchArgs'],
+  'prepared-input.schema.json': [PreparedInput, 'urn:corral:prepared-input:1', 'PreparedInput'],
   'experience-candidate.schema.json': [
     ExperienceCandidate,
     'urn:corral:experience-candidate:1',

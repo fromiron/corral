@@ -70,6 +70,7 @@ import {
   type JoinWorktrees,
   LspQuery,
   MAX_FORK_SOURCES,
+  MCP_SEARCH_SOURCE,
   MeetingHandoffOrigin,
   MeetingReadPath,
   MessageBranchPoint,
@@ -83,6 +84,7 @@ import {
   type OutputNode,
   type ParentQuestionMessage,
   type PermissionMode,
+  type PreparedInput,
   PreviewControlObservation,
   type PreviewServiceRegistration,
   type PreviewToolName,
@@ -261,6 +263,7 @@ import {
   type QueueSteeringStore,
   recordQueuedSteering,
 } from './queued-steering.ts';
+import { readBatch } from './read-batch.ts';
 import { fittedLevel, fixedReasoning, levelRank, reasoningError } from './reasoning.ts';
 import { queueSteeringOffer, type SessionEntry, type WorkSession } from './repository/index.ts';
 import {
@@ -1261,6 +1264,7 @@ interface ToolFrame {
   modeLease?: string;
   askCheckPlan?: boolean;
   stillAuthorized?: () => boolean;
+  mayReopen?: () => boolean;
   parentCancellation?: ToolCancellation;
   effectId: string;
   toolCallId: string;
@@ -1359,7 +1363,13 @@ export class Coordinator {
   private readonly modelWaiters: { run?: LiveRun; grant: () => void }[] = [];
   private readonly modelTransports = new Map<
     string,
-    { run: LiveRun; input: AgentStartInput; observe: AgentHost['observe']; queueWaitMs: number }
+    {
+      run: LiveRun;
+      input: AgentStartInput;
+      observe: AgentHost['observe'];
+      queueWaitMs: number;
+      prepared: (value: PreparedInput) => void;
+    }
   >();
   private readonly serviceRuns = new Set<LiveRun>();
   private readonly previewRuns = new Set<LiveRun>();
@@ -9257,6 +9267,7 @@ export class Coordinator {
     let held = true;
     return {
       queueWaitMs: entry.queueWaitMs,
+      prepared: entry.prepared,
       release: () => {
         if (held) {
           held = false;
@@ -11579,6 +11590,7 @@ export class Coordinator {
     const { executionId, harness } = input;
     const agent: Actor = { kind: 'agent', id: executionId };
     type CallBoundary = {
+      preparedInput?: PreparedInput;
       modelCallId: string;
       contextSnapshotId: string;
       effectId: string;
@@ -11607,6 +11619,11 @@ export class Coordinator {
           descriptor.source !== 'corral' &&
           (harness?.policy !== 'trusted-native' ||
             (!(
+              (descriptor.source === MCP_SEARCH_SOURCE &&
+                descriptor.name === 'tool_search' &&
+                descriptor.exposure === 'model-only' &&
+                descriptor.sideEffect === 'none' &&
+                harness.projectTools?.mcpServerIds?.length) ||
               (descriptor.source === 'extension:pi-codemode@1.3.0' &&
                 descriptor.name === 'codemode' &&
                 harness.allowedTools.includes('codemode')) ||
@@ -11974,7 +11991,9 @@ export class Coordinator {
         run.projection.questions[questionId]?.status !== 'open';
       const withheld =
         Boolean(harness) ||
-        ['ask_user', 'update_plan', 'advise', 'report_claims'].includes(proposal.name);
+        ['ask_user', 'update_plan', 'advise', 'report_claims', 'read_batch'].includes(
+          proposal.name,
+        );
       const recordedArgs = withheld
         ? { hash: hashOf(proposal.args), bytes: utf8ToBytes(canonicalJson(proposal.args)).length }
         : summarizeArgs(proposal.args);
@@ -12320,6 +12339,13 @@ export class Coordinator {
         ...(descriptors.get(call.proposal.name)
           ? { descriptor: descriptors.get(call.proposal.name)! }
           : {}),
+        mayReopen: () => {
+          const opening = { name: 'read_artifact', args: { toolCallId, offset: 0, limit: 8192 } };
+          return (
+            permissionDecision(opening).action === 'allow' &&
+            !toolRefusal(runGates(this.gates['tool.authorize'], toolView(opening)))
+          );
+        },
         stillAuthorized: () =>
           (!harness ||
             call.descriptorHash === hashOf(descriptors.get(call.proposal.name) ?? null)) &&
@@ -12348,6 +12374,39 @@ export class Coordinator {
           },
         };
       switch (call.proposal.name) {
+        case 'read_batch': {
+          this.commit(run, tool.opening);
+          try {
+            const result = await readBatch(call.proposal.args, async (proposal) => {
+              requireActive();
+              if (!tool.stillAuthorized?.()) throw new Error('batch permission changed');
+              const child = await authorizeTool(proposal);
+              return child.ok ? executeTool(child.toolCallId) : child;
+            });
+            requireActive();
+            if (!tool.stillAuthorized?.()) throw new Error('batch permission changed');
+            const ref = `result_${toolCallId}`;
+            this.commit(run, tool.closing(ref), () =>
+              this.store.putArtifactText(run.runId, ref, JSON.stringify(result)),
+            );
+            return { ok: true, toolCallId, result };
+          } catch {
+            if (!TERMINAL_RUN_STATUSES.has(run.projection.status))
+              this.commit(
+                run,
+                tool.closing(
+                  null,
+                  { reason: 'tool_cancelled', code: 'TARGET_TERMINAL' },
+                  'cancelled',
+                ),
+              );
+            return {
+              ok: false,
+              toolCallId,
+              error: { code: 'TARGET_TERMINAL', message: 'batch stopped' },
+            };
+          }
+        }
         case 'generate_image':
           return this.generateImageTool(run, input, call.proposal, tool);
         case 'read':
@@ -13290,7 +13349,20 @@ export class Coordinator {
             ...(claimReportOffered && external ? { externalClaims: true } : {}),
           };
           turn.opened(record, lastCall.preparedSeq);
-          this.modelTransports.set(modelCallId, { run, input, observe: host.observe, queueWaitMs });
+          this.modelTransports.set(modelCallId, {
+            run,
+            input,
+            observe: host.observe,
+            queueWaitMs,
+            prepared: ({ estimatedInputTokens, measurement }) => {
+              if (
+                lastCall?.modelCallId === modelCallId &&
+                !lastCall.preparedInput &&
+                !run.projection.modelCalls[modelCallId]?.finished
+              )
+                lastCall.preparedInput = { estimatedInputTokens, measurement };
+            },
+          });
           return {
             modelCallId,
             contextSnapshotId,
@@ -13510,6 +13582,9 @@ export class Coordinator {
             payload: {
               ...usage,
               responseRef,
+              ...(lastCall?.modelCallId === observation.modelCallId && lastCall.preparedInput
+                ? { preparedInput: lastCall.preparedInput }
+                : {}),
               ...(progressRef ? { progressRef } : {}),
               ...(outputTiming ? { outputTiming } : {}),
               ...(observation.interrupted ? { interrupted: true as const } : {}),
@@ -15672,13 +15747,23 @@ export class Coordinator {
         };
       }
       const resultRef = `result_${tool.toolCallId}`;
-      const evidence = recordedResult ?? result;
+      const page =
+        proposal.name === 'read' && !String(result.path).startsWith('skills/')
+          ? (result.readPage as Record<string, unknown> | undefined)
+          : undefined;
+      const evidence =
+        recordedResult ??
+        (page && typeof page.text === 'string'
+          ? { path: result.path, sha256: result.sha256, ...page }
+          : result);
       const text = JSON.stringify(evidence);
       const scopedRead =
-        (proposal.name === 'read_file' || proposal.name === 'read_hashline') &&
-        typeof result.sha256 === 'string' &&
-        typeof result.text === 'string' &&
-        result.text.length >= 1024;
+        (proposal.name === 'read_file' ||
+          proposal.name === 'read_hashline' ||
+          (page && typeof page.text === 'string')) &&
+        typeof evidence.sha256 === 'string' &&
+        typeof evidence.text === 'string' &&
+        evidence.text.length >= 1024;
       const readPath =
         run.snapshot.meeting && proposal.name === 'read_file'
           ? MeetingReadPath.safeParse(result.path)
@@ -15758,9 +15843,14 @@ export class Coordinator {
         result: {
           ...result,
           ...(!recordedResult &&
-          (scopedRead || text.length > 8192) &&
+          (scopedRead ||
+            (proposal.name !== 'read' && text.length > 8192) ||
+            (proposal.name === 'run_command' && text.length >= 512)) &&
+          this.toolResultSource(run, input, tool.toolCallId) === resultRef &&
+          (text.length <= 20000 || this.store.getArtifactText(run.runId, resultRef) === text) &&
           input.role.allowedCollaborationTools.includes('read_artifact') &&
-          (!input.harness || input.harness.allowedTools.includes('read_artifact'))
+          (!input.harness || input.harness.allowedTools.includes('read_artifact')) &&
+          tool.mayReopen?.()
             ? {
                 contextSource: {
                   toolCallId: tool.toolCallId,

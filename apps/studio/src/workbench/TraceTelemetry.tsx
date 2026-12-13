@@ -3,6 +3,7 @@ import { type RunProjection, usageTotals } from '@corral/core';
 import {
   type AgentContext,
   type ModelPrices,
+  preparedInput,
   type RunTrace,
   reportedInput,
   usageByAgent,
@@ -174,6 +175,7 @@ export function TraceUsage({
   const heading = useId();
   const tone = useMemo(() => traceRoleTones(definition), [definition]);
   const totals = useMemo(() => usageTotals(projection), [projection]);
+  const estimate = useMemo(() => preparedInput(projection), [projection]);
   const { input, inputUnreported } = useMemo(() => reportedInput(projection), [projection]);
   const agents = useMemo(() => usageByAgent(projection), [projection]);
   if (!totals.requests && !totals.imageCalls)
@@ -235,6 +237,14 @@ export function TraceUsage({
             </div>
           )}
           <dl className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-caption">
+            {estimate && (
+              <div data-trace-usage="estimate" className="flex flex-wrap items-baseline gap-1">
+                <dt className="text-muted-foreground">
+                  {usage('estimateTotal', { count: estimate.count })}
+                </dt>
+                <dd className="tabular-nums">{num(estimate.tokens)}</dd>
+              </div>
+            )}
             {parts.map((part) => (
               <div key={part.key} data-trace-usage={part.key} className="flex items-baseline gap-1">
                 <dt className="flex items-center gap-1 text-muted-foreground">

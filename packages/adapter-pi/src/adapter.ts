@@ -896,6 +896,11 @@ function offeredTools(input: AgentStartInput): WorkerTool[] {
     tools.push('generate_image');
   for (const file of FILE_TOOLS) if (role.allowedWorkTools.includes(file)) tools.push(file);
   if (
+    role.allowedWorkTools.includes('read_batch') &&
+    (role.allowedWorkTools.includes('read_file') || role.allowedWorkTools.includes('list_files'))
+  )
+    tools.push('read_batch');
+  if (
     role.allowedWorkTools.includes('run_command') &&
     input.harness?.policy === 'trusted-native' &&
     input.taskBrief?.taskScope !== 'review_only'
