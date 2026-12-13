@@ -30,7 +30,6 @@ import {
   MetaDot,
   useNow,
 } from './index.ts';
-import { TermHint } from './TermHint.tsx';
 
 // The composer's one line about the run (features/composer-flow.md "활동 바"): a mark, one line
 // of words and the context at its right end, folding out upward into the roles, the plan, the
@@ -251,7 +250,7 @@ export function decisionsFit({
 
 /**
  * The line says nothing besides its mark: no state words, words, parts, clock, action, decision
- * or warning. Open, such a line holds the Reins controls (features/composer-flow.md "활동 바").
+ * or warning. Open, such a line holds the run controls (features/composer-flow.md "활동 바").
  */
 export function lineSaysNothing(line: ActivityBarLine) {
   return (
@@ -303,13 +302,13 @@ export function ActivityBar({
   const [openState, setOpen] = useControllable(openProp, defaultOpen, onOpenChange);
   const foldable = Boolean(line && (response || roles.length || plan || context || controls));
   const open = foldable && openState;
-  // Open with a line that says nothing, the Reins controls stand on the line; the panel keeps no
+  // Open with a line that says nothing, the run controls stand on the line; the panel keeps no
   // row of its own for them, and folds out only for what else it has.
   const onLine = Boolean(open && controls && line && lineSaysNothing(line));
   const partsOnly = Boolean(line && !line.glyph && !line.state && !line.text && line.parts);
   const panelShown =
     open && Boolean(response || roles.length || plan || context || (controls && !onLine));
-  // The Reins control the focus was on as the controls changed place: their new place gives it
+  // The run control the focus was on as the controls changed place: their new place gives it
   // back, or the toggle takes it when they went with the panel or that control cannot take it.
   const reinsFocus = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -446,7 +445,7 @@ export function ActivityBar({
             {onLine && controls ? (
               <Controls controls={controls} onLine take focus={reinsFocus} />
             ) : null}
-            {/* Holding the Reins controls, the line draws neither its mark nor its words; the
+            {/* Holding the run controls, the line draws neither its mark nor its words; the
                 words' place stays, so words that come in cross in as they always do. */}
             <span
               className={cn(
@@ -798,14 +797,9 @@ const REINS_FOCUS: Record<string, string[]> = {
   pause: ['[data-reins-control="pause"]', '[data-reins-control="resume"]'],
   resume: ['[data-reins-control="resume"]', '[data-reins-control="pause"]'],
   stop: ['[data-reins-control="stop"]'],
-  hint: ['[data-term-hint]'],
 };
 
-/** Which of the controls an element is, to find the same one in their other place. */
-const reinsControl = (element: HTMLElement) =>
-  element.dataset.reinsControl ?? (element.hasAttribute('data-term-hint') ? 'hint' : '');
-
-/** A Reins control: a small chip, no border and no fill, its icon before its words. */
+/** A run control: a small chip, no border and no fill, its icon before its words. */
 function ReinsChip({
   control,
   icon: Icon,
@@ -841,7 +835,7 @@ function ReinsChip({
 }
 
 /**
- * The run controls, named Reins (glossary.md): the name and its explanation at the left end, the
+ * The run controls show their name at the left end and the
  * controls as chips at the right end. As the panel's last row, or on the line itself when it has
  * nothing else to say (features/composer-flow.md "활동 바"). The focus on one of them as they
  * change place goes to the same one in the new place (`focus`; `take` while that place is shown).
@@ -870,7 +864,7 @@ function Controls({
     const element = group.current;
     const had = focus.current;
     // The same control, or the one in its place; none that can take it (gone or disabled), and the
-    // bar's toggle does. Not another control in its stead: the explanation's icon would open.
+    // bar's toggle does.
     const target =
       element && had !== null && taking.current
         ? (REINS_FOCUS[had] ?? [])
@@ -884,7 +878,7 @@ function Controls({
     return () => {
       const active = document.activeElement;
       if (element && active instanceof HTMLElement && element.contains(active))
-        focus.current = reinsControl(active);
+        focus.current = active.dataset.reinsControl ?? null;
     };
   }, [focus]);
   return (
@@ -896,13 +890,12 @@ function Controls({
         onLine ? 'min-w-0 flex-1' : 'border-t border-border/60 pt-2.5',
       )}
     >
-      <span className="mr-auto flex shrink-0 items-center gap-0.5 whitespace-nowrap text-caption text-muted-foreground">
-        <span id={nameId} data-reins-name="">
-          {terms('reins.name')}
-        </span>
-        <span className="relative z-10 inline-flex">
-          <TermHint term="reins" />
-        </span>
+      <span
+        id={nameId}
+        data-reins-name=""
+        className="mr-auto shrink-0 whitespace-nowrap text-caption text-muted-foreground"
+      >
+        {terms('reins.name')}
       </span>
       {controls.note}
       {controls.paused ? (

@@ -130,7 +130,7 @@ it.each([false, true])(
     expect(toggle()).not.toBeChecked();
     expect(toggle()).toHaveAccessibleDescription(
       'Evening edition · City desk' +
-        (disabled ? ' Add a shared Outrider to configure this review.' : ''),
+        (disabled ? ' Add a shared Advisor to configure this review.' : ''),
     );
     expect(
       screen.queryByText(/fix requests|revises the candidate|no final submission/i),

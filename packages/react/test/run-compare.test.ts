@@ -204,6 +204,9 @@ it('names what differs between two pinned definitions role by role, and says whe
   const after = structuredClone(before);
   after.sourceTeam = { corralId: 'team', name: 'Team', revision: 2 };
   expect(definitionDifferences(before, after)).toEqual({ roles: [], other: false });
+  after.id = 'conversation_other';
+  after.input.brief = 'Review a different request.';
+  expect(definitionDifferences(before, after)).toEqual({ roles: [], other: false });
   const writer = after.roles[1];
   if (!writer) throw new Error('fixture');
   writer.prompt = 'Write it under docs/.';

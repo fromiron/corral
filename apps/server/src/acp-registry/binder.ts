@@ -223,7 +223,7 @@ export function externalAgentBinder(
       const processKey = createHash('sha256')
         .update(JSON.stringify([executable, args, agent.environment ?? [], cwd]))
         .digest('hex');
-      const protocolPreference = agent.protocolPreference ?? 'v1';
+      const protocolPreference = agent.protocolPreference ?? 'auto';
       const signature = JSON.stringify([processKey, config ?? null, protocolPreference]);
       const previous = input.conversation?.turns.at(-1)?.runId ?? null;
       if (closing.has(key)) await closing.get(key);

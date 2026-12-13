@@ -221,7 +221,7 @@ export const ThreeRoles: Story = {
   },
 };
 
-/** The Overview opener at the line's right end, a chip like the Reins controls. */
+/** The Overview opener at the line's right end, a chip like the run controls. */
 const overviewEnd = (
   <button type="button" className={chipClass}>
     Overview
@@ -229,11 +229,12 @@ const overviewEnd = (
 );
 
 /**
- * Open, the role rows saying everything: the line has nothing of its own, so the Reins controls
+ * Open, the role rows saying everything: the line has nothing of its own, so the run controls
  * stand on it, and the panel keeps no row for them. Nothing is written in the input, so Stop is
  * Send's place, not here.
  */
 export const ReinsOnTheLine: Story = {
+  name: 'Run controls on the line',
   args: {
     line: { glyph: 'running', tone: 'active' },
     end: overviewEnd,
@@ -245,7 +246,7 @@ export const ReinsOnTheLine: Story = {
     const canvas = within(canvasElement);
     const panel = canvas.getByRole('region', { name: 'Activity details' });
     await waitFor(() => expect(panel).toBeVisible());
-    const reins = canvas.getByRole('region', { name: 'Reins' });
+    const reins = canvas.getByRole('region', { name: 'Run controls' });
     const toggle = canvas.getByRole('button', { name: 'Activity details' });
     // On the line, beside the toggle, not in the panel; as tall as the line holds it.
     await expect(panel.contains(reins)).toBe(false);
@@ -264,10 +265,11 @@ export const ReinsOnTheLine: Story = {
 };
 
 /**
- * Open while the line says something, with a message written in the input: the Reins controls
+ * Open while the line says something, with a message written in the input: the run controls
  * are the panel's last row, Stop among them, as Send's place is Send.
  */
 export const ReinsInThePanel: Story = {
+  name: 'Run controls in the panel',
   args: {
     line: {
       glyph: 'running',
@@ -284,7 +286,7 @@ export const ReinsInThePanel: Story = {
     const canvas = within(canvasElement);
     const panel = canvas.getByRole('region', { name: 'Activity details' });
     await waitFor(() => expect(panel).toBeVisible());
-    const reins = within(panel).getByRole('region', { name: 'Reins' });
+    const reins = within(panel).getByRole('region', { name: 'Run controls' });
     await expect(panel.lastElementChild).toBe(reins);
     const stop = within(reins).getByRole('button', { name: 'Stop' });
     const pause = within(reins).getByRole('button', { name: 'Pause' });
@@ -321,6 +323,7 @@ function FocusFollows(props: ActivityBarProps) {
 }
 
 export const ReinsFocusFollows: Story = {
+  name: 'Run controls focus follows',
   args: {
     line: { glyph: 'running', tone: 'active' },
     end: overviewEnd,
@@ -332,7 +335,7 @@ export const ReinsFocusFollows: Story = {
     const canvas = within(canvasElement);
     const panel = canvas.getByRole('region', { name: 'Activity details' });
     await waitFor(() => expect(panel).toBeVisible());
-    const pause = within(canvas.getByRole('region', { name: 'Reins' })).getByRole('button', {
+    const pause = within(canvas.getByRole('region', { name: 'Run controls' })).getByRole('button', {
       name: 'Pause',
     });
     await expect(panel.contains(pause)).toBe(false);
@@ -341,7 +344,7 @@ export const ReinsFocusFollows: Story = {
     const resume = within(panel).getByRole('button', { name: 'Resume' });
     await expect(resume).toHaveFocus();
     await userEvent.keyboard('{Enter}');
-    const back = within(canvas.getByRole('region', { name: 'Reins' })).getByRole('button', {
+    const back = within(canvas.getByRole('region', { name: 'Run controls' })).getByRole('button', {
       name: 'Pause',
     });
     await expect(panel.contains(back)).toBe(false);
@@ -352,6 +355,7 @@ export const ReinsFocusFollows: Story = {
 
 /** Paused, on the line: Resume in Pause's place. */
 export const ReinsPausedOnTheLine: Story = {
+  name: 'Run controls paused on the line',
   args: {
     line: { glyph: 'queued', tone: 'neutral' },
     end: overviewEnd,
@@ -361,7 +365,7 @@ export const ReinsPausedOnTheLine: Story = {
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    const reins = canvas.getByRole('region', { name: 'Reins' });
+    const reins = canvas.getByRole('region', { name: 'Run controls' });
     await expect(within(reins).getByRole('button', { name: 'Resume' })).toBeVisible();
     await expect(within(reins).queryByRole('button', { name: 'Pause' })).toBeNull();
     await settled(canvasElement);

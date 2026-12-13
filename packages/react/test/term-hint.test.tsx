@@ -67,6 +67,14 @@ it('opens on keyboard focus; Escape closes it and leaves the focus on the icon',
   expect(hint()).toHaveFocus();
 });
 
+it('centres the icon on the first line when a title wraps', () => {
+  show(<TermHint term="harness" firstLine />);
+  const icon = screen.getByRole('button', { name: 'About Harness' });
+  expect(icon).toHaveAccessibleDescription(en.Terms.harness.meaning);
+  expect(icon).toHaveClass('my-[calc((1lh-1.5rem)/2)]');
+  expect(icon).not.toHaveClass('-my-1');
+});
+
 it('opens when the pointer rests on the icon', async () => {
   const user = userEvent.setup();
   show(<TermHint term="corral" />);
@@ -77,7 +85,7 @@ it('opens when the pointer rests on the icon', async () => {
 it('says the name and meaning in the screen language', async () => {
   const user = userEvent.setup();
   show(<TermHint term="outrider" />, 'ko');
-  const icon = screen.getByRole('button', { name: '아웃라이더 설명' });
+  const icon = screen.getByRole('button', { name: '어드바이저 설명' });
   expect(icon).toHaveAccessibleDescription(ko.Terms.outrider.meaning);
   await user.click(icon);
   await waitFor(() =>
@@ -85,7 +93,7 @@ it('says the name and meaning in the screen language', async () => {
       screen.getByText(ko.Terms.outrider.meaning, { selector: '[data-term-meaning]' }),
     ).toBeVisible(),
   );
-  expect(screen.getByText('아웃라이더', { selector: '[data-term-name]' })).toBeVisible();
+  expect(screen.getByText('어드바이저', { selector: '[data-term-name]' })).toBeVisible();
 });
 
 it('in a control’s tooltip, keeps the control’s name, adds the meaning as its description and no icon', async () => {
@@ -93,20 +101,20 @@ it('in a control’s tooltip, keeps the control’s name, adds the meaning as it
   render(
     <IntlProvider locale="en" messages={en} timeZone="UTC">
       <TermTooltip term="outrider">
-        <Button variant="ghost" aria-label="Outrider settings">
+        <Button variant="ghost" aria-label="Advisor settings">
           A
         </Button>
       </TermTooltip>
     </IntlProvider>,
   );
-  const control = screen.getByRole('button', { name: 'Outrider settings' });
+  const control = screen.getByRole('button', { name: 'Advisor settings' });
   expect(control).toHaveAccessibleDescription(en.Terms.outrider.meaning);
   expect(screen.getAllByRole('button')).toHaveLength(1);
   await user.hover(control);
   const tip = await screen.findByRole('tooltip');
   expect(tip.querySelector('[data-term-name]')?.textContent).toBe(en.Terms.outrider.name);
   expect(tip.querySelector('[data-term-meaning]')?.textContent).toBe(en.Terms.outrider.meaning);
-  expect(control).toHaveAccessibleName('Outrider settings');
+  expect(control).toHaveAccessibleName('Advisor settings');
 });
 
 it('has the same Terms keys in both languages, each term with a name and a meaning', () => {
@@ -124,17 +132,17 @@ it('keeps the state a control said on the name line and in its description', asy
   render(
     <IntlProvider locale="en" messages={en} timeZone="UTC">
       <TermTooltip term="outrider" state="On · Model B">
-        <Button variant="ghost" aria-label="Outrider">
+        <Button variant="ghost" aria-label="Advisor">
           A
         </Button>
       </TermTooltip>
     </IntlProvider>,
   );
-  const control = screen.getByRole('button', { name: 'Outrider' });
+  const control = screen.getByRole('button', { name: 'Advisor' });
   expect(control).toHaveAccessibleDescription(`On · Model B ${en.Terms.outrider.meaning}`);
   await user.hover(control);
   const tip = await screen.findByRole('tooltip');
-  expect(tip.querySelector('[data-term-name]')?.textContent).toBe('Outrider · On · Model B');
+  expect(tip.querySelector('[data-term-name]')?.textContent).toBe('Advisor · On · Model B');
   expect(tip.querySelector('[data-term-meaning]')?.textContent).toBe(en.Terms.outrider.meaning);
 });
 

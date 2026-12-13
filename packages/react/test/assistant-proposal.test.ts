@@ -338,7 +338,7 @@ it('previews only net changes, including the precise producer, reviewer, return 
   expect(reverted.briefChange).toBeUndefined();
 });
 
-it('uses existing Outrider settings, reuses a legacy gate and describes its actual renamed reviewer', () => {
+it('uses existing Advisor settings, reuses a legacy gate and describes its actual renamed reviewer', () => {
   const base = handEdited();
   base.definition.sharedOutrider = {
     modelProfile: 'custom',
@@ -463,7 +463,7 @@ it('stays in creation mode without a work agent but never replaces unfinished st
   base.definition.nodes = [
     {
       id: 'observer',
-      label: 'Outrider',
+      label: 'Advisor',
       type: 'agent',
       roleId: 'advisor',
       invocation: 'observer',
@@ -484,7 +484,7 @@ it('distinguishes a review role and human approval from an output that requires 
   expect(facts).toContain(t('facts.noGate'));
 });
 
-it('binds generated seats and the mandatory Outrider reviewer to installed profiles', () => {
+it('binds generated seats and the mandatory Advisor reviewer to installed profiles', () => {
   const profiles = ['deepseek-hive', 'local-review'];
   const required: TeamComposition = { ...plan, outrider: 'required_review' };
   const confirmed = createProposal(fresh(), required, {

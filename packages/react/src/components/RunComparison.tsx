@@ -17,6 +17,7 @@ import {
   type CheckVerdict,
   type CompareKey,
   compareRuns,
+  comparisonDefinition,
   comparisonSlots,
   definitionDifferences,
   externalAttemptUsage,
@@ -114,9 +115,10 @@ interface Slots {
   continuationAs?: ((id: string) => ReactNode) | undefined;
   prices?: ModelPrices | undefined;
   nameAs?: (run: ComparedRun, name: ReactNode) => ReactNode;
+  briefAction?: (run: ComparedRun) => ReactNode;
   changesAction?: (run: ComparedRun) => ReactNode;
   fileLink?: (run: ComparedRun, path: string) => ReactElement | undefined;
-  checkAs?: (run: ComparedRun, verdict: ReactNode, label: string) => ReactNode;
+  checkAs?: (run: ComparedRun, verdict: ReactNode, label: string, id: string) => ReactNode;
   filesAction?: (first: ComparedRun, second: ComparedRun) => ReactNode;
 }
 
@@ -156,6 +158,7 @@ export function RunComparison({
   members?: readonly Pick<Attempt, 'id' | 'runId' | 'model' | 'modelKey' | 'error'>[] | undefined;
 }) {
   const ta = useTranslations('Attempts');
+  const permissions = useTranslations('Composer.permissionMode');
   const [local, setLocal] = useState<ComparisonView>({ picked: [], diff: false });
   const current = view ?? local;
   const { picked, diff } = current;
@@ -168,9 +171,14 @@ export function RunComparison({
   const starts = runs.map(startOf);
   const known = starts.filter(Boolean);
   const definitions = runs.map((run) =>
-    run.definition ? { ...run.definition, input: null, roles: run.definition.roles } : null,
+    run.definition ? comparisonDefinition(run.definition) : null,
   );
+  const mode = runs[0]?.projection.permissionMode;
+  const differentPermissions = runs.some((run) => run.projection.permissionMode !== mode);
   const shared = [
+    mode && runs.length > 1 && !differentPermissions
+      ? `${permissions('fieldLabel')} · ${permissions(mode)}`
+      : null,
     sameValue(starts) ? `${ta('shared.start')} ${String(starts[0]).slice(0, 7)}` : null,
     sameValue(definitions) ? ta('shared.definition') : null,
     sameValue(runs.map((run) => run.definition?.input ?? null)) ? ta('shared.inputs') : null,
@@ -192,6 +200,11 @@ export function RunComparison({
       : (run.bundle?.usage ?? attemptUsage(run.projection)),
     cost: attemptCost(run.projection, slots.prices),
     elapsedMs: elapsedOf(run.projection),
+    ...(differentPermissions && run.projection.permissionMode
+      ? {
+          permissionLabel: `${permissions('fieldLabel')} · ${permissions(run.projection.permissionMode)}`,
+        }
+      : {}),
     differentStart: known.length > 1 && !!startOf(run) && startOf(run) !== known[0],
     differentEnvironment: foreign.has(run.projection.runId),
   }));
@@ -298,10 +311,11 @@ export function RunComparison({
           setShowDiff={(diff) => changeView({ ...current, diff })}
           prices={slots.prices}
           nameAs={(run, name) => slots.nameAs?.(original(run), name) ?? name}
+          briefAction={(run) => slots.briefAction?.(original(run))}
           changesAction={(run) => slots.changesAction?.(original(run))}
           fileLink={(run, path) => slots.fileLink?.(original(run), path)}
-          checkAs={(run, verdict, label) =>
-            slots.checkAs?.(original(run), verdict, label) ?? verdict
+          checkAs={(run, verdict, label, id) =>
+            slots.checkAs?.(original(run), verdict, label, id) ?? verdict
           }
           filesAction={(left, right) => slots.filesAction?.(original(left), original(right))}
         />
@@ -319,6 +333,7 @@ function RunPair({
   prices,
   nameAs = (_run, name) => name,
   changesAction,
+  briefAction,
   fileLink,
   checkAs = (_run, verdict) => verdict,
   filesAction,
@@ -330,6 +345,7 @@ function RunPair({
   setShowDiff: (value: boolean) => void;
 }) {
   const t = useTranslations('Compare');
+  const permissions = useTranslations('Composer.permissionMode');
   const tq = useTranslations('CheckQueue');
   const tr = useTranslations('Reasoning');
   const ta = useTranslations('Advice');
@@ -352,7 +368,7 @@ function RunPair({
   const derived = forked || !!rerun;
   const shape = forked && next.definition ? forkShape(next.projection, next.definition) : null;
   const differences =
-    forked && original.definition && next.definition
+    !rerun && original.definition && next.definition
       ? definitionDifferences(original.definition, next.definition)
       : null;
   const stepName = (nodeId: string) => agentName(next.definition, nodeId, ta('advisor'));
@@ -438,6 +454,7 @@ function RunPair({
         {word}
       </Badge>,
       t('checkLink', { check: name, verdict: word }),
+      id,
     );
   };
 
@@ -573,6 +590,14 @@ function RunPair({
                 <span aria-hidden="true">·</span>
                 {started(run)}
               </p>
+              {left.projection.permissionMode !== right.projection.permissionMode ? (
+                <span className={LABEL}>
+                  {permissions('fieldLabel')} ·{' '}
+                  {run.projection.permissionMode
+                    ? permissions(run.projection.permissionMode)
+                    : t('noRecord')}
+                </span>
+              ) : null}
               {!sharedRequest && !requestShown && run.request ? (
                 <p className="line-clamp-3 whitespace-pre-line break-words text-body">
                   {run.request}
@@ -629,7 +654,12 @@ function RunPair({
                       ) : null}
                     </>
                   )}
-                  {files && changesAction ? changesAction(run) : null}
+                  <div className="flex flex-wrap gap-x-3 empty:hidden">
+                    {files ? changesAction?.(run) : null}
+                    {run.bundle?.source === 'worktree' || run.bundle?.source === 'pr_review'
+                      ? briefAction?.(run)
+                      : null}
+                  </div>
                 </div>
               );
             })}

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
@@ -164,7 +165,7 @@ test('uses stored environment overrides for agent operations without echoing val
     await registry.discoverCatalog(agent.agentId);
     await registry.login(agent.agentId);
     for (const operation of [probe, discover, login]) {
-      expect(operation).toHaveBeenLastCalledWith(agent.command, [env[0]]);
+      expect(operation).toHaveBeenLastCalledWith(agent.command, [env[0]], 'auto');
     }
     expect(registry.get(agent.agentId).customModels).toEqual(['private-model']);
   } finally {
@@ -284,7 +285,7 @@ test('a check stays a check and a failed discovery leaves the check as it was', 
       models: [{ modelId: 'gemini-pro' }, { modelId: 'gemini-flash' }],
     });
     expect(f.row()).toBe(before);
-    expect(f.discover).toHaveBeenCalledWith(['codex-acp']);
+    expect(f.discover).toHaveBeenCalledWith(['codex-acp'], undefined, 'auto');
 
     const reopened = new AgentRegistry(
       f.db,
@@ -300,6 +301,48 @@ test('a check stays a check and a failed discovery leaves the check as it was', 
     expect((await reopened.list()).agents[0]?.observed.catalog.models).toHaveLength(2);
     expect(readFileSync(f.file, 'utf8')).not.toMatch(/key|token|secret|prompt/i);
     expect(statSync(f.file).mode & 0o777).toBe(0o600);
+  } finally {
+    f.close();
+  }
+});
+
+test('default negotiation does not infer v1 from a catalog without a version', async () => {
+  const f = catalogFixture();
+  try {
+    const agent = await f.registry.register({ preset: 'codex-acp' });
+    f.discover.mockResolvedValueOnce(reported);
+    const found = await f.registry.discoverCatalog(agent.agentId);
+    expect(found.observed.catalog).toMatchObject({ state: 'reported', protocolVersion: null });
+  } finally {
+    f.close();
+  }
+});
+
+test('default negotiation shares only the auto catalog, excluding legacy and pinned versions', async () => {
+  const f = catalogFixture();
+  try {
+    const command = [process.execPath];
+    const legacyKey = createHash('sha256')
+      .update(JSON.stringify(['/work/one', process.execPath, [], 'isolated']))
+      .digest('hex');
+    const key = f.registry.catalogKey(process.execPath, command);
+    expect(key).not.toBe(legacyKey);
+    expect(key).toBe(f.registry.catalogKey(process.execPath, command, undefined, 'auto'));
+    const agent = await f.registry.register({ preset: 'custom', command });
+    f.discover.mockResolvedValue(reported);
+    await f.registry.discoverCatalog(agent.agentId);
+    await f.registry.check(agent.agentId);
+    expect(await f.registry.update(agent.agentId, { protocolPreference: 'auto' })).toMatchObject({
+      probeState: 'ready',
+      observed: { catalog: { state: 'reported', protocolVersion: null } },
+    });
+    for (const protocolPreference of ['v1', 'v2'] as const) {
+      const pinned = await f.registry.register({ preset: 'custom', command, protocolPreference });
+      expect(pinned.observed.catalog.state).toBe('not_queried');
+      const result = await f.registry.discoverCatalog(pinned.agentId);
+      expect(f.discover).toHaveBeenLastCalledWith(command, undefined, protocolPreference);
+      expect(result.observed.catalog.protocolVersion).toBe(protocolPreference === 'v1' ? 1 : null);
+    }
   } finally {
     f.close();
   }

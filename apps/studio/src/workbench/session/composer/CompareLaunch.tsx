@@ -32,7 +32,7 @@ import { z } from 'zod';
 import { projectsChanged } from '../../../projects.ts';
 import { useServices } from '../../../services.tsx';
 import { useExternalAgents } from '../../automation.ts';
-import { externalModelOptionId, externalModelOptions } from '../../externalModelOptions.ts';
+import { externalModelOptionId, useExternalModelOptions } from '../../externalModelOptions.ts';
 import type { ProfileInfo } from '../../useModels.ts';
 import { readWorkspaceAgain } from '../../workspaceEvents.ts';
 import { newCommandId } from './send.ts';
@@ -94,16 +94,10 @@ export function CompareLaunch({
   const t = useTranslations('Compare');
   const ta = useTranslations('Attempts');
   const models = useTranslations('Composer');
-  const external = useTranslations('ExternalAgents');
-  const inspector = useTranslations('Inspector');
   const { workspaces, workspaceId } = useServices();
   const connected = (profiles ?? []).filter((profile) => profile.available);
   const agents = useExternalAgents().value?.agents ?? [];
-  const externals = externalModelOptions(agents, {
-    group: external('reportedGroup'),
-    customGroup: external('customModelGroup'),
-    agentDefault: inspector('agentDefault'),
-  });
+  const { options: externals } = useExternalModelOptions(agents);
   const choices = [
     ...connected.map((profile) => ({
       id: profile.profileId,

@@ -403,7 +403,7 @@ export function placeStep(
   draft: EditorDraft,
   kind: StepKind,
   at: Placement,
-  options: { reference?: TeamReference; decisionLabel?: string } = {},
+  options: { reference?: TeamReference; decisionLabel?: string; advisorLabel?: string } = {},
 ): EditResult {
   if (kind === 'observer') {
     // Never put into the flow: placed on an agent it watches that agent, anywhere else nobody.
@@ -412,7 +412,7 @@ export function placeStep(
         ? draft.definition.nodes.find((node) => node.id === at.nodeId)
         : undefined;
     if (at.kind === 'after' && !watched) return { ok: false, reason: 'unknownNode' };
-    const created = addAdvisor(draft);
+    const created = addAdvisor(draft, options.advisorLabel);
     const linked = isWorkAgent(watched)
       ? linkWatch(created.draft, created.nodeId, watched.id)
       : null;

@@ -270,10 +270,13 @@ export function addNode(
 }
 
 /** A new advisor with its own role of advisor tools, watching nobody yet and outside any box. */
-export function addAdvisor(draft: EditorDraft): { draft: EditorDraft; nodeId: string } {
+export function addAdvisor(
+  draft: EditorDraft,
+  name = 'Advisor',
+): { draft: EditorDraft; nodeId: string } {
   const { id, counters } = nextId(draft, 'advisor');
   const index = counters.advisor as number;
-  const label = index === 1 ? 'Outrider' : `Outrider ${index}`;
+  const label = index === 1 ? name : `${name} ${index}`;
   const role: AgentRole = {
     ...newRole(`${id}_role`, label),
     prompt: ADVISOR_PROMPT,

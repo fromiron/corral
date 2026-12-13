@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { type ProjectMaterial, projectRequest } from '../projects-api.ts';
 import { useServices } from '../services.tsx';
+import { ProjectExperience } from './ProjectExperience.tsx';
 
 function useMaterials(projectId: string) {
   const t = useTranslations('Materials');
@@ -281,6 +282,7 @@ export function ProjectMaterials({ projectId }: { projectId: string }) {
           {error}
         </p>
       ) : null}
+      <ProjectExperience key={projectId} projectId={projectId} />
     </section>
   );
 }

@@ -2,10 +2,6 @@ import { describe, expect, it } from 'vitest';
 import en from '../src/messages/en.json' with { type: 'json' };
 import ko from '../src/messages/ko.json' with { type: 'json' };
 
-// glossary.md, "Coined names": Harness, Reins, Outrider, Crew and Worktree name Corral's own parts.
-// English writes them in Latin letters; Korean writes 하네스, 레인즈, 아웃라이더, 크루 and 워크트리, and keeps
-// the Latin "Corral" for the product alone. The screen calls each concept by that one name.
-
 type Tree = { [key: string]: string | Tree };
 
 function leaves(tree: Tree, prefix = ''): Map<string, string> {
@@ -18,7 +14,7 @@ function leaves(tree: Tree, prefix = ''): Map<string, string> {
   return out;
 }
 
-describe('the hints of the coined names', () => {
+describe('the names and meanings in the glossary', () => {
   it.each([
     [
       'corral',
@@ -31,15 +27,15 @@ describe('the hints of the coined names', () => {
       'harness',
       'Harness',
       '하네스',
-      'The tack a role works in: the skills, extensions and tools it may use, saved as one set.',
-      '역할에 채우는 마구입니다. 그 역할이 쓰는 스킬·확장·도구를 한 묶음으로 저장한 것입니다.',
+      'A saved set of skills, extensions and tools a role can use.',
+      '역할이 사용할 수 있는 스킬·확장·도구를 한 묶음으로 저장한 것입니다.',
     ],
     [
       'outrider',
-      'Outrider',
-      '아웃라이더',
-      "A role that rides alongside: it watches another role's work and advises it. It does not do the work itself.",
-      '곁에서 함께 달리는 역할입니다. 다른 역할의 일을 지켜보다가 조언하고, 일을 직접 하지는 않습니다.',
+      'Advisor',
+      '어드바이저',
+      'An Advisor can watch another role’s work and offer advice, while Required review is a separate setting.',
+      '다른 역할의 작업을 지켜보고 조언하는 역할로, 제출 전 필수 검토는 따로 설정합니다.',
     ],
     [
       'paddock',
@@ -50,10 +46,10 @@ describe('the hints of the coined names', () => {
     ],
     [
       'reins',
-      'Reins',
-      '레인즈',
-      'The reins of a run in motion: turn it mid-course, pause it, set it going again or stop it.',
-      '달리는 실행을 다루는 고삐입니다. 도중에 방향을 바꾸고, 멈추고, 다시 달리게 합니다.',
+      'Run controls',
+      '실행 제어',
+      'Send instructions, pause, resume or stop a run in progress.',
+      '진행 중인 실행에 지시를 보내거나 실행을 일시정지·재개·중지할 수 있습니다.',
     ],
   ])(
     '%s has its name and meaning in both languages',
@@ -90,7 +86,10 @@ const MODEL_FACING = new Set([
 const RETIRED: [string, RegExp][] = [
   ['work style', /work[ -]styles?/i],
   ['작업 방식', /작업 방식/],
-  ['advisor', /\badvisors?\b/i],
+  ['Outrider', /\boutriders?\b/i],
+  ['아웃라이더', /아웃라이더/],
+  ['Reins', /\breins\b/i],
+  ['레인즈', /레인즈/],
   ['감독', /감독/],
   ['working copy', /working[ -]cop(?:y|ies)/i],
   ['작업 사본', /작업 사본/],
@@ -150,11 +149,11 @@ function screenText(message: string): string {
 }
 
 describe('the Korean spelling of the coined names', () => {
-  it('writes Harness, Reins, Outrider, Crew and Worktree in Korean on Korean screens', () => {
+  it('writes Harness, Run controls, Advisor, Crew and Worktree in Korean on Korean screens', () => {
     const found: string[] = [];
     for (const [key, value] of leaves(ko as unknown as Tree)) {
       if (MODEL_FACING.has(key)) continue;
-      if (/Harness|Reins|Outrider|Crew|Worktree/.test(screenText(value)))
+      if (/Harness|Run controls|Advisor|Crew|Worktree/.test(screenText(value)))
         found.push(`${key}: ${value}`);
     }
     expect(found).toEqual([]);
@@ -172,11 +171,11 @@ describe('the retired screen names', () => {
   it('reads the words of every select and plural branch, but no argument name', () => {
     const says = (message: string) =>
       RETIRED.some(([, pattern]) => pattern.test(screenText(message)));
-    expect(says('{count, plural, one {Advisor} other {Advisors}}')).toBe(true);
+    expect(says('{count, plural, one {Outrider} other {Outriders}}')).toBe(true);
     expect(says('{x, select, a {working copy} other {ok}}')).toBe(true);
     expect(says('{n, plural, offset:1 =0 {none} other {# 작업 사본}}')).toBe(true);
-    expect(says('<isolate>{advisor}</isolate> advised {node}')).toBe(false);
-    expect(says('{advisor, select, other {Outrider}}')).toBe(false);
+    expect(says('<isolate>{outrider}</isolate> advised {node}')).toBe(false);
+    expect(says('{outrider, select, other {Advisor}}')).toBe(false);
   });
 
   it.each(RETIRED)('no screen text says "%s"', (_word, pattern) => {

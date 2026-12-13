@@ -15,6 +15,7 @@ import {
 import { CorralDefinition } from './definition.ts';
 import { RunEvent } from './events.ts';
 import { GitHubWorkDetail, GitHubWorkList } from './github-work.ts';
+import { CreateProposal, ExperienceCandidate } from './harness-diff.ts';
 import { InteractiveCanvas } from './interactive-canvas.ts';
 import { CompareReturnEnvelope } from './navigation.ts';
 import { PlanExecutionOptions } from './plan-options.ts';
@@ -57,6 +58,12 @@ import { GitWriteCommand, RewrittenPush } from './user-git.ts';
 import { ChecksRollup, RunVerdictSummary } from './verdict.ts';
 
 const SOURCES = {
+  'experience-candidate.schema.json': [
+    ExperienceCandidate,
+    'urn:corral:experience-candidate:1',
+    'ExperienceCandidate',
+  ],
+  'create-proposal.schema.json': [CreateProposal, 'urn:corral:create-proposal:1', 'CreateProposal'],
   'usage-summary.schema.json': [UsageSummary, 'urn:corral:usage-summary:1', 'UsageSummary'],
   'acp-tool-outcome.schema.json': [
     AcpToolOutcome,

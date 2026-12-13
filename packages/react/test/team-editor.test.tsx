@@ -130,7 +130,7 @@ describe('team editor', () => {
   it('keeps artifact review off until requested and saves, reopens and undoes the exact setting', async () => {
     const editor = renderEditor(chain(2));
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Add shared Outrider' }));
+    await user.click(screen.getByRole('button', { name: 'Add shared Advisor' }));
     const toggle = screen.getByRole('switch', { name: 'Artifact review' });
     expect(toggle).toHaveAttribute('aria-checked', 'false');
     toggle.focus();
@@ -139,7 +139,7 @@ describe('team editor', () => {
     await user.click(screen.getByRole('button', { name: 'Apply' }));
     const enabled = editor.getState().draft;
     expect(enabled.definition.sharedOutrider?.artifactReview).toBe(true);
-    await user.click(screen.getByRole('button', { name: 'Outrider · Entire team' }));
+    await user.click(screen.getByRole('button', { name: 'Advisor · Entire team' }));
     const persisted = screen.getByRole('switch', { name: 'Artifact review' });
     expect(persisted).toHaveAttribute('aria-checked', 'true');
     persisted.focus();
@@ -359,25 +359,31 @@ describe('team editor', () => {
   it.each([
     ['en', messages],
     ['ko', koMessages],
-  ] as const)('names new decision cards for the chosen kind in %s', async (locale, catalog) => {
-    const draft = patchNode(chain(1), 'agent_1', { label: 'Existing custom name' });
-    const editor = createEditorStore(draft);
-    render(
-      <IntlProvider locale={locale} messages={catalog}>
-        <StudioStoresProvider editor={editor} session={sessionStore()}>
-          <TeamEditor editor={editor} />
-        </StudioStoresProvider>
-      </IntlProvider>,
-    );
-    for (const kind of ['approval', 'rule', 'review'] as const) {
-      const title = catalog.TeamEditor.kinds[kind];
-      await userEvent.click(
-        screen.getByRole('button', { name: catalog.TeamEditor.addKind.replace('{kind}', title) }),
+  ] as const)(
+    'names new decision and Advisor cards for the chosen kind in %s',
+    async (locale, catalog) => {
+      const draft = patchNode(chain(1), 'agent_1', { label: 'Existing custom name' });
+      const editor = createEditorStore(draft);
+      render(
+        <IntlProvider locale={locale} messages={catalog}>
+          <StudioStoresProvider editor={editor} session={sessionStore()}>
+            <TeamEditor editor={editor} />
+          </StudioStoresProvider>
+        </IntlProvider>,
       );
-      expect(editor.getState().draft.definition.nodes.at(-1)?.label).toEqual(title);
-    }
-    expect(editor.getState().draft.definition.nodes[0]?.label).toBe('Existing custom name');
-  });
+      for (const kind of ['approval', 'rule', 'review', 'observer'] as const) {
+        const title = catalog.TeamEditor.kinds[kind];
+        await userEvent.click(
+          screen.getByRole('button', { name: catalog.TeamEditor.addKind.replace('{kind}', title) }),
+        );
+        expect(editor.getState().draft.definition.nodes.at(-1)?.label).toEqual(title);
+      }
+      expect(editor.getState().draft.definition.roles.at(-1)?.name).toBe(
+        catalog.TeamEditor.kinds.observer,
+      );
+      expect(editor.getState().draft.definition.nodes[0]?.label).toBe('Existing custom name');
+    },
+  );
 
   it('puts connections and the task before materials and advanced settings, and watches before advisor permissions', async () => {
     const { draft, nodeId } = ok(
@@ -491,11 +497,11 @@ describe('team editor', () => {
     expect(editor.getState().draft.definition.controlEdges).toMatchObject([{ target: 'agent_2' }]);
   });
 
-  it('configures the shared Outrider for all workers once, and cancels draft settings without an undo entry', async () => {
+  it('configures the shared Advisor for all workers once, and cancels draft settings without an undo entry', async () => {
     const draft = chain(2);
     const editor = renderEditor(draft);
     const user = userEvent.setup();
-    const open = () => user.click(screen.getByRole('button', { name: 'Add shared Outrider' }));
+    const open = () => user.click(screen.getByRole('button', { name: 'Add shared Advisor' }));
     await open();
     await user.clear(screen.getByRole('textbox', { name: 'Review principles' }));
     await user.type(screen.getByRole('textbox', { name: 'Review principles' }), 'Discard this');
@@ -523,7 +529,7 @@ describe('team editor', () => {
     expect(applied.definition.nodes).toEqual(draft.definition.nodes);
     expect(editor.getState().past).toEqual([draft]);
 
-    await user.click(screen.getByRole('button', { name: 'Outrider · Entire team' }));
+    await user.click(screen.getByRole('button', { name: 'Advisor · Entire team' }));
     await user.click(screen.getByRole('button', { name: 'Apply' }));
     expect(editor.getState().draft).toBe(applied);
     expect(editor.getState().past).toEqual([draft]);
@@ -534,20 +540,20 @@ describe('team editor', () => {
       screen.getByRole('complementary', { name: messages.TeamEditor.outline }),
     );
     await user.click(outline.getByRole('button', { name: 'Agent 3' }));
-    await waitFor(() => expect(screen.getByText('Can ask the shared Outrider')).toBeVisible());
+    await waitFor(() => expect(screen.getByText('Can ask the shared Advisor')).toBeVisible());
   });
 
-  it('shows selected shared Outrider workers, excludes observers, and removes and restores the settings in one undo', async () => {
+  it('shows selected shared Advisor workers, excludes observers, and removes and restores the settings in one undo', async () => {
     const workers = patchNode(patchNode(chain(2), 'agent_1', { label: 'Writer' }), 'agent_2', {
       label: 'Writer',
     });
     const draft = ok(placeStep(workers, 'observer', { kind: 'after', nodeId: 'agent_1' })).draft;
     const editor = renderEditor(draft);
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Add shared Outrider' }));
+    await user.click(screen.getByRole('button', { name: 'Add shared Advisor' }));
     await user.click(screen.getByRole('radio', { name: 'Select workers' }));
     await user.click(screen.getByRole('checkbox', { name: 'Writer (agent_1)' }));
-    expect(screen.queryByRole('checkbox', { name: /Outrider/ })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: /Advisor/ })).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Apply' }));
     const configured = editor.getState().draft;
     expect(configured.definition.sharedOutrider?.targets).toEqual({
@@ -556,17 +562,17 @@ describe('team editor', () => {
     });
     await user.click(canvasNode('agent_2'));
     await waitFor(() =>
-      expect(screen.getByText('Outside the shared Outrider’s scope')).toBeVisible(),
+      expect(screen.getByText('Outside the shared Advisor’s scope')).toBeVisible(),
     );
-    await user.click(screen.getByRole('button', { name: 'Outrider · 1 worker' }));
-    await user.click(screen.getByRole('button', { name: 'Remove shared Outrider' }));
+    await user.click(screen.getByRole('button', { name: 'Advisor · 1 worker' }));
+    await user.click(screen.getByRole('button', { name: 'Remove shared Advisor' }));
     expect(editor.getState().draft.definition).toEqual(draft.definition);
     act(() => editor.getState().undo());
     expect(editor.getState().draft).toBe(configured);
-    expect(screen.getByRole('button', { name: 'Outrider · 1 worker' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Advisor · 1 worker' })).toBeVisible();
   });
 
-  it('explains in Korean why a worker cannot ask the shared Outrider when the question limit is zero', async () => {
+  it('explains in Korean why a worker cannot ask the shared Advisor when the question limit is zero', async () => {
     const draft = chain(1);
     const editor = createEditorStore({
       ...draft,
@@ -580,7 +586,7 @@ describe('team editor', () => {
       </IntlProvider>,
     );
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: '공통 아웃라이더 추가' }));
+    await user.click(screen.getByRole('button', { name: '공통 어드바이저 추가' }));
     expect(screen.getByRole('radio', { name: '팀 전체' })).toHaveAttribute('aria-checked', 'true');
     await waitFor(() => expect(screen.getByText('팀의 질문 한도가 0입니다.')).toBeVisible());
     await user.click(screen.getByRole('radio', { name: '직접 선택' }));
@@ -937,21 +943,21 @@ describe('team editor: advisors', () => {
     // The line carries no name: it is the only link of its kind.
     expect(screen.queryAllByText(messages.TeamEditor.links.advise)).toEqual([]);
     expect(document.querySelector('[data-edge="link_1"] title')?.textContent).toBe(
-      'Outrider watches Agent 2',
+      'Advisor watches Agent 2',
     );
   });
 
   it('shows what is wrong with an advisor on its card, in its sheet and in the outline', async () => {
     const { draft, nodeId } = ok(placeStep(chain(2), 'observer', { kind: 'empty' }));
     renderEditor(draft);
-    const text = messages.Validation.codes.ADVISOR_UNWATCHED.replace('{node}', 'Outrider');
+    const text = messages.Validation.codes.ADVISOR_UNWATCHED.replace('{node}', 'Advisor');
     expect(canvasNode(nodeId).querySelector('[data-problem]')?.getAttribute('title')).toContain(
       text,
     );
     const outline = screen.getByRole('complementary', { name: messages.TeamEditor.outline });
     expect(
       within(outline)
-        .getByRole('button', { name: /^Outrider/ })
+        .getByRole('button', { name: /^Advisor/ })
         .querySelector('.text-destructive, .text-warning'),
     ).toBeTruthy();
     // Listed, but after the flow: it is not a step of it.
@@ -959,8 +965,8 @@ describe('team editor: advisors', () => {
       .getAllByRole('button', { pressed: false })
       .map((b) => b.textContent);
     expect(
-      rows.filter((r) => r === 'Agent 1' || r === 'Agent 2' || r?.startsWith('Outrider')),
-    ).toEqual(['Agent 1', 'Agent 2', expect.stringMatching(/^Outrider/)]);
+      rows.filter((r) => r === 'Agent 1' || r === 'Agent 2' || r?.startsWith('Advisor')),
+    ).toEqual(['Agent 1', 'Agent 2', expect.stringMatching(/^Advisor/)]);
     await act(async () => fireEvent.click(canvasNode(nodeId)));
     const sheet = screen.getByRole('complementary', { name: messages.TeamEditor.inspector });
     expect(
@@ -1120,7 +1126,7 @@ describe('team editor: advisors', () => {
     const editor = renderEditor(draft);
     await act(async () => fireEvent.click(canvasNode('agent_3')));
     await act(async () => fireEvent.keyDown(canvasNode('agent_3'), { key: 'k', ctrlKey: true }));
-    const option = screen.getByRole('option', { name: /Add Outrider/ });
+    const option = screen.getByRole('option', { name: /Add Advisor/ });
     expect(option.textContent).toContain('watching Agent 3');
     await act(async () => fireEvent.click(option));
     const advisor = advisorIn(editor.getState().draft);

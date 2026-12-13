@@ -348,6 +348,7 @@ export class SqliteRunStore implements RunStore {
       | { snapshot_json: string; projection_json: string; session_id: string | null }
       | undefined;
     if (!row) return null;
+    const snapshot = JSON.parse(row.snapshot_json) as StoredRun['snapshot'];
     let projection = JSON.parse(row.projection_json) as RunProjection;
     const initial = emptyProjection(runId);
     // New optional metadata does not require replaying retired event types (e.g. Ultra).
@@ -359,9 +360,11 @@ export class SqliteRunStore implements RunStore {
     if (!projection || Object.keys(initial).some((key) => !Object.hasOwn(projection, key))) {
       projection = this.readEvents(runId, 0).reduce(applyEvent, initial);
     }
+    if (projection && projection.permissionMode === undefined && snapshot?.permissionMode)
+      projection = { ...projection, permissionMode: snapshot.permissionMode };
     return {
       runId,
-      snapshot: JSON.parse(row.snapshot_json),
+      snapshot,
       projection,
       sessionId: row.session_id,
     };

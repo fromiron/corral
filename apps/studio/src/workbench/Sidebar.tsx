@@ -585,7 +585,7 @@ export const Sidebar = memo(function Sidebar({
       return heights[row?.kind ?? 'session'];
     },
     scrollMargin,
-    overscan: 8,
+    overscan: 2,
     getItemKey: useCallback(
       (index: number) => {
         const row = rows[index];

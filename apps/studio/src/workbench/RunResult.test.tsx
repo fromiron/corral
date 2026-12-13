@@ -52,11 +52,13 @@ function Ended({
   onOpenBrief,
   onOpenPanel,
   onOpenChanges,
+  onInspect,
   held,
 }: {
   onOpenBrief: (criterion?: number) => void;
   onOpenPanel: (panel: 'checks' | 'changes') => void;
   onOpenChanges: (review: ReviewSearch) => void;
+  onInspect: () => void;
   held: boolean;
 }) {
   const result = useRunResult('session', 'run_2', 'succeeded');
@@ -70,6 +72,7 @@ function Ended({
         runNumber={() => 2}
         onOpenBrief={onOpenBrief}
         onOpenPanel={onOpenPanel}
+        onInspect={onInspect}
         onOpenChanges={onOpenChanges}
       />
     </div>
@@ -81,6 +84,7 @@ async function mount(
   onOpenBrief = vi.fn(),
   {
     held = false,
+    onInspect = vi.fn(),
     onOpenPanel = vi.fn(),
     onOpenChanges = vi.fn(),
     services = {} as Record<string, unknown>,
@@ -98,6 +102,7 @@ async function mount(
   await act(async () =>
     root.render(
       <Ended
+        onInspect={onInspect}
         onOpenBrief={onOpenBrief}
         onOpenPanel={onOpenPanel}
         onOpenChanges={onOpenChanges}
@@ -133,6 +138,48 @@ const earlier = bundleCheck('payment', 'pass', {
   tree: 'a'.repeat(40),
   qualifiesForRunEnd: false,
 });
+it.each(['review_changes', 'inspect_failure'] as const)(
+  'offers one inspection action after expanding %s',
+  async (nextAction) => {
+    const onInspect = vi.fn();
+    const { container } = await mount(
+      server(async () => resultBundle({ verdict: { ...evaluated, nextAction } })),
+      vi.fn(),
+      { onInspect },
+    );
+    const actions = () =>
+      [...container.querySelectorAll('button')].filter((button) =>
+        ['SessionPanel.trace', 'RunSummary.inspectFailure'].includes(button.textContent ?? ''),
+      );
+    expect(actions()).toHaveLength(nextAction === 'inspect_failure' ? 1 : 0);
+    await open(container);
+    expect(actions()).toHaveLength(1);
+    await act(async () => actions()[0]?.click());
+    expect(onInspect).toHaveBeenCalledTimes(1);
+  },
+);
+
+it.each([
+  ['not_run', 'notRun', 'simulated'],
+  ['unconfigured', 'unconfigured', 'unobserved'],
+] as const)(
+  'keeps %s checks and %s evidence separate from run success',
+  async (kind, label, observation) => {
+    const bundle = resultBundle({
+      verdict: {
+        ...evaluated,
+        checks: { kind },
+        usageCompleteness: observation === 'simulated' ? 'simulated' : 'partial_unreported',
+      },
+    });
+    if (observation === 'unobserved') bundle.observation.modelRequests = { level: 'unobserved' };
+    const { container } = await mount(server(async () => bundle));
+    expect(line(container)?.textContent).toContain(`RunVerdict.${label}`);
+    expect(line(container)?.textContent).toContain(`RunVerdict.${observation}`);
+    expect(line(container)?.textContent).not.toContain('RunVerdict.passed');
+  },
+);
+
 it('separates older-only checks from checks on the end tree and leaves the comparison closed', async () => {
   const workspaces = {
     ...server(async () =>

@@ -749,10 +749,10 @@ it('names the selected execution’s timed calls with a bar each, never by ident
   expect(container.textContent).not.toContain('Observed lifetimes include waiting');
 });
 
-// A conversation's own Outrider has no name of its own: its lane is called by the one word,
+// A conversation's own Advisor has no name of its own: its lane is called by the one word,
 // never by the name stored for the model (features/advisor.md, 보이는 곳).
 it.each(['en', 'ko'] as const)(
-  'names the conversation’s Outrider lane by the one word (%s)',
+  'names the conversation’s Advisor lane by the one word (%s)',
   (locale) => {
     const events = advisorRunEvents({ session: true });
     const container = document.createElement('div');
@@ -775,7 +775,7 @@ it.each(['en', 'ko'] as const)(
         </IntlProvider>,
       ),
     );
-    expect(container.textContent).toContain(locale === 'ko' ? '아웃라이더' : 'Outrider');
-    expect(container.textContent).not.toContain('Advisor');
+    expect(container.textContent).toContain(locale === 'ko' ? '어드바이저' : 'Advisor');
+    expect(container.textContent).not.toContain('Stored observer');
   },
 );

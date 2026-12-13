@@ -94,16 +94,14 @@ const unchecked = {
 } as const;
 
 const invocationOf = ({ command, environment, protocolPreference }: ExternalAgent) =>
-  JSON.stringify([command, environment ?? [], protocolPreference ?? 'v1']);
+  JSON.stringify([command, environment ?? [], protocolPreference ?? 'auto']);
 
 const invokeAgent = <T>(
   start: AgentOperation<T>,
   { command, environment, protocolPreference }: ExternalAgent,
 ): Promise<T> => {
   const overrides = environment?.length ? environment : undefined;
-  if (protocolPreference && protocolPreference !== 'v1')
-    return start(command, overrides, protocolPreference);
-  return overrides ? start(command, overrides) : start(command);
+  return start(command, overrides, protocolPreference ?? 'auto');
 };
 
 function resolveEnvironment(
@@ -361,7 +359,7 @@ export class AgentRegistry {
   async installRegistry(raw: unknown): Promise<ExternalAgentView> {
     const input = InstallAcpRegistryAgent.parse(raw);
     const existing = this.installed(input);
-    if (existing) return this.view(existing);
+    if (existing && existing.probeState !== 'not_found') return this.view(existing);
     const key = `${input.id}@${input.version}`;
     const pending = this.installing.get(key);
     if (pending) return pending;
@@ -371,24 +369,37 @@ export class AgentRegistry {
       .then(({ installation, name, command, environment }) => {
         if (installation.id !== input.id || installation.version !== input.version)
           throw conflict('The installed ACP Registry release changed');
+        const envEntries = environment
+          ? Object.entries(environment).map(([entryName, value]) => ({
+              name: entryName,
+              value,
+            }))
+          : undefined;
         const registered = this.db
           .transaction(() => {
             const previous = this.installed(input);
-            if (previous) return previous;
+            if (previous && previous.probeState !== 'not_found') return previous;
+            if (previous) {
+              const repaired = ExternalAgent.parse({
+                ...previous,
+                name,
+                command,
+                installation,
+                ...(envEntries ? { environment: envEntries } : {}),
+                ...unchecked,
+              });
+              this.db
+                .prepare('UPDATE external_agents SET agent_json=? WHERE agent_id=?')
+                .run(JSON.stringify(repaired), repaired.agentId);
+              return repaired;
+            }
             const agent = ExternalAgent.parse({
               agentId: this.id(),
               name,
               preset: 'custom',
               command,
               installation,
-              ...(environment
-                ? {
-                    environment: Object.entries(environment).map(([name, value]) => ({
-                      name,
-                      value,
-                    })),
-                  }
-                : {}),
+              ...(envEntries ? { environment: envEntries } : {}),
               protocol: 'acp-v1',
               ...unchecked,
             });

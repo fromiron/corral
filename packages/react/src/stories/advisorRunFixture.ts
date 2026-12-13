@@ -31,7 +31,12 @@ export function advisorDefinition({ session = false }: AdvisorRunOptions = {}): 
   base.nodes = base.nodes.map((node) =>
     node.id === 'implementer' ? { ...node, label: 'Implementer' } : node,
   );
-  if (session) return withSessionAdvisor(base, { modelProfile: 'model-a' });
+  if (session) {
+    const definition = withSessionAdvisor(base, { modelProfile: 'model-a' });
+    const node = definition.nodes.find((item) => item.id === SESSION_ADVISOR_ID);
+    if (node) node.label = 'Stored observer';
+    return definition;
+  }
   const definition = base;
   const role = definition.roles[0] as CorralDefinition['roles'][number];
   definition.roles.push({

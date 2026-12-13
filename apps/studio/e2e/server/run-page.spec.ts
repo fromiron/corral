@@ -373,7 +373,7 @@ test.describe('the inspected call’s live owner', () => {
     },
   });
 
-  test('targets the chosen concurrent execution, never offers Reins in replay, and returns focus after settlement', async ({
+  test('targets the chosen concurrent execution, never offers Run controls in replay, and returns focus after settlement', async ({
     page,
     corral,
   }) => {
@@ -908,7 +908,7 @@ test.describe('active graph preview', () => {
   let releaseReply = () => {};
   test.use({ agentReply: { reply: () => 'Deterministic response', beforeReply: () => reply } });
 
-  test('opens Reins for the chosen execution and keeps its draft when returning to the graph', async ({
+  test('opens Run controls for the chosen execution and keeps its draft when returning to the graph', async ({
     page,
     corral,
   }) => {
@@ -1138,7 +1138,7 @@ test('a view-point link opens the run as it stood then, selects no missing execu
     'exec_9999 is not part of this run',
   );
   const side = page.getByTestId('run-side');
-  await expect(side.getByRole('button', { name: 'Reins', exact: true })).toHaveCount(0);
+  await expect(side.getByRole('button', { name: 'Run controls', exact: true })).toHaveCount(0);
   await expect(side.getByRole('button', { name: 'Give instruction', exact: true })).toHaveCount(0);
   await expect(page.getByLabel('Instruction', { exact: true })).toHaveCount(0);
   await timePoint.getByRole('button', { name: 'Back to live', exact: true }).click();

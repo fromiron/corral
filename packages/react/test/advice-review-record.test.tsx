@@ -36,12 +36,12 @@ function show(
 }
 const record = () => within(screen.getByRole('region', { name: 'Advice and review' }));
 
-it('omits the record when neither a shared Outrider nor a required review was configured', () => {
+it('omits the record when neither a shared Advisor nor a required review was configured', () => {
   show(sessionStore({ definition: linearCorral(['writer']), projection: projectionWith({}) }));
   expect(screen.queryByRole('heading', { name: 'Advice and review' })).toBeNull();
 });
 
-it('never says nobody asked from the execution copy alone, even if it contains an Outrider setting', () => {
+it('never says nobody asked from the execution copy alone, even if it contains an Advisor setting', () => {
   show(
     sessionStore({
       runId: 'run_story',

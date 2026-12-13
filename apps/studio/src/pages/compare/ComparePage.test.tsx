@@ -178,6 +178,7 @@ it('names each side by its model when two sibling runs share a conversation name
           status: 'succeeded',
           startedAt: '2026-10-30T01:00:00Z',
           corralId: 'team',
+          permissionMode: runId === 'run_left' ? 'ask' : 'accept_edits',
           modelProfiles: model(runId === 'run_left' ? 'gpt-test-a' : 'gpt-test-b'),
         }),
       }),
@@ -185,7 +186,11 @@ it('names each side by its model when two sibling runs share a conversation name
         summary('run_left', 'session_left'),
         summary('run_right', 'session_right'),
       ],
-      getRunDefinition: async () => linearCorral(['writer']),
+      getRunDefinition: async (id: string) => {
+        const definition = linearCorral(['writer']);
+        if (id === 'run_right') definition.roles[0]!.reasoning = { mode: 'fixed', level: 'high' };
+        return definition;
+      },
     },
     repository: {
       getSession: async (sessionId: string) => ({
@@ -206,6 +211,18 @@ it('names each side by its model when two sibling runs share a conversation name
     (cell) => cell.firstElementChild?.textContent,
   );
   expect(columns).toEqual(heads);
+  expect(container.querySelector('[data-part="definition"]')?.textContent).toContain(
+    messages.Compare.field.reasoning,
+  );
+  for (const [id, mode] of [
+    ['run_left', 'Ask'],
+    ['run_right', 'Accept edits'],
+  ] as const) {
+    expect(container.querySelector(`[data-attempt="${id}"]`)?.textContent).toContain(mode);
+    expect(container.querySelector(`[data-part="run"][data-run="${id}"]`)?.textContent).toContain(
+      mode,
+    );
+  }
 });
 
 const figures = (container: HTMLElement) =>
@@ -282,6 +299,7 @@ it('lists three runs as attempts with the failed one first, keeps it through a s
           sessionId,
           runId,
           status: statusOf(runId),
+          source: runId === 'run_two' ? 'direct' : 'pr_review',
           checks: [bundleCheck('unit', runId === 'run_bad' ? 'fail' : 'pass')],
           claimReport: runId === 'run_one' ? 'missing' : 'present',
           claims:
@@ -349,6 +367,11 @@ it('lists three runs as attempts with the failed one first, keeps it through a s
       cell.getAttribute('data-run'),
     ),
   ).toEqual(['run_one', 'run_two']);
+  expect(
+    [...container.querySelectorAll('a[href*="brief=true"]')].map(
+      (link) => link.getAttribute('href')?.split('?')[0],
+    ),
+  ).toEqual(['/sessions/session_run_one']);
   const fileComparison = [...container.querySelectorAll('a')].find(
     (link) => link.textContent === messages.Attempts.compareFiles,
   );
@@ -824,15 +847,27 @@ it('shows where a fork split, what its definition changed, and what each run lef
   expect(summaryCheck?.textContent).toContain('0/1 passed');
   expect(summaryCheck?.textContent).toContain('1 failed');
   expect(container.querySelectorAll('[data-part="check-name"]')).toHaveLength(1);
-  expect(cell('check', 'run_fork')?.querySelector('a')?.getAttribute('href')).toBe(
-    '/sessions/session_branch?panel=checks',
-  );
   const compare = {
     sourceRunIds: ['run_origin', 'run_fork'],
     pickedRunIds: ['run_origin', 'run_fork'],
     filterQuery: '',
     diffMode: false,
   };
+  expect(inspectionLink(cell('check', 'run_fork')?.querySelector('a') ?? undefined)).toEqual({
+    path: '/sessions/session_branch',
+    search: { panel: 'checks' },
+    compare,
+  });
+  expect(
+    inspectionLink(
+      cell('changes', 'run_origin')?.querySelector<HTMLAnchorElement>('a[href*="brief=true"]') ??
+        undefined,
+    ),
+  ).toEqual({
+    path: '/sessions/session_main',
+    search: { panel: 'changes', brief: 'true' },
+    compare,
+  });
   expect(
     inspectionLink(
       [...(cell('changes', 'run_origin')?.querySelectorAll('a') ?? [])].find(

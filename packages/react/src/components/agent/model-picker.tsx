@@ -66,6 +66,8 @@ export interface ModelOption {
   markText?: string;
   /** Confirmed to take images: the row shows the image mark, named by `labels.image`. */
   imageInput?: boolean;
+  triggerTag?: string;
+  notice?: string;
 }
 
 /** The search field over the list; without it the list itself takes the keys. */
@@ -512,6 +514,8 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
 
     const current = models[selectedIndex];
     const highlighted = models[active] ?? current;
+    const notice = highlighted?.notice ?? current?.notice;
+    const preview = pointing && !current?.notice && notice;
     // A form field says what to choose while it is empty; the chip only when there is nothing.
     const triggerName =
       current?.name ??
@@ -528,7 +532,11 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
       [triggerName, fieldDescription].filter(Boolean).join(' · '),
     );
     const triggerNote =
-      [triggerDescription, current?.disabled && !fieldDescription ? current.description : '']
+      [
+        triggerDescription,
+        current?.notice,
+        current?.disabled && !fieldDescription ? current.description : '',
+      ]
         .filter(Boolean)
         .join(' · ') || undefined;
 
@@ -702,6 +710,7 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
           role="option"
           data-row-kind={kindOf(row)}
           aria-selected={isSel}
+          aria-description={m.notice}
           aria-setsize={optionCount}
           aria-posinset={row.position}
           aria-label={
@@ -844,7 +853,13 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
               size.type.body,
             )}
           >
-            {current && <Glyph model={current} small />}
+            {current?.triggerTag ? (
+              <span aria-hidden className={cn('shrink-0', size.type.caption)}>
+                {current.triggerTag}
+              </span>
+            ) : (
+              current && <Glyph model={current} small />
+            )}
             <span className={cn('relative inline-grid min-w-0', field && 'flex-1')}>
               <AnimatePresence initial={false} mode="popLayout">
                 <motion.span
@@ -912,7 +927,7 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                 finalFocus={triggerRef}
                 data-slot="model-picker-popup"
                 className={cn(
-                  'outline-none [--model-picker-enter-y:4px] data-[side=bottom]:[--model-picker-enter-y:-4px]',
+                  'group/picker outline-none [--model-picker-enter-y:4px] data-[side=bottom]:[--model-picker-enter-y:-4px]',
                   field
                     ? 'w-[max(var(--anchor-width),min(360px,calc(100vw-32px)))]'
                     : 'w-[min(320px,calc(100vw-32px))]',
@@ -932,7 +947,11 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                 >
                   <Elevated
                     offset={2}
-                    className={cn('max-h-(--available-height) overflow-y-auto', shape.container)}
+                    className={cn(
+                      'max-h-(--available-height) overflow-y-auto',
+                      preview && 'flex flex-col',
+                      shape.container,
+                    )}
                   >
                     <div className="p-1">
                       {searching && search ? (
@@ -1211,7 +1230,19 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                       )}
                     </div>
 
-                    {footer ? (
+                    {notice ? (
+                      <div
+                        className={cn(
+                          'border-t border-border px-3 py-2 whitespace-pre-line text-muted-foreground [overflow-wrap:anywhere]',
+                          preview &&
+                            'group-data-[side=top]/picker:order-first group-data-[side=top]/picker:border-t-0 group-data-[side=top]/picker:border-b',
+                          size.type.caption,
+                        )}
+                      >
+                        {notice}
+                      </div>
+                    ) : null}
+                    {footer && (!notice || preview) ? (
                       <div
                         className={cn(
                           'flex min-h-9 items-center gap-2 border-t border-border py-1.5 pr-2 pl-3 text-muted-foreground',

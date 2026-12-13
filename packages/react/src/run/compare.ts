@@ -126,9 +126,14 @@ export interface DefinitionDifference {
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-const withoutNamed = (definition: CorralDefinition) => ({
+export const comparisonDefinition = (definition: CorralDefinition) => ({
   ...definition,
+  id: null,
   sourceTeam: null,
+  input: null,
+});
+const withoutNamed = (definition: CorralDefinition) => ({
+  ...comparisonDefinition(definition),
   roles: definition.roles.map((role) => ({
     ...role,
     prompt: '',

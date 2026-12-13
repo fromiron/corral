@@ -8,7 +8,7 @@
 
 `ChecksRollup`은 검사 미설정, 설정됐지만 미실행, 진행 중, 평가됨을 구분한다. 진행 중에는 완료 수와 전체 수를 담는다. 평가한 결과가 하나 이상이면 통과 수와 실제 평가한 수, 검사를 설정하지 않은 형제 후보 수를 따로 담는다. 미설정·미실행에는 분모가 없다.
 
-`CompareReturnEnvelope`는 비교에서 검토로 이동할 때 URL이나 세션에 보관할 수 있는 값이다. 출발 대화와 시도 묶음은 명시된 ID만 담는다. Run을 직접 고른 비교는 원래 후보 목록의 순서를 `sourceRunIds`에 보존한다. `pickedRunIds`는 그중 기준 A와 비교 B에 놓은 서로 다른 Run을 슬롯 순서로 담으며, 비어 있는 선택도 유효하다. 결과 차이를 보는지와 검색어 원문도 함께 보존한다.
+`CompareReturnEnvelope`는 비교에서 Trace, 변경 검토, 브리프 또는 검사로 이동할 때 URL이나 세션에 보관할 수 있는 값이다. 출발 대화와 시도 묶음은 명시된 ID만 담는다. Run을 직접 고른 비교는 원래 후보 목록의 순서를 `sourceRunIds`에 보존한다. `pickedRunIds`는 그중 기준 A와 비교 B에 놓은 서로 다른 Run을 슬롯 순서로 담으며, 비어 있는 선택도 유효하다. 결과 차이를 보는지와 검색어 원문도 함께 보존한다.
 
 ## 산출물 본문 수명
 
@@ -217,6 +217,9 @@ Studio는 시작할 때 `GET /session`으로 확인한 CSRF 값을 같은 서버
 | POST /sessions/:id/integrations · GET /sessions/:id/integrations/:operationId | 실행 범위 명령 / — | 한 번에 승인·반영하고 같은 작업 ID로 결과를 읽음 |
 | GET·POST /sessions/:id/integrations, POST …/:integrationId/revert | `{decisionId}` | 원본 폴더 반영·되돌리기, 파일별 결과 |
 | GET /inbox · GET /projects/:id/inbox | — | [확인 필요](features/inbox.md) 행의 전역 목록 또는 프로젝트 부분집합. 각 행은 `projectId, sessionId, sessionTitle, kind, runId, detail`을 가진다. decision은 runId와 일시정지일 때만 detail='paused', uncertain_write는 detail에 십진 건수, uncertain_terminal만 terminalId를 담는다. 그 밖의 runId·detail은 null이다. |
+| GET /projects/:projectId/experience-candidates | `includeDismissed=1` 선택 | [프로젝트 경험 후보](features/harness-diff.md#project-experience-candidates)를 `ExperienceCandidate[]`로 돌려준다. 기본값은 활성 후보만이다. |
+| POST /projects/:projectId/experience-candidates/:candidateId/dismiss · /restore | — | 해당 후보를 숨기거나 복원하고 변경한 후보를 반환한다. 다른 프로젝트나 없는 후보는 404다. |
+| POST /sessions/:sessionId/harness-proposals | `CreateProposal` | [하네스 제안](features/harness-diff.md) 초안을 만든다. `experience`의 `candidateId`와 `runId`가 해당 대화의 활성 근거와 맞지 않으면 404다. |
 | GET /projects/:id/session-evidence | — | 보관하지 않은 세션마다 가장 최근 검사·검토 판단·반영 기록의 요약. 읽기 전용이며 필드와 규칙은 [세션 증거 요약](features/session-evidence.md)이 정한다. 요청 본문·경로·검사 출력·판단 메모를 담지 않는다. |
 | POST /projects | `{name, description?}` | 폴더 없는 새 프로젝트(이름 1–80자, 같은 이름 허용) |
 | PATCH /projects/:id | `{name?, description?, archived?, expectedRevision}` | 이름·설명·보관. 다른 revision `REVISION_CONFLICT`, 기본 프로젝트 보관·빈 이름 `SCHEMA_INVALID` |

@@ -130,7 +130,7 @@ describe('Task Board and questions', () => {
     wrap(<RunView session={session} onSteer={vi.fn()} onOpenArtifact={open} />);
     const row = await screen.findByTestId('question-review_request');
     expect(row).toHaveTextContent('Writer');
-    expect(row).toHaveTextContent('Outrider');
+    expect(row).toHaveTextContent('Advisor');
     expect(row).toHaveTextContent('Cite the source on page four.');
     const reviewed = `Requested a review of ${first.name} v1`;
     fireEvent.click(within(row).getByRole('button', { name: reviewed }));

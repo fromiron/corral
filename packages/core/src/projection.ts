@@ -296,6 +296,7 @@ export function acceptsPreviewControl(
 }
 
 export interface RunProjection {
+  permissionMode?: EventPayload<'run.started'>['permissionMode'];
   claimReportOffered?: true;
   recoveryOf?: EventPayload<'run.started'>['recoveryOf'];
   recovery?: EventPayload<'run.recovery_decided'>;
@@ -513,6 +514,7 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         forkedFrom: event.payload.forkedFrom ?? null,
         branchedFrom: event.payload.branchedFrom ?? null,
         startedAt: event.recordedAt,
+        permissionMode: event.payload.permissionMode,
         modelProfiles: Object.fromEntries(event.payload.modelProfiles.map((m) => [m.profile, m])),
         limits: event.payload.limits,
         currentCriteriaVersionId: event.payload.criteriaVersionId ?? null,

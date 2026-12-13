@@ -105,14 +105,15 @@ import {
   parametersOf,
   parentQuestionsText,
   promptSections,
+  READ_FILE_TEXT,
   replyCompletesAssignment,
   sdkDirectiveText,
+  sessionAssignment,
   settledFailure,
   systemPrompt,
   TOOL_TEXT,
   textOf,
   unfinished,
-  userPrompt,
 } from './worker-tools.ts';
 
 export interface SdkWorkerDeps extends WorkerDeps {
@@ -382,6 +383,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
         return event;
       };
       const answerAttachments = createAnswerAttachmentDelivery();
+      let assignment: ReturnType<typeof sessionAssignment> | undefined;
       const oneRequest = (
         _model: Model<string>,
         context: Context,
@@ -488,6 +490,23 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                 );
                 if (previousState >= 0) protectedSections.splice(previousState, 1);
                 protectedSections.push(protectedState.section);
+              }
+              if (
+                assignment &&
+                assignment.compact !== assignment.full &&
+                (requestPurpose === 'turn' || requestPurpose === 'retry')
+              ) {
+                for (const message of requestContext.messages) {
+                  if (message.role !== 'user' || !Array.isArray(message.content)) continue;
+                  const block = message.content[0];
+                  if (
+                    block?.type === 'text' &&
+                    (block.text === assignment.full || block.text === assignment.compact)
+                  ) {
+                    block.text = assignment.forState(state.value?.text);
+                    break;
+                  }
+                }
               }
               const present = JSON.stringify(requestContext.messages);
               const missing = [...directives.values()].filter(
@@ -960,7 +979,9 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
               ? 'Run a selected registered check against a frozen copy. Corral may request permission for this exact launch. Read state, verdict and stale separately; a stale or inconclusive report does not prove a pass.'
               : name === 'lsp_query'
                 ? 'Query a selected language server. symbols (optional name query) gives declaration ranges [offset,endOffset) for read_file and zero-based UTF-16 positions for definition or references. Also supports diagnostics. Launch may require approval. rename and code_actions only propose edits for user review after the run. Read files before editing.'
-                : TOOL_TEXT[name],
+                : name === 'read_file' && !start.tools.includes('read_hashline')
+                  ? READ_FILE_TEXT
+                  : TOOL_TEXT[name],
           parameters:
             name === 'lsp_query' || name === 'run_check'
               ? brokerParameters(name, start.harness.projectTools)
@@ -1716,16 +1737,16 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
       // Directives waiting at start are steered before the first prompt; in "all" mode they
       // follow the request text in its first turn, one message each.
       for (const directive of directives.values()) await session.steer(directiveText(directive));
-      await session.prompt(
-        userPrompt(skillIndex ? { ...start, taskBrief: skillIndex.taskBrief } : start),
-        {
-          images: start.images?.map((image) => ({
-            type: 'image',
-            data: image.data,
-            mimeType: image.mime,
-          })),
-        },
+      assignment = sessionAssignment(
+        skillIndex ? { ...start, taskBrief: skillIndex.taskBrief } : start,
       );
+      await session.prompt(assignment.full, {
+        images: start.images?.map((image) => ({
+          type: 'image',
+          data: image.data,
+          mimeType: image.mime,
+        })),
+      });
       await session.waitForIdle();
       await notifications;
       await requests;

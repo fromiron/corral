@@ -115,6 +115,7 @@ function CompareProposals({ runs }: { runs: readonly [Compared, Compared] }) {
 /** `/compare?runs=`: runs side by side. Reads only; nothing is started. */
 export function ComparePage() {
   const t = useTranslations('Compare');
+  const resultText = useTranslations('RunResult');
   const identityText = useTranslations('RunIdentity');
   const search = compareRoute.useSearch();
   const navigate = compareRoute.useNavigate();
@@ -478,13 +479,37 @@ export function ComparePage() {
                 </Link>
               ) : null;
             }}
-            checkAs={(run, verdict, label) => {
+            briefAction={(run) => {
               const sessionId = sessionOf(run);
               return sessionId ? (
                 <Link
                   to="/sessions/$sessionId"
                   params={{ sessionId }}
-                  search={{ panel: 'checks' }}
+                  search={{ panel: 'changes', brief: true, compare }}
+                  {...compareInspectionLink(
+                    inspectionTarget('brief', sessionId),
+                    inspectionTarget('brief', sessionId, run.projection.runId),
+                    compare,
+                  )}
+                  className={`inline-flex min-h-7 items-center gap-1 rounded-full text-caption text-muted-foreground hover:text-foreground pointer-coarse:min-h-11 ${focusRing}`}
+                >
+                  {resultText('openBrief')}
+                  <ChevronRight aria-hidden="true" className="size-3.5" />
+                </Link>
+              ) : null;
+            }}
+            checkAs={(run, verdict, label, id) => {
+              const sessionId = sessionOf(run);
+              return sessionId ? (
+                <Link
+                  to="/sessions/$sessionId"
+                  params={{ sessionId }}
+                  search={{ panel: 'checks', compare }}
+                  {...compareInspectionLink(
+                    inspectionTarget('checks', sessionId),
+                    inspectionTarget('checks', sessionId, run.projection.runId, id),
+                    compare,
+                  )}
                   aria-label={label}
                   className={`inline-flex min-h-7 items-center gap-1 rounded-full pointer-coarse:min-h-11 ${focusRing}`}
                 >

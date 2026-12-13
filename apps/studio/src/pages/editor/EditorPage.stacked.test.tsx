@@ -952,7 +952,7 @@ describe('a team saved elsewhere while it is edited', () => {
 });
 
 describe('team editor hosts: stacked below 960px', () => {
-  it('shows pinned Harness ask permission for the project in the shared Outrider roster and worker settings', async () => {
+  it('shows pinned Harness ask permission for the project in the shared Advisor roster and worker settings', async () => {
     const binding = { profileId: 'restricted', revision: 2 };
     let finishPreview!: (value: { snapshot: { allowedTools: string[] } }) => void;
     const first = new Promise<{ snapshot: { allowedTools: string[] } }>((resolve) => {
@@ -963,7 +963,7 @@ describe('team editor hosts: stacked below 960px', () => {
       .mockReturnValueOnce(first)
       .mockResolvedValue({ snapshot: { allowedTools: ['ask'] } });
     await mount('route', 390, undefined, { binding, preview });
-    await click(named(outline(), 'Add shared Outrider'));
+    await click(named(outline(), 'Add shared Advisor'));
     expect(sheet().textContent).toContain('Harness question permission is unconfirmed.');
     expect(preview).toHaveBeenCalledExactlyOnceWith(binding, 'project_1');
     await act(async () => finishPreview({ snapshot: { allowedTools: ['read_file'] } }));
@@ -971,12 +971,12 @@ describe('team editor hosts: stacked below 960px', () => {
     await click(named(sheet(), 'Apply'));
     await click(named(outline(), 'Agent 1'));
     expect(sheet().textContent).toContain('This Harness does not allow questions.');
-    expect(sheet().textContent).not.toContain('Can ask the shared Outrider');
+    expect(sheet().textContent).not.toContain('Can ask the shared Advisor');
     await act(async () => {
       window.dispatchEvent(new Event('corral:harness-changed'));
     });
     expect(preview).toHaveBeenCalledTimes(2);
-    expect(sheet().textContent).toContain('Can ask the shared Outrider');
+    expect(sheet().textContent).toContain('Can ask the shared Advisor');
   });
   it.each(['route', 'session'] as const)(
     '%s: stacks at 959px of its own width and lays out beside at 960px, under its path bar',
@@ -1200,7 +1200,7 @@ describe('test run validation and recovery in the editor', () => {
       ?.closest('section');
     assert(setup);
     expect(setup.textContent).toContain('comes from Saved writer.');
-    expect(setup.textContent).not.toContain('Shared Outrider advice');
+    expect(setup.textContent).not.toContain('Shared Advisor advice');
     expect(setup.textContent).toContain('Saved version 2');
     await act(async () => {
       editor.getState().updateNode('agent_1', { label: 'Draft writer' });
@@ -1218,12 +1218,12 @@ describe('test run validation and recovery in the editor', () => {
       });
     });
     expect(setup.textContent).toContain('comes from Draft writer.');
-    expect(setup.textContent).toContain('Shared Outrider advice is set up for the whole team.');
+    expect(setup.textContent).toContain('Shared Advisor advice is set up for the whole team.');
     expect(setup.textContent).toContain('Includes unsaved changes');
     expect(setup.textContent).not.toContain('Saved version');
     await click(named(document, messages.Editor.save));
     expect(setup.textContent).toContain('comes from Draft writer.');
-    expect(setup.textContent).toContain('Shared Outrider advice is set up for the whole team.');
+    expect(setup.textContent).toContain('Shared Advisor advice is set up for the whole team.');
     expect(setup.textContent).toContain('Saved version 3');
     expect(setup.textContent).not.toContain('Includes unsaved changes');
   });

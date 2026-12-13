@@ -9,7 +9,7 @@ Corral은 명세 우선(spec-driven)으로 개발한다. **이 디렉터리가 �
 | 작업 | 문서 |
 |---|---|
 | 제품 범위·기본 흐름·비협상 항목 | [product.md](product.md), [constitution.md](constitution.md) |
-| 제품·Reins·사용량·보안 상세 | [product-contract.md](product-contract.md) |
+| 제품·실행 제어·사용량·보안 상세 | [product-contract.md](product-contract.md) |
 | 상태 소유·실행·취소·파일 효과 | [architecture.md](architecture.md), [execution-and-safety.md](execution-and-safety.md), [technical-design.md](technical-design.md) |
 | 전역 GitHub 이슈·PR과 저장한 보기 | [features/github-work.md](features/github-work.md) |
 | 프로젝트·세션·컴포저·편집기·Git·터미널 | [workbench.md](workbench.md) |
@@ -32,7 +32,7 @@ Corral은 명세 우선(spec-driven)으로 개발한다. **이 디렉터리가 �
 | 변경 검토의 파일 목록을 실행별로 묶기 | [features/review-run-groups.md](features/review-run-groups.md) |
 | 패널의 브라우저 탭·웹 페이지와 미리보기 페이지·브라우저 저장소·권한·내려받기 | [features/browser-tab.md](features/browser-tab.md) |
 | 브라우저 탭의 주석·요소 고르기·스타일 바꿔 보기·모아 두기 | [features/browser-annotate.md](features/browser-annotate.md) |
-| Outrider 역할과 조언 | [팀 공통 자문](features/shared-outrider.md), [자동 관찰](features/advisor.md) |
+| 어드바이저 역할과 조언 | [공통 어드바이저](features/shared-outrider.md), [자동 관찰](features/advisor.md) |
 | 채팅 위젯·현황 카드·Todo·모델 생성 인터랙티브 미리보기 | [chat-widgets-contract.md](chat-widgets-contract.md), [격리 캔버스](features/interactive-canvas.md) |
 | Desktop·명령·preview | [desktop-contract.md](desktop-contract.md) |
 | 개인 하네스·Skill·MCP·확장 | [harness-contract.md](harness-contract.md), [ACP 에이전트 등록·대화 드라이버·권한 요청](features/acp-adapter.md) |
@@ -49,7 +49,7 @@ Corral은 명세 우선(spec-driven)으로 개발한다. **이 디렉터리가 �
 | Git 프로젝트의 공유 설정과 신뢰 | [Shared config / .corral/](features/repo-config.md) |
 | 하네스 변경 제안과 회귀 평가 | [Harness diff & regression evals](features/harness-diff.md) |
 | 검토 근거와 Base·Head 비교 | [Proof Brief](features/proof-brief.md) |
-| 기능별 수용 기준 | [features/](features/): [팀 편집기](features/canvas.md), [팀 그래프](features/team-graph.md), [포크와 중단점](features/fork-and-breakpoints.md), [실행 비교](features/compare.md), [요청에 실린 것](features/request-inputs.md), [기준과 검토·조언](features/criteria-links.md), [실행 통계](features/run-stats.md), [reins](features/reins.md), [실행 기록 관찰](features/execution-monitor.md), [대화 입력 흐름](features/composer-flow.md), [세션 패널](features/session-panel.md), [위임이 보이는 순간](features/delegation-view.md), [브라우저 탭](features/browser-tab.md), [브라우저 주석](features/browser-annotate.md), [표시 상태](features/presence.md), [답변 인용](features/reply-citation.md), [투명한 컨텍스트 확장](features/transparent-context.md), [Outrider](features/advisor.md), [확인 필요](features/inbox.md), [한도 뒤 다시 보내기](features/usage-limit-resend.md), [서브세션](features/sub-sessions.md), [준비 명령](features/paddock-setup.md), [시작 실패](features/startup-failures.md), [풀 리퀘스트](features/pull-requests.md), [세션 증거 요약](features/session-evidence.md), [변경 검토의 실행별 묶음](features/review-run-groups.md), [화면 테마](features/themes.md), [오른쪽 버튼 메뉴](features/context-menu.md), [모델 연결](features/model-connections.md), [라이브러리](features/library.md), [파일 경로 검색](features/file-search.md), [로컬 AI](features/local-intelligence.md), [demo-release](features/demo-release.md), [시나리오 원문](features/mvp.feature) |
+| 기능별 수용 기준 | [features/](features/): [팀 편집기](features/canvas.md), [팀 그래프](features/team-graph.md), [포크와 중단점](features/fork-and-breakpoints.md), [실행 비교](features/compare.md), [요청에 실린 것](features/request-inputs.md), [기준과 검토·조언](features/criteria-links.md), [실행 통계](features/run-stats.md), [실행 제어](features/reins.md), [실행 기록 관찰](features/execution-monitor.md), [대화 입력 흐름](features/composer-flow.md), [세션 패널](features/session-panel.md), [위임이 보이는 순간](features/delegation-view.md), [브라우저 탭](features/browser-tab.md), [브라우저 주석](features/browser-annotate.md), [표시 상태](features/presence.md), [답변 인용](features/reply-citation.md), [투명한 컨텍스트 확장](features/transparent-context.md), [어드바이저](features/advisor.md), [확인 필요](features/inbox.md), [한도 뒤 다시 보내기](features/usage-limit-resend.md), [서브세션](features/sub-sessions.md), [준비 명령](features/paddock-setup.md), [시작 실패](features/startup-failures.md), [풀 리퀘스트](features/pull-requests.md), [세션 증거 요약](features/session-evidence.md), [변경 검토의 실행별 묶음](features/review-run-groups.md), [화면 테마](features/themes.md), [오른쪽 버튼 메뉴](features/context-menu.md), [모델 연결](features/model-connections.md), [라이브러리](features/library.md), [파일 경로 검색](features/file-search.md), [로컬 AI](features/local-intelligence.md), [demo-release](features/demo-release.md), [시나리오 원문](features/mvp.feature) |
 | 디자인 토큰·공용 컴포넌트 | [DESIGN.md](../../DESIGN.md) |
 | 모델 연결·출시·평가 사용법 | [guides/](../guides/) |
 

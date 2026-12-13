@@ -815,3 +815,31 @@ it('preserves the private incomplete prefix across a process restart without cre
   expect(snapshot.projection.modelCalls[permit.modelCallId]?.responseRef).toBeNull();
   expect(Object.values(snapshot.projection.artifacts)).toHaveLength(0);
 });
+
+it('hydrates missing permissionMode from the immutable run snapshot for pre-existing cached projections', () => {
+  const db = openDatabase(':memory:');
+  const store = new SqliteRunStore(db);
+  const coordinator = new Coordinator({
+    clock: new FakeClock(),
+    ids: new SequentialIdFactory('perm-hydrate'),
+    store,
+    agents: new ScriptedAgentAdapter({ turns: 1 }),
+  });
+  const { runId } = coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'perm-start',
+    mode: 'mock',
+    permissionMode: 'auto',
+    definition: linearCorral(['writer']),
+  });
+  if (!runId) throw new Error('missing run');
+  // Simulate a cached projection persisted before permissionMode was stored on RunProjection.
+  const cached = store.getRun(runId)!;
+  const legacyProjection = { ...cached.projection };
+  delete legacyProjection.permissionMode;
+  db.prepare('UPDATE runs SET projection_json=? WHERE id=?').run(
+    JSON.stringify(legacyProjection),
+    runId,
+  );
+  expect(store.getRun(runId)?.projection.permissionMode).toBe('auto');
+});

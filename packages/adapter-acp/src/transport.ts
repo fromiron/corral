@@ -314,6 +314,8 @@ type InitializeOptions = {
 interface InitializingPeer {
   request(method: string, params: Message, timeout?: number): Promise<Message>;
   close(): Promise<unknown>;
+  readonly protocolError?: Error | undefined;
+  readonly cleanExit?: boolean | undefined;
 }
 
 function initializeParams(version: AcpProtocolVersion, options: InitializeOptions): Message {
@@ -366,13 +368,17 @@ export async function negotiateAcpAgent<Peer extends InitializingPeer>(
   connect: () => Peer | Promise<Peer>,
   options: InitializeOptions = {},
 ): Promise<{ peer: Peer; version: AcpProtocolVersion; initialize: Message }> {
-  let version: AcpProtocolVersion =
-    options.protocolPreference === 'auto' || options.protocolPreference === 'v2' ? 2 : 1;
+  const preference = options.protocolPreference ?? 'auto';
+  let version: AcpProtocolVersion = preference === 'v1' ? 1 : 2;
   let peer = await connect();
   let initialize = await initializeVersion(peer, version, options);
-  if (options.protocolPreference === 'auto' && initialize.protocolVersion === 1) {
-    if ((await peer.close()) === 'unconfirmed')
+  if (preference === 'auto' && initialize.protocolVersion === 1) {
+    const teardown = await peer.close();
+    if (teardown === 'unconfirmed')
       throw new AcpWorkerLost('ACP could not close the connection before falling back to v1');
+    if (peer.protocolError) throw peer.protocolError;
+    if (teardown === 'normal' && peer.cleanExit === false)
+      throw new AcpWorkerLost('ACP exited abnormally before falling back to v1');
     peer = await connect();
     version = 1;
     initialize = await initializeVersion(peer, version, options);

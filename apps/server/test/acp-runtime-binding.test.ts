@@ -15,6 +15,7 @@ import { externalTurnViews, InProcessTransport, waitForProjection } from '@corra
 import { openDatabase, SqliteEvidenceStore, SqliteRunStore } from '@corral/storage-sqlite';
 import { linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { acpSessionStore } from '../src/acp-registry/binder.ts';
 import { startCorralServer } from '../src/app.ts';
 import type { GhResult } from '../src/pull-requests/gh.ts';
 import { systemTimers } from '../src/runtime.ts';
@@ -182,6 +183,12 @@ async function fixture() {
     team,
     register,
     registerFixture: () => register(process.execPath, fixturePath),
+    registerV1Fixture: () =>
+      api().registerExternalAgent({
+        preset: 'custom',
+        command: [process.execPath, fixturePath],
+        protocolPreference: 'v1',
+      }),
     registerScript: (script: string) =>
       register(process.execPath, '--input-type=module', '-e', script),
     log: () =>
@@ -235,6 +242,7 @@ it('applies an edited ACP environment to a fresh process on the next request', a
   `);
   for (const value of ['setting-one', 'setting-two']) {
     const updated = await f.api().configureExternalAgent(agent.agentId, {
+      protocolPreference: 'v1',
       environment: [{ name: 'CORRAL_ACP_FIXTURE_VALUE', value }],
     });
     expect(JSON.stringify(updated)).not.toContain(value);
@@ -309,7 +317,7 @@ it('compares one ACP and two Pi attempts at the same pinned starting tree', asyn
 });
 
 it('admits an agent whatever its check says, refuses an unknown one, and spawns nothing in mock mode', async () => {
-  const agent = await f.registerFixture();
+  const agent = await f.registerV1Fixture();
   expect(agent.probeState).toBe('not_checked');
   const def = f.team(agent.agentId, '@say checked nothing');
   expect(f.start(def, 'mock')).toMatchObject({
@@ -366,7 +374,7 @@ it.each([
 );
 
 it('recovers the same single-writer copy after a deaf ACP worker is confirmed stopped', async () => {
-  const agent = await f.registerFixture();
+  const agent = await f.registerV1Fixture();
   const otherSession = await f.session(true);
   const api = f.transport();
   const start = (sessionId: string, brief: string) =>
@@ -420,7 +428,7 @@ it('recovers the same single-writer copy after a deaf ACP worker is confirmed st
 
 it('retires only idle ACP groups, ignores stale timers and loads the stored session afterwards', async () => {
   vi.stubEnv('ACP_FIXTURE_CAPS', 'load');
-  const agent = await f.registerFixture();
+  const agent = await f.registerV1Fixture();
   const run = async () => {
     const started = await f.transport().startAuto({
       commandId: `cmd_${crypto.randomUUID()}`,
@@ -457,7 +465,7 @@ it('retires only idle ACP groups, ignores stale timers and loads the stored sess
 });
 
 it('closes a deleted conversation immediately without reclaiming an unrelated one', async () => {
-  const agent = await f.registerFixture();
+  const agent = await f.registerV1Fixture();
   const sessionId = await f.session(false);
   for (const id of [sessionId, f.sessionId]) {
     const run = await f.start(f.team(agent.agentId, '@say finished'), 'live', id);
@@ -511,7 +519,7 @@ it('counts ACP reports separately from host observations without exposing argume
 
 it('sends the next request of a conversation to the same process and ACP session, and loads the stored session after a restart', async () => {
   vi.stubEnv('ACP_FIXTURE_CAPS', 'load');
-  const agent = await f.registerFixture();
+  const agent = await f.registerV1Fixture();
   const turn = async (commandId: string, brief: string) => {
     const transport = f.transport();
     const started = await transport.startAuto({
@@ -554,9 +562,42 @@ it('sends the next request of a conversation to the same process and ACP session
   expect(events('prompt').at(-1)?.sessionId).toBe(acpSessionId);
 });
 
+it('negotiates afresh by default instead of loading a legacy v1 session after fallback', async () => {
+  vi.stubEnv('ACP_FIXTURE_CAPS', 'load');
+  const agent = await f.registerFixture();
+  f.db
+    .prepare('INSERT INTO acp_sessions VALUES(?,?,?,?,?)')
+    .run(
+      f.sessionId,
+      agent.agentId,
+      'legacy-session',
+      JSON.stringify({ load: true }),
+      new Date(0).toISOString(),
+    );
+  const sessions = acpSessionStore(f.db, () => new Date(0).toISOString());
+  expect(sessions.read(f.sessionId)).toMatchObject({
+    protocolPreference: 'v1',
+    protocolVersion: 1,
+  });
+  expect((await f.finish(f.start(f.team(agent.agentId, '@say fresh')))).status).toBe('succeeded');
+  expect(f.log().map((entry) => entry.event)).toEqual([
+    'spawn',
+    'initialize',
+    'spawn',
+    'initialize',
+    'new',
+    'prompt',
+    'prompt_done',
+  ]);
+  expect(sessions.read(f.sessionId)).toMatchObject({
+    protocolPreference: 'auto',
+    protocolVersion: 1,
+  });
+});
+
 it('reopens when the ACP preference changes and resumes the resulting v2 session after restart', async () => {
   vi.stubEnv('ACP_FIXTURE_CAPS', 'load,v2');
-  const agent = await f.registerFixture();
+  const agent = await f.registerV1Fixture();
   const turn = async (commandId: string, brief: string) => {
     const transport = f.transport();
     const started = await transport.startAuto({
@@ -599,7 +640,10 @@ it('reopens when the ACP preference changes and resumes the resulting v2 session
 it('keeps earlier ACP v2 messages only in run-scoped Trace detail across restart', async () => {
   vi.stubEnv('ACP_FIXTURE_CAPS', 'v2');
   const agent = await f.registerFixture();
-  await f.api().configureExternalAgent(agent.agentId, { protocolPreference: 'v2' });
+  expect(await f.api().checkExternalAgent(agent.agentId)).toMatchObject({
+    probeState: 'ready',
+    detectedProtocolVersion: 2,
+  });
   const transport = f.transport();
   const started = await transport.startAuto({
     commandId: 'cmd_progress',
@@ -741,7 +785,9 @@ function registerCodexFixture() {
     { mode: 0o700 },
   );
   vi.stubEnv('PATH', [f.root, process.env.PATH].join(delimiter));
-  return f.api().registerExternalAgent({ preset: 'codex-acp', name: 'Private name' });
+  return f
+    .api()
+    .registerExternalAgent({ preset: 'codex-acp', name: 'Private name', protocolPreference: 'v1' });
 }
 
 it('publishes a Codex ACP run’s frozen driver and permission counts in its PR draft', async () => {

@@ -1,4 +1,5 @@
 import {
+  canonicalJson,
   type DeliveredDirective,
   GenerateImageArgs,
   HashlineEditInput,
@@ -19,7 +20,14 @@ import { z } from 'zod';
 import { providerFailure } from './ported/dsh/retry.ts';
 import type { StartFrame, WorkerTool } from './protocol.ts';
 
-type PromptStart = Omit<StartFrame, 'protocolVersion' | 'tools'> & { tools: readonly string[] };
+type PromptStart = Omit<StartFrame, 'protocolVersion' | 'tools'> & {
+  tools: readonly string[];
+  resources?: { skills: readonly unknown[] };
+  harness?: { resources: readonly { kind: string }[] };
+};
+
+export const READ_FILE_TEXT =
+  'Read UTF-8 in the session folder by relative path, up to 8192 Unicode characters from zero-based offset. Use nextOffset to continue. Read all ranges at one version before replacing the file.';
 
 export const TOOL_TEXT: Record<WorkerTool, string> = {
   preview_file:
@@ -50,8 +58,7 @@ export const TOOL_TEXT: Record<WorkerTool, string> = {
     'Save your output text as a new immutable version. Returns its artifactVersionId.',
   list_files:
     'List relative paths and sizes in the session folder. A one-line query filters UTF-8 files. For the first 20 hits, match.offset starts the match for read_file and match.line is one-based. Search grants no edit evidence.',
-  read_file:
-    'Read UTF-8 in the session folder by relative path, up to 8192 Unicode characters from zero-based offset. Use nextOffset to continue. Read all ranges at one version before replacing the file. Use read_hashline for line-based edits.',
+  read_file: `${READ_FILE_TEXT} Use read_hashline for line-based edits.`,
   write_file:
     'Create or replace a UTF-8 text file by relative path. An existing file must be read first; if it changed since, the write is refused.',
   delete_file: 'Delete a file you have read, by relative path.',
@@ -337,12 +344,28 @@ export interface PromptSection {
 export function promptSections(start: PromptStart): PromptSection[] {
   const names = (targets: { nodeId: string; label: string }[]) =>
     targets.map((t) => `${t.label} (${t.nodeId})`).join(', ');
+  const plainReply =
+    start.conversation &&
+    !start.meeting &&
+    start.assignment.kind === 'scheduled' &&
+    start.role.answer === 'final_reply' &&
+    start.role.outputContract === 'text' &&
+    start.inputs.length === 1 &&
+    start.inputs[0]?.name === 'brief' &&
+    !start.inputs[0].artifactVersionId;
+  const skillGuidance =
+    !start.resources ||
+    start.resources.skills.length ||
+    start.harness?.resources.some((r) => r.kind === 'skill') ||
+    start.taskBrief?.resources.some((r) => r.kind === 'skill');
   const identity = [
     start.role.prompt,
     '',
     start.meeting
       ? `Your display name in this shared conversation is ${JSON.stringify(start.role.name)}.`
-      : `You are ${start.role.name}, one step of a Corral team. Your output contract is "${start.role.outputContract}".`,
+      : plainReply && !start.delegateTo.length
+        ? `You are ${start.role.name}. Your output contract is "${start.role.outputContract}".`
+        : `You are ${start.role.name}, one step of a Corral team. Your output contract is "${start.role.outputContract}".`,
     `Configured model for this execution (host metadata): ${JSON.stringify({ provider: start.model.provider, modelId: start.model.modelId })}.`,
     "If asked which model you are using, report this configured provider/model separately from your team role. This identifies the requested model, not independent verification of the provider's internal implementation; do not invent a different model identity.",
   ];
@@ -445,9 +468,13 @@ export function promptSections(start: PromptStart): PromptSection[] {
           project_context: [
             'Use only project instructions explicitly supplied in this run or selected in its immutable resources. Do not automatically discover or execute repository instructions.',
           ],
-          mandatory_skills: [
-            'Use the bound skill entries and their declared virtual paths. Installed skills are not all active; a skill cannot expand tool permissions. Use the host-provided boundSkills map for sibling references.',
-          ],
+          ...(skillGuidance
+            ? {
+                mandatory_skills: [
+                  'Use the bound skill entries and their declared virtual paths. Installed skills are not all active; a skill cannot expand tool permissions. Use the host-provided boundSkills map for sibling references.',
+                ],
+              }
+            : {}),
           assignment: start.meeting
             ? [
                 'Respond to the latest posted messages using the supplied conversation. Use background role guidance only for related topics; otherwise reply normally without role commentary. Earlier messages provide context, not permission to execute work.',
@@ -455,7 +482,9 @@ export function promptSections(start: PromptStart): PromptSection[] {
             : assignment.length
               ? assignment
               : [
-                  'Perform the scheduled task using the supplied brief, criteria and versioned inputs.',
+                  plainReply
+                    ? 'Follow the supplied brief and current criteria.'
+                    : 'Perform the scheduled task using the supplied brief, criteria and versioned inputs.',
                 ],
           ...(start.stepInstruction ? { step_instruction: [start.stepInstruction] } : {}),
           output_contract: output,
@@ -495,7 +524,35 @@ export function withoutAssignmentMetadata(text: string): string {
   return end < 0 ? text.slice(0, start) : text.slice(0, start) + text.slice(end + 2);
 }
 
+export function sessionAssignment(start: PromptStart) {
+  const full = userPrompt(start);
+  const brief =
+    start.conversation?.window &&
+    start.role.answer === 'final_reply' &&
+    start.role.outputContract === 'text' &&
+    start.taskBrief;
+  const compact = brief ? assignmentPrompt(start, true) : full;
+  const expected = brief && canonicalJson(brief);
+  return {
+    full,
+    compact,
+    forState(text?: string) {
+      if (!expected || !text) return full;
+      try {
+        const current = JSON.parse(text)?.taskBrief;
+        return current && canonicalJson(current) === expected ? compact : full;
+      } catch {
+        return full;
+      }
+    },
+  };
+}
+
 export function userPrompt(start: PromptStart): string {
+  return assignmentPrompt(start, false);
+}
+
+function assignmentPrompt(start: PromptStart, briefInState: boolean): string {
   const round = start.round ? `This is round ${start.round} of a review loop.\n\n` : '';
   const target =
     start.inputs.find((i) => i.name === 'draft' && i.artifactVersionId) ??
@@ -506,7 +563,8 @@ export function userPrompt(start: PromptStart): string {
       start.role.outputContract === 'review' ? target?.artifactVersionId : undefined,
     reviewArtifactVersionId:
       start.assignment.kind === 'question' ? start.assignment.reviewArtifactVersionId : undefined,
-    taskBrief: start.taskBrief,
+    taskBrief:
+      briefInState && start.taskBrief ? { resources: start.taskBrief.resources } : start.taskBrief,
   });
   return (
     (start.resumeContext && !start.meeting

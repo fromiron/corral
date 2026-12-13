@@ -7,7 +7,7 @@ import { Button, Textarea } from './index.ts';
 import { StatusBadge } from './StatusBadge.tsx';
 
 const meta = {
-  title: 'Reins/AgentSteering',
+  title: 'Run controls/AgentSteering',
   component: AgentSteering,
   decorators: [(Story) => <div className="w-[28rem] max-w-full">{Story()}</div>],
   args: {

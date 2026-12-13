@@ -41,8 +41,8 @@ Run의 표시 상태는 Run의 상태가 정한다. 그 Run의 실행 단위와 
 | 세부 | 조건 | 화면 이름 (KO / EN) |
 |---|---|---|
 | `waiting_agents` | `waiting_children`이고, 기다리는 실행 단위 가운데 끝나지 않은 것이 있다 | 하위 에이전트 대기 / Waiting for agents |
-| `waiting_reply` | Outrider가 아닌 실행 단위의 `waiting_message` | 답 대기 / Waiting for a reply |
-| `watching` | [Outrider](advisor.md) 실행 단위의 `waiting_message` | 지켜보는 중 / Watching |
+| `waiting_reply` | Advisor가 아닌 실행 단위의 `waiting_message` | 답 대기 / Waiting for a reply |
+| `watching` | [Advisor](advisor.md) 실행 단위의 `waiting_message` | 지켜보는 중 / Watching |
 
 `waiting_children`은 끝나지 않은 위임만 센다. 모두 끝났으면 기다리는 위임을 표시하지 않는다.
 

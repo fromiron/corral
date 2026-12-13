@@ -330,7 +330,7 @@ it('an auto handoff sends only the chosen model, never an Ultra choice', async (
   );
 });
 
-it('an auto handoff carries the Outrider only when it was turned on, with the model chosen for it', async () => {
+it('an auto handoff carries the Advisor only when it was turned on, with the model chosen for it', async () => {
   const f = await mount();
   await act(async () => f.button('open').click());
   const outrider = () => f.container.querySelector<HTMLButtonElement>('[role="switch"]');

@@ -69,7 +69,7 @@ test('team workers ask one advisor and the writer opens the reviewed final versi
   });
   await expect(page).toHaveURL(/\/edit$/);
   await openFlowGraph(page);
-  await page.getByRole('button', { name: 'Add shared Outrider', exact: true }).click();
+  await page.getByRole('button', { name: 'Add shared Advisor', exact: true }).click();
   const settings = editorSettings(page);
   await settings.getByRole('switch', { name: 'Artifact review', exact: true }).click();
   await settings.getByRole('button', { name: 'Apply', exact: true }).click();
