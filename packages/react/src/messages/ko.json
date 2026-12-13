@@ -385,6 +385,8 @@
     "label": "최근 대화 탭",
     "tab": "{title}, {project}",
     "close": "{title}, {project} 탭 닫기",
+    "collapseGroup": "{project} 그룹 접기 ({count})",
+    "expandGroup": "{project} 그룹 펼치기 ({count})",
     "keys": "화살표로 이동하고 Enter로 엽니다. Delete로 고정하지 않은 탭을 닫습니다."
   },
   "Shell": {

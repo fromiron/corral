@@ -383,13 +383,16 @@ function RootFrame() {
       ? openSessionId
       : undefined,
   );
-  const singleTitle =
+  const activeSessionTab = Boolean(
     !narrow &&
-    projectId &&
-    pageTitle &&
-    conversations.bar.activeId &&
-    conversations.bar.tabs.length === 1 &&
-    conversations.bar.tabs[0]?.sessionId === conversations.bar.activeId;
+      projectId &&
+      pageTitle &&
+      conversations.bar.activeId &&
+      conversations.bar.tabs.some((tab) => tab.sessionId === conversations.bar.activeId),
+  );
+  const mixedTabs = new Set(conversations.bar.tabs.map((tab) => tab.projectId)).size > 1;
+  const inlineTabStrip = activeSessionTab && conversations.bar.tabs.length > 1;
+  const desktopSideTabs = !narrow && !activeSessionTab && conversations.bar.tabs.length > 0;
   const navigation = useMemo(
     () => ({ ...sidebar, recent: conversations.recent }),
     [sidebar, conversations.recent],
@@ -539,12 +542,20 @@ function RootFrame() {
                       openSessionId && data?.session ? decodeURIComponent(openSessionId) : undefined
                     }
                     parentSessionId={data?.session?.parentSessionId}
+                    inlineTabStrip={inlineTabStrip}
+                    ownsProjectCrumb={activeSessionTab && mixedTabs}
                     sessionTab={
-                      singleTitle
-                        ? (switcher) => (
+                      activeSessionTab
+                        ? ({ switcher, projectSwitcher, parentCrumb }) => (
                             <SessionTabs
                               {...conversations.bar}
-                              inline={{ title: pageTitle, switcher }}
+                              desktop
+                              inline={{
+                                title: pageTitle,
+                                switcher,
+                                projectSwitcher: mixedTabs ? projectSwitcher : undefined,
+                                parentCrumb: mixedTabs ? parentCrumb : undefined,
+                              }}
                             />
                           )
                         : undefined
@@ -552,6 +563,12 @@ function RootFrame() {
                     onOpenSession={openSession}
                     crumbs={setCrumbsSlot}
                   />
+                  {desktopSideTabs ? (
+                    <>
+                      <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-border/60" />
+                      <SessionTabs {...conversations.bar} desktop inlineBar />
+                    </>
+                  ) : null}
                   <div
                     ref={setSlot}
                     data-topbar-part="actions"
@@ -568,7 +585,7 @@ function RootFrame() {
                     </Button>
                   </Tooltip>
                 </TopbarBar>
-                {singleTitle ? null : <SessionTabs {...conversations.bar} desktop={!narrow} />}
+                {narrow ? <SessionTabs {...conversations.bar} desktop={false} /> : null}
                 {conversations.alert}
                 <SettingsOperationStatus />
                 {sessionMissing ? (

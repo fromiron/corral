@@ -108,6 +108,14 @@ function crumbWidth(crumb: HTMLElement, room: PathRoom) {
   return limit > 0 ? Math.min(chrome + text, limit) : chrome + text;
 }
 
+function tabsWidth(node: HTMLElement, room: PathRoom) {
+  const active = node.querySelector<HTMLElement>('[data-crumb="current"]');
+  const nav = node.querySelector<HTMLElement>('nav');
+  const full = (nav?.scrollWidth ?? node.offsetWidth) + 32;
+  const minimum = active ? crumbWidth(active, room) + 120 : 180;
+  return Math.min(full, minimum);
+}
+
 function rowWidth(items: readonly number[], gap: number) {
   return items.reduce((total, width) => total + width, 0) + gap * Math.max(0, items.length - 1);
 }
@@ -138,11 +146,16 @@ export function measureTopbar(bar: HTMLElement, layout: TopbarLayout): number {
     );
   }
   const widths = boxes(bar).map((child) => {
+    if (child.hasAttribute('data-topbar-tabs')) return tabsWidth(child, layout.path);
     if (child.dataset.topbarPart !== 'path') return child.offsetWidth;
     const pathGap = Number.parseFloat(getComputedStyle(child).columnGap) || 0;
     return rowWidth(
       boxes(child).map((item) =>
-        item.dataset.crumb ? crumbWidth(item, layout.path) : item.offsetWidth,
+        item.hasAttribute('data-topbar-tabs')
+          ? tabsWidth(item, layout.path)
+          : item.dataset.crumb
+            ? crumbWidth(item, layout.path)
+            : item.offsetWidth,
       ),
       pathGap,
     );

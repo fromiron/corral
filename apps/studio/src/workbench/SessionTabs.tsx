@@ -15,6 +15,7 @@ import {
 import { ChevronDown, MessageCircle, Pin, Users, X } from '@corral/react/icons';
 import { Link, useNavigate, useRouter } from '@tanstack/react-router';
 import {
+  Fragment,
   type KeyboardEvent,
   memo,
   type ReactNode,
@@ -34,6 +35,36 @@ type Tab = Pick<ListedSession, 'sessionId' | 'projectId' | 'title' | 'pinned' | 
   project: string;
   meeting: boolean;
 };
+
+type TabGroup = {
+  projectId: string;
+  project: string;
+  tabs: Tab[];
+  hasActive: boolean;
+};
+
+export interface InlineSessionTabChrome {
+  title: string;
+  switcher: ReactNode;
+  projectSwitcher?: ReactNode;
+  parentCrumb?: ReactNode;
+}
+
+function groupTabsByProject(tabs: Tab[], activeId: string | undefined): TabGroup[] {
+  const groups: TabGroup[] = [];
+  const byProject = new Map<string, TabGroup>();
+  for (const tab of tabs) {
+    let group = byProject.get(tab.projectId);
+    if (!group) {
+      group = { projectId: tab.projectId, project: tab.project, tabs: [], hasActive: false };
+      byProject.set(tab.projectId, group);
+      groups.push(group);
+    }
+    group.tabs.push(tab);
+    if (tab.sessionId === activeId) group.hasActive = true;
+  }
+  return groups;
+}
 
 type Memory = { order: string[]; latest: string | null };
 
@@ -199,29 +230,45 @@ export const SessionTabs = memo(function SessionTabs({
   pending,
   togglePin,
   inline,
+  inlineBar = false,
   desktop = true,
 }: ReturnType<typeof useSessionTabs>['bar'] & {
   desktop?: boolean;
-  inline?: { title: string; switcher: ReactNode };
+  inlineBar?: boolean;
+  inline?: InlineSessionTabChrome;
 }) {
   const t = useTranslations('SessionTabs');
   const router = useRouter();
   const navigate = useNavigate();
   const strip = useRef<HTMLElement | null>(null);
   const [overflow, setOverflow] = useState(false);
-  const mixed = tabs.some((tab) => tab.projectId !== tabs[0]?.projectId);
-  const selected = tabs.find((t) => t.sessionId === activeId);
-  const target = selected ?? tabs[0];
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const groups = useMemo(() => groupTabsByProject(tabs, activeId), [tabs, activeId]);
+  const mixed = groups.length > 1;
+  const singleInline = Boolean(inline && tabs.length === 1 && tabs[0]?.sessionId === activeId);
+  const inTopbar = Boolean(inline || inlineBar);
+  const isCollapsed = (group: TabGroup) => !group.hasActive && Boolean(collapsed[group.projectId]);
+  const hasCollapsed = mixed && groups.some(isCollapsed);
+  const visibleTabs = useMemo(
+    () =>
+      mixed
+        ? groups.flatMap((group) =>
+            !group.hasActive && collapsed[group.projectId] ? [] : group.tabs,
+          )
+        : tabs,
+    [mixed, groups, tabs, collapsed],
+  );
+  const selected = tabs.find((item) => item.sessionId === activeId);
+  const target = visibleTabs.find((item) => item.sessionId === activeId) ?? visibleTabs[0];
   const show = useCallback(
     (node: HTMLElement | null) => {
       strip.current = node;
       if (!node) return;
-      const index = tabs.findIndex((tab) => tab.sessionId === activeId);
-      const item = node.children[index];
+      const activeIndex = visibleTabs.findIndex((item) => item.sessionId === activeId);
       const measure = () => {
-        const available = node.parentElement?.clientWidth ?? node.clientWidth;
-        setOverflow(node.scrollWidth > available + 1);
-        if (item instanceof HTMLElement) reveal(node, item);
+        setOverflow(node.scrollWidth > node.clientWidth + 1);
+        const item = activeIndex >= 0 ? node.querySelector<HTMLElement>('[data-selected]') : null;
+        if (item) reveal(node, item);
       };
       measure();
       if (typeof ResizeObserver === 'undefined') return;
@@ -230,7 +277,7 @@ export const SessionTabs = memo(function SessionTabs({
       for (const child of node.children) observer.observe(child);
       return () => observer.disconnect();
     },
-    [activeId, tabs],
+    [activeId, visibleTabs],
   );
   if (!tabs.length) return null;
   const focus = (id: string) => {
@@ -251,7 +298,7 @@ export const SessionTabs = memo(function SessionTabs({
       if (router.state.location.pathname !== `/projects/${tab.projectId}`) return;
     }
     remove(tab.sessionId);
-    const next = tabs[index - 1];
+    const next = visibleTabs[index - 1];
     requestAnimationFrame(() => {
       if (next) focus(next.sessionId);
       else document.querySelector<HTMLElement>('[data-topbar-part="path"] button')?.focus();
@@ -261,150 +308,228 @@ export const SessionTabs = memo(function SessionTabs({
     if (e.ctrlKey || e.shiftKey || e.altKey || e.metaKey || e.nativeEvent.isComposing) return;
     const to =
       e.key === 'ArrowLeft'
-        ? (index + tabs.length - 1) % tabs.length
+        ? (index + visibleTabs.length - 1) % visibleTabs.length
         : e.key === 'ArrowRight'
-          ? (index + 1) % tabs.length
+          ? (index + 1) % visibleTabs.length
           : e.key === 'Home'
             ? 0
             : e.key === 'End'
-              ? tabs.length - 1
+              ? visibleTabs.length - 1
               : null;
     if (to === null && e.key !== 'Delete') return;
     e.preventDefault();
     e.stopPropagation();
     if (to === null) {
       if (!e.repeat) void close(tab, index);
-    } else if (tabs[to]) focus(tabs[to].sessionId);
+    } else if (visibleTabs[to]) focus(visibleTabs[to].sessionId);
+  };
+  const renderTab = (tab: Tab, index: number) => {
+    const active = tab === selected;
+    const inlineActive = Boolean(inline && active);
+    const title = inlineActive && inline ? inline.title : tab.title;
+    const label = t('tab', { title, project: tab.project });
+    const closeLabel = t('close', { title, project: tab.project });
+    const pinLabel = t(tab.pinned ? 'unpin' : 'pin', {
+      title,
+      project: tab.project,
+    });
+    const Icon = tab.meeting ? Users : MessageCircle;
+    const link = (
+      <Tooltip content={label}>
+        <Button
+          size="compact"
+          variant="ghost"
+          render={
+            <Link
+              {...sessionTabLink(tab.sessionId, desktop)}
+              activeOptions={{ exact: true, includeSearch: false }}
+            />
+          }
+          aria-label={label}
+          onKeyDown={(e) => move(e, tab, index)}
+          data-session-tab={tab.sessionId}
+          aria-current={active ? 'page' : undefined}
+          tabIndex={tab === target ? 0 : -1}
+          className={cn(
+            'min-w-0 gap-1.5 px-2 text-ui',
+            singleInline ? 'max-w-full' : inlineActive ? 'max-w-60' : 'max-w-44',
+            active ? 'text-foreground' : 'text-muted-foreground',
+          )}
+          style={{
+            fontVariationSettings: active ? fontWeights.semibold : fontWeights.normal,
+          }}
+        >
+          {inlineActive ? null : <Icon aria-hidden="true" />}
+          <span data-crumb-label={inlineActive ? '' : undefined} className="min-w-0 truncate">
+            {title}
+          </span>
+        </Button>
+      </Tooltip>
+    );
+    return (
+      <div
+        key={tab.sessionId}
+        data-selected={active ? '' : undefined}
+        data-crumb={inlineActive && !singleInline ? 'current' : undefined}
+        className={cn(
+          'flex min-w-0 items-center gap-0.5 rounded-lg pr-1',
+          !singleInline && 'shrink-0',
+          active ? 'bg-foreground/[0.08]' : 'hover:bg-hover',
+        )}
+      >
+        {inlineActive && inline ? (
+          <>
+            <h2 className="flex min-w-0 max-w-60" aria-label={title}>
+              {link}
+            </h2>
+            {inline.switcher}
+          </>
+        ) : (
+          link
+        )}
+        <Tooltip content={pinLabel}>
+          <Button
+            size="icon-compact"
+            variant="ghost"
+            className={cn(
+              'size-6 shrink-0',
+              tab.pinned ? 'text-foreground' : 'text-muted-foreground',
+            )}
+            aria-label={pinLabel}
+            tabIndex={tab === target ? 0 : -1}
+            aria-busy={pending === tab.sessionId}
+            aria-disabled={pending !== null}
+            onKeyDown={(e) => move(e, tab, index)}
+            onClick={() => void togglePin(tab)}
+          >
+            <Pin aria-hidden="true" className={cn('size-3.5', tab.pinned && 'fill-current')} />
+          </Button>
+        </Tooltip>
+        {!tab.pinned ? (
+          <Button
+            size="icon-compact"
+            variant="ghost"
+            className="size-6 shrink-0 text-muted-foreground"
+            aria-label={closeLabel}
+            aria-disabled={pending !== null}
+            title={closeLabel}
+            onKeyDown={(e) => move(e, tab, index)}
+            tabIndex={tab === target ? 0 : -1}
+            onClick={() => void close(tab, index)}
+          >
+            <X aria-hidden="true" className="size-3.5" />
+          </Button>
+        ) : null}
+      </div>
+    );
   };
   return (
     <div
-      data-crumb={inline ? 'current' : undefined}
+      data-crumb={singleInline ? 'current' : undefined}
+      data-topbar-tabs={inTopbar && !singleInline ? '' : undefined}
       className={cn(
         'flex min-w-0 items-center',
-        inline ? 'max-w-80' : 'shrink-0 border-b border-border/50',
+        singleInline
+          ? 'max-w-80'
+          : inTopbar
+            ? 'min-w-0 flex-1'
+            : 'shrink-0 border-b border-border/50',
       )}
     >
       <nav
-        ref={inline ? undefined : show}
+        ref={singleInline ? undefined : show}
         aria-label={t('label')}
         aria-description={t('keys')}
         className={cn(
-          'flex min-w-0 flex-1 items-center gap-1',
-          !inline && [tabStripList, 'overscroll-x-contain px-2 py-1'],
+          'flex min-w-0 items-center gap-1.5',
+          !singleInline && [
+            tabStripList,
+            'overscroll-x-contain',
+            inTopbar ? 'px-1 py-1.5' : 'flex-1 px-2 py-1',
+          ],
         )}
       >
-        {tabs.map((tab, index) => {
-          const active = tab === selected;
-          const title = inline?.title ?? tab.title;
-          const label = t('tab', { title, project: tab.project });
-          const closeLabel = t('close', { title, project: tab.project });
-          const pinLabel = t(tab.pinned ? 'unpin' : 'pin', {
-            title,
-            project: tab.project,
-          });
-          const Icon = tab.meeting ? Users : MessageCircle;
-          const link = (
-            <Tooltip content={label}>
-              <Button
-                size="compact"
-                variant="ghost"
-                render={
-                  <Link
-                    {...sessionTabLink(tab.sessionId, desktop)}
-                    activeOptions={{ exact: true, includeSearch: false }}
-                  />
-                }
-                aria-label={label}
-                onKeyDown={(e) => move(e, tab, index)}
-                data-session-tab={tab.sessionId}
-                aria-current={active ? 'page' : undefined}
-                tabIndex={tab === target ? 0 : -1}
-                className={cn(
-                  'min-w-0 gap-1.5 px-2 text-ui',
-                  inline ? 'max-w-full' : 'max-w-52',
-                  active ? 'text-foreground' : 'text-muted-foreground',
-                )}
-                style={{
-                  fontVariationSettings: active ? fontWeights.semibold : fontWeights.normal,
-                }}
-              >
-                {mixed ? (
-                  <span
-                    aria-hidden="true"
-                    className="max-w-20 truncate rounded-sm bg-foreground/[0.06] px-1 text-caption"
-                  >
-                    {tab.project}
-                  </span>
-                ) : inline ? null : (
-                  <Icon aria-hidden="true" />
-                )}
-                <span data-crumb-label={inline ? '' : undefined} className="min-w-0 truncate">
-                  {title}
-                </span>
-              </Button>
-            </Tooltip>
-          );
-          return (
-            <div
-              key={tab.sessionId}
-              data-selected={active ? '' : undefined}
-              className={cn(
-                'flex min-w-0 items-center gap-0.5 rounded-lg pr-1',
-                !inline && 'shrink-0',
-                active ? 'bg-foreground/[0.08]' : 'hover:bg-hover',
-              )}
-            >
-              {inline ? (
-                <>
-                  <h2 className="flex min-w-0 max-w-64" aria-label={title}>
-                    {link}
-                  </h2>
-                  {inline.switcher}
-                </>
-              ) : (
-                link
-              )}
-              <Tooltip content={pinLabel}>
-                <Button
-                  size="icon-compact"
-                  variant="ghost"
+        {mixed
+          ? groups.map((group) => {
+              const folded = isCollapsed(group);
+              const activeProject = group.hasActive && Boolean(inline?.projectSwitcher);
+              const groupAction = t(folded ? 'expandGroup' : 'collapseGroup', {
+                project: group.project,
+                count: group.tabs.length,
+              });
+              return (
+                <div
+                  key={group.projectId}
+                  data-project-group={group.projectId}
+                  data-active-group={group.hasActive ? '' : undefined}
                   className={cn(
-                    'size-6 shrink-0',
-                    tab.pinned ? 'text-foreground' : 'text-muted-foreground',
+                    'flex shrink-0 items-center gap-0.5 rounded-lg border p-0.5',
+                    group.hasActive
+                      ? 'border-border bg-foreground/[0.04]'
+                      : 'border-border/50 bg-foreground/[0.025]',
                   )}
-                  aria-label={pinLabel}
-                  tabIndex={tab === target ? 0 : -1}
-                  aria-busy={pending === tab.sessionId}
-                  aria-disabled={pending !== null}
-                  onKeyDown={(e) => move(e, tab, index)}
-                  onClick={() => void togglePin(tab)}
                 >
-                  <Pin
-                    aria-hidden="true"
-                    className={cn('size-3.5', tab.pinned && 'fill-current')}
-                  />
-                </Button>
-              </Tooltip>
-              {!tab.pinned ? (
-                <Button
-                  size="icon-compact"
-                  variant="ghost"
-                  className="size-6 shrink-0 text-muted-foreground"
-                  aria-label={closeLabel}
-                  aria-disabled={pending !== null}
-                  title={closeLabel}
-                  onKeyDown={(e) => move(e, tab, index)}
-                  tabIndex={tab === target ? 0 : -1}
-                  onClick={() => void close(tab, index)}
-                >
-                  <X aria-hidden="true" className="size-3.5" />
-                </Button>
-              ) : null}
-            </div>
-          );
-        })}
+                  {activeProject ? (
+                    inline?.projectSwitcher
+                  ) : (
+                    <Tooltip content={groupAction}>
+                      <Button
+                        size="compact"
+                        variant="ghost"
+                        data-project-group-toggle={group.projectId}
+                        aria-expanded={!folded}
+                        aria-label={groupAction}
+                        className="h-7 max-w-32 shrink-0 gap-1 px-1.5 text-caption text-muted-foreground hover:text-foreground"
+                        style={{ fontVariationSettings: fontWeights.semibold }}
+                        onClick={() =>
+                          setCollapsed((current) => ({
+                            ...current,
+                            [group.projectId]: !folded,
+                          }))
+                        }
+                      >
+                        <span className="min-w-0 truncate">{group.project}</span>
+                        {folded ? (
+                          <span
+                            aria-hidden="true"
+                            className="rounded-sm bg-foreground/[0.08] px-1 text-micro text-foreground tabular-nums"
+                          >
+                            {group.tabs.length}
+                          </span>
+                        ) : null}
+                      </Button>
+                    </Tooltip>
+                  )}
+                  {!folded ? (
+                    <>
+                      <span
+                        aria-hidden="true"
+                        className="mx-0.5 h-3.5 w-px shrink-0 bg-border/60"
+                      />
+                      {group.tabs.map((tab) => {
+                        const index = visibleTabs.indexOf(tab);
+                        return (
+                          <Fragment key={tab.sessionId}>
+                            {tab.sessionId === activeId && inline?.parentCrumb ? (
+                              <>
+                                {inline.parentCrumb}
+                                <span aria-hidden="true" className="px-0.5 text-muted-foreground">
+                                  /
+                                </span>
+                              </>
+                            ) : null}
+                            {renderTab(tab, index)}
+                          </Fragment>
+                        );
+                      })}
+                    </>
+                  ) : null}
+                </div>
+              );
+            })
+          : visibleTabs.map((tab, index) => renderTab(tab, index))}
       </nav>
-      {!inline && overflow ? (
+      {!singleInline && (overflow || hasCollapsed) ? (
         <Menu>
           <Tooltip content={t('all')}>
             <MenuTrigger
@@ -413,7 +538,7 @@ export const SessionTabs = memo(function SessionTabs({
                   aria-label={t('all')}
                   size="icon-compact"
                   variant="ghost"
-                  className="mr-1 shrink-0"
+                  className={cn('shrink-0', inTopbar ? 'ml-0.5' : 'mr-1')}
                 />
               }
             >
@@ -423,7 +548,11 @@ export const SessionTabs = memo(function SessionTabs({
           <MenuPopup aria-label={t('all')} align="end" className="min-w-56 max-w-80">
             <MenuRadioGroup
               value={selected?.sessionId ?? ''}
-              onValueChange={(id) => void navigate(sessionTabLink(String(id), desktop))}
+              onValueChange={(id) => {
+                const picked = tabs.find((item) => item.sessionId === String(id));
+                if (picked) setCollapsed((current) => ({ ...current, [picked.projectId]: false }));
+                void navigate(sessionTabLink(String(id), desktop));
+              }}
             >
               {tabs.map((tab) => {
                 const label = t('tab', { title: tab.title, project: tab.project });

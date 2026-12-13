@@ -2,6 +2,7 @@ import type { ListedSession, ProjectSummary, RunSummary } from '@corral/core';
 
 import {
   Button,
+  cn,
   fontWeights,
   Menu,
   MenuItem,
@@ -58,21 +59,31 @@ export function TopbarPath({
   sessionId,
   parentSessionId,
   sessionTab,
+  inlineTabStrip = false,
+  ownsProjectCrumb = false,
   onOpenSession,
   crumbs,
 }: {
   pathname: string;
   projects: ProjectSummary[];
-  projectId?: string | undefined;
   /** The open project once known, from the sidebar or the route's own data. */
   project?: ProjectSummary | undefined;
+  projectId?: string | undefined;
   pageTitle: string;
   sessions: readonly ListedSession[];
   runs: readonly RunSummary[];
   /** The open session: the path then ends in its menu. */
   sessionId?: string | undefined;
   parentSessionId?: string | null | undefined;
-  sessionTab?: ((switcher: ReactNode) => ReactNode) | undefined;
+  sessionTab?:
+    | ((chrome: {
+        switcher: ReactNode;
+        projectSwitcher: ReactNode;
+        parentCrumb?: ReactNode;
+      }) => ReactNode)
+    | undefined;
+  inlineTabStrip?: boolean;
+  ownsProjectCrumb?: boolean;
   onOpenSession: (sessionId: string) => void;
   /** Where a page portals further path segments. */
   crumbs: (node: HTMLElement | null) => void;
@@ -97,52 +108,66 @@ export function TopbarPath({
         iconOnly={!!sessionTab}
       />
     ) : null;
+  const projectCrumb = outside ? (
+    <PathCrumb>
+      {outside[0] === 'Shell'
+        ? shell(outside[1])
+        : outside[0] === 'ProofBrief'
+          ? brief(outside[1])
+          : n(outside[1])}
+    </PathCrumb>
+  ) : (
+    <ProjectSwitcher projects={projects} projectId={projectId} />
+  );
+  const parentCrumb =
+    sessionId && projectId && parent ? (
+      <ParentCrumb parent={parent} onOpen={onOpenSession} />
+    ) : undefined;
   return (
     <nav
       aria-label={n('location')}
       data-topbar-part="path"
-      className="flex min-w-0 items-center gap-1.5 text-ui"
-    >
-      {outside ? (
-        <PathCrumb>
-          {outside[0] === 'Shell'
-            ? shell(outside[1])
-            : outside[0] === 'ProofBrief'
-              ? brief(outside[1])
-              : n(outside[1])}
-        </PathCrumb>
-      ) : (
-        <ProjectSwitcher projects={projects} projectId={projectId} />
+      className={cn(
+        'flex min-w-0 items-center gap-1.5 text-ui',
+        (inlineTabStrip || ownsProjectCrumb) && 'flex-1',
       )}
-      {pageTitle && !outside ? (
+    >
+      {menu && sessionTab && ownsProjectCrumb ? (
+        sessionTab({ switcher: menu, projectSwitcher: projectCrumb, parentCrumb })
+      ) : (
         <>
-          {known ? (
-            <span aria-hidden="true" className="text-muted-foreground">
-              /
-            </span>
-          ) : null}
-          {sessionId && projectId && parent ? (
+          {projectCrumb}
+          {pageTitle && !outside ? (
             <>
-              <ParentCrumb parent={parent} onOpen={onOpenSession} />
-              <span aria-hidden="true" className="text-muted-foreground">
-                /
-              </span>
+              {known ? (
+                <span aria-hidden="true" className="text-muted-foreground">
+                  /
+                </span>
+              ) : null}
+              {parentCrumb ? (
+                <>
+                  {parentCrumb}
+                  <span aria-hidden="true" className="text-muted-foreground">
+                    /
+                  </span>
+                </>
+              ) : null}
+              {menu ? (
+                (sessionTab?.({ switcher: menu, projectSwitcher: projectCrumb }) ?? menu)
+              ) : (
+                <h2
+                  data-crumb="current"
+                  data-crumb-label=""
+                  className="min-w-0 truncate px-2 text-foreground"
+                  style={{ fontVariationSettings: fontWeights.semibold }}
+                >
+                  {pageTitle}
+                </h2>
+              )}
             </>
           ) : null}
-          {menu ? (
-            (sessionTab?.(menu) ?? menu)
-          ) : (
-            <h2
-              data-crumb="current"
-              data-crumb-label=""
-              className="min-w-0 truncate px-2 text-foreground"
-              style={{ fontVariationSettings: fontWeights.semibold }}
-            >
-              {pageTitle}
-            </h2>
-          )}
         </>
-      ) : null}
+      )}
       <span ref={crumbs} className="contents" />
     </nav>
   );

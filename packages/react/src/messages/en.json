@@ -385,6 +385,8 @@
     "label": "Session tabs",
     "tab": "{title}, {project}",
     "close": "Close {title}, {project}",
+    "collapseGroup": "Collapse {project} ({count})",
+    "expandGroup": "Expand {project} ({count})",
     "keys": "Use Left and Right to move, Enter to open, or Delete to close an unpinned tab."
   },
   "Shell": {
