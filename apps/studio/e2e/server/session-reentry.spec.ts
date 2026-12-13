@@ -199,6 +199,13 @@ test('the active session tab stays in view when the tab strip overflows', async 
   await page.keyboard.press('Enter');
   await expect(activeTab).toHaveText('Renamed active session');
   await expect(activeTab).toBeInViewport({ ratio: 0.98 });
+  await activeTab.press('Home');
+  const firstTab = tabs.getByRole('link', { name: 'Overflow session 0, My project' });
+  await expect(firstTab).toBeFocused();
+  await page.setViewportSize({ width: 390, height: 760 });
+  await expect(firstTab).toBeInViewport({ ratio: 0.98 });
+  await expect(firstTab).toBeFocused();
+  await expect(activeTab).toHaveText('Renamed active session');
   expect(corral.errors).toEqual([]);
 });
 
@@ -253,10 +260,14 @@ test('recent tabs keep separate drafts and keyboard focus across projects, reloa
   await expect(current).toContainText('Layout');
   await page.reload();
   await expect(tabs.getByRole('link')).toHaveCount(3);
+  const all = tabs.getByRole('button', { name: 'Open conversations', exact: true });
+  await expect(all).toHaveCount(0);
   const first = tabs.getByRole('link', { name: 'Notes, My project', exact: true });
   const second = tabs.getByRole('link', { name: 'Notes, Paper Street', exact: true });
   await expect(first).toHaveAttribute('href', '/sessions/session_a');
-  await current.press('Home');
+  await second.press('Home');
+  await expect(current).toBeFocused();
+  await current.press('ArrowRight');
   await expect(first).toBeFocused();
   await first.press('ArrowRight');
   await expect(second).toBeFocused();
@@ -285,6 +296,7 @@ test('recent tabs keep separate drafts and keyboard focus across projects, reloa
   await expect(request).toHaveValue('Just in Paper Street');
   await tabs.getByRole('button', { name: 'Unpin Notes, My project' }).click();
   await expect(first).toHaveCount(0);
+  await expect(all).toHaveCount(0);
   await expect(current).toHaveAttribute('href', '/sessions/session_b');
   await tabs.getByRole('button', { name: 'Unpin Notes, Paper Street' }).click();
   await expect(tabs.getByRole('button', { name: 'Close Notes, Paper Street' })).toBeVisible();
@@ -324,6 +336,91 @@ test('recent tabs keep separate drafts and keyboard focus across projects, reloa
   await expect(tabs).toHaveCount(0);
   await expect(page).toHaveURL(/\/inbox$/);
   expect(corral.server.coordinator.listRuns()).toEqual([]);
+  expect(corral.errors).toEqual([]);
+});
+
+test('pinned projects fold into accessible popovers only while the strip is short of space', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/projects');
+  seedWorkspace(corral, (db) => {
+    const time = '2026-12-11T08:15:00.000Z';
+    db.prepare(
+      "INSERT INTO projects (id,name,description,revision,created_at,updated_at,archived_at) VALUES('beta','Paper Street','',1,?,?,NULL)",
+    ).run(time, time);
+    const insert = db.prepare(
+      "INSERT INTO work_sessions (id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES(?,?,NULL,?,'',1,1,?,?,NULL,'[]')",
+    );
+    insert.run('notes', 'default', 'Notes', time, time);
+    insert.run('layout', 'default', 'Layout', time, time);
+    insert.run('release', 'beta', 'Release', time, time);
+    insert.run('checklist', 'beta', 'Release readiness checklist', time, time);
+  });
+  await page.setViewportSize({ width: 1600, height: 800 });
+  await corral.open('/sessions/notes');
+  const tabs = page.getByRole('navigation', { name: 'Session tabs', exact: true });
+  const banner = page.getByRole('banner');
+  const otherGroup = tabs.getByRole('button', { name: 'Expand Paper Street (2)' });
+  const all = tabs.getByRole('button', { name: 'Open conversations', exact: true });
+  await expect(tabs.getByRole('link')).toHaveCount(4);
+  await expect(otherGroup).toHaveCount(0);
+  await expect(all).toHaveCount(0);
+  await expect(banner.getByRole('button', { name: /^Switch project:/ })).toHaveCount(0);
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await expect(otherGroup).toHaveAttribute('aria-expanded', 'false');
+  await otherGroup.hover();
+  const popup = page.getByRole('dialog', { name: 'Paper Street' });
+  await expect(popup.getByRole('link', { name: 'Release, Paper Street' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(popup).toBeHidden();
+  await otherGroup.press('Enter');
+  await expect(popup.getByRole('link')).toHaveCount(2);
+  await expect(popup.getByRole('link').first()).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(otherGroup).toBeFocused();
+  await tabs.getByRole('link', { name: 'Layout, My project' }).click();
+  await expect(tabs.getByRole('heading', { level: 2 })).toHaveText('Layout');
+  await expect(tabs.locator('a[aria-current="page"]')).toHaveText('Layout');
+  await expect(tabs.getByRole('button', { name: 'Expand Paper Street (2)' })).toBeVisible();
+  await expect(tabs.getByRole('link', { name: 'Release, Paper Street' })).toHaveCount(0);
+  await banner.getByRole('button', { name: 'Open conversations', exact: true }).click();
+  await expect(
+    page.getByRole('menu', { name: 'Open conversations' }).getByRole('menuitemradio'),
+  ).toHaveCount(4);
+  await page.getByRole('menuitemradio', { name: 'Release, Paper Street' }).click();
+  await expect(tabs.getByRole('heading', { level: 2 })).toHaveText('Release');
+  await expect(tabs.locator('a[aria-current="page"]')).toHaveText('Release');
+  await expect(banner.getByRole('button', { name: /^Switch project:/ })).toHaveCount(0);
+  await expect(tabs.getByRole('button', { name: 'Expand My project (2)' })).toBeVisible();
+  await expect(banner.getByRole('button', { name: 'Open conversations' })).toBeVisible();
+  await page.setViewportSize({ width: 1600, height: 800 });
+  await expect(tabs.getByRole('link')).toHaveCount(4);
+  await expect(all).toHaveCount(0);
+  await openProject(page, 'Paper Street');
+  const path = banner.getByRole('navigation', { name: 'Current location' });
+  await expect(path.getByText('Paper Street', { exact: true })).toHaveCount(1);
+  await expect(path.getByRole('button', { name: /^Switch project:/ })).toHaveCount(0);
+  await expect(tabs.locator('a[aria-current="page"]')).toHaveCount(0);
+  await expect(tabs.getByRole('button', { name: 'Collapse Paper Street (2)' })).toHaveCount(0);
+  await tabs.getByRole('button', { name: 'Switch conversation', exact: true }).click();
+  const siblings = page.getByRole('menu', { name: 'Switch conversation' });
+  await expect(siblings.getByRole('menuitemradio')).toHaveCount(2);
+  await expect(siblings.getByRole('menuitemradio', { checked: true })).toHaveCount(0);
+  await siblings.getByRole('menuitemradio', { name: 'Release', exact: true }).click();
+  await expect(tabs.locator('a[aria-current="page"]')).toHaveText('Release');
+  await page.setViewportSize({ width: 1024, height: 800 });
+  const notesGroup = tabs.getByRole('button', { name: 'Expand My project (2)' });
+  await notesGroup.click();
+  const notesPopup = page.getByRole('dialog', { name: 'My project' });
+  await notesPopup.getByRole('button', { name: 'Unpin Notes, My project' }).click();
+  await expect(notesPopup.getByRole('link')).toHaveCount(1);
+  await expect(notesPopup.getByRole('link', { name: 'Layout, My project' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(notesPopup).toBeHidden();
+  await page.setViewportSize({ width: 1600, height: 800 });
+  await expect(tabs.getByRole('link')).toHaveCount(3);
+  await expect(all).toHaveCount(0);
   expect(corral.errors).toEqual([]);
 });
 

@@ -377,6 +377,7 @@
     "busy": "Opening conversation…"
   },
   "SessionTabs": {
+    "recent": "Recent conversation: {title}, {project}",
     "pin": "Pin {title}, {project}",
     "unpin": "Unpin {title}, {project}",
     "failed": "Could not change the pin for “{title}”. {reason}",
@@ -385,6 +386,8 @@
     "label": "Session tabs",
     "tab": "{title}, {project}",
     "close": "Close {title}, {project}",
+    "collapseGroup": "Collapse {project} ({count})",
+    "expandGroup": "Expand {project} ({count})",
     "keys": "Use Left and Right to move, Enter to open, or Delete to close an unpinned tab."
   },
   "Shell": {
@@ -4801,6 +4804,7 @@
     "prepareExecution": "Prepare a run",
     "closeResult": "Close result",
     "personalDefaults": "Personal default Harness",
+    "conversation": "Conversation",
     "switchSession": "Switch conversation",
     "openParent": "Open parent conversation: {title}"
   },

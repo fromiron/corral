@@ -159,7 +159,8 @@ function RootFrame() {
         : [],
     );
   }, [sidebar.sessions, sidebar.runs]);
-  const data = useRouterState({ select: (s) => s.matches.at(-1)?.loaderData }) as
+  const match = useRouterState({ select: (s) => s.matches.at(-1) });
+  const data = match?.loaderData as
     | {
         project?: ProjectSummary;
         projectId?: string;
@@ -370,7 +371,7 @@ function RootFrame() {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const [crumbsSlot, setCrumbsSlot] = useState<HTMLElement | null>(null);
   const topbarSlots = useMemo(() => ({ actions: slot, crumbs: crumbsSlot }), [slot, crumbsSlot]);
-  const openSessionId = sessionIdInPath(location.pathname);
+  const openSessionId = sessionIdInPath(match?.pathname ?? '');
   const openSession = useCallback(
     (sessionId: string) => void navigate({ to: '/sessions/$sessionId', params: { sessionId } }),
     [navigate],
@@ -383,13 +384,16 @@ function RootFrame() {
       ? openSessionId
       : undefined,
   );
-  const singleTitle =
+  const homeProjectId = match?.routeId === '/projects/$projectId' ? projectId : undefined;
+  const inlineProjectTabs = Boolean(
     !narrow &&
-    projectId &&
-    pageTitle &&
-    conversations.bar.activeId &&
-    conversations.bar.tabs.length === 1 &&
-    conversations.bar.tabs[0]?.sessionId === conversations.bar.activeId;
+      projectId &&
+      (homeProjectId
+        ? conversations.bar.tabs.some((tab) => tab.projectId === homeProjectId)
+        : pageTitle &&
+          conversations.bar.tabs.some((tab) => tab.sessionId === conversations.bar.activeId)),
+  );
+  const desktopSideTabs = !narrow && !inlineProjectTabs && conversations.bar.tabs.length > 0;
   const navigation = useMemo(
     () => ({ ...sidebar, recent: conversations.recent }),
     [sidebar, conversations.recent],
@@ -532,6 +536,7 @@ function RootFrame() {
                     projects={sidebar.projects}
                     projectId={projectId}
                     project={project}
+                    projectLabelOnly={desktopSideTabs && Boolean(homeProjectId)}
                     pageTitle={pageTitle}
                     sessions={sidebar.sessions}
                     runs={sidebar.runs}
@@ -540,11 +545,17 @@ function RootFrame() {
                     }
                     parentSessionId={data?.session?.parentSessionId}
                     sessionTab={
-                      singleTitle
-                        ? (switcher) => (
+                      inlineProjectTabs
+                        ? ({ switcher, parentCrumb }) => (
                             <SessionTabs
                               {...conversations.bar}
-                              inline={{ title: pageTitle, switcher }}
+                              desktop
+                              projectId={homeProjectId}
+                              inline={{
+                                title: pageTitle,
+                                switcher,
+                                parentCrumb,
+                              }}
                             />
                           )
                         : undefined
@@ -552,6 +563,17 @@ function RootFrame() {
                     onOpenSession={openSession}
                     crumbs={setCrumbsSlot}
                   />
+                  {desktopSideTabs ? (
+                    <>
+                      <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-border/60" />
+                      <SessionTabs
+                        {...conversations.bar}
+                        desktop
+                        inlineBar
+                        projectId={homeProjectId}
+                      />
+                    </>
+                  ) : null}
                   <div
                     ref={setSlot}
                     data-topbar-part="actions"
@@ -568,7 +590,7 @@ function RootFrame() {
                     </Button>
                   </Tooltip>
                 </TopbarBar>
-                {singleTitle ? null : <SessionTabs {...conversations.bar} desktop={!narrow} />}
+                {narrow ? <SessionTabs {...conversations.bar} desktop={false} /> : null}
                 {conversations.alert}
                 <SettingsOperationStatus />
                 {sessionMissing ? (
