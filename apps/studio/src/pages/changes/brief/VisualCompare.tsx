@@ -1,6 +1,7 @@
 import type { ProofAuthProfile, VisualCompareBlock, VisualScenarioConfig } from '@corral/contracts';
 import {
   Button,
+  fontWeights,
   Select,
   Slider,
   shortTree,
@@ -171,7 +172,11 @@ export function VisualCompare({
           {pair ? <span className="ml-auto">{captureButton}</span> : null}
         </div>
       ) : null}
-      {pair?.private ? <p className="m-0 text-caption font-medium">{t('private')}</p> : null}
+      {pair?.private ? (
+        <p className="m-0 text-caption" style={{ fontVariationSettings: fontWeights.semibold }}>
+          {t('private')}
+        </p>
+      ) : null}
       {profile && onCapture ? (
         <div className="flex flex-wrap items-center gap-2">
           <p className="m-0 basis-full text-caption text-muted-foreground">

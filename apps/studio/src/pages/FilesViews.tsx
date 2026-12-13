@@ -303,7 +303,6 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
                   <Button
                     key={name}
                     type="button"
-                    size="compact"
                     variant="ghost"
                     disabled={
                       pending ||
