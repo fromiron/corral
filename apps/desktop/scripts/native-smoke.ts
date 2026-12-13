@@ -210,15 +210,12 @@ try {
   await teamFromTemplate(page);
   await startSession(page, 'Native package validation');
   await openPanelTab(page, 'Changes');
-  const workingCopy = page.getByRole('region', { name: 'Paddock' });
-  await expect(workingCopy).toBeVisible({ timeout: 30000 });
-  const createCopy = workingCopy.getByRole('button', { name: /Make a Paddock from/ });
-  if (await createCopy.isVisible()) {
-    await createCopy.click();
-    await expect(
-      workingCopy.getByRole('link', { name: 'Review changes', exact: true }),
-    ).toBeVisible({ timeout: 30000 });
-  }
+  const workingCopy = page.getByRole('region', { name: 'Worktree', exact: true });
+  const createCopy = workingCopy.getByRole('button', { name: /Make a worktree from/ });
+  const review = workingCopy.getByRole('link', { name: 'Review changes', exact: true });
+  await expect(createCopy.or(review).first()).toBeVisible({ timeout: 30000 });
+  if (await createCopy.isVisible()) await createCopy.click();
+  await expect(review).toBeVisible({ timeout: 30000 });
   await closePanel(page);
   console.log('Native folder picker, trust and real Git working copy are ready.');
   await requestBox(page).fill('Write a brief native package validation note.');

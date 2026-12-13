@@ -1,4 +1,4 @@
-// Ported from deepseek-harness 22ddee3: session/surface.ts, compaction-basic/region.ts,
+// deepseek-harness 22ddee3: session/surface.ts, compaction-basic/region.ts,
 // compaction-tool-result-pruner/index.ts and token-meter/index.ts. MIT; see LICENSE and NOTICE.md.
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '@corral/contracts';

@@ -249,6 +249,36 @@ it('cancellation and restart keep remote outcome unknown without redeploying or 
   expect(readFileSync(join(s.root, 'count'), 'utf8')).toBe('x');
 });
 
+it('retains continuous UTF-8 across the 16 KiB boundary and trims only whole characters', () => {
+  const line = `${'한글'.repeat(1000)}\n`;
+  const text = line.repeat(5);
+  const output = new CheckOutput([]);
+  const bytes = Buffer.from(text);
+  output.add('stdout', bytes.subarray(0, 16384));
+  output.add('stdout', bytes.subarray(16384));
+  const snapshot = output.snapshot();
+  expect(snapshot.truncated).toBe(false);
+  expect(snapshot.text.includes('�')).toBe(false);
+  expect(snapshot.text).toBe(text);
+  output.add('stdout', Buffer.from(line));
+  const final = output.finish();
+  expect(final.truncated).toBe(true);
+  const [head = '', tail = ''] = final.text.split('\n[output omitted]\n');
+  expect(head).toBeTruthy();
+  expect(tail).toBeTruthy();
+  expect(text.startsWith(head) && text.endsWith(tail)).toBe(true);
+  for (const part of [head, tail]) {
+    expect(Buffer.byteLength(part)).toBeGreaterThanOrEqual(16381);
+    expect(Buffer.byteLength(part)).toBeLessThanOrEqual(16384);
+  }
+});
+
+it('keeps the last lines even when redaction expands one line beyond both windows', () => {
+  const output = new CheckOutput([], ['z']);
+  output.add('stdout', Buffer.from('z'.repeat(8000) + ' END\n'));
+  expect(output.finish().text.endsWith('[redacted] END\n')).toBe(true);
+});
+
 it('credential references stay redacted across chunks and multiline output', () => {
   const output = new CheckOutput([], ['first-private-line\nsecond-private-line']);
   output.add('stdout', Buffer.from('first-private-'));

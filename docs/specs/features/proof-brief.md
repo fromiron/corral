@@ -1,11 +1,11 @@
 # 기능 명세: Proof Brief
 
 - 상태: accepted
-- 비목표: 기준별 자동 판정, 모델이 제출한 관측 인증, Paddock 생성 시 캡처
+- 비목표: 기준별 자동 판정, 모델이 제출한 관측 인증, 워크트리 생성 시 캡처
 
 ## 사용자 관측 동작
 
-세션의 Proof Brief는 Paddock의 시작 커밋 tree와 현재 작업 tree를 기준으로 검토, 검사, 시각 비교를 모은다. 각 근거에는 출처가 있다. 호스트가 확인한 불변 기록에는 `Observed · <short-sha>`, 내용이 바뀌었으면 `Stale`, 모델의 설명에는 `Agent summary`, 비교하지 못했으면 `Comparison unavailable`와 사유를 표시한다.
+세션의 Proof Brief는 워크트리의 시작 커밋 tree와 현재 작업 tree를 기준으로 검토, 검사, 시각 비교를 모은다. 각 근거에는 출처가 있다. 호스트가 확인한 불변 기록에는 `Observed · <short-sha>`, 내용이 바뀌었으면 `Stale`, 모델의 설명에는 `Agent summary`, 비교하지 못했으면 `Comparison unavailable`와 사유를 표시한다.
 
 외부 에이전트의 미관측 근거 표시는 모델 요청·비용·호출별 허가 중 호스트가 확인할 수 없는 범위를 설명한다. 에이전트 이름이 있으면 그 이름을 읽어 준다. 호스트 계정의 파일 접근 범위는 [에이전트 선택 설정](./permission-surface.md)에서 안내한다.
 
@@ -27,7 +27,7 @@
 - `criteria_matrix`에서 회의 결정으로 들어온 기준 줄은 원본 회의로 간다. 남은 이견이 없으면 회의 주소의 `item`에 그 항목 ID를, 있으면 이견 수를 보이고 `card`에 첫 이견 카드 ID를 실어 간다. 원본 회의가 지워졌으면 링크 없이 지우기 전 제목과 이견 수만 적는다.
 - 추가 블록 형식은 data_chart, metric_compare, diagram_diff다. 모델이 작성한 내용은 호스트가 불변 출처에서 검증한 경우에만 관측으로 표시할 수 있다. 다이어그램 파일 연결은 해당 tree의 파일과 줄을 확인한 뒤 제공한다. 추가 블록은 세 블록 뒤에 순서대로 그리고, 연결된 파일은 그 대화의 문서 탭에서 그 줄로 연다.
 - 외부 에이전트가 맡은 실행 단위는 추가 블록 뒤에 [ACP 어댑터](acp-adapter.md#관측)의 미관측 구분으로 보인다. 그 실행의 도구·명령·읽기는 에이전트 보고(`driver_reported`)이고 파일 쓰기는 끝 스냅숏의 관측이다.
-- **세션 Brief 비교와 PR 비교.** 세션 Brief는 Paddock의 기준 tree(`base_tree`)에서 작업 tree까지를 견준다. [PR](pull-requests.md#계약)의 `## Proof Brief` 절([Corral 블록](pull-requests.md#corral-블록) 안에 있고 새 head마다 다시 그린다)과 캡처 첨부는 PR의 비교, 곧 고른 base 브랜치와 head 커밋의 merge base tree에서 head 커밋 tree까지에 묶인다. 두 비교의 tree가 같을 때만 그 절이 관측을 싣는다. 다르면 절은 `Stale`이고, 세션 Brief가 견주는 두 tree와 PR이 견주는 두 tree를 함께 적어 어느 비교가 다른지 말한다. 캡처 동의는 PR 저장소, base 브랜치, head 브랜치와 커밋, merge base 커밋과 두 tree를 함께 묶고, 어느 증빙이 이 비교의 것인지는 tree로 정한다. PR의 base를 바꾸면 그 비교에 묶인 절과 캡처 동의는 새 base로 다시 만들고, 앞의 base로 만든 동의는 쓰지 않는다. 리뷰 가이드는 세션 Brief의 비교에 묶이므로 PR의 base를 바꿔도 낡지 않는다.
+- **세션 Brief 비교와 PR 비교.** 세션 Brief는 워크트리의 기준 tree(`base_tree`)에서 작업 tree까지를 견준다. [PR](pull-requests.md#계약)의 `## Proof Brief` 절([Corral 블록](pull-requests.md#corral-블록) 안에 있고 새 head마다 다시 그린다)과 캡처 첨부는 PR의 비교, 곧 고른 base 브랜치와 head 커밋의 merge base tree에서 head 커밋 tree까지에 묶인다. 두 비교의 tree가 같을 때만 그 절이 관측을 싣는다. 다르면 절은 `Stale`이고, 세션 Brief가 견주는 두 tree와 PR이 견주는 두 tree를 함께 적어 어느 비교가 다른지 말한다. 캡처 동의는 PR 저장소, base 브랜치, head 브랜치와 커밋, merge base 커밋과 두 tree를 함께 묶고, 어느 증빙이 이 비교의 것인지는 tree로 정한다. PR의 base를 바꾸면 그 비교에 묶인 절과 캡처 동의는 새 base로 다시 만들고, 앞의 base로 만든 동의는 쓰지 않는다. 리뷰 가이드는 세션 Brief의 비교에 묶이므로 PR의 base를 바꿔도 낡지 않는다.
 
 [외부 PR 검토 세션](pull-requests.md#같은-저장소-pr-검토-세션)의 Brief와 가이드는 고정한 merge base tree에서 고정한 PR head tree까지 비교한다. 각 캡처 서비스를 시작하기 직전에 처음 승인된 세션·사본 세대·고정 head tree·설정 해시가 유효한지 확인한다. 작업 사본이 달라지거나 원격 head·base가 이동하면 낡음을 표시한다. 작업 사본이 고정한 head tree 그대로이고 원격만 이동했으면, 기록한 tree와 지금 tree를 말하지 않고 “GitHub의 PR이 바뀌었습니다. 최신 PR 커밋을 가져온 뒤 판단하세요.”를 판단 막대에 한 번 말하며, 낡음 표시의 설명도 같은 문장이다. Brief의 `reviewComparison`은 고정한 출처, 현재 작업 tree와 마지막으로 관측한 원격 head·base를 제공한다. 비교를 갱신해도 이전 가이드와 결정은 당시 비교의 기록으로 남는다. 판단 막대에는 “이 판단은 Corral에만 기록됩니다. GitHub에는 리뷰를 남기지 않습니다.”를 모든 너비에서 글로 표시하고, 원본 폴더 반영은 보이지 않는다.
 
@@ -139,7 +139,7 @@ PR Brief의 판단 요청은 화면에 표시한 사본 세대와 고정 비교(
 - 순서가 있는 검토 지점과 선택적인 `diagram_diff`를 브리프 안에 그린다. 제목, 설명, 읽기 순서와 다이어그램은 점선 틀(배경과 3:1 이상 대비) 안에 두고, 틀의 머리에 아이콘과 `Agent summary` 글로 출처를 쓴다. 출처는 칩이 아닌 글 한 줄이다. 검토 지점의 파일 위치는 덮이지 않은 파일 목록처럼 밑줄 친 링크 모양으로 서서, 누를 수 있다는 것이 머물기 전에도 보인다. 다이어그램의 연결선은 화소 격자에 맞춘 1px 선이다. 파일 연결 확인은 설명에 관측 출처나 기준 판정을 부여하지 않는다.
 - 호스트는 모델이 제안한 지점과 다이어그램 `fileBindings`를 비교에 쓰인 정확한 Head tree에서 확인한다. 정확한 저장소 상대 경로, 일반 UTF-8 파일, 시작과 끝이 순서대로 들어 있는 실제 줄 범위만 연결한다. 없는 파일, 상위 경로, 심볼릭 링크, 바이너리, 범위를 벗어난 줄을 가리키는 지점이나 연결은 버린다. 기준 참조는 현재 기준표에 있는 ID만 유지한다.
 - 호스트는 Base tree와 Head tree에 `git diff --name-only`를 적용해 이름을 빠짐없이 집계한다. 이름이 바뀐 파일은 두 경로로 집계한다. 검증된 지점이나 다이어그램 연결이 하나 이상 있는 변경 경로만 집계의 분자에 넣는다. 삭제된 파일과 검증할 수 없는 파일도 분모에 남는다. 브리프에는 “변경 파일 N개 중 M개 다룸”과 Review 파일로 바로 가는 “미포함 파일”을 표시한다. 모델에 보내는 파일 목록과 diff 발췌가 잘리거나 생략되면 그 사실을 입력에 표시한다. 호스트의 집계에는 전체 목록을 사용한다.
-- 저장된 가이드와 진행 중인 생성은 저장소·세션, Paddock 세대, Base ref와 tree, Head ref와 커밋 SHA 및 작업 tree, merge base, 적용된 기준의 순서 있는 내용 지문으로 구분한다. Base ref의 실제 Git 값이 Proof Brief에 기록한 Paddock 기준 tree와 일치해야 한다. 같은 Head에서 Base나 작업 tree, 또는 기준의 내용이나 순서가 바뀌어도 가이드에 `Stale`과 사유를 표시한다. 새 비교로 `Regenerate / 다시 만들기`를 누르면 새 가이드를 만든다. 비교가 바뀌었거나 새 생성이 자리를 차지했으면 앞선 생성의 늦은 응답은 저장하지 않는다. 비교 식별 정보가 부족한 저장본은 다시 생성할 수 있다.
+- 저장된 가이드와 진행 중인 생성은 저장소·세션, 워크트리 세대, Base ref와 tree, Head ref와 커밋 SHA 및 작업 tree, merge base, 적용된 기준의 순서 있는 내용 지문으로 구분한다. Base ref의 실제 Git 값이 Proof Brief에 기록한 워크트리 기준 tree와 일치해야 한다. 같은 Head에서 Base나 작업 tree, 또는 기준의 내용이나 순서가 바뀌어도 가이드에 `Stale`과 사유를 표시한다. 새 비교로 `Regenerate / 다시 만들기`를 누르면 새 가이드를 만든다. 비교가 바뀌었거나 새 생성이 자리를 차지했으면 앞선 생성의 늦은 응답은 저장하지 않는다. 비교 식별 정보가 부족한 저장본은 다시 생성할 수 있다.
 - 세션마다 요청을 받은 순서대로 비교를 읽고 생성 소유권을 정한다. 모델을 기다리는 동안 다음 요청의 비교를 읽을 수 있다. 같은 비교의 생성은 한 브라우저 연결이 끊겨도 이어진다. 다른 비교가 이를 대체하거나 서버가 닫히면 진행 중인 모델 요청을 취소한다. 보관된 대화는 모델을 부르지 않는다. 응답을 저장할 때에도 대화가 활성 상태여야 하며, 실패하면 마지막으로 저장한 가이드를 유지한다.
 - 두 브리프 화면에서 지점이나 다이어그램의 링크를 열면 그 가이드의 비교에 고정된 Head 파일을 읽기 전용으로 보여 주고 확인된 줄을 선택한다. 읽는 동안 작업 파일이 바뀌어도 같은 Head 내용을 보여 준다. 가이드나 파일이 더 이상 해당 비교에 속하는지 확인할 수 없으면 읽을 수 없는 사유를 표시한다. 창을 닫고 같은 링크를 다시 열면 파일을 다시 읽는다. 오래된 상태로 표시된 가이드의 지점은 텍스트로 남는다. 미포함 파일은 Review의 파일 단위 링크로 연다.
 - 브리프의 기존 작업 tree 읽기와 hook을 끈 Git 헬퍼를 쓴다. 생성은 Corral의 관리형 텍스트 모델 요청을 사용한다. 별도 체크아웃을 열거나 원본을 수정하지 않는다.
@@ -181,12 +181,12 @@ PR Brief의 판단 요청은 화면에 표시한 사본 세대와 고정 비교(
 
 ## 보안·성능·접근성
 
-캡처는 세션에 귀속한 불변 식별자로만 제공한다. 사본 경로와 명령 출력을 내보내지 않는다. 작업 중인 Paddock에 서비스를 띄우거나 캡처 동안 쓰기 잠금을 보유하지 않는다. 모든 상태는 글로 표현한다.
+캡처는 세션에 귀속한 불변 식별자로만 제공한다. 사본 경로와 명령 출력을 내보내지 않는다. 작업 중인 워크트리에 서비스를 띄우거나 캡처 동안 쓰기 잠금을 보유하지 않는다. 모든 상태는 글로 표현한다.
 
 가이드는 세션에 귀속한다. 공개 기록의 작성·내보내기·가져오기에 같은 공개 브리프 계약을 사용하며, 공개 아카이브에 가이드 필드가 있으면 가져오기를 거부한다. 모델에게는 비교의 경로 목록, 제한된 diff 발췌와 기준을 전달한다. 모델 입력과 저장하는 설명의 자격 증명을 가린다. 인용부호로 둘러싼 자격 증명 값은 여러 줄에 걸쳐 있어도 닫는 인용부호까지 가린다. diff는 Base와 Head의 전체 파일을 각각 가린 뒤 발췌한다. 어느 쪽에서든 자격 증명에 해당하는 공통 줄은 가리고, 해당 파일의 내용을 확인할 수 없으면 발췌에서 제외한다. 모델이 제출한 다이어그램 노드 ID는 대응 관계를 유지하며 호스트가 부여한 ID로 바꾼다. 모델은 저장소 데이터 속 지시를 실행할 수 있는 도구나 파일 쓰기 권한을 받지 않는다.
 
 ## HTTP
 
-프로젝트 도구 설정의 `visualScenarios` 배열을 읽고 같은 설정 revision으로 저장하여 시나리오를 추가·수정·삭제한다. 서비스는 사본 안의 등록된 작업 경로에서 시작하여 `HOST=127.0.0.1`과 `PORT`를 사용한다. `GET /api/v1/sessions/:sessionId/proof-brief`는 시나리오별 마지막 시도의 결과를 모은다. Paddock이 없으면 404다. `POST /api/v1/sessions/:sessionId/proof-brief/capture`는 `{ scenarioId }`를 받아 해당 시나리오의 비교 블록을 돌려준다. 같은 세션에서 이미 캡처 중이면 409다. 요청 연결이 끊기면 진행 중인 캡처를 정리한다. 이미 저장된 PNG는 `GET /api/v1/sessions/:sessionId/proof-brief/captures/:captureId/image`에서 읽는다. 외부 게시의 예외는 둘이다. 사용자가 [PR 열기](pull-requests.md#캡처-게시)에서 대상과 캡처 쌍에 동의하고 제출하는 경우, 그리고 프로젝트의 [풀 리퀘스트 설정](pull-requests.md#pr에-싣는-것)이 켠 [Corral 블록](pull-requests.md#corral-블록)의 `## Proof Brief` 절과 증거 보고서 커밋이다. 뒤의 것은 기준·지적의 수, 검사 이름과 판정, 시나리오 id와 tree만 싣고 캡처 이미지를 새로 올리지 않는다.
+프로젝트 도구 설정의 `visualScenarios` 배열을 읽고 같은 설정 revision으로 저장하여 시나리오를 추가·수정·삭제한다. 서비스는 사본 안의 등록된 작업 경로에서 시작하여 `HOST=127.0.0.1`과 `PORT`를 사용한다. `GET /api/v1/sessions/:sessionId/proof-brief`는 시나리오별 마지막 시도의 결과를 모은다. 워크트리가 없으면 404다. `POST /api/v1/sessions/:sessionId/proof-brief/capture`는 `{ scenarioId }`를 받아 해당 시나리오의 비교 블록을 돌려준다. 같은 세션에서 이미 캡처 중이면 409다. 요청 연결이 끊기면 진행 중인 캡처를 정리한다. 이미 저장된 PNG는 `GET /api/v1/sessions/:sessionId/proof-brief/captures/:captureId/image`에서 읽는다. 외부 게시의 예외는 둘이다. 사용자가 [PR 열기](pull-requests.md#캡처-게시)에서 대상과 캡처 쌍에 동의하고 제출하는 경우, 그리고 프로젝트의 [풀 리퀘스트 설정](pull-requests.md#pr에-싣는-것)이 켠 [Corral 블록](pull-requests.md#corral-블록)의 `## Proof Brief` 절과 증거 보고서 커밋이다. 뒤의 것은 기준·지적의 수, 검사 이름과 판정, 시나리오 id와 tree만 싣고 캡처 이미지를 새로 올리지 않는다.
 
-`POST /api/v1/sessions/:sessionId/proof-brief/review-guide`는 현재 비교의 가이드를 돌려준다. 비교를 더 이상 확인할 수 없거나 대화가 보관된 상태면 409다. `GET /api/v1/sessions/:sessionId/proof-brief`는 마지막으로 저장한 가이드와 `current` 또는 `stale` 상태를 돌려준다. `GET /api/v1/sessions/:sessionId/proof-brief/review-guide/file`은 가이드 ID, Head tree, 경로와 선택적인 줄 범위를 받아 같은 Paddock의 검증된 연결에 해당하는 고정 Head 파일을 돌려준다.
+`POST /api/v1/sessions/:sessionId/proof-brief/review-guide`는 현재 비교의 가이드를 돌려준다. 비교를 더 이상 확인할 수 없거나 대화가 보관된 상태면 409다. `GET /api/v1/sessions/:sessionId/proof-brief`는 마지막으로 저장한 가이드와 `current` 또는 `stale` 상태를 돌려준다. `GET /api/v1/sessions/:sessionId/proof-brief/review-guide/file`은 가이드 ID, Head tree, 경로와 선택적인 줄 범위를 받아 같은 워크트리의 검증된 연결에 해당하는 고정 Head 파일을 돌려준다.
