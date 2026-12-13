@@ -596,6 +596,8 @@
     "removeCall": "Remove link to {target}",
     "noCallableAgents": "Add an agent and set it to Only when called.",
     "fileTools": "Can change files",
+    "recall": "Search past conversations",
+    "recallHint": "This role can send excerpts from other conversations in this project to the model.",
     "fileToolsHint": "Reads and writes files only in a conversation's worktree, through Corral's file tools. Without a worktree the tools are refused.",
     "teamDefaults": "For every run of this Crew",
     "advanced": "Advanced",

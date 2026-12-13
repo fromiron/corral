@@ -95,6 +95,8 @@ import {
   type QueuedDirectiveSource,
   type ReasoningLevel,
   type ReasoningPolicy,
+  RecallRequest,
+  RecallResult,
   type Receipt,
   type RecipeStopReason,
   type RequestPermit,
@@ -786,6 +788,12 @@ export interface CoordinatorDeps {
   images?: { read(sessionId: string, reference: ImageAttachment): ImageInput | null };
   normalizeAnswerImage?: NormalizeAnswerImage;
   tools?: ExternalTools;
+  recall?: (
+    runId: string,
+    request: RecallRequest,
+    cancellation: ToolCancellation,
+    authorize: () => void,
+  ) => Promise<RecallResult>;
   files?: FileTools;
   /** The work folders a Run's paths may name; a review shows them as `[workspace]`. */
   workspaceRoots?: (runId: string) => readonly string[];
@@ -1345,6 +1353,7 @@ export class Coordinator {
   private readonly models: ModelResolver;
   private readonly timers: Scheduler;
   private readonly tools: ExternalTools | undefined;
+  private readonly recall: CoordinatorDeps['recall'];
   private readonly files: FileTools | undefined;
   private readonly permissionDefaults: CoordinatorDeps['permissionDefaults'];
   private readonly comparisonPermission: CoordinatorDeps['comparisonPermission'];
@@ -1418,6 +1427,7 @@ export class Coordinator {
     this.models = deps.models ?? SIMULATED_MODELS;
     this.timers = deps.timers ?? NO_DEADLINES;
     this.tools = deps.tools;
+    this.recall = deps.recall;
     this.files = deps.files;
     this.permissionDefaults = deps.permissionDefaults;
     this.comparisonPermission = deps.comparisonPermission;
@@ -12007,9 +12017,15 @@ export class Coordinator {
         run.projection.questions[questionId]?.status !== 'open';
       const withheld =
         Boolean(harness) ||
-        ['ask_user', 'update_plan', 'advise', 'report_claims', 'read_batch', 'code_graph'].includes(
-          proposal.name,
-        );
+        [
+          'ask_user',
+          'update_plan',
+          'advise',
+          'report_claims',
+          'read_batch',
+          'code_graph',
+          'recall',
+        ].includes(proposal.name);
       const recordedArgs = withheld
         ? { hash: hashOf(proposal.args), bytes: utf8ToBytes(canonicalJson(proposal.args)).length }
         : summarizeArgs(proposal.args);
@@ -12290,6 +12306,7 @@ export class Coordinator {
           'lsp_query',
           'preview_file',
           'code_graph',
+          'recall',
           'preview_app',
           'preview_action',
           'generate_image',
@@ -12445,6 +12462,7 @@ export class Coordinator {
         case 'read_hashline':
         case 'edit_hashline':
         case 'code_graph':
+        case 'recall':
         case 'lsp_query':
         case 'edit':
         case 'write':
@@ -14069,6 +14087,9 @@ export class Coordinator {
         ),
       callables: run.plan.callables[input.nodeId] ?? { delegate: [], question: [] },
       externalTools: Boolean(this.tools),
+      recall: Boolean(
+        this.recall && input.sessionId && !run.snapshot.aside && !run.snapshot.meeting,
+      ),
       fileTools: this.files?.available(run.runId) ?? false,
       ...(this.isCheckExecution(run, input) && run.snapshot.checks
         ? { checkSelection: run.snapshot.checks }
@@ -15594,6 +15615,19 @@ export class Coordinator {
                 dispatch,
               ),
         );
+      } else if (proposal.name === 'recall') {
+        if (!this.recall) throw new ToolRefusal('CAPABILITY_DENIED', 'project recall unavailable');
+        const reply = RecallResult.parse(
+          await this.recall(input.runId, RecallRequest.parse(proposal.args), cancellation, () =>
+            authorize({ kind: 'execution', id: executionId }),
+          ),
+        );
+        if (!tool.stillAuthorized?.()) throw new ToolRefusal('TARGET_TERMINAL', 'recall stopped');
+        result = reply;
+        recordedResult = {
+          ...reply,
+          hits: reply.hits.map(({ excerpt: _excerpt, ...reference }) => reference),
+        };
       } else if (proposal.name === 'code_graph') {
         result = await graph(CodeGraphQuery.parse(proposal.args));
       } else if (proposal.name === 'run_check' || proposal.name === 'lsp_query') {

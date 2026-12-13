@@ -69,6 +69,7 @@ export class SessionSearch {
   rebuild() {
     this.db.transaction(() => {
       this.db.prepare('DELETE FROM session_search_v1').run();
+      this.db.prepare('DELETE FROM session_recalls').run();
       this.db.prepare('DELETE FROM session_search_state_v1').run();
     })();
   }

@@ -198,6 +198,7 @@ export const WorkerTool = z.enum([
   'read_file',
   'read_batch',
   'code_graph',
+  'recall',
   'write_file',
   'delete_file',
   'move_file',

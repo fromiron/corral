@@ -46,6 +46,7 @@ import {
   ReviewPrOrigin,
   SetPullRequestWatch,
 } from './pull-requests.ts';
+import { RecallRequest, RecallResult } from './recall.ts';
 import { Receipt } from './receipt.ts';
 import { ReviewArtifact } from './review.ts';
 import {
@@ -255,6 +256,8 @@ const SOURCES = {
     'WorktreeSourceReason',
   ],
   'structural-pair.schema.json': [StructuralPair, 'urn:corral:structural-pair:1', 'StructuralPair'],
+  'recall-request.schema.json': [RecallRequest, 'urn:corral:recall-request:1', 'RecallRequest'],
+  'recall-result.schema.json': [RecallResult, 'urn:corral:recall-result:1', 'RecallResult'],
   'proof-brief.schema.json': [ProofBriefView, 'urn:corral:proof-brief:0.1', 'ProofBriefView'],
   'review-decision-request.schema.json': [
     ReviewDecisionRequest,

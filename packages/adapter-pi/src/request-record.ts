@@ -405,6 +405,17 @@ export function checkpointContext(context: { messages: unknown[] }, runtime: 'pi
   const contextValue: import('@corral/contracts').RuntimeContext['context'] = JSON.parse(
     JSON.stringify({ messages: context.messages }),
   );
+  for (const message of contextValue.messages) {
+    if (message.role === 'assistant' && Array.isArray(message.content)) {
+      for (const part of message.content) {
+        if (part?.type === 'toolCall' && part.name === 'recall') part.arguments = {};
+      }
+    }
+    if (message.role === 'toolResult' && message.toolName === 'recall') {
+      delete message.details;
+      message.content = [{ type: 'text', text: 'Private project recall. Search again if needed.' }];
+    }
+  }
   const text = canonicalJson(contextValue);
   const value: import('@corral/contracts').RuntimeContext = {
     version: 1,

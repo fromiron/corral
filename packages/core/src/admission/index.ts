@@ -15,6 +15,7 @@ import {
   PreviewAppArgs,
   PreviewFileArgs,
   ReadBatchArgs,
+  RecallRequest,
   ReportClaimsArgs,
   ResourcePath,
   RunCommandArgs,
@@ -96,6 +97,7 @@ export interface ToolGateView extends ModelGateView {
   };
   /** Whether search/read_document have a backend in this runtime. */
   externalTools: boolean;
+  recall?: boolean;
   /** Whether this run's session has a managed worktree for file tools. */
   fileTools: boolean;
   /** A check Decision's own execution: the run's pinned project checks, in place of a harness. */
@@ -538,6 +540,20 @@ const roleAllowlist: Gate<ToolGateView> = {
         String(args[keys[0] ?? '']).length > 0
         ? allow
         : refuse('SCHEMA_INVALID', 'read_document requires one documentId or sourceId');
+    }
+    if (proposal.name === 'recall') {
+      if (
+        !view.recall ||
+        !input.sessionId ||
+        input.meeting ||
+        input.role.externalAgentId ||
+        !input.role.allowedWorkTools.includes('recall') ||
+        (view.descriptor && view.descriptor.source !== 'corral')
+      )
+        return denied('project recall is unavailable');
+      return RecallRequest.safeParse(args).success
+        ? allow
+        : refuse('SCHEMA_INVALID', 'invalid recall request');
     }
     if (proposal.name === 'code_graph') {
       if (

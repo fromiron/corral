@@ -684,3 +684,79 @@ it('admits only scoped structural reads and records a single graph authorization
     finish.open();
   }
 });
+
+it('authorizes recall once and withholds its query and excerpts from durable tool evidence', async () => {
+  const done = new Gate(),
+    ready = new Gate(),
+    store = new InMemoryRunStore();
+  let host!: AgentHost;
+  const recall = vi.fn<NonNullable<import('../src/coordinator.ts').CoordinatorDeps['recall']>>(
+    async (_id, _args, _cancel, grant) => {
+      grant();
+      return {
+        trust: 'untrusted_reference',
+        ranking: 'lexical',
+        hits: [
+          {
+            source: 'answer',
+            sessionId: 'past',
+            runId: 'previous',
+            sourceHash: 'a'.repeat(64),
+            excerpt: 'privateAnswer',
+          },
+        ],
+      };
+    },
+  );
+  const coordinator = new Coordinator({
+    store,
+    clock: new FakeClock(),
+    ids: new SequentialIdFactory(),
+    recall,
+    agents: {
+      async start(_input, h) {
+        host = h;
+        ready.open();
+        return {
+          cancel: async () => done.open(),
+          waitForSettlement: async () => {
+            await done.wait();
+            return { outcome: 'failed' as const };
+          },
+        };
+      },
+    },
+  });
+  const definition = linearCorral(['writer']);
+  definition.roles[0]!.allowedWorkTools = ['recall'];
+  const { runId } = coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'recall',
+    mode: 'mock',
+    definition,
+    sessionId: 'current',
+  });
+  expect(runId).toBeTruthy();
+  if (!runId) throw Error('recall role rejected');
+  await ready.wait();
+  try {
+    const invoke = (args: Record<string, unknown>) => host.invokeTool({ name: 'recall', args });
+    expect(await invoke({ query: 'hiddenQuery', projectId: 'other' })).toMatchObject({
+      ok: false,
+      error: { code: 'SCHEMA_INVALID' },
+    });
+    const response = await invoke({ query: 'hiddenQuery' });
+    expect(response).toMatchObject({ ok: true, result: { hits: [{ excerpt: 'privateAnswer' }] } });
+    expect(recall).toHaveBeenCalledTimes(1);
+    const events = store.readEvents(runId, 0);
+    expect(
+      events.filter((e) => e.type === 'tool.authorized').map((e) => e.payload.target.tool),
+    ).toEqual(['recall']);
+    const artifact = store.getArtifactText(runId, 'result_' + response.toolCallId);
+    expect(artifact).toContain('previous');
+    for (const secret of ['privateAnswer', 'hiddenQuery'])
+      expect(JSON.stringify([events, artifact])).not.toContain(secret);
+  } finally {
+    done.open();
+  }
+});

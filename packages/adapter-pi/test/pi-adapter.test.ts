@@ -591,6 +591,29 @@ describe('worker lifecycle and protocol checks', () => {
     }
   });
 
+  it('offers recall only to an opted-in session role', async () => {
+    for (const option of ['disabled', 'no-session', 'external', 'enabled']) {
+      const { adapter, worker, received } = scriptedWorker();
+      const input = startInput();
+      if (option !== 'no-session') input.sessionId = 'session';
+      else delete input.sessionId;
+      input.role.allowedWorkTools = option === 'disabled' ? [] : ['recall'];
+      if (option === 'external') input.role.externalAgentId = 'acp';
+      const handle = await adapter.start(input, recordingHost().host);
+      worker.send({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+      await tick();
+      try {
+        expect(
+          StartFrame.parse(received.find((message) => message.type === 'start')).tools.includes(
+            'recall',
+          ),
+        ).toBe(option === 'enabled');
+      } finally {
+        worker.kill();
+        await handle.waitForSettlement();
+      }
+    }
+  });
   it('offers image generation only with role permission and a configured profile', async () => {
     for (const enabled of [false, true]) {
       const { adapter, worker, received } = scriptedWorker();

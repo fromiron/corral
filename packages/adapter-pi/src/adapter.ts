@@ -877,6 +877,14 @@ function offeredTools(input: AgentStartInput): WorkerTool[] {
   const may = (tool: string) =>
     (role.allowedCollaborationTools as readonly string[]).includes(tool);
   const tools: WorkerTool[] = [];
+  if (
+    input.sessionId &&
+    !input.meeting &&
+    assignment.kind !== 'advisor' &&
+    !role.externalAgentId &&
+    role.allowedWorkTools.includes('recall')
+  )
+    tools.push('recall');
   if (role.allowedWorkTools.includes('search')) tools.push('search');
   if (role.allowedWorkTools.includes('read_document')) tools.push('read_document');
   // a final-reply role publishes its answer by replying, never through these tools.

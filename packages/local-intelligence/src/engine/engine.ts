@@ -185,6 +185,17 @@ export class LocalEmbeddingEngine {
     return this.ensureStarted();
   }
 
+  async embedIfIdle(
+    task: 'query' | 'document',
+    text: string,
+    cancellation?: DecisionCancellation,
+  ): Promise<Float32Array | null> {
+    if (this.busy() || this.starting || this.available() !== true || cancellation?.aborted)
+      return null;
+    const [vector] = await this.embed({ texts: [text], task, overflow: 'truncate' }, cancellation);
+    return vector ?? null;
+  }
+
   embed(request: EmbedRequest, cancellation?: DecisionCancellation): Promise<Float32Array[]> {
     const reason = this.unavailable();
     if (reason) return Promise.reject(new Error(reason));

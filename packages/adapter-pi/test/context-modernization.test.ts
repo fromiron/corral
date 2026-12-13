@@ -11,7 +11,7 @@ import {
 } from '../src/ported/dsh/context.ts';
 import { presentQuestionIds } from '../src/present-questions.ts';
 import { requestOutputCap } from '../src/reasoning.ts';
-import { withProtectedContext } from '../src/request-record.ts';
+import { checkpointContext, withProtectedContext } from '../src/request-record.ts';
 import { SessionHistory } from '../src/session-history.ts';
 
 it('an internal summary suspends the normal output contract without changing the retained prefix', async () => {
@@ -455,3 +455,54 @@ it('restores only superseding authorized read pointers actually removed by compa
   history.observeResult('write_file', { path: 'a.txt' });
   expect((await compact()).summary).toBe('Continue.');
 });
+
+it.each(['pi-sdk', 'pi-core'] as const)(
+  'keeps recall arguments and excerpts out of %s checkpoints without changing the live request',
+  (runtime) => {
+    const query = 'hiddenQuery',
+      excerpt = 'privateDetail';
+    const observed = {
+      messages: [
+        {
+          role: 'assistant',
+          content: [
+            { type: 'toolCall', id: 'c1', name: 'recall', arguments: { query } },
+            { type: 'toolCall', name: 'read_file', id: 'c2', arguments: { path: 'src.ts' } },
+          ],
+        },
+        {
+          role: 'toolResult',
+          toolCallId: 'c1',
+          toolName: 'recall',
+          details: { hits: [{ excerpt }] },
+          content: [{ type: 'text', text: excerpt }],
+          isError: false,
+          timestamp: 1,
+        },
+        {
+          role: 'toolResult',
+          toolCallId: 'c2',
+          toolName: 'read_file',
+          content: [{ type: 'text', text: 'src.ts' }],
+          timestamp: 2,
+        },
+      ],
+    };
+    const original = structuredClone(observed);
+    const { value, bytes } = checkpointContext(observed, runtime);
+    const text = canonicalJson(value.context);
+    expect(text).not.toContain(query);
+    expect(text).not.toContain(excerpt);
+    expect(text).toContain('src.ts');
+    expect(value.context.messages[1]).toMatchObject({
+      role: 'toolResult',
+      toolCallId: 'c1',
+      toolName: 'recall',
+      content: [{ type: 'text', text: expect.stringMatching(/private/i) }],
+    });
+    expect(value.context.messages[2]).toEqual(original.messages[2]);
+    expect(value.contextHash).toBe(createHash('sha256').update(text).digest('hex'));
+    expect(bytes).toBe(Buffer.byteLength(text));
+    expect(observed).toEqual(original);
+  },
+);

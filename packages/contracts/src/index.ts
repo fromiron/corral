@@ -54,6 +54,7 @@ export * from './provider-portability.ts';
 export * from './pull-requests.ts';
 export * from './queue-steering.ts';
 export * from './reasoning.ts';
+export * from './recall.ts';
 export * from './receipt.ts';
 export * from './repo-config.ts';
 export { retryClass } from './retry-class.ts';

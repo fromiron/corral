@@ -298,6 +298,7 @@ import {
 } from './session-branches.ts';
 import { readInbox } from './session-inbox.ts';
 import { conversationRun, createSessionQueue } from './session-queue.ts';
+import { SessionRecall } from './session-recall.ts';
 import { SessionSearch } from './session-search.ts';
 import { TITLE_PROMPT, titleMessages, titleTurn } from './session-title.ts';
 import { SessionTriage } from './session-triage.ts';
@@ -913,7 +914,9 @@ async function createCorralServer(
     new SqliteMeetingBudgetStore(db),
     options.meetingBudget,
   );
+  const recall = new SessionRecall(db, local?.engine, options.timers ?? systemTimers);
   const coordinator = new Coordinator({
+    recall: recall.search.bind(recall),
     meetingBudgets,
     continuations,
     goalStore: new SqliteGoalStore(db, corrals, clock),

@@ -75,6 +75,19 @@ const choose = async (name: string, option: string) => {
 const button = (name: string) => screen.getByRole('button', { name });
 
 describe('work seat settings', () => {
+  it('requires a deliberate choice to send prior conversation excerpts with recall', async () => {
+    const { role } = open();
+    await userEvent.click(button('Advanced'));
+    const option = screen.getByRole('switch', { name: 'Search past conversations' });
+    expect(option).not.toBeChecked();
+    expect(screen.getByText(/excerpts.*model/i)).toBeVisible();
+    option.focus();
+    await userEvent.keyboard(' ');
+    expect(role().allowedWorkTools).toContain('recall');
+    option.focus();
+    await userEvent.keyboard(' ');
+    expect(role().allowedWorkTools).not.toContain('recall');
+  });
   it('does not promise Pi worktree or command restrictions for an ACP role', async () => {
     const draft = team();
     const role = draft.definition.roles[1];

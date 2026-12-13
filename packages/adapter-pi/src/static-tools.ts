@@ -46,7 +46,7 @@ export function describeTool(
             )
           ? 'workspace'
           : (source === 'corral' &&
-                ['read_hashline', 'preview_file', 'report_claims', 'code_graph'].includes(
+                ['read_hashline', 'preview_file', 'report_claims', 'code_graph', 'recall'].includes(
                   tool.name,
                 )) ||
               (annotations?.readOnlyHint === true && annotations.openWorldHint === false)

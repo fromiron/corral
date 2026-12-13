@@ -53,7 +53,7 @@
 | **Stage 1** · FreeHand 컨텍스트 보강 & 정직한 사용량 | 완료 | `UsageInspector` 실측/추정 분리, Pi `read` 폴딩, 현재 턴 오프로딩, 셸 노이즈 요약, MCP 지연 카탈로그, 읽기 전용 배치, 컴팩션 파일 복원 | pnpm contracts:generate·check, lint·typecheck, Vitest 23개 파일 513건과 Chromium 2건 통과. DeepSeek 단일 합성 과제별 비교는 아래 기록. 실제 공급자 결과를 사전 추정에 합산하지 않음. |
 | **Stage 2** · `@corral/code-intelligence` & 상주형 동적 LSP | 완료 | 전체 31개 언어 내장 `corral-code-helper`(CI/CD 내장), 상주형 동적 LSP, AST 탐색 도구, 8개 규칙군(60 YAML) AST 슬롭 체크 × `Proof Brief` | Linux x64 Rust 246건, 31개 언어·60개 규칙 프로토콜, LSP 재사용·미설치 전용 대체와 권한 거절, 실제 CLI와 상주 스캔, 비교·중단·재개 및 패키지 창 스모크 통과. 계약·내장 자산·의존성·린트·타입 검사 통과. macOS·Windows는 CI 설정만 확인. |
 | **Stage 3** · 비파괴 더티 워크트리 & 조인 신뢰성 | 완료 | Direct→Worktree 비파괴 이중-트리 더티 스냅샷 옵션, `setupCommand` 캐시 친화 개선, 조인 충돌 프리뷰·복구 증거 강화 | 일반 생성을 원본 HEAD와 미커밋 변경 중 선택한다. 실제 Git에서 인덱스 바이트·HEAD·staged/unstaged·삭제·미추적 복원, 준비 순서, 8개 거절 사유, 캡처 중 변경과 참조 저장 실패 정리 확인. 경로 충돌·부분 설치·동시 편집·재시작 Join 증거 검증. pnpm contracts:generate·check, lint, typecheck, Studio build, 대상 Vitest와 Chromium 전송·거절·재시도 1건 통과. |
-| **Stage 4** · 2계층 SQLite 메모리 & 로컬 인증 화면 검증 | 진행 | `ProjectMaterials`+`ProjectExperience`+`FTS5`+`local-intelligence`+TS `ko_morph` 통합 2계층 메모리, 로컬 개발용 인증 화면 `Proof Brief` 검증 | `curated_memories` 불변·한/영 `recall`·삭제 전파, 로컬 인증 `pair-capture` + 비공개 마킹 |
+| **Stage 4** · 2계층 SQLite 메모리 & 로컬 인증 화면 검증 | 4.1 완료 · 4.2 진행 | `ProjectMaterials`+`ProjectExperience`+`FTS5`+`local-intelligence`+TS `ko_morph` 통합 2계층 메모리, 로컬 개발용 인증 화면 `Proof Brief` 검증 | 회상·검색·삭제·경험 후보·역할·어댑터·SQLite 대상 394건 통과(재적용 3건 수정 후 해당 사례 재실행). 로컬 GPU에서 한·영 혼합 질의 텍스트 후보 2개만 재정렬. DeepSeek 합성 과제는 recall로 이전 세션 식별자 제출, 3요청·보고 입력 6,954·캐시 읽기 512·출력 206토큰. 로그인 인계와 인증 캡처는 다음 검증 범위. |
 
 
 ### Stage 1 측정 기록

@@ -811,6 +811,20 @@ function WorkTools({
           {t(role.externalAgentId ? 'externalFileToolsHint' : 'fileToolsHint')}
         </p>
       </div>
+      {!role.externalAgentId ? (
+        <div className="flex flex-col gap-1">
+          <Switch
+            className={trailingSwitch}
+            label={t('recall')}
+            aria-describedby={`${id}-recall`}
+            checked={role.allowedWorkTools.includes('recall')}
+            onToggle={() => update(node.id, { recall: !role.allowedWorkTools.includes('recall') })}
+          />
+          <p id={`${id}-recall`} className="text-caption text-muted-foreground">
+            {t('recallHint')}
+          </p>
+        </div>
+      ) : null}
       {role.allowedWorkTools.includes('write_file') ? (
         <label htmlFor={`${id}-editing`} className="flex flex-col gap-1 text-caption">
           {piSetting(t('editingMode'))}
