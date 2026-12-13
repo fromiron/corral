@@ -55,12 +55,14 @@ export function targetChoices({
   context,
   worktree,
   shared,
+  installedSkills = [],
   skillLabel,
   labels,
 }: {
   context: ProposalContext;
   worktree: boolean;
   shared: SharedConfigStatus | null;
+  installedSkills?: { resourceHash: string; entry: string }[];
   skillLabel: (ref: { resourceHash: string; entry: string }) => string | null;
   labels: TargetLabels;
 }): TargetChoice[] {
@@ -80,7 +82,8 @@ export function targetChoices({
       disabled: fromShared ? labels.shared(label) : null,
     });
   }
-  for (const ref of role?.skills ?? []) {
+  const skills = context.source.kind === 'experience' ? installedSkills : (role?.skills ?? []);
+  for (const ref of skills) {
     const target: ProposalTarget = {
       kind: 'skill',
       key: { kind: 'skill', resourceHash: ref.resourceHash, entry: ref.entry },

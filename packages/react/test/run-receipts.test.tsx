@@ -303,7 +303,7 @@ describe('a head of receipts only, one line each', () => {
 });
 
 // A lost response is said once on the screen, in the product's words, never the browser's: in the
-// run's head with its retry, or, for an instruction to one execution, in that execution's Reins,
+// run's head with its retry, or, for an instruction to one execution, in that execution's Run controls,
 // whose send goes again under the same ID.
 
 const command = (type: RunCommand['type'], index: number, extra: object = {}) =>
@@ -396,7 +396,7 @@ describe('a lost response, said once', () => {
         expect(statements(screen.getByTestId(other)), `${lostCommand.type} elsewhere`).toBe(0);
         expect(document.body.textContent, lostCommand.type).not.toContain('Failed to fetch');
         expect(screen.getAllByRole('alert'), lostCommand.type).toHaveLength(1);
-        // The head has a retry for what it says; the Reins sends again from its own field.
+        // The head has a retry for what it says; the Run controls sends again from its own field.
         expect(
           within(screen.getByTestId('head')).queryAllByRole('button', {
             name: 'Check receipt and retry safely',
@@ -591,7 +591,7 @@ describe('a command’s name', () => {
     }
   });
 
-  it('leaves no receipt block in Reins after an applied cancel of its execution', () => {
+  it('leaves no receipt block in Run controls after an applied cancel of its execution', () => {
     const session = sessionStore({
       runId: 'run_receipts',
       projection: { ...emptyProjection('run_receipts'), status: 'awaiting_user' },
@@ -618,7 +618,7 @@ describe('a command’s name', () => {
     expect(screen.getByTestId('open')).toHaveTextContent('false');
   });
 
-  it('names an instruction to one execution in its Reins', () => {
+  it('names an instruction to one execution in its Run controls', () => {
     const session = sessionStore({
       runId: 'run_receipts',
       projection: { ...emptyProjection('run_receipts'), status: 'running' },

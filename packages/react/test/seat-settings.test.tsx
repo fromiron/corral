@@ -75,6 +75,27 @@ const choose = async (name: string, option: string) => {
 const button = (name: string) => screen.getByRole('button', { name });
 
 describe('work seat settings', () => {
+  it('does not promise Pi worktree or command restrictions for an ACP role', async () => {
+    const draft = team();
+    const role = draft.definition.roles[1];
+    if (!role) throw new Error('Missing seat');
+    role.externalAgentId = 'external';
+    open(draft);
+    await userEvent.click(button('Advanced'));
+    const advanced = screen.getByRole('region', { name: 'Advanced' });
+    expect(advanced).not.toHaveTextContent(messages.Inspector.fileToolsHint);
+    expect(advanced).not.toHaveTextContent(messages.Inspector.runCommandHint);
+    expect(advanced).toHaveTextContent(/read-only mode.*if the agent supports it/i);
+    expect(advanced).toHaveTextContent(/agent.*own commands/i);
+    expect(advanced).toHaveTextContent(/Pi.*model profile.*reasoning/i);
+    expect(
+      within(advanced).getByRole('switch', { name: messages.Inspector.fileTools }),
+    ).toBeEnabled();
+    expect(
+      within(advanced).getByRole('switch', { name: messages.Inspector.runCommand }),
+    ).toBeEnabled();
+  });
+
   it.each([false, true])(
     'puts problems and work before advanced settings (docked: %s)',
     async (docked) => {

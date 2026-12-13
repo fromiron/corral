@@ -14,7 +14,10 @@ import { digest } from '../repo-config/inspect.ts';
 import { decodeText, readBytes, scopedPath } from '../repo-config/paths.ts';
 import { conflict, FeatureError, missing } from '../repo-config/routes.ts';
 
+import { ProjectExperience } from './experience.ts';
+
 type Deps = {
+  folderIdentity: (root: string) => string;
   db: Db;
   worktree: (id: string) => string | null;
   sharedItem: (session: string, path: string) => SharedItem | null;
@@ -64,7 +67,9 @@ function render(doc: Document, text: string) {
 export class HarnessProposals {
   private readonly deps: Deps;
   private readonly busy = new Map<string, { request: string; result: Promise<HarnessProposal> }>();
+  readonly experience: ProjectExperience;
   constructor(deps: Deps) {
+    this.experience = new ProjectExperience(deps.db, deps.folderIdentity, deps.now);
     this.deps = deps;
   }
   requireRun(session: string, id: string) {
@@ -84,6 +89,8 @@ export class HarnessProposals {
     target: CreateProposal['target'],
   ) {
     const run = this.requireRun(session, source.runId);
+    if (source.kind === 'experience')
+      return { text: this.experience.instruction(session, source), replace: false };
     if (source.kind === 'intervention') {
       const d = run.projection.directives[source.directiveId];
       if (d?.origin === 'user' && d.status === 'delivered') return { text: d.text, replace: false };
@@ -267,6 +274,8 @@ export class HarnessProposals {
     if (running?.request === request) return running.result;
     if (doc.view.alreadyPresent) throw conflict('The proposed text is already present');
     if (doc.view.status !== 'draft' || running) throw conflict('The draft is no longer available');
+    if (doc.view.source.kind === 'experience')
+      this.experience.requireActive(session, doc.view.source);
     const result = this.write(doc, request);
     this.busy.set(id, { request, result });
     try {
@@ -326,6 +335,7 @@ export class HarnessProposals {
       });
       try {
         check(this.skillTarget(target.key));
+        if (view.source.kind === 'experience') this.experience.requireActive(session, view.source);
         view.resultRevision = this.deps.harness.install(review.reviewId).hash;
       } finally {
         this.deps.harness.cancelReview(review.reviewId);
@@ -333,6 +343,7 @@ export class HarnessProposals {
     } else if (target.kind === 'crew') {
       const crew = await this.deps.corrals.get(target.corralId);
       if (!crew || crew.definitionRevision !== view.baseRevision) throw conflict();
+      if (view.source.kind === 'experience') this.experience.requireActive(session, view.source);
       const saved = await this.deps.corrals.save({
         definition: {
           ...crew.definition,

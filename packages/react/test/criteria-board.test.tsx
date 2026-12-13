@@ -97,14 +97,14 @@ describe('CriteriaBoard', () => {
                 : line,
             ),
           }}
-          adviser={() => 'Outrider'}
+          adviser={() => 'Advisor'}
           onOpenAdvice={openAdvice}
         />
       </IntlProvider>,
     );
     const first = within(document.querySelector('[data-criterion="1"]') as HTMLElement);
     await userEvent.click(
-      first.getByRole('button', { name: 'Outrider · Concern · The second source is a blog.' }),
+      first.getByRole('button', { name: 'Advisor · Concern · The second source is a blog.' }),
     );
     expect(openAdvice).toHaveBeenCalledWith('exec_writer');
   });
@@ -138,18 +138,18 @@ describe('CriteriaBoard', () => {
                 : line,
             ),
           }}
-          adviser={() => 'Outrider'}
+          adviser={() => 'Advisor'}
           onOpenAdvice={openAdvice}
         />
       </IntlProvider>,
     );
     const first = within(document.querySelector('[data-criterion="1"]') as HTMLElement);
-    const group = first.getByRole('button', { name: 'Outrider · Blocker · 3 pieces of advice' });
+    const group = first.getByRole('button', { name: 'Advisor · Blocker · 3 pieces of advice' });
     expect(group).toHaveAttribute('aria-expanded', 'false');
     expect(first.queryByRole('button', { name: /A blog is no source/ })).toBeNull();
     await userEvent.click(group);
     expect(group).toHaveAttribute('aria-expanded', 'true');
-    expect(first.getAllByText(/Outrider/)).toHaveLength(1);
+    expect(first.getAllByText(/Advisor/)).toHaveLength(1);
     await userEvent.click(first.getByRole('button', { name: 'Blocker · Stop: nothing is cited.' }));
     expect(openAdvice).toHaveBeenCalledWith('exec_adv_2');
   });

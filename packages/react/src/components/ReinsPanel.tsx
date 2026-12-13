@@ -9,7 +9,6 @@ import { CancelExecutionButton } from './ExecutionCancel.tsx';
 import { ExecutionSteering } from './ExecutionSteering.tsx';
 import { Badge, Button, cn, fontWeights, Textarea } from './index.ts';
 import { SettingsPatchPanel } from './SettingsPatchPanel.tsx';
-import { TermHint } from './TermHint.tsx';
 
 export interface SteerTarget {
   executionId: string;
@@ -19,7 +18,7 @@ export interface SteerTarget {
 }
 
 /**
- * Steering one execution: the Reins area, titled by the name and its target. The header always
+ * Steering one execution: the Run controls area, titled by the name and its target. The header always
  * says who receives the instruction, when it takes effect and how far it reaches. Directive badges
  * change only on committed events.
  */
@@ -125,27 +124,20 @@ export function ReinsPanel({
       settle(shown, null);
   }, [recovered, settle]);
 
-  // The area's name, Reins, with its explanation right after the title, beside it rather than in
-  // it, so the heading names only the area (glossary.md, features/term-hints.md). A long role name
-  // wraps the title: the row takes the heading's line height and the icon centres on one such
-  // line from the top, so it stands on the first line, where it stands on a one-line title.
   const title = (role: string | null) => (
-    <div className="flex min-w-0 flex-nowrap items-start gap-0.5 text-subtitle">
-      <h2
-        id={`${inputId}-heading`}
-        className="min-w-0 text-subtitle"
-        style={{ fontVariationSettings: fontWeights.semibold }}
-      >
-        {role === null ? (
-          name('reins.name')
-        ) : (
-          <>
-            {name('reins.name')} · <span>{role}</span>
-          </>
-        )}
-      </h2>
-      <TermHint term="reins" firstLine />
-    </div>
+    <h2
+      id={`${inputId}-heading`}
+      className="min-w-0 text-subtitle"
+      style={{ fontVariationSettings: fontWeights.semibold }}
+    >
+      {role === null ? (
+        name('reins.name')
+      ) : (
+        <>
+          {name('reins.name')} · <span>{role}</span>
+        </>
+      )}
+    </h2>
   );
 
   if (!target) {

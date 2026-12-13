@@ -56,7 +56,7 @@ function BesideHead({ width = 360 }: { width?: number }) {
 }
 
 const meta = {
-  title: 'Reins/RunActions',
+  title: 'Run controls/RunActions',
   component: BesideHead,
 } satisfies Meta<typeof BesideHead>;
 export default meta;

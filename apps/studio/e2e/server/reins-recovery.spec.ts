@@ -40,9 +40,9 @@ test('a lost command response recovers its receipt without submitting another di
   const input = page.getByLabel('Instruction', { exact: true });
   await input.fill('Recover this instruction exactly once.');
   await input.press('Enter');
-  // The lost answer is said once, in the execution's Reins and in the product's words; the run's
+  // The lost answer is said once, in the execution's Run controls and in the product's words; the run's
   // head has no row for an instruction to one execution, and the draft stays for the next try.
-  const reins = page.getByRole('region', { name: /^Reins · / });
+  const reins = page.getByRole('region', { name: /^Run controls · / });
   const unconfirmed = 'Receipt not confirmed. Check the run before retrying.';
   await expect(reins.getByRole('alert')).toHaveText(unconfirmed);
   await expect(page.getByText(unconfirmed)).toHaveCount(1);
@@ -50,7 +50,7 @@ test('a lost command response recovers its receipt without submitting another di
   await expect(page.getByRole('button', { name: 'Check receipt and retry safely' })).toHaveCount(0);
   await expect(input).toHaveValue('Recover this instruction exactly once.');
   expect(posted).toHaveLength(1);
-  // Sent again from the Reins, it goes under the same command ID: its receipt is read first, and
+  // Sent again from the Run controls, it goes under the same command ID: its receipt is read first, and
   // the host already holding it, nothing is posted again.
   const before = checked.length;
   await input.press('Enter');

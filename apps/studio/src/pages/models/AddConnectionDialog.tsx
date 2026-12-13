@@ -53,12 +53,13 @@ import {
 import { ModelImportPanel } from './ModelImportPanel.tsx';
 import { endpointIdFor, modelReady, offeredToAdd } from './modelConnections.ts';
 
-/** Where the dialog opens: the directory, one provider's connect face, an address, an import. */
+/** Where the dialog opens: the directory, one provider's connect face, an address, an import or the ACP Registry. */
 export type AddConnectionStart =
   | { face: 'find' }
   | { face: 'import' }
   | { face: 'connect'; providerId: string; method?: 'oauth' | 'apiKey' }
-  | { face: 'address'; providerId?: string };
+  | { face: 'address'; providerId?: string }
+  | { face: 'registry'; query?: string };
 
 type Face =
   | { face: 'find' }
@@ -67,7 +68,7 @@ type Face =
   | { face: 'address'; providerId: string | null; editing: boolean }
   | { face: 'found'; providerId: string }
   | { face: 'agent'; preset: AgentPreset }
-  | { face: 'registry' }
+  | { face: 'registry'; query?: string }
   | { face: 'agentFound'; agentId: string };
 
 type Method = 'oauth' | 'apiKey';
@@ -171,7 +172,7 @@ export function AddConnectionDialog({
           }
         : from;
   const [face, setFace] = useState<Face>(() => initial(start));
-  const [directory, setDirectory] = useState('models');
+  const [directory, setDirectory] = useState(start.face === 'registry' ? 'acp' : 'models');
   const [query, setQuery] = useState('');
   const [agentQuery, setAgentQuery] = useState('');
   const [typed, setTyped] = useState(false);
@@ -350,19 +351,6 @@ export function AddConnectionDialog({
     body = modelDirectory;
     if (agents) {
       const agentEntries: ConnectionDirectoryEntry[] = [
-        ...agents.presets.map((item) => {
-          const logo = agentMark(item.preset);
-          return {
-            id: item.preset,
-            name: item.name,
-            ...(logo ? { logo } : {}),
-            description: te('kind'),
-            keywords: `acp agent ${item.command.join(' ')}`,
-            ...(agents.agents.some((agent) => agent.preset === item.preset && allObserved(agent))
-              ? { trailing: <ConnectedMark label={t('connected')} /> }
-              : {}),
-          };
-        }),
         ...(agents.registry
           ? [
               {
@@ -373,6 +361,19 @@ export function AddConnectionDialog({
               },
             ]
           : []),
+        ...agents.presets.map((item) => {
+          const logo = agentMark(item);
+          return {
+            id: item.preset,
+            name: item.name,
+            ...(logo ? { logo } : {}),
+            description: te('presetHint', { command: item.command.join(' ') }),
+            keywords: `acp agent ${item.command.join(' ')}`,
+            ...(agents.agents.some((agent) => agent.preset === item.preset && allObserved(agent))
+              ? { trailing: <ConnectedMark label={t('connected')} /> }
+              : {}),
+          };
+        }),
         {
           id: 'custom',
           name: te('custom'),
@@ -529,6 +530,7 @@ export function AddConnectionDialog({
     const registry = agents?.registry;
     body = registry ? (
       <AgentRegistryFace
+        initialQuery={face.query}
         list={registry.list}
         onInstall={async (input) => {
           const agent = await registry.install(input);
@@ -545,6 +547,11 @@ export function AddConnectionDialog({
         error={agents.errors[face.agentId] ?? null}
         onCheck={() => agents.check(face.agentId)}
         onDiscover={() => agents.discover(face.agentId)}
+        onInstallFromRegistry={
+          agents.registry
+            ? (query) => go({ face: 'registry', ...(query ? { query } : {}) })
+            : undefined
+        }
         onDone={() => onOpenChange(false)}
         doneLabel={t('done')}
       />

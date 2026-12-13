@@ -1,6 +1,6 @@
 # 기능 명세: 팀 그래프 모델
 
-[팀 공통 Outrider](shared-outrider.md)의 질문 허용 관계는 고정 revision 참조를 펼친 실행 사본에 적용한다.
+[팀 공통 Advisor](shared-outrider.md)의 질문 허용 관계는 고정 revision 참조를 펼친 실행 사본에 적용한다.
 
 - 상태: implemented
 - 기준: [제품 계약](../product-contract.md) §2.1, §3, [기술 설계](../technical-design.md) §4. 노드·포트·상자·병렬·컴파일 규칙의 정본은 이 문서다.
@@ -8,7 +8,7 @@
 
 ## 사용자 관측 동작
 
-1. **여섯 종류의 노드.** 팀은 Agent, Decision, Loop, Team, Join, Output으로 만든다. Agent는 `scheduled`, `callable`, `observer` 중 하나다. `observer`는 실행 순서에 들지 않고 다른 Agent를 지켜보는 [Outrider](advisor.md)다. Decision은 `review`, `approval`, `rule`, `check`, `router` 중 하나이며 모드마다 나가는 포트가 다르다.
+1. **여섯 종류의 노드.** 팀은 Agent, Decision, Loop, Team, Join, Output으로 만든다. Agent는 `scheduled`, `callable`, `observer` 중 하나다. `observer`는 실행 순서에 들지 않고 다른 Agent를 지켜보는 [Advisor](advisor.md)다. Decision은 `review`, `approval`, `rule`, `check`, `router` 중 하나이며 모드마다 나가는 포트가 다르다.
 2. **상자.** Loop와 Team은 다른 노드를 담는 상자다. 상자 안에 상자를 담을 수 있다. 루프를 몇 개 두든, 팀을 루프로 감싸든, 루프 안에 팀을 두든 정의할 수 있다.
 3. **루프.** 몸체는 노드 하나 이상이다. 다시 도는 길(`repeat`)은 결정 노드에서만 들어오고, 끝나는 길(`exit`)이 있어야 한다. 반복 상한은 1 이상의 정수이며 시스템 상한은 없다. 상한을 두지 않을 수도 있다. 상한이나 정체 감지에 걸렸을 때 할 일은 팀을 만들 때 Loop마다 정한다: 끝내기, 안쪽 에이전트의 추론 수준을 올려 더 돌기, 정해 둔 상위 모델로 바꿔 더 돌기. 끝낼 때는 `exhausted`로 나가고, 연결이 없으면 Run이 실패한다. 어느 경우에도 사용자에게 묻지 않는다.
 4. **병렬과 합류.** 한 출력 포트에 연결을 여러 개 두면 그 대상들이 동시에 실행되는 분기가 된다. 동시에 살아 있을 수 있는 분기가 다시 만나는 곳은 Join이어야 한다. Join은 모든 분기(`all`) 또는 첫 분기(`any`)를 기다린다. 결정의 서로 다른 분기처럼 동시에 살아 있을 수 없는 경로는 Join 없이 한 노드로 모일 수 있다.
@@ -35,7 +35,7 @@
 
 - 역할(`roles[]`)의 선택 필드 `origin`(사본의 출처)과 `skills`(고른 스킬)는 [에이전트 라이브러리](agent-library.md#정의의-선택-필드)와 [스킬 라이브러리](skill-library.md)가 정한다. 둘 다 없으면 이전과 같이 읽고 실행한다.
 - `controlEdges`는 `{ id, source, sourcePort, target, targetPort }`다. `sourcePort`는 아래 포트 표의 이름이거나 router의 route id다.
-- `capabilityLinks`(`delegate`, `question`, `advise`)는 허용 관계이며 순서가 아니다. `delegate`와 `question`의 의미는 [제품 계약](../product-contract.md) §7을, `advise`의 의미는 [Outrider](advisor.md)를 따른다.
+- `capabilityLinks`(`delegate`, `question`, `advise`)는 허용 관계이며 순서가 아니다. `delegate`와 `question`의 의미는 [제품 계약](../product-contract.md) §7을, `advise`의 의미는 [Advisor](advisor.md)를 따른다.
 - `limitPolicy`는 `{ kind: 'exhaust' }`, `{ kind: 'raise_reasoning', level }`, `{ kind: 'upper_model', modelProfile }`, `{ kind: 'unlimited' }` 중 하나다. `level`은 추론 수준, `modelProfile`은 모델 profile id다. 의미는 [루프 실행](#루프-실행)을 따른다.
 - `limits.maxDelegationDepth`는 1 이상의 정수다(기본 2). `limits.maxSpawns`는 1 이상의 정수다.
 - `entryNodeId`는 최상위의 유일한 시작 노드다. 시작 노드는 scheduled Agent, Loop, Team 중 하나다.
@@ -107,7 +107,7 @@ compiler는 아래 규칙을 순서와 무관하게 모두 검사하고, 어긴 
    - 실행 중 연결 안 된 출구가 선택되면 Run은 그 노드에서 `needs_user`로 실패한다. 이유에 노드와 출구가 남는다. 연결 안 된 `reject`가 선택되면 Run은 취소된다. Loop의 `exhausted`는 [루프 실행](#루프-실행)의 소진을 따른다.
    - router는 route가 둘 미만이면 오류다.
 10. **시작점과 도달.** 최상위에 들어오는 control edge가 없는 시작 노드가 정확히 하나 있고 `entryNodeId`와 같아야 한다. 모든 scheduled 노드는 시작 노드에서 도달할 수 있어야 한다. callable Agent는 유효한 capability 경로가 있으면 고립으로 보지 않는다. observer Agent는 도달 검사의 대상이 아니다(`advise` 연결이 없는 observer는 규칙 11이 거절한다).
-11. **Outrider.**
+11. **Advisor.**
     - observer Agent는 control edge를 갖지 않고 어느 상자에도 속하지 않는다. `delegate`·`question` 연결의 출발이나 대상이 될 수 없다.
     - observer Agent는 `advise` 연결을 하나 이상 갖는다. `advise` 연결의 출발은 observer Agent, 대상은 scheduled 또는 callable Agent다. 다른 observer, Decision, 상자, Join, Output을 대상으로 할 수 없다. `advise` 연결은 `parentQuestions`를 갖지 않는다.
     - observer 역할의 작업 도구는 `search`, `read_document`, `list_files`, `read_file` 가운데에서만 고르고, 협업 도구는 `read_artifact`와 `advise`로 고정한다. 다른 도구를 가진 역할을 observer 노드에 쓰면 오류다.
@@ -170,7 +170,7 @@ compiler는 아래 규칙을 순서와 무관하게 모두 검사하고, 어긴 
 
 ### 필수 제출을 확인하는 결정
 
-`required_tasks_submitted`는 연결된 필수 입력의 현재 생산 시도와 그 시도가 맡긴 필수 작업의 제출을 확인한다. 취소와 빈 제출은 `yes`의 근거가 될 수 없다. `no`가 연결되어 있으면 그 길로 진행하고, 없으면 취소 확인에 연결된 까닭으로 해당 갈래를 끝낸다. 같은 노드의 앞 회차, `any`에서 진 갈래, 질문 응답이나 Outrider 작업은 현재 제출을 대신하거나 다음 시도의 제출을 막지 않는다.
+`required_tasks_submitted`는 연결된 필수 입력의 현재 생산 시도와 그 시도가 맡긴 필수 작업의 제출을 확인한다. 취소와 빈 제출은 `yes`의 근거가 될 수 없다. `no`가 연결되어 있으면 그 길로 진행하고, 없으면 취소 확인에 연결된 까닭으로 해당 갈래를 끝낸다. 같은 노드의 앞 회차, `any`에서 진 갈래, 질문 응답이나 Advisor 작업은 현재 제출을 대신하거나 다음 시도의 제출을 막지 않는다.
 
 ### 검토의 기본 길
 
@@ -616,4 +616,4 @@ Scenario: 이해하지 못하는 필드
 - 가져오기 크기 제한(1 MiB)과 strict schema는 그대로다. 참조 순환을 금지하므로 펼친 결과는 유한하다.
 - 편집 화면의 접근성과 성능은 [팀 편집기](canvas.md)가 정한다.
 
-출력의 선택 필드 `requiredReviews`는 입력 이름·생산자 노드와 검토 Loop·검토자·판정 노드를 연결한다. 실제 제출에 필요한 버전 증거와 편집·우회 정책은 [팀 공통 Outrider](shared-outrider.md#제출-전-필수-검토)를 따른다.
+출력의 선택 필드 `requiredReviews`는 입력 이름·생산자 노드와 검토 Loop·검토자·판정 노드를 연결한다. 실제 제출에 필요한 버전 증거와 편집·우회 정책은 [팀 공통 Advisor](shared-outrider.md#제출-전-필수-검토)를 따른다.

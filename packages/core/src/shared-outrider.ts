@@ -123,7 +123,7 @@ function withSharedObservation(
       ...definition.roles,
       {
         id: roleId,
-        name: 'Outrider',
+        name: 'Advisor',
         prompt: shared.principles,
         modelProfile: shared.modelProfile,
         allowedWorkTools: [],
@@ -136,7 +136,7 @@ function withSharedObservation(
       {
         id: nodeId,
         type: 'agent',
-        label: 'Outrider',
+        label: 'Advisor',
         invocation: 'observer',
         outputName: 'notes',
         roleId,
@@ -185,7 +185,7 @@ export function materializeSharedOutrider(
   const connectionIds = new Set(
     [...definition.controlEdges, ...definition.capabilityLinks].map((l) => l.id),
   );
-  const name = 'Outrider';
+  const name = 'Advisor';
   return {
     responderId,
     definition: {

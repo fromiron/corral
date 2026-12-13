@@ -283,7 +283,7 @@ describe('approvals and reviews in Studio', () => {
   });
 });
 
-describe('Reins artifact input paths', () => {
+describe('Run controls artifact input paths', () => {
   it('does not link a later accepted instruction to an older request result', async () => {
     const { session, projection } = await teamAwaitingApproval();
     const artifact = Object.values(projection.artifacts).find((a) => a.modelCallId);

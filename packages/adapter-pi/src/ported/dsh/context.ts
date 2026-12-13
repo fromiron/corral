@@ -153,13 +153,42 @@ function keepEvidence(tool: string, details: Record<string, unknown>) {
   );
 }
 
+function readRange(tool: string, details: Record<string, unknown>) {
+  const { nextOffset } = details;
+  if (tool === 'read_hashline') {
+    const { version, tag, startLine, endLine, totalLines, truncated } = details;
+    if (
+      version !== 1 ||
+      typeof tag !== 'string' ||
+      !tag ||
+      !Number.isSafeInteger(startLine) ||
+      !Number.isSafeInteger(endLine) ||
+      !Number.isSafeInteger(totalLines) ||
+      typeof truncated !== 'boolean' ||
+      (truncated ? !Number.isSafeInteger(nextOffset) : nextOffset !== undefined)
+    )
+      return null;
+    return { version, tag, startLine, endLine, totalLines, truncated, nextOffset };
+  }
+  const { offset, totalCharacters } = details;
+  if (
+    !Number.isSafeInteger(offset) ||
+    !Number.isSafeInteger(totalCharacters) ||
+    (nextOffset !== null && !Number.isSafeInteger(nextOffset))
+  )
+    return null;
+  return { offset, nextOffset, totalCharacters };
+}
+
 function earlierRead(
+  tool: string,
   details: Record<string, unknown>,
   scope: unknown,
   id: string,
   seen: Map<string, string>,
 ) {
-  const { path, offset, sha256, nextOffset, totalCharacters, text } = details;
+  const { path, sha256, text } = details;
+  const range = readRange(tool, details);
   if (
     typeof scope !== 'string' ||
     !scope ||
@@ -167,19 +196,17 @@ function earlierRead(
     typeof sha256 !== 'string' ||
     typeof text !== 'string' ||
     text.length < 1024 ||
-    !Number.isSafeInteger(offset) ||
-    !Number.isSafeInteger(totalCharacters) ||
-    (nextOffset !== null && !Number.isSafeInteger(nextOffset))
+    !range
   )
     return null;
-  const key = JSON.stringify([scope, path, sha256, offset, nextOffset, totalCharacters]);
+  const key = JSON.stringify([tool, scope, path, sha256, range]);
   const prior = seen.get(key);
   seen.set(key, text);
   if (prior !== text) return null;
   const reference = JSON.stringify({
     path,
     sha256,
-    offset,
+    ...range,
     omittedCharacters: Array.from(text).length,
     reason: 'Identical range read again',
     read_artifact: { toolCallId: id, offset: 0, limit: 8192 },
@@ -205,10 +232,10 @@ export function pruneToolResults<T extends { messages: AgentMessage[] }>(context
     )
       continue;
     const duplicate =
-      message.toolName === 'read_file' &&
+      (message.toolName === 'read_file' || message.toolName === 'read_hashline') &&
       message.content.length === 1 &&
       message.content[0]?.type === 'text'
-        ? earlierRead(details, source.scope, source.toolCallId, seen)
+        ? earlierRead(message.toolName, details, source.scope, source.toolCallId, seen)
         : null;
     if (index > lastAssistant) continue;
     const content = duplicate

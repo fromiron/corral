@@ -79,7 +79,7 @@ it('describes every result and gate, with the selected advice scope and the obse
     expect.arrayContaining([
       'The final result “Report” comes from Researcher.',
       'The final result “Notes” comes from Editor.',
-      'Shared Outrider advice is set up for 2 selected workers.',
+      'Shared Advisor advice is set up for 2 selected workers.',
       'Artifact review is available on request.',
       'Automatic observation is set to every 4 model requests per worker.',
       '“Report” must pass review before submission. The round limit is 2.',
@@ -94,18 +94,18 @@ it('distinguishes whole-team advice from on-request artifact review and observat
   definition.sharedOutrider = shared;
   expect(lines(definition)).toEqual([
     'The final result “Report” comes from Researcher.',
-    'Shared Outrider advice is set up for the whole team.',
+    'Shared Advisor advice is set up for the whole team.',
     'On-request artifact review is off.',
     'Automatic observation is off.',
   ]);
 });
 
-it('labels an unsaved Outrider setup beside the heading and identifies saved versions separately', () => {
+it('labels an unsaved Advisor setup beside the heading and identifies saved versions separately', () => {
   const { definition } = team();
   definition.sharedOutrider = shared;
   const unsaved = summary(definition, null);
   expect(unsaved.querySelector('h3 + span')?.textContent).toBe('Includes unsaved changes');
-  expect(unsaved.textContent).toContain('Shared Outrider advice is set up for the whole team.');
+  expect(unsaved.textContent).toContain('Shared Advisor advice is set up for the whole team.');
   expect(unsaved.textContent).not.toContain('Saved version');
   expect(summary(definition, 2).querySelector('h3 + span')?.textContent).toBe('Saved version 2');
 });

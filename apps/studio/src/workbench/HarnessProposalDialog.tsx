@@ -103,6 +103,9 @@ export function useHarnessProposal(): {
       context,
       worktree: Boolean(worktree && !worktree.removedAt && !worktree.missing),
       shared,
+      installedSkills: entries.filter(
+        (entry) => entry.kind === 'skill' && !entry.successor && !entry.archivedAt,
+      ),
       skillLabel: (ref) => names.get(`${ref.resourceHash}:${ref.entry}`) ?? null,
       labels: {
         role: (role, crew) => t('targets.role', { role, crew }),
@@ -119,7 +122,11 @@ export function useHarnessProposal(): {
     void run(async () => {
       const context = await load();
       const choices = await choicesFor(context);
-      const first = choices.find((choice) => !choice.disabled) ?? choices[0];
+      const preferred =
+        context.source.kind === 'experience'
+          ? choices.find((choice) => choice.target.kind === 'worktree' && !choice.disabled)
+          : null;
+      const first = preferred ?? choices.find((choice) => !choice.disabled) ?? choices[0];
       const base: Flow = {
         context,
         choices,
@@ -278,10 +285,12 @@ function ProposalDialog({
           <p className="flex flex-wrap items-center gap-2 text-caption text-muted-foreground">
             <span>{t(`note.${context.source.kind}`)}</span>
             <span>
-              {t('source', {
-                number: context.runNumber ?? context.source.runId,
-                role: context.roleName,
-              })}
+              {context.source.kind === 'experience'
+                ? t('experienceSource', { session: context.sessionId, run: context.source.runId })
+                : t('source', {
+                    number: context.runNumber ?? context.source.runId,
+                    role: context.roleName,
+                  })}
             </span>
             {context.verbatim ? (
               <Badge color="gray" data-origin="yours">

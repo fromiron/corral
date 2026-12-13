@@ -6,7 +6,7 @@
 
 사용자 확정 요구와 이 문서군에 따라 제품·기능·기술 계약을 해석한다. 기본 대화, Desktop·동시 Run·명령·Hashline, 추론 적용은 초기 설계 이후 추가된 현재 계약이다. 복수 모델 Ultra는 제거됐다. 과거 제외 목록을 근거로 현재 기능을 제거하지 않는다.
 
-D&D·협업·Loop·Reins와 Coordinator 소유권은 유지한다. 상세 상태와 스키마는 [기술 설계](technical-design.md), [API 원본](api.md), [기능 명세](features/)를 함께 확인한다. 날짜나 코드의 존재만으로 계약 충돌을 해소하지 않는다.
+D&D·협업·Loop·실행 제어와 Coordinator 소유권은 유지한다. 상세 상태와 스키마는 [기술 설계](technical-design.md), [API 원본](api.md), [기능 명세](features/)를 함께 확인한다. 날짜나 코드의 존재만으로 계약 충돌을 해소하지 않는다.
 
 ## 1. 제품 목표와 사용자
 
@@ -26,7 +26,7 @@ D&D·협업·Loop·Reins와 Coordinator 소유권은 유지한다. 상세 상태
 
 **배포 형태:** 브라우저 Studio + 로컬 Node.js 서버 + SQLite 및 Electron Desktop. 한 Run 안의 병렬 작업과 과거 Run 보관을 지원한다. 모든 시작 입구의 admission, host 전체 모델·worker·process 상한, `(hostId, runId)`별 제어·SSE·사용량·자료 소유를 함께 구현해야 하며, 같은 Paddock의 동시 writer를 허용한다는 뜻은 아니다.
 
-**포트폴리오 모드:** 동일한 편집기·상태 투영·Reins를 사용하되 실행 어댑터만 결정론적 mock으로 바꾼 정적 웹 데모를 제공한다. 실제 LLM처럼 가장하지 않으며 `Demo / Simulated agents`를 항상 표시한다.
+**포트폴리오 모드:** 동일한 편집기·상태 투영·실행 제어를 사용하되 실행 어댑터만 결정론적 mock으로 바꾼 정적 웹 데모를 제공한다. 실제 LLM처럼 가장하지 않으며 `Demo / Simulated agents`를 항상 표시한다.
 
 ### 1.3 성공과 비성공
 
@@ -53,7 +53,7 @@ D&D·협업·Loop·Reins와 Coordinator 소유권은 유지한다. 상세 상태
 | Run | `CorralRun` | 특정 정의 버전과 입력으로 시작한 실행 한 번 |
 | Agent execution | `ExecutionInstance` | 특정 역할의 실제 실행 시도. 노드와 1:N |
 | Task | `Task` | 목표·담당·완료 기준을 가진 업무. 실행 시도와 구분 |
-| **Reins** | `ReinsPanel` 외 여러 조작 | 실행 중 사람의 개입과 그 상태 표시 전체. 범위는 [헌법](constitution.md)의 Reins, 상태 단어는 [Reins 기능 명세](features/reins.md)가 정한다. `ReinsPanel`은 그 일부를 담은 컴포넌트 이름일 뿐이다 |
+| **실행 제어** | `ReinsPanel` 외 여러 조작 | 실행 중 사람의 개입과 그 상태 표시 전체. 범위는 [헌법](constitution.md)의 실행 제어, 상태 단어는 [실행 제어 기능 명세](features/reins.md)가 정한다. `ReinsPanel`은 그 일부를 담은 컴포넌트 이름일 뿐이다 |
 | **Steer** | `SteeringDirective` | 새로운 지시를 앞으로의 모델 요청에 전달하는 조작. 화면의 이름은 [용어집](glossary.md)의 Join / 합류와 Give instruction / 지시하기다 |
 | Run settings change | `RunPatch` | 해당 Run의 미래 실행에만 적용되는 설정 변경 |
 | Approval | `ApprovalRequest` | 특정 작업·버전·변경 제안에 대한 사람의 결정 |
@@ -62,7 +62,7 @@ D&D·협업·Loop·Reins와 Coordinator 소유권은 유지한다. 상세 상태
 | Timeline | `RunEvent` | 실행·메시지·개입의 시간순 기록 |
 | Collaboration | `CollaborationMessage` | 질문·답변·제출의 업무상 교환 |
 
-`Wrangle`는 소개 문구의 동사로만 사용한다. UI의 조작에는 `Give instruction`, `Pause`, `Resume`, `Stop`, `Cancel`, `Change settings`, `Approve`, `Reject`처럼 행동이 분명한 라벨을 쓴다. 화면에 쓰는 이름과 Corral이 지은 고유한 이름(Corral, Harness, Reins, Paddock, Outrider)은 [용어집](glossary.md)이 정한다. `Reins`는 달리는 실행을 다루는 자리의 이름으로 서고, 그 안의 조작은 위의 라벨을 쓴다. `Reins mode`처럼 별도의 숨은 조작 모드를 만들지 않는다. `Trough`·`Hitching Post`는 문서/DB/API의 정식 이름으로 채택하지 않는다.
+`Wrangle`는 소개 문구의 동사로만 사용한다. UI의 조작에는 `Give instruction`, `Pause`, `Resume`, `Stop`, `Cancel`, `Change settings`, `Approve`, `Reject`처럼 행동이 분명한 라벨을 쓴다. 화면 이름은 [용어집](glossary.md)이 정한다. 실행 제어(Run controls) 안에서도 각 조작에 위의 라벨을 쓴다. 별도의 숨은 조작 모드를 만들지 않는다. `Trough`·`Hitching Post`는 문서/DB/API의 정식 이름으로 채택하지 않는다.
 
 **패키지와 CLI:** 모노레포 내부에서 `@corral/core`, `@corral/react` 등을 사용한다. npm scope, `corral` 실행 파일명, 도메인·상표의 독점 사용 가능 여부는 확인하지 않았다. 내부 패키지는 `private: true`로 시작하며 공개 발행 직전에 충돌을 확인한다. 이 문서는 이름을 확보했다는 의미가 아니다.
 
@@ -77,12 +77,12 @@ D&D·협업·Loop·Reins와 Coordinator 소유권은 유지한다. 상세 상태
 | 협업 | 고정 담당 작업, 질문·답변·결과 제출, 명시된 상대 역할, 동적 자식 호출 |
 | 산출물 | Markdown/일반 텍스트와 구조화된 JSON 검토 결과. 불변 버전·diff·읽은 버전 기록 |
 | 관찰 | 설계 그래프의 상태 겹침, 실제 실행 트리, 협업 로그, 대기 대상, 사용량 |
-| Reins | 실행 중 지시 접수, 전체 pause/resume, 전체·개별 cancel, 미래 설정 변경, 승인·반려 |
+| 실행 제어 | 실행 중 지시 접수, 전체 pause/resume, 전체·개별 cancel, 미래 설정 변경, 승인·반려 |
 | 제한 | 공유 소환·깊이·질문 제한, 신규 효과 실행 전 검사 |
 | 연결 | Pi worker와 서버 model profile. 현재 인증·provider·호환 엔드포인트의 범위는 [모델 안내](../guides/models.md)를 따름 |
 | 저장 | 정의·자료·실행 로그·산출물·변경 기록. 실행 종료 후 외부 호출 없는 재열람 |
 | 품질 | mock 통합 시나리오, 실모델 계약 스모크, 접근성·부하·취소 경합 테스트 |
-| 공개 데모 | API 키 없는 모의 팀. D&D와 Reins에 실제로 반응하는 데모 |
+| 공개 데모 | API 키 없는 모의 팀. D&D와 실행 제어에 실제로 반응하는 데모 |
 
 개인 하네스 확장 범위: 역할별 Pi 표준 스킬·신뢰한 네이티브 확장, broker 코딩 도구·자동 검증·제한된 개선, 제한된 항목 반복·MCP·codemode·LSP 변경 제안. 관리 경로는 Coordinator가 허가·기록하며, 네이티브 확장 코드의 직접 filesystem/network/process 효과는 통제하지 않는다. OS 격리를 제공한다고 표시하지 않는다.
 
@@ -97,13 +97,13 @@ D&D·협업·Loop·Reins와 Coordinator 소유권은 유지한다. 상세 상태
 
 ## 4. Studio 정보 구조와 UX
 
-후속 UX 계약은 일반 사용자의 새 대화와 요청 전송을 기본 입구로 둔다. Corral 제작·템플릿·팀 선택은 선택 사항이며, 기존 auto 실행 경로·명시 Corral·D&D·Reins를 보존한다. 아래 초기 설계 중심 정보 구조가 대화 시작의 선행 조건이 되어서는 안 된다.
+후속 UX 계약은 일반 사용자의 새 대화와 요청 전송을 기본 입구로 둔다. Corral 제작·템플릿·팀 선택은 선택 사항이며, 기존 auto 실행 경로·명시 Corral·D&D·실행 제어를 보존한다. 아래 초기 설계 중심 정보 구조가 대화 시작의 선행 조건이 되어서는 안 된다.
 
 ### 4.1 화면
 
 프로젝트·세션·컴포저와 설정의 기본 흐름은 [Workbench](workbench.md), 위젯·Todo·실행 활동의 상세는 [채팅 위젯 계약](chat-widgets-contract.md)에 있다. 초기 설계의 경로 제안표를 현재 라우터나 필수 화면 배치로 재사용하지 않는다. 실제 route와 query는 `apps/studio/src/router.tsx` 및 해당 page/service 계약에서 확인한다.
 
-편집기와 Reins는 선택 가능한 기능으로 보존한다. 좁은 화면에서도 핵심 입력·실행·중지·승인·복구에 접근할 수 있어야 한다.
+편집기와 실행 제어는 선택 가능한 기능으로 보존한다. 좁은 화면에서도 핵심 입력·실행·중지·승인·복구에 접근할 수 있어야 한다.
 
 ### 4.2 D&D의 완료 조건
 
@@ -119,7 +119,9 @@ D&D·협업·Loop·Reins와 Coordinator 소유권은 유지한다. 상세 상태
 
 완료율은 근거 없이 73% 등으로 계산하지 않는다. 단계명, Loop 회차, 완료된 필수 작업 수, 현재 활성 모델 요청 수를 보여준다. 텍스트 스트리밍과 제어 상태 배지는 서로 독립적으로 갱신한다.
 
-### 4.4 Reins UX
+<a id="44-reins-ux"></a>
+
+### 4.4 실행 제어 UX
 
 제어 패널 상단에 **대상 / 적용 시점 / 영향 범위**를 항상 표시한다. 선택한 실행의 취소를 Run 전체 중지와 같은 위치·문구로 혼동시키지 않는다([용어집](glossary.md)). 전체 중지는 상단의 고정 동작, 개별 취소는 선택 항목의 조작이다.
 
@@ -133,13 +135,13 @@ D&D·협업·Loop·Reins와 Coordinator 소유권은 유지한다. 상세 상태
 
 ### 5.1 노드와 호출
 
-Agent의 `invocation`은 `scheduled`, `callable`, `observer` 중 하나다. callable은 실제 그래프 순서에서 자동 실행하지 않으며, 다른 Agent가 허용된 관계로 호출할 때만 실행한다. observer는 그래프 순서에 들지 않고 `advise` 관계로 이은 Agent가 일하는 것을 지켜보다가 조언한다([Outrider](features/advisor.md)). 둘 다 팔레트상 새 노드 종류가 아니라 Agent의 속성이다. Decision은 이름 있는 분기 결과만 내며 임의 JavaScript를 평가하지 않는다. Output은 필수 작업·판정·승인을 검증한 뒤 최종 버전을 확정한다.
+Agent의 `invocation`은 `scheduled`, `callable`, `observer` 중 하나다. callable은 실제 그래프 순서에서 자동 실행하지 않으며, 다른 Agent가 허용된 관계로 호출할 때만 실행한다. observer는 그래프 순서에 들지 않고 `advise` 관계로 이은 Agent가 일하는 것을 지켜보다가 조언한다([Advisor](features/advisor.md)). 둘 다 팔레트상 새 노드 종류가 아니라 Agent의 속성이다. Decision은 이름 있는 분기 결과만 내며 임의 JavaScript를 평가하지 않는다. Output은 필수 작업·판정·승인을 검증한 뒤 최종 버전을 확정한다.
 
 ### 5.2 연결 종류
 
 **Control edge:** 다음 단계 실행을 뜻한다. 노드와 상자의 정해진 포트 사이에 연결한다. 한 포트의 연결이 여럿이면 동시에 실행되는 분기다.
 
-**Capability link:** `delegate`, `question`, `advise`를 허용하는 관계다. `advise`는 Outrider Agent가 그 대상을 지켜보고 조언할 수 있다는 뜻이다. 실행 순서를 뜻하지 않는다. 별도 선 모양·핸들·레이어로 표시한다. 실제 호출은 Timeline과 실행 트리에 별도로 나타난다. 허용된 선이 있다는 이유만으로 호출됐다고 표시하지 않는다.
+**Capability link:** `delegate`, `question`, `advise`를 허용하는 관계다. `advise`는 Advisor Agent가 그 대상을 지켜보고 조언할 수 있다는 뜻이다. 실행 순서를 뜻하지 않는다. 별도 선 모양·핸들·레이어로 표시한다. 실제 호출은 Timeline과 실행 트리에 별도로 나타난다. 허용된 선이 있다는 이유만으로 호출됐다고 표시하지 않는다.
 
 이벤트 스트림과 데이터 산출물의 연결을 control edge에 혼합하지 않는다. 입력 바인딩은 해당 노드 속성에서 선택한다. 범용 타입 설계기는 없지만, `text`, `notes`, `draft`, `review` 등 지원 계약의 호환성 검사는 한다.
 
@@ -194,7 +196,7 @@ Task 담당 역할은 한 명이다. 동시에 활성화된 ownerExecutionId도 
 | answer | questionId, responderExecutionId, taskId, body | evidenceRefs | 열린 질문 하나에 최종 답변 하나. 중복은 멱등 처리 |
 | submission | taskId, executionId, artifactVersionIds | comment | 자신이 소유한 작업의 허용 산출물만 제출 |
 
-사람의 지시는 동일한 실행 감사 체계에 남지만 agent answer로 위장하지 않는다. `actor.kind=user`의 별도 command/directive다. Outrider의 조언도 answer가 아니며, 문지기를 통과한 것만 출처가 `advice`인 지시가 된다([Outrider](features/advisor.md)).
+사람의 지시는 동일한 실행 감사 체계에 남지만 agent answer로 위장하지 않는다. `actor.kind=user`의 별도 command/directive다. Advisor의 조언도 answer가 아니며, 문지기를 통과한 것만 출처가 `advice`인 지시가 된다([Advisor](features/advisor.md)).
 
 `question`은 허용 관계를 검사한 뒤 새로운 응답 Task를 만든다. 그 Task는 질문을 보낸 실행의 소유 하위 작업이므로 취소 전파 경계가 명확하다. 대상 역할의 다른 활성 실행에 임의로 대화를 끼워 넣지 않는다. 질문 생성도 spawnCount와 depth에 포함한다. depth는 control graph 깊이가 아니라 **동적으로 생성한 실행 계보**를 센다.
 
@@ -225,7 +227,9 @@ write는 새 버전을 저장하고 submit은 작업의 공식 출력을 확정�
 
 일반 Steer는 완료 기준을 자동 변경하지 않는다. 사용자가 별도의 기준 변경을 확정하면 CriteriaRevision을 새로 만든다. 일반 작성 방식 지시와 완료 기준 수정은 UI에서 구분한다. 기존 검토는 삭제하지 않고 `review_stale` 표시 후 다음 허용 회차의 재검토를 요구한다. 기준 변경은 Loop 종료 전까지만 가능하며 Final Approval 이후에는 새 Run이 필요하다.
 
-## 8. Reins — 실시간 개입 명세
+<a id="8-reins--실시간-개입-명세"></a>
+
+## 8. 실행 제어 — 실시간 개입 명세
 
 ### 8.1 조작과 적용 경계
 
@@ -243,7 +247,7 @@ write는 새 버전을 저장하고 submit은 작업의 공식 출력을 확정�
 
 ### 8.2 지시 전달 상태
 
-`accepted → queued → attached_to_request → delivered`를 기본으로 한다. `delivered`는 해당 입력을 포함한 요청을 로컬 transport가 시작했다는 뜻이며 모델이 이해/준수했다는 뜻이 아니다. 요청 전 취소는 `not_delivered`, 대상 종료는 `expired`, 검증 실패는 `rejected`다. 응답 전 네트워크 단절은 `delivery_unknown`으로 남길 수 있다. 전달 방식(합류·끼어들기), 지시의 출처, 읽히지 못한 지시의 넘겨받기는 [Reins 기능 명세](features/reins.md#2-지시-전달-상태)가 정한다.
+`accepted → queued → attached_to_request → delivered`를 기본으로 한다. `delivered`는 해당 입력을 포함한 요청을 로컬 transport가 시작했다는 뜻이며 모델이 이해/준수했다는 뜻이 아니다. 요청 전 취소는 `not_delivered`, 대상 종료는 `expired`, 검증 실패는 `rejected`다. 응답 전 네트워크 단절은 `delivery_unknown`으로 남길 수 있다. 전달 방식(합류·끼어들기), 지시의 출처, 읽히지 못한 지시의 넘겨받기는 [실행 제어 기능 명세](features/reins.md#2-지시-전달-상태)가 정한다.
 
 두 지시가 같은 요청에 포함되면 순서와 두 ID를 기록한다. MVP에서는 이미 접수한 지시를 과거 기록에서 삭제하지 않는다. 방향을 정정하려면 새로운 명시적 상쇄 지시를 보낸다. 대기 지시 자체의 철회 UI는 후속으로 두되, 취소/종결로 인한 미전달 상태는 표시한다.
 
@@ -326,7 +330,7 @@ localhost만 bind하더라도 임의 웹페이지의 요청을 신뢰하지 않�
 
 ### 10.3 접근성·성능 목표
 
-표시 상태는 색만으로 구분하지 않는다. 이름·아이콘·텍스트를 함께 사용한다. 키보드로 노드 추가/선택/이동/연결/삭제 및 Reins를 사용할 수 있고, 긴 한국어·일본어 지시 입력 중 IME Enter가 전송을 일으키지 않는다.
+표시 상태는 색만으로 구분하지 않는다. 이름·아이콘·텍스트를 함께 사용한다. 키보드로 노드 추가/선택/이동/연결/삭제 및 실행 제어를 사용할 수 있고, 긴 한국어·일본어 지시 입력 중 IME Enter가 전송을 일으키지 않는다.
 
 측정 목표는 출시 시 검증할 수치이지 이미 달성한 성능이 아니다. production build, 고정된 브라우저·화면·테스트 장비를 기록한다. 20개 설계 노드, 100개 과거 실행 인스턴스, 10,000개 이벤트, 초당 50개의 수신 프레임 부하에서 로컬 제어 접수 p95 200ms, 영속 이벤트 반영 p95 300ms를 목표로 한다. 실제 모델 응답 시간은 제외한다. 캔버스 드래그 중 이벤트 증가로 지속적인 전체 재렌더가 생기면 실패다.
 

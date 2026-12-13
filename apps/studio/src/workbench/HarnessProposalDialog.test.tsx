@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
 import { ApiError } from '@corral/client';
-import type { CreateProposal, HarnessProposal, RegressionEval } from '@corral/contracts';
+import type {
+  CreateProposal,
+  ExperienceCandidate,
+  HarnessProposal,
+  RegressionEval,
+} from '@corral/contracts';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -9,9 +14,12 @@ import messages from '../../../../packages/react/src/messages/en.json' with { ty
 import type { ProjectAutomationClient } from './automation.ts';
 import { useHarnessProposal } from './HarnessProposalDialog.tsx';
 import type { ProposalContext } from './harnessProposal.ts';
+import { ProjectMaterials } from './ProjectMaterials.tsx';
 import { type EvalContext, useRegressionEval } from './RegressionEvalDialog.tsx';
 
+vi.mock('../projects-api.ts', () => ({ projectRequest: async () => ({ materials: [] }) }));
 const services = vi.hoisted(() => ({
+  mode: 'server',
   automation: undefined as unknown,
   repository: { getSession: async () => ({ projectId: 'project' }) },
   workspaces: undefined as unknown,
@@ -107,7 +115,11 @@ function Harness({ from }: { from: ProposalContext }) {
   );
 }
 
-async function open(automation: Partial<ProjectAutomationClient>, which: string, from = context) {
+async function open(
+  automation: Partial<ProjectAutomationClient>,
+  which: string,
+  from: ProposalContext | null = context,
+) {
   services.automation = {
     sharedConfig: async () => ({ state: 'absent', trustedItems: [] }),
     ...automation,
@@ -122,11 +134,11 @@ async function open(automation: Partial<ProjectAutomationClient>, which: string,
   await act(async () => {
     root.render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <Harness from={from} />
+        {from ? <Harness from={from} /> : <ProjectMaterials projectId="project" />}
       </IntlProvider>,
     );
   });
-  await act(async () => button(which)?.click());
+  if (which) await act(async () => button(which)?.click());
 }
 
 const button = (name: string) =>
@@ -308,5 +320,57 @@ it('saves a regression eval that has not been run', async () => {
   expect(saved?.textContent).toContain('.corral/evals/keeps-tests-green.json');
   expect(saved?.querySelector('[data-eval-status="not_run"]')?.textContent).toBe(
     messages.ProofBrief.checks.verdict.not_run,
+  );
+});
+
+it('shows recurring evidence, restores a dismissed check and opens its editable worktree draft', async () => {
+  let candidate: ExperienceCandidate = {
+    candidateId: 'experience_test',
+    commandId: 'test',
+    name: 'Unit tests',
+    recoveryCount: 2,
+    disconfirmCount: 1,
+    dismissed: false,
+    evidence: ['first', 'second', 'third'].map((sessionId, index) => ({
+      sessionId,
+      failure: { runId: 'run_' + index, verificationId: 'failed_' + index },
+      recovery: index === 2 ? null : { runId: 'run_' + index, verificationId: 'passed_' + index },
+      programs: ['pnpm'],
+    })),
+  };
+  const createHarnessProposal = vi.fn(async (_session: string, input: CreateProposal) =>
+    proposal(input),
+  );
+  await open(
+    {
+      listExperienceCandidates: async (_project, includeDismissed) =>
+        candidate.dismissed && !includeDismissed ? [] : [candidate],
+      dismissExperienceCandidate: async () => (candidate = { ...candidate, dismissed: true }),
+      restoreExperienceCandidate: async () => (candidate = { ...candidate, dismissed: false }),
+      createHarnessProposal,
+    },
+    '',
+    null,
+  );
+  expect(button('Propose an update')).toBeDefined();
+  expect(document.body.textContent).toContain('Unit tests');
+  expect(document.body.textContent).toContain('2 recoveries');
+  expect(document.body.textContent).toContain('1 disconfirmation');
+  expect(document.body.textContent).toContain('passed_1');
+  expect(document.body.textContent).toContain('failed_2');
+  await act(async () => button('Dismiss')?.click());
+  expect(button('Propose an update')).toBeUndefined();
+  const dismissed = button('Restore')?.closest('details');
+  expect(dismissed?.open).toBe(false);
+  await act(async () => dismissed?.querySelector('summary')?.click());
+  await act(async () => button('Restore')?.click());
+  await act(async () => button('Propose an update')?.click());
+  expect(createHarnessProposal).toHaveBeenCalledWith('second', {
+    source: { kind: 'experience', candidateId: 'experience_test', runId: 'run_1' },
+    target: { kind: 'worktree', path: 'AGENTS.md' },
+  });
+  await act(async () => button(messages.Proposals.editDraft)?.click());
+  expect(document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')?.value).toBe(
+    'Keep tests green.\n',
   );
 });

@@ -1675,7 +1675,7 @@ describe('Stop in the status panel', () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
-  it('stops a conversation turn whose lead has called a helper at once, beside its Outrider', async () => {
+  it('stops a conversation turn whose lead has called a helper at once, beside its Advisor', async () => {
     const advised = projection({
       exec_writer: 'active',
       exec_review: 'active',
@@ -3150,8 +3150,13 @@ it('retries the same mixed comparison after reload even if the ACP catalog is no
           {
             agentId: externalAgent.agentId,
             name: 'Codex ACP fixture',
+            detectedProtocolVersion: 1,
             observed: {
+              binary: 'found',
+              runnable: 'ready',
+              auth: 'accepted',
               catalog: {
+                state: 'reported',
                 modelConfigId: 'model-choice',
                 models: [{ modelId: 'codex-model', name: 'Codex Fixture Model' }],
               },
@@ -3174,6 +3179,7 @@ it('retries the same mixed comparison after reload even if the ACP catalog is no
   await act(async () => thirdModel?.click());
   expect(thirdModel?.getAttribute('aria-expanded')).toBe('true');
   await act(async () => (await pickerOption('Codex Fixture Model')).click());
+  expect(thirdModel?.getAttribute('aria-description')).toMatch(/ACP v1.*no Corral sandbox/is);
   await act(async () => button('Start 3 runs')?.click());
   expect(compareLaunch.mock.calls[0]).toEqual([
     'session',

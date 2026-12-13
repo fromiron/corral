@@ -4,7 +4,7 @@ import { useId } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { useExternalAgents } from './automation.ts';
-import { externalCatalogModels } from './externalModelOptions.ts';
+import { externalCatalogModels, useObservedWords } from './externalModelOptions.ts';
 
 export const CORRAL_RUNNER = 'corral';
 const AGENT_DEFAULT = '__agent_default';
@@ -22,6 +22,8 @@ export function RunBySetting({
 }) {
   const t = useTranslations('Inspector');
   const tp = useTranslations('Provenance');
+  const te = useTranslations('ExternalAgents');
+  const words = useObservedWords();
   const id = useId();
   const noteId = useId();
   const { automation } = useServices();
@@ -31,7 +33,7 @@ export function RunBySetting({
   const selected = agents.find((agent) => agent.agentId === role.externalAgentId);
   const missing = role.externalAgentId && !selected ? role.externalAgentId : null;
   const options = [
-    { value: CORRAL_RUNNER, label: 'Corral' },
+    { value: CORRAL_RUNNER, label: 'Corral (Pi)' },
     ...agents.map((agent, index) => ({
       value: agent.agentId,
       label: agent.name,
@@ -45,11 +47,11 @@ export function RunBySetting({
   const runner = selected?.name ?? missing;
   return (
     <div
-      className="flex flex-col gap-1 text-caption"
+      className="flex min-w-0 flex-col gap-1 text-caption"
       data-run-by={role.externalAgentId ?? CORRAL_RUNNER}
     >
       <span
-        className="flex items-center gap-2"
+        className="flex flex-wrap items-center gap-2"
         style={{ fontVariationSettings: fontWeights.semibold }}
       >
         <label htmlFor={id}>{t('runBy')}</label>
@@ -64,9 +66,18 @@ export function RunBySetting({
         onValueChange={(value) => onChange(value === CORRAL_RUNNER ? undefined : value)}
       />
       {runner ? (
-        <p id={noteId} className="text-caption text-muted-foreground">
-          {t('externalLimits')}
-        </p>
+        <div
+          id={noteId}
+          className="grid gap-1 text-caption text-muted-foreground [overflow-wrap:anywhere]"
+        >
+          <span className="text-foreground">
+            {selected ? words(selected).status : te('unavailable')}
+          </span>
+          <span>
+            {te('hostPolicy')} {te('scope')}
+          </span>
+          <span>{t('externalLimits')}</span>
+        </div>
       ) : null}
       {selected ? (
         <AgentModelSettings

@@ -228,6 +228,41 @@ test('candidate proof changes for new, modified and deleted source but ignores g
   }
 });
 
+test('candidate proof includes committed and untracked files in an untracked nested repository', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { candidateHash } = await import('./candidate.ts');
+  const root = mkdtempSync(join(tmpdir(), 'corral-candidate-'));
+  try {
+    const nested = join(root, 'output', 'repo');
+    mkdirSync(nested, { recursive: true });
+    for (const cwd of [root, nested]) execFileSync('git', ['init', '-q', '-b', 'fixture'], { cwd });
+    writeFileSync(join(nested, 'source.ts'), 'original');
+    execFileSync('git', ['add', 'source.ts'], { cwd: nested });
+    execFileSync(
+      'git',
+      ['-c', 'user.name=Fixture', '-c', 'user.email=test@example.org', 'commit', '-qm', 'fixture'],
+      { cwd: nested },
+    );
+    writeFileSync(join(nested, 'draft.ts'), 'draft');
+    const original = candidateHash(root);
+    assert.match(original, /^[0-9a-f]{64}$/);
+    writeFileSync(join(nested, 'source.ts'), 'edited');
+    assert.notEqual(candidateHash(root), original);
+    writeFileSync(join(nested, 'source.ts'), 'original');
+    assert.equal(candidateHash(root), original);
+    writeFileSync(join(nested, 'draft.ts'), 'edited draft');
+    const edited = candidateHash(root);
+    assert.notEqual(edited, original);
+    writeFileSync(join(nested, 'new.ts'), 'new');
+    assert.notEqual(candidateHash(root), edited);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 const linkTest = (
   name: string,
   check: (
@@ -294,6 +329,36 @@ linkTest(
     rmSync(join(root, 'skill.md'));
     writeFileSync(join(root, 'skill.md'), 'skills/first/SKILL.md');
     assert.equal(hash(), linked);
+  },
+);
+
+linkTest(
+  'candidate proof ignores gitignored files when a tracked file is replaced by a directory and survives a self-symlink over a cached directory',
+  (root, { hash, join, mkdirSync, rmSync, symlinkSync, track, writeFileSync }) => {
+    writeFileSync(join(root, '.gitignore'), 'ignored/\n');
+    writeFileSync(join(root, 'a'), 'original');
+    track();
+    rmSync(join(root, 'a'));
+    mkdirSync(join(root, 'a', 'ignored'), { recursive: true });
+    writeFileSync(join(root, 'a', 'src'), 'v1');
+    writeFileSync(join(root, 'a', 'ignored', 'x'), 'one');
+    const first = hash();
+    writeFileSync(join(root, 'a', 'ignored', 'x'), 'two');
+    assert.equal(
+      hash(),
+      first,
+      'ignored file inside directory replacing tracked file must be excluded',
+    );
+    writeFileSync(join(root, 'a', 'src'), 'v2');
+    assert.notEqual(
+      hash(),
+      first,
+      'non-ignored file inside directory replacing tracked file must affect hash',
+    );
+
+    rmSync(join(root, 'skills'), { recursive: true, force: true });
+    symlinkSync('skills', join(root, 'skills'));
+    assert.match(hash(), /^[0-9a-f]{64}$/);
   },
 );
 

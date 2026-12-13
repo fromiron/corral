@@ -703,11 +703,11 @@ export async function openActivity(page: Page) {
 }
 
 /**
- * The run controls of the open activity bar, named Reins: on the bar's line when it has nothing
+ * The run controls of the open activity bar, named Run controls: on the bar's line when it has nothing
  * else to say, else the panel's last row.
  */
 export const runControls = (page: Page) =>
-  activityBar(page).getByRole('region', { name: 'Reins', exact: true });
+  activityBar(page).getByRole('region', { name: 'Run controls', exact: true });
 
 // The same Stop control stays in the panel header, whether or not the request box has a draft.
 export const sendPlaceStop = (page: Page) => page.getByTestId('composer-stop');

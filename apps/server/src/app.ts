@@ -1513,6 +1513,7 @@ async function createCorralServer(
   registerHarnessDiff(
     app,
     new HarnessProposals({
+      folderIdentity: (root) => files.folderIdentity(root),
       db,
       now,
       id: newFeatureId,

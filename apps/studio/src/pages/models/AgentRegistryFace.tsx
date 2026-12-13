@@ -12,10 +12,12 @@ import { useReading } from '../../workbench/reading.ts';
 import { SettingsTaskPending } from '../../workbench/settingsTasks.ts';
 
 export function AgentRegistryFace({
+  initialQuery,
   list,
   onInstall,
   back,
 }: {
+  initialQuery?: string;
   list: () => Promise<AcpRegistryCatalog>;
   onInstall: (input: InstallAcpRegistryAgent) => Promise<void>;
   back: ReactNode;
@@ -23,7 +25,7 @@ export function AgentRegistryFace({
   const t = useTranslations('ExternalAgents');
   const ta = useTranslations('AddConnection');
   const ts = useTranslations('SettingsDialog');
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery ?? '');
   const [selected, setSelected] = useState<AcpRegistryListing | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -57,6 +59,9 @@ export function AgentRegistryFace({
             distribution: selected.distribution,
           })}{' '}
           · {t(`registryIntegrity.${selected.integrity}`)}
+        </p>
+        <p className="m-0 text-caption text-muted-foreground">
+          {t('hostPolicy')} {t('scope')}
         </p>
         {error ? (
           <p className="m-0 break-words text-caption text-danger" role="alert">

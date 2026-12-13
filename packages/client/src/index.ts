@@ -18,6 +18,7 @@ import type {
   DeploymentView,
   DocumentCommand,
   DocumentOperation,
+  ExperienceCandidate,
   ExternalAgentList,
   ExternalAgentLogin,
   ExternalAgentView,
@@ -3154,6 +3155,28 @@ export class ProjectAutomationApi {
   }
   revokeSharedConfig(projectId: string): Promise<SharedConfigStatus> {
     return this.send(`/projects/${encodeURIComponent(projectId)}/shared-config/revoke`, 'POST', {});
+  }
+  listExperienceCandidates(
+    projectId: string,
+    includeDismissed = false,
+  ): Promise<ExperienceCandidate[]> {
+    return this.send(
+      `/projects/${encodeURIComponent(projectId)}/experience-candidates${includeDismissed ? '?includeDismissed=1' : ''}`,
+    );
+  }
+  dismissExperienceCandidate(projectId: string, candidateId: string): Promise<ExperienceCandidate> {
+    return this.send(
+      `/projects/${encodeURIComponent(projectId)}/experience-candidates/${encodeURIComponent(candidateId)}/dismiss`,
+      'POST',
+      {},
+    );
+  }
+  restoreExperienceCandidate(projectId: string, candidateId: string): Promise<ExperienceCandidate> {
+    return this.send(
+      `/projects/${encodeURIComponent(projectId)}/experience-candidates/${encodeURIComponent(candidateId)}/restore`,
+      'POST',
+      {},
+    );
   }
   harnessProposals(sessionId: string): Promise<HarnessProposal[]> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/harness-proposals`);

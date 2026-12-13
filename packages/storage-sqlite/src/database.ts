@@ -1491,6 +1491,19 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
       PRIMARY KEY (session_id, message_id)
     );`,
   },
+  {
+    name: '0099_experience_candidate_states',
+    sql: `CREATE TABLE IF NOT EXISTS experience_candidate_states (
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      candidate_id TEXT NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('active','dismissed')),
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY(project_id,candidate_id)
+    ) STRICT;
+    CREATE TRIGGER IF NOT EXISTS erase_project_experience AFTER UPDATE OF deleted_at ON projects
+    WHEN NEW.deleted_at IS NOT NULL
+    BEGIN DELETE FROM experience_candidate_states WHERE project_id=NEW.id; END;`,
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

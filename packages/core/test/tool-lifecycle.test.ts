@@ -358,3 +358,111 @@ it('late success and error cannot settle an already unknown effect a second time
     expect(settlements[0]?.payload).toMatchObject({ outcome: 'unknown' });
   }
 });
+
+it('omits contextSource when the effective harness restricts read_artifact', async () => {
+  const started = new Gate(),
+    done = new Gate();
+  let host!: AgentHost;
+  const coordinator = new Coordinator({
+    clock: new FakeClock(),
+    ids: new SequentialIdFactory(),
+    files: {
+      available: () => true,
+      execute: async () => ({
+        path: 'source.ts',
+        sha256: 'a'.repeat(64),
+        tag: '1:abcd',
+        offset: 1,
+        nextOffset: null,
+        totalLines: 10,
+        complete: true,
+        text: 'x'.repeat(2000),
+      }),
+    },
+    harnesses: {
+      resolve: () => ({
+        binding: { profileId: 'restricted', revision: 1 },
+        snapshotHash: 'b'.repeat(64),
+        piVersion: '1.3.0',
+        policyRevision: 1,
+        policy: 'trusted-native',
+        resources: [],
+        allowedTools: ['read_file', 'read_hashline', 'write_artifact', 'submit_result'],
+        tools: ['read_file', 'read_hashline', 'write_artifact', 'submit_result'].map((name) => ({
+          source: 'corral' as const,
+          name,
+          schemaHash: 'a'.repeat(64),
+          exposure: 'direct' as const,
+          sideEffect: 'none' as const,
+        })),
+        diagnostics: [],
+      }),
+    },
+    agents: {
+      start: async (_input, value) => {
+        host = value;
+        started.open();
+        return {
+          cancel: async () => done.open(),
+          waitForSettlement: async () => {
+            await done.wait();
+            return { outcome: 'cancelled' as const };
+          },
+        };
+      },
+    },
+  });
+  const definition = linearCorral(['reader']);
+  const role = definition.roles[0]!;
+  role.allowedWorkTools = ['read_file', 'write_file'];
+  role.allowedCollaborationTools = ['read_artifact'];
+  role.editingMode = 'hashline';
+  role.harness = { profileId: 'restricted', revision: 1 };
+  const startedRun = coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'start_restricted',
+    definition,
+    mode: 'mock',
+  });
+  const { runId } = startedRun;
+  if (!runId) throw new Error(startedRun.receipt.error?.message ?? 'run refused');
+  await started.wait();
+  try {
+    await host.reportHarness!({
+      ok: true,
+      snapshotHash: 'b'.repeat(64),
+      tools: ['read_file', 'read_hashline', 'write_artifact', 'submit_result'].map((name) => ({
+        source: 'corral' as const,
+        name,
+        schemaHash: 'a'.repeat(64),
+        exposure: 'direct' as const,
+        sideEffect: 'none' as const,
+      })),
+      diagnostics: [],
+    });
+    for (const proposal of [
+      { name: 'read_hashline', args: { path: 'source.ts' } },
+      { name: 'read_file', args: { path: 'source.ts' } },
+    ]) {
+      const auth = await host.authorizeTool(proposal);
+      expect(auth.ok).toBe(true);
+      const exec = await host.executeTool(auth.toolCallId);
+      if (!exec.ok) throw new Error('expected tool execution to succeed');
+      expect(exec.result).not.toHaveProperty('contextSource');
+    }
+  } finally {
+    coordinator.submit({
+      schemaVersion: '0.1',
+      commandId: 'stop_restricted',
+      runId,
+      type: 'cancel',
+      payload: { scope: { kind: 'run' }, reason: 'fixture complete' },
+    });
+    done.open();
+    await waitForProjection(
+      new InProcessTransport(coordinator),
+      runId,
+      (p) => p.status === 'cancelled',
+    );
+  }
+});

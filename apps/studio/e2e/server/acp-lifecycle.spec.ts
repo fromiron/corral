@@ -1,6 +1,18 @@
 import { fileURLToPath } from 'node:url';
 import { linearCorral } from '@corral/testkit';
 import type { Page } from '@playwright/test';
+import {
+  addCustomAgent,
+  closeSettings,
+  editorSettings,
+  modelSettingsTab,
+  newConversation,
+  newTeam,
+  openFlowGraph,
+  openLibraryTeams,
+  openSeatAdvanced,
+  requestBox,
+} from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test.use({ live: true, codexLogin: true });
@@ -20,6 +32,108 @@ async function post<T>(page: Page, path: string, body: unknown): Promise<T> {
     { path, body },
   );
 }
+
+test('ACP selection explains host access at narrow width and preserves the draft on return to Pi', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/');
+  await post(page, '/external-agents', {
+    preset: 'custom',
+    name: 'Unprobed runner',
+    command: ['unprobed-runner'],
+  });
+  await newConversation(page);
+  await page.setViewportSize({ width: 360, height: 740 });
+  const box = requestBox(page);
+  await box.fill('Keep this draft');
+  const model = page.getByRole('button', { name: /^Model: / });
+  const limits = page.getByRole('button', { name: /^Check remaining limits for / });
+  await expect(limits).toBeVisible();
+  await model.press('Enter');
+  const search = page.getByRole('combobox', { name: 'Search models' });
+  const reasoning = page.getByRole('combobox', { name: 'Reasoning effort' });
+  await expect(reasoning).toBeVisible();
+  await search.press('End');
+  const panel = page.getByRole('dialog', { name: 'Model settings' });
+  const note = panel.getByText(/no Corral sandbox/i);
+  await expect(note).toBeInViewport({ ratio: 1 });
+  expect(
+    await note.evaluate(
+      (el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight,
+    ),
+  ).toBe(true);
+  await expect(note).toContainText('Not checked');
+  await search.press('Enter');
+  await expect(model).toHaveAccessibleName('Model: Unprobed runner');
+  await expect(model).toHaveAccessibleDescription(/no Corral sandbox/i);
+  await expect(reasoning).toBeHidden();
+  await expect(limits).toBeHidden();
+  await search.press('Home');
+  await search.press('Enter');
+  await expect(reasoning).toBeVisible();
+  await expect(note).toHaveCount(0);
+  await expect(limits).toBeVisible();
+  await expect(model).not.toHaveAccessibleDescription(/sandbox/i);
+  await search.press('Escape');
+  await expect(model).toBeFocused();
+  await expect(box).toHaveValue('Keep this draft');
+  await model.click();
+  const runner = panel.getByRole('option', { name: /^Unprobed runner/ });
+  await runner.hover();
+  await expect(note).toBeInViewport({ ratio: 1 });
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(model).toHaveAccessibleName('Model: Unprobed runner');
+  await expect(box).toHaveValue('Keep this draft');
+  expect(corral.errors).toEqual([]);
+});
+
+test('an unchecked connection stays unchecked in the role editor and Pi controls return with Corral', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/');
+  await post(page, '/external-agents', {
+    preset: 'custom',
+    name: 'Offline runner',
+    command: ['offline-runner'],
+  });
+  await page
+    .getByTestId('app-sidebar')
+    .getByRole('button', { name: 'Settings', exact: true })
+    .click();
+  await page.getByRole('link', { name: 'Models', exact: true }).click();
+  const connections = await modelSettingsTab(page, 'Connections');
+  const row = connections.getByRole('article', { name: /Offline runner/ });
+  await row.getByRole('button', { expanded: false }).press('Enter');
+  await expect(row).toContainText('Not checked');
+  await expect(row).toContainText('Internal model requests');
+  await closeSettings(page);
+  await openLibraryTeams(page);
+  await newTeam(page);
+  await openFlowGraph(page);
+  await addCustomAgent(page);
+  await openSeatAdvanced(page);
+  const settings = editorSettings(page);
+  const runner = settings.getByRole('combobox', { name: 'Run by' });
+  const harness = settings.getByRole('combobox', { name: 'Harnesses' });
+  await expect(harness).toBeVisible();
+  await runner.click();
+  await page.getByRole('option', { name: /Offline runner/ }).click();
+  await expect(runner).toHaveAccessibleDescription(/Not checked.*no Corral sandbox/i);
+  await expect(harness).toBeHidden();
+  await expect(settings.getByText(/Corral requests read-only mode/)).toBeVisible();
+  await expect(page.getByRole('listbox')).toHaveCount(0);
+  await runner.click();
+  await page.getByRole('option', { name: 'Corral (Pi)' }).click();
+  await expect(harness).toBeVisible();
+  await expect(runner).not.toHaveAccessibleDescription(/sandbox/i);
+  expect(corral.errors).toEqual([]);
+});
 
 for (const language of ['en', 'ko'] as const) {
   const ko = language === 'ko';

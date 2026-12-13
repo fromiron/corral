@@ -55,7 +55,7 @@ function open(
   const { caps, modes, ...options } = extra;
   const sessions: AcpSessionRecord[] = [];
   const conversation = acpConversation({
-    agent: { id: 'fixture', command: fixture },
+    agent: { id: 'fixture', command: fixture, protocolPreference: 'v1' },
     cwd: place.cwd,
     environment: [
       { name: 'ACP_FIXTURE_LOG', value: place.logFile },

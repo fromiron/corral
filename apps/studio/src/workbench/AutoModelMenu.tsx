@@ -15,7 +15,7 @@ import {
 import { Gauge } from '@corral/react/icons';
 import { useTranslations } from 'use-intl';
 import { reasoningFrom, reasoningValue } from './autoChoice.ts';
-import { externalModelOptionId, externalModelOptions } from './externalModelOptions.ts';
+import { externalModelOptionId, useExternalModelOptions } from './externalModelOptions.ts';
 import { useSettingsNavigation } from './navigation.ts';
 import type { ProfileInfo } from './useModels.ts';
 
@@ -52,11 +52,8 @@ export function AutoModelMenu({
   const { showLimits } = useSettingsNavigation();
   const usage = useTranslations('WorkspaceUsage');
   const chosen = value.externalAgent;
-  const externals = externalModelOptions(agents ?? [], {
-    group: te('reportedGroup'),
-    customGroup: te('customModelGroup'),
-    agentDefault: ti('agentDefault'),
-  });
+  const { options: externals, agentDetails } = useExternalModelOptions(agents ?? []);
+  const agent = agents?.find((item) => item.agentId === chosen?.agentId);
   const chosenId = chosen
     ? externalModelOptionId(chosen.agentId, chosen.config?.model.value)
     : null;
@@ -79,11 +76,7 @@ export function AutoModelMenu({
   const fixedLevel = value.reasoning?.mode === 'fixed' ? value.reasoning.level : null;
   const description = (
     chosen
-      ? [
-          tc('nextRequest'),
-          agents?.find((agent) => agent.agentId === chosen.agentId)?.name ?? chosen.agentId,
-          chosen.config?.model.value,
-        ]
+      ? [tc('nextRequest'), agent?.name ?? chosen.agentId, chosen.config?.model.value]
       : [tc('nextRequest'), profile?.label ?? missingName ?? value.modelProfile, visibleEffort]
   )
     .filter(Boolean)
@@ -118,13 +111,21 @@ export function AutoModelMenu({
     profiles: tc('modelPicker.profiles'),
     unavailable: tc('modelPicker.unavailable'),
   });
+  if (externals.length || chosen)
+    for (const model of models)
+      if (model.group) model.group = te('nativeGroup', { group: model.group });
   models.push(...externals.map((item) => item.option));
-  if (chosenId && !chosenOption)
+  if (chosen && chosenId && !chosenOption)
     models.push({
+      ...agentDetails(agent).tag,
       id: chosenId,
-      name: chosen?.config?.model.value ?? chosen?.agentId ?? chosenId,
-      description: tc('modelPicker.missing'),
-      group: te('reportedGroup'),
+      name: chosen.config?.model.value ?? agent?.name ?? chosen.agentId,
+      description: !agent
+        ? te('unavailable')
+        : chosen.config
+          ? te('modelUnavailable')
+          : ti('agentDefault'),
+      group: te('defaultGroup'),
       disabled: true,
     });
   if (!profile && !chosen)

@@ -62,9 +62,7 @@ export const catalogKey = (scope: {
         scope.args,
         scope.binding,
         ...(scope.environment?.length ? [scope.environment] : []),
-        ...(scope.protocolPreference && scope.protocolPreference !== 'v1'
-          ? [scope.protocolPreference]
-          : []),
+        scope.protocolPreference ?? 'auto',
       ]),
     )
     .digest('hex');
@@ -187,8 +185,7 @@ export function observedOf(agent: ExternalAgent, entry: Entry | null): ExternalA
   const reported = entry?.reported ?? null;
   const failure = entry?.failure ?? null;
   const protocolVersion =
-    reported?.protocolVersion ??
-    (reported && (agent.protocolPreference ?? 'v1') === 'v1' ? 1 : null);
+    reported?.protocolVersion ?? (reported && agent.protocolPreference === 'v1' ? 1 : null);
   return {
     binary:
       agent.probeState === 'not_checked'

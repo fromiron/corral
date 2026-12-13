@@ -3044,7 +3044,7 @@ export class Coordinator {
       if (role.mcpTools !== undefined)
         return refuse({
           code: 'CAPABILITY_DENIED',
-          message: `Outrider role ${role.id} cannot select MCP tools`,
+          message: `Advisor role ${role.id} cannot select MCP tools`,
         });
       if (node.invocation === 'observer' && role.skills !== undefined)
         return refuse({
@@ -15675,7 +15675,7 @@ export class Coordinator {
       const evidence = recordedResult ?? result;
       const text = JSON.stringify(evidence);
       const scopedRead =
-        proposal.name === 'read_file' &&
+        (proposal.name === 'read_file' || proposal.name === 'read_hashline') &&
         typeof result.sha256 === 'string' &&
         typeof result.text === 'string' &&
         result.text.length >= 1024;
@@ -15759,7 +15759,8 @@ export class Coordinator {
           ...result,
           ...(!recordedResult &&
           (scopedRead || text.length > 8192) &&
-          input.role.allowedCollaborationTools.includes('read_artifact')
+          input.role.allowedCollaborationTools.includes('read_artifact') &&
+          (!input.harness || input.harness.allowedTools.includes('read_artifact'))
             ? {
                 contextSource: {
                   toolCallId: tool.toolCallId,

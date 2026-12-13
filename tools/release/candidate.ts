@@ -19,20 +19,33 @@ export function candidateFiles(root = ROOT): string[] {
 
 /** Includes staged, unstaged and new source; evidence for another working tree is rejected. */
 export function candidateHash(root = ROOT): string {
-  const paths = candidateFiles(root);
+  return hashEntries(root, candidateFiles(root));
+}
+
+function statEntry(fullPath: string) {
+  try {
+    return lstatSync(fullPath, { throwIfNoEntry: false });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ELOOP') return 'eloop' as const;
+    throw error;
+  }
+}
+
+function hashEntries(root: string, paths: string[]): string {
   const hash = createHash('sha256');
-  for (const path of [...new Set(paths)].sort()) {
+  for (const path of paths) {
+    const fullPath = join(root, path);
+    const entry = statEntry(fullPath);
     hash.update(path).update('\0');
-    const entry = lstatSync(join(root, path), { throwIfNoEntry: false });
-    hash
-      .update(
-        !entry
-          ? '<deleted>'
-          : entry.isSymbolicLink()
-            ? readlinkSync(join(root, path))
-            : readFileSync(join(root, path)),
-      )
-      .update('\0');
+    if (entry === 'eloop') hash.update('<eloop>');
+    else if (!entry) hash.update('<deleted>');
+    else if (entry.isSymbolicLink()) hash.update(readlinkSync(fullPath));
+    else if (entry.isDirectory()) {
+      const git = statEntry(join(fullPath, '.git'));
+      hash.update('<directory>');
+      if (git && git !== 'eloop') hash.update(hashEntries(fullPath, candidateFiles(fullPath)));
+    } else hash.update(readFileSync(fullPath));
+    hash.update('\0');
   }
   return hash.digest('hex');
 }

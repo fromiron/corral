@@ -204,3 +204,60 @@ it('keeps only current host state and leaves model output space', () => {
     /context/,
   );
 });
+
+it('folds only older matching Hashline observations, retaining the original source and freshest text', () => {
+  const details = {
+    version: 1,
+    path: 'a.ts',
+    tag: 'ABC123',
+    sha256: 'a'.repeat(64),
+    startLine: 4,
+    endLine: 6,
+    totalLines: 8,
+    truncated: true,
+    nextOffset: 7,
+    text: '[a.ts#ABC123]\n4:' + 'x'.repeat(1600) + '\n5:b\n6:c',
+    contextSource: { scope: 'scope', toolCallId: 'host_2' },
+  };
+  const read = (id: string, data: typeof details) => ({
+    role: 'toolResult' as const,
+    toolName: 'read_hashline',
+    toolCallId: id,
+    isError: false,
+    timestamp: 1,
+    content: [{ type: 'text' as const, text: JSON.stringify(data) }],
+    details: data,
+  });
+  const prior = read('pi_1', {
+    ...details,
+    contextSource: { scope: 'scope', toolCallId: 'host_1' },
+  });
+  const turn = fauxAssistantMessage('Read again.');
+  const latest = read('pi_2', details);
+  const project = (next: typeof latest, first = prior) =>
+    pruneToolResults({ messages: [first, turn, next] });
+  for (const change of [
+    { path: 'b.ts' },
+    { tag: 'DEF456' },
+    { sha256: 'b'.repeat(64) },
+    { startLine: 3 },
+    { endLine: 7 },
+    { totalLines: 10 },
+    { nextOffset: 8 },
+    { text: details.text + '?' },
+    { contextSource: { scope: 'other', toolCallId: 'host_2' } },
+    { contextSource: { scope: 'scope', toolCallId: '' } },
+  ])
+    expect(project(read('pi_2', { ...details, ...change })).messages[0]).toBe(prior);
+  expect(project({ ...latest, isError: true }).messages[0]).toBe(prior);
+  const failed = { ...prior, isError: true };
+  expect(project(latest, failed).messages[0]).toBe(failed);
+  const reduced = project(latest);
+  expect(reduced.messages[2]).toBe(latest);
+  expect(reduced.messages[0]).toMatchObject({
+    toolCallId: 'pi_1',
+    content: [{ text: expect.stringContaining('"toolCallId":"host_1"') }],
+  });
+  expect(measureContext(reduced)).toBeLessThan(measureContext({ messages: [prior, turn, latest] }));
+  expect(pruneToolResults(reduced)).toEqual(reduced);
+});

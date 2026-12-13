@@ -9,6 +9,7 @@ import {
   MetaDot,
 } from '@corral/react/components';
 import {
+  Activity,
   CircleAlert,
   CircleCheck,
   CircleDashed,
@@ -109,6 +110,7 @@ export function RunResult({
   const t = useTranslations('RunResult');
   const verdictLabel = useTranslations('RunVerdict');
   const identity = useTranslations('RunIdentity');
+  const panelLabel = useTranslations('SessionPanel');
   const traceLabel = useTranslations('RunSummary');
   const tf = useTranslations('Files');
   const ts = useTranslations('Sessions');
@@ -203,7 +205,7 @@ export function RunResult({
           </Button>
         ) : null}
         {open ? (
-          <div className="ml-auto flex shrink-0 items-center gap-x-3">
+          <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1">
             {briefed ? (
               <button
                 type="button"
@@ -226,6 +228,12 @@ export function RunResult({
               <FileDiff aria-hidden size={12} />
               {tc('compareOther')}
             </OtherRunMenu>
+            {onInspect && verdict?.nextAction !== 'inspect_failure' ? (
+              <button type="button" onClick={onInspect} className={lineAction}>
+                <Activity aria-hidden size={12} />
+                {panelLabel('trace')}
+              </button>
+            ) : null}
           </div>
         ) : null}
       </div>

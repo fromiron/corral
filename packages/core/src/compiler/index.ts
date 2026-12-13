@@ -1426,7 +1426,7 @@ function checkModelProfiles(c: Context, options: CompileOptions) {
   if (shared && !known.has(shared.modelProfile))
     c.error(
       'UNKNOWN_MODEL_PROFILE',
-      `model profile ${shared.modelProfile} (shared Outrider) is not configured`,
+      `model profile ${shared.modelProfile} (shared Advisor) is not configured`,
     );
   for (const node of c.definition.nodes)
     if (node.type === 'decision' && node.mode === 'router' && node.modelProfile)

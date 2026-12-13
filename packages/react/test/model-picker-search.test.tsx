@@ -1,3 +1,4 @@
+import type { AutoModelChoice, ExternalAgentView } from '@corral/contracts';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
@@ -7,6 +8,8 @@ import { AutoModelMenu } from '../../../apps/studio/src/workbench/AutoModelMenu.
 import type { ProfileInfo } from '../../../apps/studio/src/workbench/useModels.ts';
 import { DesignKitProvider, type ModelOption, ModelPicker } from '../src/components/index.ts';
 import messages from '../src/messages/en.json' with { type: 'json' };
+
+import ko from '../src/messages/ko.json' with { type: 'json' };
 
 const search = { label: 'Search models', noMatch: (query: string) => `No model matches ${query}` };
 
@@ -253,6 +256,151 @@ describe('composer picker groups', () => {
       available: true,
     },
   ];
+
+  it.each(['en', 'ko'])(
+    'announces the highlighted ACP boundary before selection and removes it on return to Pi in %s',
+    async (locale) => {
+      const user = userEvent.setup();
+      const words = locale === 'ko' ? ko : messages;
+      const agent: ExternalAgentView = {
+        agentId: 'runner',
+        name: 'Fixture',
+        command: ['fixture'],
+        preset: 'custom',
+        protocol: 'acp-v1',
+        probeState: 'ready',
+        detectedVersion: '9.8',
+        detectedProtocolVersion: 2,
+        authMethods: 'advertised',
+        lastCheckedAt: null,
+        diagnostics: null,
+        observed: {
+          binary: 'found',
+          auth: 'required',
+          runnable: 'ready',
+          catalog: {
+            state: 'not_queried',
+            observedAt: null,
+            agentVersion: null,
+            modelConfigId: null,
+            defaultModelId: null,
+            models: [],
+            options: [],
+            confirmed: [],
+            probeWarnings: [],
+            failure: null,
+          },
+        },
+      };
+      function Menu() {
+        const [choice, setChoice] = useState<AutoModelChoice>({ modelProfile: 'model-a' });
+        return (
+          <AutoModelMenu
+            profiles={profiles.slice(0, 1)}
+            agents={[agent]}
+            value={choice}
+            onChange={setChoice}
+            showReasoning
+            open
+            disabled={false}
+            onOpenChange={vi.fn()}
+          />
+        );
+      }
+      render(
+        <IntlProvider locale={locale} messages={words} timeZone="UTC">
+          <DesignKitProvider>
+            <Menu />
+          </DesignKitProvider>
+        </IntlProvider>,
+      );
+      const field = await screen.findByRole('combobox', {
+        name: words.Composer.modelPicker.search,
+      });
+      await waitFor(() => expect(field).toHaveFocus());
+      const panel = screen.getByRole('dialog');
+      const boundary = locale === 'ko' ? /Corral 샌드박스/ : /no Corral sandbox/i;
+      expect(panel).not.toHaveTextContent(boundary);
+      const runner = within(panel).getByRole('option', { name: /Fixture/ });
+      expect(runner).toHaveAccessibleDescription(boundary);
+      expect(runner).toHaveTextContent(words.ExternalAgents.observed.runnable.ready);
+      await user.keyboard('{End}');
+      expect(panel).toHaveTextContent(boundary);
+      expect(panel).toHaveTextContent(
+        locale === 'ko' ? /내부 모델 요청.*전체 맥락/ : /internal model requests.*full context/i,
+      );
+      expect(panel).toHaveTextContent('ACP v2');
+      expect(panel).toHaveTextContent(words.ExternalAgents.observed.auth.required);
+      expect(within(panel).getByRole('group', { name: /Pi/ })).toHaveTextContent('GPT-6 Luna');
+      expect(within(panel).getByRole('group', { name: /ACP/ })).not.toHaveAccessibleName(
+        /Agent-reported|에이전트 보고/,
+      );
+      await user.keyboard('{Enter}');
+      const trigger = screen.getByRole('button', { name: /Fixture/ });
+      expect(trigger).toHaveAccessibleDescription(boundary);
+      expect(trigger).toHaveTextContent('ACP');
+      expect(screen.queryByRole('combobox', { name: words.Reasoning.label })).toBeNull();
+      await user.keyboard('{Home}{Enter}');
+      expect(trigger).not.toHaveAccessibleDescription(boundary);
+      expect(screen.getByRole('combobox', { name: words.Reasoning.label })).toBeInTheDocument();
+      expect(panel).not.toHaveTextContent(boundary);
+    },
+  );
+
+  it('updates the notice to the hovered ACP agent when another ACP agent is currently selected', async () => {
+    const user = userEvent.setup();
+    const makeAgent = (id: string, name: string, version: 1 | 2): ExternalAgentView => ({
+      agentId: id,
+      name,
+      command: [id],
+      preset: 'custom',
+      protocol: 'acp-v1',
+      probeState: 'ready',
+      detectedVersion: '1.0',
+      detectedProtocolVersion: version,
+      authMethods: 'advertised',
+      lastCheckedAt: null,
+      diagnostics: null,
+      observed: {
+        binary: 'found',
+        auth: 'accepted',
+        runnable: 'ready',
+        catalog: {
+          state: 'not_queried',
+          observedAt: null,
+          agentVersion: null,
+          modelConfigId: null,
+          defaultModelId: null,
+          models: [],
+          options: [],
+          confirmed: [],
+          probeWarnings: [],
+          failure: null,
+        },
+      },
+    });
+    render(
+      <IntlProvider locale="en" messages={messages} timeZone="UTC">
+        <DesignKitProvider>
+          <AutoModelMenu
+            profiles={profiles.slice(0, 1)}
+            agents={[makeAgent('agent-a', 'Agent Alpha', 2), makeAgent('agent-b', 'Agent Beta', 1)]}
+            value={{ modelProfile: 'model-a', externalAgent: { agentId: 'agent-a' } }}
+            onChange={vi.fn()}
+            showReasoning
+            open
+            disabled={false}
+            onOpenChange={vi.fn()}
+          />
+        </DesignKitProvider>
+      </IntlProvider>,
+    );
+    const panel = await screen.findByRole('dialog');
+    expect(panel).toHaveTextContent('Agent Alpha · Detected protocol · ACP v2');
+    const beta = within(panel).getByRole('option', { name: /Agent Beta/ });
+    await user.pointer({ target: beta });
+    expect(panel).toHaveTextContent('Agent Beta · Detected protocol · ACP v1');
+  });
 
   it('lists named profiles first, then one group per provider in alphabetical order', async () => {
     render(

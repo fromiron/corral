@@ -455,7 +455,9 @@ export function TeamEditor({
     const location = where ?? placement(kind);
     const result = placeStep(base, kind, location, {
       ...(reference ? { reference } : {}),
-      decisionLabel: t(`kinds.${kind}`),
+      ...(kind === 'observer'
+        ? { advisorLabel: t('kinds.observer') }
+        : { decisionLabel: t(`kinds.${kind}`) }),
     });
     if (result.ok) {
       const diff = placementDiff(base, result);

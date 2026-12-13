@@ -22,23 +22,32 @@ import { type FormEvent, type ReactNode, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { failureText, useExternalAgents } from '../../workbench/automation.ts';
-import { externalCatalogModels } from '../../workbench/externalModelOptions.ts';
+import { externalCatalogModels, useObservedWords } from '../../workbench/externalModelOptions.ts';
 import { useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 import { SettingsTaskPending } from '../../workbench/settingsTasks.ts';
 import { readExternalAgentsAgain } from '../../workbench/workspaceEvents.ts';
 import { SettingsFormDialog } from '../settings/SettingsPage.tsx';
 import { AgentConfigurationDialog } from './AgentConfigurationDialog.tsx';
 
-const MARK = {
-  'agy-acp': 'google',
-  'codex-acp': 'openai',
-  'claude-code-acp': 'anthropic',
+const REGISTRY_ID = {
+  'agy-acp': 'antigravity-acp',
+  'codex-acp': 'codex-acp',
+  'claude-code-acp': 'claude-acp',
+  custom: '',
 } as const;
+const PROVIDERS = new Map([
+  ['antigravity-acp', 'google'],
+  ['codex-acp', 'openai'],
+  ['claude-acp', 'anthropic'],
+]);
 const OBSERVED = ['binary', 'auth', 'catalog', 'runnable'] as const;
 
 export type AgentPreset = ExternalAgent['preset'];
-export const agentMark = (preset: AgentPreset) =>
-  preset === 'custom' ? undefined : providerMark(MARK[preset]);
+type AgentSource = Pick<ExternalAgentView, 'preset' | 'installation'>;
+const registryId = ({ preset, installation }: AgentSource) =>
+  installation?.id ?? REGISTRY_ID[preset];
+export const agentMark = (agent: AgentSource) => providerMark(PROVIDERS.get(registryId(agent)));
+type InstallFromRegistry = (query?: string) => void;
 
 export const argvOf = (text: string) =>
   text
@@ -64,19 +73,6 @@ const failedObservation = ({ observed }: ExternalAgentView) => ({
   runnable: false,
 });
 
-function useObservedWords() {
-  const t = useTranslations('ExternalAgents');
-  return ({ observed }: ExternalAgentView) => ({
-    binary: t(`observed.binary.${observed.binary}`),
-    auth: t(`observed.auth.${observed.auth}`),
-    catalog:
-      observed.catalog.state === 'reported'
-        ? t('observed.catalog.reported', { count: observed.catalog.models.length })
-        : t(`observed.catalog.${observed.catalog.state}`),
-    runnable: t(`observed.runnable.${observed.runnable}`),
-  });
-}
-
 export type AgentWork = 'check' | 'discover' | 'signIn' | 'remove';
 export interface AgentConnections {
   rows: Connection[];
@@ -94,7 +90,9 @@ export interface AgentConnections {
   editor: ReactNode;
 }
 
-export function useExternalAgentConnections(): AgentConnections | null {
+export function useExternalAgentConnections(
+  onInstallFromRegistry?: InstallFromRegistry,
+): AgentConnections | null {
   const t = useTranslations('ExternalAgents');
   const tc = useTranslations('Connections');
   const ts = useTranslations('SettingsDialog');
@@ -143,6 +141,7 @@ export function useExternalAgentConnections(): AgentConnections | null {
       setSignInPages(({ [agentId]: _, ...rest }) => (url ? { ...rest, [agentId]: url } : rest));
       if (url) window.open(url, '_blank', 'noopener,noreferrer');
     });
+  const registryAvailable = mode === 'server';
   const rows: Connection[] = list.agents.map((agent) => {
     const said = words(agent);
     const work = busy.get(agent.agentId);
@@ -158,7 +157,7 @@ export function useExternalAgentConnections(): AgentConnections | null {
               ? 'discover'
               : null;
     const label = next && t(next);
-    const logo = agentMark(agent.preset);
+    const logo = agentMark(agent);
     const failed = failedObservation(agent);
     return {
       id: `acp:${agent.agentId}`,
@@ -196,6 +195,7 @@ export function useExternalAgentConnections(): AgentConnections | null {
           agent={agent}
           work={work}
           error={errors[agent.agentId] ?? null}
+          onInstallFromRegistry={registryAvailable ? onInstallFromRegistry : undefined}
           onCheck={() => void check(agent.agentId)}
           onDiscover={() => discover(agent.agentId)}
           signInPage={signInPages[agent.agentId] ?? null}
@@ -222,7 +222,7 @@ export function useExternalAgentConnections(): AgentConnections | null {
       await check(agent.agentId);
       return agent;
     },
-    ...(mode === 'server'
+    ...(registryAvailable
       ? {
           registry: {
             list: () => automation.externalAgentRegistry(),
@@ -275,7 +275,11 @@ export function AgentObservations({ agent }: { agent: ExternalAgentView }) {
       {OBSERVED.map((key) => (
         <div key={key} className="contents" data-observed={key}>
           <dt className="text-muted-foreground">{t(`observedLabel.${key}`)}</dt>
-          <dd className="m-0 min-w-0 text-foreground">{said[key]}</dd>
+          <dd className="m-0 min-w-0 text-foreground">
+            {key === 'runnable' && said.protocol
+              ? [said[key], said.protocol].join(' · ')
+              : said[key]}
+          </dd>
         </div>
       ))}
     </dl>
@@ -412,11 +416,64 @@ export function AgentCatalog({ agent, work }: { agent: ExternalAgentView; work?:
   );
 }
 
+const EVIDENCE = [
+  ['observedByHost', 'hostEvidence'],
+  ['reportedByAgent', 'agentEvidence'],
+  ['unobservedLabel', 'unobserved'],
+] as const;
+
+function AgentBoundary() {
+  const t = useTranslations('ExternalAgents');
+  return (
+    <div className="grid min-w-0 gap-2 text-caption [overflow-wrap:anywhere]">
+      <p className="m-0">{t('hostPolicy')}</p>
+      <dl className="m-0 grid gap-1.5">
+        {EVIDENCE.map(([label, detail]) => (
+          <div key={label}>
+            <dt>{t(label)}</dt>
+            <dd className="m-0 text-muted-foreground">{t(detail)}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
+function MissingAdapter({
+  agent,
+  onInstallFromRegistry,
+  busy,
+}: {
+  agent: ExternalAgentView;
+  onInstallFromRegistry?: InstallFromRegistry;
+  busy: boolean;
+}) {
+  const t = useTranslations('ExternalAgents');
+  if (agent.observed.binary !== 'missing' || !onInstallFromRegistry) return null;
+  const query = registryId(agent);
+  return (
+    <div className="grid justify-items-start gap-2">
+      <p className="m-0 text-caption">
+        {t(query === 'codex-acp' ? 'missingCodexAdapter' : 'missingAdapter')}
+      </p>
+      <Button
+        variant="secondary"
+        size="compact"
+        disabled={busy}
+        onClick={() => onInstallFromRegistry(query)}
+      >
+        {t('installFromRegistry')}
+      </Button>
+    </div>
+  );
+}
+
 function AgentDetails({
   agent,
   work,
   error,
   onCheck,
+  onInstallFromRegistry,
   onDiscover,
   signInPage,
   onSignIn,
@@ -428,6 +485,7 @@ function AgentDetails({
   work: AgentWork | undefined;
   error: string | null;
   onCheck: () => void;
+  onInstallFromRegistry?: InstallFromRegistry;
   onDiscover: () => void;
   signInPage: string | null;
   onSignIn: () => void;
@@ -439,13 +497,14 @@ function AgentDetails({
   const t = useTranslations('ExternalAgents');
   const tc = useTranslations('Connections');
   const tr = useTranslations('Refusal');
+  const { protocol } = useObservedWords()(agent);
   return (
     <div
       className="grid gap-3 pt-1"
       aria-busy={busy || undefined}
       data-external-agent={agent.agentId}
     >
-      <p className="m-0 text-caption text-muted-foreground">{t('unobserved')}</p>
+      <AgentBoundary />
       <p className="m-0 flex min-w-0 flex-wrap items-baseline gap-x-2 text-caption">
         {agent.installation ? (
           <span>{t('registryInstalled', { version: agent.installation.version })}</span>
@@ -455,12 +514,9 @@ function AgentDetails({
         {agent.detectedVersion ? (
           <span className="font-mono text-muted-foreground">{agent.detectedVersion}</span>
         ) : null}
-        {agent.detectedProtocolVersion ? (
-          <span className="text-muted-foreground">
-            {t('protocol.detected', { version: agent.detectedProtocolVersion })}
-          </span>
-        ) : null}
+        {protocol ? <span className="text-muted-foreground">{protocol}</span> : null}
       </p>
+      <MissingAdapter agent={agent} onInstallFromRegistry={onInstallFromRegistry} busy={busy} />
       <AgentCatalog agent={agent} work={work} />
       {agent.diagnostics ? (
         <Accordion className="-mx-3 w-[calc(100%+1.5rem)]">
@@ -570,6 +626,9 @@ export function AgentRegisterFace({
       <span>
         <Provenance provenance={{ kind: 'unobserved', area: true }} />
       </span>
+      <p className="m-0 text-caption text-muted-foreground">
+        {t('hostPolicy')} {t('scope')}
+      </p>
       {chosen ? null : (
         <label className="flex flex-col gap-1">
           {t('command')}
@@ -610,6 +669,7 @@ export function AgentFoundFace({
   work,
   error,
   onCheck,
+  onInstallFromRegistry,
   onDiscover,
   onDone,
   doneLabel,
@@ -618,6 +678,7 @@ export function AgentFoundFace({
   work: AgentWork | undefined;
   error: string | null;
   onCheck: () => void;
+  onInstallFromRegistry?: InstallFromRegistry;
   onDiscover: () => void;
   onDone: () => void;
   doneLabel: string;
@@ -628,6 +689,12 @@ export function AgentFoundFace({
       {agent ? (
         <>
           <AgentObservations agent={agent} />
+          <MissingAdapter
+            agent={agent}
+            onInstallFromRegistry={onInstallFromRegistry}
+            busy={work !== undefined}
+          />
+          <AgentBoundary />
           <AgentCatalog agent={agent} work={work} />
         </>
       ) : (
@@ -706,6 +773,7 @@ function AgentCommandDialog({
       onClose={onClose}
       onSubmit={() => void submit()}
     >
+      <p className="m-0 text-caption text-muted-foreground">{t('hostPolicy')}</p>
       <label className="flex flex-col gap-1">
         {t('command')}
         <Textarea

@@ -688,7 +688,7 @@ describe('run session', () => {
   });
 });
 
-describe('Reins command session', () => {
+describe('Run controls command session', () => {
   it('sends the reviewed revision and preserves a rejected receipt without changing status', async () => {
     const store = session();
     store.setState({

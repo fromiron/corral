@@ -266,7 +266,7 @@ test('a team that starts with work in parallel is applied, saved without problem
     await expect(graph).toContainText(seat);
 });
 
-test('a proposal with opt-in artifact review saves it as a shared Outrider setting', async ({
+test('a proposal with opt-in artifact review saves it as a shared Advisor setting', async ({
   page,
   corral,
 }) => {
@@ -287,12 +287,12 @@ test('a proposal with opt-in artifact review saves it as a shared Outrider setti
     input,
     'Let the writer ask for manuscript review when needed. The writer should revise it and submit.',
   );
-  await expect(page.getByText(/Workers can ask the shared Outrider for feedback/)).toBeVisible();
+  await expect(page.getByText(/Workers can ask the shared Advisor for feedback/)).toBeVisible();
   await page.getByRole('button', { name: 'Apply to draft' }).click();
   await saveNewTeam(page);
   await page.reload();
   await openFlowGraph(page);
-  await page.getByRole('button', { name: 'Outrider · Entire team', exact: true }).click();
+  await page.getByRole('button', { name: 'Advisor · Entire team', exact: true }).click();
   await expect(page.getByRole('switch', { name: 'Artifact review', exact: true })).toBeChecked();
 });
 
@@ -397,7 +397,7 @@ test('observation stays off in a proposal until the person turns it on, and save
   await saveNewTeam(page);
   await page.reload();
   await openFlowGraph(page);
-  await page.getByRole('button', { name: 'Outrider · Entire team', exact: true }).click();
+  await page.getByRole('button', { name: 'Advisor · Entire team', exact: true }).click();
   const settings = editorSettings(page);
   await expect(settings.getByRole('checkbox', { name: 'Observe work in progress' })).toBeChecked();
   await expect(

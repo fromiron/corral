@@ -62,7 +62,12 @@ function fakeAgent(
   };
   return { calls, connect, closedCount: () => closed };
 }
-const agent = { id: 'agy', command: process.execPath, args: ['acp'] };
+const agent = {
+  id: 'agy',
+  command: process.execPath,
+  args: ['acp'],
+  protocolPreference: 'v1' as const,
+};
 const init = { protocolVersion: 1, agentInfo: { name: 'agy', version: '1.4.2' } };
 const update = (configOptions: object[]) => ({
   method: 'session/update',
