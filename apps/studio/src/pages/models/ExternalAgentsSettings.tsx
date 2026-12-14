@@ -219,7 +219,7 @@ export function useExternalAgentConnections(
         <>
           {details(agent)}
           {grouped && (
-            <Accordion>
+            <Accordion className="w-full min-w-0">
               {grouped.map((preset) => (
                 <AccordionItem key={preset.agentId} value={preset.agentId}>
                   <AccordionTrigger>{t('pathSettings', { name: preset.name })}</AccordionTrigger>

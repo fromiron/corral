@@ -506,7 +506,7 @@ function ConnectionDetails({
         provider.method === 'oauth' &&
         !provider.endpoint &&
         (provider.providerId === 'openai' || provider.providerId === 'openai-codex') && (
-          <p className="m-0 text-caption text-muted-foreground">{t('piSubscriptionModels')}</p>
+          <p className="m-0 pt-1 text-caption text-muted-foreground">{t('piSubscriptionModels')}</p>
         )}
       {borrowed && !provider.permissionsOk ? (
         <p role="alert" className="m-0 text-caption text-warning">
