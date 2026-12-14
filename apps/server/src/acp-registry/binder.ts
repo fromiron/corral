@@ -279,7 +279,10 @@ export function externalAgentBinder(
       const config = input.role.externalAgentConfig;
       const sessionId = input.workspaceRef || input.meeting ? undefined : input.sessionId;
       const seat =
-        input.meetingAcp && input.meeting?.participantId !== SECRETARY_ID
+        input.meetingAcp &&
+        input.meeting &&
+        !input.meeting.blind &&
+        input.meeting.participantId !== SECRETARY_ID
           ? input.meeting
           : undefined;
       const owner = seat

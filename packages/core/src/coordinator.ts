@@ -2461,6 +2461,7 @@ export class Coordinator {
       !source ||
       source.projection.status !== 'succeeded' ||
       source.snapshot.meeting?.sessionId !== sessionId ||
+      source.snapshot.meeting.blind ||
       source.snapshot.meeting.participantId !== participantId ||
       (mode && source.snapshot.mode !== mode)
     )
@@ -2684,6 +2685,8 @@ export class Coordinator {
       if (
         !parsed.success ||
         request.sessionId !== meeting.sessionId ||
+        (meeting.blind &&
+          (meeting.contextSource || ('meetingAcp' in request && request.meetingAcp))) ||
         ('autoRoute' in request && request.autoRoute) ||
         parsed.data.sharedOutrider ||
         parsed.data.roles.length !== 1 ||
@@ -6486,6 +6489,7 @@ export class Coordinator {
       const candidate = this.store.getRun(summary.runId);
       if (
         candidate?.snapshot.meeting &&
+        !candidate.snapshot.meeting.blind &&
         Object.keys(candidate.projection.runtimeCheckpoints ?? {}).length
       )
         yield candidate;

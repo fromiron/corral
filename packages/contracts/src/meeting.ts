@@ -445,6 +445,7 @@ export type MeetingState = z.infer<typeof MeetingState>;
 
 /** Marks a Run as one meeting answer; only the meeting service sets it. */
 export const MeetingRunOrigin = z.strictObject({
+  blind: z.literal(true).optional(),
   messageRoundId: Identifier.optional(),
   sessionId: Identifier,
   roundId: Identifier,

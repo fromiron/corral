@@ -1115,6 +1115,7 @@ export class MeetingService {
         let contextSource: MeetingRunOrigin['contextSource'];
         if (!round.blind && !definition.roles[0]?.externalAgentId && this.deps.continuation) {
           const previous = session.meeting.rounds
+            .filter((item) => !item.blind)
             .flatMap((item) => item.answers)
             .filter(
               (item) =>
@@ -1165,6 +1166,7 @@ export class MeetingService {
           meeting: {
             sessionId,
             roundId,
+            ...(round.blind ? { blind: true } : {}),
             ...(round.replyTo ? { messageRoundId: messageRoundId(rounds, round) } : {}),
             participantId: next.participantId,
             ...(contextSource ? { contextSource } : {}),
