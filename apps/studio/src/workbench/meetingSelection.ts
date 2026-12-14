@@ -1,4 +1,4 @@
-import type { MeetingSelection } from '@corral/contracts';
+import type { MeetingRound, MeetingSelection } from '@corral/contracts';
 import { type StartLike, startedAnswer } from './meetingTimeline.ts';
 
 // What a person's message says about who receives it (workbench.md, the meeting's timeline):
@@ -22,7 +22,7 @@ export type RoundMeta =
   | { kind: 'skipped' };
 
 interface RoundLike {
-  kind: 'all' | 'mention' | 'rebuttal' | 'secretary';
+  kind: MeetingRound['kind'];
   participantIds: readonly string[];
   answers: readonly StartLike[];
   selection?: MeetingSelection | undefined;

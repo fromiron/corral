@@ -2312,6 +2312,149 @@ describe('meeting mention chain limit', () => {
   });
 });
 
+describe('one collaborative answer', () => {
+  const request = {
+    kind: 'message',
+    mode: 'mock',
+    commandId: 'collaborate',
+    collaboration: 'verify',
+    text: 'Ship now?',
+    attachments: [createTextAttachment('log.txt', 'text/plain', 'Build passed. Tests pending.')],
+  } as const;
+  const send = (f: Awaited<ReturnType<typeof fixture>>) =>
+    f.meetings.send(f.sessionId, { ...request, attachments: [...request.attachments] });
+
+  it('waits for both batches, filters repeated reviews and checks quoted evidence before display', async () => {
+    const f = await fixture({
+      selectParticipants: async () => ['tester'],
+      reply: (input) => {
+        if (input.role.name === 'Secretary')
+          return JSON.stringify({
+            conclusion: 'Wait for tests.',
+            evidence: [
+              { source: 'log.txt', quote: 'Build passed.' },
+              { source: 'log.txt', quote: 'All tests passed.' },
+            ],
+            dissent: ['Ship today', 'Ship today'],
+            unverified: ['Test outcome'],
+          });
+        if (input.role.prompt.includes('NO_CHANGE'))
+          return input.role.name === 'Tester' ? 'NO_CHANGE' : 'Missing regression coverage.';
+        return input.role.name === 'Builder' ? 'Ship today' : 'Wait. @Builder';
+      },
+    });
+    expect(await send(f)).toMatchObject({ ok: true });
+    await f.meetings.idle(f.sessionId);
+    const view = MeetingView.parse(await viewOf(f));
+    expect(view.rounds.map((r) => r.kind)).toEqual(['all', 'review', 'synthesis']);
+    expect(view.minutes).toEqual([]);
+    expect(f.seen).toHaveLength(7);
+    expect(new Set(f.seen.slice(0, 3).map(brief)).size).toBe(1);
+    expect(brief(f.seen[0])).not.toContain('Ship today');
+    for (const reviewer of f.seen.slice(3, 6)) {
+      expect(brief(reviewer)).toContain('Ship today');
+      expect(brief(reviewer)).toContain('Wait. @Builder');
+      expect(brief(reviewer)).not.toContain('Missing regression coverage.');
+    }
+    const synthesis = brief(f.seen.at(-1));
+    expect(synthesis.match(/Missing regression coverage/g)).toHaveLength(1);
+    expect(synthesis).not.toContain('NO_CHANGE');
+    expect(view.rounds[2]?.answers).toMatchObject([
+      {
+        text: 'Wait for tests.',
+        verification: {
+          evidence: [{ source: 'log.txt', quote: 'Build passed.' }],
+          dissent: ['Ship today'],
+          unverified: ['Test outcome', 'All tests passed.'],
+        },
+      },
+    ]);
+    expect(await send(f)).toMatchObject({ ok: true });
+    expect(await f.send(request.commandId, request.text)).toMatchObject({ error: 'conflict' });
+    expect(f.seen).toHaveLength(7);
+  });
+
+  it('keeps ordinary synthesis separate from minutes and verification', async () => {
+    const f = await fixture();
+    await f.meetings.send(f.sessionId, {
+      ...request,
+      attachments: [],
+      collaboration: 'synthesize',
+    });
+    await f.meetings.idle(f.sessionId);
+    const view = await viewOf(f);
+    expect(view.rounds.at(-1)?.answers).toMatchObject([{ text: 'Secretary answers' }]);
+    expect(view.rounds.at(-1)?.answers[0]).not.toHaveProperty('verification');
+    expect(view.minutes).toEqual([]);
+  });
+
+  it('does not show malformed reports as verified or pass raw reports into later questions', async () => {
+    const f = await fixture({
+      reply: (input) => (input.role.name === 'Secretary' ? '{invalid report}' : 'Draft only'),
+    });
+    await send(f);
+    await f.meetings.idle(f.sessionId);
+    expect((await viewOf(f)).rounds.at(-1)?.answers[0]).toMatchObject({
+      status: 'failed',
+      text: null,
+    });
+    await f.send('next', 'Anything else?', ['tester']);
+    await f.meetings.idle(f.sessionId);
+    expect(brief(f.seen.at(-1))).not.toMatch(/invalid report|Draft only/);
+  });
+
+  it('does not commission a review or a conclusion when every analysis fails', async () => {
+    const f = await fixture({
+      onStart: () => {
+        throw new Error('offline');
+      },
+    });
+    await send(f);
+    await f.meetings.idle(f.sessionId);
+    expect(f.seen).toHaveLength(3);
+    const result = (await viewOf(f)).rounds.at(-1);
+    expect(result?.active).toBe(false);
+    expect(result?.answers[0]?.status).toBe('not_started');
+  });
+
+  it('stops a review by the original question ID even after analysis completes', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const f = await fixture({
+      onStart: (input) => (input.role.prompt.includes('NO_CHANGE') ? held : undefined),
+    });
+    try {
+      await send(f);
+      await vi.waitFor(() => expect(f.seen).toHaveLength(6));
+      await f.meetings.stop(f.sessionId, (await viewOf(f)).rounds[0]!.roundId);
+    } finally {
+      release();
+      await f.meetings.idle(f.sessionId);
+    }
+    expect(f.seen).toHaveLength(6);
+    expect((await viewOf(f)).rounds.at(-1)?.answers[0]?.status).toBe('stopped');
+  });
+
+  it('stopping analysis stops queued reviews and synthesis too', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const f = await fixture({ onStart: () => held });
+    try {
+      expect(await send(f)).toMatchObject({ ok: true });
+      await f.meetings.stop(f.sessionId, (await viewOf(f)).rounds[0]!.roundId);
+    } finally {
+      release();
+      await f.meetings.idle(f.sessionId);
+    }
+    expect(f.seen).toHaveLength(3);
+    expect((await viewOf(f)).rounds.every((round) => !round.active)).toBe(true);
+  });
+});
+
 it('broadcasts a blind message on one shared snapshot with selection disabled', async () => {
   const f = await fixture();
   expect(

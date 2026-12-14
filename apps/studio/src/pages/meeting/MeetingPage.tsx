@@ -56,7 +56,9 @@ type Answer = Round['answers'][number];
 
 const UNSETTLED = new Set(['waiting', 'running']);
 const sealed = (round: Round) =>
-  Boolean(round.blind) && round.answers.some((answer) => UNSETTLED.has(answer.status));
+  Boolean(round.blind) &&
+  round.kind !== 'synthesis' &&
+  round.answers.some((answer) => UNSETTLED.has(answer.status));
 const nextFrame = (work: () => void) => requestAnimationFrame(work);
 
 export function MeetingPage({
@@ -174,6 +176,17 @@ export function MeetingPage({
   };
   const showAnswer = (ref: MeetingAnswerReference) => {
     const round = view?.rounds.find((item) => item.roundId === ref.roundId);
+    if (round?.collaboration) {
+      const target = view?.rounds.find(
+        (item) =>
+          item.kind === 'synthesis' &&
+          item.basedOnRoundId === (round.basedOnRoundId ?? round.roundId),
+      );
+      if (target) {
+        bringChat(`${target.roundId}:result`, `[data-team-result="${CSS.escape(target.roundId)}"]`);
+        return;
+      }
+    }
     bringChat(
       `${ref.roundId}:${round?.blind ? 'blind' : ref.participantId}`,
       `[data-meeting-answer="${CSS.escape(`${ref.roundId}:${ref.participantId}`)}"]`,
@@ -280,7 +293,11 @@ export function MeetingPage({
     <AnswerCard
       answer={answer}
       stopped={round.stoppedAt !== null}
-      name={nameOf(view.config, answer.participantId, t('secretary'))}
+      name={
+        round.kind === 'synthesis'
+          ? tb('jointAnswer')
+          : nameOf(view.config, answer.participantId, t('secretary'))
+      }
       anchor={`${round.roundId}:${answer.participantId}`}
       embedded={embedded}
       onOpenFile={folder.access === 'direct' || folder.access === 'copy' ? setOpenFile : undefined}
@@ -303,6 +320,34 @@ export function MeetingPage({
       const started = round.answers.flatMap((answer, n) =>
         startedAnswer(answer) ? [{ answer, order: answerOrder(round, index, answer, n) }] : [],
       );
+      if (round.kind === 'synthesis') {
+        if (round.active || round.stoppedAt || round.budgetLimit) return [];
+        const result = started[0];
+        const partial = view.rounds.some(
+          (item) =>
+            (item.roundId === round.basedOnRoundId ||
+              (item.kind === 'review' && item.basedOnRoundId === round.basedOnRoundId)) &&
+            item.answers.some((answer) => answer.status !== 'answered' || !answer.text?.trim()),
+        );
+        return [
+          {
+            id: `${round.roundId}:result`,
+            order: result?.order ?? roundOrder(round, index) + 0.5,
+            content: (
+              <div data-team-result={round.roundId} tabIndex={-1}>
+                {result && partial ? (
+                  <p className="text-caption text-warning">{tb('partialReview')}</p>
+                ) : null}
+                {result ? (
+                  answerCard(round, result.answer, false)
+                ) : (
+                  <p className="chat-turn text-caption text-muted-foreground">{tb('incomplete')}</p>
+                )}
+              </div>
+            ),
+          },
+        ];
+      }
       const hidden = sealed(round);
       const notes = hidden ? undefined : trail.rounds.get(round.roundId);
       const noted =
@@ -322,29 +367,31 @@ export function MeetingPage({
                 ),
               },
             ]),
-        ...(round.blind
-          ? started.length
-            ? [
-                {
-                  id: `${round.roundId}:blind`,
-                  order: Math.min(...started.map((item) => item.order)),
-                  content: (
-                    <BlindDeck
-                      answers={hidden ? round.answers : started.map((item) => item.answer)}
-                      sealed={hidden}
-                      nameOf={(id) => nameOf(view.config, id, t('secretary'))}
-                    >
-                      {(answer) => answerCard(round, answer, true)}
-                    </BlindDeck>
-                  ),
-                },
-              ]
-            : []
-          : started.map(({ answer, order }) => ({
-              id: `${round.roundId}:${answer.participantId}`,
-              order,
-              content: answerCard(round, answer, false),
-            }))),
+        ...(round.collaboration
+          ? []
+          : round.blind
+            ? started.length
+              ? [
+                  {
+                    id: `${round.roundId}:blind`,
+                    order: Math.min(...started.map((item) => item.order)),
+                    content: (
+                      <BlindDeck
+                        answers={hidden ? round.answers : started.map((item) => item.answer)}
+                        sealed={hidden}
+                        nameOf={(id) => nameOf(view.config, id, t('secretary'))}
+                      >
+                        {(answer) => answerCard(round, answer, true)}
+                      </BlindDeck>
+                    ),
+                  },
+                ]
+              : []
+            : started.map(({ answer, order }) => ({
+                id: `${round.roundId}:${answer.participantId}`,
+                order,
+                content: answerCard(round, answer, false),
+              }))),
         ...(notes && noted
           ? [
               {
