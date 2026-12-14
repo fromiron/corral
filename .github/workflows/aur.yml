@@ -1,0 +1,62 @@
+name: Publish AUR
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        required: true
+        type: string
+        description: Published Corral release tag
+permissions:
+  contents: read
+concurrency: corral-desktop-bin
+jobs:
+  publish:
+    if: github.repository == 'fromiron/corral' && (github.event_name == 'release' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-24.04
+    environment: aur
+    timeout-minutes: 20
+    env:
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Build from public release assets
+        run: |
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]] || exit 1
+          git clone https://aur.archlinux.org/corral-desktop-bin.git aur
+          previous=''
+          if test -f aur/.SRCINFO; then
+            previous=$(awk '$1=="pkgver" {print $3; exit}' aur/.SRCINFO)
+            test -n "$previous"
+          fi
+          mkdir pkg
+          cp apps/desktop/aur/{PKGBUILD,corral.desktop} tools/release/aur.sh pkg/
+          cd pkg
+          base="https://github.com/fromiron/corral/releases/download/$TAG"
+          curl -fsSLO "$base/Corral-${TAG#v}-x86_64.AppImage"
+          curl -fsSLO "$base/SHA256SUMS.txt"
+          curl -fsSL "https://raw.githubusercontent.com/fromiron/corral/$TAG/LICENSE" -o "LICENSE-$TAG"
+          docker run --rm --network none -v "$PWD:/pkg" -w /pkg \
+            archlinux:base-devel@sha256:4ae23828f35c51930f5c86bb48832100e371907cd9762bd1a1ff5dcee6dae062 \
+            bash -ec 'useradd -m -u "$(stat -c %u .)" builder; runuser -u builder -- bash aur.sh "$@"' -- "$TAG" "$previous"
+      - name: Push package metadata
+        if: hashFiles('pkg/.SRCINFO') != ''
+        env:
+          KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          test -n "$KEY"
+          install -d -m 700 ~/.ssh
+          echo 'aur.archlinux.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuBKrPzbawxA/k2g6NcyV5jmqwJ2s+zpgZGZ7tpLIcN' >> ~/.ssh/known_hosts
+          eval "$(ssh-agent -s)"
+          trap 'ssh-agent -k >/dev/null' EXIT
+          ssh-add - <<< "$KEY"
+          unset KEY
+          cp pkg/{PKGBUILD,.SRCINFO,corral.desktop} aur/
+          cd aur
+          git add PKGBUILD .SRCINFO corral.desktop
+          git -c user.name=Corral -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Release $TAG"
+          git push ssh://aur@aur.archlinux.org/corral-desktop-bin.git HEAD:refs/heads/master

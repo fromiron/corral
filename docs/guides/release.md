@@ -94,9 +94,8 @@ node apps/desktop/scripts/update-manifest.ts "$artifact_dir" "$version" "$storag
 
 ## AUR 패키지
 
-Arch Linux용 `corral-desktop-bin`은 Publish한 릴리스의 AppImage를 내려받아 설치한다. 패키지 파일은 [`apps/desktop/aur`](../../apps/desktop/aur/PKGBUILD)에 있고, 같은 파일을 AUR 저장소 `ssh://aur@aur.archlinux.org/corral-desktop-bin.git`에도 올린다. 릴리스를 Publish한 뒤 순서대로 갱신한다.
+[Publish AUR](../../.github/workflows/aur.yml)는 GitHub 릴리스를 공개할 때 사전 릴리스를 포함해 `corral-desktop-bin`을 갱신한다. 태그 push와 draft 생성만으로는 실행하지 않는다. 실패한 경우 main에서 워크플로를 수동 실행하고 공개된 태그를 입력한다.
 
-1. `PKGBUILD`의 `_tag`를 새 태그로, `pkgver`를 태그에서 `v`와 `-`를 뺀 값(`v0.0.1-alpha.1` → `0.0.1alpha.1`)으로, `pkgrel`을 1로 바꾼다.
-2. `updpkgsums`(pacman-contrib)로 sha256을 갱신한다. AppImage 값이 릴리스의 `SHA256SUMS.txt`와 같은지 확인한다.
-3. `makepkg -f`로 빌드한다. `makepkg --printsrcinfo > .SRCINFO`로 `.SRCINFO`를 다시 만든다.
-4. 이 저장소에 커밋한 뒤 `PKGBUILD`, `.SRCINFO`, `corral.desktop`을 AUR 저장소에 push한다.
+main의 [패키지 템플릿](../../apps/desktop/aur/PKGBUILD)을 임시 디렉터리에 복사한다. 공개 AppImage와 SHA256SUMS.txt를 대조하고 해당 태그의 LICENSE와 데스크톱 파일의 해시를 계산한다. Arch에서 패키지를 빌드하고 .SRCINFO를 생성한다. 같은 버전이나 이전 버전은 건너뛴다. 생성된 PKGBUILD, .SRCINFO, corral.desktop만 AUR master에 push한다. 원본 템플릿은 변경하지 않는다.
+
+GitHub 환경 `aur`에서 main 브랜치와 v* 태그만 허용한다. 전용 SSH 개인키는 환경 secret `AUR_SSH_PRIVATE_KEY`에, 공개키는 AUR 관리 계정에 등록한다. 호스트 키 교체 시 [AUR](https://aur.archlinux.org/)의 Ed25519 지문을 확인하고 워크플로를 갱신한다.
