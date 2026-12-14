@@ -4,7 +4,12 @@ import { useId } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { useExternalAgents } from './automation.ts';
-import { agentReasoning, externalCatalogModels, useObservedWords } from './externalModelOptions.ts';
+import {
+  agentReasoning,
+  externalCatalogModels,
+  registryForMissingPreset,
+  useObservedWords,
+} from './externalModelOptions.ts';
 
 export const CORRAL_RUNNER = 'corral';
 const AGENT_DEFAULT = '__agent_default';
@@ -26,7 +31,11 @@ export function RunBySetting({
   const noteId = useId();
   const { automation } = useServices();
   const read = useExternalAgents();
-  const agents = read.value?.agents ?? [];
+  const registered = read.value?.agents ?? [];
+  const agents = registered.filter(
+    (agent) =>
+      agent.agentId === role.externalAgentId || !registryForMissingPreset(agent, registered),
+  );
   if (!automation || (!agents.length && !role.externalAgentId)) return null;
   const selected = agents.find((agent) => agent.agentId === role.externalAgentId);
   const missing = role.externalAgentId && !selected ? role.externalAgentId : null;
