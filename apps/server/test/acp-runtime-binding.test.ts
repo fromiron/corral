@@ -309,6 +309,129 @@ it('keeps each blind reply and secretary action in a separate read-only ACP sess
   ).toMatchObject({ count: 0 });
 });
 
+async function participantMeeting(agentId: string) {
+  const post = async (path: string, data: unknown) => {
+    const response = await f.request(path, { method: 'POST', body: JSON.stringify(data) });
+    expect(response.ok).toBe(true);
+    return response.json();
+  };
+  const { session } = await post('/sessions', {
+    projectId: 'default',
+    title: 'Shared agent',
+    meeting: {
+      version: 1,
+      participants: ['north', 'south'].map((name) => ({
+        participantId: name,
+        name,
+        ...(name === 'north' ? { aliases: ['hang'] } : {}),
+        modelProfile: 'same-model',
+        externalAgent: { agentId },
+        prompt: `Use the record.\n@say answer-${name}`,
+      })),
+      secretary: { modelProfile: 'model-a' },
+    },
+  });
+  const path = `/sessions/${session.sessionId}/meeting`;
+  const read = async () => (await (await f.request(path)).json()) as MeetingView;
+  await post(`${path}/board`, {
+    commandId: 'pause_notes',
+    expectedRevision: (await read()).revision,
+    action: { kind: 'set_live_notes', paused: true },
+  });
+  const send = (commandId: string, text: string, seat = 'north') =>
+    post(`${path}/rounds`, {
+      kind: 'message',
+      commandId,
+      text,
+      mode: 'live',
+      ...(seat === 'blind' ? { blind: true } : { mentions: [seat] }),
+    });
+  const answered = async (commandId: string, text: string, seat = 'north') => {
+    await send(commandId, text, seat);
+    await vi.waitFor(async () => {
+      const last = (await read()).rounds.at(-1);
+      expect(last?.answers.map((answer) => answer.status)).toEqual(
+        seat === 'blind' ? ['answered', 'answered'] : ['answered'],
+      );
+    }, wait);
+  };
+  const stop = async () => {
+    const id = (await read()).rounds.at(-1)?.roundId;
+    expect(id).toBeDefined();
+    await post(`${path}/rounds/${id}/stop`, {});
+    await vi.waitFor(async () => {
+      expect((await read()).rounds.at(-1)?.answers[0]?.status).toBe('stopped');
+    }, wait);
+  };
+  return { send, answered, stop, prompts: () => f.log().filter((e) => e.event === 'prompt') };
+}
+
+it('keeps ordinary ACP sessions per seat across blind rounds and reloads only unseen posts after restart', async () => {
+  vi.stubEnv('ACP_FIXTURE_CAPS', 'v2');
+  const { agentId } = await f.registerFixture();
+  const { answered, prompts } = await participantMeeting(agentId);
+  await answered('first', 'opening-marker');
+  await answered('other', 'other-marker', 'south');
+  await answered('sealed', 'blind-marker', 'blind');
+  await answered('back', 'follow-up-marker');
+  await answered('back', 'follow-up-marker');
+  await answered('other_back', 'other-follow-up', 'south');
+  const turns = prompts();
+  expect(turns).toHaveLength(6);
+  expect(new Set(turns.slice(0, 4).map((turn) => turn.sessionId)).size).toBe(4);
+  expect(turns[4]?.sessionId).toBe(turns[0]?.sessionId);
+  expect(turns[5]?.sessionId).toBe(turns[1]?.sessionId);
+  expect(turns[4]?.text).not.toContain('opening-marker');
+  expect(turns[4]?.text).toContain('other-marker');
+  expect(turns[5]?.text).not.toContain('other-marker');
+  for (const turn of turns.slice(4)) {
+    expect(turn.text).toContain('blind-marker');
+    expect(turn.text).toContain('follow-up-marker');
+    expect(turn.text).toContain('[participantId=north]: final answer');
+    expect(turn.text).toContain('[participantId=south]: final answer');
+  }
+  await f.restart();
+  await answered('resumed', 'restart-marker');
+  const resumed = prompts().at(-1);
+  expect(resumed?.sessionId).toBe(turns[0]?.sessionId);
+  expect(resumed?.text).toContain('other-follow-up');
+  expect(resumed?.text).not.toContain('blind-marker');
+  expect(resumed?.text).not.toContain('[participantId=north]');
+});
+
+it('drops a cancelled ordinary ACP session and restores the full posted record on a fresh session', async () => {
+  vi.stubEnv('ACP_FIXTURE_MODES', 'read-only');
+  const { agentId } = await f.registerV1Fixture();
+  const { answered, prompts, send, stop } = await participantMeeting(agentId);
+  await answered('start_here', 'posted-marker');
+  await send('cancel_this', 'wait\n@hang');
+  await vi.waitFor(() => expect(prompts()).toHaveLength(2), wait);
+  await stop();
+  expect(prompts()[1]?.sessionId).toBe(prompts()[0]?.sessionId);
+  expect(prompts()[1]?.text).not.toContain('posted-marker');
+  await send('after_cancel', 'continue');
+  await vi.waitFor(() => expect(prompts()).toHaveLength(3), wait);
+  const fresh = prompts()[2];
+  expect(fresh?.sessionId).not.toBe(prompts()[0]?.sessionId);
+  expect(fresh?.text).toContain('posted-marker');
+  expect(fresh?.text).toContain('(no answer: stopped)');
+  await stop();
+});
+
+it('sends the full brief if an ordinary ACP session cannot resume after process expiry', async () => {
+  vi.stubEnv('ACP_FIXTURE_MODES', 'read-only');
+  const { agentId } = await f.registerV1Fixture();
+  const { answered, prompts } = await participantMeeting(agentId);
+  await answered('before_idle', 'first-marker');
+  const idle = f.idle.find((timer) => !timer.cancelled);
+  expect(idle).toBeDefined();
+  idle?.expire();
+  await answered('after_idle', 'next-marker');
+  expect(prompts()[1]?.sessionId).not.toBe(prompts()[0]?.sessionId);
+  expect(prompts()[1]?.text).toContain('first-marker');
+  expect(prompts()[1]?.text).toContain('[participantId=north]: answer-north');
+});
+
 it('stopping live notes cancels the ACP secretary and leaves the posted Pi reply alone', async () => {
   vi.stubEnv('ACP_FIXTURE_MODES', 'read-only');
   const { agentId } = await f.registerV1Fixture();
