@@ -2706,6 +2706,7 @@ export type ChangeScopeQuery =
   | { kind: 'branch'; baseRef: string };
 
 export interface FileChangeView {
+  commandWindow?: true;
   path: string;
   status: 'added' | 'modified' | 'deleted' | 'type_changed';
   additions: number | null;

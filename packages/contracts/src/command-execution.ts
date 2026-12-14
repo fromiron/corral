@@ -13,6 +13,16 @@ export const RunCommandArgs = z.strictObject({
   renewSecretEnvVars: SecretEnvSlots.optional(),
   reason: z.string().max(2000).optional(),
   command: z.string().min(1).max(32000),
+  gitArgs: z
+    .array(
+      z
+        .string()
+        .max(32000)
+        .refine((arg) => !arg.includes('\0')),
+    )
+    .min(1)
+    .max(30)
+    .optional(),
   shellId: ShellId.optional(),
   cwd: z.union([z.literal('.'), ResourcePath]).optional(),
   timeoutMs: z.int().min(1000).max(1800000).optional(),
@@ -28,6 +38,7 @@ export const CommandProposalArgs = z.union([
 ]);
 export const RegisteredPreviewService = RunCommandArgs.omit({
   mode: true,
+  gitArgs: true,
   requiredSecretEnvVars: true,
   renewSecretEnvVars: true,
   reason: true,

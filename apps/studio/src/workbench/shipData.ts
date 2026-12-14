@@ -26,6 +26,7 @@ interface Shipment {
   from: { head: string | null; indexHash: string };
   staged: string[];
   runHooks: boolean;
+  base?: string;
   skip: boolean;
   defaultBranch: boolean;
   link?: Link;
@@ -163,10 +164,21 @@ export function useShipChanges(sessionId: string, view: PullRequestView) {
 
   const preparePr = async (g: Shipment, head: string): Promise<OpenPullRequest> => {
     if (!g.request) {
+      if (!g.base) throw changed();
       const draft = await serverResult(
-        api?.pullRequestDraft(sessionId, { operationId: newId('prdraft'), via: 'one_click' }),
+        api?.pullRequestDraft(sessionId, {
+          operationId: newId('prdraft'),
+          base: g.base,
+          via: 'one_click',
+        }),
       );
-      if (draft.head.commit !== head || draft.head.branch !== g.branch || draft.base === g.branch)
+      if (
+        draft.head.commit !== head ||
+        draft.head.branch !== g.branch ||
+        draft.base === g.branch ||
+        draft.base !== g.base ||
+        draft.mergeBase === head
+      )
         throw changed();
       g.request = {
         operationId: g.ids.prId,
@@ -275,6 +287,7 @@ export function useShipChanges(sessionId: string, view: PullRequestView) {
     message: string,
     author: GitAuthor | undefined,
     runHooks: boolean,
+    base?: string,
   ) =>
     go(async () => {
       if (seen.target.kind !== 'session' || !seen.head.branch || seen.truncated) throw changed();
@@ -300,6 +313,7 @@ export function useShipChanges(sessionId: string, view: PullRequestView) {
       }
       const open =
         live.kind === 'open' && live.branch === seen.head.branch ? linkOf(live.pr) : null;
+      if (!def && !open && (!base || base === seen.head.branch)) throw changed();
       const g: Shipment = {
         ids:
           group &&
@@ -314,6 +328,7 @@ export function useShipChanges(sessionId: string, view: PullRequestView) {
         from: { head: seen.head.oid, indexHash: seen.indexHash },
         staged,
         runHooks,
+        ...(base ? { base } : {}),
         skip: def || !!open,
         defaultBranch: def,
         ...(open ? { link: open } : {}),

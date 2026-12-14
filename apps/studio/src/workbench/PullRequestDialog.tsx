@@ -16,13 +16,13 @@ import {
   fontWeights,
   InputField,
   InputGroup,
-  Select,
   shortTree,
   Textarea,
 } from '@corral/react/components';
 import { type ReactNode, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
+import { GitBranchPicker } from './GitBranchPicker.tsx';
 import { PullRequestCaptures, uploadable } from './PullRequestCaptures.tsx';
 import { hasProofSection, useImageReason } from './pullRequestImages.ts';
 import { WORKSPACE_CHANGED } from './workspaceEvents.ts';
@@ -37,7 +37,7 @@ interface DialogState {
   base: string;
   options: readonly PullRequestBaseOption[] | null;
   controller: AbortController;
-  drafting: AbortController;
+  drafting: AbortController | null;
   draftedBy: AbortController | null;
   operationId: string;
   pushOperationId: string;
@@ -185,12 +185,7 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
   const { workspaces } = useServices();
   const [dialog, setDialog] = useState<DialogState | null>(null);
 
-  const requestDraft = (
-    controller: AbortController,
-    drafting: AbortController,
-    base: string,
-    into: string,
-  ) => {
+  const requestDraft = (controller: AbortController, drafting: AbortController, base: string) => {
     if (!workspaces) return;
     controller.signal.addEventListener('abort', () => drafting.abort(), { once: true });
     const mine = (current: DialogState | null) =>
@@ -198,7 +193,7 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
     workspaces
       .pullRequestDraft(
         sessionId,
-        { operationId: newId('pr_draft'), via: 'dialog', ...(base === into ? {} : { base }) },
+        { operationId: newId('pr_draft'), via: 'dialog', base },
         drafting.signal,
       )
       .then(
@@ -235,15 +230,13 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
     options?: readonly PullRequestBaseOption[],
   ) => {
     if (!workspaces) return;
-    const controller = new AbortController();
-    const drafting = new AbortController();
     setDialog({
       action,
       into,
-      base: into.base,
+      base: '',
       options: options ?? null,
-      controller,
-      drafting,
+      controller: new AbortController(),
+      drafting: null,
       draftedBy: null,
       operationId: newId('pr'),
       pushOperationId: newId('git'),
@@ -252,16 +245,15 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
       body: '',
       edited: false,
       upload: false,
-      phase: 'drafting',
+      phase: 'ready',
       error: null,
       recheck: null,
     });
-    requestDraft(controller, drafting, into.base, into.base);
   };
   const chooseBase = (base: string) => {
     const current = dialog;
     if (!current || base === current.base) return;
-    current.drafting.abort();
+    current.drafting?.abort();
     const drafting = new AbortController();
     setDialog((value) =>
       value?.controller === current.controller
@@ -277,7 +269,7 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
           }
         : value,
     );
-    requestDraft(current.controller, drafting, base, current.into.base);
+    requestDraft(current.controller, drafting, base);
   };
   const close = () => {
     dialog?.controller.abort();
@@ -285,7 +277,16 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
   };
   const submit = async () => {
     const current = dialog;
-    if (!workspaces || !current?.draft || !current.title.trim()) return;
+    if (
+      !workspaces ||
+      !current?.draft ||
+      !current.title.trim() ||
+      current.phase !== 'ready' ||
+      current.draftedBy !== current.drafting ||
+      current.draft.base !== current.base ||
+      current.draft.mergeBase === current.draft.head.commit
+    )
+      return;
     const draft = current.draft;
     const images = draft.proofImages;
     const where = {
@@ -465,27 +466,28 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
                 base={dialog.base}
                 head={dialog.into.branch}
                 chooser={
-                  dialog.options ? (
-                    <Select
-                      id="pull-request-base"
-                      label={t('dialog.base')}
-                      value={dialog.base}
-                      onValueChange={chooseBase}
-                      disabled={busy}
-                      className="w-64 max-w-full"
-                      options={dialog.options.map((option) => ({
-                        value: option.branch,
-                        label: <span className="font-mono">{option.branch}</span>,
-                        hint: option.parent
-                          ? t('dialog.baseParent', { title: option.parent.title })
-                          : t('dialog.baseDefault'),
-                      }))}
-                    />
-                  ) : (
-                    <span className="font-mono">{dialog.base}</span>
-                  )
+                  <GitBranchPicker
+                    key={dialog.into.branch}
+                    scope={{ kind: 'session', id: sessionId }}
+                    value={dialog.base}
+                    onChange={chooseBase}
+                    disabled={busy}
+                    pr={{
+                      id: 'pull-request-base',
+                      head: dialog.into.branch,
+                      defaultBranch: dialog.into.base,
+                      options: dialog.options ?? [],
+                    }}
+                  />
                 }
               />
+            ) : null}
+            {dialog?.draft &&
+            dialog.draftedBy === dialog.drafting &&
+            dialog.draft.mergeBase === dialog.draft.head.commit ? (
+              <p role="alert" className="m-0 text-caption text-warning">
+                {t('dialog.noCommits', { base: dialog.base })}
+              </p>
             ) : null}
             <InputGroup className="w-full">
               <InputField
@@ -493,6 +495,7 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
                 label={t('dialog.titleLabel')}
                 id="pull-request-title"
                 name="pull-request-title"
+                disabled={!dialog?.base}
                 value={dialog?.title ?? ''}
                 placeholder={dialog?.phase === 'drafting' ? t('dialog.drafting') : undefined}
                 onChange={(title) =>
@@ -511,6 +514,7 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
             <Textarea
               id="pull-request-body"
               name="pull-request-body"
+              disabled={!dialog?.base}
               rows={10}
               value={dialog?.body ?? ''}
               placeholder={dialog?.phase === 'drafting' ? t('dialog.drafting') : undefined}
@@ -555,6 +559,7 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
                 !dialog?.draft ||
                 dialog.draftedBy !== dialog.drafting ||
                 dialog.draft.base !== dialog.base ||
+                dialog.draft.mergeBase === dialog.draft.head.commit ||
                 !dialog.title.trim() ||
                 busy
               }

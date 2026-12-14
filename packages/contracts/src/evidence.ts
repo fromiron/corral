@@ -85,6 +85,7 @@ export interface EvidenceSink {
 export interface EvidenceCommand {
   operationId: string;
   program: string;
+  action?: string;
   exitCode: number | null;
   durationMs: number | null;
   changedFiles: number;
@@ -115,6 +116,7 @@ export interface RunEvidence {
     commands: number | null;
   };
   reads: EvidenceRead[];
+  toolPaths?: { toolCallId: string; path: string }[];
   commands: EvidenceCommand[];
   retention: { tierB: 'kept' | 'released'; releasedAt: string | null };
 }

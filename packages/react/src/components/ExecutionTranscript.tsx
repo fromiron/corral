@@ -29,6 +29,7 @@ import {
   cn,
   fontWeights,
   type ToolCall,
+  ToolCallCard,
   ToolCallGroup,
   type ToolCallLabels,
 } from './index.ts';
@@ -296,6 +297,7 @@ interface ToolGroupProps {
   /** Current owner state for unfinished calls; finished/error observations stay unchanged. */
   activityState?: ActivityState | undefined;
   ownBasis?: boolean;
+  detailsOnly?: boolean;
   result?: ((ref: string) => ReactNode | null | undefined) | undefined;
   callChanges?: ((toolCallId: string) => number) | undefined;
   onOpenCall?: ((toolCallId: string) => void) | undefined;
@@ -416,6 +418,8 @@ export function ExecutionToolGroup(props: ToolGroupProps) {
   const { tools, activityState, defaultOpenIds, body } = props;
   const labels = useToolLabels();
   const calls = useToolCalls(props);
+  if (props.detailsOnly && calls.length === 1 && calls[0])
+    return <ToolCallCard call={calls[0]} labels={labels} variant="details" />;
   return (
     <ToolCallGroup
       calls={calls}

@@ -140,11 +140,11 @@ async function setup(branch = 'feature', unknown = false, insideChip = false) {
       result: { kind: 'applied', head, commit: head },
     };
   });
-  const draft = vi.fn(async () => ({
+  const draft = vi.fn(async (_sessionId: string, input: { base?: string }) => ({
     title: 'Ship',
     body: 'Generated body',
     head: { branch, commit: B },
-    base: 'main',
+    base: input.base ?? 'main',
     mergeBase: A,
     repository: 'acme/widget',
     blockDigest: 'd'.repeat(64),
@@ -176,6 +176,15 @@ async function setup(branch = 'feature', unknown = false, insideChip = false) {
     mode: 'server',
     workspaces: {
       gitStatus,
+      gitRefs: async () => ({
+        refs: [
+          'refs/heads/local-only',
+          'refs/remotes/origin/feature',
+          'refs/remotes/origin/develop',
+          'refs/remotes/elsewhere/develop',
+        ].map((ref) => ({ ref, commit: A })),
+        nextOffset: null,
+      }),
       gitChange,
       gitShipProgress: read,
       checkPullRequestPush: destination,
@@ -228,10 +237,38 @@ async function setup(branch = 'feature', unknown = false, insideChip = false) {
   };
 }
 
+async function selectBase(branch: string) {
+  await vi.waitFor(() => expect(document.getElementById('ship-pr-base')).toBeTruthy());
+  await act(async () => document.getElementById('ship-pr-base')?.click());
+  const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+  const chosen = () => options().find((option) => option.textContent?.startsWith(branch));
+  await vi.waitFor(() => expect(chosen()).toBeDefined());
+  expect(
+    options().some((option) => /local-only|feature|elsewhere/.test(option.textContent ?? '')),
+  ).toBe(false);
+  await act(async () => chosen()?.click());
+}
+
+it('waits for an explicit PR target and pins the same choice through draft, push, open and retry', async () => {
+  const f = await setup();
+  await vi.waitFor(() => expect(button('Commit, push and open PR')?.disabled).toBe(true));
+  expect(f.gitChange).not.toHaveBeenCalled();
+  await selectBase('develop');
+  await click('Commit, push and open PR');
+  for (const call of [f.draft, f.destination, f.open])
+    expect(call).toHaveBeenCalledWith('session', expect.objectContaining({ base: 'develop' }));
+  f.recover();
+  await f.remount();
+  await click('Retry opening PR');
+  expect(f.open.mock.calls[1]?.[1].base).toBe('develop');
+  expect(f.gitChange).toHaveBeenCalledTimes(2);
+});
+
 it('shows the staged set, restores receipts on reopen and retries only the original PR request without publishing images', async () => {
   const f = await setup();
   await vi.waitFor(() => expect(document.body.textContent).toContain('kept.ts'));
   expect(document.body.textContent).not.toContain('private.txt');
+  await selectBase('main');
   await click('Commit, push and open PR');
   expect(f.gitChange.mock.calls.map(([, c]) => c.kind)).toEqual(['commit', 'push']);
   expect(f.gitChange.mock.calls[0]?.[1]).toMatchObject({
@@ -269,6 +306,7 @@ it('asks once before pushing the default branch and records the skipped PR step'
 
 it('checks the remote PR on an unknown result without resending it', async () => {
   const f = await setup('feature', true);
+  await selectBase('main');
   await click('Commit, push and open PR');
   f.observe();
   await click('Check PR');
@@ -303,6 +341,7 @@ it('uses the existing PR after pushing and leaves the commit message editable if
 it('keeps the commit and sends no push when the existing PR destination check refuses the reviewed repository', async () => {
   const f = await setup();
   f.destination.mockRejectedValueOnce(new ApiError(409, 'REVISION_CONFLICT', 'repository changed'));
+  await selectBase('main');
   await click('Commit, push and open PR');
   expect(f.gitChange.mock.calls.map(([, c]) => c.kind)).toEqual(['commit']);
   expect(f.open).not.toHaveBeenCalled();
@@ -316,6 +355,7 @@ it('continues at push after a lost commit response is confirmed by its receipt',
     await accepted(id, cmd);
     throw new TypeError('connection lost');
   });
+  await selectBase('main');
   await click('Commit, push and open PR');
   await click('Check status');
   expect(button('Check status')).toBeUndefined();

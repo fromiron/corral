@@ -210,6 +210,7 @@ it('counts reads and failed commands while the run goes and keeps the reads out 
       {
         operationId: `op_${runId}`,
         program: 'pnpm',
+        action: 'test',
         exitCode: 3,
         durationMs: 2000,
         changedFiles: 0,
@@ -222,6 +223,43 @@ it('counts reads and failed commands while the run goes and keeps the reads out 
   const archive = await s.post(`${s.api()}/runs/${runId}/export`, {});
   expect(archive.status).toBe(200);
   expect(await archive.text()).not.toContain('PRIVATE_READ_PATH');
+});
+
+it('lists each file call in the local work log, including repeat reads, without disclosing other arguments', async () => {
+  const s = await serve(async (_input, host) => {
+    await host.invokeTool({ name: 'read_file', args: { path: 'PRIVATE_READ_PATH.txt' } });
+    await host.invokeTool({ name: 'read_file', args: { path: 'PRIVATE_READ_PATH.txt' } });
+    return answer(host);
+  });
+  const id = await s.start();
+  await s.ended(id);
+  const calls = Object.values(s.server.coordinator.getSnapshot(id).projection.toolCalls).filter(
+    (c) => c.name === 'read_file',
+  );
+  expect(calls).toHaveLength(2);
+  const [first, second] = calls;
+  assert(first && second);
+  await vi.waitFor(async () => {
+    const evidence = await s.evidence(id);
+    expect(evidence.toolPaths).toEqual(
+      calls.map(({ toolCallId }) => ({ toolCallId, path: 'PRIVATE_READ_PATH.txt' })),
+    );
+    expect(evidence.reads).toHaveLength(1);
+  }, wait);
+  s.db
+    .prepare('UPDATE run_tool_args SET args_json=? WHERE run_id=? AND tool_call_id=?')
+    .run(
+      JSON.stringify({ path: '/home/private/secret.txt', text: 'PRIVATE_BODY' }),
+      id,
+      first.toolCallId,
+    );
+  const local = await s.evidence(id);
+  expect(local.toolPaths).toEqual([
+    { toolCallId: second.toolCallId, path: 'PRIVATE_READ_PATH.txt' },
+  ]);
+  expect(JSON.stringify(local)).not.toMatch(/secret\.txt|PRIVATE_BODY/);
+  const archive = await s.post(`${s.api()}/runs/${id}/export`, {});
+  expect(await archive.text()).not.toMatch(/PRIVATE_READ_PATH|PRIVATE_BODY/);
 });
 
 it('reads a run cut by a restart as unavailable, never as an empty list', async () => {

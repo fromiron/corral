@@ -190,6 +190,7 @@ async function mount({
   search: initial = {},
   files = ['README.md'],
   provenance = {} as Record<string, string>,
+  duringCommand = [] as string[],
   reviewed = false,
   runs = [] as RunSummary[],
   groups = undefined as Record<string, { runs?: string[]; outside?: boolean }> | undefined,
@@ -297,6 +298,7 @@ async function mount({
         unavailable: null,
         files: copy.files.map((path) => ({
           ...file(path, provenance[path]),
+          ...(duringCommand.includes(path) ? { commandWindow: true } : {}),
           ...(statuses[path] ? { status: statuses[path] } : {}),
           ...(group && copy.groups
             ? {
@@ -844,8 +846,14 @@ it('while a comment is being written, adding it is the one primary action', asyn
 it('marks only files not left as Corral wrote them, each source in its own words, with a tooltip that names it', async () => {
   const view = await mount({
     search: { scope: 'session' },
-    files: ['corral.ts', 'outside.ts', 'mixed.ts', 'unknown.ts'],
-    provenance: { 'outside.ts': 'external_observed', 'mixed.ts': 'mixed', 'unknown.ts': 'unknown' },
+    files: ['corral.ts', 'outside.ts', 'mixed.ts', 'unknown.ts', 'formatted.ts'],
+    duringCommand: ['formatted.ts'],
+    provenance: {
+      'outside.ts': 'external_observed',
+      'mixed.ts': 'mixed',
+      'unknown.ts': 'unknown',
+      'formatted.ts': 'mixed',
+    },
   });
   const badge = (path: string) =>
     [...(view.fileButton(path)?.querySelectorAll<HTMLElement>('[title]') ?? [])].find((node) =>
@@ -854,6 +862,8 @@ it('marks only files not left as Corral wrote them, each source in its own words
   expect(badge('corral.ts')).toBeUndefined();
   expect(badge('outside.ts')?.textContent).toBe('Files.provenanceMark.external_observed');
   expect(badge('mixed.ts')?.textContent).toBe('Files.provenanceMark.mixed');
+  expect(badge('formatted.ts')?.textContent).toBe('Files.provenanceMark.commandWindow');
+  expect(badge('formatted.ts')?.getAttribute('title')).toBe('Files.provenance.commandWindow');
   expect(badge('outside.ts')?.textContent).not.toBe(badge('mixed.ts')?.textContent);
   expect(badge('outside.ts')?.getAttribute('title')).toBe('Files.provenance.external_observed');
   expect(badge('mixed.ts')?.getAttribute('title')).toBe('Files.provenance.mixed');

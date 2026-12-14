@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -620,6 +621,126 @@ it('M2 advertises once only for a named ask and rejects the conversation scope',
   expect((await s.resolve(runId, card!, 'conversation')).error.code).toBe('SCHEMA_INVALID');
   expect(s.grants(runId)).toHaveLength(0);
   expect(await s.grantsIn(s.sessionId)).toEqual({ grants: [] });
+});
+
+it('requires fresh approval even in auto for the local Git identity and keeps the ordinary shell isolated', async () => {
+  const s = await fixture();
+  const run = await s.start(s.sessionId, { permissionMode: 'auto' });
+  const home = join(s.root, 'git-home');
+  mkdirSync(home);
+  writeFileSync(
+    join(home, '.gitconfig'),
+    '[user]\n  name = Local Author\n  email = local@example.test\n',
+  );
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('USERPROFILE', home);
+  vi.stubEnv('XDG_CONFIG_HOME', home);
+  try {
+    const request = { command: 'git', gitArgs: ['var', 'GIT_AUTHOR_IDENT'] };
+    const first = await s.begin(run, request);
+    assert(first.card);
+    expect(first.card.tool).toMatchObject({ purpose: 'tool', allowScopes: ['once'] });
+    expect(first.card.secretRequest).toBeUndefined();
+    expect((await s.resolve(run, first.card, 'conversation')).error.code).toBe('SCHEMA_INVALID');
+    expect(s.grants(run)).toHaveLength(0);
+    await s.resolve(run, first.card, 'once');
+    expect(await first.result).toMatchObject({
+      ok: true,
+      result: { exitCode: 0, output: { text: expect.stringContaining('Local Author') } },
+    });
+    const second = await s.begin(run, request);
+    assert(second.card);
+    expect(second.card.tool?.allowScopes).toEqual(['once']);
+    expect(second.card.approvalId).not.toBe(first.card.approvalId);
+    await s.resolve(run, second.card, 'once', 'reject');
+    expect(await second.result).toMatchObject({ ok: false });
+    expect(s.grants(run)).toHaveLength(1);
+    expect(await s.grantsIn(s.sessionId)).toEqual({ grants: [] });
+    const ordinary = await s.begin(run, { command: 'git config --global user.name' });
+    expect(ordinary.card).toBeNull();
+    expect(JSON.stringify(await ordinary.result)).not.toContain('Local Author');
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it.skipIf(process.platform === 'win32')(
+  'uses the existing gh login for one direct invocation, with literal arguments and no token prompt',
+  async () => {
+    const s = await fixture();
+    const run = await s.start(s.sessionId, { permissionMode: 'auto' });
+    const bin = join(s.root, 'bin');
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, 'gh'),
+      [
+        '#!/bin/sh',
+        'test "$GH_CONFIG_DIR" = "$HOME/config-gh" && test "$GH_PROMPT_DISABLED" = 1 || exit 3',
+        'test -z "$OPENAI_API_KEY$GITHUB_TOKEN$GH_TOKEN" || exit 4',
+        'printf "%s\\n" "$@"',
+      ].join('\n'),
+      { mode: 0o755 },
+    );
+    vi.stubEnv('PATH', bin + ':' + process.env.PATH);
+    vi.stubEnv('HOME', s.root);
+    vi.stubEnv('GH_CONFIG_DIR', join(s.root, 'config-gh'));
+    vi.stubEnv('OPENAI_API_KEY', 'not-a-real-key');
+    vi.stubEnv('GH_TOKEN', 'not-a-real-token');
+    try {
+      const args = ['pr', 'create', '--base', 'develop', '--title', 'Fix $(echo changed)'];
+      const call = await s.begin(run, { command: 'gh', gitArgs: args });
+      assert(call.card);
+      expect(call.card.tool).toMatchObject({ purpose: 'tool', allowScopes: ['once'] });
+      await s.resolve(run, call.card, 'once');
+      expect(await call.result).toMatchObject({
+        ok: true,
+        result: { exitCode: 0, output: { text: expect.stringContaining(args.join('\n')) } },
+      });
+      for (const gitArgs of [
+        ['auth', 'status'],
+        ['api', 'user', '--jq', '.login'],
+      ]) {
+        const inquiry = await s.begin(run, { command: 'gh', gitArgs });
+        assert(inquiry.card);
+        expect(inquiry.card.tool).toMatchObject({ purpose: 'tool', allowScopes: ['once'] });
+        await s.resolve(run, inquiry.card, 'once');
+        expect(await inquiry.result).toMatchObject({
+          ok: true,
+          result: { exitCode: 0, output: { text: expect.stringContaining(gitArgs.join('\n')) } },
+        });
+      }
+      const moved = await s.begin(run, { command: 'gh', gitArgs: ['repo', 'view'] });
+      assert(moved.card);
+      vi.stubEnv('GH_CONFIG_DIR', join(s.root, 'different-account'));
+      await s.resolve(run, moved.card, 'once');
+      expect(await moved.result).toMatchObject({ ok: false });
+      expect(s.grants(run)).toHaveLength(3);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+);
+
+it('refuses GitHub token prompts for gh and unsupported uses of the login before asking or running', async () => {
+  const s = await fixture();
+  const run = await s.start(s.sessionId, { permissionMode: 'auto' });
+  for (const request of [
+    { command: 'gh repo view && gh pr list', requiredSecretEnvVars: ['GH_TOKEN'] },
+    { command: 'git push', requiredSecretEnvVars: ['GITHUB_TOKEN'] },
+    { command: 'gh', gitArgs: ['auth', 'token'] },
+    { command: 'gh', gitArgs: ['auth', 'status', '--show-token'] },
+    { command: 'gh', gitArgs: ['api', 'user', '--jq', '.login', '--method', 'PATCH'] },
+    { command: 'gh', gitArgs: ['pr', 'create', '--fill'] },
+    { command: 'git', gitArgs: ['credential', 'fill'] },
+    { command: 'git', gitArgs: ['push'], mode: 'service' },
+    { command: 'git', gitArgs: ['push'], requiredSecretEnvVars: ['EXAMPLE'] },
+    { command: 'sh', gitArgs: ['-c', 'echo wrong'] },
+  ]) {
+    const call = await s.begin(run, request);
+    expect(call.card).toBeNull();
+    expect(await call.result).toMatchObject({ ok: false });
+  }
+  expect(s.grants(run)).toHaveLength(0);
 });
 
 it('M2 keeps a secret request one-use even with a conversation grant for its command', async () => {

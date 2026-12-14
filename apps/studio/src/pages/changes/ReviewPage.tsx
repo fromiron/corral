@@ -616,7 +616,7 @@ export function ReviewContent({
   const shownFile = listed.find((f) => f.path === selected);
   const headMark =
     !wide && listFolded && shownFile && shownFile.provenance !== 'managed_agent' ? (
-      <ChangeOriginMark provenance={shownFile.provenance} />
+      <ChangeOriginMark provenance={shownFile.provenance} commandWindow={shownFile.commandWindow} />
     ) : undefined;
   const active = runs.some((run) => !TERMINAL_RUN_STATUSES.has(run.status));
   const drafts = comments.filter((comment) => comment.state === 'draft').length;

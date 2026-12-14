@@ -36,6 +36,7 @@ import {
   type WorkSession,
 } from '@corral/core';
 import { git, gitText } from '../files/git.ts';
+import { resolveGitBranch } from '../files/user-git-refs.ts';
 import { checkFailed, checkRunning, currentChecks } from './checks.ts';
 import {
   decisionSection,
@@ -106,10 +107,20 @@ export interface PullRequestDraftInput {
   diff: string;
 }
 
+interface CopyStart {
+  createdBranch?: string | null;
+  baseCommit?: string;
+}
+function atStart(copy: CopyStart, branch: string, head: string) {
+  return copy.createdBranch === branch && copy.baseCommit === head;
+}
+
 export interface PullRequestDeps {
   reviewSession?(id: string): WorkSession | null;
   reviewView?(session: WorkSession, remote: boolean): Promise<PullRequestView>;
-  copyOf(sessionId: string): { worktree: string; root: string; copyGeneration: number } | null;
+  copyOf(
+    sessionId: string,
+  ): (CopyStart & { worktree: string; root: string; copyGeneration: number }) | null;
   gh: GhRunner;
   draft(
     input: PullRequestDraftInput,
@@ -259,7 +270,7 @@ const latestOf = (prs: readonly RawPr[]) =>
 const branchAt = (worktree: string) =>
   gitText(worktree, ['symbolic-ref', '--short', '-q', 'HEAD']).catch(() => '');
 
-interface Local extends PullRequestWatchContext {
+interface Local extends PullRequestWatchContext, CopyStart {
   worktree: string;
   root: string;
   baseRef: string | null;
@@ -336,7 +347,11 @@ export class PullRequestService {
     if ('kind' in before) return before;
     let local = before;
     const ahead = () =>
-      local.baseRef ? count(local.worktree, `${local.baseRef}..${local.head}`) : 1;
+      atStart(local, local.branch, local.head)
+        ? 0
+        : local.baseRef
+          ? count(local.worktree, `${local.baseRef}..${local.head}`)
+          : 1;
     let kept = readRemote ? undefined : this.remote.get(sessionId);
     if (
       !(
@@ -783,7 +798,10 @@ export class PullRequestService {
 
   private async offered(sessionId: string, local: Local, base: string | undefined) {
     if (base === undefined || base === local.base) return local;
-    if (!isGitBranchName(base)) return null;
+    if (!isGitBranchName(base) || base === local.branch) return null;
+    const ref = `refs/remotes/origin/${base}`;
+    if (await resolveGitBranch(local.worktree, ref).catch(() => null))
+      return { ...local, base, baseRef: ref };
     return (await this.baseChoices(sessionId, local)).some((choice) => choice.branch === base)
       ? this.against(local, base)
       : null;
@@ -1115,10 +1133,11 @@ export class PullRequestService {
     const head = await gitText(copy.worktree, ['rev-parse', 'HEAD']).catch(() => '');
     if (branch !== request.head.branch || head !== request.head.commit) return MOVED_BRANCH;
     const localDefault = await this.localDefaultBranch(copy.root);
-    if (localDefault === branch || request.base === branch) return MOVED_BRANCH;
+    if (localDefault === branch || request.base === branch || atStart(copy, branch, head))
+      return MOVED_BRANCH;
     if (!localDefault) {
       const remoteRef = `refs/remotes/origin/${request.base}`;
-      const hasRemote = await exists(copy.worktree, remoteRef);
+      const hasRemote = await resolveGitBranch(copy.worktree, remoteRef).catch(() => null);
       const found: Local = {
         ...copy,
         repo,
@@ -1132,6 +1151,7 @@ export class PullRequestService {
       );
       if (!hasRemote && !inStack)
         return conflict('base_unavailable', `${request.base} is not offered as the base`);
+      if (request.mergeBase === head) return MOVED_BRANCH;
       if ((await this.pinned(sessionId, found)).mergeBase !== request.mergeBase)
         return movedBase(request.base);
       return { ok: true };
@@ -1158,10 +1178,15 @@ export class PullRequestService {
     found: Local,
     request: PullRequestPushCheck,
   ): Promise<Local | Refusal> {
-    if (found.branch !== request.head.branch || found.head !== request.head.commit)
+    if (
+      found.branch !== request.head.branch ||
+      found.head !== request.head.commit ||
+      atStart(found, found.branch, found.head)
+    )
       return MOVED_BRANCH;
     const local = await this.offered(sessionId, found, request.base);
     if (!local) return conflict('base_unavailable', `${request.base} is not offered as the base`);
+    if (request.mergeBase === found.head) return MOVED_BRANCH;
     if ((await this.pinned(sessionId, local)).mergeBase !== request.mergeBase)
       return movedBase(request.base);
     return local;
