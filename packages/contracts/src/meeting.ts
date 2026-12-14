@@ -1,13 +1,21 @@
 import { z } from 'zod';
 import { ImageAttachments, TextAttachments } from './attachments.ts';
+import { AutoModelChoice } from './auto-team.ts';
 import { ResourcePath } from './harness.ts';
 import { Identifier } from './ids.ts';
+import { ReasoningPolicy } from './reasoning.ts';
 
 // a meeting is a group chat with optional roles. Legacy reply batches keep their
 // persisted IDs for history, cancellation and replay; they are not a conversation limit.
 
 /** The participant ID that addresses the secretary in mentions and answers. */
 export const SECRETARY_ID = 'secretary';
+
+const meetingModel = {
+  modelProfile: Identifier,
+  reasoning: ReasoningPolicy.optional(),
+  externalAgent: AutoModelChoice.shape.externalAgent,
+};
 
 export const MeetingParticipant = z.strictObject({
   participantId: Identifier,
@@ -18,7 +26,7 @@ export const MeetingParticipant = z.strictObject({
   role: z.string().trim().min(1).max(40).optional(),
   /** Optional role guidance; an empty string means an ordinary chat participant. */
   prompt: z.string().trim().max(4000),
-  modelProfile: Identifier,
+  ...meetingModel,
 });
 export type MeetingParticipant = z.infer<typeof MeetingParticipant>;
 
@@ -90,10 +98,15 @@ export const MeetingConfig = z
     version: z.literal(1),
     participants: z.array(MeetingParticipant).min(2).max(6),
     secretary: z.strictObject({
-      modelProfile: Identifier,
+      ...meetingModel,
       prompt: z.string().trim().min(1).max(4000).optional(),
     }),
   })
+  .refine(
+    ({ participants, secretary }) =>
+      [...participants, secretary].every((model) => !model.externalAgent || !model.reasoning),
+    'Set ACP reasoning on the external model',
+  )
   .refine(({ participants }) => {
     const calledBy = (p: MeetingParticipant) =>
       [p.name, ...(p.aliases ?? [])].map((name) => name.toLowerCase());

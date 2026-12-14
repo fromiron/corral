@@ -2,6 +2,8 @@ import type { ErrorCode } from '@corral/contracts';
 import { useTranslations } from 'use-intl';
 
 const acpReasons = new Map([
+  ['acp_read_only_required', 'readOnlyRequired'],
+  ['acp_setting_unconfirmed', 'settingUnconfirmed'],
   ['acp_start_timeout', 'startTimeout'],
   ['acp_prompt_timeout', 'promptTimeout'],
   ['acp_worker_lost', 'workerLost'],

@@ -1,6 +1,8 @@
 import type { ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   type AcpConversation,
   type AcpConversationOptions,
@@ -46,6 +48,7 @@ const IDLE_TTL_MS = 15 * 60_000;
 interface Slot {
   leases: number;
   retired: boolean;
+  scratch?: string;
   cancelIdle?: (() => void) | undefined;
   conversation: AcpConversation;
   signature: string;
@@ -177,7 +180,10 @@ export function externalAgentBinder(
     const done = slot.conversation
       .close()
       .then(() => {})
-      .finally(() => closing.delete(key));
+      .finally(() => {
+        closing.delete(key);
+        if (slot.scratch) rmSync(slot.scratch, { recursive: true, force: true });
+      });
     closing.set(key, done);
     return done;
   }
@@ -216,9 +222,14 @@ export function externalAgentBinder(
         ? await resolveAcpExecutable(command, mergeAgentEnvironment(agent.environment))
         : null;
       if (!command || !executable) throw denied('Registered ACP executable is unavailable');
-      const cwd = workFolder(input);
+      const inProject =
+        !input.meeting ||
+        (input.meeting.participantId !== 'secretary' &&
+          input.role.allowedWorkTools.includes('read_file') &&
+          files.meetingReadsAllowed(input.meeting.sessionId));
+      const cwd = inProject ? workFolder(input) : undefined;
       const config = input.role.externalAgentConfig;
-      const sessionId = input.workspaceRef ? undefined : input.sessionId;
+      const sessionId = input.workspaceRef || input.meeting ? undefined : input.sessionId;
       const key = `${sessionId ?? input.executionId}\0${agent.agentId}`;
       const processKey = createHash('sha256')
         .update(JSON.stringify([executable, args, agent.environment ?? [], cwd]))
@@ -246,7 +257,9 @@ export function externalAgentBinder(
           agent.environment,
           protocolPreference,
         );
+        const scratch = cwd ? undefined : mkdtempSync(join(tmpdir(), 'corral-acp-meeting-'));
         const opened: Slot = {
+          ...(scratch ? { scratch } : {}),
           leases: 0,
           retired: !sessionId,
           signature,
@@ -256,8 +269,8 @@ export function externalAgentBinder(
             agent: { id: agent.agentId, command: executable, args },
             preset: agent.preset,
             environment: agent.environment,
-            mcp,
-            cwd,
+            mcp: input.meeting ? undefined : mcp,
+            cwd: cwd ?? scratch!,
             killGroup,
             processGroup: process.platform === 'win32' ? windowsProcessGroup : undefined,
             protocolPreference,
@@ -271,7 +284,7 @@ export function externalAgentBinder(
                   resumeProtocolVersion: stored.protocolVersion,
                 }
               : {}),
-            handoff: () => handoffText(opened.earlier),
+            handoff: input.meeting ? undefined : () => handoffText(opened.earlier),
             ...(config
               ? {
                   config,

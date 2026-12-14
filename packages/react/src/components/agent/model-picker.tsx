@@ -1,6 +1,7 @@
 'use client';
 
 import { Popover as PopoverPrimitive } from '@base-ui/react/popover';
+import { Tooltip as TooltipPrimitive } from '@base-ui/react/tooltip';
 
 // Composer model picker: a trigger chip that opens a small settings popover
 // with a model listbox (speed / quality / cost hints), an Auto option, the
@@ -509,6 +510,7 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
 
     const actionsRef = useRef<PopoverPrimitive.Root.Actions | null>(null);
     const triggerRef = useRef<HTMLButtonElement>(null);
+    const popupRef = useRef<HTMLDivElement>(null);
     const listRef = useRef<HTMLDivElement>(null);
     const searchRef = useRef<HTMLInputElement>(null);
 
@@ -516,6 +518,7 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
     const highlighted = models[active] ?? current;
     const notice = highlighted?.notice ?? current?.notice;
     const preview = pointing && !current?.notice && notice;
+    const pinned = Boolean(notice && !preview);
     // A form field says what to choose while it is empty; the chip only when there is nothing.
     const triggerName =
       current?.name ??
@@ -528,12 +531,16 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
     // A field shows the model's description beside its name, so the trigger's name says it too.
     // A chip shows only the name; a model it cannot choose says why in the trigger's description.
     const fieldDescription = triggerKind === 'field' ? current?.description : undefined;
+    const externalField = triggerKind === 'field' && current?.triggerTag && !current.disabled;
+    const effortName = reasoning?.effort?.options.find((o) => o.value === reasoning.value)?.label;
+    const fieldHint = externalField ? effortName : fieldDescription;
     const triggerLabel = labels.trigger(
       [triggerName, fieldDescription].filter(Boolean).join(' · '),
     );
     const triggerNote =
       [
         triggerDescription,
+        externalField && effortName ? `${reasoning?.label} · ${effortName}` : '',
         current?.notice,
         current?.disabled && !fieldDescription ? current.description : '',
       ]
@@ -878,16 +885,16 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                 </motion.span>
               </AnimatePresence>
             </span>
-            {field && current?.description ? (
+            {field && fieldHint ? (
               <>
                 {' '}
                 <span className="min-w-0 max-w-[45%] shrink truncate text-muted-foreground">
-                  {current.description}
+                  {fieldHint}
                 </span>
               </>
             ) : null}
             <AnimatePresence initial={false}>
-              {thinkingShown && (
+              {thinkingShown && !externalField && (
                 <motion.span
                   key="flag"
                   aria-hidden
@@ -921,6 +928,7 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
               className="z-50 max-w-(--available-width)"
             >
               <PopoverPrimitive.Popup
+                ref={popupRef}
                 id={`${id}-menu`}
                 aria-label={labels.settings}
                 initialFocus={searching ? searchRef : listRef}
@@ -949,15 +957,15 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                     offset={2}
                     className={cn(
                       'max-h-(--available-height) overflow-y-auto',
-                      preview && 'flex flex-col',
+                      pinned && 'flex flex-col',
                       shape.container,
                     )}
                   >
-                    <div className="p-1">
+                    <div className={cn('p-1', pinned && 'flex min-h-0 flex-col')}>
                       {searching && search ? (
                         <div
                           className={cn(
-                            'group/search -mx-1 -mt-1 mb-0.5 flex items-center border-b border-border/60',
+                            'group/search -mx-1 -mt-1 mb-0.5 flex shrink-0 items-center border-b border-border/60',
                             size.control,
                             size.gap,
                             size.variant === 'compact' ? 'px-2.5' : 'px-3',
@@ -1044,6 +1052,7 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                         }}
                         className={cn(
                           'relative max-h-80 overflow-y-auto overscroll-contain outline-none',
+                          pinned && 'min-h-[min(5rem,25dvh)]',
                           shape.item,
                         )}
                       >
@@ -1081,7 +1090,7 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                       </div>
                       {reasoning !== undefined ? (
                         reasoning ? (
-                          <div className="mt-1 grid border-t border-border pt-1">
+                          <div className="mt-1 grid shrink-0 border-t border-border pt-1">
                             <div className="flex items-center gap-2.5 pl-2">
                               <Brain
                                 className="size-4 shrink-0 text-muted-foreground"
@@ -1132,9 +1141,18 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                             </div>
                             <Fold open={Boolean(reasoning.effort)}>
                               {reasoning.effort ? (
-                                <div className="flex items-center gap-2.5 pt-0.5 pr-2 pb-1.5 pl-[38px]">
+                                <div
+                                  className={cn(
+                                    'flex items-center gap-2.5 pt-0.5 pr-2 pb-1.5',
+                                    reasoning.effort.options.length > 5 ? 'pl-2' : 'pl-[38px]',
+                                  )}
+                                >
                                   <span
-                                    className={cn('shrink-0 text-muted-foreground', size.type.body)}
+                                    className={cn(
+                                      'shrink-0 text-muted-foreground',
+                                      size.type.body,
+                                      reasoning.effort.options.length > 5 && 'sr-only',
+                                    )}
                                   >
                                     {reasoning.effort.label}
                                   </span>
@@ -1172,7 +1190,7 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                           </div>
                         ) : null
                       ) : (
-                        <div className="mt-1 grid border-t border-border pt-1">
+                        <div className="mt-1 grid shrink-0 border-t border-border pt-1">
                           <div className="flex items-center gap-2.5 pl-2">
                             <Brain
                               className="size-4 shrink-0 text-muted-foreground"
@@ -1230,12 +1248,10 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                       )}
                     </div>
 
-                    {notice ? (
+                    {pinned ? (
                       <div
                         className={cn(
-                          'border-t border-border px-3 py-2 whitespace-pre-line text-muted-foreground [overflow-wrap:anywhere]',
-                          preview &&
-                            'group-data-[side=top]/picker:order-first group-data-[side=top]/picker:border-t-0 group-data-[side=top]/picker:border-b',
+                          'shrink-0 border-t border-border px-3 py-2 whitespace-pre-line text-muted-foreground [overflow-wrap:anywhere]',
                           size.type.caption,
                         )}
                       >
@@ -1275,6 +1291,31 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                     ) : null}
                   </Elevated>
                 </motion.div>
+                {preview && open ? (
+                  <TooltipPrimitive.Root open>
+                    <TooltipPrimitive.Portal container={popupRef}>
+                      <TooltipPrimitive.Positioner
+                        anchor={() => document.getElementById(optionId(active))}
+                        side="bottom"
+                        sideOffset={6}
+                        className="pointer-events-none z-50 w-[min(20rem,calc(100vw-32px))]"
+                      >
+                        <TooltipPrimitive.Popup>
+                          <Elevated
+                            offset={2}
+                            className={cn(
+                              shape.container,
+                              'px-3 py-2 whitespace-pre-line text-muted-foreground [overflow-wrap:anywhere]',
+                              size.type.caption,
+                            )}
+                          >
+                            {notice}
+                          </Elevated>
+                        </TooltipPrimitive.Popup>
+                      </TooltipPrimitive.Positioner>
+                    </TooltipPrimitive.Portal>
+                  </TooltipPrimitive.Root>
+                ) : null}
               </PopoverPrimitive.Popup>
             </PopoverPrimitive.Positioner>
           </PopoverPrimitive.Portal>

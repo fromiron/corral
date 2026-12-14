@@ -1,4 +1,4 @@
-import type { MeetingConfig } from '@corral/contracts';
+import type { AutoModelChoice, MeetingConfig } from '@corral/contracts';
 import { modelNameAlone } from '@corral/core';
 
 import {
@@ -10,20 +10,21 @@ import {
   DialogHeader,
   DialogTitle,
   Input,
-  type ModelOption,
   ModelSelect,
-  profileChoices,
   ScrollArea,
   Textarea,
   Tooltip,
 } from '@corral/react/components';
 import { ChevronRight, Users, X } from '@corral/react/icons';
 import { useNavigate } from '@tanstack/react-router';
-import { type FormEvent, useEffect, useId, useMemo, useState } from 'react';
+import { type FormEvent, useEffect, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { projectsChanged } from '../projects.ts';
 import { useServices } from '../services.tsx';
+import { AutoModelMenu } from './AutoModelMenu.tsx';
 import { sessionRunMode } from './autoChoice.ts';
+import { useExternalAgents } from './automation.ts';
+import { externalModelOptionId, useExternalModelOptions } from './externalModelOptions.ts';
 import { useSettingsNavigation } from './navigation.ts';
 import { useModelProfiles } from './useModels.ts';
 
@@ -42,17 +43,17 @@ interface Draft {
   aliases: string;
   role: string;
   prompt: string;
-  modelProfile: string;
+  choice: AutoModelChoice;
   open: boolean;
 }
 
-const blank = (key: string, modelProfile: string): Draft => ({
+const blank = (key: string, choice: AutoModelChoice): Draft => ({
   key,
   name: null,
   aliases: '',
   role: '',
   prompt: '',
-  modelProfile,
+  choice,
   open: false,
 });
 
@@ -107,7 +108,6 @@ export function NewMeetingHost() {
 
 export function NewMeetingDialog({ projectId, onClose }: { projectId: string; onClose(): void }) {
   const t = useTranslations('Meetings');
-  const tm = useTranslations('ModelSelect');
   const ts = useTranslations('Sessions');
   const settings = useSettingsNavigation();
   const { repository, mode, live } = useServices();
@@ -115,30 +115,48 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
   const profiles = useModelProfiles();
   const formId = useId();
   const liveModels = sessionRunMode(mode, live) === 'live';
-  const options = useMemo(() => {
-    if (!liveModels) return ['model-a', 'model-b'].map((id) => ({ value: id, label: id }));
-    return (profiles ?? []).map((profile) => ({
-      value: profile.profileId,
-      label: profile.available ? profile.label : `${profile.label} · ${t('modelUnavailable')}`,
-    }));
-  }, [profiles, liveModels, t]);
-  // The same rows as the composer's picker: named profiles, then each connected provider's models.
-  const choices = useMemo<ModelOption[]>(
-    () =>
-      liveModels
-        ? profileChoices(profiles ?? [], {
-            profiles: tm('profiles'),
-            unavailable: t('modelUnavailable'),
-          })
-        : options.map((option) => ({ id: option.value, name: option.label, description: '' })),
-    [profiles, liveModels, options, t, tm],
-  );
+  const agents = useExternalAgents().value?.agents ?? [];
+  const { options: externalOptions } = useExternalModelOptions(liveModels ? agents : [], true);
   const available = liveModels
-    ? options.filter((option) =>
-        profiles?.some((profile) => profile.profileId === option.value && profile.available),
-      )
-    : options;
-  const pick = (index: number) => available[index % available.length]?.value ?? '';
+    ? (profiles ?? []).filter((profile) => profile.available).map((p) => p.profileId)
+    : ['model-a', 'model-b'];
+  const pick = (index: number): AutoModelChoice => ({
+    modelProfile: available[index % available.length] ?? '',
+  });
+  const [openField, setOpenField] = useState<string | null>(null);
+  const field = (
+    label: string,
+    choice: AutoModelChoice,
+    onChange: (choice: AutoModelChoice) => void,
+  ) =>
+    liveModels ? (
+      <AutoModelMenu
+        value={choice}
+        profiles={profiles ?? []}
+        agents={agents}
+        disabled={saving}
+        field={{ kind: 'meeting', label }}
+        open={openField === label}
+        onOpenChange={(open) =>
+          setOpenField((current) => (open ? label : current === label ? null : current))
+        }
+        showReasoning={!!choice.modelProfile}
+        onChange={onChange}
+      />
+    ) : (
+      <ModelSelect
+        label={label}
+        value={choice.modelProfile}
+        options={available.map((id) => ({ id, name: id, description: '' }))}
+        onValueChange={(modelProfile) => onChange({ modelProfile })}
+      />
+    );
+  const externalOption = ({ externalAgent: agent }: AutoModelChoice) =>
+    agent
+      ? externalOptions.find(
+          (o) => o.option.id === externalModelOptionId(agent.agentId, agent.config?.model.value),
+        )?.option
+      : undefined;
   const [title, setTitle] = useState(t('defaultTitle'));
   const [draftParticipants, setParticipants] = useState<Draft[]>(() =>
     TEMPLATE.map((id, index) => blank(id, pick(index))),
@@ -152,11 +170,12 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
     ),
   ]);
   const participants = draftParticipants.map((item, index) => {
-    const modelProfile = item.modelProfile || pick(index);
-    const profile = profiles?.find((entry) => entry.profileId === modelProfile);
+    const choice = item.choice.modelProfile ? item.choice : pick(index);
+    const profile = profiles?.find((entry) => entry.profileId === choice.modelProfile);
     const model =
+      externalOption(choice)?.name ??
       (profile && modelNameAlone(profile)) ??
-      (profile && profile.label !== modelProfile ? profile.label : undefined);
+      (profile && profile.label !== choice.modelProfile ? profile.label : undefined);
     const base = (model || t('participantDefault', { number: index + 1 })).trim();
     let name = item.name ?? base.slice(0, 40);
     if (item.name === null) {
@@ -166,18 +185,23 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
       }
       usedNames.add(name.toLowerCase());
     }
-    return { ...item, name, modelProfile };
+    return { ...item, name, choice };
   });
   const [secretaryChoice, setSecretary] = useState(() => pick(0));
-  const secretary = secretaryChoice || pick(0);
+  const secretary = secretaryChoice.modelProfile ? secretaryChoice : pick(0);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  const isAvailable = (profileId: string) =>
-    !liveModels ||
-    profiles?.some((profile) => profile.profileId === profileId && profile.available);
-  const unavailable = participants.filter((item) => !isAvailable(item.modelProfile));
-  const ready = available.length > 0 && unavailable.length === 0 && isAvailable(secretary);
-  const noModel = liveModels && profiles !== null && !available.length;
+  const isAvailable = (model: AutoModelChoice) =>
+    model.externalAgent
+      ? externalOption(model)?.disabled === false
+      : available.includes(model.modelProfile);
+  const unavailable = participants.filter((item) => !isAvailable(item.choice));
+  const ready = unavailable.length === 0 && isAvailable(secretary);
+  const noModel =
+    liveModels &&
+    profiles !== null &&
+    !available.length &&
+    !externalOptions.some((o) => !o.option.disabled);
   const change = (key: string, patch: Partial<Draft>) =>
     setParticipants((current) =>
       current.map((item) => (item.key === key ? { ...item, ...patch } : item)),
@@ -196,10 +220,10 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
           ...(aliases.length ? { aliases } : {}),
           ...(role ? { role } : {}),
           prompt: item.prompt.trim(),
-          modelProfile: item.modelProfile,
+          ...item.choice,
         };
       }),
-      secretary: { modelProfile: secretary },
+      secretary,
     };
     setSaving(true);
     setError('');
@@ -295,12 +319,9 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
                           onChange={(event) => change(item.key, { name: event.target.value })}
                         />
                         <div className="col-start-2 row-start-2 min-w-0 @sm:col-start-3 @sm:row-start-1">
-                          <ModelSelect
-                            label={t('participantModel', { number })}
-                            value={item.modelProfile}
-                            options={choices}
-                            onValueChange={(modelProfile) => change(item.key, { modelProfile })}
-                          />
+                          {field(t('participantModel', { number }), item.choice, (choice) =>
+                            change(item.key, { choice }),
+                          )}
                         </div>
                         {participants.length > 2 ? (
                           <Tooltip content={t('removeParticipant', { number })}>
@@ -411,12 +432,12 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
                 <span aria-hidden className={FIELD_LABEL}>
                   {t('secretaryModel')}
                 </span>
-                <ModelSelect
-                  label={t('secretaryModel')}
-                  value={secretary}
-                  options={choices}
-                  onValueChange={setSecretary}
-                />
+                {field(t('secretaryModel'), secretary, setSecretary)}
+                {(participants.some((p) => p.choice.externalAgent) || secretary.externalAgent) && (
+                  <p className="m-0 pl-2.5 text-caption text-muted-foreground">
+                    {t('externalAccess')}
+                  </p>
+                )}
               </div>
             </div>
           </ScrollArea>
@@ -458,7 +479,7 @@ export function NewMeetingDialog({ projectId, onClose }: { projectId: string; on
                         variant="tertiary"
                         onClick={() =>
                           setParticipants((current) =>
-                            current.filter((item) => isAvailable(item.modelProfile)),
+                            current.filter((item) => isAvailable(item.choice)),
                           )
                         }
                       >

@@ -3386,7 +3386,7 @@ export class Coordinator {
       return refuse({ code: 'CAPABILITY_DENIED', message: 'isolated Joins require a Git Paddock' });
     const writesFiles =
       isolated ||
-      externalAccess?.writer === true ||
+      (!meeting && externalAccess?.writer === true) ||
       checks !== undefined ||
       definition.roles.some((role) =>
         role.allowedWorkTools.some((tool) =>
@@ -13766,6 +13766,17 @@ export class Coordinator {
               (tool) =>
                 tool.executionId === executionId &&
                 !(
+                  (input.role.externalAgentId &&
+                    input.meeting?.participantId !== 'secretary' &&
+                    [
+                      'external_read',
+                      'external_search',
+                      'external_fetch',
+                      'external_think',
+                      'external_execute',
+                      'external_other',
+                    ].includes(tool.name) &&
+                    (tool.phase === 'finished' || tool.phase === 'failed')) ||
                   (webAccess && tool.name === 'load_tools' && tool.phase === 'finished') ||
                   (webAccess &&
                     isWebTool(tool.name) &&

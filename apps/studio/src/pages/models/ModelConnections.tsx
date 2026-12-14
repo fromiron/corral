@@ -78,8 +78,18 @@ export function ModelConnections({
   const [expanded, setExpanded] = useState<string | null>(null);
   const [adding, setAdding] = useState<AddConnectionStart | null>(null);
   const [catalogView, setCatalogView] = useState<'show' | 'refresh' | null>(null);
-  const agents = useExternalAgentConnections((query) =>
-    setAdding({ face: 'registry', ...(query ? { query } : {}) }),
+  const agents = useExternalAgentConnections(
+    (query) => setAdding({ face: 'registry', ...(query ? { query } : {}) }),
+    (agentId) => {
+      setExpanded(`acp:${agentId}`);
+      requestAnimationFrame(() =>
+        document
+          .querySelector<HTMLButtonElement>(
+            `[data-connection="acp:${agentId}"] [data-connection-row]`,
+          )
+          ?.focus(),
+      );
+    },
   );
   // Each row acts on its own: one row's action neither blocks nor frees another's.
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());

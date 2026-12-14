@@ -1,6 +1,7 @@
 import type { ChildProcess } from 'node:child_process';
 import { homedir } from 'node:os';
 import { isAbsolute } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import type {
   AcpProtocolPreference,
   AcpProtocolVersion,
@@ -17,6 +18,7 @@ import type {
   ExternalToolUpdate,
   PermissionMode,
 } from '@corral/contracts';
+import { isAcpModelOption, isAcpReasoningCategory } from '@corral/contracts';
 import {
   antigravityPermissionCommand,
   antigravityPermissionPolicy,
@@ -53,6 +55,7 @@ import {
   withTrackedPermissionToolCall,
   withUnknownChangedPaths,
 } from './runtime-model.ts';
+import { CONFIG_UPDATE_QUIET_MS } from './session-config.ts';
 import {
   type AcpProcessGroup,
   AcpRefusal,
@@ -147,6 +150,8 @@ interface Turn {
   starting?: AgentConnection | undefined;
   startupTermination?: TerminationMode | undefined;
   readonly host: AgentHost;
+  readonly meeting: boolean;
+  permissionDenied: boolean;
   readonly permissionMode: PermissionMode | undefined;
   cancellation: DecisionCancellation & { cancel(): void };
   modelCallId: string | null;
@@ -237,11 +242,17 @@ function v2PromptState() {
   };
 }
 
-function v2ConfigOptions(value: unknown): Array<Record<string, unknown> & { id: string }> {
+class ReadOnlyRequired extends Error {}
+class InvalidSetting extends Error {}
+
+function sessionOptions(
+  value: unknown,
+  version: AcpProtocolVersion,
+): Array<Record<string, unknown> & { id: string }> {
   return Array.isArray(value)
     ? value.flatMap((entry) => {
         const option = unknownRecord(entry);
-        const id = option?.configId ?? option?.id;
+        const id = version === 2 ? (option?.configId ?? option?.id) : option?.id;
         return option && typeof id === 'string' ? [{ ...option, id }] : [];
       })
     : [];
@@ -285,6 +296,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
   let openingStates: Map<string, unknown> | undefined;
   let canUseMcp = true;
   let modeConfigId: string | undefined;
+  let configOptions: ReturnType<typeof sessionOptions> = [];
   let storedSessionId = options.resumeSessionId;
   let modes: AcpSessionModeState | undefined;
   let openedModeId: string | undefined;
@@ -361,12 +373,14 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
     return parsed;
   };
 
-  const applyV2Modes = (value: unknown) => {
-    const configOptions = v2ConfigOptions(value);
-    modes = parseSessionModeState({ configOptions });
-    modeConfigId = configOptions.find(
+  const applyOptions = (value: unknown, legacyModes?: unknown) => {
+    configOptions = sessionOptions(value, version);
+    const mode = configOptions.find(
       (option) => option.category === 'mode' && option.type === 'select',
-    )?.id;
+    );
+    if (version === 1 && legacyModes === undefined && modes && !modeConfigId) return;
+    modeConfigId = legacyModes ? undefined : mode?.id;
+    modes = parseSessionModeState({ configOptions, modes: legacyModes });
     currentModeId = modes?.currentModeId;
   };
 
@@ -407,8 +421,8 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
       return;
     }
     if (loading) return;
-    if (version === 2 && update?.sessionUpdate === 'config_option_update') {
-      if (Array.isArray(update.configOptions)) applyV2Modes(update.configOptions);
+    if (update?.sessionUpdate === 'config_option_update') {
+      if (Array.isArray(update.configOptions)) applyOptions(update.configOptions);
       return;
     }
     const watchdog = turn?.prompt?.watchdog;
@@ -623,6 +637,11 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
       if (method === 'elicitation/create') return { action: 'decline' };
       throw new AcpRefusal(-32602, 'No active ACP prompt');
     }
+    if (active.meeting && method === 'session/request_permission') {
+      active.permissionDenied = true;
+      return CANCELLED;
+    }
+    if (active.meeting && method === 'elicitation/create') return { action: 'decline' };
     if (method === 'session/request_permission') return answerPermission(params);
     if (method === 'elicitation/create') return answerElicitation(params);
     if (isAcpTerminalMethod(method) && prompt.terminals && !active?.cancellation.aborted) {
@@ -641,10 +660,9 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
     sessionId = id;
     storedSessionId = id;
     storedProtocolVersion = version;
-    if (version === 2) applyV2Modes(response.configOptions);
-    else modes = parseSessionModeState(response) ?? (origin === 'new' ? undefined : modes);
-    openedModeId = modes?.currentModeId;
-    currentModeId = openedModeId;
+    modes = undefined;
+    applyOptions(response.configOptions, version === 1 ? response.modes : undefined);
+    openedModeId = currentModeId;
     if (origin === 'new') instructed = new Set();
     options.onSession?.({
       sessionId: id,
@@ -661,23 +679,41 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
       { sessionId: id, configId, value, ...(version === 2 ? { type: 'id' } : {}) },
       startupTimeout,
     );
-    const supplied =
-      version === 2
-        ? v2ConfigOptions(reply.configOptions)
-        : (Array.isArray(reply.configOptions) ? reply.configOptions : []).map(unknownRecord);
-    const applied = supplied.find((option) => option?.id === configId);
-    if (applied?.currentValue !== value)
-      throw new Error('ACP session configuration was not confirmed');
-    if (version === 2) applyV2Modes(reply.configOptions);
+    applyOptions(reply.configOptions);
+    const applied = configOptions.find((option) => option.id === configId);
+    if (applied?.currentValue !== value) throw new InvalidSetting();
   };
 
   const configure = async (peer: AgentConnection, id: string) => {
     const config = options.config;
     if (!config) return;
-    for (const choice of [config.model, config.reasoning]) {
-      if (choice) await setConfig(peer, id, choice.configId, choice.value);
+    for (const kind of ['model', 'reasoning'] as const) {
+      const choice = config[kind];
+      if (!choice) continue;
+      if (!configOptions.some((entry) => entry.id === choice.configId))
+        await delay(CONFIG_UPDATE_QUIET_MS);
+      const option = configOptions.find((entry) => entry.id === choice.configId);
+      if (
+        option?.type !== 'select' ||
+        !(kind === 'model' ? isAcpModelOption(option) : isAcpReasoningCategory(option.category))
+      )
+        throw new InvalidSetting();
+      await setConfig(peer, id, choice.configId, choice.value);
     }
+    if (selectionChanged()) throw new InvalidSetting();
     options.onConfigConfirmed?.(config);
+  };
+
+  const selectionChanged = () => {
+    const config = options.config;
+    return (
+      config &&
+      [config.model, config.reasoning].some((choice) => {
+        if (!choice) return false;
+        const option = configOptions.find((entry) => entry.id === choice.configId);
+        return option && option.currentValue !== choice.value;
+      })
+    );
   };
 
   const closeSession = async (peer: AgentConnection) => {
@@ -690,7 +726,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
 
   const open = async (active: Turn) => {
     const tools = active.mcp?.tools ?? [];
-    const terminal = !!active.host.startExternalTerminal;
+    const terminal = !active.meeting && !!active.host.startExternalTerminal;
     const key = JSON.stringify([
       terminal,
       tools.map(({ name, inputSchema }) => [name, inputSchema]),
@@ -826,15 +862,21 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
     peer: AgentConnection,
     id: string,
     readOnly: boolean,
-    mode?: PermissionMode,
+    mode: PermissionMode | undefined,
+    meeting: boolean,
   ) => {
     const preferred =
       (antigravity ? antigravitySessionModeId(mode, modes) : undefined) ?? openedModeId;
-    const wanted = readOnly ? (readOnlyModeId(modes) ?? preferred) : preferred;
+    const wanted = meeting
+      ? readOnlyModeId(modes, true)
+      : readOnly
+        ? (readOnlyModeId(modes) ?? preferred)
+        : preferred;
+    if (meeting && !wanted) throw new ReadOnlyRequired();
     if (!wanted || wanted === currentModeId) return;
-    if (version === 2) {
-      if (modeConfigId) await setConfig(peer, id, modeConfigId, wanted);
-    } else {
+    if (modeConfigId) {
+      await setConfig(peer, id, modeConfigId, wanted);
+    } else if (version === 1) {
       await peer.request('session/set_mode', { sessionId: id, modeId: wanted }, startupTimeout);
       currentModeId = wanted;
     }
@@ -872,6 +914,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
             id,
             !input.role.allowedWorkTools.some((name) => WRITE_TOOLS.includes(name)),
             active.permissionMode,
+            active.meeting,
           );
         } catch (error) {
           active.startupTermination = await peer.close();
@@ -899,11 +942,16 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
         ]
           .filter((part) => part.trim().length > 0)
           .join('\n\n');
-        if (!text || state.cancelled) {
+        const changedMode =
+          active.meeting && (!currentModeId || currentModeId !== readOnlyModeId(modes, true));
+        const changedSelection = selectionChanged();
+        if (!text || state.cancelled || changedMode || changedSelection) {
           await host.modelRequestNotDispatched?.(
             permit.modelCallId,
             state.cancelled ? 'target_cancelled' : 'adapter_refused',
           );
+          if (changedMode) throw new ReadOnlyRequired();
+          if (changedSelection) throw new InvalidSetting();
           break;
         }
         instructed.add(input.role.id);
@@ -921,7 +969,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
               peer.kill();
             }, options.antigravityIdleMs)
           : undefined;
-        const startTerminal = host.startExternalTerminal?.bind(host);
+        const startTerminal = active.meeting ? undefined : host.startExternalTerminal?.bind(host);
         const terminals =
           version === 1 && startTerminal
             ? acpTerminalPrompt({
@@ -995,11 +1043,16 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
           sessionId = undefined;
         }
         await active.reports;
-        const usage = parseTurnUsage('result' in outcome ? outcome.result.usage : undefined);
-        if ('result' in outcome) host.reportExternalTurn?.(usage);
+        const {
+          turn: counts,
+          usage,
+          rawUsage,
+        } = parseTurnUsage('result' in outcome ? outcome.result.usage : undefined);
+        if ('result' in outcome) host.reportExternalTurn?.(counts);
         const v2Stop = v2 && 'result' in outcome ? outcome.result.stopReason : undefined;
         if (v2Stop === 'cancelled' && !cut) state.cancelled = true;
         const lost =
+          active.permissionDenied ||
           timedOut ||
           v2Stop === 'error' ||
           ('error' in outcome && !(cut && (state.cancelled || state.interrupted)));
@@ -1009,13 +1062,15 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
           modelCallId: permit.modelCallId,
           text: v2?.answer ?? active.text,
           ...(progressText ? { progressText } : {}),
-          usage: { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens },
+          usage,
+          ...(Object.keys(rawUsage).length ? { rawUsage } : {}),
           ...(lost ? { failed: true } : cut && !state.cancelled ? { interrupted: true } : {}),
         });
         active.modelCallId = null;
         if (terminationMode === 'unconfirmed') {
           return { outcome: 'failed', error: 'termination_unconfirmed', terminationMode };
         }
+        if (active.permissionDenied) throw new ReadOnlyRequired();
         if (timedOut && !state.cancelled)
           return {
             outcome: 'failed',
@@ -1042,11 +1097,15 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
       return {
         outcome: 'failed',
         error:
-          error instanceof AcpTimeout
-            ? 'acp_start_timeout'
-            : lost
-              ? 'acp_worker_lost'
-              : 'acp_turn_failed',
+          error instanceof ReadOnlyRequired
+            ? 'acp_read_only_required'
+            : error instanceof InvalidSetting
+              ? 'acp_setting_unconfirmed'
+              : error instanceof AcpTimeout
+                ? 'acp_start_timeout'
+                : lost
+                  ? 'acp_worker_lost'
+                  : 'acp_turn_failed',
         ...(lost ? { interruption: { kind: 'adapter_worker_lost' as const } } : {}),
         terminationMode,
       };
@@ -1074,6 +1133,8 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
       };
       const active: Turn = {
         host,
+        meeting: !!input.meeting,
+        permissionDenied: false,
         permissionMode: input.permissionMode,
         cancellation: decisionCancellation(),
         modelCallId: null,
@@ -1089,7 +1150,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
         if (state.cancelled) return { outcome: 'cancelled' } as AgentSettlement;
         turn = active;
         try {
-          active.mcp = await options.mcp?.(input, host);
+          if (!active.meeting) active.mcp = await options.mcp?.(input, host);
           return await run(input, host, state, active);
         } finally {
           turn = undefined;

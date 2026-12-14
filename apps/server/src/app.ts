@@ -184,6 +184,7 @@ import packageJson from '../package.json' with { type: 'json' };
 import { acpSessionStore, externalAgentBinder } from './acp-registry/binder.ts';
 import { ExternalAgentCatalogCache } from './acp-registry/catalog.ts';
 import { makeAcpMcpTools } from './acp-registry/mcp.ts';
+import { acpMeetingNotes } from './acp-registry/meeting-notes.ts';
 import type { AgentProber } from './acp-registry/probe.ts';
 import { AcpRegistryInstaller, type RegistryInstaller } from './acp-registry/registry-install.ts';
 import { registerExternalAgents } from './acp-registry/routes.ts';
@@ -1062,6 +1063,14 @@ async function createCorralServer(
             if (request.mode !== 'live')
               return simulatedNote(reserve, request, options.simulatedMeetingNotes);
             if (!registry) return null;
+            if (request.externalAgent) {
+              const release = await coordinator.acquireAuxiliaryModelSlot(cancellation);
+              try {
+                return await acpMeetingNotes(external.adapter, request, cancellation, reserve);
+              } finally {
+                release();
+              }
+            }
             const stop = new AbortController();
             const off = cancellation.onCancel(() => stop.abort());
             try {
@@ -1072,6 +1081,7 @@ async function createCorralServer(
                   operationId: `meeting_notes_${request.roundId}`,
                   onDispatch: reserve,
                   profileId: request.modelProfile,
+                  ...(request.reasoning ? { reasoning: request.reasoning } : {}),
                   exactProfile: true,
                 },
                 stop.signal,

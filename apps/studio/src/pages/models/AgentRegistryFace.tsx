@@ -1,6 +1,7 @@
 import type {
   AcpRegistryCatalog,
   AcpRegistryListing,
+  ExternalAgentView,
   InstallAcpRegistryAgent,
 } from '@corral/contracts';
 import { Button, ConnectionDirectory } from '@corral/react/components';
@@ -13,11 +14,15 @@ import { SettingsTaskPending } from '../../workbench/settingsTasks.ts';
 
 export function AgentRegistryFace({
   initialQuery,
+  agents,
+  openAgent,
   list,
   onInstall,
   back,
 }: {
   initialQuery?: string;
+  agents: ExternalAgentView[];
+  openAgent: (agentId: string) => void;
   list: () => Promise<AcpRegistryCatalog>;
   onInstall: (input: InstallAcpRegistryAgent) => Promise<void>;
   back: ReactNode;
@@ -32,6 +37,13 @@ export function AgentRegistryFace({
   const [error, setError] = useState('');
   const read = useReading('acp-registry', String(attempt), list);
 
+  const existing = (entry: InstallAcpRegistryAgent) =>
+    agents.find(
+      (agent) =>
+        agent.installation?.id === entry.id &&
+        agent.installation.version === entry.version &&
+        agent.observed.runnable === 'ready',
+    );
   if (selected) {
     const install = async () => {
       setBusy(true);
@@ -114,12 +126,19 @@ export function AgentRegistryFace({
           distribution: agent.distribution,
         }),
         keywords: `${agent.id} ${agent.description}`,
+        trailing: existing(agent) ? (
+          <span className="text-caption text-muted-foreground">{t('added')}</span>
+        ) : undefined,
       }))}
       query={query}
       onQueryChange={setQuery}
       onPick={({ id }) => {
         setError('');
-        setSelected(read.value.agents.find((agent) => agent.id === id) ?? null);
+        const entry = read.value.agents.find((agent) => agent.id === id);
+        if (!entry) return;
+        const installed = existing(entry);
+        if (installed) openAgent(installed.agentId);
+        else setSelected(entry);
       }}
       labels={{
         search: t('registrySearch'),

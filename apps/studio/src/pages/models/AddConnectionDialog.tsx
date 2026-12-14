@@ -36,6 +36,7 @@ import {
 } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
+import { installedAgent } from '../../workbench/externalModelOptions.ts';
 import { useModelSettingsRefresh } from '../../workbench/modelSettings.tsx';
 import { useSettingsNavigation } from '../../workbench/navigation.ts';
 import { useSettingsForm, useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
@@ -362,12 +363,18 @@ export function AddConnectionDialog({
             ]
           : []),
         ...agents.presets.map((item) => {
+          const installed = installedAgent(item, agents.agents);
           const logo = agentMark(item);
           return {
             id: item.preset,
             name: item.name,
             ...(logo ? { logo } : {}),
-            description: te('presetHint', { command: item.command.join(' ') }),
+            description: [
+              te('presetHint', { command: item.command.join(' ') }),
+              installed && te('openAgent', { name: installed.name }),
+            ]
+              .filter(Boolean)
+              .join(' · '),
             keywords: `acp agent ${item.command.join(' ')}`,
             ...(agents.agents.some((agent) => agent.preset === item.preset && allObserved(agent))
               ? { trailing: <ConnectedMark label={t('connected')} /> }
@@ -513,11 +520,18 @@ export function AddConnectionDialog({
       />
     );
   } else if (face.face === 'agent') {
+    const existing = installedAgent({ preset: face.preset }, agents?.agents ?? []);
     body = agents ? (
       <AgentRegisterFace
         key={face.preset}
         preset={face.preset}
         presets={agents.presets}
+        alternative={
+          existing && {
+            name: existing.name,
+            open: () => go({ face: 'agentFound', agentId: existing.agentId }),
+          }
+        }
         onTyped={setTyped}
         onRegister={async (input) => {
           const agent = await agents.register(input);
@@ -531,6 +545,8 @@ export function AddConnectionDialog({
     body = registry ? (
       <AgentRegistryFace
         initialQuery={face.query}
+        agents={agents?.agents ?? []}
+        openAgent={(agentId) => go({ face: 'agentFound', agentId })}
         list={registry.list}
         onInstall={async (input) => {
           const agent = await registry.install(input);
@@ -540,9 +556,20 @@ export function AddConnectionDialog({
       />
     ) : null;
   } else if (face.face === 'agentFound') {
+    const agent = agents?.agents.find((item) => item.agentId === face.agentId);
+    const existing =
+      agent?.observed.binary === 'missing'
+        ? installedAgent(agent, agents?.agents ?? [])
+        : undefined;
     body = agents ? (
       <AgentFoundFace
-        agent={agents.agents.find((item) => item.agentId === face.agentId)}
+        agent={agent}
+        alternative={
+          existing && {
+            name: existing.name,
+            open: () => go({ face: 'agentFound', agentId: existing.agentId }),
+          }
+        }
         work={agents.busy.get(face.agentId)}
         error={agents.errors[face.agentId] ?? null}
         onCheck={() => agents.check(face.agentId)}
