@@ -397,6 +397,7 @@ it('keeps ordinary ACP sessions per seat across blind rounds and reloads only un
   expect(resumed?.text).toContain('other-follow-up');
   expect(resumed?.text).not.toContain('blind-marker');
   expect(resumed?.text).not.toContain('[participantId=north]');
+  expect(resumed?.text).not.toContain('Use the record.');
 });
 
 it('drops a cancelled ordinary ACP session and restores the full posted record on a fresh session', async () => {
