@@ -833,6 +833,27 @@ it('sends the next request of a conversation to the same process and ACP session
   expect(events('prompt').at(-1)?.sessionId).toBe(acpSessionId);
 });
 
+it('runs a registered npm agent after the Node path of its first desktop launch disappears', async () => {
+  const { agentId } = await f.registerV1Fixture();
+  const gone = join(f.root, 'previous-mount', 'node');
+  const installation = {
+    id: 'codex-acp',
+    version: '2.14.1',
+    distribution: 'npx',
+    integrity: 'registry',
+  };
+  f.db
+    .prepare(
+      "UPDATE external_agents SET agent_json=json_set(agent_json,'$.command[0]',?,'$.installation',json(?)) WHERE agent_id=?",
+    )
+    .run(gone, JSON.stringify(installation), agentId);
+  await f.restart();
+  const run = await f.finish(f.start(f.team(agentId, '@say verified after relaunch')));
+  expect(run.status).toBe('succeeded');
+  expect(f.log().filter((entry) => entry.event === 'prompt')).toHaveLength(1);
+  expect((await f.api().checkExternalAgent(agentId)).probeState).toBe('ready');
+});
+
 it('negotiates afresh by default instead of loading a legacy v1 session after fallback', async () => {
   vi.stubEnv('ACP_FIXTURE_CAPS', 'load');
   const agent = await f.registerFixture();
