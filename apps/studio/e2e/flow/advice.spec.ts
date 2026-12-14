@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
 import en from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
-import { expect, test } from '../server/harness.ts';
+import { expect, loadTools, test } from '../server/harness.ts';
 import {
   activityBar,
   activityLine,
@@ -241,7 +241,10 @@ test('advice lines change only their words, and late advice is written into the 
     answered = true;
     return fauxAssistantMessage('The login waits on the session cache.');
   };
-  corral.fake?.setResponses(Array.from({ length: 24 }, () => step as never));
+  corral.fake?.setResponses([
+    loadTools('update_plan'),
+    ...Array.from({ length: 24 }, () => step as never),
+  ]);
 
   await page.setViewportSize({ width: 1280, height: 800 });
   await corral.open('/projects/default');
@@ -495,7 +498,10 @@ test.describe('advice a role never read', () => {
       await final.opened;
       return fauxAssistantMessage(LONG_ANSWER);
     };
-    corral.fake?.setResponses(Array.from({ length: 24 }, () => step as never));
+    corral.fake?.setResponses([
+      loadTools('update_plan'),
+      ...Array.from({ length: 24 }, () => step as never),
+    ]);
     const opened: string[] = [];
     page.on('request', (request) => {
       if (request.method() === 'POST' && /\/executions\/[^/]+\/opened$/.test(request.url()))

@@ -1,6 +1,6 @@
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
-import { expect, test } from '../server/harness.ts';
+import { expect, loadTools, test } from '../server/harness.ts';
 import {
   activityLine,
   earlierRequests,
@@ -59,6 +59,7 @@ for (const { scene: SCENE, earlier, name } of VARIANTS)
     };
     corral.fake?.setResponses([
       fauxAssistantMessage('A first short answer, so the timeline has items.'),
+      loadTools('update_plan'),
       // The second run's reply streams and then calls a tool, so the run stays open (held at the
       // next response) until the run-end interval releases it.
       async () => {

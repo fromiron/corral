@@ -1,7 +1,7 @@
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import { approvalResearchTeam } from '../../src/demo/testing/approval-team.ts';
 import { newConversation } from '../workbench.ts';
-import { expect, test } from './harness.ts';
+import { expect, loadTools, test } from './harness.ts';
 
 test.use({ live: true, codexLogin: true, reasoningApi: true });
 
@@ -23,6 +23,7 @@ for (const [locale, width] of [
         : '어떤 레이아웃을 남길까요? 표와 목록에서 함께 사용할 버전을 골라 주세요. 화면이 좁을 때의 줄바꿈도 확인해 주세요.';
     const draft = locale === 'en' ? 'Also check the mobile layout.' : '모바일 화면도 확인해 줘.';
     corral.fake?.setResponses([
+      loadTools('ask_user'),
       async () => {
         await ready;
         return fauxAssistantMessage(
@@ -109,6 +110,7 @@ for (const language of ['en', 'ko'] as const) {
       const answerAction = ko ? '이 답변으로 새 요청' : 'Send this answer as a new request';
       const draftAction = ko ? '아래 초안으로 새 요청' : 'Send the draft below as a new request';
       corral.fake?.setResponses([
+        loadTools('ask_user'),
         fauxAssistantMessage(
           [
             fauxToolCall('ask_user', {
@@ -196,6 +198,7 @@ test('a second browser context resolving a question preserves the selected appro
   corral,
 }) => {
   corral.fake?.setResponses([
+    loadTools('ask_user'),
     fauxAssistantMessage(
       [
         fauxToolCall('ask_user', {

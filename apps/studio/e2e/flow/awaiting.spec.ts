@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
-import { expect, type Harness, test } from '../server/harness.ts';
+import { expect, type Harness, loadTools, test } from '../server/harness.ts';
 import {
   activityBar,
   activityLine,
@@ -92,6 +92,7 @@ test('④ one dock keeps the approval and question in reach while the person rea
   let afterCommand = '';
   let afterAnswer = '';
   corral.fake?.setResponses([
+    loadTools('ask_user'),
     async () => {
       asked.reach();
       await asked.opened;

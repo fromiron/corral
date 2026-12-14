@@ -2,7 +2,7 @@ import type { RunEvent } from '@corral/contracts';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
 import { activityBar, activityLine, closePanel, requestBox } from '../workbench.ts';
-import { expect, type Harness, test } from './harness.ts';
+import { expect, type Harness, loadTools, test } from './harness.ts';
 
 // Deterministic provider responses exercise the production adapter, Coordinator,
 // persisted plan bodies, subscriptions and Studio. No events or projections are injected.
@@ -140,6 +140,7 @@ test('live plans, context, manual collapse and an answer use the primary session
     if (/\/runs\/[^/]+\/events$/.test(url.pathname)) subscriptions.push(url.pathname);
   });
   corral.fake?.setResponses([
+    loadTools('update_plan', 'ask_user'),
     () => updatePlan(corral, 0),
     async () => {
       await next.waiting;
@@ -319,8 +320,9 @@ test.describe('serialized provider context', () => {
     if (!corral.endpoint) throw new Error('The local compatible endpoint is required');
     corral.endpoint.setReply(() => {
       request += 1;
-      // no auto choice request; the lead plans, asks, then replies.
       if (request === 1)
+        return { toolCall: { name: 'load_tools', args: { names: ['update_plan', 'ask_user'] } } };
+      if (request === 2)
         return {
           toolCall: {
             name: 'update_plan',
@@ -334,7 +336,7 @@ test.describe('serialized provider context', () => {
             },
           },
         };
-      if (request === 2)
+      if (request === 3)
         return {
           toolCall: {
             name: 'ask_user',
@@ -359,7 +361,7 @@ test.describe('serialized provider context', () => {
     );
     await expect
       .poll(() => events.filter((event) => event.type === 'model.payload_recorded').length)
-      .toBe(2);
+      .toBe(3);
     stop();
     const payload = events.filter((event) => event.type === 'model.payload_recorded').at(-1);
     if (payload?.type !== 'model.payload_recorded')
@@ -433,6 +435,7 @@ test('a newer result leaves the earlier result open and preserves the draft', as
   expect(earlierAuthor).toBeTruthy();
   const next = gate();
   corral.fake?.setResponses([
+    loadTools('update_plan'),
     () => updatePlan(corral, 0),
     async () => {
       await next.waiting;
@@ -508,6 +511,7 @@ test('a finished checklist does not finish its run, and the plan stays one line 
   const completePlan = gate();
   const completeRun = gate();
   corral.fake?.setResponses([
+    loadTools('update_plan'),
     () => updatePlan(corral, 0),
     async () => {
       await completePlan.waiting;

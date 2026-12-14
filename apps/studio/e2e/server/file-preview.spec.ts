@@ -15,7 +15,7 @@ import {
   requestBox,
   selectPanelTab,
 } from '../workbench.ts';
-import { expect, test } from './harness.ts';
+import { expect, loadTools, test } from './harness.ts';
 
 test('session file preview isolates cookies, reads refreshed assets and closes its lease', async ({
   page,
@@ -153,6 +153,7 @@ test.describe('run-owned previews', () => {
     // the session's lead works in the built-in work style of a linked folder, so it
     // can preview without a chosen work style, and it answers with its final reply.
     corral.fake?.setResponses([
+      loadTools('preview_file', 'preview_action'),
       tool('preview_file', { path: 'index.html' }),
       (context) => {
         const result = context.messages.findLast(

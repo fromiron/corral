@@ -14,7 +14,7 @@ import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import { collaborationCorral } from '@corral/testkit';
 import type { Page } from '@playwright/test';
 import { activityBar, newConversation, openTextSearch, requestBox } from '../workbench.ts';
-import { expect, test } from './harness.ts';
+import { expect, loadTools, test } from './harness.ts';
 
 test.use({ live: true, codexLogin: true, reasoningApi: true, imageInput: true });
 
@@ -147,6 +147,7 @@ test('linked delegation restores the parent and points to the one answer card wi
   const privateText = 'Private contents from /tmp/notes.txt';
   let delivered = false;
   corral.fake?.setResponses([
+    loadTools('ask_user'),
     fauxAssistantMessage(
       [
         fauxToolCall('ask_user', {
@@ -247,6 +248,7 @@ for (const { scenario, committed, startupModesFailure } of [
     corral,
   }) => {
     corral.fake?.setResponses([
+      loadTools('ask_user'),
       fauxAssistantMessage(
         [
           fauxToolCall('ask_user', {
@@ -727,6 +729,7 @@ test('attachments survive settings; the owned plan and question lead to one comp
   };
   // the session's conversation lead plans, asks, then replies; no auto choice is sent.
   corral.fake?.setResponses([
+    loadTools('update_plan', 'ask_user'),
     (context) => {
       expect(JSON.stringify(context.messages)).toContain(source);
       expect(
