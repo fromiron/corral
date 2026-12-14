@@ -5,6 +5,7 @@ import {
   createLiveModels,
   defaultLocalIntelligence,
   isCrewFlow,
+  ketchWebSearch,
   loadFff,
   startCorralServer,
   startupProblem,
@@ -12,7 +13,7 @@ import {
 import { ScriptedAgentAdapter, simulatedReply } from '@corral/testkit';
 
 // IPC is the only place the bootstrap capability leaves this process. Never print it.
-const [workspace, staticDir, port = '0', mockOnly = 'false', worktreeRoot, version] =
+const [workspace, staticDir, port = '0', mockOnly = 'false', worktreeRoot, version, webSearch] =
   process.argv.slice(2);
 let server;
 let stopping = false;
@@ -48,6 +49,9 @@ const options = {
   localIntelligence: defaultLocalIntelligence(),
   fff: loadFff,
   ...(mockOnly === 'true' ? {} : { live: createLiveModels() }),
+  ...(mockOnly !== 'true' && webSearch === 'true'
+    ? { inputs: { liveSearch: ketchWebSearch() } }
+    : {}),
 };
 try {
   try {

@@ -7,10 +7,10 @@ import {
   type AgentStartInput,
   type DeliveredDirective,
   EffectiveHarnessSnapshot,
-  FILE_TOOLS,
   type ModelProfileSnapshot,
   ModelRequestRecord,
   matchesRoleMcpSelection,
+  piExecutionTools,
   ROLE_SKILLS_MINIMAL_BINDING,
 } from '@corral/contracts';
 import type { Channel } from './channel.ts';
@@ -373,6 +373,7 @@ class WorkerExecution {
           outputContract: role.outputContract,
           ...(role.imageProfile ? { imageProfile: role.imageProfile } : {}),
           ...(role.answer ? { answer: role.answer } : {}),
+          ...(role.webSourcesOnly ? { webSourcesOnly: true } : {}),
         },
         ...(this.input.stepInstruction ? { stepInstruction: this.input.stepInstruction } : {}),
         inputs: this.input.inputs.map(({ name, artifactVersionId, text }) => ({
@@ -403,41 +404,7 @@ class WorkerExecution {
         round: this.input.round,
         // Only the tools this role may use, and that its links make meaningful, are offered;
         // the host still checks every call.
-        tools: this.resources
-          ? [
-              ...offeredTools(this.input).filter(
-                (name) =>
-                  name === 'report_claims' || this.input.harness?.allowedTools.includes(name),
-              ),
-              ...(this.input.harness?.allowedTools.includes('read') &&
-              (this.input.role.allowedWorkTools.includes('read_file') ||
-                this.input.harness.resources.some((resource) => resource.kind === 'skill'))
-                ? ['read']
-                : []),
-              ...(this.input.harness?.allowedTools.includes('write') &&
-              role.editingMode !== 'hashline' &&
-              role.allowedWorkTools.includes('write_file')
-                ? ['write']
-                : []),
-              ...(this.input.harness?.allowedTools.includes('edit') &&
-              role.editingMode !== 'hashline' &&
-              role.allowedWorkTools.includes('write_file') &&
-              role.allowedWorkTools.includes('read_file')
-                ? ['edit']
-                : []),
-              ...(this.input.harness?.allowedTools.includes('run_check') &&
-              this.input.harness.projectTools?.checkIds.length
-                ? ['run_check']
-                : []),
-              ...(this.input.harness?.allowedTools.includes('lsp_query') &&
-              role.allowedWorkTools.includes('read_file') &&
-              this.input.harness.projectTools?.lspServerIds.length
-                ? ['lsp_query']
-                : []),
-            ]
-          : this.input.assignment.kind === 'advisor'
-            ? advisorTools(this.input)
-            : offeredTools(this.input),
+        tools: advisor ? advisorTools(this.input) : piExecutionTools(this.input),
         assignment:
           this.input.assignment.kind === 'delegated'
             ? { kind: 'delegated', brief: this.input.assignment.brief }
@@ -870,77 +837,6 @@ class WorkerExecution {
       }
     }
   }
-}
-
-function offeredTools(input: AgentStartInput): WorkerTool[] {
-  const { role, capabilities, assignment } = input;
-  const may = (tool: string) =>
-    (role.allowedCollaborationTools as readonly string[]).includes(tool);
-  const tools: WorkerTool[] = [];
-  if (
-    input.sessionId &&
-    !input.meeting &&
-    assignment.kind !== 'advisor' &&
-    !role.externalAgentId &&
-    role.allowedWorkTools.includes('recall')
-  )
-    tools.push('recall');
-  if (role.allowedWorkTools.includes('search')) tools.push('search');
-  if (role.allowedWorkTools.includes('read_document')) tools.push('read_document');
-  // a final-reply role publishes its answer by replying, never through these tools.
-  const replies = role.answer === 'final_reply';
-  if (role.allowedWorkTools.includes('write_artifact') && !replies) tools.push('write_artifact');
-  if (role.allowedWorkTools.includes('preview_file') && role.allowedWorkTools.includes('read_file'))
-    tools.push('preview_file');
-  if (input.harness?.policy === 'trusted-native' && input.taskBrief?.taskScope !== 'review_only') {
-    if (role.allowedWorkTools.includes('preview_app')) tools.push('preview_app');
-    if (role.allowedWorkTools.includes('preview_action')) tools.push('preview_action');
-  }
-  if (
-    role.allowedWorkTools.includes('generate_image') &&
-    role.imageProfile &&
-    input.taskBrief?.taskScope !== 'review_only'
-  )
-    tools.push('generate_image');
-  for (const file of FILE_TOOLS) if (role.allowedWorkTools.includes(file)) tools.push(file);
-  if (
-    role.allowedWorkTools.includes('read_batch') &&
-    (role.allowedWorkTools.includes('read_file') || role.allowedWorkTools.includes('list_files'))
-  )
-    tools.push('read_batch');
-  if (
-    !input.meeting &&
-    role.allowedWorkTools.includes('code_graph') &&
-    role.allowedWorkTools.includes('read_file') &&
-    (!input.harness || input.harness.allowedTools.includes('read_file'))
-  )
-    tools.push('code_graph');
-  if (
-    role.allowedWorkTools.includes('run_command') &&
-    input.harness?.policy === 'trusted-native' &&
-    input.taskBrief?.taskScope !== 'review_only'
-  )
-    tools.push('run_command');
-  if (role.editingMode === 'hashline' && role.allowedWorkTools.includes('read_file')) {
-    tools.push('read_hashline');
-    if (
-      role.allowedWorkTools.includes('write_file') &&
-      input.taskBrief?.taskScope !== 'review_only'
-    )
-      tools.push('edit_hashline');
-  }
-  if (!input.meeting && assignment.kind !== 'advisor') tools.push('report_claims');
-  if (may('update_plan')) tools.push('update_plan');
-  if (may('ask_user')) tools.push('ask_user');
-  if (may('read_artifact')) tools.push('read_artifact');
-  if (may('spawn_subagents') && capabilities.delegateTo.length > 0) tools.push('spawn_subagents');
-  if (may('await_tasks') && capabilities.delegateTo.length > 0) tools.push('await_tasks');
-  if (may('ask') && capabilities.askTo.length > 0) tools.push('ask');
-  if (may('reply') && (assignment.kind === 'question' || capabilities.replyToChildren))
-    tools.push('reply');
-  if (may('submit_result') && assignment.kind !== 'question' && !replies)
-    tools.push('submit_result');
-  return tools;
 }
 
 const ADVISOR_READ_TOOLS: readonly WorkerTool[] = [

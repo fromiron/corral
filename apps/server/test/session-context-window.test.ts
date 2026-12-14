@@ -1,15 +1,17 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HttpSseTransport } from '@corral/client';
 import { waitForProjection } from '@corral/core';
 import { openReadOnlyDatabase } from '@corral/storage-sqlite';
 import { linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import { type Context, getCurrentTools } from '@earendil-works/pi-ai';
 import { expect, it } from 'vitest';
-import { startCorralServer } from '../src/index.ts';
+import { type ServerOptions, startCorralServer } from '../src/index.ts';
 import { FAKE_PROFILES, fakeOpenAI, fauxAssistantMessage, fauxToolCall } from '../src/testing.ts';
 
-function linkedSession(contextWindow: number) {
+function linkedSession(contextWindow: number, inputs?: ServerOptions['inputs']) {
   const root = mkdtempSync(join(tmpdir(), 'corral-context-window-'));
   const workspace = join(root, 'data');
   const source = join(root, 'project');
@@ -30,6 +32,7 @@ function linkedSession(contextWindow: number) {
   const serve = () =>
     startCorralServer({
       workspace,
+      ...(inputs ? { inputs } : {}),
       live: fake.live,
       agents: new ScriptedAgentAdapter({ turns: 1 }),
       bootstrapToken: token,
@@ -122,6 +125,7 @@ it('restores the same verified session prefix after a server restart with a larg
         expect(requests[0]).toContain('skills/ask-the-record/SKILL.md');
         expect(requests[0]).toContain('corral_safety');
         expect(requests[0]).toContain('run_command');
+        expect(requests[0]).not.toContain('submit with submit_result');
         const harness = Object.values(
           server.coordinator.getRunSnapshot(start.runId)?.harnesses ?? {},
         )[0]!;
@@ -204,6 +208,16 @@ it('lists and reads optional skills without repeating discovery manifests across
       const requests: string[] = [];
       let readBody = '';
       fake.setResponses([
+        ...(turn === 3
+          ? [
+              (ctx: Context) => {
+                requests.push(JSON.stringify(ctx.messages));
+                return fauxAssistantMessage([fauxToolCall('load_tools', { names: ['read'] })], {
+                  stopReason: 'toolUse',
+                });
+              },
+            ]
+          : []),
         (ctx) => {
           requests.push(JSON.stringify(ctx.messages));
           return turn === 3
@@ -245,7 +259,7 @@ it('lists and reads optional skills without repeating discovery manifests across
       );
       expect(library.length).toBeGreaterThan(5);
       if (turn === 1) lastSkill = library.at(-1)!.skillName!;
-      expect(requests).toHaveLength(turn === 3 ? 2 : 1);
+      expect(requests).toHaveLength(turn === 3 ? 3 : 1);
       for (const request of requests) {
         const messages = JSON.parse(request) as {
           role: string;
@@ -318,6 +332,142 @@ it('lists and reads optional skills without repeating discovery manifests across
   }
 }, 30_000);
 
+it.each(['meeting', 'chat'] as const)(
+  'keeps web research deferred until selected and publishes a grounded %s answer',
+  async (kind) => {
+    const calls: string[] = [];
+    const { root, source, fake, serve, signIn } = linkedSession(128000, {
+      liveSearch: {
+        enabled: true,
+        maxRequests: 1,
+        async search({ query, dispatch }) {
+          dispatch();
+          calls.push(query);
+          return [
+            {
+              title: 'Changelog',
+              url: 'https://example.org/releases',
+              description: 'See release notes',
+            },
+          ];
+        },
+      },
+      network: {
+        resolve: async () => [{ address: '8.8.8.8', family: 4 }],
+        request: async (url) => {
+          calls.push(url.href);
+          return {
+            status: 200,
+            headers: { 'content-type': 'text/plain' },
+            body: (async function* () {
+              yield Buffer.from('가'.repeat(8191) + '🙂The first supported version is 9.8.7.');
+            })(),
+            close() {},
+          };
+        },
+      },
+    });
+    const server = await serve();
+    try {
+      const { send, transport } = await signIn(server);
+      await send('/projects/default/workspace', { path: source }, 'PUT');
+      const meeting = kind === 'meeting';
+      const { session } = await send('/sessions', {
+        projectId: 'default',
+        title: 'Research',
+        ...(meeting
+          ? {
+              meeting: {
+                version: 1,
+                participants: ['a', 'b'].map((id) => ({
+                  participantId: id,
+                  name: id,
+                  prompt: '',
+                  modelProfile: 'model-a',
+                })),
+                secretary: { modelProfile: 'model-a' },
+              },
+            }
+          : {}),
+      });
+      const offered: string[][] = [];
+      const descriptions: string[] = [];
+      const observed: string[] = [];
+      fake.setResponses(
+        Array.from({ length: 5 }, (_, i) => (ctx) => {
+          const available = getCurrentTools(ctx.messages);
+          offered.push(available.map((t) => t.name).sort());
+          descriptions.push(JSON.stringify(available));
+          const last = ctx.messages.findLast((m) => m.role === 'toolResult');
+          const result =
+            last?.role === 'toolResult' ? last.content.find((c) => c.type === 'text')?.text : '';
+          observed.push(result ?? '');
+          const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
+            fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: 'toolUse' });
+          if (i === 0) return call('load_tools', { names: ['search', 'read_document'] });
+          if (i === 1) return call('search', { query: 'library release' });
+          if (i === 2 && result?.includes('sourceId'))
+            return call('read_document', { sourceId: JSON.parse(result).results[0].sourceId });
+          if (i === 3 && result?.includes('nextOffset')) {
+            const { sourceId, nextOffset } = JSON.parse(result);
+            return call('read_document', { sourceId, offset: nextOffset });
+          }
+          return fauxAssistantMessage(result?.includes('9.8.7') ? 'Release 9.8.7.' : 'No source.');
+        }),
+      );
+      const question = 'Which release added this feature?';
+      if (meeting) {
+        await send(`/sessions/${session.sessionId}/meeting/rounds`, {
+          kind: 'message',
+          mode: 'live',
+          commandId: 'lookup',
+          mentions: ['a'],
+          text: question,
+        });
+      } else {
+        await send('/runs/auto', {
+          schemaVersion: '0.1',
+          commandId: 'lookup',
+          sessionId: session.sessionId,
+          brief: question,
+          choice: { modelProfile: 'model-a' },
+          team: 'none',
+          mode: 'live',
+        });
+      }
+      const id = server.coordinator.listRuns()[0]?.runId;
+      if (!id) throw new Error('no research run');
+      const p = await waitForProjection(transport, id, (p) =>
+        ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(p.status),
+      );
+      const initial = meeting
+        ? ['list_files', 'load_tools', 'read_file']
+        : ['load_tools', 'run_command'];
+      expect(offered[0]).toEqual(initial);
+      expect(descriptions[0]).toContain('"search"');
+      expect(descriptions[0]).not.toMatch(/Ketch|Brave|sourceId|"provider"/i);
+      expect(offered[1]).toEqual([...initial, 'read_document', 'search'].sort());
+      expect(descriptions[1]).not.toMatch(/Ketch|Brave|documentId|"provider"/i);
+      expect(calls).toEqual(['library release', 'https://example.org/releases']);
+      expect(JSON.parse(observed[3]!)).toMatchObject({
+        text: '가'.repeat(8191) + '🙂',
+        nextOffset: 8192,
+        source: { finalUrl: 'https://example.org/releases', trust: 'untrusted' },
+      });
+      expect(observed[4]).toContain('9.8.7');
+      expect(observed[4]).not.toContain('nextOffset');
+      expect(p.status).toBe('succeeded');
+      const answer = p.output?.artifactVersionIds[0];
+      if (!answer) throw new Error('Missing grounded answer');
+      expect(await transport.getArtifactText(id, answer)).toEqual('Release 9.8.7.');
+    } finally {
+      await server.close();
+      rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+    }
+  },
+  30000,
+);
+
 it('can seek from a literal file search to a late Unicode range in a managed conversation', async () => {
   const { root, source, fake, serve, signIn } = linkedSession(128000);
   const prefix = '주문🙂\n'.repeat(3200);
@@ -328,9 +478,28 @@ it('can seek from a literal file search to a late Unicode range in a managed con
     await client.send('/projects/default/workspace', { path: source }, 'PUT');
     const { session } = await client.send('/sessions', { projectId: 'default', title: 'Lookup' });
     const results: string[] = [];
+    const declarations: string[][] = [];
+    const protectedPrompts: string[][] = [];
+    let menu = '';
     fake.setResponses(
-      Array.from({ length: 3 }, (_, i) => (ctx) => {
-        if (i === 0)
+      Array.from({ length: 4 }, (_, i) => (ctx) => {
+        const tools = getCurrentTools(ctx.messages);
+        declarations.push(tools.map((tool) => tool.name).sort());
+        protectedPrompts.push(
+          ctx.messages.flatMap((m) =>
+            m.role === 'system' && m.sections?.corral_identity ? [m.sections.corral_identity] : [],
+          ),
+        );
+        if (i === 0) {
+          menu = JSON.stringify(tools.find((tool) => tool.name === 'load_tools')?.parameters ?? {});
+          return fauxAssistantMessage(
+            [fauxToolCall('load_tools', { names: ['list_files', 'read_file'] })],
+            {
+              stopReason: 'toolUse',
+            },
+          );
+        }
+        if (i === 1)
           return fauxAssistantMessage([fauxToolCall('list_files', { query: 'calculatePrice' })], {
             stopReason: 'toolUse',
           });
@@ -340,7 +509,7 @@ it('can seek from a literal file search to a late Unicode range in a managed con
             ? observed.content.find((c) => c.type === 'text')?.text
             : undefined;
         results.push(raw ?? '');
-        const hit = i === 1 ? JSON.parse(raw ?? '{}').files?.[0] : null;
+        const hit = i === 2 ? JSON.parse(raw ?? '{}').files?.[0] : null;
         return hit
           ? fauxAssistantMessage(
               [
@@ -367,7 +536,20 @@ it('can seek from a literal file search to a late Unicode range in a managed con
     const p = await waitForProjection(client.transport, start.runId, (p) =>
       ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(p.status),
     );
+    const active = ['list_files', 'load_tools', 'read_file', 'run_command'];
+    expect(declarations).toEqual([['load_tools', 'run_command'], active, active, active]);
+    expect(protectedPrompts[0]).toHaveLength(1);
+    expect(protectedPrompts.slice(1)).toEqual(Array(3).fill(protectedPrompts[0]));
+    expect(menu).toContain('"list_files"');
+    expect(menu).toContain('"read_file"');
+    expect(menu).not.toContain('"write_file"');
     expect(p.status).toBe('succeeded');
+    expect(Object.values(p.toolCalls).map((tool) => [tool.name, tool.phase])).toEqual(
+      ['load_tools', 'list_files', 'read_file', 'write_artifact', 'submit_result'].map((name) => [
+        name,
+        'finished',
+      ]),
+    );
     expect(results[1]).toContain('calculatePrice(total)');
     expect(results[1]).not.toContain('주문');
     expect(JSON.parse(results[0]!)).toMatchObject({
@@ -378,6 +560,112 @@ it('can seek from a literal file search to a late Unicode range in a managed con
       nextOffset: 12821,
       complete: false,
     });
+  } finally {
+    await server.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+}, 30_000);
+
+it('loads editing tools only for the working turn and reviews the same copy without writes', async () => {
+  const { root, source, fake, serve, signIn } = linkedSession(128000);
+  const server = await serve();
+  try {
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-C', source, '-c', 'user.name=t', '-c', 'user.email=t@e', ...args]);
+    git('init', '-q');
+    git('add', '.');
+    git('commit', '-qm', 'initial');
+    const client = await signIn(server);
+    await client.send('/projects/default/workspace', { path: source }, 'PUT');
+    const { session } = await client.send('/sessions', { projectId: 'default', title: 'Edit' });
+    await client.send(`/sessions/${session.sessionId}/worktree`, {});
+    const run = async (taskScope: 'work' | 'review_only') => {
+      const result = await client.send('/runs/auto', {
+        schemaVersion: '0.1',
+        commandId: taskScope,
+        sessionId: session.sessionId,
+        brief: taskScope === 'work' ? 'Change goal.txt.' : 'Review goal.txt.',
+        choice: { modelProfile: 'model-a' },
+        team: 'none',
+        mode: 'live',
+        taskScope,
+        permissionMode: 'auto',
+      });
+      expect(result.receipt.error).toBeUndefined();
+      return waitForProjection(client.transport, result.runId, (p) =>
+        ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(p.status),
+      );
+    };
+    const path = 'goal.txt';
+    const before = 'Selected project input.';
+    const after = 'Reviewed project input.';
+    const views: string[][] = [];
+    const observe = (ctx: Context) => {
+      const tools = getCurrentTools(ctx.messages);
+      views.push(tools.map((t) => t.name).sort());
+      return JSON.stringify(tools);
+    };
+    fake.setResponses([
+      (ctx) => {
+        observe(ctx);
+        return fauxAssistantMessage([fauxToolCall('load_tools', { names: ['read', 'edit'] })], {
+          stopReason: 'toolUse',
+        });
+      },
+      (ctx) => {
+        observe(ctx);
+        return fauxAssistantMessage([fauxToolCall('read', { path })], { stopReason: 'toolUse' });
+      },
+      (ctx) => {
+        observe(ctx);
+        return fauxAssistantMessage(
+          [fauxToolCall('edit', { path, edits: [{ oldText: before, newText: after }] })],
+          { stopReason: 'toolUse' },
+        );
+      },
+      fauxAssistantMessage('Changed the copy.'),
+    ]);
+    const work = await run('work');
+    expect(work.status).toBe('succeeded');
+    const editing = ['edit', 'load_tools', 'read', 'run_command'];
+    expect(views).toEqual([['load_tools', 'run_command'], editing, editing]);
+    const copies = join(root, 'copies');
+    const [workspaceId] = readdirSync(copies);
+    if (!workspaceId) throw new Error('Missing working copy');
+    const target = join(copies, workspaceId, session.sessionId, path);
+    expect(readFileSync(target, 'utf8')).toBe(after);
+    expect(readFileSync(join(source, path), 'utf8')).toBe(before);
+    let reviewTools = '';
+    let reviewBody = '';
+    fake.setResponses([
+      (ctx) => {
+        reviewTools = observe(ctx);
+        return fauxAssistantMessage(
+          [fauxToolCall('load_tools', { names: ['edit', 'list_files'] })],
+          { stopReason: 'toolUse' },
+        );
+      },
+      (ctx) => {
+        observe(ctx);
+        return fauxAssistantMessage([fauxToolCall('read_file', { path })], {
+          stopReason: 'toolUse',
+        });
+      },
+      (ctx) => {
+        reviewBody = JSON.stringify(ctx.messages.findLast((m) => m.role === 'toolResult'));
+        return fauxAssistantMessage('Read the copy.');
+      },
+    ]);
+    const review = await run('review_only');
+    expect(review.status).toBe('succeeded');
+    expect(views.slice(3)).toEqual([
+      ['load_tools', 'read_file'],
+      ['load_tools', 'read_file'],
+    ]);
+    expect(reviewTools).toContain('"list_files"');
+    expect(reviewTools).not.toMatch(/"(edit|write_file|write|run_command|delete_file|move_file)"/);
+    expect(reviewBody).toContain(after);
+    expect(readFileSync(target, 'utf8')).toBe(after);
   } finally {
     await server.close();
     rmSync(root, { recursive: true, force: true, maxRetries: 3 });
@@ -398,10 +686,13 @@ it.each(['read_file', 'read_hashline'] as const)(
       const hashline = reader === 'read_hashline';
       const observed: string[][] = [];
       let reference: string | undefined;
-      fake.setResponses(
-        Array.from({ length: 4 }, (_, i) => (ctx) => {
+      fake.setResponses([
+        fauxAssistantMessage([fauxToolCall('load_tools', { names: [reader, 'read_artifact'] })], {
+          stopReason: 'toolUse',
+        }),
+        ...Array.from({ length: 4 }, (_, i) => (ctx: Context) => {
           const texts = ctx.messages.flatMap((m) =>
-            m.role === 'toolResult'
+            m.role === 'toolResult' && m.toolName !== 'load_tools'
               ? m.content.flatMap((p) => (p.type === 'text' ? [p.text] : []))
               : [],
           );
@@ -420,7 +711,7 @@ it.each(['read_file', 'read_hashline'] as const)(
           }
           return fauxAssistantMessage('Done.');
         }),
-      );
+      ]);
       const request = {
         schemaVersion: '0.1',
         commandId: 'ranges',

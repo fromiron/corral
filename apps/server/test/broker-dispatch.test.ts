@@ -30,7 +30,7 @@ const profile: ImageGenerationProfile = {
   timeoutMs: 10000,
 };
 
-async function start(mode: 'mock' | 'live', options?: InputOptions) {
+async function start(mode: 'mock' | 'live', options?: InputOptions, webOnly = false) {
   const root = mkdtempSync(join(tmpdir(), 'corral-broker-dispatch-'));
   const ready = new Gate(),
     done = new Gate(),
@@ -76,6 +76,10 @@ async function start(mode: 'mock' | 'live', options?: InputOptions) {
     role.allowedWorkTools.push('generate_image');
   } else {
     role.allowedWorkTools.push('read_document', 'search');
+    if (webOnly) {
+      role.webSourcesOnly = true;
+      role.answer = 'final_reply';
+    }
   }
   const { runId, receipt } = server.coordinator.startRun({
     schemaVersion: '0.1',
@@ -224,7 +228,78 @@ function expectInputFailure(
   for (const value of privateValues) expect(errors[0]).not.toContain(value);
 }
 
-it('delivers registered contents and dispatches validated HTTPS requests only with one durable grant per call', async () => {
+it('web-only roles cannot search stored documents, read an unrelated source or bypass selection', async () => {
+  const search = vi.fn(async ({ dispatch }: { dispatch: () => void }) => {
+    dispatch();
+    return [{ title: 'News', url: 'https://example.org/release' }];
+  });
+  const network: Network = {
+    resolve: async () => [{ address: '8.8.8.8', family: 4 }],
+    request: vi.fn(async () => {
+      throw Error('unexpected network request');
+    }),
+  };
+  const s = await start(
+    'live',
+    { network, liveSearch: { enabled: true, search, maxRequests: 5 } },
+    true,
+  );
+  const registry = new InputRegistry(s.db, { network });
+  const { sourceId } = await registry.importSource({ url: 'https://unrelated.example/doc' });
+  const { documentId } = registry.importDocument({
+    title: 'Other',
+    text: 'private',
+    mimeType: 'text/plain',
+  });
+  const call = (name: string, args: Record<string, unknown>) => s.host.invokeTool({ name, args });
+  expect((await call('search', { query: 'news' })).ok).toBe(false);
+  expect((await call('load_tools', { names: ['search', 'read_document'] })).ok).toBe(true);
+  expect((await call('search', { query: 'news', provider: 'corpus' })).ok).toBe(false);
+  expect(search).not.toHaveBeenCalled();
+  expect(await call('search', { query: 'news' })).toMatchObject({
+    ok: true,
+    result: { provider: 'web' },
+  });
+  expect((await call('read_document', { documentId })).ok).toBe(false);
+  expect((await call('read_document', { sourceId })).ok).toBe(false);
+  expect((await call('read_document', { sourceId, offset: 8192 })).ok).toBe(false);
+  expect(network.request).not.toHaveBeenCalled();
+  expect(search).toHaveBeenCalledOnce();
+});
+
+it('keeps the conversation active when a selected web search times out', async () => {
+  const started = new Gate();
+  const s = await start(
+    'live',
+    {
+      liveSearch: {
+        enabled: true,
+        async search({ signal, dispatch }) {
+          dispatch();
+          started.open();
+          await new Promise<void>((done) =>
+            signal.addEventListener('abort', () => done(), { once: true }),
+          );
+          signal.throwIfAborted();
+        },
+      },
+    },
+    true,
+  );
+  expect((await s.host.invokeTool({ name: 'load_tools', args: { names: ['search'] } })).ok).toBe(
+    true,
+  );
+  const pending = s.host.invokeTool({ name: 'search', args: { query: 'public release' } });
+  await started.wait();
+  s.clock.advance(30000);
+  const outcome = await pending;
+  expectInputFailure(s.events(), outcome, 'input_timeout', ['public release']);
+  expect(
+    await s.host.invokeTool({ name: 'load_tools', args: { names: ['read_document'] } }),
+  ).toMatchObject({ ok: true });
+});
+
+it('delivers registered contents and dispatches validated requests only with one durable grant per call', async () => {
   const atHttp: number[] = [];
   let address = '8.8.8.8',
     liveKey: string | undefined,
@@ -235,15 +310,12 @@ it('delivers registered contents and dispatches validated HTTPS requests only wi
     resolve: async () => (address ? [{ address, family: 4 }] : []),
     request: async (url) => {
       atHttp.push(s.grants().length);
-      const search = url.hostname === 'api.search.brave.com';
       const redirect = url.pathname === '/start';
       return {
         status: redirect ? 302 : status,
-        headers: redirect
-          ? { location: '/doc' }
-          : { 'content-type': search ? 'application/json' : 'text/plain' },
+        headers: redirect ? { location: '/doc' } : { 'content-type': 'text/plain' },
         body: (async function* () {
-          yield Buffer.from(search ? '{"web":{"results":[]}}' : 'remote text');
+          yield Buffer.from('remote text');
         })(),
         close() {},
       };
@@ -253,9 +325,13 @@ it('delivers registered contents and dispatches validated HTTPS requests only wi
     network,
     liveSearch: {
       enabled: true,
-      apiKey: () => {
+      async search({ dispatch }) {
         if (credentialFailure) throw new Error(secretDetail);
-        return liveKey;
+        if (!liveKey) throw new Error('search unavailable');
+        dispatch();
+        atHttp.push(s.grants().length);
+        if (status !== 200) throw new Error('upstream failure');
+        return [];
       },
       maxRequests: 2,
     },
@@ -269,7 +345,7 @@ it('delivers registered contents and dispatches validated HTTPS requests only wi
   const { sourceId } = await registry.importSource({ url: 'https://docs.example/start' });
   const read = (args: Record<string, unknown>) =>
     s.host.invokeTool({ name: 'read_document', args });
-  const search = (query: string, provider: 'corpus' | 'brave') =>
+  const search = (query: string, provider: 'corpus' | 'web') =>
     s.host.invokeTool({ name: 'search', args: { provider, query } });
   const missing = 'doc_' + '0'.repeat(64);
   const missingResult = await read({ documentId: missing });
@@ -277,13 +353,13 @@ it('delivers registered contents and dispatches validated HTTPS requests only wi
     missing,
     'input is not registered',
   ]);
-  const noCredentials = await search('no credentials', 'brave');
+  const noCredentials = await search('no credentials', 'web');
   expectInputFailure(s.events(), noCredentials, 'input_refused', [
     'no credentials',
-    'Brave search is not configured',
+    'search unavailable',
   ]);
   credentialFailure = true;
-  const unavailable = await search('private catalog search', 'brave');
+  const unavailable = await search('private catalog search', 'web');
   expectInputFailure(s.events(), unavailable, 'input_refused', [
     'private catalog search',
     secretDetail,
@@ -306,14 +382,21 @@ it('delivers registered contents and dispatches validated HTTPS requests only wi
   address = '8.8.8.8';
   expect(await read({ sourceId })).toMatchObject({ ok: true, result: { text: 'remote text' } });
   liveKey = 'fixture';
-  expect((await search('available', 'brave')).ok).toBe(true);
+  expect((await search('available', 'web')).ok).toBe(true);
   status = 503;
-  const failed = await search('service failure', 'brave');
+  const failed = await search('service failure', 'web');
   expectInputFailure(s.events(), failed, 'input_response_failed', [
     'service failure',
     'source returned an unsuccessful status',
   ]);
-  const exhausted = await search('exhausted', 'brave');
+  const exhausted = await search('exhausted', 'web');
+  expect(exhausted).toMatchObject({
+    ok: false,
+    error: {
+      code: 'RESOURCE_CAPACITY',
+      message: expect.stringMatching(/search limit.*existing sources/i),
+    },
+  });
   expectInputFailure(s.events(), exhausted, 'input_refused', [
     'exhausted',
     'live search request limit reached',
@@ -347,10 +430,11 @@ it.each([
     apiKey: async () => 'fixture',
   }));
   const s = await start(tool === 'generate_image' ? 'mock' : 'live', {
-    liveSearch: { enabled: true, apiKey: () => 'fixture', maxRequests: 1 },
-    network: {
-      resolve: async () => [{ address: '8.8.8.8', family: 4 }],
-      request: async (_url, _addr, signal) => {
+    liveSearch: {
+      enabled: true,
+      maxRequests: 1,
+      async search({ signal, dispatch }) {
+        dispatch();
         atEffect.push(s.grants().length);
         started.open();
         await new Promise<void>((resolve) =>
@@ -364,7 +448,7 @@ it.each([
     const call = s.host.invokeTool(
       tool === 'generate_image'
         ? { name: tool, args: { profileId: profile.profileId, prompt: 'Pending image' } }
-        : { name: tool, args: { query: 'pending search', provider: 'brave' } },
+        : { name: tool, args: { query: 'pending search', provider: 'web' } },
     );
     await started.wait();
     if (stop === 'cancellation') expect(s.cancel().status).toBe('accepted');

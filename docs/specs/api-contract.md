@@ -236,13 +236,13 @@ P8 입력·기록 주소. 문서 도구에는 이 주소에서 받은 ID만 전�
 | POST /runs/:id/export | `{privateTranscript?:boolean}` | 기본은 원문 없는 공개 요약. 명시적 `true`는 현재 최종 결과 본문·일반 대화 차례·관계 메타데이터를 포함한 비공개 bundle(format 3). 해제된 본문·내부 컨텍스트는 `unavailableBodyRefs`에 명시 |
 | POST /history/import | archive | 검증한 읽기 전용 기록. 실행·effect 재전송·현재 workspace 기록 삽입 없음 |
 
-`POST /session`은 기존 204 응답과 함께 `x-corral-csrf` 헤더도 반환한다. 그 외 API 변경 요청은 세션 cookie, 허용 Origin, 세션 CSRF token을 모두 요구한다. API query string의 credential 키 이름은 거절하며 값은 오류에 반영하지 않는다. 요청 본문은 2 MiB(초과 413), 요청 머리글은 Node HTTP 서버의 한도(초과 431)이며 431의 본문도 다른 오류와 같은 `{error:{code:"SCHEMA_INVALID",message}}`다. 등록 문서는 UTF-8 1 MiB, workspace 입력은 32 MiB·1,000개로 제한한다. 로컬 서버 전체에서 일반 읽기는 분당 1,200회, 변경은 bootstrap을 포함해 분당 120회, 동시 SSE는 16개까지 허용한다. 유효한 세션 쿠키로 보내는 프로젝트·크루·실행·대화 목록, 대화 상세와 분류, 프로젝트 인박스, 종료 확인이 필요한 터미널 목록 GET은 별도의 탐색 한도인 분당 3,000회를 함께 쓴다. 같은 경로의 미인증 읽기와 HEAD는 일반 읽기 한도를 쓴다. 한도를 넘으면 429다.
+`POST /session`은 기존 204 응답과 함께 `x-corral-csrf` 헤더도 반환한다. 그 외 API 변경 요청은 세션 cookie, 허용 Origin, 세션 CSRF token을 모두 요구한다. API query string의 credential 키 이름은 거절하며 값은 오류에 반영하지 않는다. 요청 본문은 2 MiB(초과 413), 요청 머리글은 Node HTTP 서버의 한도(초과 431)이며 431의 본문도 다른 오류와 같은 `{error:{code:"SCHEMA_INVALID",message}}`다. 등록 문서는 건당 UTF-8 1 MiB, 직접 가져온 텍스트 문서는 작업공간 합계 32 MiB·1,000개로 제한한다. 공개 웹 주소와 웹에서 수집한 불변 문서·원문은 이 합계에서 제외한다. 로컬 서버 전체에서 일반 읽기는 분당 1,200회, 변경은 bootstrap을 포함해 분당 120회, 동시 SSE는 16개까지 허용한다. 유효한 세션 쿠키로 보내는 프로젝트·크루·실행·대화 목록, 대화 상세와 분류, 프로젝트 인박스, 종료 확인이 필요한 터미널 목록 GET은 별도의 탐색 한도인 분당 3,000회를 함께 쓴다. 같은 경로의 미인증 읽기와 HEAD는 일반 읽기 한도를 쓴다. 한도를 넘으면 429다.
 
 Studio 클라이언트가 프로젝트·대화·워크트리 등의 목록과 상세를 GET으로 탐색할 때, 연결 설정 객체와 전송 함수, 주소(쿼리 포함), 요청 헤더가 모두 같으면 동시에 요청한 유한한 JSON 응답을 한 번만 읽는다. 각 호출은 자기 결과나 오류를 받는다. 마지막 호출이 취소되면 전송을 중단하고, 응답이 끝난 뒤 다시 읽으면 새로 요청한다. 변경 요청과 이벤트·바이너리 스트림은 개별 전송한다.
 
-`read_document`는 `{documentId}` 또는 `{sourceId}`만 받는다. URL 읽기는 live Run에서만 실행하며 각 연결·redirect에서 모든 DNS 주소를 검사하고 검사한 IP로 연결을 고정한다. HTTPS 443·정상 TLS 인증서·최대 3회 redirect·전체 30초·1 MiB·UTF-8 text/Markdown만 허용한다. HTML·압축 응답·사설/특수 주소·URL 자격 증명은 거절한다. 원격 본문도 불변 documentId로 저장한다.
+`read_document`는 `{documentId}` 또는 `{sourceId}`만 받는다. URL 읽기는 live Run에서만 실행하며 각 연결·redirect에서 모든 DNS 주소를 검사하고 검사한 IP로 연결을 고정한다. HTTPS 443·정상 TLS 인증서·최대 3회 redirect·전체 30초·1 MiB·UTF-8 text/Markdown 및 아래의 HTML 본문 추출만 허용한다. 압축 응답·사설/특수 주소·URL 자격 증명은 거절한다. 원격 본문도 불변 documentId로 저장한다.
 
-`search`는 `{query,provider?:"corpus"|"brave",limit?:1..10}`이며 기본은 등록 문서의 키 없는 corpus 검색이다. Brave는 live Run, 명시적 `provider:"brave"`, 서버의 `--allow-live-search`, backend 환경의 `BRAVE_SEARCH_API_KEY`를 모두 요구한다. `--search-request-limit`은 서버 세션 전체의 요청 수(실패 포함)를 제한하며 기본 10·최대 100이다. 자동 재시도·provider 전환은 없고, 결과 URL은 검증 후 sourceId로만 반환한다. Provider 인증 헤더는 redirect에 전달하지 않는다.
+`search`는 `{query,provider?:"corpus"|"web",limit?:1..10}`이며 등록 문서 검색이 기본이다. `query`는 공백을 뺀 1~500자, `limit`의 기본값은 5다. [공개 웹만 허용한 대화 역할](features/web-research.md)은 `webSourcesOnly`로 표시한다. 이 역할의 모델에는 `provider`를 노출하지 않고 웹 검색만 실행하며 `read_document`는 같은 실행에서 검색한 `sourceId`와 선택적인 `offset`만 받는다. 처음 읽은 불변 문서를 사용해 본문을 최대 8,192자씩 돌려준다. 남은 내용이 있으면 같은 출처에 사용할 `nextOffset`을 제공한다. 위치는 0부터 센 유니코드 문자 단위다. 공개 검색은 live Run과 서버의 명시적 활성화가 필요하다. 기본 검색 횟수에는 상한이 없다. 운영자가 `--search-request-limit`에 양의 안전한 정수를 명시한 경우에만 서버를 시작한 뒤 실행한 검색 수(실패 포함)를 제한한다. 검색 결과는 검증한 `sourceId`, 제목, 출처 호스트, 경로(최대 160자), 페이지 번호가 있으면 그 번호, 짧은 발췌로 반환한다. 다른 쿼리 값은 발췌 경로에 넣지 않는다.
 
 모델 로그인 주소. 응답은 상태와 만료만 담고 token·키·콜백 주소는 담지 않는다.
 
@@ -548,7 +548,7 @@ SSE의 일반 미전송 데이터는 다음 UTF-8 frame을 포함해 1 MiB로 �
 
 `read_document({sourceId})`는 live Run의 기존 입력 도구 경로에서만 HTTPS를 수집한다. HTML은 plain text로 추출하며 결과에 `sourceId`, 불변 `documentId`, `source` metadata를 포함한다. 원문/본문 hash, 최초·최종 URL, 수집 시각, extractor 버전과 비신뢰 출처 표시를 보존한다. 같은 URL의 새 수집은 기존 문서를 덮지 않는다. 직접 document import는 기존 plain text/Markdown만 허용한다.
 
-인증된 `GET /api/v1/documents/:documentId/source`는 `{ metadata, rawText }` JSON을 반환한다. `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`를 사용하고 HTML로 렌더링하지 않는다. 형식이 잘못된 ID는 400, 등록 출처가 없는 문서는 404다. 원문까지 포함한 workspace 입력의 저장 용량은 기존 32 MiB 상한 안에서 계산한다.
+인증된 `GET /api/v1/documents/:documentId/source`는 `{ metadata, rawText }` JSON을 반환한다. `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`를 사용하고 HTML로 렌더링하지 않는다. 형식이 잘못된 ID는 400, 등록 출처가 없는 문서는 404다. 원문과 추출 본문은 함께 보존하며 이전 문서를 덮어쓰지 않는다.
 
 
 ## Ultra 제거

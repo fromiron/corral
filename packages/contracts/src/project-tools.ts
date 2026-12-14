@@ -40,9 +40,13 @@ export const RegisteredLspServer = z.strictObject({
 });
 export type RegisteredLspServer = z.infer<typeof RegisteredLspServer>;
 export const MCP_SEARCH_SOURCE = 'extension:pi-tool-search@1.3.0';
-export function deferredMcpNames(names: readonly string[], servers: readonly string[]) {
+export function deferredMcpNames(
+  names: readonly string[],
+  servers: readonly string[],
+  onDemand = false,
+) {
   const selected = names.filter((name) => servers.some((id) => name.startsWith(`mcp__${id}__`)));
-  return new Set(selected.length >= 16 ? selected : []);
+  return new Set(onDemand || selected.length >= 16 ? selected : []);
 }
 
 const McpCommon = {

@@ -165,6 +165,7 @@ test.describe('a meeting in the conversation frame', () => {
     streamTokensPerSecond: 60,
     // The meeting's pick is scripted: the second participant fits every message best.
     meetingScores: [0.1, 0.9, 0.1],
+    providerOptions: { setup: () => ({ meetingBudget: { maxCalls: 18, maxConcurrent: 6 } }) },
   });
 
   test('a message the meeting answers, how it picked, and another sent with Alt+Enter', async ({
@@ -797,6 +798,7 @@ test.describe('V2 a meeting', () => {
     streamTokensPerSecond: 60,
     // The meeting's pick is scripted: the second participant fits every message best.
     meetingScores: [0.1, 0.9, 0.1],
+    providerOptions: { setup: () => ({ meetingBudget: { maxCalls: 18, maxConcurrent: 6 } }) },
   });
   const SCENE = 'meeting';
 

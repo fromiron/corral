@@ -40,6 +40,16 @@ const { startCorralServer, loadFff } = await import(
   pathToFileURL(contained(join(server, 'src/index.js'))).href
 );
 assert.equal(typeof startCorralServer, 'function');
+const { ketchExecutable } = await import(
+  pathToFileURL(contained(join(server, 'src/ketch.js'))).href
+);
+const ketch = contained(await ketchExecutable());
+const version = spawnSync(ketch, ['--version'], { encoding: 'utf8', timeout: 5000 });
+assert.equal(version.status, 0, 'Bundled search executable could not start');
+assert.equal(
+  version.stdout.trim().replace(/^ketch v?/, ''),
+  require('ketch-cli/package.json').version,
+);
 // FFF ranks path search. Load it the way the server does, from this platform's binary in the
 // runtime, and run one path query on a scratch folder.
 const fff = await loadFff();

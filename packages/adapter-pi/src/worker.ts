@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { DeliveredDirective } from '@corral/contracts';
-import { canonicalJson, type ReasoningResolution } from '@corral/contracts';
+import { canonicalJson, deferredPiTools, type ReasoningResolution } from '@corral/contracts';
 import { accountModelStream } from '@corral/pi-runtime-port';
 import {
   automaticCompactionThresholdFor,
@@ -77,8 +77,9 @@ import {
   replyCompletesAssignment,
   settledFailure,
   systemPrompt,
-  TOOL_TEXT,
   textOf,
+  toolDescription,
+  toolSelector,
   unfinished,
   userPrompt,
 } from './worker-tools.ts';
@@ -300,10 +301,11 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
 
     const intentTools = new Set<string>();
     const intents = (model?.contextWindow ?? 0) >= INTENT_MIN_WINDOW;
-    const tools: AgentTool[] = start.tools.map((name) => ({
+    const deferred = deferredPiTools(start);
+    const makeTool = (name: StartFrame['tools'][number]): AgentTool => ({
       name,
       label: name,
-      description: TOOL_TEXT[name],
+      description: toolDescription(name, start),
       parameters: intents
         ? withIntent(name, parametersOf(name, start, 'provider'), intentTools)
         : parametersOf(name, start, 'provider'),
@@ -326,7 +328,33 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
         sessionHistory.observeResult(name, reply.result ?? {});
         return corralToolResultContent(name, reply.result ?? {}, answerAttachments.record);
       },
-    }));
+    });
+    let tools = start.tools.filter((name) => !deferred.includes(name)).map(makeTool);
+    if (deferred.length) {
+      const selector = toolSelector(deferred);
+      tools.push({
+        ...selector,
+        parameters: intents
+          ? withIntent(selector.name, selector.parameters, intentTools)
+          : selector.parameters,
+        execute: async (piCallId, _args, signal) => {
+          const toolCallId = authorized.get(piCallId);
+          if (!toolCallId) throw new Error('tool selection was not authorized');
+          const reply = await call({ type: 'execute_tool', toolCallId });
+          if (reply.type !== 'tool_result' || !reply.ok || cancelled || signal?.aborted)
+            throw new Error('tool selection refused');
+          const loaded = reply.result?.loaded;
+          if (!Array.isArray(loaded) || !loaded.every((name) => deferred.includes(name)))
+            throw new Error('invalid tool selection');
+          const added = start.tools.filter(
+            (name) => loaded.includes(name) && !tools.some((tool) => tool.name === name),
+          );
+          tools = [...tools, ...added.map(makeTool)];
+          if (agent) agent.state.tools = tools;
+          return corralToolResultContent(selector.name, { loaded });
+        },
+      });
+    }
 
     let forceCompaction = false;
     // A compaction completed for the request being prepared.
@@ -906,6 +934,8 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
       },
       getApiKey: () => keyOf(permit?.apiKey),
       toolExecution: 'sequential',
+      prepareNextTurnWithContext: ({ context }) =>
+        deferred.length ? { context: { ...context, tools } } : undefined,
       finishTurn: () =>
         completionAccepted || (review && (review.ended || review.requests >= review.maxRequests))
           ? { action: 'end' }
@@ -964,8 +994,8 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
             part.type === 'toolCall' &&
             !(
               start.meeting &&
-              (part.name === 'list_files' || part.name === 'read_file') &&
-              start.tools.includes(part.name)
+              (start.tools.some((name) => name === part.name) ||
+                (part.name === 'load_tools' && deferred.length > 0))
             ),
         );
         const finalReply = start.role.answer === 'final_reply';

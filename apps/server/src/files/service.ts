@@ -515,6 +515,63 @@ export function safeFolder(input: string): string {
 /** Paths considered by one `@` search; larger folders say they were cut. */
 const SEARCH_CAP = 50_000;
 
+const LIST_LIMIT = 500;
+const FOLDER_VISIT_LIMIT = 2000;
+
+function listingPage<T extends string | { path: string }>(entries: T[], folder: string) {
+  if (entries.length <= LIST_LIMIT) return entries;
+  const rounds: T[][] = [];
+  const counts = new Map<string, number>();
+  const start = folder ? folder.length + 1 : 0;
+  for (const entry of entries) {
+    const path = typeof entry === 'string' ? entry : entry.path;
+    const slash = path.indexOf('/', start);
+    let round = 0;
+    if (slash >= 0) {
+      const child = path.slice(start, slash);
+      round = (counts.get(child) ?? 0) + 1;
+      if (round > LIST_LIMIT) continue;
+      counts.set(child, round);
+    }
+    const row = rounds[round];
+    if (row) row.push(entry);
+    else rounds[round] = [entry];
+  }
+  return rounds.flat().slice(0, LIST_LIMIT);
+}
+
+function fileSearchResult(
+  files: { path: string }[],
+  page: { path: string }[],
+  truncated: boolean,
+  query: string,
+) {
+  if (files.length || !page.length) return { files, truncated };
+  const samplePaths: string[] = [];
+  const terms = new Set(query.toLowerCase().match(/[\p{L}\p{N}]+/gu));
+  const relevant = (path: string) =>
+    path
+      .toLowerCase()
+      .split(/[^\p{L}\p{N}]+/u)
+      .some((part) => terms.has(part));
+  const ranked = page.map(({ path }) => ({ path, score: Number(relevant(path)) }));
+  for (const { path } of ranked.sort((a, b) => b.score - a.score)) {
+    if (path.length > 500) continue;
+    try {
+      samplePaths.push(safeRelative(path));
+    } catch {
+      continue;
+    }
+    if (samplePaths.length === 8) break;
+  }
+  return {
+    files,
+    truncated,
+    samplePaths,
+    hint: 'No literal content match. Quotes count. Try a shorter query or inspect a relevant sample path.',
+  };
+}
+
 async function assertPlainPath(root: string, rel: string): Promise<'file' | 'missing' | 'other'> {
   const parts = rel.split('/');
   let current = root;
@@ -6658,7 +6715,7 @@ export class WorkspaceService implements FileTools {
     await verifyRoot();
     let listed: Awaited<ReturnType<WorkspaceService['list']>>;
     try {
-      listed = await this.list(root, '', isGit, signal);
+      listed = await this.list(root, '', isGit, 'browse', signal);
     } catch {
       checkTarget();
       throw new WorkspaceError('TARGET_NOT_FOUND', 'the search folder could not be read');
@@ -10879,7 +10936,8 @@ export class WorkspaceService implements FileTools {
       const files = listing.filter((file) => !path || file.path.startsWith(`${path}/`));
       const needle = typeof input.args.query === 'string' ? input.args.query.toLowerCase() : '';
       const found: { path: string; bytes: number }[] = [];
-      for (const file of files.slice(0, 500)) {
+      const page = listingPage(files, path);
+      for (const file of page) {
         if (needle) {
           if (cancellation.aborted)
             throw new ToolRefusal('TARGET_TERMINAL', 'the task was cancelled');
@@ -10892,7 +10950,7 @@ export class WorkspaceService implements FileTools {
         found.push({ path: file.path, bytes: file.bytes });
       }
       authorizeDispatch?.();
-      return { files: found, truncated: files.length > 500 };
+      return fileSearchResult(found, page, files.length > LIST_LIMIT, needle);
     }
     const file = listing.find((file) => file.path === path);
     if (!file) throw new ToolRefusal('TARGET_NOT_FOUND', 'file not present in the run snapshot');
@@ -11968,6 +12026,7 @@ export class WorkspaceService implements FileTools {
           root,
           typeof input.args.path === 'string' ? safeFolder(input.args.path) : '',
           folder.isGit,
+          'tool',
         ).catch((error: unknown) => {
           if (error instanceof WorkspaceError && error.code === 'TARGET_NOT_FOUND')
             throw new ToolRefusal('TARGET_NOT_FOUND', 'the folder is unavailable');
@@ -11999,7 +12058,7 @@ export class WorkspaceService implements FileTools {
           }
         }
         authorizeDispatch?.();
-        return { files, truncated: listed.truncated };
+        return fileSearchResult(files, listed.files, listed.truncated, query);
       }
       case 'read':
       case 'read_file': {
@@ -12117,7 +12176,13 @@ export class WorkspaceService implements FileTools {
       reads.set(path, hash);
   }
 
-  private async list(root: string, folder: string, isGit = true, signal?: AbortSignal) {
+  private async list(
+    root: string,
+    folder: string,
+    isGit: boolean,
+    purpose: 'browse' | 'tool' = 'browse',
+    signal?: AbortSignal,
+  ) {
     const rel = folder ? safeRelative(folder) : '';
     if (rel) {
       await assertPlainPath(root, rel);
@@ -12125,7 +12190,9 @@ export class WorkspaceService implements FileTools {
         throw new WorkspaceError('TARGET_NOT_FOUND', 'the folder is unavailable');
     }
     // Git's ignore rules keep dependencies and generated output out of the picker.
-    const walk = isGit ? null : await this.folderPaths(root, rel);
+    const walk = isGit
+      ? null
+      : await this.folderPaths(root, rel, purpose === 'tool' ? FOLDER_VISIT_LIMIT : LIST_LIMIT);
     const out =
       walk?.paths ??
       (
@@ -12147,7 +12214,9 @@ export class WorkspaceService implements FileTools {
         .split('\0')
         .filter(Boolean);
     const files: { path: string; bytes: number }[] = [];
-    for (const path of [...new Set(out)].slice(0, 500)) {
+    const paths = [...new Set(out)];
+    const page = purpose === 'tool' ? listingPage(paths, rel) : paths.slice(0, LIST_LIMIT);
+    for (const path of page) {
       if (signal?.aborted) throw new ToolRefusal('TARGET_TERMINAL', 'file search was cancelled');
       try {
         safeRelative(path);
@@ -12158,19 +12227,19 @@ export class WorkspaceService implements FileTools {
         // Listed by git but already gone: not a file now.
       }
     }
-    return { files, truncated: !!walk?.truncated || out.length > 500 };
+    return { files, truncated: !!walk?.truncated || out.length > LIST_LIMIT };
   }
 
   /** Non-Git folders have the same bounded picker and never follow directory symlinks. */
-  private async folderPaths(root: string, folder: string) {
+  private async folderPaths(root: string, folder: string, limit = LIST_LIMIT) {
     const pending = [folder];
     const paths: string[] = [];
     let visited = 0;
-    while (pending.length && paths.length <= 500 && visited < 2000) {
+    while (pending.length && paths.length <= limit && visited < FOLDER_VISIT_LIMIT) {
       const rel = pending.shift() as string;
       const dir = await opendir(join(root, rel));
       for await (const entry of dir) {
-        if (++visited >= 2000) break;
+        if (++visited >= FOLDER_VISIT_LIMIT) break;
         const path = rel ? `${rel}/${entry.name}` : entry.name;
         try {
           safeRelative(path);
@@ -12179,10 +12248,13 @@ export class WorkspaceService implements FileTools {
         }
         if (entry.isDirectory()) pending.push(path);
         if (entry.isFile()) paths.push(path);
-        if (paths.length > 500) break;
+        if (paths.length > limit) break;
       }
     }
-    return { paths, truncated: pending.length > 0 || visited >= 2000 || paths.length > 500 };
+    return {
+      paths,
+      truncated: pending.length > 0 || visited >= FOLDER_VISIT_LIMIT || paths.length > limit,
+    };
   }
 
   /**

@@ -20,6 +20,7 @@ import {
   QueuedMeetingMessage,
   SECRETARY_ID,
   TERMINAL_RUN_STATUSES,
+  WEB_RESEARCH_TOOLS,
 } from '@corral/contracts';
 import { validTextAttachments } from './attachments.ts';
 import { readMeetingAddress } from './meeting-address.ts';
@@ -67,6 +68,7 @@ export interface MeetingServiceDeps {
   clock: Clock;
   newRoundId(): string;
   meetingReadsAllowed?(sessionId: string): boolean;
+  webSearch?: boolean;
   random(): number;
   /** Scores the participants; the meeting policy decides who answers. */
   selectParticipants?(input: MeetingSelectionInput): Promise<MeetingSelectorResult | null>;
@@ -198,6 +200,7 @@ export function meetingAnswerDefinition(
   brief: string,
   repositoryReads = false,
   images: readonly ImageAttachment[] = [],
+  webSearch = false,
 ): CorralDefinition {
   const participant = config.participants.find((p) => p.participantId === participantId);
   const name = nameOf(config, participantId);
@@ -220,10 +223,12 @@ export function meetingAnswerDefinition(
         name,
         prompt,
         modelProfile: participant?.modelProfile ?? config.secretary.modelProfile,
-        allowedWorkTools:
-          participant && repositoryReads
-            ? ['list_files', 'read_file', 'write_artifact']
-            : ['write_artifact'],
+        ...(participant && webSearch ? { webSourcesOnly: true as const } : {}),
+        allowedWorkTools: [
+          ...(participant && repositoryReads ? (['list_files', 'read_file'] as const) : []),
+          ...(participant && webSearch ? WEB_RESEARCH_TOOLS : []),
+          'write_artifact',
+        ],
         allowedCollaborationTools: ['submit_result'],
         outputContract: 'text',
       },
@@ -1076,6 +1081,7 @@ export class MeetingService {
           brief.render(),
           this.deps.meetingReadsAllowed?.(sessionId),
           round.images,
+          round.mode === 'live' && this.deps.webSearch,
         );
         let contextSource: MeetingRunOrigin['contextSource'];
         if (!round.blind && this.deps.continuation) {

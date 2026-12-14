@@ -495,6 +495,7 @@ async function startServer() {
         String(process.argv.includes('--mock-only')),
         join(app.getPath('userData'), 'worktrees'),
         app.isPackaged ? app.getVersion() : '',
+        String(process.argv.includes('--allow-live-search')),
       ],
       {
         execPath: join(runtime, process.platform === 'win32' ? 'node.exe' : 'node'),

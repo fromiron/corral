@@ -258,6 +258,7 @@ export const StartFrame = z.strictObject({
     imageProfile: Identifier.optional(),
     /** the last reply without a tool call is the result. */
     answer: z.literal('final_reply').optional(),
+    webSourcesOnly: z.literal(true).optional(),
   }),
   stepInstruction: WorkAgentNode.shape.stepInstruction,
   inputs: z.array(

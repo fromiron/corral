@@ -454,7 +454,7 @@ local bootstrap token의 수명과 교환은 [API 인증 계약](api-contract.md
 
 MVP 자료는 등록한 text/Markdown와 안전하게 추출한 HTML text다. PDF·Office parser·OCR는 제품 runtime에는 넣지 않는다. source import 과정에서 script·외부 리소스를 실행하지 않는다. jsdom/Readability를 사용하면 resource loading과 script execution을 켜지 않으며 파서 기능이 보안 sandbox를 대체하지 않는다.
 
-기본 검색은 mock corpus에 동작한다. 실제 검색은 SearchProvider 뒤에 Brave Search API 하나를 연결한다. 이는 OSS 라이브러리와 별개인 외부 서비스이며 사용자 키·이용 비용이 필요할 수 있다. 서비스 가격·무료량을 제품에 하드코딩하지 않는다. 추후 self-hosted 검색 adapter를 붙일 수 있지만 MVP에 새 검색 서버 설치를 강제하지 않는다. [S25]
+등록 문서 검색은 로컬에서 실행한다. [공개 웹 검색](features/web-research.md)은 Corral 서버가 관리하는 Ketch CLI에서 실행하고, 결과 검증과 본문 수집은 입력 레지스트리가 맡는다. [S25]
 
 ## 15. 확장 포트와 보류 기준
 

@@ -1043,6 +1043,7 @@ async function createCorralServer(
   const meetings = new MeetingService({
     meetingBudgets,
     meetingReadsAllowed: (id) => files.meetingReadsAllowed(id),
+    webSearch: inputs.webSearchEnabled,
     ...(local
       ? {
           selectParticipants: (input: import('@corral/contracts').MeetingSelectionInput) =>
@@ -2628,6 +2629,7 @@ async function createCorralServer(
       .listRuns()
       .some((run) => run.sessionId === sessionId && !TERMINAL_RUN_STATUSES.has(run.status));
   const autoStarter = createAutoStarter<AbortSignal>({
+    webSearch: inputs.webSearchEnabled,
     projectLead: (sessionId, role) => harnesses.projectMcp.leadRole(sessionId, role),
     prepareModels: (request, profiles) =>
       coordinator.prepareModels(profiles ?? [request.choice.modelProfile], request.mode),

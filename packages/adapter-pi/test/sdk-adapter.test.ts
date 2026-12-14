@@ -326,6 +326,59 @@ it('offers and finishes a claim report under a harness that omits the tool', asy
   );
 });
 
+it('keeps deferred schemas out of fixed declarations and activates only an accepted selection', async () => {
+  const seen: string[][] = [];
+  const active: string[][] = [];
+  const attempts: string[] = [];
+  const observe: FauxResponseStep = (ctx) => {
+    seen.push(
+      getCurrentTools(ctx.messages)
+        .map((tool) => tool.name)
+        .sort(),
+    );
+    const state = getCurrentSystemMessage(ctx.messages)?.sections?.tool_activation;
+    active.push(state ? JSON.parse(state).active : []);
+    return seen.length < 3
+      ? fauxAssistantMessage([fauxToolCall('load_tools', { names: ['list_files'] })], {
+          stopReason: 'toolUse',
+        })
+      : fauxAssistantMessage('Done.');
+  };
+  const run = runtime([observe, observe, observe], '', {
+    authorizeTool: async ({ name }) => {
+      attempts.push(name);
+      return attempts.length === 1
+        ? {
+            ok: false,
+            toolCallId: 'first',
+            error: { code: 'CAPABILITY_DENIED', message: 'declined' },
+          }
+        : { ok: true, toolCallId: 'second' };
+    },
+    executeTool: async (toolCallId) => ({
+      ok: true,
+      toolCallId,
+      result: { loaded: ['list_files'] },
+    }),
+  });
+  Object.assign(run.catalogModel, {
+    id: 'deepseek-flash',
+    api: 'openai-completions',
+    baseUrl: 'https://api.deepseek.com',
+    compat: { supportsMidConvoSystemMessages: true },
+  });
+  run.input.role.answer = 'final_reply';
+  run.input.role.allowedWorkTools = ['read_file', 'list_files', 'run_command'];
+  if (!run.input.harness) throw new Error('Missing harness');
+  run.input.harness.allowedTools = ['read_file', 'list_files', 'run_command', 'read'];
+  const handle = await run.adapter.start(run.input, run.host);
+  expect(await handle.waitForSettlement()).toMatchObject({ outcome: 'succeeded' });
+  const initial = ['load_tools', 'run_command'];
+  expect(seen).toEqual([initial, initial, ['list_files', ...initial]]);
+  expect(active).toEqual(seen);
+  expect(attempts).toEqual(['load_tools', 'load_tools']);
+});
+
 describe('role MCP snapshots at the SDK boundary', () => {
   it('discovers a large direct MCP set without disclosing unpicked tools or calling them on activation', async () => {
     const names = Array.from({ length: 32 }, (_, i) => (i === 0 ? 'orchard' : `entry_${i}`));
@@ -3602,6 +3655,62 @@ it('SDK compacts an oversized first user message before its first task request',
   expect(seen.filter((r) => r.purpose === 'turn').every((r) => !r.original && r.summary)).toBe(
     true,
   );
+});
+
+it('keeps a selected file reader after an SDK overflow and does not activate unrelated tools', async () => {
+  const views: string[][] = [];
+  const calls: string[] = [];
+  const responses: FauxResponseStep[] = Array.from({ length: 5 }, () => (ctx) => {
+    if ((run.requests.at(-1) as { purpose: string }).purpose === 'compaction')
+      return fauxAssistantMessage('The goal is to read the manifest.');
+    views.push(
+      getCurrentTools(ctx.messages)
+        .map((tool) => tool.name)
+        .sort(),
+    );
+    if (views.length === 1)
+      return fauxAssistantMessage([fauxToolCall('load_tools', { names: ['read_file'] })], {
+        stopReason: 'toolUse',
+      });
+    if (views.length === 2)
+      return fauxAssistantMessage('', {
+        stopReason: 'error',
+        errorMessage: JSON.stringify({
+          code: 'CONTEXT_OVERFLOW',
+          status: 400,
+          retryAfterMs: null,
+          requestId: null,
+        }),
+      });
+    if (views.length === 3)
+      return fauxAssistantMessage([fauxToolCall('read_file', { path: 'package.json' })], {
+        stopReason: 'toolUse',
+      });
+    return fauxAssistantMessage('Read the manifest.');
+  });
+  const run = runtime(responses, '', {
+    authorizeTool: async ({ name }) => {
+      calls.push(name);
+      return { ok: true, toolCallId: `tool_${name}` };
+    },
+    executeTool: async (toolCallId) => ({
+      ok: true,
+      toolCallId,
+      result: toolCallId === 'tool_load_tools' ? { loaded: ['read_file'] } : { text: '{}' },
+    }),
+  });
+  const [brief] = run.input.inputs;
+  if (!brief) throw new Error('Missing brief');
+  brief.text = 'Find the version. '.repeat(1000);
+  run.input.role.answer = 'final_reply';
+  run.input.role.allowedWorkTools = ['read_file', 'list_files', 'run_command'];
+  if (!run.input.harness) throw new Error('Missing harness');
+  run.input.harness.allowedTools = ['read_file', 'list_files', 'run_command'];
+  const handle = await run.adapter.start(run.input, run.host);
+  expect(await handle.waitForSettlement()).toMatchObject({ outcome: 'succeeded' });
+  const selected = ['load_tools', 'read_file', 'run_command'];
+  expect(views).toEqual([['load_tools', 'run_command'], selected, selected, selected]);
+  expect(calls).toEqual(['load_tools', 'read_file']);
 });
 
 it.each([
