@@ -143,6 +143,11 @@ const MINIMAL_PROFILE_V1: HarnessProfile = {
   mcpServerIds: [],
 };
 
+const MINIMAL_PROFILE_V2: HarnessProfile = {
+  ...MINIMAL_PROFILE_V1,
+  allowedTools: [...MINIMAL_PROFILE_V1.allowedTools, 'code_graph', 'read_batch', 'recall'],
+};
+
 /** An explicit MCP pick cannot create a native role policy. */
 function roleBinding(role: HarnessPreviewRole, runOverride?: HarnessBindingRef) {
   if (role.harness) return role.harness;
@@ -234,7 +239,7 @@ export class HarnessService {
       this.projectTools,
       this.mcp,
       SESSION_DEFAULT,
-      MINIMAL_PROFILE_V1,
+      MINIMAL_PROFILE_V2,
       options.isolatedModel ?? (() => false),
     );
     mkdirSync(join(this.root, 'reviews'), { recursive: true, mode: 0o700 });
@@ -1428,14 +1433,18 @@ export class HarnessService {
   }
 
   private minimalProfile() {
-    const stored = this.store.getProfile(ROLE_SKILLS_MINIMAL_BINDING);
-    if (!stored)
-      return this.store.saveProfile(ROLE_SKILLS_MINIMAL_BINDING.profileId, 0, MINIMAL_PROFILE_V1);
-    // A pre-existing user profile may have used the same ID before the built-in existed.
-    const { profileId: _id, revision: _revision, createdAt: _createdAt, ...policy } = stored;
-    if (canonicalJson(policy) !== canonicalJson(MINIMAL_PROFILE_V1))
-      throw new Error('invalid minimal role policy');
-    return stored;
+    const { profileId, revision } = ROLE_SKILLS_MINIMAL_BINDING;
+    const ensure = (version: number, expected: HarnessProfile) => {
+      const stored = this.store.getProfile({ profileId, revision: version });
+      if (!stored) return this.store.saveProfile(profileId, version - 1, expected);
+      // A pre-existing user profile may have used the same ID before the built-in existed.
+      const { profileId: _id, revision: _revision, createdAt: _createdAt, ...policy } = stored;
+      if (canonicalJson(policy) !== canonicalJson(expected))
+        throw new Error('invalid minimal role policy');
+      return stored;
+    };
+    ensure(1, MINIMAL_PROFILE_V1);
+    return ensure(revision, MINIMAL_PROFILE_V2);
   }
 
   setDefault(

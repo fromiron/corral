@@ -568,7 +568,7 @@ describe('role MCP snapshots at the SDK boundary', () => {
 });
 
 describe('role skill snapshots at the SDK boundary', () => {
-  const minimal = { profileId: 'role-skills-minimal', revision: 1 };
+  const minimal = { profileId: 'role-skills-minimal', revision: 2 };
   const body = (name: string) => `Private fixture directions for ${name}.`;
   const entry = (name: string) => `${name}.md`;
   const pathOf = (name: string) => `skills/${name}/SKILL.md`;
@@ -760,7 +760,7 @@ describe('role skill snapshots at the SDK boundary', () => {
     });
     run.input.role.skills = [];
     // Only the implicit minimal binding is restricted: an explicitly chosen revision is not it.
-    run.input.role.harness = { ...minimal, revision: 2 };
+    run.input.role.harness = { ...minimal, revision: 3 };
     run.input.role.allowedWorkTools = ['run_command'];
     run.input.harness = {
       ...snapshot,
@@ -781,7 +781,7 @@ describe('role skill snapshots at the SDK boundary', () => {
   };
   it.each([
     ['wrong profile', { ...empty, binding: { ...minimal, profileId: 'other' } }],
-    ['wrong revision', { ...empty, binding: { ...minimal, revision: 2 } }],
+    ['wrong revision', { ...empty, binding: { ...minimal, revision: 3 } }],
     ['malformed snapshot', { ...empty, snapshotHash: 'invalid' }],
     ['non-strict minimal policy', { ...empty, policy: 'trusted-native' }],
     ['no snapshot', undefined],

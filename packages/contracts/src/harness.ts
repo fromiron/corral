@@ -50,7 +50,7 @@ export type HarnessBindingRef = z.infer<typeof HarnessBindingRef>;
 /** The immutable strict role layer for roles with a skill selection and no bound profile. */
 export const ROLE_SKILLS_MINIMAL_BINDING = Object.freeze({
   profileId: 'role-skills-minimal',
-  revision: 1,
+  revision: 2,
 });
 export const HarnessOverrides = z.record(Identifier, HarnessBindingRef);
 export type HarnessOverrides = z.infer<typeof HarnessOverrides>;

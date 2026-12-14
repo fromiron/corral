@@ -21,7 +21,7 @@ const service = new HarnessService({ root: join(root, 'data'), db, clock: new Fa
 const refs: Record<string, RoleSkillRef> = {
   missing: { resourceHash: '0'.repeat(64), entry: 'SKILL.md' },
 };
-const minimal = { profileId: 'role-skills-minimal', revision: 1 };
+const minimal = { profileId: 'role-skills-minimal', revision: 2 };
 const bound = { profileId: 'writer', revision: 1 };
 const profile: HarnessProfile = {
   name: 'Writer',
@@ -190,7 +190,7 @@ it('pins separate skill selections per role, creates only one immutable minimal 
   ]);
   expect(
     service.store.getProfile(minimal)?.allowedTools.toSorted(),
-    'If configurable broker tools change, preserve revision 1 and add a new policy revision.',
+    'If configurable broker tools change, preserve existing revisions and add a new policy revision.',
   ).toEqual([...WorkerTool.options.filter((tool) => tool !== 'report_claims'), 'read'].sort());
   expect(service.store.getProfile(minimal)).toMatchObject({
     policy: 'strict',
@@ -237,6 +237,19 @@ it('returns each unusable exact ref once and never reports unselected optional e
       ],
     },
   });
+});
+
+it('keeps the original minimal policy pinned when a role resolves with the new tools', () => {
+  const role = { id: 'writer', skills: [] };
+  const latest = service.preview(role, 'default').snapshot!;
+  const legacy = { profileId: minimal.profileId, revision: 1 };
+  const pinned = service.preview({ ...role, harness: legacy }, 'default').snapshot!;
+  expect(pinned.binding).toEqual(legacy);
+  expect(latest.binding).toEqual(minimal);
+  for (const tool of ['code_graph', 'read_batch', 'recall']) {
+    expect(pinned.allowedTools).not.toContain(tool);
+    expect(latest.allowedTools).toContain(tool);
+  }
 });
 
 it('never uses an unrelated preexisting profile with the reserved ID as a minimal policy', () => {

@@ -240,7 +240,7 @@ it('a team flow started under a session work style gives it only to a role that 
   const session = { profileId: 'session-default', revision: 3 };
   const own = { profileId: 'writing', revision: 1 };
   const resolve = vi.fn((binding?: { profileId: string; revision: number }) => ({
-    binding: binding ?? { profileId: 'role-skills-minimal', revision: 1 },
+    binding: binding ?? { profileId: 'role-skills-minimal', revision: 2 },
     snapshotHash: 'c'.repeat(64),
     piVersion: '1.3.0' as const,
     policyRevision: 1,
