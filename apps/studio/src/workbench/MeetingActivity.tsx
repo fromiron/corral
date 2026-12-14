@@ -64,7 +64,17 @@ export function MeetingActivity({
   for (const row of rows)
     if (row.runId && !seen.current.has(row.runId)) seen.current.set(row.runId, Date.now());
   const line = meetingLine(view, { visible, open });
-  const lastBlind = view.rounds.findLast((round) => round.blind);
+  const stage = view.rounds.find((round) => round.collaboration && round.active);
+  const progress = stage
+    ? tb(
+        stage.kind === 'review'
+          ? 'reviewStage'
+          : stage.kind === 'synthesis'
+            ? 'synthesisStage'
+            : 'analysisStage',
+      )
+    : null;
+  const lastBlind = view.rounds.findLast((round) => round.blind && !round.collaboration);
   const sealed = lastBlind?.answers.some(
     (answer) => answer.status === 'waiting' || answer.status === 'running',
   )
@@ -85,6 +95,7 @@ export function MeetingActivity({
     ) : undefined;
 
   const said = ((): ActivityBarLine | null => {
+    if (progress) return { glyph: 'running', tone: 'active', text: progress };
     if (sealed)
       return {
         glyph: 'running',
@@ -162,7 +173,7 @@ export function MeetingActivity({
       data-line={sealed ? 'blind' : (line?.kind ?? 'none')}
     >
       <p role="status" className="sr-only">
-        {sealed ? tb('blindStarted') : revealed ? tb('blindRevealed') : ''}
+        {progress ?? (sealed ? tb('blindStarted') : revealed ? tb('blindRevealed') : '')}
       </p>
       <ActivityBar
         line={said}

@@ -30,6 +30,7 @@ export interface MeetingBudgetStore {
 }
 
 export function messageRoundId(rounds: MeetingRound[], round: MeetingRound) {
+  if (round.collaboration && round.basedOnRoundId) return round.basedOnRoundId;
   let index = rounds.indexOf(round);
   while (index > 0 && rounds[index]?.replyTo) index--;
   return rounds[index]?.roundId ?? round.roundId;
