@@ -765,12 +765,18 @@ describe('Connections tab', () => {
   it('lists only models the connection can call, by the pickers’ rule', async () => {
     await show(providers, {
       models: [
-        ...profiles,
+        ...profiles.slice(0, 10),
+        view({ modelId: 'gpt-6.3-astra', modelName: 'GPT-6.3 Astra', subscriptionSupported: true }),
         view({ modelId: 'gpt-6-pro', modelName: 'GPT-6 Pro', subscriptionSupported: false }),
       ],
     });
     await toggle('OpenAI');
     expect(row('OpenAI')?.textContent).not.toContain('GPT-6 Pro');
+    const filter = field('Filter models', row('OpenAI'));
+    expect(filter).toBeDefined();
+    await type(filter, '6.3-astra');
+    expect(visibleText(row('OpenAI'))).toContain('GPT-6.3 Astra');
+    expect(visibleText(row('OpenAI'))).not.toContain('GPT-6 Luna');
     expect(visibleText(row('OpenAI'))).toMatch(/Pi.*Corral update/);
   });
 });
