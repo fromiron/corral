@@ -129,7 +129,7 @@ export function externalDirectiveText(directive: DeliveredDirective): string {
   return `Note from Corral, not from the person (${directive.directiveId}): ${directive.text}`;
 }
 
-function requestText(input: AgentStartInput, instruct: boolean): string {
+function requestText(input: AgentStartInput, instruct: boolean, continuedBrief?: string): string {
   const assignment =
     input.assignment.kind === 'delegated'
       ? input.assignment.brief
@@ -140,7 +140,13 @@ function requestText(input: AgentStartInput, instruct: boolean): string {
     instruct ? input.role.prompt : '',
     input.stepInstruction ?? '',
     assignment,
-    ...input.inputs.map((item) => `## ${item.name}\n\n${item.text}`),
+    ...input.inputs.map((item) => {
+      const text =
+        item.kind === 'run_input' && item.name === 'brief'
+          ? (continuedBrief ?? item.text)
+          : item.text;
+      return `## ${item.name}\n\n${text}`;
+    }),
   ]
     .filter((part) => part.trim().length > 0)
     .join('\n\n');
@@ -925,6 +931,8 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
           active.starting = undefined;
         }
         if (state.cancelled) break;
+        const continuedBrief =
+          active.meeting && !handoffDue ? input.meetingAcp?.previous?.brief : undefined;
         const handoff = handoffDue ? await options.handoff?.() : undefined;
         handoffDue = false;
         await host.beforeExternalPrompt?.(first);
@@ -934,10 +942,10 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
           ? await host.prepareModelRequest(undefined, { claimReportOffered })
           : await host.prepareModelRequest();
         const directives = permit.directives.length > 0 ? permit.directives : queued;
-        const instruct = first && !instructed.has(input.role.id);
+        const instruct = first && continuedBrief === undefined && !instructed.has(input.role.id);
         const text = [
           handoff ?? '',
-          first ? requestText(input, instruct) : '',
+          first ? requestText(input, instruct, continuedBrief) : '',
           ...directives.map(externalDirectiveText),
         ]
           .filter((part) => part.trim().length > 0)

@@ -1545,6 +1545,19 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
    WHEN NEW.deleted_at IS NOT NULL OR NEW.archived_at IS NOT NULL
    BEGIN DELETE FROM session_recalls WHERE project_id=NEW.id; END;`,
   },
+  {
+    name: '0102_acp_meeting_sessions',
+    sql: `CREATE TABLE IF NOT EXISTS acp_meeting_sessions (
+      session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+      participant_id TEXT NOT NULL,
+      agent_id TEXT NOT NULL REFERENCES external_agents(agent_id) ON DELETE CASCADE,
+      binding_hash TEXT NOT NULL,
+      acp_session_id TEXT NOT NULL,
+      protocol_version INTEGER NOT NULL CHECK(protocol_version IN (1,2)),
+      last_run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+      PRIMARY KEY(session_id, participant_id)
+    ) STRICT;`,
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

@@ -841,6 +841,7 @@ export class MeetingService {
     const { config } = meeting;
     const lines = ['Participants:', ...config.participants.map((p) => `- ${p.name}`), ''];
     const messages: { order: number; text: string; runId?: string }[] = [];
+    const lastOrdinary = new Map<string, MeetingAnswer>();
     let sealedFrom = Number.POSITIVE_INFINITY;
     for (const [index, past] of meeting.rounds.entries()) {
       if (past.message !== null)
@@ -858,6 +859,11 @@ export class MeetingService {
       }
       for (const [n, answer] of view.answers.entries()) {
         if (answer.status === 'waiting' || answer.status === 'running' || !answer.runId) continue;
+        if (!past.blind && past.mode === 'live') {
+          if (answer.status === 'answered' && !past.stoppedAt)
+            lastOrdinary.set(answer.participantId, past.answers[n]!);
+          else lastOrdinary.delete(answer.participantId);
+        }
         messages.push({
           order: answerOrder(past, index, past.answers[n]!, n),
           runId: answer.runId,
@@ -886,6 +892,7 @@ export class MeetingService {
           : 'It is your turn to reply as yourself. Continue from the most recent posted messages above. React or add a new point instead of repeating a suggestion or question that was just posted.',
     );
     return {
+      lastOrdinary,
       throughOrder: Math.max(
         0,
         ...messages.map((message) => message.order).filter((order) => order < sealedFrom),
@@ -1130,12 +1137,31 @@ export class MeetingService {
             break;
           }
         }
+        const reuseAcp =
+          !round.blind &&
+          round.mode === 'live' &&
+          next.participantId !== SECRETARY_ID &&
+          definition.roles[0]?.externalAgentId;
+        const prior = reuseAcp ? brief.lastOrdinary.get(next.participantId) : undefined;
         const result = await this.deps.transport.startRun({
           schemaVersion: '0.1',
           commandId: `meeting_${roundId}_${next.participantId}`,
           definition,
           mode: round.mode,
           sessionId,
+          ...(reuseAcp
+            ? {
+                meetingAcp:
+                  prior?.runId && prior.contextOrder !== undefined
+                    ? {
+                        previous: {
+                          runId: prior.runId,
+                          brief: brief.render(prior.contextOrder, prior),
+                        },
+                      }
+                    : {},
+              }
+            : {}),
           meeting: {
             sessionId,
             roundId,

@@ -944,6 +944,7 @@ interface RecipeRun {
   failureSignature?: string;
 }
 interface LiveRun {
+  meetingAcp?: StartRunRequest['meetingAcp'];
   continuationInputs?: ResolvedInput[];
   interruptions?: Map<string, TransientInterruption>;
   preparingSplits: Set<string>;
@@ -3507,6 +3508,9 @@ export class Coordinator {
     const run: LiveRun = {
       runId,
       snapshot,
+      ...(meeting && 'meetingAcp' in request && request.meetingAcp
+        ? { meetingAcp: request.meetingAcp }
+        : {}),
       // A fork runs from its step; the definition and its own start step stay as they are.
       plan:
         forkFrom && fork
@@ -8440,6 +8444,7 @@ export class Coordinator {
       sessionId: this.store.getRun(run.runId)?.sessionId ?? undefined,
       ...(conversation ? { conversation } : {}),
       ...(run.snapshot.meeting ? { meeting: run.snapshot.meeting } : {}),
+      ...(run.meetingAcp ? { meetingAcp: run.meetingAcp } : {}),
       ...(contextRef
         ? {
             resumeContext: RuntimeCheckpointState.parse(
