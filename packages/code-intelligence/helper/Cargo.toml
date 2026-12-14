@@ -1,0 +1,55 @@
+[package]
+name = "corral-code-helper"
+version = "0.1.0"
+publish = false
+license = "MIT"
+description = "Corral native code graph and structural checks"
+edition = "2021"
+
+[lib]
+name = "corral_code_helper"
+path = "src/lib.rs"
+
+[[bin]]
+name = "corral-code-helper"
+path = "src/main.rs"
+
+[dependencies]
+ignore = "0.4"
+notify = "8.2"
+grep = { version = "0.3.2", features = ["pcre2"] }
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+hex = "0.4"
+rayon = "1"
+nucleo-matcher = "0.3.1"
+tree-sitter = "0.27"
+ast-grep-core = "=0.45.3"
+ast-grep-config = "=0.45.3"
+ast-grep-language = { version = "=0.45.3", features = ["builtin-parser"] }
+ast-grep-outline = "=0.45.3"
+tree-sitter-objc = "3.0"
+tree-sitter-zig = "1.1"
+tree-sitter-r = "1.2"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.60", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_UI_Shell",
+] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "unwind"

@@ -64,6 +64,76 @@ test('lists an exact Registry release and registers it once after installation',
   }
 });
 
+test('reinstalling the same Registry version repairs an existing registration diagnosed as not_found', async () => {
+  const installation = {
+    id: 'codex-acp',
+    version: '2.14.1',
+    distribution: 'npx',
+    integrity: 'registry',
+  } as const;
+  let attempts = 0;
+  const install = vi.fn(async () => ({
+    installation,
+    name: 'Codex',
+    command: [`/managed/codex-${++attempts}/codex-acp`],
+  }));
+  const installer = {
+    list: async () => ({ agents: [{ ...installation, name: 'Codex', description: 'Codex ACP' }] }),
+    install,
+  };
+  const probe = vi.fn(async () => ({ probeState: 'not_found' as const, detectedVersion: null }));
+  const db = openDatabase(':memory:');
+  const app = Fastify();
+  try {
+    let ids = 0;
+    registerExternalAgents(
+      app,
+      new AgentRegistry(
+        db,
+        () => `agent_${++ids}`,
+        () => new Date(0).toISOString(),
+        probe,
+        { installer },
+      ),
+    );
+    const first = await app.inject({
+      method: 'POST',
+      url: '/api/v1/external-agents/registry/install',
+      payload: { id: installation.id, version: installation.version },
+    });
+    expect(first.statusCode).toBe(200);
+    expect(first.json()).toMatchObject({
+      agentId: 'agent_1',
+      command: ['/managed/codex-1/codex-acp'],
+    });
+
+    const checked = await app.inject({
+      method: 'POST',
+      url: '/api/v1/external-agents/agent_1/check',
+      payload: {},
+    });
+    expect(checked.statusCode).toBe(200);
+    expect(checked.json().probeState).toBe('not_found');
+
+    const repaired = await app.inject({
+      method: 'POST',
+      url: '/api/v1/external-agents/registry/install',
+      payload: { id: installation.id, version: installation.version },
+    });
+    expect(repaired.statusCode).toBe(200);
+    expect(repaired.json()).toMatchObject({
+      agentId: 'agent_1',
+      command: ['/managed/codex-2/codex-acp'],
+      probeState: 'not_checked',
+    });
+    expect(install).toHaveBeenCalledTimes(2);
+    expect((await app.inject('/api/v1/external-agents')).json().agents).toHaveLength(1);
+  } finally {
+    await app.close();
+    db.close();
+  }
+});
+
 const target = 'linux-x86_64';
 const id = 'fixture-coding-agent';
 const version = '1.7.2';

@@ -86,7 +86,7 @@ describe('editing a selected connection', () => {
   });
 });
 
-describe('team shared Outrider settings', () => {
+describe('team shared Advisor settings', () => {
   const settings: SharedOutrider = {
     principles: 'Give reasons for each recommendation.',
     modelProfile: 'model-a',

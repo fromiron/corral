@@ -27,6 +27,7 @@ import {
   CancelScope,
   CheckPlan,
   type Clock,
+  CodeGraphQuery,
   type CommandError,
   type CommandExecution,
   CommandPlan,
@@ -70,6 +71,7 @@ import {
   type JoinWorktrees,
   LspQuery,
   MAX_FORK_SOURCES,
+  MCP_SEARCH_SOURCE,
   MeetingHandoffOrigin,
   MeetingReadPath,
   MessageBranchPoint,
@@ -83,6 +85,7 @@ import {
   type OutputNode,
   type ParentQuestionMessage,
   type PermissionMode,
+  type PreparedInput,
   PreviewControlObservation,
   type PreviewServiceRegistration,
   type PreviewToolName,
@@ -92,6 +95,8 @@ import {
   type QueuedDirectiveSource,
   type ReasoningLevel,
   type ReasoningPolicy,
+  RecallRequest,
+  RecallResult,
   type Receipt,
   type RecipeStopReason,
   type RequestPermit,
@@ -261,6 +266,7 @@ import {
   type QueueSteeringStore,
   recordQueuedSteering,
 } from './queued-steering.ts';
+import { readBatch } from './read-batch.ts';
 import { fittedLevel, fixedReasoning, levelRank, reasoningError } from './reasoning.ts';
 import { queueSteeringOffer, type SessionEntry, type WorkSession } from './repository/index.ts';
 import {
@@ -583,6 +589,11 @@ export interface FileTools {
     workspaceRef?: WorkspaceRef,
   ): Promise<string | null>;
   isolatedChecksAvailable?(): boolean;
+  codeGraph?(
+    input: { runId: string; workspaceRef?: WorkspaceRef; query: CodeGraphQuery },
+    cancellation: ToolCancellation,
+    authorizeDispatch: () => void,
+  ): Promise<Record<string, unknown>>;
   planLsp?(
     input: import('@corral/contracts').LspExecution,
     cancellation: ToolCancellation,
@@ -641,6 +652,15 @@ export class ToolRefusal extends Error {
     super(message);
     this.code = code;
     this.owner = owner;
+  }
+}
+
+export class LanguageServerMissing extends ToolRefusal {
+  readonly fallback: CodeGraphQuery | undefined;
+  constructor(fallback?: CodeGraphQuery) {
+    super('TARGET_NOT_FOUND', 'selected language server is not installed');
+    this.name = 'LanguageServerMissing';
+    this.fallback = fallback;
   }
 }
 
@@ -768,6 +788,12 @@ export interface CoordinatorDeps {
   images?: { read(sessionId: string, reference: ImageAttachment): ImageInput | null };
   normalizeAnswerImage?: NormalizeAnswerImage;
   tools?: ExternalTools;
+  recall?: (
+    runId: string,
+    request: RecallRequest,
+    cancellation: ToolCancellation,
+    authorize: () => void,
+  ) => Promise<RecallResult>;
   files?: FileTools;
   /** The work folders a Run's paths may name; a review shows them as `[workspace]`. */
   workspaceRoots?: (runId: string) => readonly string[];
@@ -1261,6 +1287,8 @@ interface ToolFrame {
   modeLease?: string;
   askCheckPlan?: boolean;
   stillAuthorized?: () => boolean;
+  mayReopen?: () => boolean;
+  mayReadGraph?: (query: CodeGraphQuery, fallback: boolean) => boolean;
   parentCancellation?: ToolCancellation;
   effectId: string;
   toolCallId: string;
@@ -1325,6 +1353,7 @@ export class Coordinator {
   private readonly models: ModelResolver;
   private readonly timers: Scheduler;
   private readonly tools: ExternalTools | undefined;
+  private readonly recall: CoordinatorDeps['recall'];
   private readonly files: FileTools | undefined;
   private readonly permissionDefaults: CoordinatorDeps['permissionDefaults'];
   private readonly comparisonPermission: CoordinatorDeps['comparisonPermission'];
@@ -1359,7 +1388,13 @@ export class Coordinator {
   private readonly modelWaiters: { run?: LiveRun; grant: () => void }[] = [];
   private readonly modelTransports = new Map<
     string,
-    { run: LiveRun; input: AgentStartInput; observe: AgentHost['observe']; queueWaitMs: number }
+    {
+      run: LiveRun;
+      input: AgentStartInput;
+      observe: AgentHost['observe'];
+      queueWaitMs: number;
+      prepared: (value: PreparedInput) => void;
+    }
   >();
   private readonly serviceRuns = new Set<LiveRun>();
   private readonly previewRuns = new Set<LiveRun>();
@@ -1392,6 +1427,7 @@ export class Coordinator {
     this.models = deps.models ?? SIMULATED_MODELS;
     this.timers = deps.timers ?? NO_DEADLINES;
     this.tools = deps.tools;
+    this.recall = deps.recall;
     this.files = deps.files;
     this.permissionDefaults = deps.permissionDefaults;
     this.comparisonPermission = deps.comparisonPermission;
@@ -3044,7 +3080,7 @@ export class Coordinator {
       if (role.mcpTools !== undefined)
         return refuse({
           code: 'CAPABILITY_DENIED',
-          message: `Outrider role ${role.id} cannot select MCP tools`,
+          message: `Advisor role ${role.id} cannot select MCP tools`,
         });
       if (node.invocation === 'observer' && role.skills !== undefined)
         return refuse({
@@ -9257,6 +9293,7 @@ export class Coordinator {
     let held = true;
     return {
       queueWaitMs: entry.queueWaitMs,
+      prepared: entry.prepared,
       release: () => {
         if (held) {
           held = false;
@@ -11579,6 +11616,7 @@ export class Coordinator {
     const { executionId, harness } = input;
     const agent: Actor = { kind: 'agent', id: executionId };
     type CallBoundary = {
+      preparedInput?: PreparedInput;
       modelCallId: string;
       contextSnapshotId: string;
       effectId: string;
@@ -11607,6 +11645,11 @@ export class Coordinator {
           descriptor.source !== 'corral' &&
           (harness?.policy !== 'trusted-native' ||
             (!(
+              (descriptor.source === MCP_SEARCH_SOURCE &&
+                descriptor.name === 'tool_search' &&
+                descriptor.exposure === 'model-only' &&
+                descriptor.sideEffect === 'none' &&
+                harness.projectTools?.mcpServerIds?.length) ||
               (descriptor.source === 'extension:pi-codemode@1.3.0' &&
                 descriptor.name === 'codemode' &&
                 harness.allowedTools.includes('codemode')) ||
@@ -11974,7 +12017,15 @@ export class Coordinator {
         run.projection.questions[questionId]?.status !== 'open';
       const withheld =
         Boolean(harness) ||
-        ['ask_user', 'update_plan', 'advise', 'report_claims'].includes(proposal.name);
+        [
+          'ask_user',
+          'update_plan',
+          'advise',
+          'report_claims',
+          'read_batch',
+          'code_graph',
+          'recall',
+        ].includes(proposal.name);
       const recordedArgs = withheld
         ? { hash: hashOf(proposal.args), bytes: utf8ToBytes(canonicalJson(proposal.args)).length }
         : summarizeArgs(proposal.args);
@@ -12254,6 +12305,8 @@ export class Coordinator {
           'run_check',
           'lsp_query',
           'preview_file',
+          'code_graph',
+          'recall',
           'preview_app',
           'preview_action',
           'generate_image',
@@ -12320,6 +12373,23 @@ export class Coordinator {
         ...(descriptors.get(call.proposal.name)
           ? { descriptor: descriptors.get(call.proposal.name)! }
           : {}),
+        mayReadGraph: (args, fallback) => {
+          const can = (proposal: ToolProposal) =>
+            permissionDecision(proposal).action === 'allow' &&
+            !toolRefusal(runGates(this.gates['tool.authorize'], toolView(proposal))) &&
+            !toolRefusal(runGates(this.gates['tool.execute'], toolView(proposal)));
+          return (
+            (!fallback || can({ name: 'code_graph', args })) &&
+            args.paths.every((path) => can({ name: 'read_file', args: { path } }))
+          );
+        },
+        mayReopen: () => {
+          const opening = { name: 'read_artifact', args: { toolCallId, offset: 0, limit: 8192 } };
+          return (
+            permissionDecision(opening).action === 'allow' &&
+            !toolRefusal(runGates(this.gates['tool.authorize'], toolView(opening)))
+          );
+        },
         stillAuthorized: () =>
           (!harness ||
             call.descriptorHash === hashOf(descriptors.get(call.proposal.name) ?? null)) &&
@@ -12348,6 +12418,39 @@ export class Coordinator {
           },
         };
       switch (call.proposal.name) {
+        case 'read_batch': {
+          this.commit(run, tool.opening);
+          try {
+            const result = await readBatch(call.proposal.args, async (proposal) => {
+              requireActive();
+              if (!tool.stillAuthorized?.()) throw new Error('batch permission changed');
+              const child = await authorizeTool(proposal);
+              return child.ok ? executeTool(child.toolCallId) : child;
+            });
+            requireActive();
+            if (!tool.stillAuthorized?.()) throw new Error('batch permission changed');
+            const ref = `result_${toolCallId}`;
+            this.commit(run, tool.closing(ref), () =>
+              this.store.putArtifactText(run.runId, ref, JSON.stringify(result)),
+            );
+            return { ok: true, toolCallId, result };
+          } catch {
+            if (!TERMINAL_RUN_STATUSES.has(run.projection.status))
+              this.commit(
+                run,
+                tool.closing(
+                  null,
+                  { reason: 'tool_cancelled', code: 'TARGET_TERMINAL' },
+                  'cancelled',
+                ),
+              );
+            return {
+              ok: false,
+              toolCallId,
+              error: { code: 'TARGET_TERMINAL', message: 'batch stopped' },
+            };
+          }
+        }
         case 'generate_image':
           return this.generateImageTool(run, input, call.proposal, tool);
         case 'read':
@@ -12358,6 +12461,8 @@ export class Coordinator {
         case 'preview_action':
         case 'read_hashline':
         case 'edit_hashline':
+        case 'code_graph':
+        case 'recall':
         case 'lsp_query':
         case 'edit':
         case 'write':
@@ -13290,7 +13395,20 @@ export class Coordinator {
             ...(claimReportOffered && external ? { externalClaims: true } : {}),
           };
           turn.opened(record, lastCall.preparedSeq);
-          this.modelTransports.set(modelCallId, { run, input, observe: host.observe, queueWaitMs });
+          this.modelTransports.set(modelCallId, {
+            run,
+            input,
+            observe: host.observe,
+            queueWaitMs,
+            prepared: ({ estimatedInputTokens, measurement }) => {
+              if (
+                lastCall?.modelCallId === modelCallId &&
+                !lastCall.preparedInput &&
+                !run.projection.modelCalls[modelCallId]?.finished
+              )
+                lastCall.preparedInput = { estimatedInputTokens, measurement };
+            },
+          });
           return {
             modelCallId,
             contextSnapshotId,
@@ -13510,6 +13628,9 @@ export class Coordinator {
             payload: {
               ...usage,
               responseRef,
+              ...(lastCall?.modelCallId === observation.modelCallId && lastCall.preparedInput
+                ? { preparedInput: lastCall.preparedInput }
+                : {}),
               ...(progressRef ? { progressRef } : {}),
               ...(outputTiming ? { outputTiming } : {}),
               ...(observation.interrupted ? { interrupted: true as const } : {}),
@@ -13966,6 +14087,9 @@ export class Coordinator {
         ),
       callables: run.plan.callables[input.nodeId] ?? { delegate: [], question: [] },
       externalTools: Boolean(this.tools),
+      recall: Boolean(
+        this.recall && input.sessionId && !run.snapshot.aside && !run.snapshot.meeting,
+      ),
       fileTools: this.files?.available(run.runId) ?? false,
       ...(this.isCheckExecution(run, input) && run.snapshot.checks
         ? { checkSelection: run.snapshot.checks }
@@ -15203,6 +15327,33 @@ export class Coordinator {
           ? { kind: 'worktree', id: lease, ...(tool.modeLease ? { targetLease: lease } : {}) }
           : { kind: 'execution', id: executionId };
       };
+      const graph = async (query: CodeGraphQuery, fallback = false) => {
+        const files = this.files;
+        if (!files?.codeGraph)
+          throw new ToolRefusal('CAPABILITY_DENIED', 'structural queries are unavailable');
+        const check = () => {
+          if (!tool.mayReadGraph?.(query, fallback))
+            throw new ToolRefusal(
+              'CAPABILITY_DENIED',
+              'structural query or source read is not permitted',
+            );
+        };
+        check();
+        const reply = await files.codeGraph(
+          {
+            runId: input.runId,
+            ...(input.workspaceRef ? { workspaceRef: input.workspaceRef } : {}),
+            query,
+          },
+          cancellation,
+          () => {
+            check();
+            authorize(fileTarget());
+          },
+        );
+        check();
+        return fallback ? { ...reply, fallback: 'server_missing' } : reply;
+      };
       let result: Record<string, unknown>;
       let recordedResult: Record<string, unknown> | undefined;
       if (['preview_file', 'preview_app', 'preview_action'].includes(proposal.name)) {
@@ -15464,6 +15615,21 @@ export class Coordinator {
                 dispatch,
               ),
         );
+      } else if (proposal.name === 'recall') {
+        if (!this.recall) throw new ToolRefusal('CAPABILITY_DENIED', 'project recall unavailable');
+        const reply = RecallResult.parse(
+          await this.recall(input.runId, RecallRequest.parse(proposal.args), cancellation, () =>
+            authorize({ kind: 'execution', id: executionId }),
+          ),
+        );
+        if (!tool.stillAuthorized?.()) throw new ToolRefusal('TARGET_TERMINAL', 'recall stopped');
+        result = reply;
+        recordedResult = {
+          ...reply,
+          hits: reply.hits.map(({ excerpt: _excerpt, ...reference }) => reference),
+        };
+      } else if (proposal.name === 'code_graph') {
+        result = await graph(CodeGraphQuery.parse(proposal.args));
       } else if (proposal.name === 'run_check' || proposal.name === 'lsp_query') {
         const files = this.files,
           selection =
@@ -15480,70 +15646,85 @@ export class Coordinator {
           selection,
         };
         let plan: CheckPlan;
-        let execute: (
-          approved: string | null,
-          dispatch: RegisteredDispatch,
-        ) => Promise<Record<string, unknown>>;
-        if (proposal.name === 'run_check') {
-          if (!files.planCheck || !files.runCheck)
-            throw new ToolRefusal('CAPABILITY_DENIED', 'check runner unavailable');
-          const check = {
-            ...owner,
-            ...(input.workspaceRef?.kind === 'run_arm_paddock'
-              ? { isolation: 'linux-bwrap' as const }
-              : {}),
-            ...(tool.modeLease ? { targetLease: tool.modeLease } : {}),
-            commandId: String(proposal.args.commandId),
-          };
-          plan = CheckPlan.parse(await files.planCheck(check, cancellation));
-          const runCheck = files.runCheck.bind(files);
-          execute = (approved, dispatch) => runCheck(check, plan, approved, cancellation, dispatch);
-        } else {
-          if (!files.planLsp || !files.runLsp)
-            throw new ToolRefusal('CAPABILITY_DENIED', 'language server runner unavailable');
-          const query = { ...owner, query: LspQuery.parse(proposal.args) };
-          plan = CheckPlan.parse(await files.planLsp(query, cancellation));
-          const runLsp = files.runLsp.bind(files);
-          execute = (approved, dispatch) => runLsp(query, plan, approved, cancellation, dispatch);
-        }
-        if (cancellation.aborted) throw new ToolRefusal('TARGET_TERMINAL', 'launch cancelled');
-        cancelTimer();
-        let approved: string | null = null;
-        let approvalGrant: ToolApprovalGrant | null = null;
-        const modeCheck = tool.modeLease && proposal.name === 'run_check';
-        if (tool.askCheckPlan) {
-          approvalGrant = await this.requestToolApproval(run, input, tool, plan, cancellation);
-          if (!approvalGrant) {
-            if (cancellation.aborted)
-              throw new ToolRefusal('TARGET_TERMINAL', 'tool launch cancelled');
-            throw new ToolRefusal('CAPABILITY_DENIED', 'tool launch was not approved');
+        let planning = true;
+        try {
+          let execute: (
+            approved: string | null,
+            dispatch: RegisteredDispatch,
+          ) => Promise<Record<string, unknown>>;
+          if (proposal.name === 'run_check') {
+            if (!files.planCheck || !files.runCheck)
+              throw new ToolRefusal('CAPABILITY_DENIED', 'check runner unavailable');
+            const check = {
+              ...owner,
+              ...(input.workspaceRef?.kind === 'run_arm_paddock'
+                ? { isolation: 'linux-bwrap' as const }
+                : {}),
+              ...(tool.modeLease ? { targetLease: tool.modeLease } : {}),
+              commandId: String(proposal.args.commandId),
+            };
+            plan = CheckPlan.parse(await files.planCheck(check, cancellation));
+            const runCheck = files.runCheck.bind(files);
+            execute = (approved, dispatch) =>
+              runCheck(check, plan, approved, cancellation, dispatch);
+          } else {
+            if (!files.planLsp || !files.runLsp)
+              throw new ToolRefusal('CAPABILITY_DENIED', 'language server runner unavailable');
+            const query = { ...owner, query: LspQuery.parse(proposal.args) };
+            plan = CheckPlan.parse(await files.planLsp(query, cancellation));
+            const runLsp = files.runLsp.bind(files);
+            execute = (approved, dispatch) => runLsp(query, plan, approved, cancellation, dispatch);
           }
-          approved = plan.fingerprint;
-        }
-        await this.boundary(run, executionId);
-        if (cancellation.aborted) throw new ToolRefusal('TARGET_TERMINAL', 'launch cancelled');
-        if (tool.modeLease && modeCheck) {
+          planning = false;
+          if (cancellation.aborted) throw new ToolRefusal('TARGET_TERMINAL', 'launch cancelled');
+          cancelTimer();
+          let approved: string | null = null;
+          let approvalGrant: ToolApprovalGrant | null = null;
+          const modeCheck = tool.modeLease && proposal.name === 'run_check';
+          if (tool.askCheckPlan) {
+            approvalGrant = await this.requestToolApproval(run, input, tool, plan, cancellation);
+            if (!approvalGrant) {
+              if (cancellation.aborted)
+                throw new ToolRefusal('TARGET_TERMINAL', 'tool launch cancelled');
+              throw new ToolRefusal('CAPABILITY_DENIED', 'tool launch was not approved');
+            }
+            approved = plan.fingerprint;
+          }
+          await this.boundary(run, executionId);
+          if (cancellation.aborted) throw new ToolRefusal('TARGET_TERMINAL', 'launch cancelled');
+          if (tool.modeLease && modeCheck) {
+            if (
+              this.files?.ownedWorktree?.(input.runId, input.workspaceRef) !== tool.modeLease ||
+              !tool.stillAuthorized?.() ||
+              plan.configRevision !== selection.revision ||
+              plan.commandId !== proposal.args.commandId
+            )
+              throw new ToolRefusal('REVISION_CONFLICT', 'check authorization changed');
+          }
+          cancelTimer = this.timers.after(plan.timeoutMs + 120000, timeout);
+          const target: DispatchTarget = {
+            kind: 'project_tool',
+            id: plan.commandId,
+            name: plan.commandId,
+            fingerprint: plan.fingerprint,
+            configRevision: plan.configRevision,
+            trusted: true,
+            ...(plan.contentReview ? { contentEvidence: plan.contentReview } : {}),
+            ...(tool.modeLease ? { targetLease: tool.modeLease } : {}),
+            ...(approvalGrant ? { approval: approvalGrant } : {}),
+          };
+          result = await execute(approved, (_evidence, consume) => authorize(target, consume));
+        } catch (error) {
           if (
-            this.files?.ownedWorktree?.(input.runId, input.workspaceRef) !== tool.modeLease ||
-            !tool.stillAuthorized?.() ||
-            plan.configRevision !== selection.revision ||
-            plan.commandId !== proposal.args.commandId
+            proposal.name !== 'lsp_query' ||
+            !planning ||
+            !(error instanceof LanguageServerMissing) ||
+            !error.fallback ||
+            cancellation.aborted
           )
-            throw new ToolRefusal('REVISION_CONFLICT', 'check authorization changed');
+            throw error;
+          result = await graph(error.fallback, true);
         }
-        cancelTimer = this.timers.after(plan.timeoutMs + 120000, timeout);
-        const target: DispatchTarget = {
-          kind: 'project_tool',
-          id: plan.commandId,
-          name: plan.commandId,
-          fingerprint: plan.fingerprint,
-          configRevision: plan.configRevision,
-          trusted: true,
-          ...(plan.contentReview ? { contentEvidence: plan.contentReview } : {}),
-          ...(tool.modeLease ? { targetLease: tool.modeLease } : {}),
-          ...(approvalGrant ? { approval: approvalGrant } : {}),
-        };
-        result = await execute(approved, (_evidence, consume) => authorize(target, consume));
       } else if (proposal.name === 'read') {
         const path = String(proposal.args.path);
         if (path.startsWith('skills/')) {
@@ -15672,13 +15853,23 @@ export class Coordinator {
         };
       }
       const resultRef = `result_${tool.toolCallId}`;
-      const evidence = recordedResult ?? result;
+      const page =
+        proposal.name === 'read' && !String(result.path).startsWith('skills/')
+          ? (result.readPage as Record<string, unknown> | undefined)
+          : undefined;
+      const evidence =
+        recordedResult ??
+        (page && typeof page.text === 'string'
+          ? { path: result.path, sha256: result.sha256, ...page }
+          : result);
       const text = JSON.stringify(evidence);
       const scopedRead =
-        proposal.name === 'read_file' &&
-        typeof result.sha256 === 'string' &&
-        typeof result.text === 'string' &&
-        result.text.length >= 1024;
+        (proposal.name === 'read_file' ||
+          proposal.name === 'read_hashline' ||
+          (page && typeof page.text === 'string')) &&
+        typeof evidence.sha256 === 'string' &&
+        typeof evidence.text === 'string' &&
+        evidence.text.length >= 1024;
       const readPath =
         run.snapshot.meeting && proposal.name === 'read_file'
           ? MeetingReadPath.safeParse(result.path)
@@ -15758,8 +15949,14 @@ export class Coordinator {
         result: {
           ...result,
           ...(!recordedResult &&
-          (scopedRead || text.length > 8192) &&
-          input.role.allowedCollaborationTools.includes('read_artifact')
+          (scopedRead ||
+            (proposal.name !== 'read' && text.length > 8192) ||
+            (proposal.name === 'run_command' && text.length >= 512)) &&
+          this.toolResultSource(run, input, tool.toolCallId) === resultRef &&
+          (text.length <= 20000 || this.store.getArtifactText(run.runId, resultRef) === text) &&
+          input.role.allowedCollaborationTools.includes('read_artifact') &&
+          (!input.harness || input.harness.allowedTools.includes('read_artifact')) &&
+          tool.mayReopen?.()
             ? {
                 contextSource: {
                   toolCallId: tool.toolCallId,

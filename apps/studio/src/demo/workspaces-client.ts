@@ -75,6 +75,7 @@ export function createDemoWorkspaces(
     proofBrief: noGit,
     generateReviewGuide: noGit,
     reviewGuideFile: noGit,
+    forgetProofSignIn: noGit,
     captureProofBrief: async () => ({
       kind: 'visual_compare',
       pairs: [],
@@ -209,8 +210,10 @@ export function createDemoWorkspaces(
     configure: (projectId, change) => as(call('configure', projectId, change)),
     unbind: (projectId) => as(call('unbind', projectId)),
     worktree: (sessionId) => as(call('worktree', sessionId)),
-    createWorktree: async (sessionId) =>
-      as(call('createWorktree', sessionId, await projectOf(sessionId))),
+    createWorktree: async (sessionId, options) =>
+      options?.source === 'working_tree'
+        ? noGit()
+        : as(call('createWorktree', sessionId, await projectOf(sessionId))),
     removeWorktree: (sessionId) => as(call('removeWorktree', sessionId)),
     removalPlan: (sessionId) => as(call('removalPlan', sessionId)),
     changes: (sessionId, scope) => as(call('changes', sessionId, scope)),

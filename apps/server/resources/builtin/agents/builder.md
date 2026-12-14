@@ -1,7 +1,7 @@
 ---
 name: builder
 description: "Makes the requested change with the smallest edit that works and checks it against the real result. Use for implementation, fixes and rework after a review."
-tools: Read, Glob, Grep, Bash, Edit, Write
+tools: Read, Glob, Grep, Bash, Edit, Write, code_graph
 skills:
   - smallest-change
   - engineering-principles

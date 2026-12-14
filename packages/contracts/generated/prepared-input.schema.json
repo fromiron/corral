@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "estimatedInputTokens": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "measurement": {
+      "type": "string",
+      "enum": [
+        "dsh-density-v2",
+        "usage-anchor-v2"
+      ]
+    }
+  },
+  "required": [
+    "estimatedInputTokens",
+    "measurement"
+  ],
+  "additionalProperties": false,
+  "$id": "urn:corral:prepared-input:1",
+  "title": "PreparedInput"
+}

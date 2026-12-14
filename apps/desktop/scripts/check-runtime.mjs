@@ -32,6 +32,7 @@ for (const name of [
   '@corral/adapter-pi',
   '@corral/storage-sqlite',
   '@corral/local-intelligence',
+  '@corral/code-intelligence',
 ])
   resolved(name);
 const pi = await import(pathToFileURL(resolved('@corral/adapter-pi')).href);
@@ -128,6 +129,34 @@ const helperLine = JSON.parse(helperRun.stdout.trim().split('\n').at(-1));
 assert(
   helperLine.type === 'fatal' && helperLine.message.startsWith('cannot load the runtime library'),
   'Local AI helper did not answer with its protocol',
+);
+const code = await import(pathToFileURL(resolved('@corral/code-intelligence')).href);
+const binary = code.builtCodeHelperPath();
+assert(binary && basename(dirname(binary)) === 'bin', 'The code helper is not in the runtime');
+const probe = spawnSync(contained(binary), ['--serve'], {
+  input: [
+    { id: 1, op: 'hello' },
+    { id: 2, op: 'scan', files: [{ path: 'probe.ts', text: 'debugger;' }] },
+  ]
+    .map((value) => JSON.stringify(value) + '\n')
+    .join(''),
+  encoding: 'utf8',
+  timeout: 20000,
+  windowsHide: true,
+  env: process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot ?? 'C:\\Windows' } : {},
+});
+assert.equal(probe.status, 0, 'Code helper did not exit cleanly');
+const [hello, scan] = probe.stdout
+  .trim()
+  .split('\n')
+  .map((line) => JSON.parse(line));
+assert(
+  hello?.id === 1 && hello.protocol === 1 && hello.languages.length === 31 && hello.rules === 60,
+  'Incomplete code helper registry',
+);
+assert(
+  scan?.id === 2 && scan.items[0]?.ruleId === 'no-debugger' && scan.summary?.errors.length === 0,
+  'Bundled quality rules are unavailable',
 );
 contained(require.resolve('node-pty'));
 const pty = require('node-pty');

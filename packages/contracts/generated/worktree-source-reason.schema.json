@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "string",
+  "enum": [
+    "source_head",
+    "source_changed",
+    "intent_to_add",
+    "nested_repository",
+    "dirty_submodule",
+    "git_filter",
+    "git_operation",
+    "hidden_index",
+    "snapshot_limit",
+    "unsupported_path"
+  ],
+  "$id": "urn:corral:worktree-source-reason:1",
+  "title": "WorktreeSourceReason"
+}

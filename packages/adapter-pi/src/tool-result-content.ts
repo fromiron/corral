@@ -59,7 +59,21 @@ export function corralToolResultContent(
       recordAttachments?.(content.slice(1));
     return { content, details };
   }
-  if (name === 'read_file' && result.contextSource) {
+  if (name === 'read_batch' && Array.isArray(result.items)) {
+    const items = result.items.map((item) =>
+      item.ok === true && typeof item.text === 'string'
+        ? { text: item.text, ...(item.nextOffset != null ? { nextOffset: item.nextOffset } : {}) }
+        : item,
+    );
+    return {
+      content: [{ type: 'text' as const, text: JSON.stringify({ items }) }],
+      details: result,
+    };
+  }
+  if (
+    (name === 'read_file' || name === 'read_hashline' || name === 'run_command') &&
+    result.contextSource
+  ) {
     const { contextSource: _source, ...observed } = result;
     content.push({ type: 'text', text: JSON.stringify(observed) });
     return { content, details: result };

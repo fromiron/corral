@@ -1,6 +1,7 @@
-import type { ChildProcess } from 'node:child_process';
+import { type ChildProcess, execFile } from 'node:child_process';
 import { readdir, readFile, readlink } from 'node:fs/promises';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import {
   type LinuxProcessIdentity,
   type linuxBootId,
@@ -16,7 +17,50 @@ export async function attestProcessConnection(child: ChildProcess, port: number,
   const live = () => child.exitCode === null && child.signalCode === null;
   if (!leader || !live() || !validPort(port) || !validPort(peerPort)) return false;
   if (process.platform === 'win32') return attestOwnedWindowsConnection(leader, port, peerPort);
+  if (process.platform === 'darwin') return attestDarwinSocket(leader, port, peerPort, live);
   return attestLinuxSocket(port, peerPort, live, (p) => p.group === leader);
+}
+
+async function darwinConnections(group: number, port: number) {
+  const { stdout } = await promisify(execFile)(
+    '/usr/sbin/lsof',
+    ['-nP', '-a', `-g${group}`, `-iTCP:${port}`, '-sTCP:ESTABLISHED', '-Fpgfn'],
+    {
+      timeout: 2000,
+      maxBuffer: 256 * 1024,
+      env: { LC_ALL: 'C' },
+    },
+  );
+  return stdout;
+}
+
+export async function attestDarwinSocket(
+  leader: number,
+  port: number,
+  peerPort: number,
+  live: () => boolean,
+  connections = darwinConnections,
+) {
+  if (
+    !Number.isSafeInteger(leader) ||
+    leader <= 0 ||
+    !validPort(port) ||
+    !validPort(peerPort) ||
+    !live()
+  )
+    return false;
+  try {
+    const rows = await connections(leader, port);
+    let group = false;
+    for (const row of rows.split('\n')) {
+      if (row.startsWith('p')) group = false;
+      if (row.startsWith('g')) group = row === 'g' + leader;
+      if (group && row === `n127.0.0.1:${port}->127.0.0.1:${peerPort}`) return live();
+    }
+  } catch {
+    return false;
+  }
+  return false;
 }
 
 type ProcHooks = {

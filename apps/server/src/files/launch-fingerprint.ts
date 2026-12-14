@@ -45,6 +45,8 @@ export async function fileHash(path: string, maxBytes = 256 * 1024 * 1024) {
   }
 }
 
+export class ExecutableMissing extends Error {}
+
 export async function executablePath(
   command: string,
   root: string,
@@ -63,14 +65,18 @@ export async function executablePath(
               ? (env.PATHEXT ?? '.EXE;.CMD;.BAT').split(';').map((ext) => base + ext.toLowerCase())
               : [base];
           });
+  let onlyMissing = candidates.length > 0;
   for (const candidate of candidates) {
     try {
       await access(candidate, constants.X_OK);
       if ((await stat(candidate)).isFile()) return await realpath(candidate);
+      onlyMissing = false;
     } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') onlyMissing = false;
       if (!missing(error) && (error as NodeJS.ErrnoException).code !== 'EACCES') throw error;
     }
   }
+  if (onlyMissing) throw new ExecutableMissing('registered executable is unavailable');
   throw new Error('registered executable is unavailable');
 }
 

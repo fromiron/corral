@@ -308,14 +308,14 @@ describe('the execution tree', () => {
   it('says once, beside its name, that the advisor is one, and reads its rest as watching', () => {
     render(wrap(<ExecutionTree session={advisorRunSession()} onSteer={() => {}} />));
     const advisor = screen.getByTestId('execution-advisor_1');
-    expect(within(advisor).getAllByText('Outrider')).toHaveLength(1);
+    expect(within(advisor).getAllByText('Advisor')).toHaveLength(1);
     expect(within(advisor).getByText('Watching')).toBeTruthy();
     expect(advisor.textContent).not.toContain('Waiting for a reply');
     expect(within(advisor).queryByTestId('waiting-on')).toBeNull();
     // The name keeps its own direction: a model-written override cannot turn the card around.
     expect(within(advisor).getByText('Reviewer').closest('[dir]')).not.toBeNull();
     const worker = screen.getByTestId('execution-impl_1');
-    expect(within(worker).queryByText('Outrider')).toBeNull();
+    expect(within(worker).queryByText('Advisor')).toBeNull();
   });
 
   it('keeps a working execution’s message wait as waiting for an answer', () => {
@@ -357,15 +357,15 @@ describe('the advisor a conversation adds', () => {
 
   it('is called “advisor” once in the tree, in the reader’s language, with no badge over it', () => {
     for (const [locale, word] of [
-      ['en', 'Outrider'],
-      ['ko', '아웃라이더'],
+      ['en', 'Advisor'],
+      ['ko', '어드바이저'],
     ] as const) {
       const { unmount } = render(
         wrap(<ExecutionTree session={session()} onSteer={() => {}} />, locale),
       );
       const advisor = screen.getByTestId('execution-advisor_1');
       expect(within(advisor).getAllByText(word)).toHaveLength(1);
-      expect(advisor.textContent).not.toContain('Advisor');
+      expect(advisor.textContent).not.toContain('Stored observer');
       unmount();
     }
   });
@@ -374,7 +374,7 @@ describe('the advisor a conversation adds', () => {
     const restore = sized();
     try {
       const { unmount } = render(wrap(<Timeline session={session()} />, 'ko'));
-      const line = '아웃라이더의 조언(우려) → Implementer · 다음 요청으로 전달';
+      const line = '어드바이저의 조언(우려) → Implementer · 다음 요청으로 전달';
       // The names sit in their own isolates, so the line is matched whole.
       expect(document.body.textContent).toContain(line);
       unmount();
@@ -393,26 +393,26 @@ describe('the advisor a conversation adds', () => {
       ),
     );
     expect(document.querySelector('[data-directive-advice]')?.textContent).toBe(
-      '아웃라이더 · 우려',
+      '어드바이저 · 우려',
     );
   });
 
   it.each(['en', 'ko'] as const)(
-    'is called “Outrider” in the usage by agent, never by its stored name (%s)',
+    'is called “Advisor” in the usage by agent, never by its stored name (%s)',
     (locale) => {
       const { container } = render(wrap(<UsageInspector session={session()} />, locale));
       const row = container.querySelector(
         `[data-usage-agent="${advisorNodeId({ session: true })}"]`,
       );
-      const word = locale === 'en' ? 'Outrider' : '아웃라이더';
+      const word = locale === 'en' ? 'Advisor' : '어드바이저';
       expect(row?.textContent).toContain(word);
       expect(container.textContent).toContain(word);
-      expect(container.textContent).not.toContain('Advisor');
+      expect(container.textContent).not.toContain('Stored observer');
     },
   );
 
-  it('is called “Outrider” on the task board, never by its stored name', () => {
-    // The Outrider has a task of its own (features/advisor.md, 계약).
+  it('is called “Advisor” on the task board, never by its stored name', () => {
+    // The Advisor has a task of its own (features/advisor.md, 계약).
     const nodeId = advisorNodeId({ session: true });
     const node = advisorDefinition({ session: true }).nodes.find((item) => item.id === nodeId);
     const recorded = advisorRunEvents({ session: true });
@@ -441,8 +441,8 @@ describe('the advisor a conversation adds', () => {
     const { container } = render(
       wrap(<TaskBoard session={board} onOpenArtifact={() => {}} />, 'ko'),
     );
-    expect(container.textContent).toContain('아웃라이더');
-    expect(container.textContent).not.toContain('Advisor');
+    expect(container.textContent).toContain('어드바이저');
+    expect(container.textContent).not.toContain('Stored observer');
   });
 
   it('is called “advisor” on the relation graph', () => {
@@ -458,8 +458,8 @@ describe('the advisor a conversation adds', () => {
         'ko',
       ),
     );
-    expect(container.textContent).toContain('아웃라이더');
-    expect(container.textContent).not.toContain('Advisor');
+    expect(container.textContent).toContain('어드바이저');
+    expect(container.textContent).not.toContain('Stored observer');
   });
 });
 

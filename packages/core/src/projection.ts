@@ -93,6 +93,7 @@ export interface DirectiveView {
 }
 
 export interface ModelCallView {
+  preparedInput?: NonNullable<EventPayload<'model.finished'>['preparedInput']>;
   reasoning?: ReasoningResolution;
   reasoningWire?: ReasoningWire;
   modelCallId: string;
@@ -296,6 +297,7 @@ export function acceptsPreviewControl(
 }
 
 export interface RunProjection {
+  permissionMode?: EventPayload<'run.started'>['permissionMode'];
   claimReportOffered?: true;
   recoveryOf?: EventPayload<'run.started'>['recoveryOf'];
   recovery?: EventPayload<'run.recovery_decided'>;
@@ -513,6 +515,7 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         forkedFrom: event.payload.forkedFrom ?? null,
         branchedFrom: event.payload.branchedFrom ?? null,
         startedAt: event.recordedAt,
+        permissionMode: event.payload.permissionMode,
         modelProfiles: Object.fromEntries(event.payload.modelProfiles.map((m) => [m.profile, m])),
         limits: event.payload.limits,
         currentCriteriaVersionId: event.payload.criteriaVersionId ?? null,
@@ -642,6 +645,7 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
     }
     case 'model.finished': {
       return updateModelCall(p, event.payload.modelCallId, {
+        ...(event.payload.preparedInput ? { preparedInput: event.payload.preparedInput } : {}),
         finished: true,
         usage: event.payload.normalizedUsage,
         rawUsage: event.payload.rawUsage,

@@ -4,9 +4,11 @@ import { join, resolve } from 'node:path';
 import {
   canonicalJson,
   type DeliveredDirective,
+  deferredMcpNames,
   EditTextResult,
   HarnessCommand,
   type HarnessReport,
+  MCP_SEARCH_SOURCE,
   type ModelRequestRecord,
   type ToolDescriptor,
 } from '@corral/contracts';
@@ -55,7 +57,7 @@ import type { Channel } from './channel.ts';
 import { inspectContext, reconcileContextUsage } from './context-usage.ts';
 import { extensionUi } from './extension-ui.ts';
 import { lockResources } from './locked-resources.ts';
-import { mcpExtension } from './mcp.ts';
+import { mcpCatalog, mcpDiscovery, mcpExtension } from './mcp.ts';
 import { modelDispatch } from './model-dispatch.ts';
 import {
   ContextMeter,
@@ -105,14 +107,15 @@ import {
   parametersOf,
   parentQuestionsText,
   promptSections,
+  READ_FILE_TEXT,
   replyCompletesAssignment,
   sdkDirectiveText,
+  sessionAssignment,
   settledFailure,
   systemPrompt,
   TOOL_TEXT,
   textOf,
   unfinished,
-  userPrompt,
 } from './worker-tools.ts';
 
 export interface SdkWorkerDeps extends WorkerDeps {
@@ -349,7 +352,14 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
         allowModelNetwork: false,
         refreshOnCreate: false,
       });
+      const deferredMcp = deferredMcpNames(
+        start.harness.allowedTools,
+        (start.resources.mcp ?? [])
+          .filter(({ server }) => server.exposure === 'direct')
+          .map(({ server }) => server.id),
+      );
       const toolAllowed = (name: string) =>
+        (name === 'tool_search' && deferredMcp.size > 0) ||
         start.harness.allowedTools.includes(name) ||
         (name === 'report_claims' && start.tools.includes(name));
       let purpose: ModelRequestRecord['purpose'] = 'turn';
@@ -382,6 +392,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
         return event;
       };
       const answerAttachments = createAnswerAttachmentDelivery();
+      let assignment: ReturnType<typeof sessionAssignment> | undefined;
       const oneRequest = (
         _model: Model<string>,
         context: Context,
@@ -428,9 +439,15 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
           requiredAnswers,
         );
         if (session && supportsFixedToolDeclarations(model)) {
+          const active = new Set(session.getActiveToolNames());
           const catalog = session
             .getAllTools()
-            .filter((tool) => tool.exposure !== 'hidden' && toolAllowed(tool.name));
+            .filter(
+              (tool) =>
+                tool.exposure !== 'hidden' &&
+                toolAllowed(tool.name) &&
+                (!deferredMcp.has(tool.name) || active.has(tool.name)),
+            );
           const policy = toolDeclarationPolicy(
             model,
             catalog,
@@ -488,6 +505,23 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                 );
                 if (previousState >= 0) protectedSections.splice(previousState, 1);
                 protectedSections.push(protectedState.section);
+              }
+              if (
+                assignment &&
+                assignment.compact !== assignment.full &&
+                (requestPurpose === 'turn' || requestPurpose === 'retry')
+              ) {
+                for (const message of requestContext.messages) {
+                  if (message.role !== 'user' || !Array.isArray(message.content)) continue;
+                  const block = message.content[0];
+                  if (
+                    block?.type === 'text' &&
+                    (block.text === assignment.full || block.text === assignment.compact)
+                  ) {
+                    block.text = assignment.forState(state.value?.text);
+                    break;
+                  }
+                }
               }
               const present = JSON.stringify(requestContext.messages);
               const missing = [...directives.values()].filter(
@@ -868,6 +902,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
             execute: async (piCallId, args, signal, update, ctx) => {
               const auth = takeAuthorization(piCallId, args);
               const reply = await call({ type: 'execute_tool', toolCallId: auth.toolCallId });
+              sessionHistory.observeResult(name, {});
               if (reply.type !== 'tool_result' || !reply.ok)
                 throw new Error(
                   reply.type === 'tool_result'
@@ -913,6 +948,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                     ? (reply.reason ?? 'Corral read refused')
                     : 'Corral read refused',
                 );
+              sessionHistory.observeResult('read', reply.result);
               const text = reply.result.text;
               const reader = createReadToolDefinition(cwd, {
                 operations: {
@@ -928,6 +964,24 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                 arguments: args as JsonObject,
               });
               const result = await reader.execute(piCallId, readArgs, signal, onUpdate, ctx);
+              const page = reply.result.readPage as Record<string, unknown> | undefined;
+              const display =
+                result.content.length === 1 && result.content[0]?.type === 'text'
+                  ? result.content[0].text
+                  : null;
+              const observed =
+                page &&
+                typeof page.text === 'string' &&
+                display?.startsWith(page.text) &&
+                reply.result.contextSource
+                  ? {
+                      ...page,
+                      path: reply.result.path,
+                      sha256: reply.result.sha256,
+                      text: display,
+                      contextSource: reply.result.contextSource,
+                    }
+                  : {};
               const skillName = /^skills\/([^/]+)\/SKILL\.md$/.exec(String(reply.result.path))?.[1];
               const skill = start.resources.skills.find(
                 (item) => item.name === skillName && item.hash === reply.result?.resourceHash,
@@ -942,6 +996,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                 ...result,
                 details: {
                   ...result.details,
+                  ...observed,
                   source: {
                     path: reply.result.path,
                     sha256: reply.result.sha256,
@@ -960,7 +1015,9 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
               ? 'Run a selected registered check against a frozen copy. Corral may request permission for this exact launch. Read state, verdict and stale separately; a stale or inconclusive report does not prove a pass.'
               : name === 'lsp_query'
                 ? 'Query a selected language server. symbols (optional name query) gives declaration ranges [offset,endOffset) for read_file and zero-based UTF-16 positions for definition or references. Also supports diagnostics. Launch may require approval. rename and code_actions only propose edits for user review after the run. Read files before editing.'
-                : TOOL_TEXT[name],
+                : name === 'read_file' && !start.tools.includes('read_hashline')
+                  ? READ_FILE_TEXT
+                  : TOOL_TEXT[name],
           parameters:
             name === 'lsp_query' || name === 'run_check'
               ? brokerParameters(name, start.harness.projectTools)
@@ -981,6 +1038,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
               (name === 'reply' && replyCompletesAssignment(start.assignment, reply.result ?? {}))
             )
               completionAccepted = true;
+            sessionHistory.observeResult(name, reply.result ?? {});
             return corralToolResultContent(name, reply.result ?? {}, answerAttachments.record);
           },
         };
@@ -1039,13 +1097,16 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
         const codemode =
           extension.path === '<inline:corral-codemode>' &&
           start.harness.allowedTools.includes('codemode');
+        const discovery = extension.path === '<inline:corral-discovery>' && deferredMcp.size > 0;
         const mcp = extension.path === '<inline:corral-mcp>' && !!start.resources.mcp?.length;
         if (mcp) extension.commands.clear();
-        const resource = mcp
-          ? { source: 'extension:pi-mcp@1.3.0', hash: '' }
-          : codemode
-            ? { source: 'extension:pi-codemode@1.3.0', hash: '' }
-            : start.resources.extensions.find((e) => resolve(e.path) === resolve(extension.path));
+        const resource = discovery
+          ? { source: MCP_SEARCH_SOURCE, hash: '' }
+          : mcp
+            ? { source: 'extension:pi-mcp@1.3.0', hash: '' }
+            : codemode
+              ? { source: 'extension:pi-codemode@1.3.0', hash: '' }
+              : start.resources.extensions.find((e) => resolve(e.path) === resolve(extension.path));
         if (!resource) throw new Error('unbound extension loaded');
         const required =
           codemode ||
@@ -1082,7 +1143,10 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
         }
         for (const { definition } of extension.tools.values()) {
           if (descriptors.has(definition.name)) throw new Error('tool name collision');
-          if (!start.harness.allowedTools.includes(definition.name)) definition.exposure = 'hidden';
+          if (!discovery && !start.harness.allowedTools.includes(definition.name))
+            definition.exposure = 'hidden';
+          else if (mcp && deferredMcp.has(definition.name) && definition.exposure === 'direct')
+            definition.exposure = 'deferred';
           // MCP checks reachability during session_start, before the post-start loadout.
           else if (codemode && definition.name === 'codemode') definition.defaultActive = true;
           register(definition, resource.source);
@@ -1090,6 +1154,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
           wrappedTools.add(definition);
           const execute = definition.execute;
           definition.execute = async (id, args, signal, update, ctx) => {
+            signal?.throwIfAborted();
             if (nativeParents.has(id)) throw new Error('duplicate active tool call');
             const auth = takeAuthorization(id, args);
             await ack({
@@ -1103,6 +1168,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
             if (codemode) codemodeExits.set(id, exits);
             let outcome: 'succeeded' | 'failed' = 'failed';
             try {
+              signal?.throwIfAborted();
               const result = await execute(id, args, signal, update, ctx);
               outcome = 'isError' in result && result.isError === true ? 'failed' : 'succeeded';
               return result;
@@ -1157,6 +1223,9 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
         systemPromptOverride: () => 'Corral runtime instructions follow.',
         appendSystemPromptOverride: () => [],
         extensionFactories: [
+          ...(deferredMcp.size
+            ? [{ name: 'corral-discovery', factory: mcpDiscovery(deferredMcp) }]
+            : []),
           ...(start.resources.mcp?.length
             ? [
                 {
@@ -1251,6 +1320,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                         })
                         .result(),
                     deps.now,
+                    sessionHistory.readPointers(model.contextWindow),
                   );
                   const after = await call({ type: 'get_protected_context' });
                   if (
@@ -1288,6 +1358,10 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                 pi.setActiveTools(
                   pi.getActiveTools().filter((name) => descriptors.has(name) && toolAllowed(name)),
                 );
+                const catalog = deferredMcp.size
+                  ? mcpCatalog(pi.getAllTools(), deferredMcp)
+                  : undefined;
+                if (catalog) event.systemPromptOptions.sections.mcp_catalog = catalog;
                 for (const section of promptSections(start))
                   event.systemPromptOptions.sections[section.name] = section.text;
                 event.systemPromptOptions.sections.cwd =
@@ -1302,11 +1376,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                 if (requiredExtensionFailed)
                   return { block: true, reason: 'required extension failed' };
                 const descriptor = descriptors.get(event.toolName);
-                if (
-                  !descriptor ||
-                  (descriptor.source !== 'corral' &&
-                    !start.harness.allowedTools.includes(event.toolName))
-                )
+                if (!descriptor || (descriptor.source !== 'corral' && !toolAllowed(event.toolName)))
                   return { block: true, reason: 'tool is not bound to this role' };
                 if (
                   event.toolName === 'reply' &&
@@ -1516,6 +1586,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                 .streamSimple(proxyModel, context, { signal, maxTokens: model.maxTokens })
                 .result(),
             deps.now,
+            sessionHistory.readPointers(model.contextWindow),
           );
           const after = await call({ type: 'get_protected_context' });
           if (
@@ -1716,16 +1787,16 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
       // Directives waiting at start are steered before the first prompt; in "all" mode they
       // follow the request text in its first turn, one message each.
       for (const directive of directives.values()) await session.steer(directiveText(directive));
-      await session.prompt(
-        userPrompt(skillIndex ? { ...start, taskBrief: skillIndex.taskBrief } : start),
-        {
-          images: start.images?.map((image) => ({
-            type: 'image',
-            data: image.data,
-            mimeType: image.mime,
-          })),
-        },
+      assignment = sessionAssignment(
+        skillIndex ? { ...start, taskBrief: skillIndex.taskBrief } : start,
       );
+      await session.prompt(assignment.full, {
+        images: start.images?.map((image) => ({
+          type: 'image',
+          data: image.data,
+          mimeType: image.mime,
+        })),
+      });
       await session.waitForIdle();
       await notifications;
       await requests;

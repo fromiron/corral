@@ -23,6 +23,7 @@ import {
   type HostProcessReservation,
   restoreHostProcessGroupReservation,
 } from '@corral/adapter-pi/processes';
+import { CodeEngine, type CodeFile, scanVerdict } from '@corral/code-intelligence';
 import {
   type BranchDraftFiles,
   type BranchMessageAnchor,
@@ -36,6 +37,8 @@ import {
   type CheckpointRestorePlan,
   type CheckQueueReason,
   type Clock,
+  CodeGraphQuery,
+  type CodeResponse,
   type CommandError,
   type CommandExecution,
   CommandPlan,
@@ -45,6 +48,7 @@ import {
   type ContentLaunchOwner,
   ContentSearch,
   type ContentSearchResult,
+  type CreateSessionWorktree,
   canonicalJson,
   type DeploymentAction,
   type DeploymentInspect,
@@ -141,6 +145,7 @@ import {
 import {
   type FileTools,
   JoinApplyRefusal,
+  LanguageServerMissing,
   type OneShotCommandEnvironment,
   type RegisteredDispatch,
   rankFuzzy,
@@ -158,6 +163,7 @@ import {
   SqliteProjectToolStore,
 } from '@corral/storage-sqlite';
 import { SHOWN_VERIFICATION } from '../background-checks/queue-read.ts';
+import { type ScanTarget, scanTrees, structuralPath } from '../background-checks/scan-trees.ts';
 import { PreviewCandidates } from '../preview/candidates.ts';
 import {
   backgroundProcessSlotsFree,
@@ -210,6 +216,7 @@ import { observeOriginal } from './integration-files.ts';
 import { applyJoinPaths, type JoinPath, JoinPathChanged } from './join-apply.ts';
 import {
   checkLaunchFingerprint,
+  ExecutableMissing,
   executablePath,
   launchFingerprint,
   treeLaunchFingerprint,
@@ -236,6 +243,7 @@ import {
   readDirectRunSnapshot,
   type TargetValidation,
 } from './run-end-evidence.ts';
+import { copySource, WorktreeSourceError } from './source-snapshot.ts';
 import { discardPreparingCopy } from './unpublished-draft.ts';
 import { assertGitRevision, readUserGitDiff, readUserGitStatus } from './user-git.ts';
 import { ProjectGitAuthors } from './user-git-author.ts';
@@ -465,6 +473,24 @@ const GIT_KINDS = [
   'git.push',
 ];
 
+function structuralFallback(query: LspQuery, text: string): CodeGraphQuery | undefined {
+  const paths = [query.path];
+  if (query.operation === 'symbols')
+    return { op: 'outline', paths, ...(query.query ? { query: query.query } : {}) };
+  if (query.operation !== 'definition' && query.operation !== 'references') return;
+  const line = text.split(/\r\n?|\n/)[query.position.line] ?? '';
+  const at = query.position.character;
+  const identifier = [...line.matchAll(/[\p{ID_Start}_$][\p{ID_Continue}$]*/gu)].find(
+    (match) => match.index <= at && at < match.index + match[0].length,
+  )?.[0];
+  if (!identifier || identifier.length > 512) return;
+  return {
+    op: query.operation === 'definition' ? 'outline' : 'references',
+    paths,
+    query: identifier,
+  };
+}
+
 export function safeRelative(input: string): string {
   if (!input || input.includes('\0') || input.includes('\\') || isAbsolute(input))
     throw new ToolRefusal('SCHEMA_INVALID', 'use a relative path with / separators');
@@ -650,6 +676,7 @@ export type BackgroundCheckPlan =
       start: () => { id: string; completion: Promise<BackgroundCheckEnd> };
     };
 export interface AutomaticChecks {
+  structural?: ScanTarget;
   sessionId: string;
   tree: string | null;
   revision: number;
@@ -687,7 +714,9 @@ export class WorkspaceService implements FileTools {
   private readonly removingWorktrees = new Set<string>();
   private readonly preparingRuns = new Map<string, Promise<void>>();
   private readonly criteria = new Map<string, ReviewRecipeRevision['criteriaFiles']>();
-  private readonly lsp: Pick<LspRunner, 'query'>;
+  private readonly code: Pick<CodeEngine, 'available' | 'query' | 'close'>;
+  private readonly lsp: Pick<LspRunner, 'query'> &
+    Partial<Pick<LspRunner, 'dispose' | 'closeIdle' | 'closeRoot'>>;
   private readonly deploymentTasks: DeploymentTasks;
   private readonly setups: PaddockSetups;
   private readonly fileEdits: FileEditProposals;
@@ -757,7 +786,9 @@ export class WorkspaceService implements FileTools {
     newLspProposalId?: () => string;
     io?: Partial<MutationIo>;
     pty?: Pick<PtyRuntimeOptions, 'spawn' | 'capture' | 'cleanup' | 'shells' | 'newGeneration'>;
-    lsp?: Pick<LspRunner, 'query'>;
+    code?: Pick<CodeEngine, 'available' | 'query' | 'close'>;
+    lsp?: Pick<LspRunner, 'query'> &
+      Partial<Pick<LspRunner, 'dispose' | 'closeIdle' | 'closeRoot'>>;
     edit?: (request: EditTextRequest, cancellation: ToolCancellation) => Promise<EditTextResult>;
     pathEngine?: FffPathEngine;
     setup?: SetupOptions;
@@ -809,6 +840,7 @@ export class WorkspaceService implements FileTools {
       now: () => this.clock.nowIso(),
     });
     this.fileEdits = new FileEditProposals(options.db);
+    this.code = options.code ?? new CodeEngine({ timers: options.timers ?? systemTimers });
     this.lsp =
       options.lsp ??
       new LspRunner({ clock: options.clock, timers: options.timers ?? systemTimers });
@@ -1003,7 +1035,9 @@ export class WorkspaceService implements FileTools {
         const head = await gitText(row.root_path, ['rev-parse', '--short', 'HEAD']).catch(
           () => null,
         );
-        const porcelain = await git(row.root_path, ['status', '--porcelain=v1', '-z']);
+        const porcelain = await git(row.root_path, ['status', '--porcelain=v1', '-z'], {
+          env: { ...(await checkGitEnvironment(row.root_path)), GIT_OPTIONAL_LOCKS: '0' },
+        });
         const changed = porcelain.stdout.toString('utf8').split('\0').filter(Boolean).length;
         status = { branch, head, changed };
       } catch {
@@ -1748,7 +1782,7 @@ export class WorkspaceService implements FileTools {
     sessionId: string,
     projectId: string,
     baseCommit?: string,
-    options: { branchTitle?: string; draft?: boolean; baseRef?: string } = {},
+    options: CreateSessionWorktree & { branchTitle?: string; draft?: boolean } = {},
   ): Promise<WorktreeView> {
     await this.prepareWorktree(sessionId, projectId, baseCommit, options);
     return this.worktreeView(sessionId) as WorktreeView;
@@ -1758,7 +1792,7 @@ export class WorkspaceService implements FileTools {
     sessionId: string,
     projectId: string,
     baseCommit: string | undefined,
-    options: { branchTitle?: string; draft?: boolean; baseRef?: string },
+    options: CreateSessionWorktree & { branchTitle?: string; draft?: boolean },
     remember?: (copy: PreparedScheduleCopy) => void,
   ) {
     this.assertReviewWritable(sessionId);
@@ -1771,7 +1805,13 @@ export class WorkspaceService implements FileTools {
       throw new WorkspaceError('CAPABILITY_DENIED', 'working copies need a Git repository');
     if (this.worktree(sessionId))
       throw new WorkspaceError('REVISION_CONFLICT', 'this session already has a working copy');
-    const protectedCheckout = options.draft || hasReviewOrigin(this.db, sessionId);
+    const carry = options.source === 'working_tree';
+    if (
+      carry &&
+      (options.draft || remember || baseCommit !== undefined || hasReviewOrigin(this.db, sessionId))
+    )
+      throw new WorktreeSourceError('source_head');
+    const protectedCheckout = carry || options.draft || hasReviewOrigin(this.db, sessionId);
     const env = protectedCheckout ? await this.draftGitEnvironment(binding.root_path) : undefined;
     if (options.baseRef) baseCommit = await resolveGitBranch(binding.root_path, options.baseRef);
     let head: string;
@@ -1812,6 +1852,58 @@ export class WorkspaceService implements FileTools {
       branch,
       setupRevision: binding.setup_revision,
     };
+    if (carry && env) {
+      const identity = this.folderIdentity(binding.root_path);
+      return this.lease(binding.root_path, () =>
+        this.workspaceAccess.captureDraft(
+          accessKey(binding.root_path),
+          sessionId,
+          'worktree_' + sessionId,
+          async () => {
+            const current = () => {
+              const currentBinding = this.bindingOfSession(sessionId);
+              if (
+                this.disposing ||
+                this.worktree(sessionId) ||
+                !currentBinding ||
+                currentBinding.id !== binding.id ||
+                this.folderIdentity(currentBinding.root_path) !== identity
+              )
+                throw new WorktreeSourceError('source_changed');
+            };
+            const generation =
+              (this.db
+                .prepare<[string], { copy_generation: number }>(
+                  'SELECT copy_generation FROM session_worktrees WHERE session_id=?',
+                )
+                .get(sessionId)?.copy_generation ?? 0) + 1;
+            const snapshot = await copySource(
+              { ...copy, generation },
+              env,
+              this.forbidden,
+              current,
+            );
+            const seeded = { ...copy, tree: snapshot.tree };
+            current();
+            this.db
+              .transaction(() => {
+                this.registerWorktree(seeded);
+                this.saveCopyLineage(
+                  sessionId,
+                  this.worktree(sessionId)!,
+                  identity,
+                  snapshot.tree,
+                  snapshot.tree,
+                  [],
+                );
+              })
+              .immediate();
+            this.previewCandidates.refresh(sessionId);
+            return seeded;
+          },
+        ),
+      );
+    }
     remember?.(copy);
     if (options.draft) this.registerWorktree(copy);
     await git(
@@ -2523,6 +2615,7 @@ export class WorkspaceService implements FileTools {
             'REVISION_CONFLICT',
             'Review the current working copy changes before removing it',
           );
+        await this.lsp.closeRoot?.(row.worktree_path);
         this.pathEngine?.close(`copy:${sessionId}:${current.copy_generation}`);
         if (binding) {
           await removeLegacyCandidateCopies(this.db, sessionId, binding.root_path);
@@ -7080,6 +7173,127 @@ export class WorkspaceService implements FileTools {
     return { ...context, command };
   }
 
+  async codeGraph(
+    input: { runId: string; workspaceRef?: WorkspaceRef; query: CodeGraphQuery },
+    cancellation: ToolCancellation,
+    grant: () => void,
+  ) {
+    const { runId, workspaceRef } = input;
+    const query = CodeGraphQuery.parse(input.query);
+    if (!this.code.available)
+      throw new ToolRefusal('TARGET_NOT_FOUND', 'structural queries are unavailable on this host');
+    const target = () => {
+      const folder = this.runFolder(runId, workspaceRef);
+      const access = this.runAccess.get(runId);
+      if (cancellation.aborted || this.disposing || (access && access.state !== 'active'))
+        throw new ToolRefusal('TARGET_TERMINAL', 'structural query cancelled');
+      if (!folder) throw new ToolRefusal('CAPABILITY_DENIED', 'no current source folder');
+      const workspace = this.grantTargetIdentity(folder.sessionId);
+      const generation = this.worktreeOfRun(runId, workspaceRef)?.row.copy_generation ?? 0;
+      if (!workspace || (access && access.copy_generation !== generation))
+        throw new ToolRefusal('REVISION_CONFLICT', 'source binding changed');
+      return { root: folder.root, workspace, generation };
+    };
+    const binding = target();
+    const { root } = binding;
+    const access = this.runAccess.get(runId);
+    const pinned = access && !access.writer && workspaceRef?.kind !== 'run_arm_paddock';
+    if (pinned) await this.prepareRun(runId);
+    const tree = pinned ? this.runAccess.get(runId)?.tree : null;
+    if (pinned && !tree) throw new ToolRefusal('TARGET_NOT_FOUND', 'snapshot unavailable');
+    const current = () => {
+      if (
+        canonicalJson(target()) !== canonicalJson(binding) ||
+        (tree && this.runAccess.get(runId)?.tree !== tree)
+      )
+        throw new ToolRefusal('REVISION_CONFLICT', 'source snapshot changed');
+    };
+    const paths = query.paths.map((path) => {
+      const rel = safeRelative(path);
+      if (rel !== path || !structuralPath(rel))
+        throw new ToolRefusal('CAPABILITY_DENIED', 'this source cannot be inspected');
+      return rel;
+    });
+    const hashes = new Map<string, string>();
+    const files: CodeFile[] = [];
+    const controller = new AbortController();
+    const off = cancellation.onCancel(() => controller.abort());
+    try {
+      for (const path of paths) {
+        current();
+        let bytes: Buffer;
+        if (tree) {
+          const item = (
+            await git(root, ['--literal-pathspecs', 'ls-tree', '-lz', tree, '--', path], {
+              signal: controller.signal,
+              maxBuffer: 4096,
+            })
+          ).stdout.toString('utf8');
+          const entry = /^100(?:644|755) blob ([a-f0-9]+)\s+(\d+)\t([^\0]+)\0$/.exec(item);
+          if (!entry || entry[3] !== path || Number(entry[2]) > MAX_TEXT)
+            throw new ToolRefusal('CAPABILITY_DENIED', 'source unavailable in snapshot');
+          bytes = (
+            await git(root, ['cat-file', 'blob', entry[1]!], {
+              signal: controller.signal,
+              maxBuffer: MAX_TEXT + 1,
+            })
+          ).stdout;
+        } else bytes = await textBytes(root, path);
+        const text = decodeText(bytes, true);
+        if (text === null)
+          throw new ToolRefusal('CAPABILITY_DENIED', 'structural queries require UTF-8 text');
+        hashes.set(path, sha256(bytes));
+        files.push({ path, text });
+      }
+      let response: CodeResponse;
+      try {
+        response = await this.code.query(
+          { ...binding, revision: tree ?? sha256(Buffer.from(canonicalJson([...hashes]))) },
+          { op: query.op, files, ...(query.query ? { query: query.query } : {}) },
+          () => {
+            current();
+            grant();
+          },
+          controller.signal,
+        );
+      } catch (error) {
+        current();
+        if (error instanceof ToolRefusal) throw error;
+        throw new ToolRefusal('TARGET_NOT_FOUND', 'structural query could not be completed');
+      }
+      if (!tree) for (const [path, hash] of hashes) await expectFile(root, path, hash);
+      current();
+      const { truncated, unsupported, summary } = response;
+      const coverage = {
+        provenance: 'structural',
+        op: query.op,
+        paths,
+        truncated,
+        unsupported,
+        summary,
+      };
+      if (query.op === 'scan') return { ...coverage, scan: scanVerdict(response, files) };
+      let size = 0;
+      const items = [];
+      for (const item of response.items) {
+        const shown = Object.fromEntries(
+          Object.entries(item).map(([key, value]) => [
+            key,
+            typeof value === 'string' && key !== 'file'
+              ? redactToolText(value, [root]).slice(0, 500)
+              : value,
+          ]),
+        );
+        size += Buffer.byteLength(JSON.stringify(shown));
+        if (size > 65536) break;
+        items.push(shown);
+      }
+      return { ...coverage, items, truncated: truncated || items.length !== response.items.length };
+    } finally {
+      off();
+    }
+  }
+
   private lspContext(input: LspExecution) {
     if (input.workspaceRef?.kind === 'run_arm_paddock')
       throw new ToolRefusal(
@@ -7125,13 +7339,30 @@ export class WorkspaceService implements FileTools {
           validateLspPosition(query.range.start, text);
           validateLspPosition(query.range.end, text);
         }
-        const tree = await this.snapshotTree(row.worktree_path),
-          launch = await launchFingerprint(row.worktree_path, config.revision, server);
+        const tree = await this.snapshotTree(row.worktree_path);
         const scope = await this.contentScope(sessionId, row.worktree_path, tree);
         const evidence = this.sharedConfig.execution(scope, 'lsp', server.id, server, server.argv, {
           tree,
           owner: input,
         });
+        const launch = await launchFingerprint(row.worktree_path, config.revision, server).catch(
+          (error) => {
+            if (error instanceof ExecutableMissing && !cancellation.aborted) {
+              this.lspContext(input);
+              const latest = this.sharedConfig.execution(
+                scope,
+                'lsp',
+                server.id,
+                server,
+                server.argv,
+                { tree, owner: input },
+              );
+              if (latest?.reviewRef !== evidence?.reviewRef) throw new ContentReviewRequired();
+              throw new LanguageServerMissing(structuralFallback(query, text));
+            }
+            throw error;
+          },
+        );
         return CheckPlan.parse({
           purpose: 'lsp',
           query,
@@ -7210,8 +7441,35 @@ export class WorkspaceService implements FileTools {
         tree: plan.tree,
         commandId: server.id,
       });
+    const validateTarget = () => {
+      const current = this.lspContext(input);
+      if (
+        current.row.copy_generation !== row.copy_generation ||
+        current.row.binding_id !== row.binding_id ||
+        current.row.worktree_path !== row.worktree_path ||
+        current.config.hash !== config.hash
+      )
+        throw new ToolRefusal('REVISION_CONFLICT', 'language server binding changed');
+      if (content()?.reviewRef !== evidence?.reviewRef) throw new ContentReviewRequired();
+    };
     const raw = await this.lsp.query(
       {
+        binding: canonicalJson([
+          row.binding_id,
+          row.copy_generation,
+          config.hash,
+          config.revision,
+          plan.fingerprint,
+          plan.contentReview ?? null,
+        ]),
+        serverId: server.id,
+        beforeSpawn: async () => {
+          const current = await launchFingerprint(row.worktree_path, config.revision, server);
+          if (current.fingerprint !== plan.fingerprint)
+            throw new ToolRefusal('REVISION_CONFLICT', 'language server launch changed');
+          await expectFile(row.worktree_path, safeRelative(query.path), sha256(bytes));
+          validateTarget();
+        },
         ...(evidence
           ? {
               started: () => this.sharedConfig.decisions.started(recordId),
@@ -7241,6 +7499,8 @@ export class WorkspaceService implements FileTools {
         this.sharedConfig.decisions.admit(current, authorizeDispatch);
       },
     );
+    validateTarget();
+    const documentVersion = raw.documentVersion ?? 1;
     const source = { path: query.path, sha256: sha256(bytes), text };
     const readUri = async (uri: string) => {
       let path: string;
@@ -7276,7 +7536,10 @@ export class WorkspaceService implements FileTools {
           }
           const files = await stageLspEdit(
             action.edit,
-            { uri: pathToFileURL(join(row.worktree_path, query.path)).href, version: 1 },
+            {
+              uri: pathToFileURL(join(row.worktree_path, query.path)).href,
+              version: documentVersion,
+            },
             readUri,
           );
           if (!files.length) continue;
@@ -7299,7 +7562,7 @@ export class WorkspaceService implements FileTools {
               fingerprint: plan.fingerprint,
               tree: plan.tree,
               worktreeHash: this.worktreeHash(row),
-              source: { path: query.path, sha256: source.sha256, version: 1 },
+              source: { path: query.path, sha256: source.sha256, version: documentVersion },
               title,
               files,
               createdAt: this.clock.nowIso(),
@@ -7342,12 +7605,13 @@ export class WorkspaceService implements FileTools {
         'language server result is stale because the working copy changed',
       );
     return LspReport.parse({
+      provenance: 'semantic',
       serverId: server.id,
       operation: query.operation,
       configRevision: config.revision,
       fingerprint: plan.fingerprint,
       tree: plan.tree,
-      source: { path: query.path, sha256: source.sha256, version: 1 },
+      source: { path: query.path, sha256: source.sha256, version: documentVersion },
       result,
       durationMs: raw.durationMs,
       truncated: raw.truncated,
@@ -7916,14 +8180,60 @@ export class WorkspaceService implements FileTools {
       (scope) => this.sharedConfig.effectiveConfig(scope, base),
       () => base,
     );
-    return config?.checks.length
+    const copy = this.code.available ? this.copyOf(row.session_id) : null;
+    const structural =
+      copy &&
+      copy.copyGeneration === sealed.target.copyGeneration &&
+      sealed.target.bindingId === this.bindingOfSession(row.session_id)?.id
+        ? {
+            sessionId: row.session_id,
+            runId,
+            bindingId: sealed.target.bindingId,
+            generation: copy.copyGeneration,
+            baseTree: copy.baseTree,
+            headTree: copy.pinnedHeadTree ?? sealed.tree,
+          }
+        : null;
+    return config?.checks.length || structural
       ? {
           sessionId: row.session_id,
           tree: sealed.tree,
-          revision: config.revision,
-          commandIds: config.checks.map((check) => check.id),
+          revision: config?.revision ?? 0,
+          commandIds: config?.checks.map((check) => check.id) ?? [],
+          ...(structural ? { structural } : {}),
         }
       : null;
+  }
+
+  async scanStructural(target: ScanTarget, signal: AbortSignal) {
+    const sealed = await this.sealedRunEnd(target.sessionId, target.runId);
+    const copy = this.copyOf(target.sessionId);
+    if (
+      !sealed ||
+      !copy ||
+      !this.code.available ||
+      sealed.target.bindingId !== target.bindingId ||
+      sealed.target.copyGeneration !== target.generation ||
+      (copy.pinnedHeadTree ?? sealed.tree) !== target.headTree
+    )
+      return null;
+    const current = () => {
+      signal.throwIfAborted();
+      const live = this.copyOf(target.sessionId);
+      if (
+        this.disposing ||
+        !live ||
+        live.copyGeneration !== target.generation ||
+        live.worktree !== copy.worktree ||
+        live.baseTree !== target.baseTree ||
+        this.bindingOfSession(target.sessionId)?.id !== target.bindingId
+      )
+        throw new ToolRefusal('REVISION_CONFLICT', 'structural check target changed');
+    };
+    current();
+    const pair = await scanTrees(this.code, copy.worktree, target, current, signal);
+    current();
+    return pair;
   }
 
   backgroundCheckSlots(): number {
@@ -8138,9 +8448,15 @@ export class WorkspaceService implements FileTools {
     this.checks.get(id)?.cancel();
   }
 
+  async closeIdleServers() {
+    await this.lsp.closeIdle?.();
+  }
+
   async dispose() {
     this.disposing = true;
     this.pathEngine?.dispose();
+    await this.code.close();
+    await this.lsp.dispose?.();
     for (const controller of this.advancedCancels.values()) controller.abort();
     const pendingGit = [...this.liveGit.values()];
     for (const operation of pendingGit) operation.cancel();
@@ -9706,15 +10022,28 @@ export class WorkspaceService implements FileTools {
   branchApplyReceipt(runId: string, operationId: string) {
     const row = this.db
       .prepare(
-        'SELECT r.result_json,j.outcome FROM run_branch_joins j LEFT JOIN checkpoint_restores r ON r.id=j.operation_id WHERE j.run_id=? AND j.operation_id=?',
+        `SELECT r.result_json,j.outcome, json_extract(j.target_json,'$.tree') AS original, json_extract(j.gate_json,'$.mergedTreeHash') AS merged
+        FROM run_branch_joins j JOIN runs owner ON owner.id=j.run_id
+        LEFT JOIN checkpoint_restores r ON r.id=j.operation_id AND r.session_id=owner.session_id
+        WHERE j.run_id=? AND j.operation_id=?`,
       )
-      .get(runId, operationId) as { result_json: string | null; outcome: string } | undefined;
+      .get(runId, operationId) as
+      | { result_json: string | null; outcome: string; original: string; merged: string | null }
+      | undefined;
     if (!row) return undefined;
     const result = row.result_json ? (JSON.parse(row.result_json) as CheckpointRestore) : null;
     return {
       operationId,
       beforeCheckpointId: result?.beforeCheckpointId ?? null,
-      state: result && result.state !== 'applying' ? result.state : ('uncertain' as const),
+      state:
+        result &&
+        result.operationId === operationId &&
+        result.state !== 'applying' &&
+        result.state === row.outcome &&
+        result.from === row.original &&
+        result.to === row.merged
+          ? result.state
+          : ('uncertain' as const),
     };
   }
 
@@ -11714,10 +12043,14 @@ export class WorkspaceService implements FileTools {
     authorizeDispatch?: () => void,
   ) {
     if (name !== 'read') return this.fileRange(path, text, hash, args, reads, authorizeDispatch);
-    const { start, end } = piLineRange(text, Number(args.offset ?? 1), Number(args.limit ?? 2000));
+    const { start, end, readPage } = piLineRange(
+      text,
+      Number(args.offset ?? 1),
+      Number(args.limit ?? 2000),
+    );
     authorizeDispatch?.();
     this.observeRange(reads, path, hash, start, end, text.length);
-    return { path, text, sha256: hash };
+    return { path, text, sha256: hash, readPage };
   }
 
   private fileRange(

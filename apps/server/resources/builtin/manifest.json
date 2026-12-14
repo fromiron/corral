@@ -18,9 +18,9 @@
     "source": "leeskills@a40159dfa59c96f75847865506f2c75a37f1e098"
   },
   "browser": {
-    "hash": "adef99fe07a16f685a0c072109e9df20d12fa2dca8a7a64a07737a07243cf18f",
+    "hash": "6cc411ab5b4480d433a72602624b388a0541868f4acfe3e2b161dc0304826ca3",
     "files": 4,
     "skills": 1,
-    "source": "Corral browser verification 1.0.1"
+    "source": "Corral browser verification 1.1.0"
   }
 }

@@ -471,7 +471,7 @@ it('with two running executions the destination is chosen before sending', async
   );
 });
 
-it('active execution feedback keeps the Reins path', async () => {
+it('active execution feedback keeps the Run controls path', async () => {
   const view = await mount();
   await view.render([run('active', 'running')]);
   await act(async () => {});
@@ -566,7 +566,7 @@ it('keeps review run state current so the next comment follows the reply just co
   expect(view.startAuto.mock.calls[1]?.[0].conversation).toEqual({ throughRunId: 'followup' });
 });
 
-it('ignores late Reins targets from the run just left', async () => {
+it('ignores late Run controls targets from the run just left', async () => {
   const view = await mount();
   let resolve!: (snapshot: Awaited<ReturnType<typeof view.getSnapshot>>) => void;
   view.getSnapshot.mockImplementationOnce(

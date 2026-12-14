@@ -3,6 +3,7 @@ import { Button, InputField, InputGroup, Select, Textarea } from '@corral/react/
 import { Plus } from '@corral/react/icons';
 import { useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { useObservedWords } from '../../workbench/externalModelOptions.ts';
 import { useSettingsForm } from '../../workbench/SettingsLifecycle.tsx';
 import { SettingsTaskPending } from '../../workbench/settingsTasks.ts';
 import { SettingsFormDialog } from '../settings/SettingsPage.tsx';
@@ -26,6 +27,7 @@ export function AgentConfigurationDialog({
   onSubmit: (patch: UpdateExternalAgent) => Promise<void>;
 }) {
   const t = useTranslations('ExternalAgents');
+  const { protocol: observedProtocol } = useObservedWords()(agent);
   const actions = useTranslations('ProfileEditor');
   const ts = useTranslations('SettingsDialog');
   const protocolInput = useId();
@@ -40,7 +42,7 @@ export function AgentConfigurationDialog({
   );
   const nextId = useRef(initialRows.length);
   const [rows, setRows] = useState(initialRows);
-  const initialProtocol = agent.protocolPreference ?? 'v1';
+  const initialProtocol = agent.protocolPreference ?? 'auto';
   const [protocol, setProtocol] = useState(initialProtocol);
   const initialModels = (agent.customModels ?? []).join('\n');
   const [modelText, setModelText] = useState(initialModels);
@@ -112,19 +114,23 @@ export function AgentConfigurationDialog({
       onSubmit={() => void save()}
     >
       <div className="flex min-w-0 flex-col gap-1">
+        <p className="m-0 mb-2 text-caption text-muted-foreground">{t('hostPolicy')}</p>
         <label htmlFor={protocolInput}>{t('protocol.label')}</label>
         <Select
           id={protocolInput}
           label={t('protocol.label')}
           value={protocol}
           options={[
-            { value: 'v1', label: t('protocol.v1') },
             { value: 'auto', label: t('protocol.auto'), hint: t('protocol.autoHint') },
             { value: 'v2', label: t('protocol.v2') },
+            { value: 'v1', label: t('protocol.v1') },
           ]}
           onValueChange={setProtocol}
           disabled={busy}
         />
+        {observedProtocol && !dirtyProtocol && !dirtyRows ? (
+          <span className="text-caption text-muted-foreground">{observedProtocol}</span>
+        ) : null}
       </div>
       <fieldset className="m-0 grid min-w-0 gap-2 border-0 p-0">
         <legend className="mb-2 text-body">{t('environment')}</legend>

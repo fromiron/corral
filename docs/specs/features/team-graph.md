@@ -1,6 +1,6 @@
 # 기능 명세: 팀 그래프 모델
 
-[팀 공통 Outrider](shared-outrider.md)의 질문 허용 관계는 고정 revision 참조를 펼친 실행 사본에 적용한다.
+[팀 공통 Advisor](shared-outrider.md)의 질문 허용 관계는 고정 revision 참조를 펼친 실행 사본에 적용한다.
 
 - 상태: implemented
 - 기준: [제품 계약](../product-contract.md) §2.1, §3, [기술 설계](../technical-design.md) §4. 노드·포트·상자·병렬·컴파일 규칙의 정본은 이 문서다.
@@ -8,7 +8,7 @@
 
 ## 사용자 관측 동작
 
-1. **여섯 종류의 노드.** 팀은 Agent, Decision, Loop, Team, Join, Output으로 만든다. Agent는 `scheduled`, `callable`, `observer` 중 하나다. `observer`는 실행 순서에 들지 않고 다른 Agent를 지켜보는 [Outrider](advisor.md)다. Decision은 `review`, `approval`, `rule`, `check`, `router` 중 하나이며 모드마다 나가는 포트가 다르다.
+1. **여섯 종류의 노드.** 팀은 Agent, Decision, Loop, Team, Join, Output으로 만든다. Agent는 `scheduled`, `callable`, `observer` 중 하나다. `observer`는 실행 순서에 들지 않고 다른 Agent를 지켜보는 [Advisor](advisor.md)다. Decision은 `review`, `approval`, `rule`, `check`, `router` 중 하나이며 모드마다 나가는 포트가 다르다.
 2. **상자.** Loop와 Team은 다른 노드를 담는 상자다. 상자 안에 상자를 담을 수 있다. 루프를 몇 개 두든, 팀을 루프로 감싸든, 루프 안에 팀을 두든 정의할 수 있다.
 3. **루프.** 몸체는 노드 하나 이상이다. 다시 도는 길(`repeat`)은 결정 노드에서만 들어오고, 끝나는 길(`exit`)이 있어야 한다. 반복 상한은 1 이상의 정수이며 시스템 상한은 없다. 상한을 두지 않을 수도 있다. 상한이나 정체 감지에 걸렸을 때 할 일은 팀을 만들 때 Loop마다 정한다: 끝내기, 안쪽 에이전트의 추론 수준을 올려 더 돌기, 정해 둔 상위 모델로 바꿔 더 돌기. 끝낼 때는 `exhausted`로 나가고, 연결이 없으면 Run이 실패한다. 어느 경우에도 사용자에게 묻지 않는다.
 4. **병렬과 합류.** 한 출력 포트에 연결을 여러 개 두면 그 대상들이 동시에 실행되는 분기가 된다. 동시에 살아 있을 수 있는 분기가 다시 만나는 곳은 Join이어야 한다. Join은 모든 분기(`all`) 또는 첫 분기(`any`)를 기다린다. 결정의 서로 다른 분기처럼 동시에 살아 있을 수 없는 경로는 Join 없이 한 노드로 모일 수 있다.
@@ -35,7 +35,7 @@
 
 - 역할(`roles[]`)의 선택 필드 `origin`(사본의 출처)과 `skills`(고른 스킬)는 [에이전트 라이브러리](agent-library.md#정의의-선택-필드)와 [스킬 라이브러리](skill-library.md)가 정한다. 둘 다 없으면 이전과 같이 읽고 실행한다.
 - `controlEdges`는 `{ id, source, sourcePort, target, targetPort }`다. `sourcePort`는 아래 포트 표의 이름이거나 router의 route id다.
-- `capabilityLinks`(`delegate`, `question`, `advise`)는 허용 관계이며 순서가 아니다. `delegate`와 `question`의 의미는 [제품 계약](../product-contract.md) §7을, `advise`의 의미는 [Outrider](advisor.md)를 따른다.
+- `capabilityLinks`(`delegate`, `question`, `advise`)는 허용 관계이며 순서가 아니다. `delegate`와 `question`의 의미는 [제품 계약](../product-contract.md) §7을, `advise`의 의미는 [Advisor](advisor.md)를 따른다.
 - `limitPolicy`는 `{ kind: 'exhaust' }`, `{ kind: 'raise_reasoning', level }`, `{ kind: 'upper_model', modelProfile }`, `{ kind: 'unlimited' }` 중 하나다. `level`은 추론 수준, `modelProfile`은 모델 profile id다. 의미는 [루프 실행](#루프-실행)을 따른다.
 - `limits.maxDelegationDepth`는 1 이상의 정수다(기본 2). `limits.maxSpawns`는 1 이상의 정수다.
 - `entryNodeId`는 최상위의 유일한 시작 노드다. 시작 노드는 scheduled Agent, Loop, Team 중 하나다.
@@ -85,8 +85,8 @@ compiler는 아래 규칙을 순서와 무관하게 모두 검사하고, 어긴 
    - Loop 안 Agent는 `parentId`를 따라 올라가면 이 Loop에 닿는 Agent 노드다. 안쪽 Loop와 `inline` Team의 구성원이 든다. `reference` Team 안의 Agent는 들지 않는다.
 5. **팀 완결성.** `inline` Team은 구성원이 하나 이상이고 `body`가 연결돼 있다. `next`가 연결돼 있으면 `exit`로 들어오는 연결이 하나 이상 있다. `inline` Team에는 `inputBindings`를 두지 않는다. 구성원이 앞 단계를 이름으로 읽는다.
 6. **참조 팀.**
-   - 참조한 Corral과 revision은 compiler에 주입한 정의 출처에서 찾을 수 있고, 그 자체로 컴파일되어야 한다.
-   - 참조는 직접이든 간접이든 순환하지 않는다. 같은 Corral의 다른 revision을 참조해도 순환으로 본다.
+   - 참조한 크루와 revision은 compiler에 주입한 정의 출처에서 찾을 수 있고, 그 자체로 컴파일되어야 한다.
+   - 참조는 직접이든 간접이든 순환하지 않는다. 같은 크루의 다른 revision을 참조해도 순환으로 본다.
    - 참조 팀은 원본의 시작 노드가 `enter`가 되고, 원본의 Output이 `exit`가 된다. 원본 Output의 `requireApproval`은 `exit` 전 승인으로 유지한다.
    - 참조 팀은 구성원을 갖지 않으므로 `body`를 연결하지 않고, `next`를 연결한다.
    - `task_output` 입력은 scheduled Agent나 참조 팀을 읽는다. `inline` Team은 읽을 수 없다.
@@ -100,14 +100,14 @@ compiler는 아래 규칙을 순서와 무관하게 모두 검사하고, 어긴 
    - 분기는 다시 모인 뒤에만 끝날 수 있다. 아직 Join으로 모이지 않은 분기에서 Output으로 가거나, 그 분기를 낳은 출력 포트가 든 상자의 `exit`·`repeat`로 가는 연결은 오류다. 갈라지는 포트에서 바로 가는 연결도 같다. 그래서 연결이 둘 이상인 포트는 `repeat`로 이어질 수 없다.
    - Join 하나는 출력 포트 하나의 분기를 모은다. 들어오는 연결은 그 포트의 서로 다른 분기에서 오고 모든 분기가 들어와야 하며, 그 밖의 바깥 분기 처지는 서로 같아야 한다. 어기면 오류다. 들어오는 연결이 모두 같은 분기에서 오면 Join은 들어온 길을 그대로 잇는다. 모든 분기가 Join으로 모인 포트는 닫혀서, 그 뒤의 바깥 Join에서는 분기로 세지 않는다.
    - 출력 포트 하나의 분기를 모으는 `all` Join은 하나다. 둘 이상이면 오류다. 분기마다 다른 Join으로 가면 어느 Join도 모든 분기를 받지 못해 Run이 더 가지 못한다. `any` Join은 같은 포트에 `all` Join이나 다른 `any` Join과 함께 둘 수 있다.
-8. **같은 Paddock에 쓰는 병렬 분기.** 동시에 실행되는 서로 다른 분기의 역할이 파일 쓰기·삭제·이동 또는 `run_command`를 허용하면 경고한다. Join의 `branchWorktrees` 기본값은 `shared`다. `isolated`는 해당 출력 포트의 모든 분기를 격리하므로 그 분기 사이의 경고를 해제한다. 격리 분기 안에 또 다른 격리 Join을 두면 컴파일 오류다. 한 포트에 합류 경로가 여럿이면 분기가 시작될 때 격리를 정하고 실제로 분기를 모은 Join에서 봉인된 분기의 처리 결과를 한 번 기록한다.
+8. **같은 워크트리에 쓰는 병렬 분기.** 동시에 실행되는 서로 다른 분기의 역할이 파일 쓰기·삭제·이동 또는 `run_command`를 허용하면 경고한다. Join의 `branchWorktrees` 기본값은 `shared`다. `isolated`는 해당 출력 포트의 모든 분기를 격리하므로 그 분기 사이의 경고를 해제한다. 격리 분기 안에 또 다른 격리 Join을 두면 컴파일 오류다. 한 포트에 합류 경로가 여럿이면 분기가 시작될 때 격리를 정하고 실제로 분기를 모은 Join에서 봉인된 분기의 처리 결과를 한 번 기록한다.
 9. **연결되지 않은 출구.**
    - Decision과 router의 출구, Loop의 `exhausted`, Agent의 `error`가 연결되지 않아도 정의는 유효하다.
    - 연결 안 된 Decision 출구는 경고한다.
    - 실행 중 연결 안 된 출구가 선택되면 Run은 그 노드에서 `needs_user`로 실패한다. 이유에 노드와 출구가 남는다. 연결 안 된 `reject`가 선택되면 Run은 취소된다. Loop의 `exhausted`는 [루프 실행](#루프-실행)의 소진을 따른다.
    - router는 route가 둘 미만이면 오류다.
 10. **시작점과 도달.** 최상위에 들어오는 control edge가 없는 시작 노드가 정확히 하나 있고 `entryNodeId`와 같아야 한다. 모든 scheduled 노드는 시작 노드에서 도달할 수 있어야 한다. callable Agent는 유효한 capability 경로가 있으면 고립으로 보지 않는다. observer Agent는 도달 검사의 대상이 아니다(`advise` 연결이 없는 observer는 규칙 11이 거절한다).
-11. **Outrider.**
+11. **Advisor.**
     - observer Agent는 control edge를 갖지 않고 어느 상자에도 속하지 않는다. `delegate`·`question` 연결의 출발이나 대상이 될 수 없다.
     - observer Agent는 `advise` 연결을 하나 이상 갖는다. `advise` 연결의 출발은 observer Agent, 대상은 scheduled 또는 callable Agent다. 다른 observer, Decision, 상자, Join, Output을 대상으로 할 수 없다. `advise` 연결은 `parentQuestions`를 갖지 않는다.
     - observer 역할의 작업 도구는 `search`, `read_document`, `list_files`, `read_file` 가운데에서만 고르고, 협업 도구는 `read_artifact`와 `advise`로 고정한다. 다른 도구를 가진 역할을 observer 노드에 쓰면 오류다.
@@ -159,8 +159,8 @@ compiler는 아래 규칙을 순서와 무관하게 모두 검사하고, 어긴 
 
 ### check 실행
 
-- **시작 조건.** check Decision이 있는 Run은 작업 세션에서 시작해야 한다. Run 시작은 그 세션 프로젝트의 등록 검사 설정을 고정하고(`RunSnapshot.checks`: 프로젝트, 설정 revision·hash, 모든 check Decision의 `checkIds`), 그 Run이 Paddock을 쓰게 한다. 세션이 없거나, 세션에 Paddock이 없거나, 검사가 등록돼 있지 않거나, 검사 실행기를 쓸 수 없으면 `CAPABILITY_DENIED`로 거절하고 Run을 만들지 않는다. Paddock은 사람이 세션에서 만든다. Run 시작이 대신 만들지 않는다.
-- **검사 실행.** check에 닿으면 check 노드의 새 Task로 내장 검사 실행 하나를 시작한다. 모델을 부르지 않고, 노드의 `checkIds`를 순서대로 고정한 설정의 `run_check`로 Paddock에서 실행한 뒤 결과 요약을 제출한다. 사람이 저장한 검사는 따로 실행 승인을 받지 않고, 저장소가 공급한 실행 내용은 [하네스 계약](../harness-contract.md) H5를 따른다: 받아들인 판이 없으면 그 검사는 기다리지 않고 `skipped_untrusted`로 건너뛴다. Loop 안이면 그 회차의 실행이다.
+- **시작 조건.** check Decision이 있는 Run은 작업 세션에서 시작해야 한다. Run 시작은 그 세션 프로젝트의 등록 검사 설정을 고정하고(`RunSnapshot.checks`: 프로젝트, 설정 revision·hash, 모든 check Decision의 `checkIds`), 그 Run이 워크트리를 쓰게 한다. 세션이 없거나, 세션에 워크트리가 없거나, 검사가 등록돼 있지 않거나, 검사 실행기를 쓸 수 없으면 `CAPABILITY_DENIED`로 거절하고 Run을 만들지 않는다. 워크트리는 사람이 세션에서 만든다. Run 시작이 대신 만들지 않는다.
+- **검사 실행.** check에 닿으면 check 노드의 새 Task로 내장 검사 실행 하나를 시작한다. 모델을 부르지 않고, 노드의 `checkIds`를 순서대로 고정한 설정의 `run_check`로 워크트리에서 실행한 뒤 결과 요약을 제출한다. 사람이 저장한 검사는 따로 실행 승인을 받지 않고, 저장소가 공급한 실행 내용은 [하네스 계약](../harness-contract.md) H5를 따른다: 받아들인 판이 없으면 그 검사는 기다리지 않고 `skipped_untrusted`로 건너뛴다. Loop 안이면 그 회차의 실행이다.
 - **판정.**
   - 바뀌지 않은 tree에서 끝까지 돌아 `fail`이 나온 검사가 하나라도 있으면 `fail`로 간다.
   - 모든 검사가 바뀌지 않은 tree에서 끝까지 돌아 `pass`이면 `pass`로 간다.
@@ -170,7 +170,7 @@ compiler는 아래 규칙을 순서와 무관하게 모두 검사하고, 어긴 
 
 ### 필수 제출을 확인하는 결정
 
-`required_tasks_submitted`는 연결된 필수 입력의 현재 생산 시도와 그 시도가 맡긴 필수 작업의 제출을 확인한다. 취소와 빈 제출은 `yes`의 근거가 될 수 없다. `no`가 연결되어 있으면 그 길로 진행하고, 없으면 취소 확인에 연결된 까닭으로 해당 갈래를 끝낸다. 같은 노드의 앞 회차, `any`에서 진 갈래, 질문 응답이나 Outrider 작업은 현재 제출을 대신하거나 다음 시도의 제출을 막지 않는다.
+`required_tasks_submitted`는 연결된 필수 입력의 현재 생산 시도와 그 시도가 맡긴 필수 작업의 제출을 확인한다. 취소와 빈 제출은 `yes`의 근거가 될 수 없다. `no`가 연결되어 있으면 그 길로 진행하고, 없으면 취소 확인에 연결된 까닭으로 해당 갈래를 끝낸다. 같은 노드의 앞 회차, `any`에서 진 갈래, 질문 응답이나 Advisor 작업은 현재 제출을 대신하거나 다음 시도의 제출을 막지 않는다.
 
 ### 검토의 기본 길
 
@@ -184,7 +184,7 @@ compiler는 아래 규칙을 순서와 무관하게 모두 검사하고, 어긴 
 
 - **갈라지기.** 한 출력 포트에 연결이 둘 이상이면 그 대상들을 동시에 시작한다. 분기마다 따로 진행하며, Join 말고는 서로를 기다리지 않는다. Loop 안에서 갈라지면 같은 회차에 속하고, 회차마다 새로 갈라진다. 갈라지는 대상에 Loop의 `repeat`가 있는 계획은 컴파일러가 막는다(구조 규칙 7). 그런 계획을 받은 러너는 어느 분기도 시작하지 않고 Run을 실패로 끝낸다.
 - **`all` Join.** 그 포트의 모든 분기가 도착하면 `out`으로 한 길이 이어진다. 같은 포트의 분기를 모으는 `any` Join이 먼저 이어지면 이 Join은 이어지지 않고, 여기서 기다리던 분기는 쓰이지 않는다.
-- **`any` Join.** 첫 분기가 도착하면 `out`으로 이어지고, 같은 포트의 나머지 분기를 멈춘다. 실행의 성공은 멈춘 분기가 실제로 끝난 뒤에 확정하므로 Paddock은 종료 확인과 함께 돌려준다. 멈춘 분기의 종료를 확인하지 못하면 실행은 성공이 아니라 실패다.
+- **`any` Join.** 첫 분기가 도착하면 `out`으로 이어지고, 같은 포트의 나머지 분기를 멈춘다. 실행의 성공은 멈춘 분기가 실제로 끝난 뒤에 확정하므로 워크트리는 종료 확인과 함께 돌려준다. 멈춘 분기의 종료를 확인하지 못하면 실행은 성공이 아니라 실패다.
   - 실행 중인 실행(execution)은 취소된다. 사람에게 다시 시작을 묻지 않는다.
   - 그 분기의 단계가 기다리던 승인은 거둬진다(`approval.resolved`, `reason: cancelled`).
   - 그 분기 안에서 열린 Loop 회차는 `cancelled`로 끝난다.
@@ -194,7 +194,7 @@ compiler는 아래 규칙을 순서와 무관하게 모두 검사하고, 어긴 
 - **사람을 기다리기.** 한 단계가 사람이 넣은 승인을 기다리면 그 단계만 멈춘다. 다른 분기와 실행은 계속 진행한다.
 - **끝나기.** 영향을 받은 분기의 기본 길과 합류 가능 여부는 [흐름의 기본 길](../execution-and-safety.md#흐름의-기본-길)을 따른다. 연결되지 않은 유효한 경로, 오류 출구 없는 실행 실패, 명시적 거절, 회차 상한 종료는 작성된 종료 규칙을 따른다.
 - **끝난 회차의 분기.** Loop 회차가 끝나면 그 회차에 남아 있던 분기는 더 진행하지 않는다. Join에 닿아도 Join을 잇지 않고 다른 분기를 멈추지도 않는다. 그 회차에서 시작하려던 단계는 `any` Join이 멈춘 분기의 단계처럼 시작하지 않는다. 그 회차에서 돌던 실행이 결과를 제출하다가 리뷰 레시피의 기준이나 검사가 어긋난 것을 알아도 레시피를 멈추지 않는다. 그 분기의 단계가 그 뒤에 거절이나 실패로 끝나도 Run의 끝을 바꾸지 않는다. 공유 회차의 한 분기만 기본 길로 끝나면 다른 살아 있는 분기가 가진 회차는 유지한다. 분기가 든 회차의 Loop가 그 사이 다른 회차를 열었다면 컴파일러가 막았어야 할 계획이므로 Run은 실패로 끝난다.
-- **Paddock.** 공유 분기의 파일 작업은 같은 Paddock에서 하나씩 적용된다. 격리 Join은 [분기 워크트리](../execution-and-safety.md#분기-워크트리)의 봉인과 보존 규칙을 따른다.
+- **워크트리.** 공유 분기의 파일 작업은 같은 워크트리에서 하나씩 적용된다. 격리 Join은 [분기 워크트리](../execution-and-safety.md#분기-워크트리)의 봉인과 보존 규칙을 따른다.
 
 ### 팀 실행
 
@@ -430,7 +430,7 @@ Scenario: 판정이 없는 검사는 결과와 함께 끝난다
   And 같은 검사를 자동 재실행하거나 pass 또는 fail로 가지 않는다
 
 Scenario: 검사를 실행할 수 없으면 시작하지 않는다
-  Given 세션 없이 시작하거나, Paddock이 없는 세션에서 시작하거나, 세션 프로젝트에 등록되지 않은 검사를 고른 check Decision
+  Given 세션 없이 시작하거나, 워크트리가 없는 세션에서 시작하거나, 세션 프로젝트에 등록되지 않은 검사를 고른 check Decision
   When 실행을 시작한다
   Then CAPABILITY_DENIED로 거절되고 Run이 만들어지지 않는다
 
@@ -575,7 +575,7 @@ Scenario: 분기 안의 루프
   When 실행한다
   Then L의 회차가 A 안에서 돌고 끝난 뒤 A가 Join에 도착한다
 
-Scenario: 같은 Paddock에 쓰는 병렬 분기는 경고한다
+Scenario: 같은 워크트리에 쓰는 병렬 분기는 경고한다
   Given 파일 쓰기 도구를 가진 Agent 둘이 서로 다른 병렬 분기에 있다
   When 정의를 컴파일한다
   Then 두 Agent에 경고가 있고 정의는 유효하다
@@ -616,4 +616,4 @@ Scenario: 이해하지 못하는 필드
 - 가져오기 크기 제한(1 MiB)과 strict schema는 그대로다. 참조 순환을 금지하므로 펼친 결과는 유한하다.
 - 편집 화면의 접근성과 성능은 [팀 편집기](canvas.md)가 정한다.
 
-출력의 선택 필드 `requiredReviews`는 입력 이름·생산자 노드와 검토 Loop·검토자·판정 노드를 연결한다. 실제 제출에 필요한 버전 증거와 편집·우회 정책은 [팀 공통 Outrider](shared-outrider.md#제출-전-필수-검토)를 따른다.
+출력의 선택 필드 `requiredReviews`는 입력 이름·생산자 노드와 검토 Loop·검토자·판정 노드를 연결한다. 실제 제출에 필요한 버전 증거와 편집·우회 정책은 [팀 공통 Advisor](shared-outrider.md#제출-전-필수-검토)를 따른다.

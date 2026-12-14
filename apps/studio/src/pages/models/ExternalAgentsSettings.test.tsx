@@ -12,6 +12,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import ko from '../../../../../packages/react/src/messages/ko.json' with { type: 'json' };
 import type { ProjectAutomationClient } from '../../workbench/automation.ts';
 import { ModelConnections } from './ModelConnections.tsx';
 import {
@@ -133,10 +134,10 @@ const config: ModelConfig = {
 
 let root: Root;
 let container: HTMLElement;
-const show = async () => {
+const show = async (locale = 'en') => {
   await act(async () =>
     root.render(
-      <IntlProvider locale="en" messages={messages} timeZone="UTC">
+      <IntlProvider locale={locale} messages={locale === 'ko' ? ko : messages} timeZone="UTC">
         <DesignKitProvider>
           <ModelConnections
             providers={[]}
@@ -187,36 +188,134 @@ afterEach(async () => {
 });
 
 describe('External agents in the connection list', () => {
-  it('shows the diagnosed ACP version separately and saves an explicit protocol preference', async () => {
-    let saved = agent({ detectedProtocolVersion: 1 });
-    const configureExternalAgent = vi.fn(async () => {
-      saved = agent({ protocolPreference: 'auto', detectedProtocolVersion: null });
-      return saved;
-    });
+  it.each([
+    ['codex-acp', 'codex-acp'],
+    ['claude-code-acp', 'claude-acp'],
+    ['agy-acp', 'antigravity-acp'],
+    ['custom', ''],
+  ] as const)('opens the Registry from a missing %s connection', async (preset, query) => {
+    const missing = agent(
+      { name: 'Missing agent', preset, probeState: 'not_found', detectedVersion: null },
+      { binary: 'missing', runnable: 'blocked' },
+    );
+    const installExternalAgent = vi.fn();
     fixture.automation = {
-      externalAgents: async () => ({ agents: [saved], presets }),
-      configureExternalAgent,
+      externalAgents: async () => ({ agents: [missing], presets }),
+      externalAgentRegistry: async () => ({ agents: [] }),
+      installExternalAgent,
     };
     await show();
-    await click(row('Claude Code ACP')?.querySelector('[data-connection-row]'));
-    const details = document.querySelector<HTMLElement>('[data-external-agent="agent_claude"]');
-    expect(visibleText(details)).toContain('1.4.0');
-    expect(visibleText(details)).toContain('Detected protocol · ACP v1');
-    await click(control('Configure agent'));
+    const connection = row('Missing agent');
+    await click(connection?.querySelector('[data-connection-row]'));
+    const details = connection?.querySelector('[data-external-agent]');
+    expect(visibleText(details)).toMatch(
+      preset === 'codex-acp'
+        ? /codex CLI.*does not include codex-acp.*ACP Registry/
+        : /adapter.*ACP Registry/,
+    );
+    await click(control('Install from ACP Registry', details ?? document.body));
     await faceSettles();
-    const dialog = document.querySelector<HTMLElement>('[role="dialog"]') ?? document.body;
-    const protocol = control('ACP protocol', dialog);
-    expect(visibleText(protocol)).toBe('ACP v1');
-    await click(protocol);
-    expect(control('ACP v2 (Preview)')).toBeDefined();
-    await click(control(/^Auto negotiate \(v2 Preview\)/));
-    await click(control('Save', dialog));
-    await faceSettles();
-    expect(configureExternalAgent).toHaveBeenCalledExactlyOnceWith('agent_claude', {
-      protocolPreference: 'auto',
-    });
-    expect(visibleText(row('Claude Code ACP'))).not.toContain('Detected protocol · ACP v1');
+    expect(field('Search ACP Registry')?.value).toBe(query);
+    expect(installExternalAgent).not.toHaveBeenCalled();
   });
+
+  it.each(['en', 'ko'])(
+    'separates host observations, reports and unknowns in %s without probing',
+    async (locale) => {
+      const checkExternalAgent = vi.fn();
+      const discoverExternalAgentCatalog = vi.fn();
+      fixture.automation = {
+        externalAgents: async () => ({
+          agents: [
+            agent(
+              {
+                probeState: 'not_checked',
+                detectedVersion: null,
+                lastCheckedAt: null,
+                protocolPreference: 'v2',
+              },
+              { binary: 'unknown', runnable: 'unknown' },
+            ),
+          ],
+          presets,
+        }),
+        checkExternalAgent,
+        discoverExternalAgentCatalog,
+      };
+      await show(locale);
+      const connection = row('Claude Code ACP');
+      await click(connection?.querySelector('[data-connection-row]'));
+      const details = connection?.querySelector('[data-external-agent]');
+      const korean = locale === 'ko';
+      expect(visibleText(details)).toMatch(korean ? /워크트리 밖/ : /outside the worktree/);
+      expect(visibleText(details)).toMatch(korean ? /샌드박스/ : /no Corral sandbox/i);
+      const entries = all('dl > div', details ?? document.body).map(visibleText);
+      expect(entries).toEqual([
+        expect.stringMatching(
+          korean
+            ? /Corral.*스냅숏.*권한.*클라이언트 터미널/
+            : /Corral.*snapshots.*permission.*client terminal/i,
+        ),
+        expect.stringMatching(
+          korean ? /에이전트 보고.*도구.*출력 토큰/ : /agent.*tool activity.*output tokens/i,
+        ),
+        expect.stringMatching(
+          korean
+            ? /미관측.*내부 모델 요청.*전체 맥락.*청구/
+            : /unobserved.*internal model requests.*full context.*billing/i,
+        ),
+      ]);
+      expect(entries.join(' ')).not.toContain('0');
+      expect(visibleText(connection)).not.toMatch(
+        /Ready to run|Check passed|진단 통과|실행 가능|ACP v2/,
+      );
+      expect(checkExternalAgent).not.toHaveBeenCalled();
+      expect(discoverExternalAgentCatalog).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    [undefined, 'auto', 'v1'],
+    ['v1', 'v1', 'auto'],
+  ] as const)(
+    'shows the diagnosed ACP version separately and changes %s from %s to %s',
+    async (preference, initial, next) => {
+      let saved = agent({
+        ...(preference && { protocolPreference: preference }),
+        detectedProtocolVersion: 1,
+      });
+      const configureExternalAgent = vi.fn(async () => {
+        saved = agent({ protocolPreference: next, detectedProtocolVersion: null });
+        return saved;
+      });
+      fixture.automation = {
+        externalAgents: async () => ({ agents: [saved], presets }),
+        configureExternalAgent,
+      };
+      await show();
+      await click(row('Claude Code ACP')?.querySelector('[data-connection-row]'));
+      const details = document.querySelector<HTMLElement>('[data-external-agent="agent_claude"]');
+      expect(visibleText(details)).toContain('1.4.0');
+      expect(visibleText(details)).toContain('Detected protocol · ACP v1');
+      await click(control('Configure agent'));
+      await faceSettles();
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]') ?? document.body;
+      const protocol = control('ACP protocol', dialog);
+      const labels = messages.ExternalAgents.protocol;
+      expect(visibleText(protocol)).toBe(labels[initial]);
+      expect(visibleText(dialog)).toContain('Detected protocol · ACP v1');
+      expect(visibleText(dialog)).toContain('no Corral sandbox');
+      await click(protocol);
+      expect(control('ACP v2')).toBeDefined();
+      await click(control(next === 'auto' ? /^Auto / : 'ACP v1'));
+      await click(control('Save', dialog));
+      await faceSettles();
+      expect(configureExternalAgent).toHaveBeenCalledExactlyOnceWith('agent_claude', {
+        protocolPreference: next,
+      });
+      expect(visibleText(row('Claude Code ACP'))).not.toContain('Detected protocol · ACP v1');
+    },
+  );
 
   it('saves a hidden environment override by name while adding a custom model', async () => {
     let saved = agent({
@@ -301,7 +400,7 @@ describe('External agents in the connection list', () => {
     const line = row('Claude Code ACP');
     expect(coloredWords(line)).toEqual(['Not installed=var(--destructive)']);
     expect(visibleText(line)).toContain(
-      'Not installed · Sign-in not observed · Models not asked · Cannot run',
+      'Not installed · Sign-in not observed · Models not asked · Check failed',
     );
     const groups = all('[data-connection-section]');
     expect(groups.map(visibleText)).toEqual(['External agents']);
@@ -313,7 +412,7 @@ describe('External agents in the connection list', () => {
     expect(checkExternalAgent).toHaveBeenCalledWith('agent_claude');
     const ready = row('Claude Code ACP');
     expect(visibleText(ready)).toContain(
-      'Installed · Sign-in not observed · Models not asked · Ready to run',
+      'Installed · Sign-in not observed · Models not asked · Check passed',
     );
     expect(coloredWords(ready)).toEqual([]);
     expect(control('Ask for models: Claude Code ACP')).toBeDefined();
@@ -335,7 +434,7 @@ describe('External agents in the connection list', () => {
       messages.ExternalAgents.failure.auth_required,
     );
     expect(visibleText(row('Claude Code ACP'))).toContain(
-      'Installed · Sign-in required · Model list failed · Ready to run',
+      'Installed · Sign-in required · Model list failed · Check passed',
     );
     expect(details?.querySelector('[data-observed]')).toBeNull();
     expect(all('[data-provenance="agent_reported"]', details ?? undefined)).toHaveLength(1);
@@ -396,6 +495,65 @@ describe('External agents in the connection list', () => {
 });
 
 describe('Add provider', () => {
+  it('opens the filtered Registry from a failed Codex check without installing or discovering', async () => {
+    const agents: ExternalAgentView[] = [];
+    const codex = agent(
+      {
+        name: 'Codex ACP',
+        preset: 'codex-acp',
+        command: ['codex-acp'],
+        probeState: 'not_checked',
+        detectedVersion: null,
+      },
+      { binary: 'unknown', runnable: 'unknown' },
+    );
+    const installExternalAgent = vi.fn();
+    const discoverExternalAgentCatalog = vi.fn();
+    fixture.automation = {
+      externalAgents: async () => ({ agents, presets }),
+      registerExternalAgent: async () => codex,
+      checkExternalAgent: async () => {
+        const missing = agent(
+          { ...codex, probeState: 'not_found' },
+          { binary: 'missing', runnable: 'blocked' },
+        );
+        agents.push(missing);
+        return missing;
+      },
+      externalAgentRegistry: async () => ({
+        agents: ['codex-acp', 'claude-acp'].map((id) => ({
+          id,
+          name: id === 'codex-acp' ? 'Codex' : 'Claude',
+          description: '',
+          version: '1.2.3',
+          distribution: 'npx' as const,
+          integrity: 'registry' as const,
+        })),
+      }),
+      installExternalAgent,
+      discoverExternalAgentCatalog,
+    };
+    await show();
+    await click(control('Add provider'));
+    await faceSettles();
+    await click(control('ACP agents'));
+    await click(directoryRow('Codex ACP'));
+    await faceSettles();
+    await click(control('Add'));
+    await faceSettles();
+    const found = document.querySelector('[role="dialog"] [data-external-agent]');
+    expect(visibleText(found)).toMatch(/codex CLI.*does not include codex-acp.*ACP Registry/);
+    await click(control('Install from ACP Registry', found ?? document.body));
+    await faceSettles();
+    expect(field('Search ACP Registry')?.value).toBe('codex-acp');
+    expect(directoryRow('Codex')).toBeDefined();
+    expect(directoryRow('Claude')).toBeUndefined();
+    await click(directoryRow('Codex'));
+    expect(visibleText(document.querySelector('[role="dialog"]'))).toContain('1.2.3');
+    expect(installExternalAgent).not.toHaveBeenCalled();
+    expect(discoverExternalAgentCatalog).not.toHaveBeenCalled();
+  });
+
   it('searches the Registry and installs only the version the person confirms', async () => {
     const agents: ExternalAgentView[] = [];
     const externalAgentRegistry = vi.fn(async () => ({
@@ -456,6 +614,7 @@ describe('Add provider', () => {
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
     expect(visibleText(dialog)).toContain('2.4.1');
     expect(installExternalAgent).not.toHaveBeenCalled();
+    expect(visibleText(dialog)).toContain('no Corral sandbox');
     await click(control('Install', dialog ?? document.body));
     await faceSettles();
     expect(installExternalAgent).toHaveBeenCalledExactlyOnceWith({
@@ -512,7 +671,9 @@ describe('Add provider', () => {
     expect(directoryRow('OpenAI-compatible address')).toBeUndefined();
     expect(field('Search ACP agents')?.value).toBe('');
     expect(document.body.textContent).toContain('Each agent manages its own account and sign-in.');
-    expect(visibleText(directoryRow('Codex ACP'))).toBe('Codex ACP External agent');
+    const first = all('[data-directory-row]').find((el) => !el.closest('[hidden], [inert]'));
+    expect(visibleText(first)).toMatch(/^ACP Registry .*recommended/i);
+    expect(visibleText(directoryRow('Codex ACP'))).toMatch(/Codex ACP .*codex-acp.*PATH/);
     expect(visibleText(directoryRow('Custom command'))).toBe('Custom command External agent · ACP');
     await type(field('Search ACP agents'), 'Claude');
     expect(directoryRow('Codex ACP')).toBeUndefined();
@@ -543,7 +704,7 @@ describe('Add provider', () => {
       'Install: Installed',
       'Sign-in: Sign-in not observed',
       'Models: Models not asked',
-      'Run: Ready to run',
+      'Run: Check passed',
     ]);
     expect(discoverExternalAgentCatalog).not.toHaveBeenCalled();
     await click(control('Ask for models', found ?? document.body));

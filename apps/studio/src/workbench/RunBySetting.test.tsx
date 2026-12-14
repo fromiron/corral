@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import ko from '../../../../packages/react/src/messages/ko.json' with { type: 'json' };
 import { RunBySetting } from './RunBySetting.tsx';
 
 const agents = vi.hoisted(() => ({ list: [] as unknown[] }));
@@ -72,7 +73,7 @@ afterEach(() => {
 
 type Role = Pick<AgentRole, 'externalAgentId' | 'externalAgentConfig'>;
 
-async function mount(role: Role, onConfigChange = vi.fn()) {
+async function mount(role: Role, onConfigChange = vi.fn(), locale = 'en') {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
@@ -96,7 +97,7 @@ async function mount(role: Role, onConfigChange = vi.fn()) {
   });
   await act(async () => {
     root.render(
-      <IntlProvider locale="en" messages={messages} timeZone="UTC">
+      <IntlProvider locale={locale} messages={locale === 'ko' ? ko : messages} timeZone="UTC">
         <RunBySetting role={role} onChange={() => {}} onConfigChange={onConfigChange} />
       </IntlProvider>,
     );
@@ -119,7 +120,43 @@ it('marks a role run by an external agent and ties its limits to the field', asy
   expect(container.textContent).toContain(messages.Provenance.unobservedArea);
   const trigger = container.querySelector<HTMLElement>('[data-slot="select-trigger"]');
   const note = document.getElementById(trigger?.getAttribute('aria-describedby') ?? '');
-  expect(note?.textContent).toBe(messages.Inspector.externalLimits);
+  expect(note?.textContent).toContain(messages.Inspector.externalLimits);
+  expect(note?.textContent).toContain('Check passed');
+  expect(note?.textContent).toContain('2 models reported');
+  expect(note?.textContent).toMatch(/Pi harness tools/i);
+  expect(note?.textContent).toMatch(/supported permission requests/i);
+  expect(note?.textContent).toMatch(/no Corral sandbox/i);
+});
+
+it('distinguishes catalog-only protocol evidence from a run check in Korean', async () => {
+  agents.list = [
+    agent({
+      probeState: 'not_checked',
+      detectedVersion: null,
+      protocolPreference: 'v1',
+      observed: {
+        binary: 'unknown',
+        auth: 'accepted',
+        runnable: 'unknown',
+        catalog: { ...catalog, protocolVersion: 2 },
+      },
+    }),
+  ];
+  const container = await mount({ externalAgentId: 'agent_codex' }, vi.fn(), 'ko');
+  const text = container.textContent;
+  expect(text).toContain('모델 목록 · ACP v2');
+  expect(text).toContain('진단 전');
+  expect(text).toContain('내부 모델 요청');
+  expect(text).toContain('전체 맥락');
+  expect(text).not.toMatch(/실행 가능|진단 통과|ACP v1/);
+});
+
+it('keeps a missing role runner visible without borrowing another agent’s status', async () => {
+  agents.list = [agent({ detectedProtocolVersion: 2 })];
+  const container = await mount({ externalAgentId: 'gone' });
+  expect(container.textContent).toContain('gone');
+  expect(container.textContent).toContain('Agent unavailable');
+  expect(container.textContent).not.toMatch(/Check passed|Ready to run|ACP v2/);
 });
 
 it('names the unobserved area on the agent choice before it is picked', async () => {
@@ -128,7 +165,7 @@ it('names the unobserved area on the agent choice before it is picked', async ()
   const options = await openOptions(messages.Inspector.runBy);
   const codex = options.find((option) => option.textContent?.includes('Codex ACP'));
   expect(codex?.textContent).toBe(`Codex ACP${messages.Provenance.unobservedArea}`);
-  expect(options.find((option) => option.textContent === 'Corral')?.textContent).not.toContain(
+  expect(options.find((option) => option.textContent === 'Corral (Pi)')?.textContent).not.toContain(
     messages.Provenance.unobservedArea,
   );
 });
@@ -179,7 +216,7 @@ it('offers every registered agent, whatever its check says', async () => {
   expect(
     options.map((option) => [option.textContent, option.getAttribute('aria-disabled')]),
   ).toEqual([
-    ['Corral', null],
+    ['Corral (Pi)', null],
     [`Codex ACP${messages.Provenance.unobservedArea}`, null],
     [`Missing ACP${messages.Provenance.unobservedArea}`, null],
     [`New ACP${messages.Provenance.unobservedArea}`, null],

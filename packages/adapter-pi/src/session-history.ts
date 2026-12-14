@@ -22,6 +22,90 @@ export class SessionHistory {
   private readonly source?: SessionConversation;
   private applied?: { covered: number; summary: ConversationSummary };
 
+  private readonly recent = new Map<
+    string,
+    { path: string; sha256: string; toolCallId: string; scope: string }
+  >();
+
+  observeResult(name: string, result: Record<string, unknown>) {
+    if (
+      [
+        'run_command',
+        'write_file',
+        'delete_file',
+        'move_file',
+        'edit_hashline',
+        'edit',
+        'write',
+      ].includes(name)
+    ) {
+      this.recent.clear();
+      return;
+    }
+    const { path, sha256 } = result;
+    if (!['read', 'read_file', 'read_hashline'].includes(name) || typeof path !== 'string') return;
+    this.recent.delete(path);
+    const source = result.contextSource as { scope?: unknown; toolCallId?: unknown } | undefined;
+    if (
+      !source ||
+      typeof source.scope !== 'string' ||
+      !source.scope ||
+      typeof source.toolCallId !== 'string' ||
+      !source.toolCallId ||
+      typeof sha256 !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(sha256)
+    )
+      return;
+    this.recent.set(path, { path, sha256, toolCallId: source.toolCallId, scope: source.scope });
+    if (this.recent.size > 3) this.recent.delete(this.recent.keys().next().value!);
+  }
+
+  readPointers(limit: number) {
+    return (removed: readonly Message[], summary: string) => {
+      if (!this.recent.size) return '';
+      const entries: string[] = [];
+      for (const message of [...removed].reverse()) {
+        if (
+          message.role !== 'toolResult' ||
+          message.isError ||
+          !['read', 'read_file', 'read_hashline'].includes(message.toolName)
+        )
+          continue;
+        const details = message.details as
+          | {
+              path?: string;
+              sha256?: string;
+              contextSource?: { toolCallId?: string; scope?: string };
+            }
+          | undefined;
+        const source = details?.contextSource;
+        const item = details?.path ? this.recent.get(details.path) : undefined;
+        if (
+          !item ||
+          !source ||
+          item.sha256 !== details?.sha256 ||
+          item.scope !== source.scope ||
+          item.toolCallId !== source.toolCallId ||
+          summary.includes(item.toolCallId)
+        )
+          continue;
+        const entry = JSON.stringify({
+          path: item.path,
+          sha256: item.sha256,
+          read_artifact: { toolCallId: item.toolCallId, offset: 0, limit: 8192 },
+        });
+        if (!entries.includes(entry)) entries.push(entry);
+      }
+      const text = entries.length
+        ? '\nHistorical file pages (recheck before edits):\n' + entries.join('\n')
+        : '';
+      return messageTokens({ role: 'user', content: text, timestamp: 0 }) <=
+        Math.min(512, limit * 0.04)
+        ? text
+        : '';
+    };
+  }
+
   constructor(source?: SessionConversation) {
     this.source = source;
     this.turns = source?.turns ?? [];

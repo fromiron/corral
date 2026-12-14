@@ -50,6 +50,7 @@ export interface Attempt {
   cost: AttemptCost | null;
   elapsedMs: number | null;
   waitedMs?: number | null;
+  permissionLabel?: string;
   differentStart?: boolean;
   differentEnvironment?: boolean;
 }
@@ -299,7 +300,7 @@ export function AttemptsTable({
 
   const head = (item: Placed) => {
     const called = labels?.get(item.id) ?? item.name ?? item.model ?? tc('unnamedRun');
-    const under = [!labels && item.name ? item.model : null, repeatWord(item)]
+    const under = [!labels && item.name ? item.model : null, repeatWord(item), item.permissionLabel]
       .filter(Boolean)
       .join(' · ');
     return (

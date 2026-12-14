@@ -1,4 +1,4 @@
-# 기능 명세: Reins 상태 계약 (접수·전달·종료)
+# 기능 명세: 실행 제어(Run controls) 상태 계약 (접수·전달·종료)
 
 - 상태: accepted (2026-10-15)
 - 범위: [API 계약 §2·§4](../api-contract.md)에 흩어진 정의를 한곳에 모았다.
@@ -9,7 +9,7 @@
 | 단어 | 성립 조건 | 근거 사실(event) | 성립하지 않는 것 |
 |---|---|---|---|
 | **접수(accepted)** | Coordinator가 명령의 세션·대상·schema·revision을 검증하고, 명령과 event를 한 트랜잭션으로 commit했다 | receipt `status=accepted`와 `acceptedSeq`, `directive.accepted` / `patch.committed` / `cancel.requested` | HTTP 202 응답 자체. 적용·전달·종료 |
-| **전달(delivered)** | 지시를 포함한 ContextSnapshot으로 만든 모델 요청을 로컬 transport가 시작했다. [외부 에이전트](acp-adapter.md#레인즈)의 실행에서는 지시를 실은 후속 프롬프트(`session/prompt`)를 보냈다 | `directive.attached`(snapshot·modelCallId) 다음 `directive.dispatched` | 모델이 지시를 이해하거나 지켰다는 사실. 진행 중이던 요청의 결과에 지시가 반영됐다는 사실 |
+| **전달(delivered)** | 지시를 포함한 ContextSnapshot으로 만든 모델 요청을 로컬 transport가 시작했다. [외부 에이전트](acp-adapter.md#실행-제어)의 실행에서는 지시를 실은 후속 프롬프트(`session/prompt`)를 보냈다 | `directive.attached`(snapshot·modelCallId) 다음 `directive.dispatched` | 모델이 지시를 이해하거나 지켰다는 사실. 진행 중이던 요청의 결과에 지시가 반영됐다는 사실 |
 | **종료(terminated)** | 대상 scope의 모든 소유 후손 worker, backend 도구 요청, 대기 promise가 종료 또는 취소 결과로 정리됐다 | `cancel.confirmed`(settlementRefs)와 대상의 terminal `execution.settled` | `cancel.requested`. 원격 공급자의 처리·청구 중단 |
 
 ## 2. 지시 전달 상태
@@ -70,7 +70,7 @@ accepted → queued → attached_to_request → delivered
 | 출처 | 만든 쪽 |
 |---|---|
 | `user` | 사람이 보낸 합류·끼어들기 |
-| `advice` | [Outrider](advisor.md)의 조언 가운데 접수된 것 |
+| `advice` | [Advisor](advisor.md)의 조언 가운데 접수된 것 |
 | `corral` | Corral이 보낸 반복 알림([LLM 런타임](../llm-runtime.md#conversation-agent-and-final-replies)) |
 
 출처와 무관하게 같은 전달 경로와 상태를 쓴다. `advice`와 `corral` 지시는 승인·취소·패치·권한을 바꾸지 못하고, 모델에 실릴 때 출처가 드러나게 감싼다.
@@ -147,4 +147,4 @@ patch의 `applied`(정책 commit, `patch.committed`)와 미래 실행이 실제�
 
 이미 접수된 지시에는 삭제 버튼을 표시하지 않는다. Run 전체 제어는 그 범위를 명시한 별도 액션으로 유지한다. Run이 끝난 뒤 시작할 대기 요청은 지시 전달 대기와 구분한다.
 
-좁은 Reins 영역의 제목 아래 줄은 대상 실행 단위를 실행 번호로 말하고, 둘째 시도부터는 시도 번호를 함께 말한다.
+좁은 실행 제어 영역의 제목 아래 줄은 대상 실행 단위를 실행 번호로 말하고, 둘째 시도부터는 시도 번호를 함께 말한다.

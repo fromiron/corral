@@ -53,7 +53,7 @@ describe('planRun: what this runtime can execute', () => {
   });
 });
 
-describe('shared Outrider consultations', () => {
+describe('shared Advisor consultations', () => {
   const policy = {
     modelProfile: 'advisor-model',
     principles: 'Give a second opinion on the question.',
@@ -75,12 +75,14 @@ describe('shared Outrider consultations', () => {
     expect(
       result.definition.roles.find((role) => role.modelProfile === policy.modelProfile),
     ).toMatchObject({
+      name: 'Advisor',
       prompt: policy.principles,
       allowedWorkTools: [],
       allowedCollaborationTools: expect.arrayContaining(['reply', 'read_artifact']),
     });
     expect(JSON.stringify(definition)).toBe(before);
     expect(result.sharedOutriderNodeIds).toEqual([responder]);
+    expect(result.definition.nodes.find((node) => node.id === responder)?.label).toBe('Advisor');
     expect(planRun(result.definition)).toMatchObject({
       ok: true,
       definition: result.definition,

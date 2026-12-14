@@ -107,6 +107,29 @@ it('shows only the matched recorded arguments and the retained result of this ca
   act(() => el.querySelector<HTMLButtonElement>('[data-trace-output] button')?.click());
   expect(open).toHaveBeenCalledOnce();
 });
+it('distinguishes a retained truncated report from suppressed command output', () => {
+  const trace = (output: unknown) =>
+    show({
+      call: { ...call, name: 'run_command' },
+      output: {
+        readable: true,
+        text: JSON.stringify({
+          operationId: 'run',
+          state: 'completed',
+          exitCode: 0,
+          cleanupConfirmed: true,
+          output,
+        }),
+        open: () => {},
+      },
+    }).querySelector('[data-trace-output]')?.textContent;
+  const clipped = trace({ text: 'original diagnostic', truncated: true });
+  expect(clipped).toContain('original diagnostic');
+  expect(clipped).toContain('The command output was truncated.');
+  expect(trace(undefined)).toContain('Command output was not retained.');
+  expect(trace({ text: 'complete', truncated: false })).not.toContain('was truncated');
+});
+
 it('keeps retained progress separate from the confirmed output of its own model call', () => {
   const model = proj({
     modelCalls: {

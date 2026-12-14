@@ -257,9 +257,9 @@ export const BUILTIN_SKILLS: readonly BuiltinSkill[] = [
   },
   {
     "name": "corral-browser-verification",
-    "description": "Verify a concrete change in a registered, trusted anonymous local browser fixture using owned Playwright MCP observations and assertions. Use when a Corral execution provides the owned local browser tools and a change must be shown working in the browser.",
+    "description": "Verify local changes with an owned browser fixture or a managed service preview. Use for browser assertions and for manual sign-in handoff on a trusted local app.",
     "pack": "browser",
-    "resourceHash": "adef99fe07a16f685a0c072109e9df20d12fa2dca8a7a64a07737a07243cf18f",
+    "resourceHash": "6cc411ab5b4480d433a72602624b388a0541868f4acfe3e2b161dc0304826ca3",
     "entry": "skills/corral-browser-verification/SKILL.md"
   }
 ];
@@ -272,6 +272,7 @@ export const BUILTIN_AGENTS: readonly BuiltinAgent[] = [
       "write_artifact",
       "list_files",
       "read_file",
+      "code_graph",
       "run_command",
       "preview_file",
       "preview_app",
@@ -305,6 +306,7 @@ export const BUILTIN_AGENTS: readonly BuiltinAgent[] = [
       "write_artifact",
       "list_files",
       "read_file",
+      "code_graph",
       "preview_file"
     ],
     "collaborationTools": [
@@ -340,6 +342,7 @@ export const BUILTIN_AGENTS: readonly BuiltinAgent[] = [
       "write_artifact",
       "list_files",
       "read_file",
+      "code_graph",
       "write_file",
       "delete_file",
       "move_file",
@@ -391,6 +394,7 @@ export const BUILTIN_AGENTS: readonly BuiltinAgent[] = [
       "write_artifact",
       "list_files",
       "read_file",
+      "code_graph",
       "run_command",
       "preview_file",
       "preview_app",
@@ -424,6 +428,7 @@ export const BUILTIN_AGENTS: readonly BuiltinAgent[] = [
       "write_artifact",
       "list_files",
       "read_file",
+      "code_graph",
       "run_command",
       "preview_file",
       "preview_app",
@@ -462,6 +467,7 @@ export const BUILTIN_AGENTS: readonly BuiltinAgent[] = [
       "write_artifact",
       "list_files",
       "read_file",
+      "code_graph",
       "preview_file"
     ],
     "collaborationTools": [
@@ -492,6 +498,7 @@ export const BUILTIN_AGENTS: readonly BuiltinAgent[] = [
       "write_artifact",
       "list_files",
       "read_file",
+      "code_graph",
       "preview_file"
     ],
     "collaborationTools": [
@@ -522,6 +529,7 @@ export const BUILTIN_AGENTS: readonly BuiltinAgent[] = [
       "write_artifact",
       "list_files",
       "read_file",
+      "code_graph",
       "preview_file"
     ],
     "collaborationTools": [
@@ -557,6 +565,7 @@ export const BUILTIN_AGENTS: readonly BuiltinAgent[] = [
       "write_artifact",
       "list_files",
       "read_file",
+      "code_graph",
       "run_command",
       "preview_file",
       "preview_app",
@@ -600,6 +609,7 @@ export const BUILTIN_AGENTS: readonly BuiltinAgent[] = [
       "write_artifact",
       "list_files",
       "read_file",
+      "code_graph",
       "preview_file"
     ],
     "collaborationTools": [

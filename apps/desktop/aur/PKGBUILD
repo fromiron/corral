@@ -12,8 +12,8 @@ depends=(
   'libxfixes' 'libxkbcommon' 'libxrandr' 'mesa' 'nspr' 'nss' 'pango' 'systemd-libs'
 )
 optdepends=(
-  'git: Paddocks, the Git worktrees where runs change files'
-  'github-cli: open pull requests from a Paddock'
+  'git: Git worktrees where runs change files'
+  'github-cli: open pull requests from a worktree'
   'xdg-utils: open links in the default browser'
 )
 provides=('corral-desktop')

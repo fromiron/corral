@@ -6,9 +6,6 @@ import { ActivityBar, type ActivityBarControls } from '../src/components/Activit
 import en from '../src/messages/en.json' with { type: 'json' };
 import ko from '../src/messages/ko.json' with { type: 'json' };
 
-// features/composer-flow.md "활동 바": the open panel's control row is named Reins, the name
-// stands at its left end with its explanation icon (features/term-hints.md), and the buttons stay.
-
 function show(controls: ActivityBarControls, locale: 'en' | 'ko' = 'en') {
   return render(
     <IntlProvider locale={locale} messages={locale === 'en' ? en : ko} timeZone="UTC">
@@ -22,7 +19,7 @@ function show(controls: ActivityBarControls, locale: 'en' | 'ko' = 'en') {
 }
 
 it.each(['en', 'ko'] as const)(
-  'names the control row Reins and shows the name once, with its explanation icon (%s)',
+  'names the control row Run controls and shows the name once, without an explanation icon (%s)',
   (locale) => {
     const messages = locale === 'en' ? en : ko;
     show(
@@ -40,19 +37,19 @@ it.each(['en', 'ko'] as const)(
     expect(row).not.toHaveAttribute('aria-label');
     // The name is on screen once, in the row.
     expect(screen.getAllByText(name, { exact: true })).toHaveLength(1);
-    const icon = within(row).getByRole('button', {
-      name: messages.Terms.about.replace('{term}', name),
-    });
-    expect(icon).toHaveAccessibleDescription(messages.Terms.reins.meaning);
-    expect(icon).toHaveAttribute('data-term-hint', 'reins');
-    // The name comes first, then its icon, then the buttons; the note stays in the row.
+    expect(
+      within(row).queryByRole('button', {
+        name: messages.Terms.about.replace('{term}', name),
+      }),
+    ).toBeNull();
+    expect(row.querySelector('[data-term-hint]')).toBeNull();
     const order = [...row.querySelectorAll('button, [data-reins-name]')].map(
       (node) =>
         node.getAttribute('data-reins-name') ??
         node.getAttribute('data-term-hint') ??
         node.textContent,
     );
-    expect(order).toEqual(['', 'reins', messages.Activity.pause, messages.Activity.stop]);
+    expect(order).toEqual(['', messages.Activity.pause, messages.Activity.stop]);
     expect(within(row).getByText('For the latest request')).toBeInTheDocument();
   },
 );
@@ -62,28 +59,28 @@ it('keeps Pause and Stop working beside the name', async () => {
   const onPause = vi.fn();
   const onStop = vi.fn();
   show({ paused: false, onPause, onStop });
-  const row = screen.getByRole('region', { name: 'Reins' });
+  const row = screen.getByRole('region', { name: 'Run controls' });
   await user.click(within(row).getByRole('button', { name: en.Activity.pause }));
   await user.click(within(row).getByRole('button', { name: en.Activity.stop }));
   expect(onPause).toHaveBeenCalledOnce();
   expect(onStop).toHaveBeenCalledOnce();
 });
 
-it('names a meeting’s row, with Stop only, Reins too', async () => {
+it('names a meeting’s row, with Stop only, Run controls too', async () => {
   const user = userEvent.setup();
   const onStop = vi.fn();
   show({ paused: false, onStop });
-  const row = screen.getByRole('region', { name: 'Reins' });
+  const row = screen.getByRole('region', { name: 'Run controls' });
   expect(
     within(row)
       .getAllByRole('button')
       .map((b) => b.getAttribute('data-term-hint') ?? b.textContent),
-  ).toEqual(['reins', en.Activity.stop]);
+  ).toEqual([en.Activity.stop]);
   await user.click(within(row).getByRole('button', { name: en.Activity.stop }));
   expect(onStop).toHaveBeenCalledOnce();
 });
 
-// features/composer-flow.md "활동 바": with the bar open and its line saying nothing, the Reins
+// features/composer-flow.md "활동 바": with the bar open and its line saying nothing, the run
 // controls stand on the line itself (the name where the mark was, the controls before the
 // overview and the toggle) and the panel keeps no separate row for them; a line that says
 // something keeps them as the panel's last row.
@@ -134,7 +131,7 @@ const lineRow = (container: HTMLElement) =>
 const detailsPanel = () => screen.getByRole('region', { name: en.Activity.details });
 const reins = () => screen.getByRole('region', { name: en.Terms.reins.name });
 
-it('puts the Reins controls on a line that says nothing, with no row of their own', () => {
+it('puts the run controls on a line that says nothing, with no row of their own', () => {
   const { container } = render(
     <Bar line={QUIET} controls={{ paused: false, onPause: vi.fn(), onStop: vi.fn() }} />,
   );
@@ -143,13 +140,13 @@ it('puts the Reins controls on a line that says nothing, with no row of their ow
   expect(row?.contains(group)).toBe(true);
   expect(detailsPanel().contains(group)).toBe(false);
   expect(screen.getAllByRole('region', { name: en.Terms.reins.name })).toHaveLength(1);
-  // The name and its explanation where the mark was: no mark is drawn.
+  // The name replaces the mark.
   expect(within(group).getByText(en.Terms.reins.name, { exact: true })).toHaveAttribute(
     'data-reins-name',
   );
   expect(
-    within(group).getByRole('button', { name: en.Terms.about.replace('{term}', 'Reins') }),
-  ).toBeInTheDocument();
+    within(group).queryByRole('button', { name: en.Terms.about.replace('{term}', 'Run controls') }),
+  ).toBeNull();
   // Every icon on the row belongs to a button: the state's mark is not there.
   expect([...(row?.querySelectorAll('svg') ?? [])].every((svg) => svg.closest('button'))).toBe(
     true,
@@ -160,7 +157,7 @@ it('puts the Reins controls on a line that says nothing, with no row of their ow
       button.getAttribute('data-term-hint') ??
       (button.hasAttribute('data-activity-toggle') ? 'toggle' : button.textContent),
   );
-  expect(order).toEqual(['reins', en.Activity.pause, en.Activity.stop, 'Overview', 'toggle']);
+  expect(order).toEqual([en.Activity.pause, en.Activity.stop, 'Overview', 'toggle']);
   // The line keeps its one height.
   expect(row?.className).toContain('h-8');
 });
@@ -184,7 +181,7 @@ it('holds one line with nothing to say, unless its place asks for none', () => {
   expect(bar({ keepLine: false, end: <button type="button">Overview</button> })).toContain('h-8');
 });
 
-it('keeps the Reins controls as the panel’s last row while the line says something', () => {
+it('keeps the run controls as the panel’s last row while the line says something', () => {
   const { container } = render(
     <Bar line={SPEAKING} controls={{ paused: false, onPause: vi.fn(), onStop: vi.fn() }} />,
   );
@@ -259,8 +256,7 @@ it.each([
 ] as const)(
   'gives the focus to the toggle when its control cannot take it after moving %s',
   (_, before, after) => {
-    // Pressed, Pause waits for the run while the line changes: the new Pause is disabled. The
-    // explanation's icon does not take the focus instead (focused, it would open).
+    // Pressed, Pause waits for the run while the line changes: the new Pause is disabled.
     const { container, rerender } = render(
       <Bar line={before} controls={{ paused: false, onPause: vi.fn(), onStop: vi.fn() }} />,
     );

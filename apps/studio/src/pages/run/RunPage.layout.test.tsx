@@ -174,7 +174,7 @@ vi.mock('@corral/react/components', async (original) => {
           {[
             'worker',
             'reviewer',
-            // An Outrider's node, when the run has one, opens its preview the same way.
+            // An Advisor's node, when the run has one, opens its preview the same way.
             ...definition.nodes
               .filter((node) => node.type === 'agent' && node.invocation === 'observer')
               .map((node) => node.id),
@@ -1440,7 +1440,7 @@ it('a finished execution offers no instruction screen', async () => {
   const side = container.querySelector<HTMLElement>('[data-testid="run-side"]');
   expect(side?.querySelector('h2')?.textContent).toBe('worker');
   const labels = [...(side?.querySelectorAll('button') ?? [])].map((b) => b.textContent?.trim());
-  expect(labels).not.toContain('Reins');
+  expect(labels).not.toContain('Run controls');
   expect(labels).not.toContain('Give instruction');
 });
 
@@ -3622,14 +3622,14 @@ it('names the state on the way to respond by the run it is', async () => {
   expect(container.querySelectorAll(`[data-presence-label="run:${runId}"]`)).toHaveLength(1);
 });
 
-// A conversation's own Outrider has no name of its own: the run page calls it by the one word,
+// A conversation's own Advisor has no name of its own: the run page calls it by the one word,
 // never by the name stored for the model (features/advisor.md, 보이는 곳). The run is one whose
-// Outrider is reviewing now, with more executions than a node's preview lists.
+// Advisor is reviewing now, with more executions than a node's preview lists.
 const workingOutriderRun = () => {
   const projection = advisorRunProjection(advisorRunEvents({ session: true }));
   const nodeId = advisorNodeId({ session: true });
   const first = projection.executions.advisor_1;
-  if (!first) throw new Error('Missing the Outrider execution');
+  if (!first) throw new Error('Missing the Advisor execution');
   const ids = ['advisor_1', 'advisor_2', 'advisor_3', 'advisor_4'];
   return {
     ...projection,
@@ -3654,13 +3654,13 @@ const pageText = (container: HTMLElement) => {
   return copy.textContent ?? '';
 };
 
-describe.each(['en', 'ko'] as const)('a conversation’s Outrider on the run page (%s)', (locale) => {
+describe.each(['en', 'ko'] as const)('a conversation’s Advisor on the run page (%s)', (locale) => {
   const text = locale === 'ko' ? ko : messages;
   const definition = advisorDefinition({ session: true });
   const nodeId = advisorNodeId({ session: true });
 
   it('is named by the one word in the run facts’ working list', async () => {
-    expect(definition.nodes.find((node) => node.id === nodeId)?.label).toBe('Advisor');
+    expect(definition.nodes.find((node) => node.id === nodeId)?.label).toBe('Stored observer');
     const view = await mount(
       'inline_team',
       null,
@@ -3682,7 +3682,7 @@ describe.each(['en', 'ko'] as const)('a conversation’s Outrider on the run pag
       span.textContent?.startsWith(prefix),
     );
     expect(line?.textContent).toContain(text.Advice.advisor);
-    expect(pageText(view.container)).not.toContain('Advisor');
+    expect(pageText(view.container)).not.toContain('Stored observer');
   });
 
   it('is named by the one word in its node’s executions and the details heading', async () => {
@@ -3715,11 +3715,11 @@ describe.each(['en', 'ko'] as const)('a conversation’s Outrider on the run pag
         (heading) => heading.textContent?.trim() === text.Advice.advisor,
       ),
     ).toBe(true);
-    expect(pageText(view.container)).not.toContain('Advisor');
+    expect(pageText(view.container)).not.toContain('Stored observer');
   });
 });
 
-/** worker, watched by the Outrider "Watcher"; both still working. */
+/** worker, watched by the Advisor "Watcher"; both still working. */
 async function watchedRun(search: RunDetailSearch, locale: 'en' | 'ko' = 'en') {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
   const base = linearCorral(['worker'], 'inline_team');
@@ -3766,13 +3766,13 @@ async function watchedRun(search: RunDetailSearch, locale: 'en' | 'ko' = 'en') {
 const buttonTexts = (root: Element | null | undefined) =>
   [...(root?.querySelectorAll('button') ?? [])].map((button) => button.textContent?.trim());
 
-// An Outrider takes no person's instruction (features/advisor.md "보이는 곳";
-// execution-monitor.md, Reins): its execution reads like any other but offers no Give instruction.
+// An Advisor takes no person's instruction (features/advisor.md "보이는 곳";
+// execution-monitor.md, Run controls): its execution reads like any other but offers no Give instruction.
 it.each([
   ['en', 'Give instruction', messages.RunMonitor.calls],
   ['ko', '지시하기', ko.RunMonitor.calls],
 ] as const)(
-  'an address naming an Outrider’s execution shows its details but no instruction, and opens no Reins (%s)',
+  'an address naming an Advisor’s execution shows its details but no instruction, and opens no Run controls (%s)',
   async (locale, instruct, calls) => {
     const { container, navigate } = await watchedRun({ execution: 'exec_watcher' }, locale);
     const side = container.querySelector<HTMLElement>('[data-testid="run-side"]');
@@ -3785,7 +3785,7 @@ it.each([
       true,
     );
     expect(container.querySelector('[data-testid="reins-probe"]')).toBeNull();
-    // The quick view of the Outrider's node: its execution's details, no instruction.
+    // The quick view of the Advisor's node: its execution's details, no instruction.
     await act(async () =>
       container.querySelector<HTMLButtonElement>('[data-testid="select-watcher"]')?.click(),
     );
@@ -4152,7 +4152,7 @@ describe('a run tab beside the conversation and over it', () => {
     expect(header(container)?.querySelector('h3')).toBeNull();
   });
 
-  it('leaves the head out for a lost instruction to one execution, which its Reins says', async () => {
+  it('leaves the head out for a lost instruction to one execution, which its Run controls says', async () => {
     const { container, run } = await mount(
       'inline_team',
       null,

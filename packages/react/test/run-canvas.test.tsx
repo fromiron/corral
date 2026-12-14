@@ -942,7 +942,7 @@ describe('steer target', () => {
         executionOrder: ['w1'],
       }),
     });
-    // The target is named in the screen language (a conversation's Outrider by its one word).
+    // The target is named in the screen language (a conversation's Advisor by its one word).
     const wrapper = ({ children }: { children: React.ReactNode }) => (
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
         {children}

@@ -13,7 +13,7 @@ const reference = (id: string, corralId: string) => ({
   source: { kind: 'reference' as const, corralId, definitionRevision: 1 },
 });
 
-describe('Outrider ask permissions', () => {
+describe('Advisor ask permissions', () => {
   it('shares previews by binding and selection, using the referenced team’s own role', async () => {
     const host = linearCorral(['worker', 'copy', 'inherit'], 'host');
     const other = { ...skill, entry: 'other/SKILL.md' };

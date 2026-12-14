@@ -2,6 +2,7 @@
 // forward, reload or stop, the address field, ⋯) over the page's place. The page itself is the
 // desktop's native view, laid over that place; what the place shows besides (an empty new tab, a
 // page that could not open, one that closed itself, an ended preview) is drawn here.
+import { ProofOrigin } from '@corral/contracts';
 import {
   Badge,
   Button,
@@ -54,6 +55,7 @@ import {
 } from './browserTabs.tsx';
 import { LoginDialog } from './LoginDialog.tsx';
 import { focusPageWhenLive, PAGE_ON_SCREEN, PAGE_STILL } from './pageFocus.ts';
+import { TestSignInDialog } from './TestSignInDialog.tsx';
 import { usePageStill } from './usePageStill.ts';
 
 const useBrowserT = () => useTranslations('Browser');
@@ -129,6 +131,7 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
   // What ⋯ opened: the site's permissions (its origin), or the question before clearing data.
   const [permissionsOf, setPermissionsOf] = useState<string | null>(null);
   const [clearing, setClearing] = useState(false);
+  const [loginFor, setLoginFor] = useState<{ origin: string; epoch?: number } | null>(null);
 
   // The address field takes the focus when asked (a new tab, Shift+Escape from the page).
   const find = usePageFind(tab.browserId);
@@ -249,6 +252,18 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
   const tabId = tab.browserId;
   const act = (run: (id: string) => Promise<unknown>) => () => void run(tabId).catch(() => {});
   const { bridge: b } = tabs;
+  const loginOrigin = originOf(page?.url ?? null);
+  const maySave =
+    b.saveProofAuth &&
+    live &&
+    !page?.loading &&
+    !controlBusy &&
+    canInteract &&
+    loginOrigin &&
+    ProofOrigin.safeParse(loginOrigin).success &&
+    (preview
+      ? control?.phase === 'human' && loginOrigin.startsWith('http://127.0.0.2:')
+      : /^http:\/\/(localhost|127\.0\.0\.1):/.test(loginOrigin));
   const changeControl = () => {
     if (!control || controlBusy || !b.previewControl) return;
     const action = control.phase === 'human' ? 'release' : 'take';
@@ -469,6 +484,11 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
             {hasDocument && canInteract ? (
               <MenuItem onClick={() => tabs.pages.openFind(tabId)}>{t('findInPage')}</MenuItem>
             ) : null}
+            {maySave ? (
+              <MenuItem onClick={() => setLoginFor({ origin: loginOrigin, epoch: control?.epoch })}>
+                {t('saveProofLogin')}
+              </MenuItem>
+            ) : null}
             {preview ? (
               <MenuSub>
                 <MenuSubTrigger>{t('viewWidth')}</MenuSubTrigger>
@@ -683,6 +703,21 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
         />
       </div>
       <BlockedLine bridge={b} tabId={tabId} blocked={preview ? (page?.blocked ?? null) : null} />
+      {maySave &&
+      loginFor &&
+      loginFor.origin === loginOrigin &&
+      loginFor.epoch === control?.epoch &&
+      b.saveProofAuth ? (
+        <TestSignInDialog
+          save={b.saveProofAuth}
+          origin={loginFor.origin}
+          epoch={loginFor.epoch}
+          tabId={tabId}
+          projectId={tabs.projectId}
+          sessionId={tabs.sessionId}
+          onClose={() => setLoginFor(null)}
+        />
+      ) : null}
       <SitePermissionsDialog
         bridge={b}
         projectId={tabs.projectId}

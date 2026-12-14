@@ -21,10 +21,14 @@ import {
   openFolderSettings,
   openPanelTab,
   requestBox,
+  selectPanelTab,
   startSession,
   teamFromTemplate,
 } from '../../studio/e2e/workbench.ts';
 
+import { signedInCapture, signedInService } from './proof-auth-smoke.ts';
+
+const verifyLogin = process.env.CORRAL_NATIVE_PROOF_AUTH === '1';
 // Real packaged window, native menu and persisted server. Only model replies use the
 // already-supported mock mode; no production workspace or provider credential is opened.
 const desktop = resolve(import.meta.dirname, '..');
@@ -66,6 +70,8 @@ writeFileSync(
   `<!doctype html><link rel="stylesheet" href="/style.css"><h1>Native interactive preview</h1><button onclick="document.querySelector('p').textContent='Count: 1'">Add</button><p>Count: 0</p><a href="${forbiddenUrl}">Leave preview</a>`,
 );
 writeFileSync(join(original, 'style.css'), 'h1 { color: rgb(25, 90, 40); }');
+writeFileSync(join(original, 'example.ts'), 'export function inspect() { debugger; }\n');
+if (verifyLogin) writeFileSync(join(original, 'signed-in.cjs'), signedInService);
 git('add', '.');
 git('commit', '-q', '-m', 'Native preview fixture');
 const env: Record<string, string> = Object.fromEntries(
@@ -74,6 +80,7 @@ const env: Record<string, string> = Object.fromEntries(
   ),
 );
 delete env.ELECTRON_RUN_AS_NODE;
+env.CORRAL_CONFIG_DIR = join(data, 'test-configuration');
 if (process.platform === 'win32')
   env.PATH = `${join(process.env.SystemRoot ?? 'C:/Windows', 'System32')};${dirname(gitPath)}`;
 if (process.platform === 'linux') {
@@ -210,22 +217,43 @@ try {
   await teamFromTemplate(page);
   await startSession(page, 'Native package validation');
   await openPanelTab(page, 'Changes');
-  const workingCopy = page.getByRole('region', { name: 'Paddock' });
-  await expect(workingCopy).toBeVisible({ timeout: 30000 });
-  const createCopy = workingCopy.getByRole('button', { name: /Make a Paddock from/ });
-  if (await createCopy.isVisible()) {
-    await createCopy.click();
-    await expect(
-      workingCopy.getByRole('link', { name: 'Review changes', exact: true }),
-    ).toBeVisible({ timeout: 30000 });
-  }
+  const workingCopy = page.getByRole('region', { name: 'Worktree', exact: true });
+  const createCopy = workingCopy.getByRole('button', { name: /Make a worktree from/ });
+  const review = workingCopy.getByRole('link', { name: 'Review changes', exact: true });
+  await expect(createCopy.or(review).first()).toBeVisible({ timeout: 30000 });
+  if (await createCopy.isVisible()) await createCopy.click();
+  await expect(review).toBeVisible({ timeout: 30000 });
   await closePanel(page);
   console.log('Native folder picker, trust and real Git working copy are ready.');
   await requestBox(page).fill('Write a brief native package validation note.');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(lastRunSucceeded(page)).toBeVisible({ timeout: 30000 });
+  await expect
+    .poll(
+      () =>
+        page.evaluate(async () => {
+          const sessionId = location.pathname.split('/sessions/')[1]?.split('/')[0];
+          if (!sessionId) return null;
+          const response = await fetch(
+            '/api/v1/sessions/' + encodeURIComponent(sessionId) + '/proof-brief',
+          );
+          if (!response.ok) return null;
+          const brief = await response.json();
+          return brief.checksCompare.structural?.changes?.existing?.[0]?.ruleId ?? null;
+        }),
+      { timeout: 30000 },
+    )
+    .toBe('no-debugger');
+  await openPanelTab(page, 'Changes');
+  const structural = page.getByRole('region', { name: 'Structural checks', exact: true });
+  await expect(structural).toBeVisible({ timeout: 15000 });
+  await structural.getByText(/Already present/).click();
+  await expect(structural.getByText('no-debugger', { exact: true })).toBeVisible();
+  if (verifyLogin) await signedInCapture(application, page);
+  await closePanel(page);
+  console.log('Native code helper scanned both snapshots and displayed the existing finding.');
   await openPanelTab(page, 'Files');
-  await page.getByRole('button', { name: 'Open index.html', exact: true }).click();
+  await page.getByRole('treeitem', { name: 'index.html', exact: true }).click();
   await page.getByRole('button', { name: 'Open preview', exact: true }).click();
   const staticFrame = page.frameLocator('[data-testid="file-preview-frame"]');
   await expect(
@@ -305,6 +333,7 @@ try {
     join(desktop, 'release/native-interactive-preview.png'),
     Buffer.from(retained.image, 'base64'),
   );
+  await selectPanelTab(page, 'index.html');
   await page.getByRole('button', { name: 'Close preview', exact: true }).click();
   await expect.poll(() => interactive.isClosed()).toBe(true);
   console.log(
@@ -318,8 +347,7 @@ try {
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('link', { name: 'Shortcuts', exact: true }).click();
   const edit = page.getByRole('button', {
-    name: 'Change shortcut for Command palette',
-    exact: true,
+    name: /, change shortcut for Command palette$/,
   });
   await edit.click();
   await edit.press('Control+Shift+k');
@@ -385,6 +413,11 @@ try {
   await restored.getByRole('button', { name: 'Settings', exact: true }).click();
   await restored.getByRole('link', { name: 'Shortcuts', exact: true }).click();
   await restored.getByRole('button', { name: 'Reset shortcuts', exact: true }).click();
+  const reset = restored.getByRole('dialog', { name: 'Reset 1 changed shortcut to the default?' });
+  await reset.getByRole('button', { name: 'Reset', exact: true }).click();
+  await expect(
+    restored.getByRole('button', { name: /, change shortcut for Command palette$/ }),
+  ).toHaveText('Ctrl+K');
   await restored.getByRole('button', { name: 'Close settings', exact: true }).click();
   await restored.keyboard.press('Control+k');
   await expect(restored.getByRole('dialog', { name: 'Command palette' })).toBeVisible();
@@ -392,7 +425,7 @@ try {
   assert.deepEqual(errors, []);
   // A WebContentsView's blank native parent must not stall the unsaved-edit probe.
   await openPanelTab(restored, 'Files');
-  await restored.getByRole('button', { name: 'Open index.html', exact: true }).click();
+  await restored.getByRole('treeitem', { name: 'index.html', exact: true }).click();
   await restored.getByRole('button', { name: 'Open preview', exact: true }).click();
   await restored.getByRole('button', { name: 'Open interactive preview', exact: true }).click();
   await expect

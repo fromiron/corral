@@ -6,6 +6,7 @@ import type { WorkspaceTarget } from '@corral/contracts';
 import { openDatabase } from '@corral/storage-sqlite';
 import { FakeClock } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
+import { setupEnvironment } from '../src/files/paddock-setup.ts';
 import { WorkspaceService } from '../src/files/service.ts';
 import { WorkspaceAccessStore } from '../src/files/workspace-access.ts';
 import { SharedConfig } from '../src/repo-config/service.ts';
@@ -439,4 +440,23 @@ it('on a shared copy a running setup holds the writing run’s place but not a r
   // A setup run again beside a writing run starts; the run keeps going.
   const again = await s.service.startSetup('s1', { operationId: 'setup_beside', target });
   expect(again.state).toBe('running');
+});
+
+it('passes only explicitly supported absolute cache locations to the setup shell', () => {
+  const cache = join(tmpdir(), 'fixture-store');
+  const env = setupEnvironment(
+    {
+      UV_CACHE_DIR: cache,
+      PNPM_HOME: cache,
+      NPM_CONFIG_CACHE: cache,
+      npm_config_cache: 'relative',
+      NPM_TOKEN: 'private',
+      UV_INDEX_PASSWORD: 'private',
+    },
+    'source',
+    'test',
+  );
+  expect(env).toMatchObject({ UV_CACHE_DIR: cache, PNPM_HOME: cache, NPM_CONFIG_CACHE: cache });
+  for (const key of ['npm_config_cache', 'NPM_TOKEN', 'UV_INDEX_PASSWORD'])
+    expect(env).not.toHaveProperty(key);
 });

@@ -20,12 +20,14 @@ import {
   createProtocolConnection,
   DefinitionRequest,
   type Diagnostic,
+  DidCloseTextDocumentNotification,
   DidOpenTextDocumentNotification,
   DocumentDiagnosticRequest,
   DocumentSymbolRequest,
   ExitNotification,
   InitializedNotification,
   InitializeRequest,
+  type InitializeResult,
   type Location,
   type LocationLink,
   type Position,
@@ -56,6 +58,8 @@ class LspFailure extends ToolExecutionError {
 }
 
 interface LspInput {
+  binding?: string;
+  serverId?: string;
   beforeSpawn?: () => Promise<void>;
   started?: () => void;
   cwd: string;
@@ -81,19 +85,47 @@ type LspBody =
         unsupported?: 'command' | 'disabled' | 'no_edit';
       }[];
     };
-export type LspResponse = LspBody & { durationMs: number; truncated: boolean };
+export type LspResponse = LspBody & {
+  documentVersion?: number;
+  durationMs: number;
+  truncated: boolean;
+};
+
+interface Transport {
+  connection: ProtocolConnection;
+  initialized?: InitializeResult;
+  version: number;
+  resetLimit: () => void;
+  close: () => Promise<void>;
+  failed: Promise<never>;
+}
+interface Lane {
+  cwd: string;
+  binding: string;
+  tail: Promise<void>;
+  abort: AbortController;
+  cancelIdle: () => void;
+  current?: Transport;
+  pending: number;
+}
 
 /** Transport only: the owning workspace broker supplies/validates documents and URI scope. */
 export class LspRunner {
   private readonly clock: Clock;
   private readonly timers: Scheduler;
   private readonly spawn: (...args: Parameters<typeof spawn>) => ChildProcess;
+  private readonly lanes = new Map<string | symbol, Lane>();
+  private readonly idleMs: number;
+  private disposed = false;
+  private cleanupError: unknown;
   constructor(options: {
+    idleMs?: number;
     clock: Clock;
     timers: Scheduler;
     spawn?: (...args: Parameters<typeof spawn>) => ChildProcess;
   }) {
     this.clock = options.clock;
+    this.idleMs = options.idleMs ?? 120000;
     this.timers = options.timers;
     this.spawn = options.spawn ?? (spawnOwnedProcess as typeof spawn);
   }
@@ -141,26 +173,106 @@ export class LspRunner {
       throw new ToolRefusal('CAPABILITY_DENIED', 'invalid rename identifier');
     if (input.operation === 'code_actions' && !input.range)
       throw new ToolRefusal('CAPABILITY_DENIED', 'code action range is required');
-    const home = await mkdtemp(join(tmpdir(), 'corral-lsp-home-'));
-    const started = this.clock.monotonicMs();
-    let child: ChildProcess | undefined, connection: ProtocolConnection | undefined;
-    let closed: Promise<void> = Promise.resolve(),
-      cancelDeadline = () => {},
-      off = () => {};
-    let finishing = false,
-      opened = false,
-      stopped = false;
-    const token = new CancellationTokenSource();
-    let rejectStop!: (error: Error) => void;
-    const interruption = new Promise<never>((_resolve, reject) => {
-      rejectStop = reject;
+
+    if (this.disposed) throw cancelled();
+    if (this.cleanupError) throw this.cleanupError;
+    const key = input.binding ? JSON.stringify([input.cwd, input.serverId]) : Symbol();
+    const binding = JSON.stringify([input.binding, input.argv]);
+    let lane = this.lanes.get(key);
+    if (!lane || lane.binding !== binding) {
+      const tail = lane ? this.retire(key, lane) : Promise.resolve();
+      lane = {
+        cwd: input.cwd,
+        binding,
+        tail,
+        abort: new AbortController(),
+        cancelIdle: () => {},
+        pending: 0,
+      };
+      this.lanes.set(key, lane);
+    }
+    if (lane.pending >= 16) throw new ToolRefusal('LIMIT_REACHED', 'language server queue is full');
+    lane.cancelIdle();
+    lane.pending++;
+    const session = lane;
+    const run = async () => {
+      if (session.abort.signal.aborted || cancellation.aborted) throw cancelled();
+      await input.beforeSpawn?.();
+      if (session.abort.signal.aborted || cancellation.aborted) throw cancelled();
+      return this.request(session, input, cancellation, cancelled, () => {
+        if (session.abort.signal.aborted || cancellation.aborted) throw cancelled();
+        authorizeDispatch?.();
+      });
+    };
+    const task = lane.tail.then(run).finally(async () => {
+      session.pending--;
+      if (session.pending || session.abort.signal.aborted) return;
+      if (!input.binding || !session.current) {
+        if (this.lanes.get(key) === session) this.lanes.delete(key);
+        await session.current?.close();
+      } else
+        session.cancelIdle = this.timers.after(this.idleMs, () => {
+          void this.retire(key, session).catch((error) => {
+            this.cleanupError = error;
+          });
+        });
     });
-    void interruption.catch(() => {});
-    const stop = (cause: string | Error) => {
+    lane.tail = task.then(
+      () => {},
+      () => {},
+    );
+    return task;
+  }
+
+  private async retire(key: string | symbol, lane: Lane) {
+    if (this.lanes.get(key) === lane) this.lanes.delete(key);
+    lane.cancelIdle();
+    lane.abort.abort();
+    await lane.tail;
+    await lane.current?.close();
+  }
+
+  async closeRoot(root: string) {
+    await Promise.all(
+      [...this.lanes]
+        .filter(([, lane]) => lane.cwd === root)
+        .map(([key, lane]) => this.retire(key, lane)),
+    );
+  }
+  async closeIdle() {
+    await Promise.all(
+      [...this.lanes]
+        .filter(([, lane]) => !lane.pending)
+        .map(([key, lane]) => this.retire(key, lane)),
+    );
+  }
+  async dispose() {
+    this.disposed = true;
+    await Promise.all([...this.lanes].map(([key, lane]) => this.retire(key, lane)));
+    if (this.cleanupError) throw this.cleanupError;
+  }
+
+  private async connect(
+    cwd: string,
+    argv: string[],
+    signal: AbortSignal,
+    grant: () => void,
+    started?: () => void,
+  ): Promise<Transport> {
+    const home = await mkdtemp(join(tmpdir(), 'corral-lsp-home-'));
+    let child: ChildProcess | undefined, connection: ProtocolConnection | undefined;
+    let closed = Promise.resolve();
+    let finishing = false,
+      stopped = false;
+    let reject!: (cause: Error) => void;
+    const failed = new Promise<never>((_resolve, fail) => {
+      reject = fail;
+    });
+    void failed.catch(() => {});
+    const stop = (cause: string) => {
       if (stopped || finishing) return;
       stopped = true;
-      rejectStop(typeof cause === 'string' ? new LspFailure(cause) : cause);
-      token.cancel();
+      reject(new LspFailure(cause));
       if (child) killProcessGroup(child);
     };
     let total = 0;
@@ -174,17 +286,38 @@ export class LspRunner {
       },
     });
     bounded.on('error', () => stop('language server response limit exceeded'));
-    const wait = <T>(promise: Promise<T>) => Promise.race([promise, interruption]);
-    let response: LspBody | undefined;
-    let failure: Error | undefined;
-    let truncated = false;
+
+    const cleanup = async () => {
+      finishing = true;
+      if (connection && !stopped) {
+        await this.deadline(connection.sendRequest(ShutdownRequest.type), 300).catch(() => {});
+        await this.deadline(connection.sendNotification(ExitNotification.type), 100).catch(
+          () => {},
+        );
+      }
+      if (child) killProcessGroup(child);
+      connection?.dispose();
+
+      bounded.destroy();
+      const processClosed = await this.deadline(closed, 8000).then(
+        () => true,
+        () => false,
+      );
+      const groupClosed = !child?.pid || (await processGroupGone(child.pid, this.timers));
+
+      if (!processClosed || !groupClosed)
+        throw new ToolTerminationUnconfirmed('language server termination unconfirmed');
+      await rm(home, { recursive: true, force: true }).catch(() => {
+        throw new LspFailure('language server configuration cleanup failed');
+      });
+    };
+    let closing: Promise<void> | undefined;
+    const close = () => (closing ??= cleanup());
     try {
-      if (cancellation.aborted) throw cancelled();
-      if (input.beforeSpawn) await input.beforeSpawn();
-      if (cancellation.aborted) throw cancelled();
-      authorizeDispatch?.();
-      child = this.spawn(input.argv[0] as string, input.argv.slice(1), {
-        cwd: input.cwd,
+      if (signal.aborted) throw new LspFailure('language server generation changed');
+      grant();
+      child = this.spawn(argv[0] as string, argv.slice(1), {
+        cwd,
         shell: false,
         detached: process.platform !== 'win32',
         stdio: ['pipe', 'pipe', 'pipe'],
@@ -198,7 +331,7 @@ export class LspRunner {
           NPM_CONFIG_GLOBALCONFIG: join(home, 'global-npmrc'),
         },
       });
-      if (child.pid) input.started?.();
+      if (child.pid) started?.();
       closed = new Promise((resolve) =>
         child?.once('close', () => {
           if (!finishing) stop('language server closed before the query completed');
@@ -232,17 +365,90 @@ export class LspRunner {
         return params.items.map(() => null);
       });
       connection.onRequest('workspace/workspaceFolders', () => [
-        { name: 'workspace', uri: pathToFileURL(input.cwd).href },
+        { name: 'workspace', uri: pathToFileURL(cwd).href },
       ]);
       connection.onRequest('window/workDoneProgress/create', () => null);
       connection.onRequest('window/showMessageRequest', () => null);
+
+      connection.listen();
+      return {
+        connection,
+        failed,
+        close,
+        version: 0,
+        resetLimit: () => {
+          total = 0;
+        },
+      };
+    } catch (error) {
+      await close();
+      throw error;
+    }
+  }
+
+  private async request(
+    lane: Lane,
+    input: LspInput,
+    cancellation: ToolCancellation,
+    cancelled: () => ToolExecutionError,
+    grant: () => void,
+  ): Promise<LspResponse> {
+    const started = this.clock.monotonicMs();
+    const token = new CancellationTokenSource();
+    const { signal } = lane.abort;
+    let reject!: (error: Error) => void;
+    const interruption = new Promise<never>((_resolve, fail) => {
+      reject = fail;
+    });
+    void interruption.catch(() => {});
+    const stop = (cause: Error | string) => {
+      reject(typeof cause === 'string' ? new LspFailure(cause) : cause);
+      token.cancel();
+    };
+    const cancel = () => stop(cancelled());
+    signal.addEventListener('abort', cancel, { once: true });
+    const off = cancellation.onCancel(cancel);
+    const cancelDeadline = this.timers.after(input.timeoutMs, () =>
+      stop(
+        new ToolExecutionError(
+          'tool_timeout',
+          'TARGET_TERMINAL',
+          input.operation === 'diagnostics'
+            ? 'language server diagnostic timeout; no diagnostic result was established'
+            : 'language server query timeout',
+        ),
+      ),
+    );
+    let listener: { dispose: () => void } | undefined;
+    let response: LspBody | undefined;
+    let truncated = false;
+    try {
+      if (!lane.current)
+        lane.current = await this.connect(input.cwd, input.argv, signal, grant, input.started);
+      else {
+        grant();
+        input.started?.();
+      }
+      const transport = lane.current;
+      transport.resetLimit();
+      const { connection } = transport;
+      const wait = <T>(promise: Promise<T>) =>
+        Promise.race([promise, interruption, transport.failed]);
+      if (signal.aborted || cancellation.aborted) throw cancelled();
+      const version = Math.max(input.document.version, transport.version + 1);
+      transport.version = version;
+      input = { ...input, document: { ...input.document, version } };
+      let opened = false;
       let publish!: (diagnostics: Diagnostic[]) => void;
       const diagnostics = new Promise<Diagnostic[]>((resolve) => {
         publish = resolve;
       });
-      connection.onNotification(PublishDiagnosticsNotification.type, (params) => {
+      listener = connection.onNotification(PublishDiagnosticsNotification.type, (params) => {
         if (!opened || params.uri !== input.document.uri) return;
-        if (params.version !== undefined && params.version !== input.document.version) {
+        if (
+          params.version !== input.document.version &&
+          (params.version !== undefined || version > 1)
+        ) {
           stop(
             new ToolExecutionError(
               'tool_target_changed',
@@ -258,64 +464,55 @@ export class LspRunner {
         }
         publish(params.diagnostics);
       });
-      connection.listen();
-      off = cancellation.onCancel(() => stop(cancelled()));
-      cancelDeadline = this.timers.after(input.timeoutMs, () =>
-        stop(
-          new ToolExecutionError(
-            'tool_timeout',
-            'TARGET_TERMINAL',
-            input.operation === 'diagnostics'
-              ? 'language server diagnostic timeout; no diagnostic result was established'
-              : 'language server query timeout',
-          ),
-        ),
-      );
-      if (cancellation.aborted) stop(cancelled());
-      const initialized = await wait(
-        connection.sendRequest(
-          InitializeRequest.type,
-          {
-            processId: process.pid,
-            rootUri: pathToFileURL(input.cwd).href,
-            clientInfo: { name: 'Corral' },
-            capabilities: {
-              general: { positionEncodings: ['utf-16'] },
-              workspace: {
-                applyEdit: false,
-                workspaceEdit: {
-                  documentChanges: true,
-                  resourceOperations: [],
-                  failureHandling: 'abort',
-                },
-              },
-              textDocument: {
-                publishDiagnostics: { versionSupport: true },
-                definition: { linkSupport: true },
-                documentSymbol: { hierarchicalDocumentSymbolSupport: true },
-                rename: { prepareSupport: false },
-                codeAction: {
-                  dataSupport: true,
-                  disabledSupport: true,
-                  resolveSupport: { properties: ['edit'] },
-                  codeActionLiteralSupport: {
-                    codeActionKind: { valueSet: ['quickfix', 'refactor', 'source'] },
+      if (!transport.initialized) {
+        const initialized = await wait(
+          connection.sendRequest(
+            InitializeRequest.type,
+            {
+              processId: process.pid,
+              rootUri: pathToFileURL(input.cwd).href,
+              clientInfo: { name: 'Corral' },
+              capabilities: {
+                general: { positionEncodings: ['utf-16'] },
+                workspace: {
+                  applyEdit: false,
+                  workspaceEdit: {
+                    documentChanges: true,
+                    resourceOperations: [],
+                    failureHandling: 'abort',
                   },
                 },
-                diagnostic: { dynamicRegistration: false },
+                textDocument: {
+                  publishDiagnostics: { versionSupport: true },
+                  definition: { linkSupport: true },
+                  documentSymbol: { hierarchicalDocumentSymbolSupport: true },
+                  rename: { prepareSupport: false },
+                  codeAction: {
+                    dataSupport: true,
+                    disabledSupport: true,
+                    resolveSupport: { properties: ['edit'] },
+                    codeActionLiteralSupport: {
+                      codeActionKind: { valueSet: ['quickfix', 'refactor', 'source'] },
+                    },
+                  },
+                  diagnostic: { dynamicRegistration: false },
+                },
               },
+              workspaceFolders: [{ uri: pathToFileURL(input.cwd).href, name: 'workspace' }],
             },
-            workspaceFolders: [{ uri: pathToFileURL(input.cwd).href, name: 'workspace' }],
-          },
-          token.token,
-        ),
-      );
-      if (
-        initialized.capabilities.positionEncoding &&
-        initialized.capabilities.positionEncoding !== 'utf-16'
-      )
-        throw new LspFailure('language server must negotiate UTF-16 positions');
-      await wait(connection.sendNotification(InitializedNotification.type, {}));
+            token.token,
+          ),
+        );
+        if (
+          initialized.capabilities.positionEncoding &&
+          initialized.capabilities.positionEncoding !== 'utf-16'
+        )
+          throw new LspFailure('language server must negotiate UTF-16 positions');
+        await wait(connection.sendNotification(InitializedNotification.type, {}));
+
+        transport.initialized = initialized;
+      }
+      const initialized = transport.initialized;
       opened = true;
       await wait(
         connection.sendNotification(DidOpenTextDocumentNotification.type, {
@@ -446,45 +643,37 @@ export class LspRunner {
         truncated = items.length > 256;
         response = { kind: 'locations', locations: items.slice(0, 256) };
       }
-    } catch (error) {
-      failure =
-        error instanceof ToolExecutionError || error instanceof ToolRefusal
-          ? error
-          : error instanceof HostProcessCapacityError
-            ? new ToolExecutionError('tool_capacity', 'RESOURCE_CAPACITY', error.message)
-            : new LspFailure('language server query failed');
-    } finally {
-      finishing = true;
-      cancelDeadline();
-      off();
-      if (connection && !stopped) {
-        await this.deadline(connection.sendRequest(ShutdownRequest.type), 300).catch(() => {});
-        await this.deadline(connection.sendNotification(ExitNotification.type), 100).catch(
-          () => {},
-        );
-      }
-      if (child) killProcessGroup(child);
-      connection?.dispose();
-      token.dispose();
-      bounded.destroy();
-      const processClosed = await this.deadline(closed, 8000).then(
-        () => true,
-        () => false,
+
+      opened = false;
+      await wait(
+        connection.sendNotification(DidCloseTextDocumentNotification.type, {
+          textDocument: { uri: input.document.uri },
+        }),
       );
-      const groupClosed = !child?.pid || (await processGroupGone(child.pid, this.timers));
-      if (processClosed && groupClosed)
-        await rm(home, { recursive: true, force: true }).catch(() => {
-          failure = new LspFailure('language server configuration cleanup failed');
-        });
-      else failure = new ToolTerminationUnconfirmed('language server termination unconfirmed');
+      if (signal.aborted || cancellation.aborted) throw cancelled();
+      return {
+        ...response,
+        documentVersion: version,
+        durationMs: Math.max(0, Math.round(this.clock.monotonicMs() - started)),
+        truncated,
+      };
+    } catch (error) {
+      const transport = lane.current;
+      delete lane.current;
+      await transport?.close();
+      throw error instanceof ToolExecutionError ||
+        error instanceof ToolRefusal ||
+        error instanceof ToolTerminationUnconfirmed
+        ? error
+        : error instanceof HostProcessCapacityError
+          ? new ToolExecutionError('tool_capacity', 'RESOURCE_CAPACITY', error.message)
+          : new LspFailure('language server query failed');
+    } finally {
+      signal.removeEventListener('abort', cancel);
+      listener?.dispose();
+      off();
+      cancelDeadline();
+      token.dispose();
     }
-    if (failure) throw failure;
-    if (cancellation.aborted) throw cancelled();
-    if (!response) throw new LspFailure('language server returned no response');
-    return {
-      ...response,
-      durationMs: Math.max(0, Math.round(this.clock.monotonicMs() - started)),
-      truncated,
-    };
   }
 }

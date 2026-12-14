@@ -323,6 +323,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
           (name === 'reply' && replyCompletesAssignment(start.assignment, reply.result ?? {}))
         )
           completionAccepted = true;
+        sessionHistory.observeResult(name, reply.result ?? {});
         return corralToolResultContent(name, reply.result ?? {}, answerAttachments.record);
       },
     }));
@@ -523,7 +524,13 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
             };
             const compacted = historyPlan
               ? await sessionHistory.compact(sourceContext, historyPlan, complete, Date.now)
-              : await summarizeRegion(sourceContext, region!, complete, Date.now);
+              : await summarizeRegion(
+                  sourceContext,
+                  region!,
+                  complete,
+                  Date.now,
+                  sessionHistory.readPointers(hardLimit),
+                );
             const currentState = await call({ type: 'get_protected_context' });
             if (currentState.type !== 'protected_context')
               throw new Error('protected context refused');

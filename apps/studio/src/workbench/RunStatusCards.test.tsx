@@ -240,14 +240,14 @@ it('keeps compaction out of a finished execution’s context line', async () => 
   expect(line?.textContent).not.toContain(messages.RunStatus.compactNoExecution);
 });
 
-// A conversation's own Outrider is named by the one word, never by its stored name.
-it('names the conversation’s Outrider by the one word in its context line', async () => {
+// A conversation's own Advisor is named by the one word, never by its stored name.
+it('names the conversation’s Advisor by the one word in its context line', async () => {
   const session = advisorRunSession({ session: true });
   const last = session.getState().projection?.executionOrder.at(-1);
   expect(session.getState().projection?.executions[last ?? '']?.advisor).toBeTruthy();
   const container = await showOpen(session);
-  expect(container.textContent).toContain('Outrider');
-  expect(container.textContent).not.toContain('Advisor');
+  expect(container.textContent).toContain('Advisor');
+  expect(container.textContent).not.toContain('Stored observer');
 });
 
 it('counts a direct conversation’s changes although it has no worktree', async () => {

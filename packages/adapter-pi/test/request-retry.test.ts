@@ -305,7 +305,7 @@ it('streams a retried attempt live once it carries body text', async () => {
 
 const overflow = 'prompt is too long: 250000 tokens > 200000 maximum';
 
-async function runOverflow(content: Block[]) {
+async function runOverflow(content: Block[], message = overflow) {
   const opened: number[] = [],
     seen: string[] = [];
   let recoveries = 0;
@@ -320,12 +320,33 @@ async function runOverflow(content: Block[]) {
     },
     open: (attempt) => {
       opened.push(attempt);
-      return attempt === 0 ? cutAfter(content, overflow) : succeed();
+      return attempt === 0 ? cutAfter(content, message) : succeed();
     },
   });
   for await (const event of out) seen.push(event.type);
   return { opened, seen, recoveries, result: await out.result() };
 }
+
+it.each([
+  'HTTP 400 Your input exceeds the context window of this model',
+  '400 {"error":{"message":"prompt is too long: 250000 tokens > 200000 maximum"}}',
+  'HTTP 413 Payload Too Large',
+])('compacts and resends once for %s', async (message) => {
+  const { opened, recoveries, result } = await runOverflow([], message);
+  expect(recoveries).toBe(1);
+  expect(opened).toEqual([0, 1]);
+  expect(result.stopReason).toBe('stop');
+});
+
+it.each([
+  'HTTP 400 invalid tool schema',
+  'HTTP 400 file count exceeds the limit of 10',
+  'HTTP 404 file count exceeds the limit of 10',
+  'HTTP 404 prompt is too long',
+])('does not compact for %s', async (message) => {
+  expect(providerFailure(message).code).toBe('UNKNOWN');
+  expect(await runOverflow([], message)).toMatchObject({ opened: [0], recoveries: 0 });
+});
 
 it.each([
   ['reasoning', [thinking]],

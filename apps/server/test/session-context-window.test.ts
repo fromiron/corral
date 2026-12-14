@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { HttpSseTransport } from '@corral/client';
 import { waitForProjection } from '@corral/core';
 import { openReadOnlyDatabase } from '@corral/storage-sqlite';
-import { ScriptedAgentAdapter } from '@corral/testkit';
+import { linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
 import { expect, it } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
 import { FAKE_PROFILES, fakeOpenAI, fauxAssistantMessage, fauxToolCall } from '../src/testing.ts';
@@ -272,6 +272,15 @@ it('lists and reads optional skills without repeating discovery manifests across
         };
         const assignment = extract('assignment metadata');
         const state = extract('current state');
+        expect(assignment.criteriaVersionId).toBe(state.criteriaVersionId);
+        expect(assignment.taskBrief).toEqual({ resources: state.taskBrief.resources });
+        expect(state.taskBrief.sourceRefs).toContainEqual(
+          expect.objectContaining({ name: 'brief' }),
+        );
+        expect(state.taskBrief.limits.maxSpawns).toBeDefined();
+        expect(request).toContain('corral_mandatory_skills');
+        expect(request).not.toContain('Use read_hashline for line-based edits.');
+        expect(request).not.toContain('criteria and versioned inputs');
         const bound = harness.resources.filter((r) => !library.includes(r));
         for (const resources of [
           assignment.taskBrief.resources,
@@ -375,75 +384,113 @@ it('can seek from a literal file search to a late Unicode range in a managed con
   }
 }, 30_000);
 
-it('replaces only the earlier identical file result and can reopen it through the execution', async () => {
-  const { root, source, fake, serve, signIn } = linkedSession(128000);
-  const body = '범위 확인 🙂\n'.repeat(352);
-  writeFileSync(join(source, 'goal.txt'), body);
-  const server = await serve();
-  try {
-    const client = await signIn(server);
-    await client.send('/projects/default/workspace', { path: source }, 'PUT');
-    const { session } = await client.send('/sessions', { projectId: 'default', title: 'Ranges' });
-    const observed: string[][] = [];
-    let reference: string | undefined;
-    fake.setResponses(
-      Array.from({ length: 4 }, (_, i) => (ctx) => {
-        const texts = ctx.messages.flatMap((m) =>
-          m.role === 'toolResult'
-            ? m.content.flatMap((p) => (p.type === 'text' ? [p.text] : []))
-            : [],
+it.each(['read_file', 'read_hashline'] as const)(
+  'replaces only the earlier identical %s result and can reopen it through the execution',
+  async (reader) => {
+    const { root, source, fake, serve, signIn } = linkedSession(128000);
+    const body = '범위 확인 🙂\n'.repeat(352);
+    writeFileSync(join(source, 'goal.txt'), body);
+    const server = await serve();
+    try {
+      const client = await signIn(server);
+      await client.send('/projects/default/workspace', { path: source }, 'PUT');
+      const { session } = await client.send('/sessions', { projectId: 'default', title: 'Ranges' });
+      const hashline = reader === 'read_hashline';
+      const observed: string[][] = [];
+      let reference: string | undefined;
+      fake.setResponses(
+        Array.from({ length: 4 }, (_, i) => (ctx) => {
+          const texts = ctx.messages.flatMap((m) =>
+            m.role === 'toolResult'
+              ? m.content.flatMap((p) => (p.type === 'text' ? [p.text] : []))
+              : [],
+          );
+          observed.push(texts);
+          if (i <= 1)
+            return fauxAssistantMessage([fauxToolCall(reader, { path: 'goal.txt' })], {
+              stopReason: 'toolUse',
+            });
+          if (i === 2) {
+            reference = JSON.parse(texts[0] ?? '{}').read_artifact?.toolCallId;
+            if (reference)
+              return fauxAssistantMessage(
+                [fauxToolCall('read_artifact', { toolCallId: reference })],
+                { stopReason: 'toolUse' },
+              );
+          }
+          return fauxAssistantMessage('Done.');
+        }),
+      );
+      const request = {
+        schemaVersion: '0.1',
+        commandId: 'ranges',
+        sessionId: session.sessionId,
+        mode: 'live',
+      };
+      const brief = 'Check goal.txt twice.';
+      const runHashline = async () => {
+        await client.send(
+          '/harness/profiles/ranges',
+          {
+            expectedRevision: 0,
+            profile: {
+              name: 'Ranges',
+              policy: 'strict',
+              allowedTools: ['read_file', 'read_hashline', 'read_artifact'],
+              resources: [],
+              startupCommands: [],
+            },
+          },
+          'PUT',
         );
-        observed.push(texts);
-        if (i <= 1)
-          return fauxAssistantMessage([fauxToolCall('read_file', { path: 'goal.txt' })], {
-            stopReason: 'toolUse',
+        const definition = linearCorral(['reader']);
+        definition.input.brief = brief;
+        Object.assign(definition.roles[0]!, {
+          answer: 'final_reply',
+          editingMode: 'hashline',
+          allowedWorkTools: ['read_file'],
+          allowedCollaborationTools: ['read_artifact'],
+          harness: { profileId: 'ranges', revision: 1 },
+        });
+        const { record } = await client.send('/corrals', { definition, projectId: 'default' });
+        return client.send('/runs', {
+          ...request,
+          corralId: record.corralId,
+          definitionRevision: record.definitionRevision,
+        });
+      };
+      const start = hashline
+        ? await runHashline()
+        : await client.send('/runs/auto', {
+            ...request,
+            brief,
+            choice: { modelProfile: 'model-a' },
+            team: 'none',
           });
-        if (i === 2) {
-          reference = JSON.parse(texts[0] ?? '{}').read_artifact?.toolCallId;
-          if (reference)
-            return fauxAssistantMessage(
-              [fauxToolCall('read_artifact', { toolCallId: reference })],
-              { stopReason: 'toolUse' },
-            );
-        }
-        return fauxAssistantMessage('Done.');
-      }),
-    );
-    const start = await client.send('/runs/auto', {
-      schemaVersion: '0.1',
-      commandId: 'ranges',
-      sessionId: session.sessionId,
-      brief: 'Check goal.txt twice.',
-      choice: { modelProfile: 'model-a' },
-      team: 'none',
-      mode: 'live',
-    });
-    const projection = await waitForProjection(client.transport, start.runId, (p) =>
-      ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(p.status),
-    );
-    expect(projection.status).toBe('succeeded');
-    expect(JSON.parse(observed[1]![0]!)).toMatchObject({
-      path: 'goal.txt',
-      text: body,
-      complete: true,
-    });
-    expect(JSON.parse(observed[2]![1]!)).toMatchObject({
-      path: 'goal.txt',
-      text: body,
-      complete: true,
-    });
-    expect(observed[2]![0]!.length).toBeLessThan(600);
-    expect(reference).toBeDefined();
-    expect(JSON.parse(JSON.parse(observed[3]!.at(-1)!).text)).toMatchObject({
-      path: 'goal.txt',
-      text: body,
-      complete: true,
-    });
-    const calls = Object.values(projection.toolCalls).filter((c) => c.name === 'read_file');
-    expect(calls).toHaveLength(2);
-    expect(calls[0]?.toolCallId).toBe(reference);
-  } finally {
-    await server.close();
-    rmSync(root, { recursive: true, force: true, maxRetries: 3 });
-  }
-}, 30_000);
+      const projection = await waitForProjection(client.transport, start.runId, (p) =>
+        ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(p.status),
+      );
+      expect(projection.status).toBe('succeeded');
+      const original = hashline
+        ? {
+            path: 'goal.txt',
+            startLine: 1,
+            endLine: 352,
+            text: expect.stringContaining('352:범위 확인 🙂'),
+          }
+        : { path: 'goal.txt', text: body, complete: true };
+      expect(JSON.parse(observed[1]![0]!)).toMatchObject(original);
+      expect(JSON.parse(observed[2]![1]!)).toEqual(JSON.parse(observed[1]![0]!));
+      expect(observed[2]![0]!.length).toBeLessThan(600);
+      expect(reference).toBeDefined();
+      expect(JSON.parse(JSON.parse(observed[3]!.at(-1)!).text)).toMatchObject(original);
+      const calls = Object.values(projection.toolCalls).filter((c) => c.name === reader);
+      expect(calls).toHaveLength(2);
+      expect(calls[0]?.toolCallId).toBe(reference);
+    } finally {
+      await server.close();
+      rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+    }
+  },
+  30_000,
+);

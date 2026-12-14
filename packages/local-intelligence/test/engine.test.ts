@@ -403,3 +403,27 @@ describe('local embedding engine', () => {
     expect(launcher.helpers).toHaveLength(0);
   });
 });
+
+it('does not enqueue recall while a meeting owns the inference slot', async () => {
+  const { engine, launcher } = setup();
+  try {
+    const active = engine.embed(meeting('speaker selection'));
+    await flush();
+    const helper = launcher.last();
+    helper.ready();
+    await flush();
+    expect(await engine.embedIfIdle('query', '회상')).toBeNull();
+    helper.answer();
+    await active;
+    const reading = engine.embedIfIdle('document', '오래된 기록');
+    await flush();
+    expect(helper.sent.map((job) => job.texts)).toEqual([
+      ['task: clustering | query: speaker selection'],
+      ['title: none | text: 오래된 기록'],
+    ]);
+    helper.answer();
+    expect(await reading).toHaveLength(4);
+  } finally {
+    await engine.close();
+  }
+});

@@ -50,7 +50,7 @@ function withDirectives(
 }
 
 const meta = {
-  title: 'Reins/ReinsPanel',
+  title: 'Run controls/ReinsPanel',
   component: ReinsPanel,
   decorators: [(Story) => <div className="w-88">{Story()}</div>],
 } satisfies Meta<typeof ReinsPanel>;

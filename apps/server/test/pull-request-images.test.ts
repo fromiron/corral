@@ -744,3 +744,71 @@ it('recognizes the editable Proof Brief heading outside fences in bounded time',
   expect(present).toBe(true);
   expect(hasProofBriefHeading('~~~md\n## Proof Brief\n~~~\n## Proof Brief###')).toBe(false);
 });
+
+it('keeps signed-in captures out of public history, PR text, image consent and uploads, including stale consent', async () => {
+  const { publicProof } = await import('@corral/core');
+  const { PublicProofBriefView } = await import('@corral/contracts');
+  const { proofBriefFact } = await import('../src/pull-requests/block-inputs.ts');
+  const { proofSection } = await import('../src/pull-requests/evidence.ts');
+  const f = await sessionFixture();
+  const privatePair = { ...f.pair, private: true as const, scenarioId: 'private_account' };
+  f.proof.visualCompare.pairs = [privatePair];
+  f.proof.visualCompare.scenarioStatuses = [
+    {
+      scenarioId: privatePair.scenarioId,
+      scenarioRevision: 1,
+      private: true,
+      provenance: privatePair.provenance,
+    },
+  ];
+  f.proof.authProfiles = [
+    {
+      profileId: 'auth_private',
+      scenarioId: privatePair.scenarioId,
+      scenarioRevision: 1,
+      origin: 'http://localhost:4100',
+      expiresAt: '2026-12-13T20:00:00.000Z',
+    },
+  ];
+  const published = publicProof(f.proof);
+  expect(published.visualCompare).toMatchObject({
+    pairs: [],
+    provenance: { kind: 'unavailable', reason: 'not_run' },
+  });
+  expect(published).not.toHaveProperty('authProfiles');
+  expect(published.overallProvenance).toEqual({ kind: 'unavailable', reason: 'not_run' });
+  expect(PublicProofBriefView.safeParse(f.proof).success).toBe(false);
+  expect(
+    PublicProofBriefView.safeParse({ ...published, visualCompare: f.proof.visualCompare }).success,
+  ).toBe(false);
+  const evidence = proofBriefFact(f.proof);
+  expect(evidence).toMatchObject({
+    state: 'ready',
+    value: {
+      visual: { pairs: [], scenarios: [], status: { kind: 'unavailable', reason: 'not_run' } },
+    },
+  });
+  expect(
+    proofSection(f.proof, { base: 'main', baseTree: f.proof.baseTree, headTree: f.proof.headTree }),
+  ).not.toContain('private_account');
+  const draft = await f.draft();
+  expect(draft.proofImages).toMatchObject({
+    eligiblePairs: [],
+    consentFingerprint: null,
+    stalePairCount: 0,
+    unavailableReason: 'none_captured',
+  });
+  expect(await f.service.open('s', f.request)).toMatchObject({
+    code: 'REVISION_CONFLICT',
+    reason: 'consent_changed',
+  });
+  expect(f.writes).toHaveLength(0);
+  expect(f.state.reads).toBe(0);
+  f.proof.visualCompare.pairs.push({
+    ...f.pair,
+    base: { ...f.pair.base, captureId: 'new_base' },
+    head: { ...f.pair.head, captureId: 'new_head' },
+  });
+  expect((await f.draft()).proofImages?.eligiblePairs).toMatchObject([{ scenarioId: 'login' }]);
+  expect(publicProof(f.proof).visualCompare.pairs).toHaveLength(1);
+});

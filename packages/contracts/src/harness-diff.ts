@@ -3,7 +3,29 @@ import { ResourcePath } from './harness.ts';
 import { Identifier } from './ids.ts';
 import { TreeHash } from './proof-brief.ts';
 import { SkillKey } from './skill-quality.ts';
+
+const ExperienceCheck = z.strictObject({ runId: Identifier, verificationId: Identifier });
+export const ExperienceCandidate = z.strictObject({
+  candidateId: Identifier,
+  commandId: Identifier,
+  name: z.string().min(1).max(80),
+  recoveryCount: z.int().min(2),
+  disconfirmCount: z.int().nonnegative(),
+  dismissed: z.boolean(),
+  evidence: z
+    .array(
+      z.strictObject({
+        sessionId: Identifier,
+        failure: ExperienceCheck,
+        recovery: ExperienceCheck.nullable(),
+        programs: z.array(z.string().min(1).max(40)),
+      }),
+    )
+    .min(2),
+});
+export type ExperienceCandidate = z.infer<typeof ExperienceCandidate>;
 export const ProposalSource = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('experience'), runId: Identifier, candidateId: Identifier }),
   z.strictObject({ kind: z.literal('intervention'), runId: Identifier, directiveId: Identifier }),
   z.strictObject({
     kind: z.literal('finding'),

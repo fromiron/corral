@@ -22,6 +22,7 @@ import {
   type FileTools,
   InMemoryRunStore,
   InProcessTransport,
+  LanguageServerMissing,
   openRunArchive,
   ToolRefusal,
   ToolTerminationUnconfirmed,
@@ -1385,6 +1386,120 @@ describe('Coordinator harness boundary (H2)', () => {
       }).receipt.error?.code,
     ).toBe('IDEMPOTENCY_CONFLICT');
   });
+  it.each([
+    'missing',
+    'trust',
+    'read denied',
+    'read ask',
+    'graph denied',
+    'scope changed',
+  ] as const)(
+    'falls back to structural reads only for a permitted missing LSP executable (%s)',
+    async (reason) => {
+      const tools: ToolDescriptor[] = ['lsp_query', 'read_file', 'code_graph'].map((name) => ({
+        ...descriptor,
+        name,
+        source: 'corral',
+        sideEffect: name === 'lsp_query' ? 'external' : 'none',
+      }));
+      const selected: EffectiveHarnessSnapshot = {
+        ...snapshot,
+        resources: [],
+        allowedTools: tools.map((tool) => tool.name),
+        projectTools: {
+          projectId: 'default',
+          revision: 1,
+          hash: 'c'.repeat(64),
+          checkIds: [],
+          lspServerIds: ['typescript'],
+        },
+        permissionPolicies: [
+          {
+            default: 'deny',
+            rules: [
+              ...tools.map((tool) => ({
+                tool: tool.name,
+                action: 'allow' as const,
+                descriptorHash: hash(tool),
+              })),
+              ...(reason === 'graph denied'
+                ? [{ tool: 'code_graph', action: 'deny' as const }]
+                : reason.startsWith('read')
+                  ? [
+                      {
+                        tool: 'read_file',
+                        action: reason === 'read denied' ? ('deny' as const) : ('ask' as const),
+                        descriptorHash: hash(tools[1]!),
+                        path: { argument: 'path', prefix: 'private' },
+                      },
+                    ]
+                  : []),
+            ],
+          },
+        ],
+      };
+      let graphReads = 0;
+      const s = harnessFixture(true, selected, {
+        fileTools: true,
+        files: {
+          available: () => true,
+          execute: async () => {
+            throw Error('unexpected read');
+          },
+          planLsp: async () => {
+            if (reason === 'trust')
+              throw new ToolRefusal('REPOSITORY_TRUST_REQUIRED', 'not trusted');
+            if (reason === 'scope changed') throw new ToolRefusal('REVISION_CONFLICT', 'stale');
+            throw new LanguageServerMissing({ op: 'outline', paths: ['private/source.ts'] });
+          },
+          runLsp: async () => {
+            throw Error('no launch');
+          },
+          codeGraph: async (_input, _cancellation, dispatch) => {
+            dispatch();
+            graphReads++;
+            return { provenance: 'structural', items: [{ name: 'main' }] };
+          },
+        },
+      });
+      s.request.definition.roles[0]!.allowedWorkTools.push('code_graph');
+      expect(s.coordinator.startRun(s.request).runId).toBeTruthy();
+      await s.started.wait();
+      try {
+        await s.host().reportHarness!({
+          ok: true,
+          snapshotHash: selected.snapshotHash,
+          tools,
+          diagnostics: [],
+        });
+        const reply = await s.host().invokeTool({
+          name: 'lsp_query',
+          args: { operation: 'symbols', serverId: 'typescript', path: 'private/source.ts' },
+        });
+        if (reason === 'missing')
+          expect(reply).toMatchObject({
+            ok: true,
+            result: {
+              provenance: 'structural',
+              fallback: 'server_missing',
+              items: [{ name: 'main' }],
+            },
+          });
+        else expect(reply.ok).toBe(false);
+        expect(graphReads).toBe(reason === 'missing' ? 1 : 0);
+        if (reason.startsWith('read')) {
+          const blocked = await s.host().invokeTool({
+            name: 'code_graph',
+            args: { op: 'scan', paths: ['public.ts', 'private/source.ts'] },
+          });
+          expect(blocked.ok).toBe(false);
+          expect(graphReads).toBe(0);
+        }
+      } finally {
+        s.done.open();
+      }
+    },
+  );
   it('a selected LSP query runs as saved and cannot run without read permission', async () => {
     const query = {
       serverId: 'typescript',

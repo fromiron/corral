@@ -31,7 +31,7 @@ function openAntigravity(extra: { antigravityIdleMs?: number } = {}) {
   cleanups.push(() => rmSync(cwd, { recursive: true, force: true }));
   const log = join(cwd, 'messages.ndjson');
   const options: AcpConversationOptions & { preset: 'agy-acp'; antigravityIdleMs?: number } = {
-    agent: { id: 'saved-agent', command: fixture },
+    agent: { id: 'saved-agent', command: fixture, protocolPreference: 'v1' },
     preset: 'agy-acp',
     cwd,
     environment: [

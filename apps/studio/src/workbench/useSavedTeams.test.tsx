@@ -129,7 +129,7 @@ describe('useSavedTeams: roles to import', () => {
     const editing = await save(repository, oneRole('Editing', 'Lead'), 'default');
     const result = renderHook(repository, editing.corralId, 'default');
     await waitFor(() => expect(result.current?.references[0]?.agents).toBeDefined());
-    expect(harbor.definition.roles.map((r) => r.name)).toContain('Outrider');
+    expect(harbor.definition.roles.map((r) => r.name)).toContain('Advisor');
     expect(result.current?.references[0]?.agents?.map(({ role }) => role.name)).toEqual([
       'Agent 1',
       'Agent 2',

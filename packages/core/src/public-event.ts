@@ -3,6 +3,7 @@ import {
   type ProofBriefView,
   PublicProofBriefView,
   RunEvent,
+  type VisualCompareBlock,
 } from '@corral/contracts';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
@@ -118,9 +119,35 @@ function clean(schema: Field, value: unknown): unknown {
   if (schema.type === 'boolean' && typeof value === 'boolean') return value;
   return null;
 }
+export function shareableVisuals(block: VisualCompareBlock): VisualCompareBlock {
+  const pairs = block.private ? [] : block.pairs.filter((pair) => !pair.private);
+  const statuses = block.private ? [] : block.scenarioStatuses?.filter((item) => !item.private);
+  if (
+    !block.private &&
+    pairs.length === block.pairs.length &&
+    statuses?.length === block.scenarioStatuses?.length
+  )
+    return block;
+  return {
+    kind: 'visual_compare',
+    pairs,
+    ...(statuses?.length ? { scenarioStatuses: statuses } : {}),
+    provenance: statuses?.find((item) => item.provenance.kind !== 'observed')?.provenance ??
+      pairs[0]?.provenance ??
+      statuses?.[0]?.provenance ?? { kind: 'unavailable', reason: 'not_run' },
+  };
+}
 export function publicProof(view: ProofBriefView) {
   const schema = z.toJSONSchema(PublicProofBriefView, { io: 'input' }) as Field;
-  return PublicProofBriefView.parse(clean(schema, view));
+  const visualCompare = shareableVisuals(view.visualCompare);
+  const owner = view.overallProvenance;
+  const overallProvenance =
+    visualCompare !== view.visualCompare &&
+    (((owner.kind === 'observed' || owner.kind === 'stale') && owner.sourceKind === 'capture') ||
+      (owner.kind === 'unavailable' && owner.reason.startsWith('auth_')))
+      ? visualCompare.provenance
+      : owner;
+  return PublicProofBriefView.parse(clean(schema, { ...view, overallProvenance, visualCompare }));
 }
 export function scrubRunEvents(events: RunEvent[]) {
   return events.map((event) => {

@@ -1,7 +1,7 @@
 ---
 name: researcher
 description: "Gathers the facts and sources a question needs and reports them with citations, without deciding. Use for background research, option studies and building the case for one option."
-tools: Read, Glob, Grep
+tools: Read, Glob, Grep, code_graph
 skills:
   - ask-the-record
   - corral-evidence

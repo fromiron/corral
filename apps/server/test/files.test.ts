@@ -67,6 +67,7 @@ async function setup(
   io?: ConstructorParameters<typeof WorkspaceService>[0]['io'],
   lsp?: ConstructorParameters<typeof WorkspaceService>[0]['lsp'],
   seed?: (original: string) => void,
+  code?: ConstructorParameters<typeof WorkspaceService>[0]['code'],
 ) {
   const original = temp();
   const git = (...args: string[]) =>
@@ -97,6 +98,7 @@ async function setup(
     ...(edit ? { edit } : {}),
     ...(io ? { io } : {}),
     ...(lsp ? { lsp } : {}),
+    ...(code ? { code } : {}),
   });
   await service.bind('default', original);
   await service.createWorktree('session_1', 'default');
@@ -868,6 +870,9 @@ describe('repository execution trust', () => {
         attemptNo: 1,
         harness: snapshot,
       };
+      await expect(mcp.checkTool(call, 'mcp__installed__unpicked', {})).rejects.toThrow(
+        'not selected',
+      );
       await expect(mcp.checkTool(call, 'mcp__installed__echo', {})).resolves.toMatchObject({
         source: 'personal',
       });
@@ -1321,7 +1326,16 @@ describe('file broker', () => {
       const root = s.service.copyOf('session_1')!.worktree;
       const path = 'range.txt';
       writeFileSync(join(root, path), '\ufeffA🙂\r\n둘\r\nlast');
-      await s.call('read', { path, offset: 2, limit: 1 });
+      expect(await s.call('read', { path, offset: 2, limit: 1 })).toMatchObject({
+        readPage: {
+          startLine: 2,
+          endLine: 2,
+          totalLines: 3,
+          truncated: true,
+          nextOffset: 3,
+          text: '둘\r',
+        },
+      });
       const replace = () => s.call('write_file', { path, text: 'now covered' });
       await expect(replace()).rejects.toThrow(/read/);
       expect(await s.call('read_file', { path, offset: 0, limit: 4 })).toMatchObject({
@@ -1351,7 +1365,10 @@ describe('file broker', () => {
         ['bytes.txt', '🙂'.repeat(8000) + '\n' + 'x'.repeat(22000)],
       ] as const) {
         writeFileSync(join(root, path), body);
-        await s.call('read', { path });
+        const endLine = path === 'lines.txt' ? 2000 : 1;
+        expect(await s.call('read', { path })).toMatchObject({
+          readPage: { startLine: 1, endLine, truncated: true, nextOffset: endLine + 1 },
+        });
         await expect(s.call('write_file', { path, text: 'replace' })).rejects.toThrow(/read/);
         await s.call('read', { path, offset: path === 'lines.txt' ? 2001 : 2 });
         await s.call('write_file', { path, text: 'covered' });
@@ -1956,6 +1973,78 @@ describe('file broker', () => {
       s.db.close();
     }
   });
+  it('limits structural queries to admitted sources, rejects changed files and grants no edit evidence', async () => {
+    const calls: string[][] = [];
+    const s = await setup(undefined, undefined, undefined, undefined, {
+      available: true,
+      close: async () => {},
+      async query(_binding, request, grant) {
+        grant();
+        calls.push(request.files.map((f) => f.path));
+        if (request.query === 'stale') writeFileSync(join(root, 'a.ts'), 'changed on disk');
+        return {
+          id: 1,
+          rules: [],
+          items: [{ file: 'a.ts', line: 1, name: 'total', kind: 'function' }],
+          summary: { files: 1, matches: 1, errors: [] },
+          truncated: false,
+          unsupported: [],
+        };
+      },
+    });
+    const root = s.service.copyOf('session_1')!.worktree;
+    writeFileSync(join(root, 'a.ts'), 'function total(){}');
+    writeFileSync(join(root, '.env'), 'secret');
+    const grant = vi.fn();
+    const query = (paths: string[], term?: string) =>
+      s.service.codeGraph(
+        { runId: 'run_1', query: { op: 'outline', paths, ...(term ? { query: term } : {}) } },
+        { aborted: false, onCancel: () => () => {} },
+        grant,
+      );
+    try {
+      for (const path of ['.env', '../elsewhere.ts', '.git/config', 'skills/test/x.ts'])
+        await expect(query(['a.ts', path])).rejects.toThrow();
+      expect(calls).toEqual([]);
+      expect(await query(['a.ts'])).toMatchObject({
+        provenance: 'structural',
+        items: [{ name: 'total' }],
+      });
+      expect(calls).toEqual([['a.ts']]);
+      expect(grant).toHaveBeenCalledOnce();
+      await expect(s.call('write_file', { path: 'a.ts', text: 'no' })).rejects.toThrow(/read/i);
+      await expect(query(['a.ts'], 'stale')).rejects.toThrow(/changed/i);
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
+  it('distinguishes a missing LSP executable from a denied or untrusted launch', async () => {
+    const s = await lspSetup('uninstalled');
+    const input = {
+      ...s.input,
+      query: { operation: 'symbols' as const, serverId: 'fixture', path: 'a.txt' },
+    };
+    try {
+      await expect(s.service.planLsp(input, s.cancellation)).rejects.toMatchObject({
+        name: 'LanguageServerMissing',
+      });
+      await expect(
+        s.service.planLsp(
+          { ...input, selection: { ...input.selection, lspServerIds: [] } },
+          s.cancellation,
+        ),
+      ).rejects.toThrow(/not selected/);
+      s.service.sharedConfig.revokeScope(s.service.sharedConfig.sessionScope('session_1'));
+      await expect(s.service.planLsp(input, s.cancellation)).rejects.not.toMatchObject({
+        name: 'LanguageServerMissing',
+      });
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
   async function lspSetup(
     mode = 'normal',
     lsp?: ConstructorParameters<typeof WorkspaceService>[0]['lsp'],
@@ -1979,7 +2068,10 @@ describe('file broker', () => {
         {
           id: 'fixture',
           name: 'Fixture LSP',
-          argv: [process.execPath, 'server.mjs', mode],
+          argv:
+            mode === 'uninstalled'
+              ? [join(temp(), 'node'), 'server.mjs']
+              : [process.execPath, 'server.mjs', mode],
           // The owned Windows transport starts its native Job helper before
           // the real LSP server. These cases test URI scope and read evidence,
           // rather than intentionally timing out during transport startup.

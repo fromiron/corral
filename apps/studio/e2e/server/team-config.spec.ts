@@ -169,7 +169,7 @@ for (const entry of ['editor', 'session'] as const) {
   });
 }
 
-test('shared Outrider settings survive reload and removal is reversible in the editor', async ({
+test('shared Advisor settings survive reload and removal is reversible in the editor', async ({
   page,
   corral,
 }) => {
@@ -179,7 +179,7 @@ test('shared Outrider settings survive reload and removal is reversible in the e
   });
   await page.goto(`${corral.server.url}/corrals/${record.corralId}/edit`);
   await openFlowGraph(page);
-  const add = page.getByRole('button', { name: 'Add shared Outrider', exact: true });
+  const add = page.getByRole('button', { name: 'Add shared Advisor', exact: true });
   await expect(add).toBeVisible();
   await add.click();
   const settings = editorSettings(page);
@@ -192,12 +192,12 @@ test('shared Outrider settings survive reload and removal is reversible in the e
   await expect(page.getByTestId('revisions')).toContainText('Version 2');
 
   await page.reload();
-  const configured = page.getByRole('button', { name: 'Outrider · 1 worker', exact: true });
+  const configured = page.getByRole('button', { name: 'Advisor · 1 worker', exact: true });
   await configured.click();
   await expect(principles).toHaveValue('Ask for the evidence behind the plan.');
   await expect(settings.getByRole('checkbox', { name: 'planner', exact: true })).toBeChecked();
   await expect(settings.getByRole('checkbox', { name: 'writer', exact: true })).not.toBeChecked();
-  await settings.getByRole('button', { name: 'Remove shared Outrider' }).click();
+  await settings.getByRole('button', { name: 'Remove shared Advisor' }).click();
   await expect(add).toBeVisible();
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(configured).toBeVisible();
@@ -215,7 +215,7 @@ test('automatic observation can be saved for one worker and switched off indepen
   });
   await page.goto(`${corral.server.url}/corrals/${record.corralId}/edit`);
   await openFlowGraph(page);
-  await page.getByRole('button', { name: 'Add shared Outrider', exact: true }).click();
+  await page.getByRole('button', { name: 'Add shared Advisor', exact: true }).click();
   const settings = editorSettings(page);
   const toggle = settings.getByRole('checkbox', { name: 'Observe work in progress', exact: true });
   await expect(toggle).not.toBeChecked();
@@ -235,7 +235,7 @@ test('automatic observation can be saved for one worker and switched off indepen
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByTestId('revisions')).toContainText(/2/);
   await page.reload();
-  const configured = page.getByRole('button', { name: 'Outrider · Entire team', exact: true });
+  const configured = page.getByRole('button', { name: 'Advisor · Entire team', exact: true });
   await configured.click();
   await expect(toggle).toBeChecked();
   await expect(requestedReview).toBeChecked();

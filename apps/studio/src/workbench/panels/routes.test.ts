@@ -204,6 +204,25 @@ it('review selectors belong only to the Changes review view and clear when leavi
   ).toEqual({ panel: 'changes', review: true, scope: 'session' });
 });
 
+it.each([{ panel: 'changes', brief: true }, { panel: 'checks' }])(
+  'only keeps valid comparison returns for $panel',
+  (target) => {
+    const compare = {
+      sourceRunIds: ['run_a', 'run_b'],
+      pickedRunIds: ['run_b', 'run_a'],
+      filterQuery: 'x',
+      diffMode: true,
+    };
+    expect(validateSessionSearch({ ...target, compare })).toEqual({ ...target, compare });
+    expect(validateSessionSearch({ ...target, compare: { ...compare, sourceRunIds: [] } })).toEqual(
+      target,
+    );
+    expect(validateSessionSearch({ ...target, panel: 'files', compare })).toEqual({
+      panel: 'files',
+    });
+  },
+);
+
 it('names the Brief inside Changes only, gives way to a review and clears when leaving it', () => {
   const brief = { panel: 'changes' as const, brief: true as const };
   expect(validateSessionSearch(brief)).toEqual(brief);

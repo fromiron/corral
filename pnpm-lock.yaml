@@ -260,6 +260,9 @@ importers:
       '@corral/client':
         specifier: workspace:*
         version: link:../../packages/client
+      '@corral/code-intelligence':
+        specifier: workspace:*
+        version: link:../../packages/code-intelligence
       '@corral/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -477,6 +480,16 @@ importers:
       '@corral/core':
         specifier: workspace:*
         version: link:../core
+
+  packages/code-intelligence:
+    dependencies:
+      '@corral/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+    devDependencies:
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
 
   packages/contracts:
     dependencies:

@@ -1491,6 +1491,60 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
       PRIMARY KEY (session_id, message_id)
     );`,
   },
+  {
+    name: '0099_experience_candidate_states',
+    sql: `CREATE TABLE IF NOT EXISTS experience_candidate_states (
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      candidate_id TEXT NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('active','dismissed')),
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY(project_id,candidate_id)
+    ) STRICT;
+    CREATE TRIGGER IF NOT EXISTS erase_project_experience AFTER UPDATE OF deleted_at ON projects
+    WHEN NEW.deleted_at IS NOT NULL
+    BEGIN DELETE FROM experience_candidate_states WHERE project_id=NEW.id; END;`,
+  },
+  {
+    name: '0100_structural_scans',
+    sql: `CREATE TABLE IF NOT EXISTS structural_scans (
+      id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+      run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+      binding_id TEXT NOT NULL, generation INTEGER NOT NULL,
+      base_tree TEXT NOT NULL, head_tree TEXT NOT NULL, parser TEXT NOT NULL,
+      state TEXT NOT NULL CHECK(state IN ('waiting','running','done','skipped')),
+      attempt INTEGER NOT NULL DEFAULT 0,
+      result_json TEXT CHECK(result_json IS NULL OR json_valid(result_json)),
+      UNIQUE(session_id,binding_id,generation,base_tree,head_tree,parser)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS structural_scans_waiting ON structural_scans(state) WHERE state='waiting';`,
+  },
+  {
+    name: '0101_session_recalls',
+    sql: `CREATE TABLE IF NOT EXISTS session_recalls (
+    id INTEGER PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+    run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    source TEXT NOT NULL CHECK(source IN ('answer','summary','meeting')),
+    scope_hash TEXT NOT NULL,
+    through_run_id TEXT REFERENCES runs(id) ON DELETE CASCADE,
+    source_hash TEXT NOT NULL,excerpt TEXT NOT NULL,normalized TEXT NOT NULL,
+    UNIQUE(run_id,source,scope_hash)
+   ) STRICT;
+   CREATE INDEX IF NOT EXISTS session_recalls_by_project ON session_recalls(project_id,session_id);
+   CREATE VIRTUAL TABLE IF NOT EXISTS session_recalls_fts USING fts5(normalized,content='session_recalls',content_rowid='id',tokenize='trigram');
+   CREATE TRIGGER IF NOT EXISTS index_session_recalls AFTER INSERT ON session_recalls
+   BEGIN INSERT INTO session_recalls_fts(rowid,normalized) VALUES(new.id,new.normalized); END;
+   CREATE TRIGGER IF NOT EXISTS unindex_session_recalls AFTER DELETE ON session_recalls
+   BEGIN INSERT INTO session_recalls_fts(session_recalls_fts,rowid,normalized) VALUES('delete',old.id,old.normalized); END;
+   CREATE TRIGGER IF NOT EXISTS archive_session_recalls AFTER UPDATE OF archived_at,project_id ON work_sessions
+   WHEN NEW.archived_at IS NOT NULL OR NEW.project_id<>OLD.project_id
+   BEGIN DELETE FROM session_recalls WHERE session_id=NEW.id; END;
+   CREATE TRIGGER IF NOT EXISTS erase_project_recalls AFTER UPDATE OF deleted_at,archived_at ON projects
+   WHEN NEW.deleted_at IS NOT NULL OR NEW.archived_at IS NOT NULL
+   BEGIN DELETE FROM session_recalls WHERE project_id=NEW.id; END;`,
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

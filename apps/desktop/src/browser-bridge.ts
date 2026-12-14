@@ -3,6 +3,7 @@
 // shape; main validates every argument again. Types only: the studio may import them.
 
 import type { PreviewControlState } from '../../../packages/contracts/src/preview-control.ts';
+import type { ProofAuthSelection } from '../../../packages/contracts/src/proof-auth.ts';
 import type { AnnotationMaterial } from './annotate-bridge.ts';
 import type {
   CertificateReason,
@@ -157,6 +158,11 @@ export interface BrowserStill {
 }
 
 export interface BrowserBridge {
+  saveProofAuth?(
+    tabId: string,
+    selection: ProofAuthSelection,
+    expectedEpoch?: number,
+  ): Promise<void>;
   previewControlStatus?(tabId: string): Promise<PreviewControlState | null>;
   previewControl?(
     tabId: string,

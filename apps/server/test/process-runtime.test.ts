@@ -146,7 +146,7 @@ describe('owned command runtime (real OS processes)', () => {
     },
     30000,
   );
-  it.skipIf(!['win32', 'linux'].includes(process.platform))(
+  it.skipIf(!['win32', 'linux', 'darwin'].includes(process.platform))(
     'attests an established connection to this exact job and refuses foreign or stale endpoints',
     async () => {
       const directory = await folder();
@@ -410,4 +410,50 @@ describe('owned command runtime (real OS processes)', () => {
     },
     25000,
   );
+});
+
+it('requires a live Darwin service process group and both ends of the accepted loopback socket', async () => {
+  const { attestDarwinSocket } = await import('../src/processes/connection-owner.ts');
+  let active = true;
+  const probe = (rows: string) =>
+    attestDarwinSocket(
+      120,
+      8080,
+      54321,
+      () => active,
+      async () => rows,
+    );
+  const owned = 'p123\ng120\nf4\nn127.0.0.1:8080->127.0.0.1:54321\n';
+  expect(await probe(owned)).toBe(true);
+  for (const rows of [
+    owned.replace('g120', 'g121'),
+    owned.replace('54321', '54322'),
+    owned.replace('8080', '8081'),
+    owned.replace('127.0.0.1', '127.0.0.2'),
+    'p123\ng120\nf4\nn*:8080\np44\ng44\nf4\nn127.0.0.1:8080->127.0.0.1:54321\n',
+  ])
+    expect(await probe(rows)).toBe(false);
+  expect(
+    await attestDarwinSocket(
+      120,
+      8080,
+      54321,
+      () => active,
+      async () => {
+        throw new Error('no tool');
+      },
+    ),
+  ).toBe(false);
+  expect(
+    await attestDarwinSocket(
+      120,
+      8080,
+      54321,
+      () => active,
+      async () => {
+        active = false;
+        return owned;
+      },
+    ),
+  ).toBe(false);
 });

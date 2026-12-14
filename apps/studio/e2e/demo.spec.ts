@@ -208,10 +208,10 @@ test('the guide can pause at round 2 so a visitor has time to steer at normal sp
   const arm = step(page, 'steer').getByLabel('Pause the run when the round 2 Writer starts');
   await arm.check();
   await startTestRun(page);
-  // The guide pauses through the normal run command, and points Reins at the round 2 Writer.
+  // The guide pauses through the normal run command, and points Run controls at the round 2 Writer.
   await expect(page.getByTestId('run-status')).toContainText('Paused', { timeout: 20_000 });
   await expect(arm).toHaveCount(0);
-  const reins = page.getByRole('region', { name: /^Reins · / });
+  const reins = page.getByRole('region', { name: /^Run controls · / });
   const writers = cardsOf(page, 'Writer');
   const round2 = await writers.filter({ hasText: 'Round 2' }).getAttribute('data-execution-id');
   await expect(reins).toContainText(`execution ${round2}`);

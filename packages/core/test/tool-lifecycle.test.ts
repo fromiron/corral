@@ -1,5 +1,6 @@
 import type { AgentHost, AgentSettlement, ToolOutcome } from '@corral/contracts';
 import { FakeClock, Gate, linearCorral, SequentialIdFactory } from '@corral/testkit';
+import { utf8ToBytes } from '@noble/hashes/utils.js';
 import { expect, it, vi } from 'vitest';
 import {
   Coordinator,
@@ -135,6 +136,154 @@ it('admits only safe read_file pages without adding range arguments to other too
     await waitForProjection(s.transport, s.runId, (p) => p.status === 'failed');
   }
 });
+it('checks each batch item, preserves partial failures and records only successful file reads', async () => {
+  const done = new Gate();
+  const started = new Gate();
+  let host!: AgentHost;
+  const store = new InMemoryRunStore();
+  const coordinator = new Coordinator({
+    store,
+    clock: new FakeClock(),
+    ids: new SequentialIdFactory(),
+    files: {
+      available: () => true,
+      execute: async (input, _cancel, grant) => {
+        if (input.args.path === 'missing') throw new ToolRefusal('TARGET_NOT_FOUND', 'missing');
+        grant?.();
+        return {
+          path: input.args.path,
+          sha256: 'a'.repeat(64),
+          text: '💡'.repeat(Number(input.args.limit)),
+          offset: 0,
+          nextOffset: input.args.limit,
+        };
+      },
+    },
+    agents: {
+      start: async (_input, h) => {
+        host = h;
+        started.open();
+        return {
+          cancel: async () => done.open(),
+          waitForSettlement: async () => {
+            await done.wait();
+            return { outcome: 'failed' as const };
+          },
+        };
+      },
+    },
+  });
+  const definition = linearCorral(['writer']);
+  definition.roles[0]!.allowedWorkTools = ['read_file', 'read_batch'];
+  const { runId } = coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'batch',
+    mode: 'mock',
+    definition,
+  });
+  if (!runId) throw new Error('batch role refused');
+  await started.wait();
+  try {
+    const invoke = (items: unknown[]) => host.invokeTool({ name: 'read_batch', args: { items } });
+    expect(await invoke(Array.from({ length: 9 }, () => ({ path: 'a' })))).toMatchObject({
+      ok: false,
+      error: { code: 'SCHEMA_INVALID' },
+    });
+    expect(await invoke([{ path: 'a', text: 'overwrite' }])).toMatchObject({ ok: false });
+    const reply = await invoke([{ path: 'a' }, { path: 'missing' }, { query: 'a' }, { path: 'b' }]);
+    expect(reply).toMatchObject({
+      ok: true,
+      result: {
+        items: [
+          { ok: true, nextOffset: 1024 },
+          { ok: false, code: 'TARGET_NOT_FOUND' },
+          { ok: false, code: 'CAPABILITY_DENIED' },
+          { ok: true, nextOffset: 1024 },
+        ],
+      },
+    });
+    if (!reply.ok) throw Error('not readable');
+    const events = store.readEvents(runId, 0);
+    expect(
+      events.filter((e) => e.type === 'tool.authorized' && e.payload.target.tool === 'read_file'),
+    ).toHaveLength(2);
+    expect(
+      events.some((e) => e.type === 'tool.authorized' && e.payload.target.tool === 'list_files'),
+    ).toBe(false);
+    const big = await invoke(Array.from({ length: 8 }, (_, i) => ({ path: 'file' + i })));
+    expect(big.ok).toBe(true);
+    expect(utf8ToBytes(JSON.stringify(big)).length).toBeLessThanOrEqual(65536);
+  } finally {
+    done.open();
+  }
+});
+
+it('cancels an active batch page before it can deliver or start another item', async () => {
+  const started = new Gate(),
+    finished = new Gate(),
+    done = new Gate();
+  const clock = new FakeClock(),
+    store = new InMemoryRunStore();
+  const paths: unknown[] = [];
+  let pending!: Promise<ToolOutcome>;
+  const coordinator = new Coordinator({
+    store,
+    clock,
+    timers: clock,
+    ids: new SequentialIdFactory(),
+    files: {
+      available: () => true,
+      execute: async (input, cancel) => {
+        paths.push(input.args.path);
+        started.open();
+        cancel.onCancel(() => finished.open());
+        await finished.wait();
+        return { path: input.args.path, text: 'late' };
+      },
+    },
+    agents: {
+      start: async (_input, host) => {
+        pending = host.invokeTool({
+          name: 'read_batch',
+          args: { items: [{ path: 'a' }, { path: 'b' }] },
+        });
+        return {
+          cancel: async () => done.open(),
+          waitForSettlement: async () => {
+            await done.wait();
+            return { outcome: 'cancelled' as const };
+          },
+        };
+      },
+    },
+  });
+  const definition = linearCorral(['writer']);
+  definition.roles[0]!.allowedWorkTools = ['read_file', 'read_batch'];
+  const { runId } = coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'batch_cancel',
+    mode: 'mock',
+    definition,
+  });
+  if (!runId) throw Error('batch run refused');
+  await started.wait();
+  await coordinator.submit({
+    schemaVersion: '0.1',
+    runId,
+    commandId: 'cancel',
+    type: 'cancel',
+    payload: { scope: { kind: 'run' }, reason: 'stop' },
+  });
+  expect(await pending).toMatchObject({ ok: false });
+  expect(paths).toEqual(['a']);
+  const final = await waitForProjection(
+    new InProcessTransport(coordinator),
+    runId,
+    (p) => p.status === 'cancelled',
+  );
+  expect(Object.values(final.toolCalls).some((c) => c.resultRef)).toBe(false);
+});
+
 it('large tool results keep a scoped immutable source that can be read in ranges', async () => {
   const s = await setup('normal', 'success', '가🙂'.repeat(6000));
   try {
@@ -356,5 +505,258 @@ it('late success and error cannot settle an already unknown effect a second time
       );
     expect(settlements).toHaveLength(1);
     expect(settlements[0]?.payload).toMatchObject({ outcome: 'unknown' });
+  }
+});
+
+it('omits contextSource when the effective harness restricts read_artifact', async () => {
+  const started = new Gate(),
+    done = new Gate();
+  let host!: AgentHost;
+  const coordinator = new Coordinator({
+    clock: new FakeClock(),
+    ids: new SequentialIdFactory(),
+    files: {
+      available: () => true,
+      execute: async () => ({
+        path: 'source.ts',
+        sha256: 'a'.repeat(64),
+        tag: '1:abcd',
+        offset: 1,
+        nextOffset: null,
+        totalLines: 10,
+        complete: true,
+        text: 'x'.repeat(2000),
+      }),
+    },
+    harnesses: {
+      resolve: () => ({
+        binding: { profileId: 'restricted', revision: 1 },
+        snapshotHash: 'b'.repeat(64),
+        piVersion: '1.3.0',
+        policyRevision: 1,
+        policy: 'trusted-native',
+        resources: [],
+        allowedTools: ['read_file', 'read_hashline', 'write_artifact', 'submit_result'],
+        tools: ['read_file', 'read_hashline', 'write_artifact', 'submit_result'].map((name) => ({
+          source: 'corral' as const,
+          name,
+          schemaHash: 'a'.repeat(64),
+          exposure: 'direct' as const,
+          sideEffect: 'none' as const,
+        })),
+        diagnostics: [],
+      }),
+    },
+    agents: {
+      start: async (_input, value) => {
+        host = value;
+        started.open();
+        return {
+          cancel: async () => done.open(),
+          waitForSettlement: async () => {
+            await done.wait();
+            return { outcome: 'cancelled' as const };
+          },
+        };
+      },
+    },
+  });
+  const definition = linearCorral(['reader']);
+  const role = definition.roles[0]!;
+  role.allowedWorkTools = ['read_file', 'write_file'];
+  role.allowedCollaborationTools = ['read_artifact'];
+  role.editingMode = 'hashline';
+  role.harness = { profileId: 'restricted', revision: 1 };
+  const startedRun = coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'start_restricted',
+    definition,
+    mode: 'mock',
+  });
+  const { runId } = startedRun;
+  if (!runId) throw new Error(startedRun.receipt.error?.message ?? 'run refused');
+  await started.wait();
+  try {
+    await host.reportHarness!({
+      ok: true,
+      snapshotHash: 'b'.repeat(64),
+      tools: ['read_file', 'read_hashline', 'write_artifact', 'submit_result'].map((name) => ({
+        source: 'corral' as const,
+        name,
+        schemaHash: 'a'.repeat(64),
+        exposure: 'direct' as const,
+        sideEffect: 'none' as const,
+      })),
+      diagnostics: [],
+    });
+    for (const proposal of [
+      { name: 'read_hashline', args: { path: 'source.ts' } },
+      { name: 'read_file', args: { path: 'source.ts' } },
+    ]) {
+      const auth = await host.authorizeTool(proposal);
+      expect(auth.ok).toBe(true);
+      const exec = await host.executeTool(auth.toolCallId);
+      if (!exec.ok) throw new Error('expected tool execution to succeed');
+      expect(exec.result).not.toHaveProperty('contextSource');
+    }
+  } finally {
+    coordinator.submit({
+      schemaVersion: '0.1',
+      commandId: 'stop_restricted',
+      runId,
+      type: 'cancel',
+      payload: { scope: { kind: 'run' }, reason: 'fixture complete' },
+    });
+    done.open();
+    await waitForProjection(
+      new InProcessTransport(coordinator),
+      runId,
+      (p) => p.status === 'cancelled',
+    );
+  }
+});
+
+it('admits only scoped structural reads and records a single graph authorization', async () => {
+  const clock = new FakeClock(),
+    store = new InMemoryRunStore(),
+    entered = new Gate(),
+    finish = new Gate();
+  let host!: AgentHost;
+  const coordinator = new Coordinator({
+    clock,
+    timers: clock,
+    store,
+    ids: new SequentialIdFactory(),
+    files: {
+      available: () => true,
+      execute: async () => {
+        throw Error('unexpected file edit or read');
+      },
+      async codeGraph(input, _cancel, dispatch) {
+        dispatch();
+        return { provenance: 'structural', items: [{ file: input.query.paths[0], name: 'total' }] };
+      },
+    },
+    agents: {
+      start: async (_input, h) => {
+        host = h;
+        entered.open();
+        return {
+          cancel: async () => finish.open(),
+          waitForSettlement: async () => {
+            await finish.wait();
+            return { outcome: 'failed' as const };
+          },
+        };
+      },
+    },
+  });
+  const definition = linearCorral(['writer']);
+  definition.roles[0]!.allowedWorkTools = ['read_file', 'code_graph'];
+  const { runId } = coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'graph',
+    mode: 'mock',
+    definition,
+  });
+  if (!runId) throw new Error('structural tools rejected');
+  await entered.wait();
+  try {
+    const invoke = (args: Record<string, unknown>) => host.invokeTool({ name: 'code_graph', args });
+    for (const args of [
+      { op: 'outline', paths: ['../file.ts'] },
+      { op: 'outline', paths: ['skills/a/file.ts'] },
+      { op: 'scan', paths: ['a.ts'], fix: true },
+      { op: 'search', paths: ['a.ts'] },
+    ])
+      expect(await invoke(args)).toMatchObject({ ok: false });
+    expect(await invoke({ op: 'calls', paths: ['a.ts'], query: 'total' })).toMatchObject({
+      ok: true,
+      result: { provenance: 'structural', items: [{ name: 'total' }] },
+    });
+    expect(
+      store
+        .readEvents(runId, 0)
+        .filter((e) => e.type === 'tool.authorized')
+        .map((e) => e.payload.target.tool),
+    ).toEqual(['code_graph']);
+  } finally {
+    finish.open();
+  }
+});
+
+it('authorizes recall once and withholds its query and excerpts from durable tool evidence', async () => {
+  const done = new Gate(),
+    ready = new Gate(),
+    store = new InMemoryRunStore();
+  let host!: AgentHost;
+  const recall = vi.fn<NonNullable<import('../src/coordinator.ts').CoordinatorDeps['recall']>>(
+    async (_id, _args, _cancel, grant) => {
+      grant();
+      return {
+        trust: 'untrusted_reference',
+        ranking: 'lexical',
+        hits: [
+          {
+            source: 'answer',
+            sessionId: 'past',
+            runId: 'previous',
+            sourceHash: 'a'.repeat(64),
+            excerpt: 'privateAnswer',
+          },
+        ],
+      };
+    },
+  );
+  const coordinator = new Coordinator({
+    store,
+    clock: new FakeClock(),
+    ids: new SequentialIdFactory(),
+    recall,
+    agents: {
+      async start(_input, h) {
+        host = h;
+        ready.open();
+        return {
+          cancel: async () => done.open(),
+          waitForSettlement: async () => {
+            await done.wait();
+            return { outcome: 'failed' as const };
+          },
+        };
+      },
+    },
+  });
+  const definition = linearCorral(['writer']);
+  definition.roles[0]!.allowedWorkTools = ['recall'];
+  const { runId } = coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'recall',
+    mode: 'mock',
+    definition,
+    sessionId: 'current',
+  });
+  expect(runId).toBeTruthy();
+  if (!runId) throw Error('recall role rejected');
+  await ready.wait();
+  try {
+    const invoke = (args: Record<string, unknown>) => host.invokeTool({ name: 'recall', args });
+    expect(await invoke({ query: 'hiddenQuery', projectId: 'other' })).toMatchObject({
+      ok: false,
+      error: { code: 'SCHEMA_INVALID' },
+    });
+    const response = await invoke({ query: 'hiddenQuery' });
+    expect(response).toMatchObject({ ok: true, result: { hits: [{ excerpt: 'privateAnswer' }] } });
+    expect(recall).toHaveBeenCalledTimes(1);
+    const events = store.readEvents(runId, 0);
+    expect(
+      events.filter((e) => e.type === 'tool.authorized').map((e) => e.payload.target.tool),
+    ).toEqual(['recall']);
+    const artifact = store.getArtifactText(runId, 'result_' + response.toolCallId);
+    expect(artifact).toContain('previous');
+    for (const secret of ['privateAnswer', 'hiddenQuery'])
+      expect(JSON.stringify([events, artifact])).not.toContain(secret);
+  } finally {
+    done.open();
   }
 });

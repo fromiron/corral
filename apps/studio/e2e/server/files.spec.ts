@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   closePanel,
   closeSettings,
+  newConversation,
   openConversationDetails,
   openFolderSettings,
   openLibraryTeams,
@@ -165,6 +166,9 @@ test('a session works in its own copy, and its changes are reviewed and checked'
       name: /^notes\/team_writer_role\.md · Added/,
     });
     await expect(changedFile).toBeVisible();
+    const actions = card.getByTestId('run-result');
+    await expect(actions.getByRole('button', { name: 'Inspect failure' })).toBeVisible();
+    await expect(actions.getByRole('button', { name: 'Trace', exact: true })).toHaveCount(0);
 
     // With a worktree the Changes view opens on the Brief (workbench.md: "변경 화면은 대화에
     // Worktree가 있으면 브리프 보기로"), and the review is one tab away.
@@ -345,5 +349,131 @@ test('a session works in its own copy, and its changes are reviewed and checked'
   } finally {
     rmSync(original, { recursive: true, force: true });
     rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test.describe('single conversation results', () => {
+  test.use({ live: true, codexLogin: true });
+  test('Trace and Brief keep the unsent request in the original conversation', async ({
+    page,
+    corral,
+  }) => {
+    const original = gitRepo();
+    try {
+      corral.fake?.replyText('No changes required.');
+      await corral.open('/');
+      const sessionId = await page.evaluate(async (path) => {
+        const { csrfToken } = await (await fetch('/api/v1/session')).json();
+        const send = async (route: string, body: unknown, method = 'POST') => {
+          const response = await fetch('/api/v1' + route, {
+            method,
+            headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
+            body: JSON.stringify(body),
+          });
+          if (!response.ok) throw new Error(`fixture ${route}: ${response.status}`);
+          return response.json();
+        };
+        await send('/projects/default/workspace', { path }, 'PUT');
+        const { session } = await send('/sessions', { projectId: 'default', title: 'Review' });
+        await send(`/sessions/${session.sessionId}/worktree`, {});
+        await send('/runs/auto', {
+          schemaVersion: '0.1',
+          commandId: 'result_trace',
+          sessionId: session.sessionId,
+          brief: 'Review the notes.',
+          choice: { modelProfile: 'model-a' },
+          team: 'none',
+          mode: 'live',
+        });
+        return session.sessionId;
+      }, original);
+      await page.goto(`${corral.server.url}/sessions/${sessionId}`);
+      const result = page.getByTestId('chat-timeline').getByTestId('run-result');
+      await result.getByTestId('run-result-line').click();
+      const composer = requestBox(page);
+      const draft = 'Keep this draft while inspecting the result.';
+      await composer.fill(draft);
+      const trace = result.getByRole('button', { name: 'Trace', exact: true });
+      await expect(trace).toBeVisible();
+      await trace.press('Enter');
+      await expect(page.getByTestId('trace-context')).toBeVisible();
+      await page.getByRole('banner').getByRole('button', { name: 'Chat', exact: true }).click();
+      await expect(composer).toHaveValue(draft);
+      await page.setViewportSize({ width: 720, height: 800 });
+      const brief = result.getByRole('button', { name: 'Open Brief', exact: true });
+      await brief.click();
+      await expect(page.getByTestId('proof-brief')).toBeVisible();
+      await expect(page.getByRole('link', { name: 'Back to comparison' })).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('proof-brief')).toBeHidden();
+      await expect(composer).toHaveValue(draft);
+      await expect(brief).toBeFocused();
+    } finally {
+      rmSync(original, { recursive: true, force: true });
+    }
+  });
+});
+
+test('the composer can include uncommitted changes and keeps the request on an unsafe checkout', async ({
+  page,
+  corral,
+}) => {
+  const original = gitRepo();
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: original, encoding: 'utf8' });
+  try {
+    writeFileSync(join(original, 'README.md'), 'staged\n');
+    git('add', 'README.md');
+    writeFileSync(join(original, 'README.md'), 'work in progress\n');
+    writeFileSync(join(original, 'new.txt'), 'unstaged\n');
+    git('add', '-N', 'new.txt');
+    await corral.open('/projects/default');
+    const folder = await openFolderSettings(page);
+    await folder.getByLabel('Path on this computer').fill(original);
+    await folder.getByRole('button', { name: 'Link folder' }).click();
+    await expect(folder.getByRole('button', { name: 'Save checks' })).toBeVisible();
+    await closeSettings(page);
+    await newConversation(page);
+    const picker = page.getByRole('combobox', { name: 'Base branch', exact: true });
+    await expect(picker).toContainText('Source HEAD');
+    await picker.click();
+    await page
+      .getByRole('option', { name: 'Source HEAD + uncommitted changes', exact: true })
+      .click();
+    const text = 'Check the draft';
+    const denied = page.waitForResponse(
+      (response) => response.request().method() === 'POST' && response.url().endsWith('/worktree'),
+    );
+    await requestBox(page).fill(text);
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    const refusal = await denied;
+    expect(refusal.status()).toBe(403);
+    expect(await refusal.json()).toMatchObject({
+      error: { code: 'CAPABILITY_DENIED', reason: 'intent_to_add' },
+    });
+    await expect(page.getByText(/git add -N/)).toBeVisible();
+    await expect(requestBox(page)).toHaveValue(text);
+    await expect(picker).toContainText('uncommitted changes');
+    expect(corral.server.coordinator.listRuns()).toHaveLength(0);
+    git('add', 'new.txt');
+    const made = page.waitForResponse(
+      (response) => response.request().method() === 'POST' && response.url().endsWith('/worktree'),
+    );
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    expect((await made).status()).toBe(201);
+    const path = git('worktree', 'list', '--porcelain')
+      .split('\n')
+      .filter((line) => line.startsWith('worktree '))[1]!
+      .slice(9);
+    expect(readFileSync(join(path, 'README.md'), 'utf8')).toBe('work in progress\n');
+    expect(execFileSync('git', ['show', ':README.md'], { cwd: path, encoding: 'utf8' })).toBe(
+      'staged\n',
+    );
+    expect(readFileSync(join(original, 'README.md'), 'utf8')).toBe('work in progress\n');
+    await expect.poll(() => corral.server.coordinator.listRuns().length).toBe(1);
+    expect(corral.errors).toEqual([
+      'Failed to load resource: the server responded with a status of 403 (Forbidden)',
+    ]);
+  } finally {
+    rmSync(original, { recursive: true, force: true });
   }
 });

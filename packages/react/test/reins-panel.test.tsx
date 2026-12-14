@@ -263,7 +263,7 @@ describe('ReinsPanel', () => {
         />
       </IntlProvider>,
     );
-    const heading = screen.getByRole('heading', { name: 'Reins · Writer' });
+    const heading = screen.getByRole('heading', { name: 'Run controls · Writer' });
     const row = heading.parentElement?.parentElement as HTMLElement;
     const chips = [...row.querySelectorAll('[data-reins-chip]')];
     expect(chips.map((chip) => chip.textContent)).toEqual([
@@ -310,10 +310,7 @@ describe('ReinsPanel', () => {
       </IntlProvider>,
     );
     expect(screen.queryByLabelText('Instruction')).not.toBeInTheDocument();
-    // The only button is the title's explanation icon: no settings stand in for a target.
-    expect(
-      [...container.querySelectorAll('button')].map((button) => button.dataset.termHint),
-    ).toEqual(['reins']);
+    expect(container.querySelectorAll('button')).toHaveLength(0);
   });
   it('compact instruction entry keeps its target and input without empty activity explanations', () => {
     render(
@@ -438,9 +435,7 @@ describe('ReinsPanel', () => {
     expect(steer).not.toHaveBeenCalled();
   });
 
-  // features/execution-monitor.md: the area is titled by its name, Reins, and its target, with
-  // the name's explanation icon (features/term-hints.md) right after the title, outside it.
-  it.each([false, true])('titles the area Reins and its target (compact %s)', (compact) => {
+  it.each([false, true])('titles the area Run controls and its target (compact %s)', (compact) => {
     const { container } = render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
         <ReinsPanel
@@ -450,26 +445,19 @@ describe('ReinsPanel', () => {
         />
       </IntlProvider>,
     );
-    expect(screen.getByRole('region', { name: 'Reins · Writer' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Run controls · Writer' })).toBeInTheDocument();
     const heading = screen.getByRole('heading', { level: 2 });
-    expect(heading).toHaveAccessibleName('Reins · Writer');
+    expect(heading).toHaveAccessibleName('Run controls · Writer');
     expect(heading.querySelector('[data-term-hint]')).toBeNull();
-    const icon = screen.getByRole('button', { name: 'About Reins' });
-    expect(icon).toHaveAccessibleDescription(messages.Terms.reins.meaning);
-    expect(icon).toHaveAttribute('data-term-hint', 'reins');
-    // Directly after the title, on a line of their own that does not wrap.
-    expect(heading.nextElementSibling).toBe(icon);
-    expect(heading.parentElement).toHaveClass('flex-nowrap');
+    expect(container.querySelector('[data-term-hint]')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'About Run controls' })).toBeNull();
     // The name is said once; the verbs keep their plain words.
-    expect(container.textContent?.match(/Reins/g)).toHaveLength(1);
+    expect(container.textContent?.match(/Run controls/g)).toHaveLength(1);
     expect(screen.getByLabelText(messages.Reins.instruction)).toBeInTheDocument();
   });
 
-  // features/term-hints.md: a title that runs to two lines keeps its icon on the first line, at
-  // the height it has on one line. The row sets the heading's line height, and the icon is
-  // centred on that one line from the row's top, not on the whole title.
   it.each([false, true])(
-    'keeps the icon on the first line of a long title (compact %s)',
+    'includes the full role in a long title without an info icon (compact %s)',
     (compact) => {
       const long = 'Implementation reviewer for the release candidate branch';
       render(
@@ -482,17 +470,15 @@ describe('ReinsPanel', () => {
         </IntlProvider>,
       );
       const heading = screen.getByRole('heading', { level: 2 });
-      const icon = screen.getByRole('button', { name: 'About Reins' });
-      expect(heading.nextElementSibling).toBe(icon);
-      const row = heading.parentElement as HTMLElement;
-      expect(row).toHaveClass('items-start', 'text-subtitle');
-      expect(row).not.toHaveClass('items-center');
-      expect(icon).toHaveClass('my-[calc((1lh-1.5rem)/2)]');
-      expect(icon).not.toHaveClass('-my-1');
+      expect(heading).toHaveAccessibleName(`Run controls · ${long}`);
+      expect(screen.getByRole('region', { name: `Run controls · ${long}` })).toContainElement(
+        heading,
+      );
+      expect(screen.queryByRole('button', { name: 'About Run controls' })).toBeNull();
     },
   );
 
-  it('puts the delivery and scope chips after the icon in the compact form', () => {
+  it('puts the delivery and scope chips after the title in the compact form', () => {
     render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
         <ReinsPanel
@@ -502,24 +488,24 @@ describe('ReinsPanel', () => {
         />
       </IntlProvider>,
     );
-    const icon = screen.getByRole('button', { name: 'About Reins' });
+    const heading = screen.getByRole('heading', { name: 'Run controls · Writer' });
     const chips = [...document.querySelectorAll('[data-reins-chip]')];
     expect(chips).toHaveLength(2);
     for (const chip of chips)
-      expect(icon.compareDocumentPosition(chip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(heading.compareDocumentPosition(chip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('titles the area Reins alone when nothing is chosen yet, with its icon', () => {
+  it('titles the area Run controls alone when nothing is chosen yet, without an icon', () => {
     const { container } = render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
         <ReinsPanel session={fakeSession()} target={null} />
       </IntlProvider>,
     );
-    expect(screen.getByRole('region', { name: 'Reins' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Run controls' })).toBeInTheDocument();
     const heading = screen.getByRole('heading', { level: 2 });
-    expect(heading).toHaveAccessibleName('Reins');
-    expect(heading.nextElementSibling).toBe(screen.getByRole('button', { name: 'About Reins' }));
-    expect(container.textContent?.match(/Reins/g)).toHaveLength(1);
+    expect(heading).toHaveAccessibleName('Run controls');
+    expect(container.querySelector('[data-term-hint]')).toBeNull();
+    expect(container.textContent?.match(/Run controls/g)).toHaveLength(1);
   });
 
   it('keeps the instruction field the control the run page focuses on opening the area', () => {
@@ -532,8 +518,8 @@ describe('ReinsPanel', () => {
         />
       </IntlProvider>,
     );
-    // RunPage focuses the area's first enabled field: the instruction, never the icon.
-    const pane = screen.getByRole('region', { name: 'Reins · Writer' });
+    // RunPage focuses the area's first enabled field: the instruction.
+    const pane = screen.getByRole('region', { name: 'Run controls · Writer' });
     expect(pane.querySelector('textarea:not([disabled])')).toBe(
       screen.getByLabelText(messages.Reins.instruction),
     );

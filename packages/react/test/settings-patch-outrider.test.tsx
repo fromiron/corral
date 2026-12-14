@@ -37,10 +37,10 @@ vi.mock('../src/components/index.ts', async (original) => ({
 
 afterEach(cleanup);
 
-// A conversation's own Outrider has no name of its own: the settings change's node choice calls
+// A conversation's own Advisor has no name of its own: the settings change's node choice calls
 // it by the one word, never by the name stored for the model (features/advisor.md, 보이는 곳).
 it.each(['en', 'ko'] as const)(
-  'names the conversation’s Outrider by the one word among the nodes a change can target (%s)',
+  'names the conversation’s Advisor by the one word among the nodes a change can target (%s)',
   async (locale) => {
     const text = locale === 'ko' ? ko : en;
     render(
@@ -59,6 +59,6 @@ it.each(['en', 'ko'] as const)(
     expect(outrider?.textContent).toBe(
       `${text.Advice.advisor} · ${advisorNodeId({ session: true })}`,
     );
-    expect(options.map((option) => option.textContent).join('\n')).not.toContain('Advisor');
+    expect(options.map((option) => option.textContent).join('\n')).not.toContain('Stored observer');
   },
 );

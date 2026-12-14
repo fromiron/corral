@@ -1,7 +1,7 @@
 ---
 name: writer
 description: "Turns supplied material into a document for a named reader, using only what the material supports. Use for reports, guides, summaries and change descriptions."
-tools: Read, Glob, Grep
+tools: Read, Glob, Grep, code_graph
 skills:
   - plain-prose
   - doc-writing

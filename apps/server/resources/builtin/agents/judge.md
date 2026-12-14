@@ -1,7 +1,7 @@
 ---
 name: judge
 description: "Weighs several independent answers to one task against fixed criteria and writes the single result. Use to choose between and merge parallel attempts or parallel reports."
-tools: Read, Glob, Grep
+tools: Read, Glob, Grep, code_graph
 skills:
   - pick-and-graft
   - plain-prose

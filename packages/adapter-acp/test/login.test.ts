@@ -26,7 +26,7 @@ describe('loginAcpAgent', () => {
   it('authenticates with the advertised method and hands the address on, without a prompt', async () => {
     const file = logFile();
     const login = await loginAcpAgent(
-      { id: 'fixture', command: fixture },
+      { id: 'fixture', command: fixture, protocolPreference: 'v1' },
       {
         environment: [
           { name: 'ACP_FIXTURE_LOG', value: file },
@@ -52,7 +52,7 @@ describe('loginAcpAgent', () => {
     const file = logFile();
     expect(
       await loginAcpAgent(
-        { id: 'fixture', command: fixture },
+        { id: 'fixture', command: fixture, protocolPreference: 'v1' },
         { environment: [{ name: 'ACP_FIXTURE_LOG', value: file }] },
       ),
     ).toEqual({ status: 'no_method' });

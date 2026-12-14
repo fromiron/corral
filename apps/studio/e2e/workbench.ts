@@ -144,18 +144,23 @@ export async function newConversationFromSidebar(page: Page) {
   await expect(page).toHaveURL(/\/sessions\/session_/);
 }
 
-/**
- * Opens a project's workspace: the named project, else the open one, from the top bar's path
- * (its project item is the menu that changes projects; its current entry goes home). A screen
- * outside any project names itself there instead, so the named project opens from the sidebar.
- */
+/** The grouped strip leaves project navigation to the sidebar. Other paths have a picker. */
 export async function openProject(page: Page, name?: string) {
   const switcher = page
     .getByRole('navigation', { name: 'Current location', exact: true })
     .getByRole('button', { name: /^Switch project: / });
-  if (name && !(await switcher.isVisible()))
-    await page.getByTestId('app-sidebar').getByRole('link', { name, exact: true }).first().click();
-  else {
+  if (!(await switcher.isVisible())) {
+    const sidebar = page.getByTestId('app-sidebar');
+    const project = name
+      ? sidebar.getByRole('link', { name, exact: true }).first()
+      : sidebar
+          .locator('[data-sidebar-index]')
+          .filter({
+            has: page.locator('[data-session-row] a[aria-current="page"]'),
+          })
+          .locator('a[data-project-row]');
+    await project.click();
+  } else {
     await switcher.click();
     await (name
       ? page.getByRole('menuitemradio', { name, exact: true })
@@ -703,11 +708,11 @@ export async function openActivity(page: Page) {
 }
 
 /**
- * The run controls of the open activity bar, named Reins: on the bar's line when it has nothing
+ * The run controls of the open activity bar, named Run controls: on the bar's line when it has nothing
  * else to say, else the panel's last row.
  */
 export const runControls = (page: Page) =>
-  activityBar(page).getByRole('region', { name: 'Reins', exact: true });
+  activityBar(page).getByRole('region', { name: 'Run controls', exact: true });
 
 // The same Stop control stays in the panel header, whether or not the request box has a draft.
 export const sendPlaceStop = (page: Page) => page.getByTestId('composer-stop');

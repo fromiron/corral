@@ -11,8 +11,8 @@ export class CheckOutput {
 
   private readonly digest = createHash('sha256');
   private bytes = 0;
-  private head = '';
-  private tail = '';
+  private readonly head = Buffer.alloc(16384);
+  private readonly tail = Buffer.alloc(16384);
   private keptBytes = 0;
   private truncated = false;
   private readonly streams = new Map<
@@ -60,13 +60,12 @@ export class CheckOutput {
     for (const secret of this.secrets) raw = raw.split(secret).join('[redacted]');
     const text = redactToolText(raw, this.paths);
     const bytes = Buffer.from(text);
-    const headRemaining = Math.max(0, 16384 - Buffer.byteLength(this.head));
-    this.head += bytes.subarray(0, headRemaining).toString('utf8');
-    const rest = bytes.subarray(headRemaining);
-    if (rest.length)
-      this.tail = Buffer.concat([Buffer.from(this.tail), rest])
-        .subarray(-16384)
-        .toString('utf8');
+    const offset = Math.min(this.keptBytes, this.head.length);
+    const copied = bytes.copy(this.head, offset);
+    const from = Math.max(copied, bytes.length - this.tail.length);
+    const start = Math.max(0, this.keptBytes + from - this.head.length) % this.tail.length;
+    const end = bytes.copy(this.tail, start, from) + from;
+    if (end < bytes.length) bytes.copy(this.tail, 0, end);
     this.keptBytes += bytes.length;
     if (this.keptBytes > 32768) this.truncated = true;
   }
@@ -79,10 +78,25 @@ export class CheckOutput {
     return this.snapshot();
   }
 
+  private retainedText() {
+    const kept = Math.min(this.keptBytes, this.head.length);
+    const rest = this.keptBytes - kept;
+    if (rest <= this.tail.length)
+      return Buffer.concat([this.head.subarray(0, kept), this.tail.subarray(0, rest)]).toString(
+        'utf8',
+      );
+    const at = rest % this.tail.length;
+    const tail = Buffer.concat([this.tail.subarray(at), this.tail.subarray(0, at)]);
+    let start = 0;
+    while ((tail.readUInt8(start) & 0xc0) === 0x80) start++;
+    const head = new StringDecoder('utf8').write(this.head);
+    return `${head}\n[output omitted]\n${tail.toString('utf8', start)}`;
+  }
+
   /** Current complete lines, bounded/redacted exactly like the final report. */
   snapshot(): VerificationReport['output'] {
     return {
-      text: this.head + (this.keptBytes > 32768 ? '\n[output omitted]\n' : '') + this.tail,
+      text: this.retainedText(),
       bytes: this.bytes,
       hash: this.digest.copy().digest('hex'),
       truncated: this.truncated,

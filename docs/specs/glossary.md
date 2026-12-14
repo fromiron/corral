@@ -47,7 +47,7 @@ This is the standard that makes screen text, file names and panel names call one
 | This browser's mark that one file's change in one comparison was reviewed | Reviewed / 검토함, Mark reviewed / 검토함 표시 | `changeReviewKey` | 읽음, 승인 (in this sense) |
 | A person's judgment on the whole change | Approve these changes / 이 변경 승인, Mark as needing changes / 수정 필요로 표시 | the decision of `ReviewService` | 검토함, 읽음 (in this sense) |
 | The line above the composer that shows the run state in one line and, expanded, holds roles, plan, pause, resume and stop | Activity bar / 활동 바 | `ActivityBar` | 실행 조작 알약, 한 줄 상태, 진행 중 실행 제어 |
-| The place that handles a run in motion (instructions, pause, resume and stop, and cancelling or restarting an execution) | Reins / 레인즈 | `reins`, message `Reins`, [Reins state contract](features/reins.md) | Run controls / 실행 조작 (as a label), Give instruction / 지시하기 (as the area's title; it is used as the name of the action that opens that area), Steer |
+| The place that handles a run in motion (instructions, pause, resume and stop, and cancelling or restarting an execution) | Run controls / 실행 제어 | `reins`, messages `Reins` and `Terms.reins`, [Run controls](features/reins.md) | Reins / 레인즈, 실행 조작 (as a label), Give instruction / 지시하기 (as the area's title; it is used as the name of the action that opens that area), Steer |
 | The control that ends the whole run | Stop the run / 실행 중지 (Stop / 중지 where the button's space is narrow) | command `cancel` (run scope) | In this sense: 실행 전체 취소, 실행 중단, Cancel whole run. 취소 · Cancel is the name of the control that ends one execution |
 | Choosing the app's color scheme | Appearance / 화면 테마 | `theme` (brightness), `palette` (named theme) | 스킨, 컬러 스킴 |
 | A color scheme Corral ships | Built-in theme / 내장 테마 | `builtin:<id>` | 프리셋, 기본 테마 (kept apart from system, light and dark) |
@@ -64,7 +64,7 @@ This is the standard that makes screen text, file names and panel names call one
 | The switch that collects notes, numbered, in the message box instead of sending them | Collect / 모아 두기 | — | 큐, 쌓기 |
 | The list of locations in check and task output | Problems / 문제 | panel `problems`, slash `/problems` | Diagnostics, 진단 |
 | Items the current intent does not carry | Applies to a new request only / 새 요청에만 적용 | `heldForNew` | 항목별 개별 안내 |
-| A send that rides on the next model request of an execution in progress | Join / 합류 | instruction `delivery: next_request`, intent `steer` | 지시·Instruction in the conversation screen (the Reins area of the run record uses Instruction / 지시), Steer |
+| A send that rides on the next model request of an execution in progress | Join / 합류 | instruction `delivery: next_request`, intent `steer` | 지시·Instruction in the conversation screen (the Run controls area of the run record uses Instruction / 지시), Steer |
 | A send that cuts off the streaming response and rides at once | Interrupt / 끼어들기 | instruction `delivery: interrupt` | 중단 (kept apart from ending a run), 강제 전달 |
 | A send that starts after the execution in progress ends | Next request / 다음 요청 | intent `queue`, item state `queued` | 큐, 예약 |
 | A request saved to start at set times | Schedule / 예약; a run it started is marked Scheduled / 예약 | `schedule`, each firing an occurrence (`ScheduledOccurrence`), [scheduled runs](features/scheduled-runs.md) | 크론, 자동화, 트리거, 예약 실행 (in the settings list) |
@@ -74,8 +74,9 @@ This is the standard that makes screen text, file names and panel names call one
 | The server turning an unread join message into a waiting request | Carried over / 넘겨받음 | `carriedFrom` | 재전송 (kept apart from a person pressing send again) |
 | The response place at the end of the timeline | Needed now / 지금 필요한 것 | `PendingTray` | 대응 필요 알림, 응답 영역 (in the run record) |
 | The state in which a run, an execution or a conversation shows on screen | — (the words are in the table of [Presence](features/presence.md)) | `presence`, message `Presence` | — |
-| A role that watches another role and advises it | Outrider / 아웃라이더 | `invocation: observer`, `advisor` in messages and code | Advisor, Guard, 가드, 감독, 워치독, 리뷰어 (kept apart from a review Decision), 감시자 |
-| What an Outrider says to its target | Advice / 조언 | `advice`, instruction `origin: advice` | 경고, 피드백 |
+| An optional role that watches another role and advises it | Advisor / 어드바이저 | `invocation: observer`, `advisor`, message `Terms.outrider` | Outrider / 아웃라이더, Guard, 가드, 감독, 워치독, 리뷰어 (kept apart from a review Decision), 감시자 |
+| An Advisor that workers can consult on request | Shared Advisor / 공통 어드바이저 | `sharedOutrider`, [Shared Advisor](features/shared-outrider.md) | Shared Outrider / 공통 아웃라이더 |
+| What an Advisor says to its target | Advice / 조언 | `advice`, instruction `origin: advice` | 경고, 피드백 |
 | The severity of advice | Note / 참고, Concern / 우려, Blocker / 중단 권고 | `nit`, `concern`, `blocker` | — |
 | An ACP agent outside Corral that Corral launches to run a role or a conversation, with its own sandbox and approval rules | External agent / 외부 에이전트 | `external_acp`, message `ExternalAgents`, driver `acp`, [ACP adapter](features/acp-adapter.md) | 외부 모델, 서드파티 에이전트, 플러그인 |
 | Who runs a role: Corral or a registered external agent | Run by / 실행 주체 | `Inspector.runBy` | 실행자, 런타임, 엔진 |
@@ -96,19 +97,18 @@ The display name of the default project uses the same localized value in project
 
 ## Coined names
 
-Corral's own names come from one metaphor of horses and fences. The product is the fence where the work is gathered (Corral). A role is fitted with tack (Harness), a run in motion is handled with reins (Reins), and a role can be watched by someone riding alongside (Outrider). The saved composition of roles is the Crew that works there. The isolated copy a run works in is not coined: it is Git's own word, worktree.
+Corral uses the horse metaphor in its brand, logo and slogan. Choose screen names for what people can do or recognize. Use established technical terms such as Git’s worktree. These names also apply to spec prose, packaging descriptions and smoke checks. File names, URLs, message keys and stored identifiers keep their original spellings.
 
-- A coined name goes only on something the product made new. What every tool has (conversation, run, file, result, worktree) is called by its ordinary word.
-- English writes Corral, Harness, Reins, Outrider and Crew in Latin letters with a capital first letter, inside a sentence too. The English plurals are Harnesses, Outriders and Crews; Reins does not change form. Worktree is an ordinary word: it is capitalized only where a sentence or a label starts (Worktree, Worktrees) and is lowercase inside a sentence (Make a worktree).
-- Korean writes the names in the common loanword spelling: 하네스, 레인즈, 아웃라이더, 크루 and 워크트리. Korean has no plural form for them. This holds for Korean screens and Korean user documents (README.ko.md, the Korean guides); Korean specs name the concepts in Latin letters (Harness, Reins, Outrider, Crew, Worktree) and quote a Korean screen label as the screen shows it.
+- English labels are Crew, Harness, Worktree, Advisor, Run controls and Brief. Write Crew, Harness, Advisor and Brief with capitals in sentences too. Their plurals are Crews, Harnesses, Advisors and Briefs. Write worktree and run controls in lowercase in ordinary prose.
+- Korean screens and user guides use 크루, 하네스, 워크트리, 어드바이저, 실행 제어 and 브리프, with no plural suffix. Korean specs can use the English names for concepts and quote Korean labels as displayed.
 - The product name Corral is written in Latin letters in both languages and means only the product. A saved composition of roles is never called Corral or 코랄.
-- Korean particles follow the final sound of the name. The product name Corral ends in ㄹ ("Corral이", "Corral은", "Corral을", "Corral로"); 크루, 워크트리, 하네스, 레인즈 and 아웃라이더 end in a vowel ("크루가", "크루를", "크루로", "워크트리가", "워크트리를", "워크트리로", "하네스가", "레인즈를", "아웃라이더는").
+- Korean particles follow the final sound. Corral ends in ㄹ (Corral이, Corral은, Corral을, Corral로). The six Korean labels end in vowels (크루가, 하네스를, 워크트리로, 어드바이저는, 실행 제어를, 브리프가).
 - One concept uses only this one name. Even inside a sentence, do not call it by a paraphrase (작업 방식, 작업 사본, 감독).
 - Words for actions and states stay ordinary words (지시하기, 일시정지, 조언, 반영).
 - Text sent to a model is not subject to screen names. A role's mission text (including the missions in team templates), tool descriptions and refusal reasons from the server use the words the model's tool descriptions use (working copy, 작업 사본) as they are.
-- The meaning of each name shows in the places listed under "Terms with an explanation" below.
+- Use explanations only in the places listed below. Run controls has no info icon.
 - An empty screen has only a one-line title and a first action. That line may use the voice of this metaphor: it calls the product a place or a subject ("Corral이 조용합니다"). There is no second line that explains a feature or suggests what to do.
-- A new coined name is added only within this metaphor, and adding one updates this section and the table above together.
+- Update this section and the table together when adding a name.
 
 ## Terms with an explanation
 
@@ -119,15 +119,13 @@ The word alone does not tell what these names mean in Corral. The screen shows t
 | Crew / 크루 | `Terms.corral` | The Library's Crew tab (tooltip), the Crew choice in the composer's tool line (tooltip) |
 | Execution / 실행 단위 | `Terms.execution` | The title of the execution list in the editor's run pane (icon) |
 | Harness / 하네스 | `Terms.harness` | The title of the Harness settings screen (icon), the Harness label in the editor's Inspector (icon) |
-| Reins / 레인즈 | `Terms.reins` | The label of the control row in the expanded activity bar (icon), the title of the Reins area in the run record and in the editor's run pane (icon) |
 | Worktree / 워크트리 | `Terms.paddock` | The worktree title of the Changes pane (icon; without a worktree, the title of that empty state is the place), the title of the worktree list on the project's Environment tab (icon) |
-| Outrider / 아웃라이더 | `Terms.outrider` | The Outrider button in the composer's tool line (tooltip) |
+| Advisor / 어드바이저 | `Terms.outrider` | The composer’s Advisor button (tooltip). Advice is optional. [Required review / 제출 전 필수 검토](features/shared-outrider.md#제출-전-필수-검토) is set up separately. |
 
-Loop and the editor's other step kinds are not listed here, because the palette shows their meaning beside the name (the palette's Outrider too).
+The editor’s palette explains each step kind, including Loop and Advisor, beside its name. It needs no extra hint.
 
 ## Remaining inconsistencies
 
-- Many specs still write Paddock for the worktree and Corral for the Crew in their prose. Code, URL and message key names keep those words on purpose (the table above), so stored addresses and data stay readable.
 - "Join / 합류" is both a step kind in the editor and a send mode of the composer. The two names appear only on different screens.
 - The following still have several names for one concept or several meanings for one name. When a name is decided, add a row to the table above and remove it from here.
   - Decision: Korean splits into 판정·판단·결정 (the graph's decision node, a review's judgment and an approval's decision are mixed).

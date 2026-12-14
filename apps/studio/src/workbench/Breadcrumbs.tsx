@@ -9,12 +9,13 @@ import {
   MenuTrigger,
   Tooltip,
 } from '@corral/react/components';
-import { ChevronDown } from '@corral/react/icons';
+import { ChevronDown, MessagesSquare } from '@corral/react/icons';
 import { memo, useMemo, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { PresenceMark } from './PresenceMark.tsx';
 import { latestRunsBySession, listedRunPresence } from './sessionList.ts';
 import { bySidebarOrder } from './sessionOrder.ts';
+import { useTopbarLayout } from './TopbarSlot.tsx';
 
 // Each segment of the top bar's path is the menu for its level (project / session), so moving
 // between siblings needs neither the sidebar nor a second row of controls. The path ends at the
@@ -33,7 +34,7 @@ export const SessionMenu = memo(function SessionMenu({
   sessionId,
   title,
   onOpen,
-  iconOnly = false,
+  inline = false,
 }: {
   sessions: readonly ListedSession[];
   runs: readonly RunSummary[];
@@ -41,9 +42,10 @@ export const SessionMenu = memo(function SessionMenu({
   sessionId: string;
   title: string;
   onOpen: (sessionId: string) => void;
-  iconOnly?: boolean;
+  inline?: boolean;
 }) {
   const n = useTranslations('Navigation');
+  const compact = useTopbarLayout().project === 'icon';
   const presenceText = useTranslations('Presence');
   const format = useFormatter();
   const [opened, setOpened] = useState(false);
@@ -63,19 +65,24 @@ export const SessionMenu = memo(function SessionMenu({
         if (open) setOpened(true);
       }}
     >
-      {iconOnly ? (
+      {inline ? (
         <Tooltip content={n('switchSession')}>
           <MenuTrigger
             render={
               <Button
                 variant="ghost"
-                size="icon-compact"
-                className="size-6 shrink-0"
+                size="compact"
+                className="shrink-0 gap-1 px-2"
                 aria-label={n('switchSession')}
               />
             }
           >
-            <ChevronDown className="size-3.5 text-muted-foreground" />
+            <MessagesSquare
+              aria-hidden="true"
+              className={compact ? undefined : 'hidden @max-xl/strip:block'}
+            />
+            {!compact && <span className="@max-xl/strip:hidden">{n('conversation')}</span>}
+            <ChevronDown aria-hidden="true" className="size-3.5" />
           </MenuTrigger>
         </Tooltip>
       ) : (
@@ -131,7 +138,7 @@ export const SessionMenu = memo(function SessionMenu({
       </MenuPopup>
     </Menu>
   );
-  return iconOnly ? (
+  return inline ? (
     menu
   ) : (
     <h2 data-crumb="current" className="flex max-w-64 min-w-0">

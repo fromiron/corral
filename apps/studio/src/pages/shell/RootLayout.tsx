@@ -104,10 +104,10 @@ const setSidebarWidth = (width: string) =>
   changePreferences({ sidebarWidth: Number.parseFloat(width) });
 
 const drawerQuery = '(max-width: 1023px)';
-const labeledMenuQuery = '(min-width: 1344px)';
-function navigationLayout() {
+const wideDesktopQuery = '(min-width: 1344px)';
+function readSidebarLayout() {
   if (matchMedia(drawerQuery).matches) return 'drawer';
-  return matchMedia(labeledMenuQuery).matches ? 'labels' : 'icons';
+  return matchMedia(wideDesktopQuery).matches ? 'wide' : 'compact';
 }
 
 function RootFrame() {
@@ -159,7 +159,8 @@ function RootFrame() {
         : [],
     );
   }, [sidebar.sessions, sidebar.runs]);
-  const data = useRouterState({ select: (s) => s.matches.at(-1)?.loaderData }) as
+  const match = useRouterState({ select: (s) => s.matches.at(-1) });
+  const data = match?.loaderData as
     | {
         project?: ProjectSummary;
         projectId?: string;
@@ -344,10 +345,9 @@ function RootFrame() {
       data?.session?.title ??
       data?.definition?.name ??
       (selectedRun ? tn('runDetails') : ''));
-  const [menuLayout, setMenuLayout] = useState(navigationLayout);
-  const narrow = menuLayout === 'drawer';
-  const iconsOnly = menuLayout === 'icons';
-  const sidebarWidth = prefs.sidebarWidth ?? (iconsOnly ? 220 : 256);
+  const [sidebarLayout, setSidebarLayout] = useState(readSidebarLayout);
+  const narrow = sidebarLayout === 'drawer';
+  const sidebarWidth = prefs.sidebarWidth ?? (sidebarLayout === 'compact' ? 220 : 256);
   const shape = useShape();
   useRegisterCommands('sidebar', [
     { id: 'view:usage', title: usage('heading'), group: commands('groups.view'), run: showUsage },
@@ -371,7 +371,7 @@ function RootFrame() {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const [crumbsSlot, setCrumbsSlot] = useState<HTMLElement | null>(null);
   const topbarSlots = useMemo(() => ({ actions: slot, crumbs: crumbsSlot }), [slot, crumbsSlot]);
-  const openSessionId = sessionIdInPath(location.pathname);
+  const openSessionId = sessionIdInPath(match?.pathname ?? '');
   const openSession = useCallback(
     (sessionId: string) => void navigate({ to: '/sessions/$sessionId', params: { sessionId } }),
     [navigate],
@@ -384,21 +384,24 @@ function RootFrame() {
       ? openSessionId
       : undefined,
   );
-  const singleTitle =
+  const homeProjectId = match?.routeId === '/projects/$projectId' ? projectId : undefined;
+  const inlineProjectTabs = Boolean(
     !narrow &&
-    projectId &&
-    pageTitle &&
-    conversations.bar.activeId &&
-    conversations.bar.tabs.length === 1 &&
-    conversations.bar.tabs[0]?.sessionId === conversations.bar.activeId;
+      projectId &&
+      (homeProjectId
+        ? conversations.bar.tabs.some((tab) => tab.projectId === homeProjectId)
+        : pageTitle &&
+          conversations.bar.tabs.some((tab) => tab.sessionId === conversations.bar.activeId)),
+  );
+  const desktopSideTabs = !narrow && !inlineProjectTabs && conversations.bar.tabs.length > 0;
   const navigation = useMemo(
     () => ({ ...sidebar, recent: conversations.recent }),
     [sidebar, conversations.recent],
   );
   useEffect(() => {
-    const queries = [matchMedia(drawerQuery), matchMedia(labeledMenuQuery)];
+    const queries = [matchMedia(drawerQuery), matchMedia(wideDesktopQuery)];
     const update = () => {
-      setMenuLayout(navigationLayout());
+      setSidebarLayout(readSidebarLayout());
       setMobileOpen(false);
     };
     for (const query of queries) query.addEventListener('change', update);
@@ -493,7 +496,7 @@ function RootFrame() {
                   finalFocus={() => (handedOff.current ? false : sidebarTrigger.current)}
                 />
               ) : (
-                <Sidebar model={navigation} railProps={railProps} iconsOnly={iconsOnly} />
+                <Sidebar model={navigation} railProps={railProps} />
               )}
               {/* The kit's SidebarInset recipe, on a div: each page renders its own <main>. Beside
                   the inset sidebar the work sits one surface up; a narrow drawer leaves the floor. */}
@@ -502,7 +505,6 @@ function RootFrame() {
                 className={cn(
                   'app-main relative overflow-hidden bg-background',
                   'peer-data-[variant=inset]:m-2 peer-data-[variant=inset]:peer-data-[side=left]:ml-0',
-                  'peer-data-[variant=inset]:peer-data-[state=collapsed]:peer-data-[side=left]:ml-2',
                   'transition-[margin] duration-(--duration-fast)',
                   shape.bgRadius >= 20
                     ? 'peer-data-[variant=inset]:rounded-3xl'
@@ -534,6 +536,7 @@ function RootFrame() {
                     projects={sidebar.projects}
                     projectId={projectId}
                     project={project}
+                    projectLabelOnly={desktopSideTabs && Boolean(homeProjectId)}
                     pageTitle={pageTitle}
                     sessions={sidebar.sessions}
                     runs={sidebar.runs}
@@ -542,11 +545,17 @@ function RootFrame() {
                     }
                     parentSessionId={data?.session?.parentSessionId}
                     sessionTab={
-                      singleTitle
-                        ? (switcher) => (
+                      inlineProjectTabs
+                        ? ({ switcher, parentCrumb }) => (
                             <SessionTabs
                               {...conversations.bar}
-                              inline={{ title: pageTitle, switcher }}
+                              desktop
+                              projectId={homeProjectId}
+                              inline={{
+                                title: pageTitle,
+                                switcher,
+                                parentCrumb,
+                              }}
                             />
                           )
                         : undefined
@@ -554,6 +563,17 @@ function RootFrame() {
                     onOpenSession={openSession}
                     crumbs={setCrumbsSlot}
                   />
+                  {desktopSideTabs ? (
+                    <>
+                      <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-border/60" />
+                      <SessionTabs
+                        {...conversations.bar}
+                        desktop
+                        inlineBar
+                        projectId={homeProjectId}
+                      />
+                    </>
+                  ) : null}
                   <div
                     ref={setSlot}
                     data-topbar-part="actions"
@@ -570,7 +590,7 @@ function RootFrame() {
                     </Button>
                   </Tooltip>
                 </TopbarBar>
-                {singleTitle ? null : <SessionTabs {...conversations.bar} desktop={!narrow} />}
+                {narrow ? <SessionTabs {...conversations.bar} desktop={false} /> : null}
                 {conversations.alert}
                 <SettingsOperationStatus />
                 {sessionMissing ? (

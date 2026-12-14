@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "query": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 240
+    },
+    "sources": {
+      "minItems": 1,
+      "maxItems": 3,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "answer",
+          "summary",
+          "meeting"
+        ]
+      }
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 6
+    },
+    "rerank": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "query"
+  ],
+  "additionalProperties": false,
+  "$id": "urn:corral:recall-request:1",
+  "title": "RecallRequest"
+}

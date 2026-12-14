@@ -382,6 +382,9 @@ function RoleModel({
         capabilities={profile?.reasoningCapabilities}
         onChange={(reasoning) => update(nodeId, { reasoning })}
       />
+      {role.externalAgentId ? (
+        <p className="text-caption text-muted-foreground">{t('externalProfileHint')}</p>
+      ) : null}
     </>
   );
 }
@@ -791,6 +794,8 @@ function WorkTools({
   const t = useTranslations('Inspector');
   const id = useId();
   const update = editor.getState().updateNode;
+  const piSetting = (setting: string) =>
+    role.externalAgentId ? t('piSetting', { setting }) : setting;
   return (
     <>
       <div className="flex flex-col gap-1">
@@ -802,14 +807,30 @@ function WorkTools({
             update(node.id, { fileTools: !role.allowedWorkTools.includes('write_file') })
           }
         />
-        <p className="text-caption text-muted-foreground">{t('fileToolsHint')}</p>
+        <p className="text-caption text-muted-foreground">
+          {t(role.externalAgentId ? 'externalFileToolsHint' : 'fileToolsHint')}
+        </p>
       </div>
+      {!role.externalAgentId ? (
+        <div className="flex flex-col gap-1">
+          <Switch
+            className={trailingSwitch}
+            label={t('recall')}
+            aria-describedby={`${id}-recall`}
+            checked={role.allowedWorkTools.includes('recall')}
+            onToggle={() => update(node.id, { recall: !role.allowedWorkTools.includes('recall') })}
+          />
+          <p id={`${id}-recall`} className="text-caption text-muted-foreground">
+            {t('recallHint')}
+          </p>
+        </div>
+      ) : null}
       {role.allowedWorkTools.includes('write_file') ? (
         <label htmlFor={`${id}-editing`} className="flex flex-col gap-1 text-caption">
-          {t('editingMode')}
+          {piSetting(t('editingMode'))}
           <Select
             id={`${id}-editing`}
-            label={t('editingMode')}
+            label={piSetting(t('editingMode'))}
             value={role.editingMode ?? 'pi'}
             onValueChange={(editingMode) => update(node.id, { editingMode })}
             options={[
@@ -830,7 +851,9 @@ function WorkTools({
             update(node.id, { runCommand: !role.allowedWorkTools.includes('run_command') })
           }
         />
-        <p className="text-caption text-muted-foreground">{t('runCommandHint')}</p>
+        <p className="text-caption text-muted-foreground">
+          {t(role.externalAgentId ? 'externalCommandHint' : 'runCommandHint')}
+        </p>
       </div>
       {teamSeat ? (
         <Switch
@@ -845,7 +868,7 @@ function WorkTools({
       <div className="flex flex-col gap-1">
         <Switch
           className={trailingSwitch}
-          label={t('generateImage')}
+          label={piSetting(t('generateImage'))}
           checked={role.allowedWorkTools.includes('generate_image')}
           onToggle={() =>
             update(node.id, {
@@ -876,7 +899,7 @@ function WorkTools({
       ) : null}
       <Accordion className="w-full">
         <AccordionItem value="previews">
-          <AccordionTrigger className="pl-0">{t('previews')}</AccordionTrigger>
+          <AccordionTrigger className="pl-0">{piSetting(t('previews'))}</AccordionTrigger>
           <AccordionContent>
             <div className="mt-2 flex flex-col gap-3">
               {(

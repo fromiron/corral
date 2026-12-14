@@ -27,9 +27,11 @@ import {
 import { useTranslations } from 'use-intl';
 import { setCurrentProject } from '../../projects.ts';
 import { sessionRoute } from '../../router.tsx';
+import { InspectionReturn } from '../../workbench/InspectionReturn.tsx';
 import { modalConfirmationOpen } from '../../workbench/modalConfirmation.ts';
 import { panelKey, type SessionPanel } from '../../workbench/panels/registry.ts';
 import { type SessionSearch, sessionPanelDescriptor } from '../../workbench/panels/routes.ts';
+import { inspectionTarget } from '../../workbench/traceInspection.ts';
 import {
   useConversationVisit,
   useMeetingAnswersRead,
@@ -1127,6 +1129,15 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     const auxiliary = requestedView === 'problems' ? requestedView : null;
     return (
       <div className="flex h-full min-h-0 flex-col">
+        {search.compare && (search.brief || search.panel === 'checks') ? (
+          <div className="shrink-0 px-3 pt-2">
+            <InspectionReturn
+              target={inspectionTarget(search.brief ? 'brief' : 'checks', session.sessionId)}
+              to="comparison"
+              compare={search.compare}
+            />
+          </div>
+        ) : null}
         <div hidden={Boolean(auxiliary)} className="min-h-0 flex-1">
           <SessionChangesPanel
             session={session}

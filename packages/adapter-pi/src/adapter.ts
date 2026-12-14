@@ -877,6 +877,14 @@ function offeredTools(input: AgentStartInput): WorkerTool[] {
   const may = (tool: string) =>
     (role.allowedCollaborationTools as readonly string[]).includes(tool);
   const tools: WorkerTool[] = [];
+  if (
+    input.sessionId &&
+    !input.meeting &&
+    assignment.kind !== 'advisor' &&
+    !role.externalAgentId &&
+    role.allowedWorkTools.includes('recall')
+  )
+    tools.push('recall');
   if (role.allowedWorkTools.includes('search')) tools.push('search');
   if (role.allowedWorkTools.includes('read_document')) tools.push('read_document');
   // a final-reply role publishes its answer by replying, never through these tools.
@@ -895,6 +903,18 @@ function offeredTools(input: AgentStartInput): WorkerTool[] {
   )
     tools.push('generate_image');
   for (const file of FILE_TOOLS) if (role.allowedWorkTools.includes(file)) tools.push(file);
+  if (
+    role.allowedWorkTools.includes('read_batch') &&
+    (role.allowedWorkTools.includes('read_file') || role.allowedWorkTools.includes('list_files'))
+  )
+    tools.push('read_batch');
+  if (
+    !input.meeting &&
+    role.allowedWorkTools.includes('code_graph') &&
+    role.allowedWorkTools.includes('read_file') &&
+    (!input.harness || input.harness.allowedTools.includes('read_file'))
+  )
+    tools.push('code_graph');
   if (
     role.allowedWorkTools.includes('run_command') &&
     input.harness?.policy === 'trusted-native' &&

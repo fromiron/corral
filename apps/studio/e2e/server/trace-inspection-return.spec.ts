@@ -38,6 +38,15 @@ test('Trace inspection round trip preserves the selected comparison, recorded ca
   git('add', '.');
   git('commit', '-qm', 'Fixture');
   await send('/projects/default/workspace', { path: dir }, 'PUT');
+  await send(
+    '/projects/default/workspace',
+    {
+      verifyCommands: [
+        { id: 'types', name: 'Types', argv: ['node', '--version'], timeoutMs: 10000 },
+      ],
+    },
+    'PATCH',
+  );
   const definition = linearCorral(['writer', 'reader', 'editor', 'reviewer', 'publisher']);
   const [writer] = definition.roles;
   assert(writer);
@@ -58,6 +67,7 @@ test('Trace inspection round trip preserves the selected comparison, recorded ca
       corralId: record.corralId,
       definitionRevision: record.definitionRevision,
       mode: 'mock',
+      permissionMode: runs.length ? 'accept_edits' : 'auto',
     });
     await expect
       .poll(() => corral.server.coordinator.getSnapshot(runId).projection.status)
@@ -76,6 +86,10 @@ test('Trace inspection round trip preserves the selected comparison, recorded ca
   await filter.fill('model-a');
   await page.getByRole('button', { name: 'model-a 3 repeats' }).click();
   const box = (runId: string) => page.locator(`[data-attempt="${runId}"]`).getByRole('checkbox');
+  await expect(page.locator(`[data-attempt="${first.runId}"]`)).toContainText('Permissions · Auto');
+  await expect(page.locator(`[data-attempt="${second.runId}"]`)).toContainText(
+    'Permissions · Accept edits',
+  );
   await box(first.runId).click();
   await box(second.runId).click();
   const diffToggle = page.getByRole('button', { name: 'Show differences', exact: true });
@@ -189,6 +203,29 @@ test('Trace inspection round trip preserves the selected comparison, recorded ca
   await page.goBack();
   await expect(candidate).toBeFocused();
   const firstChanges = page.locator(`[data-part="changes"][data-run="${first.runId}"]`);
+  for (const [tab, link] of [
+    ['Brief', firstChanges.getByRole('link', { name: 'Open Brief', exact: true })],
+    ['Checks', page.locator(`[data-part="check"][data-run="${first.runId}"] a`)],
+  ] as const) {
+    await link.focus();
+    const top = await link.evaluate(offset);
+    await link.press('Enter');
+    const selected = page.getByRole('tab', { name: tab, exact: true, selected: true });
+    await expect(selected).toBeVisible();
+    await expect(backCompare).toBeVisible();
+    await page.reload();
+    await expect(selected).toBeVisible();
+    await backCompare.press('Enter');
+    await expect(link).toBeFocused();
+    await expect(filter).toHaveValue('model-a');
+    await expect(box(first.runId)).toBeChecked();
+    await expect(box(second.runId)).toBeChecked();
+    await expect(page.getByRole('button', { name: 'Side by side', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expect.poll(() => link.evaluate(offset)).toBe(top);
+  }
   for (const [scope, link] of [
     ['runs', page.getByRole('link', { name: 'Compare files', exact: true })],
     ['run', firstChanges.getByRole('link', { name: 'View changes', exact: true })],

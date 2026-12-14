@@ -29,3 +29,23 @@ it('malformed image input is a failure rather than a text-only successful read',
     corralToolResultContent('read_artifact', { images: [{ ...image, bytes: 1024 * 1024 + 1 }] }),
   ).toThrow();
 });
+
+it('projects batch pages in order without hiding failures, search matches or continuations', () => {
+  const observed = {
+    items: [
+      { ok: true, path: 'a', sha256: 'a'.repeat(64), text: 'hello', offset: 0, nextOffset: 5 },
+      { ok: false, code: 'CAPABILITY_DENIED' },
+      { ok: true, files: [{ path: 'b' }], truncated: true },
+    ],
+  };
+  const shown = corralToolResultContent('read_batch', observed);
+  expect(shown.details).toBe(observed);
+  expect(shown.content).toEqual([
+    {
+      type: 'text',
+      text: JSON.stringify({
+        items: [{ text: 'hello', nextOffset: 5 }, observed.items[1], observed.items[2]],
+      }),
+    },
+  ]);
+});

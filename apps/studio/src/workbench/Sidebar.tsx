@@ -484,12 +484,10 @@ type SidebarModel = ReturnType<typeof useCorralSidebar> & { recent?: string | un
 export const Sidebar = memo(function Sidebar({
   model,
   mobile = false,
-  iconsOnly = false,
   railProps,
 }: {
   model: SidebarModel;
   mobile?: boolean;
-  iconsOnly?: boolean;
   railProps?: SidebarRailProps;
 }) {
   useShortcutBindings();
@@ -585,7 +583,7 @@ export const Sidebar = memo(function Sidebar({
       return heights[row?.kind ?? 'session'];
     },
     scrollMargin,
-    overscan: 8,
+    overscan: 2,
     getItemKey: useCallback(
       (index: number) => {
         const row = rows[index];
@@ -841,7 +839,15 @@ export const Sidebar = memo(function Sidebar({
       rail={!mobile}
       railProps={railProps}
       style={mobile ? { width: '100%' } : undefined}
-      className={mobile ? 'min-h-0 flex-1' : 'h-full min-h-0'}
+      className={
+        mobile
+          ? 'min-h-0 flex-1'
+          : cn(
+              'h-full min-h-0',
+              listOpen &&
+                'before:pointer-events-none before:absolute before:inset-y-3 before:left-0 before:z-10 before:w-px before:bg-border/50',
+            )
+      }
     >
       <SidebarHeader>
         <div className="flex min-w-0 items-center gap-1">
@@ -865,7 +871,7 @@ export const Sidebar = memo(function Sidebar({
                   )}
                 </span>
               }
-              tile={<CorralSymbol className="block h-5 w-auto text-foreground" />}
+              tile={mobile ? <CorralSymbol className="block h-5 w-auto text-foreground" /> : null}
               labels={{
                 menu: shell('workspace'),
                 switchWorkspace: shell('workspaceMenuState', { state: connection }),
@@ -1303,7 +1309,6 @@ export const Sidebar = memo(function Sidebar({
         path={path}
         waiting={model.inbox}
         mobile={mobile}
-        iconsOnly={iconsOnly}
       />
       <SessionMenuItems.Provider value={sessionItems}>{projectsPane}</SessionMenuItems.Provider>
     </div>

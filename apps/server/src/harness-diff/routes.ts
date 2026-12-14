@@ -14,6 +14,28 @@ export function registerHarnessDiff(
   now: () => string,
   exists: (id: string) => boolean,
 ) {
+  const candidates = '/api/v1/projects/:projectId/experience-candidates';
+  type Candidate = { Params: { projectId: string; candidateId: string } };
+  app.get<{ Params: { projectId: string }; Querystring: { includeDismissed?: string } }>(
+    candidates,
+    (req, reply) =>
+      respond(reply, () =>
+        service.experience.listExperienceCandidates(
+          req.params.projectId,
+          req.query.includeDismissed === '1',
+        ),
+      ),
+  );
+  app.post<Candidate>(`${candidates}/:candidateId/dismiss`, (req, reply) =>
+    respond(reply, () =>
+      service.experience.dismissExperienceCandidate(req.params.projectId, req.params.candidateId),
+    ),
+  );
+  app.post<Candidate>(`${candidates}/:candidateId/restore`, (req, reply) =>
+    respond(reply, () =>
+      service.experience.restoreExperienceCandidate(req.params.projectId, req.params.candidateId),
+    ),
+  );
   const prefix = '/api/v1/sessions/:sessionId/',
     path = `${prefix}harness-proposals`,
     evals = `${prefix}regression-evals`;

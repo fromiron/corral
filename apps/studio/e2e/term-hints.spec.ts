@@ -210,8 +210,7 @@ test('no screen explains one term in two places', async ({ page }) => {
   await importTeam(page, linearCorral(['writer']));
   await startTestRun(page);
   await expect(page.getByRole('button', { name: about('execution'), exact: true })).toBeVisible();
-  // The test run panel's Reins area has its title's icon (glossary.md).
-  expect(await icons(page)).toEqual({ execution: 1, reins: 1 });
+  expect(await icons(page)).toEqual({ execution: 1 });
 
   await page.goto('/library/teams');
   await expect(page.getByRole('tab').first()).toBeVisible();
@@ -227,7 +226,7 @@ test('no screen explains one term in two places', async ({ page }) => {
 
 /**
  * The control row's box and the Pause button's box: nothing in the row moves when its
- * explanation opens or closes (features/term-hints.md). Nothing is written, so Stop is Send's
+ * label is hovered (features/term-hints.md). Nothing is written, so Stop is Send's
  * place and not in the row (composer-flow.md "활동 바").
  */
 async function rowBoxes(row: Locator) {
@@ -241,12 +240,12 @@ async function rowBoxes(row: Locator) {
   };
 }
 
-test('the open activity panel names its control row Reins, explained once', async ({ page }) => {
+test('the open activity panel shows Run controls once without an info icon', async ({ page }) => {
   test.setTimeout(60_000);
   // Slow simulated replies keep the conversation's run going while it is looked at.
   await page.goto('/?delay=15000');
   await teamFromTemplate(page);
-  await startSession(page, 'Reins in the activity panel');
+  await startSession(page, 'Run controls in the activity panel');
   await requestBox(page).fill('Write a short note.');
   await requestBox(page).press('Enter');
   await expect(runGoing(page)).toBeVisible({ timeout: 20_000 });
@@ -254,9 +253,8 @@ test('the open activity panel names its control row Reins, explained once', asyn
   const row = runControls(page);
   await expect(row).toBeVisible();
   await expect(row.getByText(en.Terms.reins.name, { exact: true })).toBeVisible();
-  const icon = row.getByRole('button', { name: about('reins'), exact: true });
-  await expect(icon).toBeVisible();
-  expect((await icons(page)).reins).toBe(1);
+  await expect(row.getByRole('button', { name: about('reins'), exact: true })).toHaveCount(0);
+  await expect(page.locator('[data-term-hint="reins"]')).toHaveCount(0);
 
   await page.mouse.move(2, 2);
   // The panel has finished folding out: the row stands still before it is measured.
@@ -270,16 +268,12 @@ test('the open activity panel names its control row Reins, explained once', asyn
     .toBe(true);
   expect(closed.pause).toBeTruthy();
   await expect(row.getByRole('button', { name: en.Activity.stop, exact: true })).toHaveCount(0);
-  await icon.hover();
-  await expect(popup(page)).toBeVisible();
-  await expect(popup(page).locator('[data-term-meaning]')).toHaveText(en.Terms.reins.meaning);
-  expect(await rowBoxes(row), 'open').toEqual(closed);
+  await row.getByText(en.Terms.reins.name, { exact: true }).hover();
+  await expect(popup(page)).toHaveCount(0);
+  expect(await rowBoxes(row), 'over the label').toEqual(closed);
   await page.mouse.move(2, 2);
   await expect(popup(page)).toHaveCount(0);
-  expect(await rowBoxes(row), 'closed again').toEqual(closed);
-  // The icon leaves the row as tall as the name and the buttons make it, where it stood.
-  const line = await lineWithAndWithout(row.locator('[data-term-hint="reins"]'), row, row);
-  expect(line.withIcon).toEqual(line.without);
+  expect(await rowBoxes(row), 'off the label').toEqual(closed);
 });
 
 /** A team whose plan branches to three roles at once, so the run has several open rows. */
@@ -494,11 +488,9 @@ test('the open activity panel keeps each role row’s actions whole at 320px', a
   expect(after[0]?.actions).toEqual(before[0]?.actions);
 });
 
-test('the run record’s Reins area is titled Reins and its role, explained once', async ({
-  page,
-}) => {
+test('the run record names Run controls and its target without an info icon', async ({ page }) => {
   test.setTimeout(60_000);
-  // Slow simulated replies keep an execution working while its Reins area is open.
+  // Slow simulated replies keep an execution working while Run controls are open.
   await page.goto('/demo?delay=8000');
   await startTestRun(page);
   await page.getByRole('link', { name: 'Open run page' }).click();
@@ -522,17 +514,11 @@ test('the run record’s Reins area is titled Reins and its role, explained once
   await expect(reins).toBeVisible();
   // Opening the area still asks to type: the focus is in the instruction field.
   await expect(reins.getByLabel(en.Reins.instruction, { exact: true })).toBeFocused();
-  const heading = reins.getByRole('heading', { level: 2, name: /^Reins · \S/ });
+  const heading = reins.getByRole('heading', { level: 2, name: /^Run controls · \S/ });
   await expect(heading).toBeVisible();
-  const icon = reins.getByRole('button', { name: about('reins'), exact: true });
-  await expect(icon).toBeVisible();
-  // On the title's line, right after it.
-  const title = await heading.boundingBox();
-  const mark = await icon.boundingBox();
-  if (!title || !mark) throw new Error('The title or its icon is not drawn');
-  expect(mark.x).toBeGreaterThanOrEqual(title.x + title.width - 1);
-  expect(Math.abs(mark.y + mark.height / 2 - (title.y + title.height / 2))).toBeLessThan(4);
-  await icon.hover();
-  await expect(popup(page).locator('[data-term-meaning]')).toHaveText(en.Terms.reins.meaning);
-  expect((await icons(page)).reins).toBe(1);
+  await expect(reins.getByRole('button', { name: about('reins'), exact: true })).toHaveCount(0);
+  await expect(page.locator('[data-term-hint="reins"]')).toHaveCount(0);
+  await heading.hover();
+  await expect(popup(page)).toHaveCount(0);
+  await expect(reins.getByLabel(en.Reins.instruction, { exact: true })).toBeFocused();
 });

@@ -9,7 +9,7 @@
 | ABS-01 | 워크트리 명령 실행 | effect intent, 승인, 파일 snapshot, Reins | 임의 명령 계약, OS 셸, process lease, 출력 조회 |
 | ABS-02 | Ask / Accept edits / Auto | tool-policy, PermissionPolicyEditor, 승인 UI | 컴포저 프리셋과 Run snapshot |
 | ABS-03 | Hashline 편집 | read 근거, broker, 원자 쓰기, diff | 태그/ops 엔진과 별도 편집 방식 |
-| ABS-04 | 파일·HTML·로컬 앱 미리보기 | FilePanel, diff, 기존 브라우저 MCP, 세션 패널의 브라우저 탭 | preview lease, 분리된 렌더링, 실제 Paddock origin |
+| ABS-04 | 파일·HTML·로컬 앱 미리보기 | FilePanel, diff, 기존 브라우저 MCP, 세션 패널의 브라우저 탭 | preview lease, 분리된 렌더링, 실제 워크트리 origin |
 | ABS-05 | 모델 카탈로그·설정 가져오기·사고 강도 | ModelRegistry, credentials, reasoning | 카탈로그 cache, import preview/commit, capability 대조 |
 | ABS-06 | 동시 세션·Run | Coordinator live Map, Run별 events/사용량 | 다중 실행 admission, host 용량, 사본 경합, UI 구독 |
 | ABS-07 | Windows/macOS 패키지·트레이·업데이트·절전 방지·단축키 | Electron shell, Linux 패키지, commandRegistry | OS별 runtime packaging, update lifecycle, 사용자 바인딩 |
@@ -52,13 +52,13 @@ flowchart LR
 
 ## 5. 기능별 구현
 
-### ABS-01 — 실제 Paddock에서 명령 실행
+### ABS-01 — 실제 워크트리에서 명령 실행
 
-**사용 흐름:** Paddock 연결 → 에이전트가 명령 제안 → 정책에 따른 승인 → 진행 출력/중단 → 파일 변경과 종료 결과 확인 → 등록 검사 실행.
+**사용 흐름:** 워크트리 연결 → 에이전트가 명령 제안 → 정책에 따른 승인 → 진행 출력/중단 → 파일 변경과 종료 결과 확인 → 등록 검사 실행.
 
 1. 제안 도구명은 `run_command`. 입력은 `{ command, shellId?, cwd?: relativePath, timeoutMs? }`. 서버가 허용된 shell registry에서 실행 파일·인자를 만들고 고정한다. 사용자 선택값을 임의 실행 파일 경로로 사용하지 않는다.
 2. 임의 프로그램 실행은 필요 기능이다. `run_check`의 등록 ID 목록을 유일한 진입점으로 유지하거나 명령 몇 개만 fixture로 지원하지 않는다. 반대로 `run_check`를 임의 문자열 셸로 바꾸지도 않는다.
-3. 명령은 현재 세션의 Paddock에서 실행한다. 전후 tree·출력·exit code·signal·취소·cleanup 상태를 기록한다. 셸이 만든 변경은 관측한 diff로 표시하고, broker의 파일별 쓰기 근거를 수행한 것처럼 꾸미지 않는다.
+3. 명령은 현재 세션의 워크트리에서 실행한다. 전후 tree·출력·exit code·signal·취소·cleanup 상태를 기록한다. 셸이 만든 변경은 관측한 diff로 표시하고, broker의 파일별 쓰기 근거를 수행한 것처럼 꾸미지 않는다.
 4. Windows는 PowerShell을 기본 제안으로 하고 설치된 pwsh/cmd/Git Bash를 선택 지원한다. Linux/macOS는 설치된 POSIX 셸을 지원한다. `shell:false`로 선택한 셸 executable과 인자를 명시적으로 spawn한다. 인코딩, 공백 경로, stderr, 네이티브 exit code를 실제 OS에서 검사한다.
 5. Windows는 Job Object 등 소유 프로세스 트리의 종료를 증명할 수 있는 adapter를 검증한다. POSIX는 process group 종료 확인을 재사용한다. `taskkill` 호출 성공이나 부모 종료만으로 전체 종료를 확정하지 않는다.
 6. 환경은 선택한 실행 환경과 필요한 값만 전달한다. provider credentials·Corral DB·bootstrap token을 환경/명령 문자열에 섞지 않는다. secret 환경 참조가 필요하면 서버 설정의 별도 승인된 참조만 받는다.
@@ -75,7 +75,7 @@ flowchart LR
 | 프리셋 | 이미 허용된 읽기/관찰 | 파일 편집 | 셸·외부 효과 |
 |---|---|---|---|
 | Ask | 허용 | 호출별 승인 | 호출별 승인 |
-| Accept edits | 허용 | 허용된 Paddock의 파일 변경만 자동 허용 | 승인 |
+| Accept edits | 허용 | 허용된 워크트리의 파일 변경만 자동 허용 | 승인 |
 | Auto | 허용 | 기존 capability/정책 안에서 허용 | 기존 capability/정책 안에서 허용 |
 
 유효 권한은 역할 capability ∩ harness/strict ∩ 기존 permissionPolicies ∩ 모드 프리셋이다. 어느 층의 deny도 Auto가 뒤집지 않는다. review-only에는 편집·명령 쓰기·이미지 생성 권한을 붙이지 않는다. “테스트 명령”이라는 이름만으로 셸을 읽기 전용 분류하지 않는다.
@@ -110,10 +110,11 @@ flowchart LR
 - 관리형 서비스 미리보기의 전용 Chromium에서만 lease가 승인한 WebSocket origin이 있을 때 해당 HTTP origin에 루프백 연결 권한을 준다. 허용 대상은 계속 같은 lease의 origin과 경로로 제한한다. 일반 사설망 접근 권한은 주지 않으며 정적 미리보기와 일반 브라우저 탭에는 이 권한을 적용하지 않는다. 루프백만 따로 허용할 수 없을 때 더 넓은 권한으로 대체하지 않는다.
 - 현재 Linux fixture browser의 제약을 origin 문자열 한 줄만 바꿔 제거하지 않는다. launcher, MCP tool policy, proxy/요청 검증, 다운로드·업로드·새 창 정책을 같이 확장한다.
 - 명시적으로 요청한 screenshot·검증 결과는 불변 evidence로 저장하며 화면 생성 성공과 실제 동작 성공을 구분한다.
+- [테스트 로그인 저장](features/browser-tab.md#로컬-앱의-테스트-로그인)은 신뢰한 앱 프레임의 명시적 요청에만 응답한다. 호스트의 전용 IPC로 선택한 로그인 상태만 넘기며 미리보기 프로필 전체를 넘기거나 모델 브라우저에 사이트 저장소 읽기 권한을 주지 않는다.
 - Desktop에서 사람이 보는 preview는 세션 패널의 미리보기 탭으로 연다. 대상의 공유·제어권·저장소 수명은 [브라우저 탭](features/browser-tab.md)이 정하고, 이 절의 lease 정책은 모든 미리보기 대상에 적용한다.
 - 같은 브라우저 탭의 일반 페이지(아무 http(s) 주소, 프로젝트마다 하나인 영속 저장소)는 이 절의 lease가 아니다. lease 머리글·origin 검증·서비스 소유 확인을 받지 않고, 모델의 browser 도구와 그 Chromium 프로필은 일반 페이지와 그 저장소를 보거나 조작하지 않는다.
 
-**완료:** 실제 Paddock의 HTML 및 로컬 앱을 패널에서 열고, 파일 수정 후 갱신하며, 에이전트가 같은 대상을 관찰·조작·assert할 수 있다. 다른 세션/포트/파일로의 탈출과 종료 후 재사용은 거절한다.
+**완료:** 실제 워크트리의 HTML 및 로컬 앱을 패널에서 열고, 파일 수정 후 갱신하며, 에이전트가 같은 대상을 관찰·조작·assert할 수 있다. 다른 세션/포트/파일로의 탈출과 종료 후 재사용은 거절한다.
 
 ### ABS-05 — 모델 카탈로그·설정 import·사고 강도
 
@@ -148,7 +149,7 @@ flowchart LR
 - 설정의 **정보**에서 **오픈소스 고지 보기**를 누르면 앱에 포함된 `THIRD-PARTY-NOTICES`의 파일을 골라 원문을 읽을 수 있다. 번들 Node의 라이선스와 배포 패키지 목록도 포함한다. 인터넷 연결은 필요 없다.
 - 데스크톱에서 연결 인증이 만료되면 **작업 공간 다시 열기**로 같은 창에서 현재 작업 공간의 마지막 화면을 연다. 앱은 현재 번들 서버의 시작 링크로 연결 인증을 다시 받는다. 이 동작은 폴더 선택이나 서버 재시작 없이 진행 중인 Run을 유지한다. 일반 브라우저에서는 터미널의 현재 시작 링크로 다시 연결한다.
 - Desktop이 번들하는 Node는 [CI와 같은 버전 고정값](../../.node-version)을 사용한다. Studio의 Desktop 정보에는 실제로 시작한 sidecar가 보고한 Node 버전을 표시한다. 패키지한 앱의 sidecar는 health의 `version`으로 앱 버전을 보고한다. 개발 실행(`electron .`)의 sidecar는 서버 패키지의 버전을 그대로 보고한다.
-- Windows 패키지를 첫 사용 가능 단계에 둔다. `prepare.ts`의 Linux assert만 제거하지 말고 OS/arch별 bundled Node·native SQLite·로컬 AI 패키지 자산과 헬퍼 실행·worker 경로·서버 시작/종료를 검증한다.
+- Windows 패키지를 첫 사용 가능 단계에 둔다. `prepare.ts`의 Linux assert만 제거하지 말고 OS/arch별 bundled Node·native SQLite·로컬 AI 패키지 자산과 헬퍼 실행과 [코드 탐색](features/code-intelligence.md) 헬퍼의 31개 언어·내장 규칙·JSONL 응답·worker 경로·서버 시작/종료를 검증한다.
 - Windows 설치형/portable, macOS dmg/zip, 기존 Linux AppImage를 release matrix로 관리한다. 실제 검증한 arch만 지원으로 표시한다.
 - Windows 포터블 EXE는 처음 실행하는 사용자 환경에서 설치 과정 없이 번들 서버를 시작하고 4분 안에 조작할 수 있는 Studio 창을 연다.
 - 데스크톱은 번들 서버가 준비되기를 4분까지 기다린다. 번들 서버의 표준 출력과 오류는 앱 로그 폴더의 `server.log`에 시작할 때마다 새로 쓴다. 시작이 15초를 넘기면 시작 화면은 기다린 시간과 그 파일의 위치를 한 줄로 보이고, 시작에 실패했을 때도 그 위치를 보인다.
@@ -194,7 +195,7 @@ flowchart LR
 
 - explorer/code-reviewer/test-runner/fixer/ui-designer를 포함한 문서 후보를 preview한다. parser는 frontmatter의 이름·설명·prompt·tool·model·skills·metadata를 읽고 오류/미지원 필드를 표시한다. `skills`와 `metadata`의 처리는 [에이전트 라이브러리](features/agent-library.md#정의의-선택-필드)가 정한다.
 - `Read/Glob/Grep/Bash/Edit/Write/Task…`를 Corral의 실제 capability와 매핑한다. 이름만 비슷한 도구를 자동 동등 취급하지 않는다. 없는 도구를 선택한 정의는 import 단계에서 알려 준다.
-- 저장 결과는 Corral definition의 callable Agent와 명시한 capability link다. 실행 중 임의 역할 생성이나 별도 sidecar 위임 큐를 만들지 않는다.
+- 저장 결과는 크루 definition의 callable Agent와 명시한 capability link다. 실행 중 임의 역할 생성이나 별도 sidecar 위임 큐를 만들지 않는다.
 - 자식은 부모 capability의 부분집합과 기존 depth/spawn 상한을 따른다. 고정 상한 10을 그대로 두지 않는다.
 - `ask_user`와 Run 제어는 자식이 직접 행사하지 않도록 import된 역할에서 제외하고, 필요한 질문은 부모에게 기존 ask/reply 경로로 보낸다. 기존 수동 팀의 계약을 몰래 바꾸지 않는다.
 

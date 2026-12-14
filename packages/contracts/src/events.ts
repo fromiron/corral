@@ -23,6 +23,7 @@ import { Identifier, SchemaVersion } from './ids.ts';
 import { BinaryArtifact, ImageGenerationProfile } from './media-artifact.ts';
 import { MeetingReadPath, MeetingRunOrigin } from './meeting.ts';
 import { MeetingHandoffOrigin } from './meeting-handoff.ts';
+import { PreparedInput } from './model-requests.ts';
 import { PreviewControlReleased, PreviewControlTaken } from './preview-control.ts';
 import { ProviderHandoffMetadata } from './provider-portability.ts';
 import { QueuedDirectiveSource } from './queue-steering.ts';
@@ -1072,6 +1073,7 @@ export const ModelRequestPrepared = event(
 export const ModelFinished = event(
   'model.finished',
   z.strictObject({
+    preparedInput: PreparedInput.optional(),
     executionId: Identifier,
     modelCallId: Identifier,
     responseRef: Identifier.nullable(),
@@ -1088,6 +1090,7 @@ export const ModelFinished = event(
 export const ModelUsageReconciled = event(
   'model.usage_reconciled',
   ModelFinished.shape.payload.omit({
+    preparedInput: true,
     responseRef: true,
     progressRef: true,
     interrupted: true,

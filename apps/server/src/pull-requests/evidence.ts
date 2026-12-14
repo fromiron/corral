@@ -8,7 +8,7 @@ import {
   type VerificationReport,
   type VisualCapturePair,
 } from '@corral/contracts';
-import { locatePrBlock, neutralizePrMarkers } from '@corral/core';
+import { locatePrBlock, neutralizePrMarkers, shareableVisuals } from '@corral/core';
 
 export interface PullRequestEvidence {
   proof?: ProofBriefView | null;
@@ -153,6 +153,7 @@ export const unverifiedTesting = (body: string) =>
 
 export function observedPair(p: VisualCapturePair, baseTree: string | null, headTree: string) {
   return (
+    !p.private &&
     p.baseTree === baseTree &&
     p.headTree === headTree &&
     p.base.provenance.kind === 'observed' &&
@@ -216,7 +217,8 @@ export function proofSection(
       `Stale — the Session Brief compares ${short(brief.baseTree)} → ${short(brief.headTree)}; this PR compares ${base} ${short(baseTree)} → ${short(headTree)}.`,
     ].join('\n');
   lines.push(`Base ${baseTree} · Head ${headTree}`, '');
-  const { criteriaMatrix, checksCompare, visualCompare } = brief;
+  const { criteriaMatrix, checksCompare } = brief;
+  const visualCompare = shareableVisuals(brief.visualCompare);
   const count = (key: 'reviewFindings' | 'counterFindings') =>
     criteriaMatrix.rows.reduce((sum, row) => sum + row[key].length, 0);
   lines.push(

@@ -133,14 +133,14 @@ it('keeps no join place when no row can be joined', () => {
   expect(screen.getByRole('list').className).not.toMatch(/7rem/);
 });
 
-// Where any row can be joined, every row keeps the join place, an Outrider's too: the rows share
+// Where any row can be joined, every row keeps the join place, an Advisor's too: the rows share
 // the list's columns, so View and the join place stand at the same spot in each.
-it('gives every row the same join place when one row can be joined, the Outrider included', () => {
+it('gives every row the same join place when one row can be joined, the Advisor included', () => {
   show(
     [
       role({ id: 'a', name: 'Writer', target: true }),
       role({ id: 'b', name: 'Reviewer' }),
-      role({ id: 'c', name: 'Outrider', onJoin: undefined }),
+      role({ id: 'c', name: 'Advisor', onJoin: undefined }),
     ],
     'en',
   );

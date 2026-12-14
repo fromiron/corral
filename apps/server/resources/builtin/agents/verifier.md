@@ -1,7 +1,7 @@
 ---
 name: verifier
 description: "Checks the finished result by running it against the criteria and returns pass, revise or inconclusive with evidence. Use for the final verification of a change."
-tools: Read, Glob, Grep, Bash
+tools: Read, Glob, Grep, Bash, code_graph
 skills:
   - prove-it
   - measure-first

@@ -1,5 +1,10 @@
 import { expect, it } from 'vitest';
-import { AcpUnsupportedVersion, negotiateAcpAgent } from '../src/transport.ts';
+import {
+  AcpInvalidFrame,
+  AcpUnsupportedVersion,
+  AcpWorkerLost,
+  negotiateAcpAgent,
+} from '../src/transport.ts';
 
 function client(respond: (version: unknown) => Record<string, unknown> | Error) {
   const calls: unknown[] = [];
@@ -23,10 +28,34 @@ function client(respond: (version: unknown) => Record<string, unknown> | Error) 
   };
 }
 
-it('reopens a v1 agent with v1 login and terminal capabilities after version negotiation', async () => {
+it('negotiates v2 by default without opening another process', async () => {
+  const agent = client((protocolVersion) => ({
+    protocolVersion,
+    info: { name: 'fixture', version: '1.0' },
+    capabilities: { session: {} },
+  }));
+  await expect(negotiateAcpAgent(agent.connect)).resolves.toMatchObject({ version: 2 });
+  expect(agent.calls).toEqual([
+    'open',
+    { method: 'initialize', params: expect.objectContaining({ protocolVersion: 2 }) },
+  ]);
+});
+
+it.each([
+  Object.assign(new Error('Authentication required'), { code: -32000 }),
+  Object.assign(new Error('Connection reset'), { code: 'ECONNRESET' }),
+])('does not retry %s during default negotiation', async (error) => {
+  const agent = client(() => error);
+  await expect(negotiateAcpAgent(agent.connect)).rejects.toBe(error);
+  expect(agent.calls).toEqual([
+    'open',
+    { method: 'initialize', params: expect.objectContaining({ protocolVersion: 2 }) },
+  ]);
+});
+
+it('reopens a v1 agent with v1 login and terminal capabilities by default', async () => {
   const agent = client(() => ({ protocolVersion: 1 }));
   const connection = await negotiateAcpAgent(agent.connect, {
-    protocolPreference: 'auto',
     login: true,
     terminal: true,
   });
@@ -80,4 +109,34 @@ it('retries a structured version refusal but preserves a non-version refusal', a
     auth,
   );
   expect(locked.calls.filter((call) => call === 'open')).toHaveLength(1);
+});
+
+it('rejects v1 fallback when the first peer has a protocol error or abnormal exit', async () => {
+  const brokenFrame = new AcpInvalidFrame('trailing garbage');
+  let opensMalformed = 0;
+  await expect(
+    negotiateAcpAgent(() => {
+      opensMalformed += 1;
+      return {
+        request: async () => ({ protocolVersion: 1 }),
+        close: async () => 'normal',
+        protocolError: brokenFrame,
+        cleanExit: false,
+      };
+    }),
+  ).rejects.toBe(brokenFrame);
+  expect(opensMalformed).toBe(1);
+
+  let opensUnclean = 0;
+  await expect(
+    negotiateAcpAgent(() => {
+      opensUnclean += 1;
+      return {
+        request: async () => ({ protocolVersion: 1 }),
+        close: async () => 'normal',
+        cleanExit: false,
+      };
+    }),
+  ).rejects.toBeInstanceOf(AcpWorkerLost);
+  expect(opensUnclean).toBe(1);
 });

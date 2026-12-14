@@ -220,6 +220,21 @@ it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
         res.writeHead(403).end();
         return;
       }
+      if (req.url === '/lease/login') {
+        res
+          .writeHead(303, {
+            location: '/lease/account',
+            'set-cookie': 'fixture=ok; HttpOnly; Path=/lease/; SameSite=Lax',
+          })
+          .end();
+        return;
+      }
+      if (req.url === '/lease/account') {
+        res.end(
+          req.headers.cookie === 'fixture=ok' ? '<h1>Signed in locally</h1>' : '<h1>Missing</h1>',
+        );
+        return;
+      }
       if (req.url === '/lease/redirect') {
         res.writeHead(302, { location: outsideOrigin }).end();
         return;
@@ -289,6 +304,12 @@ it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
       await expect(
         client.callTool('browser_navigate', { url: `${origin}/other/` }),
       ).rejects.toThrow();
+      expect(
+        (await client.callTool('browser_navigate', { url: `${origin}/lease/login` })).isError,
+      ).not.toBe(true);
+      expect(JSON.stringify(await client.callTool('browser_snapshot', {}))).toContain(
+        'Signed in locally',
+      );
       expect(
         (await client.callTool('browser_navigate', { url: `${origin}/lease/redirect` })).isError,
       ).toBe(true);

@@ -21,6 +21,8 @@ import {
   createTextAttachment,
   InMemoryRunStore,
   InProcessTransport,
+  type MeetingBudgetState,
+  MeetingBudgets,
   type MeetingNotesRequest,
   MeetingService,
   type MeetingServiceDeps,
@@ -83,6 +85,7 @@ async function fixture(
     /** Images stored in the meeting's session; every model reads images when given. */
     images?: ImageAttachment[];
     takeNotes?: MeetingServiceDeps['takeNotes'];
+    meetingBudgets?: MeetingBudgets;
     evidence?: EvidenceSink;
   } = {},
 ) {
@@ -106,6 +109,7 @@ async function fixture(
   const stored = options.images;
   const runStore = new InMemoryRunStore();
   const coordinator = new Coordinator({
+    ...(options.meetingBudgets ? { meetingBudgets: options.meetingBudgets } : {}),
     ...(stored
       ? {
           images: {
@@ -199,6 +203,7 @@ async function fixture(
   let rounds = 0;
   const service = () =>
     new MeetingService({
+      ...(options.meetingBudgets ? { meetingBudgets: options.meetingBudgets } : {}),
       repository,
       transport,
       clock,
@@ -3143,6 +3148,56 @@ describe('the person’s decisions reach later answers', () => {
       expectedRevision: (await viewOf(f)).revision,
       action,
     });
+
+  it('keeps a decision through 22 human messages with a fresh call budget for each', async () => {
+    const states = new Map<string, MeetingBudgetState>();
+    const meetingBudgets = new MeetingBudgets({
+      reserve(_session, id, update) {
+        const state = update(states.get(id) ?? null);
+        states.set(id, state);
+        return state;
+      },
+      release(_session, id) {
+        states.get(id)!.active--;
+      },
+      stops: () =>
+        new Map(
+          [...states].flatMap(([id, state]) => (state.stop ? [[id, state.stop] as const] : [])),
+        ),
+    });
+    const f = await fixture({
+      meetingBudgets,
+      takeNotes: async (request, _signal, reserve) => {
+        const release = reserve();
+        if (!release) return null;
+        try {
+          return await takeNotes(request);
+        } finally {
+          release();
+        }
+      },
+    });
+    await f.send('start', 'Soup tonight?', ['architect', 'builder']);
+    await f.meetings.idle(f.sessionId);
+    const board = (await viewOf(f)).board!;
+    expect(
+      await command(f, 'choose', {
+        kind: 'choose_alternative',
+        groupId: board.alternativeGroups[0]!.groupId,
+        cardId: board.cards.find((card) => card.title === 'Yukgaejang')!.cardId,
+        field: 'scope',
+      }),
+    ).toMatchObject({ ok: true });
+    for (let i = 1; i < 22; i++) {
+      await f.send('question_' + i, 'Side dish ' + i + '?', ['architect']);
+      await f.meetings.idle(f.sessionId);
+      expect(f.seen).toHaveLength(i + 2);
+      expect(brief(f.seen.at(-1))).toContain('Decided [core]: Which soup? → Yukgaejang');
+    }
+    expect(states.size).toBe(22);
+    expect([...states.values()].every((state) => !state.stop && state.active === 0)).toBe(true);
+    expect((await viewOf(f)).rounds.every((round) => !round.budgetLimit)).toBe(true);
+  });
 
   it('says nothing about the whiteboard while the person has ruled on nothing and nothing is core', async () => {
     const f = await fixture({

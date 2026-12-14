@@ -696,7 +696,7 @@ it('Crew 실행의 전체 중지 확인이 남아 있다 → trace 없는 실행
 
 // --- one operable place -------------------------------------------------------------------------
 
-/** The composer's Reins pause: in its activity details. */
+/** The composer's Run controls pause: in its activity details. */
 async function composerPause() {
   await until(() => Boolean(main()?.querySelector('[data-activity-toggle]')));
   const toggle = main()?.querySelector<HTMLElement>('[data-activity-toggle]');
@@ -815,7 +815,7 @@ it('패널이 서랍이고 진행 중인 실행 #1의 탭이 선택돼 있다 �
 it('실행 #1을 컴포저에서 일시정지했다가 재개했고 그 receipt 둘이 적용된 뒤 실행이 끝났다 → 대화 옆의 그 탭 머리에 조작도 receipt도 없다', async () => {
   const { world, runId } = await quietRun();
   await open(world, `/sessions/${world.sessionId}`);
-  // The composer's Reins controls stand in its activity details.
+  // The composer's run controls stand in its activity details.
   await until(() => Boolean(main()?.querySelector('[data-activity-toggle]')));
   await press(main()?.querySelector<HTMLElement>('[data-activity-toggle]'));
   const control = (name: string) => buttons(name, main()).find(operable);

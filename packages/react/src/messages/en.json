@@ -77,8 +77,8 @@
     "result": "The final result “{result}” comes from {submitter}.",
     "missingSubmitter": "The submitter for “{result}” is unavailable.",
     "noResult": "No final result is configured.",
-    "wholeTeam": "Shared Outrider advice is set up for the whole team.",
-    "selected": "Shared Outrider advice is set up for {count, plural, one {# selected worker} other {# selected workers}}.",
+    "wholeTeam": "Shared Advisor advice is set up for the whole team.",
+    "selected": "Shared Advisor advice is set up for {count, plural, one {# selected worker} other {# selected workers}}.",
     "artifactReviewOn": "Artifact review is available on request.",
     "artifactReviewOff": "On-request artifact review is off.",
     "observationInterval": "Automatic observation is set to {count, plural, one {every model request} other {every # model requests}} per worker.",
@@ -377,6 +377,7 @@
     "busy": "Opening conversation…"
   },
   "SessionTabs": {
+    "recent": "Recent conversation: {title}, {project}",
     "pin": "Pin {title}, {project}",
     "unpin": "Unpin {title}, {project}",
     "failed": "Could not change the pin for “{title}”. {reason}",
@@ -385,6 +386,8 @@
     "label": "Session tabs",
     "tab": "{title}, {project}",
     "close": "Close {title}, {project}",
+    "collapseGroup": "Collapse {project} ({count})",
+    "expandGroup": "Expand {project} ({count})",
     "keys": "Use Left and Right to move, Enter to open, or Delete to close an unpinned tab."
   },
   "Shell": {
@@ -500,7 +503,7 @@
     "invocation": "Runs",
     "scheduled": "In the flow",
     "callable": "Only when called",
-    "observer": "As an Outrider",
+    "observer": "As an Advisor",
     "watches": "Watches",
     "addWatched": "Add an agent to watch",
     "removeWatched": "Stop watching {target}",
@@ -596,6 +599,8 @@
     "removeCall": "Remove link to {target}",
     "noCallableAgents": "Add an agent and set it to Only when called.",
     "fileTools": "Can change files",
+    "recall": "Search past conversations",
+    "recallHint": "This role can send excerpts from other conversations in this project to the model.",
     "fileToolsHint": "Reads and writes files only in a conversation's worktree, through Corral's file tools. Without a worktree the tools are refused.",
     "teamDefaults": "For every run of this Crew",
     "advanced": "Advanced",
@@ -627,7 +632,11 @@
       "recipeOnly": "A Loop with a review recipe ends at the recipe’s attempts."
     },
     "runBy": "Run by",
-    "externalLimits": "An external agent runs this role.",
+    "externalProfileHint": "The Pi model profile and reasoning settings do not control the external agent’s model.",
+    "externalFileToolsHint": "With file changes and shell commands off, Corral requests read-only mode if the agent supports it. Otherwise the agent can still write files.",
+    "externalCommandHint": "This switch cannot block the agent’s own commands.",
+    "piSetting": "Pi · {setting}",
+    "externalLimits": "Pi harness tools do not apply. Corral applies its permission policy only to supported permission requests the agent sends.",
     "agentModel": "Agent model",
     "agentReasoning": "Agent reasoning",
     "agentDefault": "Agent default",
@@ -654,14 +663,14 @@
       "runInput": "Enter a request and at least one completion criterion in Team settings."
     },
     "codes": {
-      "ADVISOR_OUTSIDE_FLOW": "An Outrider stays outside the flow: no connections, no Loop or Team, and no delegating or asking.",
+      "ADVISOR_OUTSIDE_FLOW": "An Advisor stays outside the flow: no connections, no Loop or Team, and no delegating or asking.",
       "ADVISOR_UNWATCHED": "{node} watches no one. Connect it to an agent it advises.",
-      "ADVISOR_ADVISE_SOURCE": "Only an Outrider can watch an agent. Start this advise connection at an Outrider.",
-      "ADVISOR_ADVISE_TARGET": "An Outrider watches a scheduled or callable agent, not another Outrider, a decision, a box, a Join or an Output.",
+      "ADVISOR_ADVISE_SOURCE": "Only an Advisor can watch an agent. Start this advise connection at an Advisor.",
+      "ADVISOR_ADVISE_TARGET": "An Advisor watches a scheduled or callable agent, not another Advisor, a decision, a box, a Join or an Output.",
       "ADVISOR_ADVISE_QUESTIONS": "An advise connection carries no parent questions.",
-      "ADVISOR_TOOLS": "An Outrider only reads: search, documents, file lists and files, plus reading versions and giving advice.",
-      "ADVISE_TOOL_ADVISOR_ONLY": "Only an Outrider can give advice. Remove advise from this agent’s role.",
-      "ADVISOR_NOT_A_STEP": "An Outrider is not a step: the flow cannot start at one, and no input can read one.",
+      "ADVISOR_TOOLS": "An Advisor only reads: search, documents, file lists and files, plus reading versions and giving advice.",
+      "ADVISE_TOOL_ADVISOR_ONLY": "Only an Advisor can give advice. Remove advise from this agent’s role.",
+      "ADVISOR_NOT_A_STEP": "An Advisor is not a step: the flow cannot start at one, and no input can read one.",
       "BINDING_SOURCE": "An input reads from a step that cannot provide it: {message}",
       "BOX_BOUNDARY": "This connection crosses a box boundary outside its ports.",
       "BOX_PARENT": "This node cannot sit in that box.",
@@ -722,6 +731,8 @@
       "browser_unavailable": "No browser was available",
       "build_failed": "The build failed",
       "readiness_failed": "The page never became ready",
+      "auth_unavailable": "The test sign-in is unavailable",
+      "auth_failed": "Sign-in did not hold",
       "fixture_mismatch": "The fixtures did not match",
       "cleanup_unconfirmed": "Cleanup could not be confirmed",
       "source_drift": "The source changed during the comparison",
@@ -1540,6 +1551,11 @@
     "imageCostUnknown": "Images without a reported cost",
     "spawns": "Child executions",
     "tokens": "{count, number}",
+    "estimateTotal": "Estimated input · {count, plural, one {# request} other {# requests}}",
+    "estimateRow": "Estimated input {count, number} · {method}",
+    "priorUsage": "Prior usage",
+    "density": "Text density",
+    "reportedRow": "Reported input {value}",
     "byRequest": "Usage by request",
     "requestName": "{role} · Request {number}",
     "imageRequestName": "Image generation {number}",
@@ -2055,12 +2071,12 @@
     "logic": {
       "unsupported": "I can describe the team, change its goal, add advice or require a passing review. For other changes, use Team composition or Flow graph.",
       "noChange": "The draft already has this setting.",
-      "hasAdvice": "This team already has a shared Outrider.",
+      "hasAdvice": "This team already has a shared Advisor.",
       "observeOn": "You chose automatic observation for all workers.",
       "observeOff": "You chose to leave automatic observation off.",
       "required": "The result must pass review before submission.",
       "brief": "Replace the team’s goal with the one you entered.",
-      "advice": "Workers can consult a shared Outrider without adding a step.",
+      "advice": "Workers can consult a shared Advisor without adding a step.",
       "unusable": "The model did not return a usable proposal.",
       "unknown": "The outcome of the earlier request could not be confirmed. It has not been resent.",
       "failed": "The model request failed.",
@@ -2073,7 +2089,7 @@
       "receives": "{member} receives {name} from {source}.",
       "prior": "{source} (previous round)",
       "noMembers": "No agents have been added.",
-      "observer": "Outrider: {member}.",
+      "observer": "Advisor: {member}.",
       "unknown": "Source not set",
       "review": "{output} · {name}: {reviewer} reviews {producer}’s result. Revisions return to {producer}; after a pass, {producer} submits it.",
       "brokenReview": "Restore the required review for {name} in {output}.",
@@ -2081,10 +2097,10 @@
       "reviewer": "{member} produces a review.",
       "finalApproval": "{output} requires a person’s final approval.",
       "noGate": "No result requires a passing review.",
-      "adviceAll": "The shared Outrider is set up for the whole team.",
-      "adviceSelected": "Shared Outrider targets: {targets}.",
+      "adviceAll": "The shared Advisor is set up for the whole team.",
+      "adviceSelected": "Shared Advisor targets: {targets}.",
       "none": "None",
-      "noAdvice": "No shared Outrider is set up.",
+      "noAdvice": "No shared Advisor is set up.",
       "artifactAdvice": "Workers can request feedback on an artifact.",
       "observation": "Automatic observation: {targets}.",
       "all": "Whole team",
@@ -2094,7 +2110,7 @@
     "diff": {
       "before": "Before",
       "after": "After",
-      "advice": "Add a shared Outrider for the whole team to consult on demand."
+      "advice": "Add a shared Advisor for the whole team to consult on demand."
     },
     "invalid": {
       "proposal": "This answer is not a supported team proposal.",
@@ -2104,8 +2120,8 @@
   },
   "TeamDraft": {
     "observationSummary": "{model} reviews all workers every {interval, plural, one {# model request} other {# model requests}} and checks unread work when each worker finishes. Each review uses up to {cap, plural, one {# additional model request} other {# additional model requests}}.",
-    "artifactAdvice": "Workers can ask the shared Outrider for feedback on an artifact. The worker still submits the result.",
-    "sharedAdvice": "Any worker can ask the shared Outrider for advice when needed.",
+    "artifactAdvice": "Workers can ask the shared Advisor for feedback on an artifact. The worker still submits the result.",
+    "sharedAdvice": "Any worker can ask the shared Advisor for advice when needed.",
     "ask": "Ask the model",
     "asking": "Asking the model…",
     "askCost": "1 request",
@@ -2895,13 +2911,17 @@
     "saveChecks": "Save checks",
     "checksPlaceholder": "Tests = pnpm test",
     "setupHeading": "Setup command",
-    "setupPlaceholder": "npm ci\ncp \"$CORRAL_SOURCE_DIR/.env\" .env",
+    "setupCache": "Reuse the package cache and install dependencies in each worktree. If setup fails, check the lockfile and cache permissions.",
+    "setupPnpm": "Add pnpm install",
+    "setupUv": "Add uv sync",
+    "setupPlaceholder": "npm ci --prefer-offline\ncp \"$CORRAL_SOURCE_DIR/settings.example.json\" settings.local.json",
     "saveSetup": "Save setup command",
     "copyHeading": "Worktree",
     "noFolder": "Link a project source folder to give this conversation a worktree.",
     "notGitCopy": "Worktrees are made only in Git repositories. This folder is not one.",
     "openFolderSettings": "Open Folders & tools",
     "create": "Make a worktree from {head}",
+    "includeHint": "Keep staged and unstaged changes separate. Ignored files and untracked secrets stay in the source folder.",
     "createHint": "{changed, plural, one {The source folder’s # uncommitted change is not included.} other {The source folder’s # uncommitted changes are not included.}}",
     "ready": "Made from commit {commit}",
     "setupRunning": "Setting up",
@@ -3528,7 +3548,7 @@
     "joinTargetChanged": "The run you were joining is no longer the current run.",
     "sendJoinAsNew": "Send as new request",
     "advisor": {
-      "name": "Outrider",
+      "name": "Advisor",
       "on": "On · {model}",
       "off": "Off",
       "failed": "Not saved. {message}",
@@ -3537,7 +3557,7 @@
       "unknown": "Not confirmed",
       "unconfirmed": "The save could not be confirmed.",
       "recheck": "Check again",
-      "unconfirmedSend": "Whether the Outrider is on could not be checked, so nothing was sent.",
+      "unconfirmedSend": "Whether the Advisor is on could not be checked, so nothing was sent.",
       "unavailable": "Unavailable model",
       "onOnly": "On"
     },
@@ -3913,7 +3933,7 @@
   "Refusal": {
     "signin": "The model this request uses is not connected. Sign in under Settings › Models, or send it with simulated agents.",
     "profile": "The model profile this request uses is not set up here. Check the model settings or the Crew's roles.",
-    "advisor": "The Outrider’s model could not be prepared.",
+    "advisor": "The Advisor’s model could not be prepared.",
     "busy": "Another run is working right now. Queue this request to start it afterwards.",
     "limit": "The request is over this installation's limits (for example, referenced results are too large).",
     "reference": "Something this request refers to no longer exists. Remove that reference and send again.",
@@ -4784,6 +4804,7 @@
     "prepareExecution": "Prepare a run",
     "closeResult": "Close result",
     "personalDefaults": "Personal default Harness",
+    "conversation": "Conversation",
     "switchSession": "Switch conversation",
     "openParent": "Open parent conversation: {title}"
   },
@@ -4828,8 +4849,8 @@
     "finalApproval": "Ask me before finishing",
     "breakpoints": "Breakpoints",
     "breakBefore": "Stop before {slot}",
-    "outriderOn": "Use Outrider",
-    "outriderModel": "Outrider model",
+    "outriderOn": "Use Advisor",
+    "outriderModel": "Advisor model",
     "proofScenario": "Proof scenario",
     "proof": "Capture a proof scenario",
     "criteria": "Completion criteria",
@@ -4855,7 +4876,7 @@
       "slot_not_in_plan": "A left-out step still has a model. Clear that model, or include the step.",
       "unknown_scenario": "This proof scenario is no longer registered. Choose another.",
       "at_least_one_required": "Choose at least one criterion.",
-      "requires_outrider_model": "Outrider needs a reviewer model. Choose one for Reviewer.",
+      "requires_outrider_model": "Advisor needs a reviewer model. Choose one for Reviewer.",
       "unknown_step": "A breakpoint is on a left-out step. Clear that breakpoint."
     }
   },
@@ -5991,6 +6012,21 @@
     "openSystem": "Open in system browser",
     "previewInside": "Previews open only inside Corral",
     "takeControl": "Take control",
+    "saveProofLogin": "Save test sign-in",
+    "proofLoginHelp": "Use a test account at {origin}. Enter the names of the items this app needs, separated by commas. Never enter their values.",
+    "proofLoginWarning": "Cookies can be shared across ports. Select only this app’s test data. Both versions of the app can read it when you capture signed in. A new sign-in replaces the saved one for this scenario.",
+    "proofLoginReading": "Loading scenarios…",
+    "proofLoginMissing": "Create a worktree and register a visual scenario in Folders & tools first.",
+    "proofLoginSaved": "Saved on this device for up to 24 hours. Choose Capture signed in in the Proof Brief.",
+    "proofLoginFailed": "Could not save the test sign-in. Check the page, selected names and worktree.",
+    "proofDone": "Done",
+    "proofScenario": "Visual scenario",
+    "proofFields": {
+      "signedInText": "Text visible only when signed in",
+      "cookies": "Cookie names",
+      "localStorage": "localStorage keys",
+      "indexedDB": "IndexedDB database names"
+    },
     "returnControl": "Return control",
     "takingControl": "Waiting for agent actions…",
     "returningControl": "Returning control…",
@@ -6257,6 +6293,19 @@
     "retry": "Retry",
     "baseMissing": "That branch is no longer available. Choose another base branch.",
     "baseBranch": "Base branch",
+    "includeChanges": "Source HEAD + uncommitted changes",
+    "sourceFailure": {
+      "source_head": "Choose Source HEAD to include uncommitted changes.",
+      "source_changed": "The source changed while copying. Check the folder and try again.",
+      "intent_to_add": "Stage or unstage files marked with git add -N first.",
+      "nested_repository": "The source contains an untracked Git repository. Move it out or ignore it first.",
+      "dirty_submodule": "Resolve changes in submodules before copying.",
+      "git_filter": "Git filters prevent an exact copy. Start from a commit instead.",
+      "git_operation": "Finish the Git operation and resolve conflicts before copying.",
+      "hidden_index": "Check for sparse checkout, skip-worktree or assume-unchanged entries.",
+      "snapshot_limit": "Copy up to 10,000 changed paths and 256 MiB of changes per tree.",
+      "unsupported_path": "A protected path, link or special file changed. Start from a commit instead."
+    },
     "originalHead": "Source HEAD",
     "moreBranches": "More branches",
     "title": "Git",
@@ -6472,6 +6521,8 @@
         "browser_unavailable": "No browser could be started for the capture.",
         "build_failed": "A preview service did not start.",
         "readiness_failed": "The page never reached its ready condition.",
+        "auth_unavailable": "The saved sign-in has expired or the comparison changed.",
+        "auth_failed": "Corral could not confirm the same sign-in on both pages.",
         "fixture_mismatch": "The scenario changed after the last capture.",
         "cleanup_unconfirmed": "A service's shutdown could not be confirmed, so the pair is withheld.",
         "source_drift": "The files changed while the pair was captured."
@@ -6481,6 +6532,8 @@
         "browser_unavailable": "Install Chrome or Chromium, then capture again.",
         "build_failed": "Check the scenario's service command, then capture again.",
         "readiness_failed": "Check the scenario's ready condition, then capture again.",
+        "auth_unavailable": "Review the trees and save the test sign-in again.",
+        "auth_failed": "Check the signed-in text and test account, then save a fresh sign-in.",
         "fixture_mismatch": "Capture the pair again.",
         "cleanup_unconfirmed": "Capture the pair again.",
         "source_drift": "Capture again while no run is changing files."
@@ -6516,6 +6569,16 @@
     "checks": {
       "title": "Checks",
       "check": "Check",
+      "structural": "Structural checks",
+      "added": "Introduced",
+      "existing": "Already present",
+      "resolved": "Resolved",
+      "incomplete": "The scan is incomplete. Changes could not be determined.",
+      "coverage": "{files, plural, one {# file checked} other {# files checked}} · {unsupported} outside scope · {errors} incomplete",
+      "warning": "Warning",
+      "info": "Info",
+      "error": "Error",
+      "clean": "No findings in either tree.",
       "base": "Base · <mono>{sha}</mono>",
       "head": "Head · <mono>{sha}</mono>",
       "change": "Change",
@@ -6550,6 +6613,11 @@
         "light": "Light",
         "dark": "Dark"
       },
+      "private": "Private · Excluded from public exports and pull requests",
+      "signedHint": "Both versions of this app will receive the test sign-in from {origin}. Capture only code you trust.",
+      "privateFailure": "Check your test sign-in and refresh the brief.",
+      "captureSigned": "Capture signed in",
+      "forgetSignIn": "Forget sign-in",
       "capture": "Capture pair",
       "captureFailed": "The pair could not be captured: {message}",
       "split": "Base and head split",
@@ -7713,8 +7781,8 @@
       "received": "{name} · {source}",
       "unknownSource": "Source unavailable",
       "advice": "Advice",
-      "wholeTeam": "Shared Outrider · Entire team",
-      "selectedWorkers": "Shared Outrider · {count, plural, one {# worker} other {# workers}}",
+      "wholeTeam": "Shared Advisor · Entire team",
+      "selectedWorkers": "Shared Advisor · {count, plural, one {# worker} other {# workers}}",
       "outputReview": "Output review",
       "observesEvery": "{count, plural, one {Observes every model request} other {Observes every # model requests}}",
       "noSubmissionIfNotPassed": "No final submission if it does not pass",
@@ -7736,7 +7804,7 @@
     "kinds": {
       "agent": "Agent",
       "callable": "Callable agent",
-      "observer": "Outrider",
+      "observer": "Advisor",
       "review": "Review",
       "approval": "Approval",
       "rule": "Rule",
@@ -7795,13 +7863,13 @@
       "roleNeedsAgent": "Choose one agent to copy a role onto.",
       "movePlanOwner": "This agent cannot update the team plan. Choose another plan owner before replacing this agent.",
       "replacementCompileError": "Cannot replace this agent: {issue}",
-      "advisorOutsideBoxes": "An Outrider stays outside Loops and Teams.",
-      "watchNeedsAdvisor": "Only an Outrider watches agents.",
-      "watchNeedsAgent": "An Outrider watches an agent in the flow or a callable agent.",
+      "advisorOutsideBoxes": "An Advisor stays outside Loops and Teams.",
+      "watchNeedsAdvisor": "Only an Advisor watches agents.",
+      "watchNeedsAgent": "An Advisor watches an agent in the flow or a callable agent.",
       "requiredReviewNeedsSource": "Choose an output input with a producer that can revise it.",
-      "requiredReviewNeedsOutrider": "Add a shared Outrider to configure this review.",
+      "requiredReviewNeedsOutrider": "Add a shared Advisor to configure this review.",
       "invalidSharedOutrider": "Enter a valid model profile and review principles.",
-      "advisorRole": "An Outrider’s role is not copied onto an agent.",
+      "advisorRole": "An Advisor’s role is not copied onto an agent.",
       "invalidResultInput": "Select an existing submitted output input.",
       "invalidResultSource": "Choose a preceding agent or referenced team.",
       "unknownConnection": "That connection no longer exists."
@@ -7814,10 +7882,10 @@
     "sharedOutrider": {
       "artifactReview": "Artifact review",
       "onRequest": "On request",
-      "add": "Add shared Outrider",
-      "title": "Shared Outrider",
-      "entireSummary": "Outrider · Entire team",
-      "selectedSummary": "Outrider · {count, plural, one {# worker} other {# workers}}",
+      "add": "Add shared Advisor",
+      "title": "Shared Advisor",
+      "entireSummary": "Advisor · Entire team",
+      "selectedSummary": "Advisor · {count, plural, one {# worker} other {# workers}}",
       "all": "Entire team",
       "selected": "Select workers",
       "scope": "Who can ask",
@@ -7828,16 +7896,16 @@
       "observationCost": "{model} reviews each observed worker at this interval and checks unread work when the worker finishes. Each review uses up to {cap, plural, one {# additional model request} other {# additional model requests}}.",
       "noWatchedWorkers": "Add a working agent to observe its work.",
       "workers": "Workers",
-      "canAsk": "Can ask the shared Outrider",
+      "canAsk": "Can ask the shared Advisor",
       "permissionUnconfirmed": "Harness question permission is unconfirmed.",
-      "excluded": "Outside the shared Outrider’s scope",
-      "noWorkers": "Add a working agent to consult the Outrider.",
-      "model": "Outrider model",
+      "excluded": "Outside the shared Advisor’s scope",
+      "noWorkers": "Add a working agent to consult the Advisor.",
+      "model": "Advisor model",
       "principles": "Review principles",
       "defaultPrinciples": "Answer the worker’s question using the available evidence. State any uncertainty.",
       "apply": "Apply",
       "cancel": "Cancel",
-      "remove": "Remove shared Outrider",
+      "remove": "Remove shared Advisor",
       "limits": {
         "depth": "Asking would exceed this team’s delegation depth.",
         "questions": "The team’s question limit is zero.",
@@ -8302,7 +8370,7 @@
     }
   },
   "Advice": {
-    "advisor": "Outrider",
+    "advisor": "Advisor",
     "severity": {
       "nit": "Note",
       "concern": "Concern",
@@ -8310,7 +8378,7 @@
     },
     "from": "<isolate>{advisor}</isolate> · {severity}",
     "count": "{count, plural, one {# piece of advice} other {# pieces of advice}}",
-    "advisors": "{count, plural, one {# Outrider} other {# Outriders}}"
+    "advisors": "{count, plural, one {# Advisor} other {# Advisors}}"
   },
   "Activity": {
     "details": "Activity details",
@@ -8347,19 +8415,19 @@
     },
     "harness": {
       "name": "Harness",
-      "meaning": "The tack a role works in: the skills, extensions and tools it may use, saved as one set."
+      "meaning": "A saved set of skills, extensions and tools a role can use."
     },
     "reins": {
-      "name": "Reins",
-      "meaning": "The reins of a run in motion: turn it mid-course, pause it, set it going again or stop it."
+      "name": "Run controls",
+      "meaning": "Send instructions, pause, resume or stop a run in progress."
     },
     "paddock": {
       "name": "Worktree",
       "meaning": "A separate Git worktree for this conversation, so runs never touch the project source folder."
     },
     "outrider": {
-      "name": "Outrider",
-      "meaning": "A role that rides alongside: it watches another role's work and advises it. It does not do the work itself."
+      "name": "Advisor",
+      "meaning": "An Advisor can watch another role’s work and offer advice, while Required review is a separate setting."
     }
   },
   "PullRequests": {
@@ -8792,7 +8860,21 @@
     "readFailed": "Shared config could not be read: {message}",
     "source": "Shared config · {hash}"
   },
+  "Experience": {
+    "dismissed": "Dismissed ({count})",
+    "heading": "Recurring check failures",
+    "counts": "{recovered, plural, one {# recovery} other {# recoveries}} · {failed, plural, one {# disconfirmation} other {# disconfirmations}}",
+    "failure": "Session {session} · Failed in {run} · {check}",
+    "recovery": "Passed in {run} · {check}",
+    "programs": "Observed in between · {names}",
+    "propose": "Propose an update",
+    "dismiss": "Dismiss",
+    "restore": "Restore",
+    "retry": "Retry",
+    "unavailable": "This check has no recorded recovery."
+  },
   "Proposals": {
+    "experienceSource": "Session {session} · Run {run}",
     "propose": "Propose update",
     "proposeFrom": {
       "instruction": "Propose an update from this instruction",
@@ -8802,6 +8884,7 @@
     "saveEval": "Save as regression eval",
     "title": "Update to {target}",
     "note": {
+      "experience": "Drafted from repeated checks · cause unconfirmed",
       "intervention": "Drafted from a run intervention · not applied",
       "finding": "Drafted from review findings · not applied",
       "fork": "Drafted from a fork's changed definition · not applied"
@@ -8860,9 +8943,9 @@
     "protocol": {
       "label": "ACP protocol",
       "v1": "ACP v1",
-      "auto": "Auto negotiate (v2 Preview)",
-      "autoHint": "Tries v2 first and uses v1 if the agent reports v1 support.",
-      "v2": "ACP v2 (Preview)",
+      "auto": "Auto (ACP v2 first, v1 fallback)",
+      "autoHint": "Switches to v1 only if the agent reports v1 support.",
+      "v2": "ACP v2",
       "detected": "Detected protocol · ACP v{version}"
     },
     "environment": "Environment overrides",
@@ -8877,10 +8960,14 @@
     "environmentRemoveNamed": "Remove override for {variable}",
     "customModels": "Custom models",
     "customModelsInput": "Custom model IDs, one per line",
-    "customModelGroup": "External agents · User-configured",
+    "customModelGroup": "External agents (ACP) · User-configured",
     "customModelSource": "User-configured",
     "registryName": "ACP Registry",
-    "registryHint": "Find and install an external agent",
+    "registryHint": "Managed install (recommended)",
+    "presetHint": "Requires {command} on PATH",
+    "missingCodexAdapter": "The codex CLI does not include codex-acp. You can install this adapter from ACP Registry.",
+    "missingAdapter": "You can install an ACP adapter from ACP Registry.",
+    "installFromRegistry": "Install from ACP Registry",
     "registrySearch": "Search ACP Registry",
     "registryLoading": "Loading the Registry…",
     "registryFailed": "Could not load the Registry. {reason}",
@@ -8893,12 +8980,24 @@
     },
     "registryInstall": "Install",
     "registryInstalled": "ACP Registry · {version}",
-    "unobserved": "This agent runs under the Corral server’s operating system account and can access files outside the worktree. Corral cannot observe the agent’s own model requests, provider costs or per-call permissions.",
+    "nativeGroup": "Native (Pi) · {group}",
+    "defaultGroup": "External agents (ACP)",
+    "unavailable": "Agent unavailable",
+    "modelUnavailable": "Model no longer listed",
+    "catalogProtocol": "Model list · ACP v{version}",
+    "hostPolicy": "The agent uses the host account and its own policy, with no Corral sandbox. It can access files outside the worktree.",
+    "scope": "Corral sees file snapshots and supported permission requests. It cannot see internal model requests or full context.",
+    "observedByHost": "Corral observes",
+    "hostEvidence": "Host file snapshots, decisions on supported permission requests and client terminal commands when used.",
+    "reportedByAgent": "Agent reports",
+    "agentEvidence": "Tool activity and, when provided, output tokens for the turn.",
+    "unobservedLabel": "Unobserved",
+    "unobserved": "Internal model requests, full context, provider billing and per-call permissions.",
     "usedBy": "Used by {roles}",
     "directory": "External agent · ACP",
     "kind": "External agent",
     "group": "External agents",
-    "reportedGroup": "External agents · Agent-reported",
+    "reportedGroup": "External agents (ACP) · Agent-reported",
     "register": "Add",
     "observedLabel": {
       "binary": "Install",
@@ -8925,9 +9024,9 @@
         "failed": "Model list failed"
       },
       "runnable": {
-        "unknown": "Run not checked",
-        "ready": "Ready to run",
-        "blocked": "Cannot run"
+        "unknown": "Not checked",
+        "ready": "Check passed",
+        "blocked": "Check failed"
       }
     },
     "discover": "Ask for models",
@@ -9405,6 +9504,8 @@
     "runSteps": "Total steps"
   },
   "RunSummary": {
+    "outputTruncated": "The command output was truncated.",
+    "outputSuppressed": "Command output was not retained.",
     "reportedTool": {
       "read": "Read",
       "edit": "Edit",

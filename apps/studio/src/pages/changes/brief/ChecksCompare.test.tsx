@@ -45,6 +45,41 @@ const names = (container: HTMLElement) =>
     item.getAttribute('data-check-row'),
   );
 
+it('names structural regressions and exact locations even without a command report', async () => {
+  const finding = {
+    file: 'src/a.ts',
+    ruleId: 'no-debugger' as const,
+    line: 7,
+    column: 4,
+    fingerprint: 'a'.repeat(64),
+    severity: 'error' as const,
+  };
+  const base = {
+    files: 1,
+    errors: 0,
+    unsupported: 0,
+    findings: [],
+    rules: [],
+    verdict: 'pass' as const,
+  };
+  const structural = {
+    sourceId: 'scan_1',
+    recordedAt: '2026-01-01T00:00:00.000Z',
+    baseTree: BASE,
+    headTree: HEAD,
+    base,
+    head: { ...base, findings: [finding], verdict: 'fail' as const },
+    changes: { added: [finding], existing: [], resolved: [] },
+  };
+  const { container } = await render(
+    <ChecksCompare baseTree={BASE} headTree={HEAD} block={checksBlock({ rows: [], structural })} />,
+  );
+  expect(textOf(container)).toContain('Structural checks');
+  expect(textOf(container)).toContain('Introduced');
+  expect(textOf(container)).toContain('no-debugger');
+  expect(textOf(container)).toContain('src/a.ts:7:4');
+  expect(container.querySelector('[data-testid="checks-table"]')).toBeNull();
+});
 it('puts newly failing checks first, then fixed ones, then the rest', async () => {
   const { container } = await render(
     <ChecksCompare

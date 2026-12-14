@@ -121,7 +121,7 @@ describe('Team composition rows', () => {
       add.compareDocumentPosition(node('output')) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(
-      node('output').compareDocumentPosition(button(/Add shared Outrider/)) &
+      node('output').compareDocumentPosition(button(/Add shared Advisor/)) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(screen.queryByText(/^\d+[.)]?$/)).not.toBeInTheDocument();
@@ -221,7 +221,7 @@ describe('Team composition rows', () => {
     expect(nodeButtons().filter((b) => b.dataset.compositionNode === 'helper')).toHaveLength(2);
     expect(screen.getAllByText('Called when needed')).toHaveLength(3);
     expect(node('output')).toHaveTextContent('draft · 작성');
-    expect(button(/Shared Outrider · 1 worker/)).toBeVisible();
+    expect(button(/Shared Advisor · 1 worker/)).toBeVisible();
   });
 
   it('reads the review beside only its result, the loop ending and the shared advice modes', () => {
@@ -252,7 +252,7 @@ describe('Team composition rows', () => {
     expect(node('review_loop')).toHaveAccessibleName(
       / up to 2 rounds · No final submission if it does not pass$/,
     );
-    expect(button(/Shared Outrider · Entire team/)).toHaveTextContent(
+    expect(button(/Shared Advisor · Entire team/)).toHaveTextContent(
       /Output review · Observes every 3 model requests/,
     );
   });

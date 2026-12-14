@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { AcpToolOutcome, EvidenceAuthority } from './acp-outcomes.ts';
+import { CodeGraphQuery, CodeResponse, CodeScan } from './code-intelligence.ts';
+import { ReadBatchArgs } from './coding.ts';
 import { CreateRunRequest, RunCommand } from './commands.ts';
 import {
   BranchMessagePoints,
@@ -15,7 +17,9 @@ import {
 import { CorralDefinition } from './definition.ts';
 import { RunEvent } from './events.ts';
 import { GitHubWorkDetail, GitHubWorkList } from './github-work.ts';
+import { CreateProposal, ExperienceCandidate } from './harness-diff.ts';
 import { InteractiveCanvas } from './interactive-canvas.ts';
+import { PreparedInput } from './model-requests.ts';
 import { CompareReturnEnvelope } from './navigation.ts';
 import { PlanExecutionOptions } from './plan-options.ts';
 import { OpenPreviewCandidate, PreviewCandidateList } from './preview-candidates.ts';
@@ -26,7 +30,14 @@ import {
   PreviewControlViewer,
 } from './preview-control.ts';
 import { DefineProjectTask, ProjectLifecycleCommand } from './project-lifecycle.ts';
-import { ProofBriefView, ReviewDecisionRequest, VisualScenarioConfig } from './proof-brief.ts';
+import { ProofAuthProfile, ProofAuthSelection } from './proof-auth.ts';
+import {
+  ProofBriefView,
+  ProofCaptureRequest,
+  ReviewDecisionRequest,
+  StructuralPair,
+  VisualScenarioConfig,
+} from './proof-brief.ts';
 import {
   CreatePrReviewSessionRequest,
   ProjectPullRequestFilter,
@@ -37,6 +48,7 @@ import {
   ReviewPrOrigin,
   SetPullRequestWatch,
 } from './pull-requests.ts';
+import { RecallRequest, RecallResult } from './recall.ts';
 import { Receipt } from './receipt.ts';
 import { ReviewArtifact } from './review.ts';
 import {
@@ -47,6 +59,7 @@ import {
 } from './run-recovery.ts';
 import { WholeCopyApply } from './run-result.ts';
 import { Schedule, ScheduleDraft, ScheduledOccurrence } from './schedules.ts';
+import { CreateSessionWorktree, WorktreeSourceReason } from './user-git.ts';
 
 // JSON Schema is generated from the Zod source. The files under
 // packages/contracts/generated are build output: regenerate with `pnpm contracts:generate`.
@@ -57,6 +70,21 @@ import { GitWriteCommand, RewrittenPush } from './user-git.ts';
 import { ChecksRollup, RunVerdictSummary } from './verdict.ts';
 
 const SOURCES = {
+  'code-graph-query.schema.json': [
+    CodeGraphQuery,
+    'urn:corral:code-graph-query:1',
+    'CodeGraphQuery',
+  ],
+  'code-response.schema.json': [CodeResponse, 'urn:corral:code-response:1', 'CodeResponse'],
+  'code-scan.schema.json': [CodeScan, 'urn:corral:code-scan:1', 'CodeScan'],
+  'read-batch.schema.json': [ReadBatchArgs, 'urn:corral:read-batch:1', 'ReadBatchArgs'],
+  'prepared-input.schema.json': [PreparedInput, 'urn:corral:prepared-input:1', 'PreparedInput'],
+  'experience-candidate.schema.json': [
+    ExperienceCandidate,
+    'urn:corral:experience-candidate:1',
+    'ExperienceCandidate',
+  ],
+  'create-proposal.schema.json': [CreateProposal, 'urn:corral:create-proposal:1', 'CreateProposal'],
   'usage-summary.schema.json': [UsageSummary, 'urn:corral:usage-summary:1', 'UsageSummary'],
   'acp-tool-outcome.schema.json': [
     AcpToolOutcome,
@@ -218,6 +246,34 @@ const SOURCES = {
     PlanExecutionOptions,
     'urn:corral:plan-options:0.1',
     'PlanExecutionOptions',
+  ],
+  'create-session-worktree.schema.json': [
+    CreateSessionWorktree,
+    'urn:corral:create-session-worktree:1',
+    'CreateSessionWorktree',
+  ],
+  'worktree-source-reason.schema.json': [
+    WorktreeSourceReason,
+    'urn:corral:worktree-source-reason:1',
+    'WorktreeSourceReason',
+  ],
+  'structural-pair.schema.json': [StructuralPair, 'urn:corral:structural-pair:1', 'StructuralPair'],
+  'recall-request.schema.json': [RecallRequest, 'urn:corral:recall-request:1', 'RecallRequest'],
+  'recall-result.schema.json': [RecallResult, 'urn:corral:recall-result:1', 'RecallResult'],
+  'proof-auth-profile.schema.json': [
+    ProofAuthProfile,
+    'urn:corral:proof-auth-profile:0.1',
+    'ProofAuthProfile',
+  ],
+  'proof-auth-selection.schema.json': [
+    ProofAuthSelection,
+    'urn:corral:proof-auth-selection:0.1',
+    'ProofAuthSelection',
+  ],
+  'proof-capture-request.schema.json': [
+    ProofCaptureRequest,
+    'urn:corral:proof-capture-request:0.1',
+    'ProofCaptureRequest',
   ],
   'proof-brief.schema.json': [ProofBriefView, 'urn:corral:proof-brief:0.1', 'ProofBriefView'],
   'review-decision-request.schema.json': [

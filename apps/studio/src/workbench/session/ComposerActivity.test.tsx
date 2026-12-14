@@ -1465,7 +1465,7 @@ it('opens the run record only for a role the conversation has no row for', async
   expect(onViewRun).toHaveBeenCalledExactlyOnceWith('run_plan');
 });
 
-/** The panel's run controls: the row named Reins by its visible name. */
+/** The panel's run controls: the row named Run controls by its visible name. */
 function reinsRow(panel: HTMLElement | null | undefined) {
   return [...(panel?.querySelectorAll<HTMLElement>('section[aria-labelledby]') ?? [])].find(
     (section) =>
@@ -2104,7 +2104,7 @@ it('says no last review while the flow waits for its next step, a person or a ro
 });
 
 // composer-flow.md "활동 바": open, with the role rows saying everything and the run row on screen,
-// the line has nothing of its own to say: the Reins controls stand on it, and the panel keeps no
+// the line has nothing of its own to say: the run controls stand on it, and the panel keeps no
 // row for them.
 it('puts the run controls on the open line when the rows say everything', async () => {
   fixture.store = sessionStore({ runId: 'run_plan', projection: runningProjection() });

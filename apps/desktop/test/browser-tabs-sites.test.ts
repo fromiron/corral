@@ -590,3 +590,72 @@ it('the app page going away unloads every tab and keeps it; Corral quitting clos
   expect(downloads(f.events).at(-1)).toMatchObject({ tabId: null, receivedBytes: 20 });
   expect(() => f.tabs.navigate('tab-p', 'project_a', 'https://example.com/')).not.toThrow();
 });
+
+it('refuses a late test sign-in after navigation, preserves scope on a secure cookie and clears saved profiles with project data', async () => {
+  const f = setup(),
+    origin = 'http://localhost:5000';
+  const { contents, session } = page(f, 'tab', 'project', origin + '/dashboard');
+  const selection = {
+    origin,
+    projectId: 'project',
+    sessionId: 'session',
+    scenarioId: 'account',
+    scenarioRevision: 1,
+    bindingId: 'binding',
+    copyGeneration: 1,
+    signedInText: 'Sign out',
+    cookies: ['test'],
+    localStorage: ['selected'],
+    indexedDB: [],
+  };
+  Object.assign(contents, { session });
+  Object.assign(session, {
+    cookies: {
+      get: async () => [
+        {
+          name: 'test',
+          domain: '.localhost',
+          value: 'fixture',
+          hostOnly: false,
+          secure: true,
+          sameSite: 'no_restriction',
+          httpOnly: true,
+          session: true,
+          path: '/account',
+        },
+      ],
+    },
+  });
+  f.tabs.place('tab', { x: 0, y: 0, width: 400, height: 200 });
+  const body = JSON.stringify({ origin, localStorage: [{ name: 'selected', value: 'yes' }] });
+  contents.executeJavaScriptInIsolatedWorld.mockResolvedValue(body);
+  await f.tabs.saveProofAuth('tab', selection);
+  expect(f.ports.saveProofAuth).toHaveBeenCalledWith(
+    expect.objectContaining({
+      storageState: {
+        cookies: [
+          {
+            name: 'test',
+            value: 'fixture',
+            domain: '.localhost',
+            path: '/account',
+            expires: -1,
+            sameSite: 'None',
+            secure: true,
+            httpOnly: true,
+          },
+        ],
+        origins: [JSON.parse(body)],
+      },
+    }),
+  );
+  expect(JSON.stringify(f.events)).not.toContain('fixture');
+  contents.executeJavaScriptInIsolatedWorld.mockImplementationOnce(async () => {
+    contents.commit(origin + '/other');
+    return body;
+  });
+  await expect(f.tabs.saveProofAuth('tab', selection)).rejects.toThrow('Test sign-in unavailable');
+  expect(f.ports.saveProofAuth).toHaveBeenCalledTimes(1);
+  await f.tabs.clearProjectData('project');
+  expect(f.ports.clearProofAuth).toHaveBeenCalledExactlyOnceWith('project');
+});

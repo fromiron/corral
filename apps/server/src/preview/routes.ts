@@ -65,6 +65,7 @@ export function registerPreviewRoutes(
         .extend({ evidenceId: z.string().regex(/^[a-f0-9]{64}$/) })
         .safeParse(request.params);
       if (!parsed.success) return reply.code(400).send({ code: 'SCHEMA_INVALID' });
+      if (!sessionExists(parsed.data.sessionId)) return reply.code(404).send({ code: 'NOT_FOUND' });
       const result = await tools.evidence(parsed.data.sessionId, parsed.data.evidenceId);
       if (!result) return reply.code(404).send({ code: 'NOT_FOUND' });
       return reply
