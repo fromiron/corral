@@ -153,7 +153,7 @@ it.each([
   [
     'Radius',
     (context: TranscriptContext, options: SimpleStreamOptions) =>
-      radius(RADIUS_MODELS.balanced, context, options),
+      radius(RADIUS_MODELS['deepseek-v4.1-flash'], context, options),
   ],
 ] as const)(
   'verifies question attachments in the installed %s serializer payload',
