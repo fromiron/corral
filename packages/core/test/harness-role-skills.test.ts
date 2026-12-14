@@ -28,7 +28,7 @@ import {
 } from '../src/index.ts';
 import { roleSkillCases } from './harness-role-skill-cases.ts';
 
-const minimal = { profileId: 'role-skills-minimal', revision: 1 };
+const minimal = { profileId: 'role-skills-minimal', revision: 2 };
 const bound = { profileId: 'writer-style', revision: 2 };
 const sessionId = 'session_1';
 const denied = { runId: null, receipt: { error: { code: 'CAPABILITY_DENIED' } } };
@@ -227,7 +227,7 @@ describe('role-selected skills at the Coordinator boundary', () => {
 
   it.each([
     { tag: 'profile', changed: { binding: bound } },
-    { tag: 'revision', changed: { binding: { ...minimal, revision: 2 } } },
+    { tag: 'revision', changed: { binding: { ...minimal, revision: 3 } } },
     { tag: 'policy', changed: { policy: 'trusted-native' as const } },
   ])('refuses a resolver snapshot that substitutes the minimal $tag', ({ changed }) => {
     const s = setup({ resolve: () => ({ ...snapshot([]), ...changed }) });

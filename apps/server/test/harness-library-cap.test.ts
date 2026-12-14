@@ -1,7 +1,8 @@
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { PackageInspection } from '@corral/contracts';
+import { canonicalJson, type PackageInspection } from '@corral/contracts';
 import { type Db, openDatabase } from '@corral/storage-sqlite';
 import { FakeClock } from '@corral/testkit';
 import { afterEach, expect, it } from 'vitest';
@@ -111,7 +112,18 @@ it('a fixed library resolves to one recorded snapshot', async () => {
     skill(1, 1, { library: true }),
   ]);
   expect(snapshot.diagnostics).toEqual([]);
+  expect(snapshot.binding).toEqual({ profileId: 'role-skills-minimal', revision: 2 });
   expect(snapshot.snapshotHash).toBe(
+    '10ea7419477d2255d1bd5525a35ea63ef08e6c811dfb6fcf460ab0d95dfad8f6',
+  );
+  const { snapshotHash: _hash, ...legacy } = service.preview(
+    { id: 'writer', skills: [picked], harness: { profileId: 'role-skills-minimal', revision: 1 } },
+    'default',
+  ).snapshot!;
+  expect(legacy.resources).toEqual(snapshot.resources);
+  // An implicit binding also pins the no-startup-command policy.
+  const original = { ...legacy, startupCommandPolicy: 'none' };
+  expect(createHash('sha256').update(canonicalJson(original)).digest('hex')).toBe(
     'd8257d576385bfcebde4c5ba16739ff5ea7812b4657e767db0e4a71ede3f93cb',
   );
 });

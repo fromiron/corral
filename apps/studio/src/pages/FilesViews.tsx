@@ -286,7 +286,9 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
               <Textarea
                 rows={3}
                 value={setup ?? binding.setupCommand ?? ''}
-                placeholder={t('setupPlaceholder')}
+                placeholder={
+                  'npm ci --prefer-offline\ncp "$CORRAL_SOURCE_DIR/settings.example.json" settings.local.json'
+                }
                 onChange={(e) => setSetup(e.target.value)}
                 spellCheck={false}
                 aria-label={t('setupHeading')}
@@ -296,8 +298,8 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
               <div className="flex flex-wrap items-center gap-2">
                 {(
                   [
-                    ['pnpm', 'pnpm install --frozen-lockfile --prefer-offline'],
-                    ['uv', 'uv sync --frozen'],
+                    ['pnpm install', 'pnpm install --frozen-lockfile --prefer-offline'],
+                    ['uv sync', 'uv sync --frozen'],
                   ] as const
                 ).map(([name, command]) => (
                   <Button
@@ -316,7 +318,7 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
                       )
                     }
                   >
-                    {t(name === 'pnpm' ? 'setupPnpm' : 'setupUv')}
+                    {t('addSetupCommand', { command: name })}
                   </Button>
                 ))}
               </div>

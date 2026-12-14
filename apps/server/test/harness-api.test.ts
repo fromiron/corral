@@ -525,7 +525,7 @@ it('resource API requires review and trust, pins revisions and protects local pa
     },
   });
   const minimal = await call('/preview', { projectId: 'default', roleId: 'writer', skills: [] });
-  expect(minimal.body.snapshot.binding).toEqual({ profileId: 'role-skills-minimal', revision: 1 });
+  expect(minimal.body.snapshot.binding).toEqual({ profileId: 'role-skills-minimal', revision: 2 });
   const mcp = { serverId: 'docs', name: 'mcp__docs__echo' };
   const unavailable = await call('/preview', {
     projectId: 'default',

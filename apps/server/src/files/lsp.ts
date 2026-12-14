@@ -290,10 +290,10 @@ export class LspRunner {
     const cleanup = async () => {
       finishing = true;
       if (connection && !stopped) {
-        await this.deadline(connection.sendRequest(ShutdownRequest.type), 300).catch(() => {});
-        await this.deadline(connection.sendNotification(ExitNotification.type), 100).catch(
-          () => {},
-        );
+        try {
+          await this.deadline(connection.sendRequest(ShutdownRequest.type), 300);
+          await this.deadline(connection.sendNotification(ExitNotification.type), 100);
+        } catch {}
       }
       if (child) killProcessGroup(child);
       connection?.dispose();
