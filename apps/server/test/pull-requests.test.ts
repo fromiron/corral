@@ -64,6 +64,7 @@ function fixture(
     recordOpened?: PullRequestDeps['recordOpened'];
     projectOf?: PullRequestDeps['projectOf'];
     remoteHead?: boolean;
+    start?: { createdBranch: string; baseCommit: string };
   } = {},
 ) {
   const root = temp();
@@ -131,7 +132,7 @@ function fixture(
   const deps: PullRequestDeps = {
     copyOf: (sessionId) => {
       const worktree = copies.get(sessionId);
-      return worktree ? { worktree, root, copyGeneration: 1 } : null;
+      return worktree ? { worktree, root, copyGeneration: 1, ...options.start } : null;
     },
     ...(options.ancestorsOf ? { ancestorsOf: options.ancestorsOf } : {}),
     ...(options.observe ? { observe: options.observe } : {}),
@@ -309,6 +310,87 @@ describe('GitHub remotes', () => {
 });
 
 describe('the PR row', () => {
+  it('does not publish inherited develop commits before the first session commit and respects a chosen remote base', async () => {
+    const start = { createdBranch: BRANCH, baseCommit: '' };
+    const f = fixture({ start, remoteHead: true });
+    start.baseCommit = f.commit('upstream.txt', 'Develop only');
+    git(f.root, 'update-ref', 'refs/remotes/origin/develop', start.baseCommit);
+    writeFileSync(join(f.copy, 'local.txt'), 'not committed yet');
+    const early = opening(f, start.baseCommit, { operationId: 'early' });
+    expect(await f.service.view('s1', true)).toMatchObject({
+      kind: 'hidden',
+      reason: 'nothing_to_open',
+    });
+    expect(await f.service.checkPush('s1', early)).toMatchObject({
+      ok: false,
+      code: 'REVISION_CONFLICT',
+    });
+    expect(await f.service.open('s1', early)).toMatchObject({
+      ok: false,
+      code: 'REVISION_CONFLICT',
+    });
+    expect(f.calls.some(({ args }) => args[1] === 'create')).toBe(false);
+    const head = f.commit('local.txt', 'Session change');
+    const draft = await f.service.draft('s1', {
+      operationId: 'develop_draft',
+      base: 'develop',
+      signal: new AbortController().signal,
+    });
+    expect(draft).toMatchObject({
+      base: 'develop',
+      mergeBase: start.baseCommit,
+      head: { commit: head },
+    });
+    expect(draft.body).toContain('Session change');
+    expect(draft.body).not.toContain('Develop only');
+    const request = {
+      ...opening(f, head, { operationId: 'develop_open' }),
+      base: 'develop',
+      mergeBase: draft.mergeBase,
+    };
+    expect(await f.service.checkPush('s1', request)).toEqual({ ok: true });
+    expect(await f.service.open('s1', request)).toMatchObject({
+      ok: true,
+      pr: { baseRefName: 'develop' },
+    });
+  });
+
+  it('rejects a selected base with no new commits, an alias, the current branch or a withdrawn tracking ref', async () => {
+    const f = fixture();
+    const head = f.commit('file.txt', 'Session change');
+    git(f.root, 'update-ref', 'refs/remotes/origin/develop', head);
+    git(f.root, 'update-ref', 'refs/remotes/origin/' + BRANCH, head);
+    git(f.root, 'symbolic-ref', 'refs/remotes/origin/alias', 'refs/remotes/origin/main');
+    const request = {
+      ...opening(f, head, { operationId: 'empty' }),
+      base: 'develop',
+      mergeBase: head,
+    };
+    expect(await f.service.checkPush('s1', request)).toMatchObject({
+      ok: false,
+      code: 'REVISION_CONFLICT',
+    });
+    expect(await f.service.open('s1', request)).toMatchObject({
+      ok: false,
+      code: 'REVISION_CONFLICT',
+    });
+    for (const base of ['alias', BRANCH]) {
+      await expect(
+        f.service.draft('s1', {
+          base,
+          operationId: 'unsupported',
+          signal: new AbortController().signal,
+        }),
+      ).rejects.toThrow();
+    }
+    git(f.root, 'update-ref', '-d', 'refs/remotes/origin/develop');
+    expect(await f.service.checkPush('s1', request)).toMatchObject({
+      ok: false,
+      reason: 'base_unavailable',
+    });
+    expect(f.calls.some(({ args }) => args[1] === 'create')).toBe(false);
+  });
+
   it('offers push and open for unpushed commits, and open once the branch is on the remote', async () => {
     const f = fixture();
     f.commit('b.txt', 'Fix the login check');

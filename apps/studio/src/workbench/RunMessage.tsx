@@ -239,7 +239,25 @@ export function RunMessage({
     store,
     onPanel && (chosen ?? chatDensity === 'detailed') ? runId : null,
   );
-  const evidence = evidenceRead?.state === 'ready' ? evidenceRead.evidence : null;
+  const evidence =
+    evidenceRead?.state === 'ready' && evidenceRead.evidence.runId === runId
+      ? evidenceRead.evidence
+      : null;
+  const toolTargets = useMemo(() => {
+    const paths = new Map<string, string>();
+    for (const read of evidence?.reads ?? [])
+      if (read.toolCallId) paths.set(read.toolCallId, read.path);
+    for (const target of evidence?.toolPaths ?? []) paths.set(target.toolCallId, target.path);
+    if (evidence?.commands.length && state.projection) {
+      const byEffect = new Map(evidence.commands.map((c) => [c.effectId, c]));
+      for (const call of Object.values(state.projection.toolCalls)) {
+        const command = call.effectId ? byEffect.get(call.effectId) : undefined;
+        if (command)
+          paths.set(call.toolCallId, [command.program, command.action].filter(Boolean).join(' '));
+      }
+    }
+    return paths;
+  }, [evidence, state.projection]);
   // The last words a finishing conversation turn showed, kept while its answer is still on the way.
   const heldWords = useRef<[string, (typeof state.streams)[string]] | null>(null);
   // The answers' texts this row has read, by result version: what it drew does not go while it
@@ -843,8 +861,10 @@ export function RunMessage({
             readSkillBody={readSkillBody}
             onOpenArtifact={onOpenArtifact}
             toolBody={toolBody}
+            toolTargets={toolTargets}
             {...(onPanel
               ? {
+                  onTrace: () => onPanel('run', { run: runId, trace: true }),
                   onTimePoint: (atSeq: number) =>
                     onPanel('run', { run: runId, view: 'run', atSeq }),
                   onOpenCall: (toolCallId: string) =>

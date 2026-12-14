@@ -1947,6 +1947,34 @@ it('says a failed advisor on its row and raises no warning on the line: the run 
   expect(visibleText(advisorRow(view))).toContain(messages.Presence.state.failed);
 });
 
+it('keeps a past tool failure in the log while the role continues working', async () => {
+  const projection = runningProjection();
+  projection.toolCalls.call_1 = {
+    toolCallId: 'call_1',
+    executionId: 'exec_plan',
+    name: 'run_command',
+    status: 'requested',
+    phase: 'failed',
+    reason: 'tool_timeout',
+  };
+  fixture.store = sessionStore({ runId: 'run_plan', projection });
+  const view = await mount(
+    model(
+      {
+        live: true,
+        action: { ...noAction, visible: true, hasFailure: true, count: 0, summary: 'failure' },
+        failedExecutionId: 'exec_plan',
+        lastRun: false,
+      },
+      { runStatus: 'running' },
+    ),
+    { ownActive: ownRun, rowShown: true },
+  );
+  await act(async () => view.toggle()?.click());
+  expect(visibleText(view.line())).not.toContain(messages.Widgets.actionFailure);
+  expect(visibleText(view.line())).not.toContain(messages.Widgets.actionOpenFailure);
+});
+
 it('keeps the warning for a role’s own failure beside an advisor', async () => {
   const { projection, definition } = advisedRun(
     {

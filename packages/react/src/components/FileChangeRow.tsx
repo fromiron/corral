@@ -9,17 +9,20 @@ import { Button, type ButtonProps } from './ui/button.tsx';
 export type ChangedFile = Pick<
   BundleChange,
   'path' | 'status' | 'additions' | 'deletions' | 'binary'
-> & { provenance?: BundleChange['provenance'] | undefined };
+> & { provenance?: BundleChange['provenance'] | undefined; commandWindow?: true };
 
 export function ChangeOriginMark({
   provenance,
+  commandWindow,
 }: {
+  commandWindow?: boolean | undefined;
   provenance: Exclude<BundleChange['provenance'], 'managed_agent'>;
 }) {
   const t = useTranslations('Files');
+  const key = commandWindow && provenance === 'mixed' ? 'commandWindow' : provenance;
   return (
-    <Badge size="compact" title={t(`provenance.${provenance}`)}>
-      {t(`provenanceMark.${provenance}`)}
+    <Badge size="compact" title={t(`provenance.${key}`)}>
+      {t(`provenanceMark.${key}`)}
     </Badge>
   );
 }
@@ -107,7 +110,7 @@ export function FileChangeRow({
         </span>
         {file.provenance && file.provenance !== 'managed_agent' && !unmarked ? (
           <span className="col-start-2 flex">
-            <ChangeOriginMark provenance={file.provenance} />
+            <ChangeOriginMark provenance={file.provenance} commandWindow={file.commandWindow} />
           </span>
         ) : null}
       </span>
@@ -117,7 +120,11 @@ export function FileChangeRow({
           whole ? t(`status.${file.status}`) : undefined,
           counts,
           file.binary ? 'bin' : undefined,
-          file.provenance ? t(`provenance.${file.provenance}`) : undefined,
+          file.commandWindow && file.provenance === 'mixed'
+            ? t('provenance.commandWindow')
+            : file.provenance
+              ? t(`provenance.${file.provenance}`)
+              : undefined,
           reviewed ? t('reviewedFile') : isRead ? t('readElsewhere') : undefined,
         ]
           .filter(Boolean)

@@ -67,6 +67,42 @@ async function setup() {
 }
 
 describe('primary working copy command broker', () => {
+  it('distinguishes the exact result observed during a command from a later outside edit without claiming authorship', async () => {
+    const { service, input, worktree } = await setup();
+    const owner = { runId: input.runId, executionId: input.executionId };
+    await service.execute(
+      { ...owner, toolCallId: 'read', name: 'read_file', args: { path: 'a.txt' } },
+      live(),
+    );
+    await service.execute(
+      {
+        ...owner,
+        toolCallId: 'write',
+        name: 'write_file',
+        args: { path: 'a.txt', text: 'agent\n' },
+      },
+      live(),
+    );
+    const plan = await service.planCommand(input, live());
+    expect((await service.runCommand(input, plan, plan.fingerprint, live())).exitCode).toBe(0);
+    const read = async () =>
+      (await service.changes('session_1', { kind: 'session' }, () => false)).files.find(
+        (f) => f.path === 'a.txt',
+      );
+    expect(await read()).toMatchObject({ provenance: 'mixed', commandWindow: true });
+    expect(
+      (await service.changes('session_1', { kind: 'run', runId: input.runId }, () => false))
+        .files[0],
+    ).toMatchObject({ provenance: 'mixed', commandWindow: true });
+    await writeFile(join(worktree, 'a.txt'), 'later\n');
+    expect(await read()).toMatchObject({ provenance: 'mixed' });
+    expect(await read()).not.toHaveProperty('commandWindow');
+    const later = { ...input, effectId: 'effect_later' };
+    const next = await service.planCommand(later, live());
+    await service.runCommand(later, next, next.fingerprint, live());
+    expect(await read()).not.toHaveProperty('commandWindow');
+  });
+
   it('records an ACP terminal with literal argv and keeps its environment private', async () => {
     const { service, input, db, worktree } = await setup();
     const literal = 'literal ; $(not-a-command)';

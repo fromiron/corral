@@ -15607,7 +15607,8 @@ export class Coordinator {
               ]),
           };
         }
-        if (!approvalGrant && decision === 'ask') {
+        const localGit = Boolean(command.request.gitArgs);
+        if (!approvalGrant && (decision === 'ask' || localGit)) {
           const approval = toolPermissionPlan(harness, descriptor, {
             ...plan,
             request: command.request,
@@ -15618,9 +15619,9 @@ export class Coordinator {
             { toolCallId: tool.toolCallId },
             approval,
             cancellation,
-            commandGrantFingerprint(approval, plan.launchFingerprint),
+            localGit ? undefined : commandGrantFingerprint(approval, plan.launchFingerprint),
             undefined,
-            decisions.some((d) => d.namedAsk),
+            localGit || decisions.some((d) => d.namedAsk),
           );
           if (!approvalGrant) {
             if (cancellation.aborted)

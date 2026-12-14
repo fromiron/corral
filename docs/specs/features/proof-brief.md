@@ -108,7 +108,8 @@ PR Brief의 판단 요청은 화면에 표시한 사본 세대와 고정 비교(
 | `levels` | `modelRequests, context, reasoning, tools, toolArgs, commands, fileWrites, fileReads`마다 `{level, reason?}`. level은 `observed`, `partial`, `driver_reported`, `unobserved`(드라이버가 볼 수 없다), `unavailable`(Corral이 가져야 했는데 없다)이다. [외부 에이전트](acp-adapter.md#관측)가 맡은 Run은 modelRequests·context·reasoning이 `unobserved`, tools·toolArgs·commands·fileReads가 `driver_reported`, fileWrites가 `observed`다. |
 | `counts` | `{readsAtLeast, commands, failed}`. readsAtLeast는 Corral 읽기 도구가 읽은 경로 수, commands는 이 Run의 명령 수, failed는 종료 코드가 0이 아닌 명령 수다. 종료 코드가 없는 명령은 실패로 세지 않는다. |
 | `reads[]` | `{path, contentHash, toolCallId, level}`. Corral 읽기 도구가 건넨 파일이고, 같은 경로와 내용은 한 번이다. |
-| `commands[]` | 이 Run의 [명령 기록](../execution-and-safety.md#명령편집미리보기)마다 `{operationId, program, exitCode, durationMs, changedFiles, executionId, effectId}`. 명령 글과 출력은 싣지 않는다. 끝나지 않은 명령의 exitCode와 durationMs는 null이다. |
+| `toolPaths[]` | [대화의 작업 기록](../chat-widgets-contract.md#61a-대화-차례의-작업-과정)에서 읽기·목록·편집 호출을 구분하기 위한 `{toolCallId, path}`다. 해당 실행의 파일 작업과 가려진 도구 인자에서 작업 폴더 상대 경로만 쓴다. 절대 경로·명령·편집 내용이나 다른 호출의 인자는 보내지 않는다. 정보가 없거나 외부 드라이버의 자체 호출이면 비어 있다. |
+| `commands[]` | 이 Run의 [명령 기록](../execution-and-safety.md#명령편집미리보기)마다 `{operationId, program, exitCode, durationMs, changedFiles, executionId, effectId}`. 작업이 확인된 일반 명령에는 프로그램의 알려진 하위 명령 이름만 `action`으로 덧붙인다. 비밀 환경 변수 명령과 명령 원문·출력·자유 입력 인자는 이 요약에서 제외한다. 끝나지 않은 명령의 exitCode와 durationMs는 null이다. |
 | `retention` | 결과 묶음의 `retention`과 같다. |
 
 - 모의 실행의 모델 요청, 조립한 맥락, 추론은 `unobserved`다.

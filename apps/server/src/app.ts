@@ -6021,6 +6021,7 @@ async function createCorralServer(
   app.get<RunParams>('/api/v1/runs/:runId/evidence', async (request, reply) => {
     const { runId } = request.params;
     const read = evidence.read(runId, await files.runCommands(runId));
+    if (read?.levels.toolArgs.level === 'observed') read.toolPaths = evidence.toolPaths(runId);
     return read
       ? reply.header('Cache-Control', 'private, no-store').send(read)
       : fail(reply, 'TARGET_NOT_FOUND', 'No such run');

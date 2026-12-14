@@ -1,4 +1,5 @@
 import type { FileBrowseScope } from '@corral/client';
+import { isGitBranchName, type PullRequestBaseOption } from '@corral/contracts';
 import { Select } from '@corral/react/components';
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -11,21 +12,29 @@ export function GitBranchPicker({
   onChange,
   original = false,
   disabled = false,
+  pr,
 }: {
   scope: FileBrowseScope;
   value: string;
   onChange(ref: string): void;
   original?: boolean;
   disabled?: boolean;
+  pr?: {
+    id: string;
+    head: string;
+    defaultBranch: string | null;
+    options: readonly PullRequestBaseOption[];
+  };
 }) {
   const t = useTranslations('Git');
-  const { mode } = useServices();
+  const { mode, workspaces } = useServices();
+  const tp = useTranslations('PullRequests.dialog');
   const [open, setOpen] = useState(false);
   const [started, setStarted] = useState(false);
   const [cursor, setCursor] = useState({ offset: 0, previous: [] as string[] });
   const [revision, setRevision] = useState(0);
   const paging = useRef(false);
-  const read = useGitRefs(scope, cursor.offset, revision, started);
+  const read = useGitRefs(scope, cursor.offset, revision, started && Boolean(workspaces?.gitRefs));
   const page = read.value;
   const refs = [
     ...new Set([
@@ -34,7 +43,29 @@ export function GitBranchPicker({
       ...(value && value !== INCLUDE_CHANGES ? [value] : []),
     ]),
   ];
-  const options = refs.map((ref) => ({ value: ref, label: branchLabel(ref) }));
+  const origin = 'refs/remotes/origin/';
+  const options: { value: string; label: string; hint?: string }[] = [];
+  if (pr) {
+    const branches = new Set([
+      pr.defaultBranch,
+      ...pr.options.map((o) => o.branch),
+      ...refs.filter((ref) => ref.startsWith(origin)).map((ref) => ref.slice(origin.length)),
+      value,
+    ]);
+    for (const branch of branches) {
+      if (!branch || branch === pr.head || !isGitBranchName(branch)) continue;
+      const parent = pr.options.find((o) => o.branch === branch)?.parent;
+      options.push({
+        value: origin + branch,
+        label: branch,
+        ...(parent
+          ? { hint: tp('baseParent', { title: parent.title }) }
+          : branch === pr.defaultBranch
+            ? { hint: tp('baseDefault') }
+            : {}),
+      });
+    }
+  } else for (const ref of refs) options.push({ value: ref, label: branchLabel(ref) });
   if (original && mode === 'server')
     options.unshift({ value: INCLUDE_CHANGES, label: t('includeChanges') });
   if (original) options.unshift({ value: 'original', label: t('originalHead') });
@@ -42,12 +73,13 @@ export function GitBranchPicker({
   else if (page?.nextOffset != null) options.push({ value: 'more', label: t('moreBranches') });
   return (
     <Select
-      size="compact"
-      variant="chip"
-      label={t('baseBranch')}
-      placeholder={t('baseBranch')}
+      {...(pr
+        ? { id: pr.id, className: 'w-64 max-w-full' }
+        : { size: 'compact' as const, variant: 'chip' as const })}
+      label={pr ? tp('base') : t('baseBranch')}
+      placeholder={pr ? tp('chooseBase') : t('baseBranch')}
       disabled={disabled}
-      value={value || (original ? 'original' : null)}
+      value={pr ? (value ? origin + value : null) : value || (original ? 'original' : null)}
       open={open}
       onOpenChange={(next) => {
         if (!next && paging.current) {
@@ -65,7 +97,8 @@ export function GitBranchPicker({
         } else if (next === 'retry') {
           paging.current = true;
           setRevision((r) => r + 1);
-        } else onChange(next === 'original' ? '' : next);
+        } else if (pr) onChange(next.slice(origin.length));
+        else onChange(next === 'original' ? '' : next);
       }}
     />
   );

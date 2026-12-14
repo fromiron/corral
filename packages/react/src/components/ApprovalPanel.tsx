@@ -148,6 +148,7 @@ function commandArguments(plan: Record<string, unknown>): Record<string, unknown
       ? (plan.request as Record<string, unknown>)
       : plan;
   const own: Record<string, unknown> = { ...request };
+  if (request.gitArgs && typeof plan.command === 'string') own.command = plan.command;
   if (own.cwd === '.') delete own.cwd;
   if (own.mode === 'foreground') delete own.mode;
   if (request !== plan) {
@@ -982,13 +983,19 @@ function permissionSummary(
     if (!source) return null;
     return (
       <div className="flex min-w-0 flex-col gap-2" data-testid="command-approval-summary">
-        <p style={{ fontVariationSettings: fontWeights.semibold }}>{t('toolSummary.runCommand')}</p>
+        <p style={{ fontVariationSettings: fontWeights.semibold }}>
+          {t(command.request?.gitArgs ? 'toolSummary.gitLogin' : 'toolSummary.runCommand')}
+        </p>
         <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted p-2 font-mono">
           {source}
         </pre>
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
-          <dt className="text-muted-foreground">{t('toolSummary.shell')}</dt>
-          <dd>{shellNames[command.shellId]}</dd>
+          {command.shellId !== 'direct' ? (
+            <>
+              <dt className="text-muted-foreground">{t('toolSummary.shell')}</dt>
+              <dd>{shellNames[command.shellId]}</dd>
+            </>
+          ) : null}
           <dt className="text-muted-foreground">{t('toolSummary.workingDirectory')}</dt>
           <dd className="break-words">
             {command.workspaceKind === 'project_folder'
