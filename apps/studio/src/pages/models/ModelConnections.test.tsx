@@ -771,5 +771,6 @@ describe('Connections tab', () => {
     });
     await toggle('OpenAI');
     expect(row('OpenAI')?.textContent).not.toContain('GPT-6 Pro');
+    expect(visibleText(row('OpenAI'))).toMatch(/Pi.*Corral update/);
   });
 });
