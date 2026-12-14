@@ -51,7 +51,7 @@ connection.onNotification(InitializedNotification.type, () => {});
 connection.onNotification(DidOpenTextDocumentNotification.type, async (params) => {
   document = params.textDocument;
   process.stderr.write('READY\n');
-  if (mode === 'no_diagnostics' || mode === 'query_hang') return;
+  if (mode === 'exit_on_shutdown' || mode === 'no_diagnostics' || mode === 'query_hang') return;
   if (mode === 'oversized') {
     process.stdout.write('x'.repeat(9 * 1024 * 1024));
     return;
@@ -157,6 +157,9 @@ connection.onRequest(CodeActionResolveRequest.type, (action) => ({
   },
 }));
 connection.onRequest(DocumentDiagnosticRequest.type, () => ({ kind: 'full', items: [diagnostic] }));
-connection.onRequest(ShutdownRequest.type, () => null);
+connection.onRequest(ShutdownRequest.type, () => {
+  if (mode === 'exit_on_shutdown') process.exit(0);
+  return null;
+});
 connection.onNotification(ExitNotification.type, () => process.exit(0));
 connection.listen();

@@ -265,7 +265,7 @@ it.skipIf(process.env.CORRAL_ROLE_SKILLS_LIVE !== '1')(
             }
             expect(reads).toEqual(bodies);
             if (teamId === 'A') {
-              expect(harness?.binding).toEqual({ profileId: 'role-skills-minimal', revision: 1 });
+              expect(harness?.binding).toEqual({ profileId: 'role-skills-minimal', revision: 2 });
               expect(harness?.policy).toBe('strict');
               expect(
                 harness?.resources

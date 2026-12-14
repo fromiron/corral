@@ -220,6 +220,12 @@ it.each([
     /language server|diagnostic|version|UTF-16|limit/i,
   );
 });
+it('preserves the diagnostic timeout when the server exits during shutdown', async () => {
+  const runner = new LspRunner({ clock: new FakeClock(), timers: systemTimers });
+  await expect(
+    runner.query({ ...fixture('exit_on_shutdown'), operation: 'diagnostics' }, live),
+  ).rejects.toThrow('language server diagnostic timeout');
+});
 it('cancellation terminates the owned server and cannot publish a late result', async () => {
   const controller = new AbortController();
   let pid = 0;
