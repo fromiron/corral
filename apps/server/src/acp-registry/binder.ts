@@ -8,8 +8,6 @@ import {
   type AcpConversationOptions,
   type AcpSessionRecord,
   acpConversation,
-  mergeAgentEnvironment,
-  resolveAcpExecutable,
 } from '@corral/adapter-acp';
 import {
   type AcpProtocolPreference,
@@ -265,11 +263,9 @@ export function externalAgentBinder(
       const agent = registry.admit(input.role);
       if (!agent || input.mode !== 'live' || input.harness)
         throw denied('External ACP binding unavailable');
-      const [command, ...args] = agent.command;
-      const executable = command
-        ? await resolveAcpExecutable(command, mergeAgentEnvironment(agent.environment))
-        : null;
-      if (!command || !executable) throw denied('Registered ACP executable is unavailable');
+      const { executable, executableId, command, catalogKey } = await registry.resolveLaunch(agent);
+      if (!executable) throw denied('Registered ACP executable is unavailable');
+      const args = command.slice(1);
       const inProject =
         !input.meeting ||
         (input.meeting.participantId !== SECRETARY_ID &&
@@ -290,7 +286,7 @@ export function externalAgentBinder(
         : (sessionId ?? input.executionId);
       const key = `${owner}\0${agent.agentId}`;
       const processKey = createHash('sha256')
-        .update(JSON.stringify([executable, args, agent.environment ?? [], cwd]))
+        .update(JSON.stringify([executableId, args, agent.environment ?? [], cwd]))
         .digest('hex');
       const protocolPreference = agent.protocolPreference ?? 'auto';
       const signature = createHash('sha256')
@@ -320,12 +316,6 @@ export function externalAgentBinder(
       if (shutdown || slot?.retired) throw denied('The ACP conversation is closing');
       registry.get(agent.agentId);
       if (!slot) {
-        const catalogKey = registry.catalogKey(
-          executable,
-          agent.command,
-          agent.environment,
-          protocolPreference,
-        );
         const scratch = cwd ? undefined : mkdtempSync(join(tmpdir(), 'corral-acp-meeting-'));
         const resume =
           participant ??
