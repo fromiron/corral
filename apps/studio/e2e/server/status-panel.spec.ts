@@ -83,7 +83,9 @@ for (const [locale, width] of [
     await expect(box).toHaveValue(draft);
     await answer.press('Enter');
     expect(corral.server.coordinator.listRuns()[0]?.status).toBe('awaiting_user');
-    await question.locator('button[data-answer-submit]').press('Enter');
+    const submit = question.locator('button[data-answer-submit]');
+    await expect(submit).toBeEnabled();
+    await submit.press('Enter');
     await expect(page.getByTestId('question-receipt')).toHaveCount(1);
     await expect(box).toHaveValue(draft);
     await expect(question).toHaveCount(0);

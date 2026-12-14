@@ -78,7 +78,7 @@ setTimeout(() => server.listen(${port}, '127.0.0.1'), 500);
     );
   };
   corral.fake?.setResponses([
-    loadTools('preview_app', 'preview_action'),
+    loadTools('preview_app', 'preview_action', 'ask_user'),
     tool('run_command', { command: 'node preview-app.cjs', mode: 'service', timeoutMs: 60000 }),
     (context) => {
       const started = last(context.messages, 'run_command');
