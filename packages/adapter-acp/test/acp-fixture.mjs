@@ -25,6 +25,24 @@ const update = (sessionId, body) =>
   send({ method: 'session/update', params: { sessionId, update: body } });
 const say = (sessionId, text) =>
   update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
+const selected = {};
+const settings = () =>
+  [
+    ['model', 'model'],
+    ['effort', 'thought_level'],
+    ['thinking', 'thinking'],
+    ['access', 'mode'],
+  ].map(([id, category]) => ({
+    id,
+    category,
+    name: id,
+    type: 'select',
+    currentValue: selected[id] ?? 'default',
+    options: [
+      { value: 'default', name: 'Default' },
+      { value: 'high', name: 'High' },
+    ],
+  }));
 const modes = () =>
   modeIds.length
     ? {
@@ -257,7 +275,18 @@ async function v2Prompt(message) {
   }
   state(sessionId, 'idle', {
     stopReason: text.includes('@v2-error') ? 'error' : 'end_turn',
-    usage: { inputTokens: 3, outputTokens: 5 },
+    usage: text.includes('@v2-cache')
+      ? {
+          inputTokens: 37,
+          cachedReadTokens: 120,
+          cachedWriteTokens: 3,
+          outputTokens: 9,
+          thoughtTokens: 4,
+          totalTokens: 169,
+        }
+      : text.includes('@v2-inclusive')
+        ? { inputTokens: 160, cachedReadTokens: 120, outputTokens: 9, totalTokens: 169 }
+        : { inputTokens: 3, outputTokens: 5 },
   });
   if (delayedAcknowledgement) acknowledge();
 }
@@ -307,7 +336,7 @@ const handlers = {
       ...(version === 2 ? { mcpTypes: params.mcpServers?.map(({ type }) => type) } : {}),
     });
     if (version === 2) return { sessionId, ...v2Modes('default') };
-    return { sessionId, ...modes() };
+    return { sessionId, ...modes(), configOptions: settings() };
   },
   'session/load': (params) => {
     log({ event: 'load', sessionId: params.sessionId });
@@ -344,17 +373,20 @@ const handlers = {
       return params.type === 'id' ? v2Modes(params.value) : v2Modes('default');
     }
     log({ event: 'set_config_option', configId: params.configId, value: params.value });
-    return {
-      configOptions: [
-        {
-          id: params.configId,
-          name: params.configId,
-          type: 'select',
-          currentValue: params.value === 'refused' ? 'other' : params.value,
-          options: [],
-        },
-      ],
-    };
+    selected[params.configId] = params.value === 'refused' ? 'other' : params.value;
+    if (caps.includes('late-options') && params.configId === 'model') {
+      setTimeout(
+        () =>
+          update(params.sessionId, {
+            sessionUpdate: 'config_option_update',
+            configOptions: settings(),
+          }),
+        30,
+      );
+      return { configOptions: settings().filter((option) => option.id === 'model') };
+    }
+    if (caps.includes('model-reset') && params.configId === 'effort') selected.model = 'default';
+    return { configOptions: settings() };
   },
   'session/prompt': async (params) => {
     const text = params.prompt.map((block) => block.text).join('');

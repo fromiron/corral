@@ -1,5 +1,5 @@
 import type { ExternalTerminalHandle, ExternalTerminalRequest } from './command-execution.ts';
-import type { AdviceSeverity } from './commands.ts';
+import type { AdviceSeverity, StartRunRequest } from './commands.ts';
 import type { AgentRole, InputBindingKind, ItemRef, TaskBrief } from './definition.ts';
 import type { CommandError } from './errors.ts';
 import type {
@@ -134,6 +134,7 @@ export interface AgentStartInput {
   sessionId?: string;
   /** Host-owned provenance for a conversational response, never inferred from the role. */
   meeting?: MeetingRunOrigin;
+  meetingAcp?: StartRunRequest['meetingAcp'];
   resumeContext?: RuntimeCheckpointState;
   /** the session's earlier requests and answers, for an execution given the brief. */
   conversation?: SessionConversation;

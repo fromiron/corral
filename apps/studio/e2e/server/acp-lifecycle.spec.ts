@@ -33,6 +33,75 @@ async function post<T>(page: Page, path: string, body: unknown): Promise<T> {
   );
 }
 
+test('saves separate ACP model and effort choices for a participant and the secretary', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/');
+  const { agentId } = await post<{ agentId: string }>(page, '/external-agents', {
+    preset: 'custom',
+    name: 'Meeting driver',
+    command: [
+      process.execPath,
+      fileURLToPath(
+        new URL('../../../../packages/adapter-acp/test/catalog-worker.mjs', import.meta.url),
+      ),
+    ],
+  });
+  await post(page, `/external-agents/${agentId}/check`, {});
+  await post(page, `/external-agents/${agentId}/discover-catalog`, {});
+  await page.goto(`${corral.server.url}/projects/default`);
+  await page.getByRole('button', { name: 'New meeting', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Create a meeting' });
+  await dialog.getByRole('button', { name: 'Remove participant 3', exact: true }).click();
+  for (const [label, name, level] of [
+    ['Participant 1 model', 'Alpha', 'low'],
+    ['Secretary model', 'Beta', 'max'],
+  ] as const) {
+    const field = dialog.getByRole('button', { name: new RegExp(`^${label}:`) });
+    await field.click();
+    await page
+      .getByRole('listbox', { name: label, exact: true })
+      .getByRole('option', { name: new RegExp(`^${name},`) })
+      .click();
+    await expect(field).toContainText(name);
+    await expect(field).toHaveAttribute('aria-expanded', 'false');
+    await field.click();
+    const picker = page.getByRole('dialog', { name: label, exact: true });
+    const effort = picker.getByRole('combobox', { name: 'Reasoning effort' });
+    await effort.click();
+    await page.getByRole('option', { name: level, exact: true }).click();
+    await expect(effort).toContainText(level);
+    await expect(effort).toHaveAttribute('aria-expanded', 'false');
+    await expect(effort).toBeFocused();
+    await picker.getByRole('combobox', { name: 'Search models' }).press('Escape');
+    await expect(picker).toBeHidden();
+  }
+  await dialog.getByRole('button', { name: 'Create meeting', exact: true }).click();
+  await expect(page).toHaveURL(/\/sessions\/session_/);
+  const response = await page.request.get(
+    new URL(`/api/v1${new URL(page.url()).pathname}/meeting`, page.url()).href,
+  );
+  expect(response.ok()).toBeTruthy();
+  const { config } = await response.json();
+  expect(config.participants[0].externalAgent).toEqual({
+    agentId,
+    config: {
+      model: { configId: 'model', value: 'alpha' },
+      reasoning: { configId: 'effort', value: 'low' },
+    },
+  });
+  expect(config.participants[1].externalAgent).toBeUndefined();
+  expect(config.secretary.externalAgent).toEqual({
+    agentId,
+    config: {
+      model: { configId: 'model', value: 'beta' },
+      reasoning: { configId: 'effort', value: 'max' },
+    },
+  });
+  expect(corral.errors).toEqual([]);
+});
+
 test('ACP selection explains host access at narrow width and preserves the draft on return to Pi', async ({
   page,
   corral,
@@ -89,6 +158,45 @@ test('ACP selection explains host access at narrow width and preserves the draft
   await page.mouse.up();
   await expect(model).toHaveAccessibleName('Model: Unprobed runner');
   await expect(box).toHaveValue('Keep this draft');
+  expect(corral.errors).toEqual([]);
+});
+
+test('keeps ACP reasoning independent for each comparison choice', async ({ page, corral }) => {
+  await corral.open('/');
+  const { agentId } = await post<{ agentId: string }>(page, '/external-agents', {
+    preset: 'custom',
+    name: 'Comparison driver',
+    command: [
+      process.execPath,
+      fileURLToPath(
+        new URL('../../../../packages/adapter-acp/test/catalog-worker.mjs', import.meta.url),
+      ),
+    ],
+  });
+  await post(page, `/external-agents/${agentId}/discover-catalog`, {});
+  await newConversation(page);
+  await requestBox(page).fill('Compare these two.');
+  await page.getByRole('button', { name: 'Compare models', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Compare models', exact: true });
+  const field = dialog.getByRole('button', { name: /^Model 1:/ });
+  await field.click();
+  await page.getByRole('option', { name: /^Alpha,/ }).click();
+  await expect(field).toHaveAttribute('aria-expanded', 'false');
+  await field.click();
+  const selector = page.getByRole('dialog', { name: 'Model 1', exact: true });
+  const effort = selector.getByRole('combobox', { name: 'Reasoning effort' });
+  await expect(effort).toBeVisible();
+  await effort.click();
+  await page.getByRole('option', { name: 'high', exact: true }).click();
+  await expect(effort).toContainText('high');
+  await expect(effort).toBeFocused();
+  await selector.getByRole('combobox', { name: 'Search models' }).press('Escape');
+  await expect(selector).toBeHidden();
+  await dialog.getByRole('button', { name: /^Model 2:/ }).click();
+  const second = page.getByRole('dialog', { name: 'Model 2', exact: true });
+  await expect(second.getByRole('combobox', { name: 'Reasoning effort' })).not.toContainText(
+    'high',
+  );
   expect(corral.errors).toEqual([]);
 });
 

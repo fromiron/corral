@@ -14,7 +14,7 @@ import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import { collaborationCorral } from '@corral/testkit';
 import type { Page } from '@playwright/test';
 import { activityBar, newConversation, openTextSearch, requestBox } from '../workbench.ts';
-import { expect, test } from './harness.ts';
+import { expect, loadTools, test } from './harness.ts';
 
 test.use({ live: true, codexLogin: true, reasoningApi: true, imageInput: true });
 
@@ -147,6 +147,7 @@ test('linked delegation restores the parent and points to the one answer card wi
   const privateText = 'Private contents from /tmp/notes.txt';
   let delivered = false;
   corral.fake?.setResponses([
+    loadTools('ask_user'),
     fauxAssistantMessage(
       [
         fauxToolCall('ask_user', {
@@ -247,6 +248,7 @@ for (const { scenario, committed, startupModesFailure } of [
     corral,
   }) => {
     corral.fake?.setResponses([
+      loadTools('ask_user'),
       fauxAssistantMessage(
         [
           fauxToolCall('ask_user', {
@@ -480,7 +482,9 @@ test('compares two Pi choices and a local ACP agent from the same starting tree'
   );
   await expect(page.getByRole('heading', { name: 'Compare runs', exact: true })).toBeVisible();
   await expect(
-    page.getByText(`Start files ${tree.slice(0, 7)} · Inputs`, { exact: true }),
+    page.getByText(`Permissions · Auto · Start files ${tree.slice(0, 7)} · Inputs`, {
+      exact: true,
+    }),
   ).toBeVisible();
   const attempts = page.getByRole('table', { name: '3 attempts' });
   const externalRow = attempts.getByRole('row', { name: new RegExp(agentName) });
@@ -727,6 +731,7 @@ test('attachments survive settings; the owned plan and question lead to one comp
   };
   // the session's conversation lead plans, asks, then replies; no auto choice is sent.
   corral.fake?.setResponses([
+    loadTools('update_plan', 'ask_user'),
     (context) => {
       expect(JSON.stringify(context.messages)).toContain(source);
       expect(

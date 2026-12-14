@@ -15,7 +15,7 @@ import {
   requestBox,
   stopRun,
 } from '../workbench.ts';
-import { expect, test } from './harness.ts';
+import { expect, loadTools, test } from './harness.ts';
 
 test.use({ live: true, codexLogin: true });
 
@@ -78,6 +78,7 @@ setTimeout(() => server.listen(${port}, '127.0.0.1'), 500);
     );
   };
   corral.fake?.setResponses([
+    loadTools('preview_app', 'preview_action', 'ask_user'),
     tool('run_command', { command: 'node preview-app.cjs', mode: 'service', timeoutMs: 60000 }),
     (context) => {
       const started = last(context.messages, 'run_command');

@@ -9,13 +9,19 @@ import {
   type ModelOption,
   ModelPicker,
   type ModelPickerChoice,
+  type ModelPickerReasoning,
+  ModelSelect,
   profileChoices,
   Tooltip,
 } from '@corral/react/components';
 import { Gauge } from '@corral/react/icons';
 import { useTranslations } from 'use-intl';
 import { reasoningFrom, reasoningValue } from './autoChoice.ts';
-import { externalModelOptionId, useExternalModelOptions } from './externalModelOptions.ts';
+import {
+  externalModelOptionId,
+  useAgentReasoning,
+  useExternalModelOptions,
+} from './externalModelOptions.ts';
 import { useSettingsNavigation } from './navigation.ts';
 import type { ProfileInfo } from './useModels.ts';
 
@@ -25,6 +31,7 @@ export function AutoModelMenu({
   agents,
   showReasoning,
   limitShortcut,
+  field,
   disabled,
   open,
   onOpenChange,
@@ -37,6 +44,7 @@ export function AutoModelMenu({
   showReasoning: boolean;
   limitShortcut?: boolean;
   disabled: boolean;
+  field?: { kind: 'meeting' | 'compare'; label: string };
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onChange: (value: AutoModelChoice) => void;
@@ -52,8 +60,12 @@ export function AutoModelMenu({
   const { showLimits } = useSettingsNavigation();
   const usage = useTranslations('WorkspaceUsage');
   const chosen = value.externalAgent;
-  const { options: externals, agentDetails } = useExternalModelOptions(agents ?? []);
+  const { options: externals, agentDetails } = useExternalModelOptions(
+    agents ?? [],
+    field?.kind === 'meeting',
+  );
   const agent = agents?.find((item) => item.agentId === chosen?.agentId);
+  const acpReasoning = useAgentReasoning(value, agent, onChange);
   const chosenId = chosen
     ? externalModelOptionId(chosen.agentId, chosen.config?.model.value)
     : null;
@@ -76,7 +88,12 @@ export function AutoModelMenu({
   const fixedLevel = value.reasoning?.mode === 'fixed' ? value.reasoning.level : null;
   const description = (
     chosen
-      ? [tc('nextRequest'), agent?.name ?? chosen.agentId, chosen.config?.model.value]
+      ? [
+          tc('nextRequest'),
+          agent?.name ?? chosen.agentId,
+          chosen.config?.model.value,
+          chosen.config?.reasoning?.value,
+        ]
       : [tc('nextRequest'), profile?.label ?? missingName ?? value.modelProfile, visibleEffort]
   )
     .filter(Boolean)
@@ -128,7 +145,7 @@ export function AutoModelMenu({
       group: te('defaultGroup'),
       disabled: true,
     });
-  if (!profile && !chosen)
+  if (!profile && !chosen && value.modelProfile)
     models.unshift({
       id: value.modelProfile,
       name: missingName ?? value.modelProfile,
@@ -140,20 +157,65 @@ export function AutoModelMenu({
   const label = provider
     ? usage('checkLimits', { provider: profile?.providerName || provider })
     : '';
+  const reasoningControl: ModelPickerReasoning | null = !showReasoning
+    ? null
+    : chosen
+      ? acpReasoning
+      : {
+          label: tc('modelPicker.reasoning'),
+          ariaLabel: tq('label'),
+          value: requested,
+          options,
+          onValueChange: (next) => {
+            if (disabled || !options.some((option) => option.value === next && !option.disabled))
+              return;
+            const reasoning = reasoningFrom(next);
+            onChange({ modelProfile: value.modelProfile, ...(reasoning ? { reasoning } : {}) });
+          },
+          ...(value.reasoning?.mode === 'fixed'
+            ? {
+                effort: {
+                  label: tc('modelPicker.effort'),
+                  value: value.reasoning.level,
+                  options: levels,
+                },
+              }
+            : {}),
+        };
+  const pick = (id: string) => {
+    if (disabled || id === (chosenId ?? value.modelProfile)) return;
+    const external = externals.find((item) => item.option.id === id);
+    if (external) {
+      onChange({
+        modelProfile: field?.kind === 'meeting' ? external.choice.agentId : value.modelProfile,
+        externalAgent: external.choice,
+      });
+    } else {
+      onChange({
+        modelProfile: id,
+        ...(!field && !chosen && value.reasoning ? { reasoning: value.reasoning } : {}),
+      });
+    }
+  };
+  if (field)
+    return (
+      <ModelSelect
+        label={field.label}
+        className="min-w-0 flex-1"
+        open={open}
+        onOpenChange={onOpenChange}
+        value={chosenId ?? value.modelProfile}
+        options={models}
+        disabled={disabled}
+        onValueChange={pick}
+        reasoning={reasoningControl}
+      />
+    );
   const picker = (
     <ModelPicker
       models={models}
       value={chosenId ?? value.modelProfile}
-      onValueChange={(id) => {
-        if (disabled) return;
-        const external = externals.find((item) => item.option.id === id);
-        const { externalAgent: _agent, ...own } = value;
-        onChange(
-          external
-            ? { modelProfile: value.modelProfile, externalAgent: external.choice }
-            : { ...own, modelProfile: id },
-        );
-      }}
+      onValueChange={pick}
       open={open}
       onOpenChange={onOpenChange}
       disabled={disabled}
@@ -173,34 +235,7 @@ export function AutoModelMenu({
         label: tc('modelPicker.search'),
         noMatch: (query) => tc('modelPicker.noMatch', { query }),
       }}
-      reasoning={
-        showReasoning && !chosen
-          ? {
-              label: tc('modelPicker.reasoning'),
-              ariaLabel: tq('label'),
-              value: requested,
-              options,
-              onValueChange: (next) => {
-                if (
-                  disabled ||
-                  !options.some((option) => option.value === next && !option.disabled)
-                )
-                  return;
-                const reasoning = reasoningFrom(next);
-                onChange({ modelProfile: value.modelProfile, ...(reasoning ? { reasoning } : {}) });
-              },
-              ...(value.reasoning?.mode === 'fixed'
-                ? {
-                    effort: {
-                      label: tc('modelPicker.effort'),
-                      value: value.reasoning.level,
-                      options: levels,
-                    },
-                  }
-                : {}),
-            }
-          : null
-      }
+      reasoning={reasoningControl}
     />
   );
   if (!provider || !showLimits) return picker;

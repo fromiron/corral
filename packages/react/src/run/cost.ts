@@ -33,6 +33,10 @@ export function estimateRunCost(projection: RunProjection, prices: ModelPrices):
     simulated: false,
   };
   for (const call of Object.values(projection.modelCalls)) {
+    if (projection.usage[call.executionId]?.kind === 'external_acp') {
+      estimate.unknownCalls += 1;
+      continue;
+    }
     const model = projection.modelProfiles?.[call.profile];
     if (!model || model.auth === 'mock') {
       if (projection.mode === 'mock' || (model && projection.mode === null))

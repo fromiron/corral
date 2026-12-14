@@ -66,6 +66,7 @@ import {
   ImageInput,
   type ImportedCliHistory,
   type InputBinding,
+  isWebTool,
   isWorkAgent,
   type JoinWorktreeChoice,
   type JoinWorktrees,
@@ -469,10 +470,12 @@ export interface ToolCancellation {
   onCancel(fn: () => void): () => void;
 }
 export interface ExternalTools {
+  readonly webSearchEnabled?: boolean;
   execute(
     input: {
       name: 'search' | 'read_document';
       args: Record<string, unknown>;
+      webOffset?: number;
       mode: 'mock' | 'live';
       runId: string;
       executionId: string;
@@ -941,6 +944,7 @@ interface RecipeRun {
   failureSignature?: string;
 }
 interface LiveRun {
+  meetingAcp?: StartRunRequest['meetingAcp'];
   continuationInputs?: ResolvedInput[];
   interruptions?: Map<string, TransientInterruption>;
   preparingSplits: Set<string>;
@@ -2457,6 +2461,7 @@ export class Coordinator {
       !source ||
       source.projection.status !== 'succeeded' ||
       source.snapshot.meeting?.sessionId !== sessionId ||
+      source.snapshot.meeting.blind ||
       source.snapshot.meeting.participantId !== participantId ||
       (mode && source.snapshot.mode !== mode)
     )
@@ -2680,6 +2685,8 @@ export class Coordinator {
       if (
         !parsed.success ||
         request.sessionId !== meeting.sessionId ||
+        (meeting.blind &&
+          (meeting.contextSource || ('meetingAcp' in request && request.meetingAcp))) ||
         ('autoRoute' in request && request.autoRoute) ||
         parsed.data.sharedOutrider ||
         parsed.data.roles.length !== 1 ||
@@ -2692,8 +2699,12 @@ export class Coordinator {
                 tool !== 'write_artifact' &&
                 !(
                   meeting.participantId !== 'secretary' &&
-                  (tool === 'read_file' || tool === 'list_files') &&
-                  this.files?.meetingReadsAllowed?.(meeting.sessionId)
+                  (((tool === 'read_file' || tool === 'list_files') &&
+                    this.files?.meetingReadsAllowed?.(meeting.sessionId)) ||
+                    (isWebTool(tool) &&
+                      role.webSourcesOnly &&
+                      request.mode === 'live' &&
+                      this.tools?.webSearchEnabled))
                 ),
             ) ||
             role.allowedCollaborationTools.some((tool) => tool !== 'submit_result'),
@@ -3379,7 +3390,7 @@ export class Coordinator {
       return refuse({ code: 'CAPABILITY_DENIED', message: 'isolated Joins require a Git Paddock' });
     const writesFiles =
       isolated ||
-      externalAccess?.writer === true ||
+      (!meeting && externalAccess?.writer === true) ||
       checks !== undefined ||
       definition.roles.some((role) =>
         role.allowedWorkTools.some((tool) =>
@@ -3500,6 +3511,9 @@ export class Coordinator {
     const run: LiveRun = {
       runId,
       snapshot,
+      ...(meeting && 'meetingAcp' in request && request.meetingAcp
+        ? { meetingAcp: request.meetingAcp }
+        : {}),
       // A fork runs from its step; the definition and its own start step stay as they are.
       plan:
         forkFrom && fork
@@ -6475,6 +6489,7 @@ export class Coordinator {
       const candidate = this.store.getRun(summary.runId);
       if (
         candidate?.snapshot.meeting &&
+        !candidate.snapshot.meeting.blind &&
         Object.keys(candidate.projection.runtimeCheckpoints ?? {}).length
       )
         yield candidate;
@@ -8433,6 +8448,7 @@ export class Coordinator {
       sessionId: this.store.getRun(run.runId)?.sessionId ?? undefined,
       ...(conversation ? { conversation } : {}),
       ...(run.snapshot.meeting ? { meeting: run.snapshot.meeting } : {}),
+      ...(run.meetingAcp ? { meetingAcp: run.meetingAcp } : {}),
       ...(contextRef
         ? {
             resumeContext: RuntimeCheckpointState.parse(
@@ -11827,8 +11843,22 @@ export class Coordinator {
     };
     // Tool calls the Coordinator authorized itself to publish a plain-text answer.
     const hostAnswerCalls = new Set<string>();
+    const webAccess =
+      input.role.webSourcesOnly && this.tools?.webSearchEnabled
+        ? { selected: new Set<string>(), sources: new Map<string, string | undefined>() }
+        : undefined;
     const toolView = (proposal: ToolProposal, automatic = false): ToolGateView => ({
       ...this.toolView(run, input, proposal),
+      ...(webAccess && isWebTool(proposal.name)
+        ? {
+            webAccess: {
+              selected: webAccess.selected.has(proposal.name),
+              sourceFromSearch:
+                typeof proposal.args.sourceId === 'string' &&
+                webAccess.sources.has(proposal.args.sourceId),
+            },
+          }
+        : {}),
       ...(automatic ? { hostAnswer: true } : {}),
       ...(lastCall?.externalClaims &&
       run.projection.effects[lastCall.effectId]?.dispatched &&
@@ -12418,6 +12448,12 @@ export class Coordinator {
           },
         };
       switch (call.proposal.name) {
+        case 'load_tools': {
+          const loaded = [...new Set(call.proposal.args.names as string[])];
+          this.commit(run, [...tool.opening, ...tool.closing(null)]);
+          for (const name of loaded) if (isWebTool(name)) webAccess?.selected.add(name);
+          return { ok: true, toolCallId, result: { loaded } };
+        }
         case 'read_batch': {
           this.commit(run, tool.opening);
           try {
@@ -12453,6 +12489,28 @@ export class Coordinator {
         }
         case 'generate_image':
           return this.generateImageTool(run, input, call.proposal, tool);
+        case 'read_document': {
+          const source = String(call.proposal.args.sourceId);
+          const result = await this.externalTool(
+            run,
+            input,
+            call.proposal,
+            tool,
+            webAccess?.sources.get(source),
+          );
+          if (webAccess && result.ok && typeof result.result.documentId === 'string')
+            webAccess.sources.set(source, result.result.documentId);
+          return result;
+        }
+        case 'search': {
+          const outcome = await this.externalTool(run, input, call.proposal, tool);
+          if (webAccess && outcome.ok && Array.isArray(outcome.result.results)) {
+            for (const item of outcome.result.results)
+              if (typeof item?.sourceId === 'string' && !webAccess.sources.has(item.sourceId))
+                webAccess.sources.set(item.sourceId, undefined);
+          }
+          return outcome;
+        }
         case 'read':
         case 'run_check':
         case 'run_command':
@@ -12466,8 +12524,6 @@ export class Coordinator {
         case 'lsp_query':
         case 'edit':
         case 'write':
-        case 'search':
-        case 'read_document':
         case 'list_files':
         case 'read_file':
         case 'write_file':
@@ -13719,9 +13775,31 @@ export class Coordinator {
               (tool) =>
                 tool.executionId === executionId &&
                 !(
-                  (tool.name === 'read_file' || tool.name === 'list_files') &&
-                  tool.phase === 'finished' &&
-                  input.role.allowedWorkTools.includes(tool.name)
+                  (input.role.externalAgentId &&
+                    input.meeting?.participantId !== 'secretary' &&
+                    [
+                      'external_read',
+                      'external_search',
+                      'external_fetch',
+                      'external_think',
+                      'external_execute',
+                      'external_other',
+                    ].includes(tool.name) &&
+                    (tool.phase === 'finished' || tool.phase === 'failed')) ||
+                  (webAccess && tool.name === 'load_tools' && tool.phase === 'finished') ||
+                  (webAccess &&
+                    isWebTool(tool.name) &&
+                    input.role.allowedWorkTools.includes(tool.name) &&
+                    (tool.phase === 'finished' ||
+                      tool.reason === 'input_response_failed' ||
+                      tool.reason === 'input_timeout' ||
+                      (tool.name === 'search' &&
+                        tool.reason === 'input_refused' &&
+                        tool.errorCode === 'RESOURCE_CAPACITY'))) ||
+                  ((tool.name === 'read_file' || tool.name === 'list_files') &&
+                    (tool.phase === 'finished' ||
+                      (tool.phase === 'failed' && tool.errorCode === 'TARGET_NOT_FOUND')) &&
+                    input.role.allowedWorkTools.includes(tool.name))
                 ),
             ))
         )
@@ -15259,6 +15337,7 @@ export class Coordinator {
     input: AgentStartInput,
     proposal: ToolProposal,
     tool: ToolFrame,
+    webDocumentId?: string,
   ): Promise<ToolOutcome> {
     const executionId = input.executionId;
     const scopeListeners = run.cancelListeners.get(executionId) ?? new Set<() => void>();
@@ -15302,6 +15381,7 @@ export class Coordinator {
     const timeout = () => {
       timedOut = true;
       abort();
+      if (isInput && input.role.webSourcesOnly) return;
       this.submit({
         schemaVersion: '0.1',
         runId: run.runId,
@@ -15782,7 +15862,18 @@ export class Coordinator {
         result = await tools.execute(
           {
             name: proposal.name as 'search' | 'read_document',
-            args: proposal.args,
+            ...(input.role.webSourcesOnly && proposal.name === 'read_document'
+              ? {
+                  args: webDocumentId
+                    ? { documentId: webDocumentId }
+                    : { sourceId: proposal.args.sourceId },
+                  webOffset: Number(proposal.args.offset ?? 0),
+                }
+              : {
+                  args: input.role.webSourcesOnly
+                    ? { ...proposal.args, provider: 'web' }
+                    : proposal.args,
+                }),
             mode: input.mode,
             runId: run.runId,
             executionId,
@@ -15971,7 +16062,10 @@ export class Coordinator {
     } catch (error) {
       const executionError = error instanceof ToolExecutionError ? error : null;
       const refusal = error instanceof ToolRefusal ? error : executionError;
-      const message = refusal?.message ?? 'external tool failed';
+      const message =
+        timedOut && isInput && input.role.webSourcesOnly
+          ? 'The web request timed out. Use another source or explain what could be verified.'
+          : (refusal?.message ?? 'external tool failed');
       const brokerCode =
         refusal?.code ??
         (isManagedTool && error instanceof Error && 'code' in error

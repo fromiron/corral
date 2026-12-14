@@ -1,6 +1,6 @@
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
-import { expect, test } from '../server/harness.ts';
+import { expect, loadTools, test } from '../server/harness.ts';
 import { newConversation, newConversationFromSidebar, requestBox, runGoing } from '../workbench.ts';
 import { waitForStill } from './probe.ts';
 import {
@@ -72,6 +72,7 @@ test('sidebar: a queued request starting within the grace keeps its row; a quest
       return fauxAssistantMessage('First run done.');
     },
     // The queued request's run: held, then a question to the person.
+    loadTools('ask_user'),
     async () => {
       second.reach();
       await second.opened;

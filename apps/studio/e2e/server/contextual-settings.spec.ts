@@ -6,7 +6,7 @@ import {
   openAllProjects,
   requestBox,
 } from '../workbench.ts';
-import { expect, test } from './harness.ts';
+import { expect, loadTools, test } from './harness.ts';
 
 test('direct settings overlay preserves work, history and nested focus', async ({
   page,
@@ -180,6 +180,7 @@ test.describe('active work and credentials', () => {
       release = resolve;
     });
     corral.fake?.setResponses([
+      loadTools('ask_user'),
       async () => {
         await waiting;
         return fauxAssistantMessage(

@@ -114,7 +114,7 @@ it('a fixed library resolves to one recorded snapshot', async () => {
   expect(snapshot.diagnostics).toEqual([]);
   expect(snapshot.binding).toEqual({ profileId: 'role-skills-minimal', revision: 2 });
   expect(snapshot.snapshotHash).toBe(
-    '10ea7419477d2255d1bd5525a35ea63ef08e6c811dfb6fcf460ab0d95dfad8f6',
+    'de207eb2041edcf45b11d2662aa0fb40fe3126b2f6b3e0f1f341322c32eeb8ff',
   );
   const { snapshotHash: _hash, ...legacy } = service.preview(
     { id: 'writer', skills: [picked], harness: { profileId: 'role-skills-minimal', revision: 1 } },
@@ -124,6 +124,6 @@ it('a fixed library resolves to one recorded snapshot', async () => {
   // An implicit binding also pins the no-startup-command policy.
   const original = { ...legacy, startupCommandPolicy: 'none' };
   expect(createHash('sha256').update(canonicalJson(original)).digest('hex')).toBe(
-    'd8257d576385bfcebde4c5ba16739ff5ea7812b4657e767db0e4a71ede3f93cb',
+    '77eb84740b6712b59101195cd4f04de425a5c73f7f5864f81389aaf05f8fe6ee',
   );
 });

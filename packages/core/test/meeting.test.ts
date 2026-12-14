@@ -1586,6 +1586,20 @@ describe('meeting messages', () => {
     });
   });
 
+  it('keeps folderless ACP participants able to consult read-only sources without granting access to project tools', () => {
+    const config = {
+      ...CONFIG,
+      participants: CONFIG.participants.map((p) =>
+        p.participantId === 'builder' ? { ...p, externalAgent: { agentId: 'external_one' } } : p,
+      ),
+    };
+    const role = meetingAnswerDefinition(config, 'builder', 'round_x', 'brief', false, [], true)
+      .roles[0]!;
+    expect(role.allowedWorkTools).toEqual(['write_artifact']);
+    expect(role.prompt).toContain('Do not inspect local files');
+    expect(role.prompt).not.toContain('Do not use tools');
+  });
+
   it('a meeting origin cannot lift limits from a Run with tools or from another session', async () => {
     const f = await fixture();
     const definition = meetingAnswerDefinition(CONFIG, 'builder', 'round_x', 'brief');
@@ -2648,10 +2662,12 @@ describe('secretary live notes', () => {
     });
     const blind = (commandId: string, text: string) =>
       f.meetings.send(f.sessionId, { kind: 'message', commandId, mode: 'live', blind: true, text });
+    await f.send('open', 'Ordinary opening', ['architect']);
+    await f.meetings.idle(f.sessionId);
     await blind('blind1', 'Independent assessment');
     await vi.waitFor(async () =>
       expect(
-        (await viewOf(f)).rounds[0]!.answers.filter((a) => a.status === 'answered'),
+        (await viewOf(f)).rounds[1]!.answers.filter((a) => a.status === 'answered'),
       ).toHaveLength(2),
     );
     await blind('blind2', 'A second question');
@@ -2659,11 +2675,35 @@ describe('secretary live notes', () => {
     await f.meetings.idle(f.sessionId);
     await f.send('s3', 'Now openly?', ['architect']);
     await f.meetings.idle(f.sessionId);
-    const resumed = brief(f.seen.at(-1));
+    for (const input of f.seen.slice(1, -1)) expect(input.resumeContext).toBeUndefined();
+    const final = f.seen.at(-1);
+    expect(JSON.stringify(final?.resumeContext)).toContain('Ordinary opening');
+    expect(JSON.stringify(final?.resumeContext)).not.toContain('Independent assessment');
+    const resumed = brief(final);
+    expect(resumed).not.toContain('Ordinary opening');
+    expect(resumed).toContain('Independent assessment');
     expect(resumed).toContain('Messages posted since your last reply:');
-    expect(resumed).toContain('[roundId=round_1] Builder [participantId=builder]');
-    expect(resumed).toContain('[roundId=round_1] Tester [participantId=tester]');
     expect(resumed).toContain('[roundId=round_2] Builder [participantId=builder]');
+    expect(resumed).toContain('[roundId=round_2] Tester [participantId=tester]');
+    expect(resumed).toContain('[roundId=round_3] Builder [participantId=builder]');
+  });
+  it('starts an ordinary reply from the public record when only blind replies preceded it', async () => {
+    const f = await fixture({ persistent: true });
+    await f.meetings.send(f.sessionId, {
+      kind: 'message',
+      commandId: 'first_blind',
+      mode: 'live',
+      blind: true,
+      text: 'First assessment',
+    });
+    await f.meetings.idle(f.sessionId);
+    await f.send('ordinary', 'Compare the replies', ['architect']);
+    await f.meetings.idle(f.sessionId);
+    const final = f.seen.at(-1);
+    expect(final?.resumeContext).toBeUndefined();
+    expect(brief(final)).toContain('Conversation so far:');
+    expect(brief(final)).toContain('[roundId=round_1] Architect [participantId=architect]');
+    expect(brief(final)).toContain('[roundId=round_1] Tester [participantId=tester]');
   });
 
   it('adds a link or a decision point made only of lines the board already holds', async () => {

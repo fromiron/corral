@@ -296,9 +296,19 @@ const offeredTools = (body: unknown) =>
  */
 function leadThenWriter(writer: Reply, answer: string): Reply {
   return (body) => {
-    if (!offeredTools(body).includes('spawn_subagents')) return writer(body);
-    const messages = (body as { messages: { role: string; content: unknown }[] }).messages;
-    if (!messages.some((message) => message.role === 'tool')) {
+    const offered = offeredTools(body);
+    const selector = (
+      body as { tools?: { function: { name: string; parameters: unknown } }[] }
+    ).tools?.find((tool) => tool.function.name === 'load_tools');
+    if (!offered.includes('spawn_subagents')) {
+      if (selector && JSON.stringify(selector.function.parameters).includes('"spawn_subagents"'))
+        return {
+          toolCall: { name: 'load_tools', args: { names: ['spawn_subagents', 'await_tasks'] } },
+        };
+      return writer(body);
+    }
+    const result = lastToolResult(body);
+    if (Array.isArray(result.loaded)) {
       // The only delegate the spawn tool offers is the Corral's writer.
       const spawn = (
         body as { tools: { function: { name: string; parameters: unknown } }[] }
@@ -322,7 +332,6 @@ function leadThenWriter(writer: Reply, answer: string): Reply {
         },
       };
     }
-    const result = lastToolResult(body);
     if (Array.isArray(result.taskIds) && !Array.isArray(result.tasks))
       return { toolCall: { name: 'await_tasks', args: { taskIds: result.taskIds } } };
     return answer;
@@ -348,6 +357,10 @@ test('Ask approves a real command and a read-bound Hashline edit in the managed 
   let step = 0;
   const answer = 'The managed copy contains both requested changes.';
   const writer: Reply = (body) => {
+    if (!offeredTools(body).includes('read_hashline'))
+      return {
+        toolCall: { name: 'load_tools', args: { names: ['read_hashline', 'edit_hashline'] } },
+      };
     step += 1;
     expect(offeredTools(body)).toEqual(
       expect.arrayContaining(['run_command', 'read_hashline', 'edit_hashline']),
@@ -575,6 +588,8 @@ test('a session writer and another session’s writer keep separate controls', a
     );
     const label = [...users.matchAll(/Hold ([ABC])/g)].at(-1)?.[1];
     if (!label) throw new Error('The model request is missing its current Hold instruction');
+    if (!offered.includes('ask_user'))
+      return { toolCall: { name: 'load_tools', args: { names: ['ask_user'] } } };
     expect(offered).toContain('ask_user');
     if (label === 'A' && !commandIssued) {
       expect(offered).toContain('run_command');

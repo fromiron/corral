@@ -5,12 +5,14 @@ import {
   canonicalJson,
   type DeliveredDirective,
   deferredMcpNames,
+  deferredPiTools,
   EditTextResult,
   HarnessCommand,
   type HarnessReport,
   MCP_SEARCH_SOURCE,
   type ModelRequestRecord,
   type ToolDescriptor,
+  usesOnDemandTools,
 } from '@corral/contracts';
 import {
   supportsFixedToolDeclarations,
@@ -45,6 +47,7 @@ import {
   createWriteToolDefinition,
   DefaultResourceLoader,
   type Extension,
+  formatSkillsForPrompt,
   ModelRuntime,
   type ReadToolInput,
   SessionManager,
@@ -107,14 +110,14 @@ import {
   parametersOf,
   parentQuestionsText,
   promptSections,
-  READ_FILE_TEXT,
   replyCompletesAssignment,
   sdkDirectiveText,
   sessionAssignment,
   settledFailure,
   systemPrompt,
-  TOOL_TEXT,
   textOf,
+  toolDescription,
+  toolSelector,
   unfinished,
 } from './worker-tools.ts';
 
@@ -352,13 +355,16 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
         allowModelNetwork: false,
         refreshOnCreate: false,
       });
+      const deferred = deferredPiTools(start);
       const deferredMcp = deferredMcpNames(
         start.harness.allowedTools,
         (start.resources.mcp ?? [])
           .filter(({ server }) => server.exposure === 'direct')
           .map(({ server }) => server.id),
+        usesOnDemandTools(start),
       );
       const toolAllowed = (name: string) =>
+        (name === 'load_tools' && deferred.length > 0) ||
         (name === 'tool_search' && deferredMcp.size > 0) ||
         start.harness.allowedTools.includes(name) ||
         (name === 'report_claims' && start.tools.includes(name));
@@ -421,17 +427,23 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
         const protectedSections =
           requestPurpose === 'turn' || requestPurpose === 'retry' ? promptSections(start) : [];
         if (mandatory.length || protectedSections.length) {
-          let system = owned.messages.findLast((message) => message.role === 'system');
+          let system = owned.messages.find((message) => message.role === 'system');
           if (!system) {
             system = { role: 'system', content: '', timestamp: deps.now() };
             owned.messages.unshift(system);
           }
-          system.sections = { ...system.sections };
-          for (const section of protectedSections) system.sections[section.name] = section.text;
+          const required = Object.fromEntries(
+            protectedSections.map(({ name, text }) => [name, text]),
+          );
           for (const skill of mandatory) {
             if (!skill.content.trim()) throw new Error('mandatory skill missing');
-            system.sections[`skill_${skill.name}`] =
+            required[`skill_${skill.name}`] =
               `Skill resources: skills/${skill.name}/\n${skill.content}`;
+          }
+          system.sections = { ...system.sections, ...required };
+          for (const message of owned.messages) {
+            if (message === system || message.role !== 'system' || !message.sections) continue;
+            for (const name of Object.keys(required)) delete message.sections[name];
           }
         }
         let requestContext = withRequiredAnswerAttachments(
@@ -446,7 +458,8 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
               (tool) =>
                 tool.exposure !== 'hidden' &&
                 toolAllowed(tool.name) &&
-                (!deferredMcp.has(tool.name) || active.has(tool.name)),
+                ((!deferredMcp.has(tool.name) && !deferred.includes(tool.name)) ||
+                  active.has(tool.name)),
             );
           const policy = toolDeclarationPolicy(
             model,
@@ -1015,9 +1028,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
               ? 'Run a selected registered check against a frozen copy. Corral may request permission for this exact launch. Read state, verdict and stale separately; a stale or inconclusive report does not prove a pass.'
               : name === 'lsp_query'
                 ? 'Query a selected language server. symbols (optional name query) gives declaration ranges [offset,endOffset) for read_file and zero-based UTF-16 positions for definition or references. Also supports diagnostics. Launch may require approval. rename and code_actions only propose edits for user review after the run. Read files before editing.'
-                : name === 'read_file' && !start.tools.includes('read_hashline')
-                  ? READ_FILE_TEXT
-                  : TOOL_TEXT[name],
+                : toolDescription(name, start),
           parameters:
             name === 'lsp_query' || name === 'run_check'
               ? brokerParameters(name, start.harness.projectTools)
@@ -1043,6 +1054,31 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
           },
         };
       });
+      if (deferred.length) {
+        for (const tool of customTools)
+          if (deferred.includes(tool.name)) tool.defaultActive = false;
+        const selector = toolSelector(deferred);
+        customTools.push({
+          ...selector,
+          execute: async (id, args, signal) => {
+            const auth = takeAuthorization(id, args);
+            const reply = await call({ type: 'execute_tool', toolCallId: auth.toolCallId });
+            if (
+              reply.type !== 'tool_result' ||
+              !reply.ok ||
+              !session ||
+              cancelled ||
+              signal?.aborted
+            )
+              throw new Error('tool selection refused');
+            const loaded = reply.result?.loaded;
+            if (!Array.isArray(loaded) || !loaded.every((name) => deferred.includes(name)))
+              throw new Error('invalid tool selection');
+            session.setActiveToolsByName([...session.getActiveToolNames(), ...loaded]);
+            return corralToolResultContent(selector.name, { loaded });
+          },
+        });
+      }
       const register = (tool: ToolDefinition, source: string) => {
         const descriptorTool =
           source === 'corral' && hasResourcePathParameters(tool.name)
@@ -1362,6 +1398,11 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                   ? mcpCatalog(pi.getAllTools(), deferredMcp)
                   : undefined;
                 if (catalog) event.systemPromptOptions.sections.mcp_catalog = catalog;
+                if (deferred.includes('read'))
+                  event.systemPromptOptions.sections.skills = formatSkillsForPrompt(
+                    event.systemPromptOptions.skills,
+                    'read',
+                  ).trim();
                 for (const section of promptSections(start))
                   event.systemPromptOptions.sections[section.name] = section.text;
                 event.systemPromptOptions.sections.cwd =

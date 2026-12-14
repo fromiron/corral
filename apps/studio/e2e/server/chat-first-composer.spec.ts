@@ -9,7 +9,7 @@ import {
   requestBox,
   saveTemplateCopy,
 } from '../workbench.ts';
-import { expect, type Harness, test } from './harness.ts';
+import { expect, type Harness, loadTools, test } from './harness.ts';
 
 // Use the real browser entry, server, adapter and Coordinator. Only the
 // provider response is deterministic; no session, Corral or run is injected.
@@ -220,6 +220,7 @@ test('a saved Crew is an optional choice that can be cleared back to a normal ch
 test('a request typed while the lead waits is queued, not started', async ({ page, corral }) => {
   await startChat(page, corral);
   corral.fake?.setResponses([
+    loadTools('ask_user'),
     fauxAssistantMessage(
       [
         fauxToolCall('ask_user', {
@@ -269,6 +270,7 @@ test('the waiting question stays beside the draft while scrolling through an ear
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect.poll(() => corral.server.coordinator.listRuns()[0]?.status).toBe('succeeded');
   corral.fake?.setResponses([
+    loadTools('ask_user'),
     fauxAssistantMessage(
       [
         fauxToolCall('ask_user', {

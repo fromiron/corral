@@ -7,7 +7,7 @@ import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
 import en from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { templateForWorkspace } from '../../src/demo/templates.ts';
-import { expect, type Harness, test } from '../server/harness.ts';
+import { expect, type Harness, loadTools, test } from '../server/harness.ts';
 import {
   activityBar,
   activityLine,
@@ -238,7 +238,8 @@ function teamResponses(children: Promise<void>) {
     if (!lead && !all.includes('Read the session store') && !all.includes('Draft the fix'))
       return fauxAssistantMessage('Fix the slow login');
     if (lead) {
-      if (!results.length)
+      if (!results.length) return loadTools('spawn_subagents', 'await_tasks');
+      if (results.length === 1)
         return fauxAssistantMessage(
           [
             fauxToolCall('spawn_subagents', {
@@ -262,7 +263,7 @@ function teamResponses(children: Promise<void>) {
       } catch {
         taskIds = [];
       }
-      if (results.length === 1)
+      if (results.length === 2)
         return fauxAssistantMessage([fauxToolCall('await_tasks', { taskIds })], {
           stopReason: 'toolUse',
         });
@@ -1175,6 +1176,7 @@ test('⑩ open, the work plan keeps its height as its steps go from waiting to w
   ];
   // Each request writes the plan's next state, then the next request is held until it is let go.
   corral.fake?.setResponses([
+    loadTools('update_plan'),
     ...states.map(([look, fix], index) => async () => {
       if (index > 0) {
         gates[index - 1]?.reach();

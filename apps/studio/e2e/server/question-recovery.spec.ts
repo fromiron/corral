@@ -1,6 +1,6 @@
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import { newConversation, requestBox, stopRun } from '../workbench.ts';
-import { expect, test } from './harness.ts';
+import { expect, loadTools, test } from './harness.ts';
 
 test.use({ live: true, codexLogin: true, reasoningApi: true });
 
@@ -17,6 +17,7 @@ for (const early of [true, false]) {
     });
     let delivered = false;
     corral.fake?.setResponses([
+      loadTools('ask_user'),
       async () => {
         if (!early) await startRecorded;
         return fauxAssistantMessage(
@@ -127,6 +128,7 @@ for (const earlier of [true, false]) {
       release = resolve;
     });
     corral.fake?.setResponses([
+      loadTools('ask_user'),
       async () => {
         await hold;
         return fauxAssistantMessage(
@@ -203,6 +205,7 @@ for (const cancel of [true, false]) {
     const answer = 'Prefer no preview';
     let delivered = false;
     corral.fake?.setResponses([
+      loadTools('ask_user'),
       () =>
         fauxAssistantMessage(
           [

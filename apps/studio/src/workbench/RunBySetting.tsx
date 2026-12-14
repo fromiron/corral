@@ -4,12 +4,10 @@ import { useId } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { useExternalAgents } from './automation.ts';
-import { externalCatalogModels, useObservedWords } from './externalModelOptions.ts';
+import { agentReasoning, externalCatalogModels, useObservedWords } from './externalModelOptions.ts';
 
 export const CORRAL_RUNNER = 'corral';
 const AGENT_DEFAULT = '__agent_default';
-
-const isReasoning = (option: { category: string | null }) => option.category === 'thought_level';
 
 export function RunBySetting({
   role,
@@ -114,7 +112,7 @@ function AgentModelSettings({
     )
       ? { hint: te('confirmedShort') }
       : {};
-  const reasoning = model?.options?.find(isReasoning);
+  const reasoning = agentReasoning(model?.options);
   const unlisted = (value: string) => ({
     value,
     label: t('agentValueUnavailable', { value }),

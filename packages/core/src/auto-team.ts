@@ -23,6 +23,7 @@ import {
   type StartRunRequest,
   type TeamPlan,
   type TeamSlot,
+  WEB_RESEARCH_TOOLS,
   type WorkAgentNode,
   type WorkTool,
 } from '@corral/contracts';
@@ -696,6 +697,7 @@ export interface AutoStartContext<S extends AutoSignal = AutoSignal> {
 }
 
 export interface AutoStarterDeps<S extends AutoSignal = AutoSignal> {
+  webSearch?: boolean;
   prepareModels?(
     request: AutoStart,
     /** every profile a roster uses; the request's own profiles when absent. */
@@ -942,6 +944,10 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
       }
       const conversation = conversationDefinition({ ...common, ...(roster ? { roster } : {}) });
       const lead = conversation.roles[0];
+      if (lead && !external && request.mode === 'live' && deps.webSearch) {
+        lead.webSourcesOnly = true;
+        lead.allowedWorkTools.push(...WEB_RESEARCH_TOOLS);
+      }
       if (
         lead?.harness &&
         request.mode === 'live' &&

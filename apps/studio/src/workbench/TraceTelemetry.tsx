@@ -183,7 +183,11 @@ export function TraceUsage({
   const output = agents.some((r) => r.reported) ? totals.outputTokens : null;
   const cached = input?.cached ?? null;
   const num = (n: number) => format.number(n);
-  const whole = input && output !== null ? input.tokens + output : null;
+  const calls = Object.values(projection.modelCalls);
+  const turn = calls.length === 1 ? projection.usage[calls[0]!.executionId] : null;
+  const acp = turn?.kind === 'external_acp' ? turn : null;
+  const sum = input && output !== null ? input.tokens + output : null;
+  const whole = acp?.totalTokens ?? sum;
   const parts = [
     {
       key: 'input',
@@ -215,7 +219,9 @@ export function TraceUsage({
             {whole !== null && (
               <>
                 <strong className="text-title tabular-nums">{num(whole)}</strong>
-                <span className="text-caption text-muted-foreground">{recorded('tokens')}</span>
+                <span className="text-caption text-muted-foreground">
+                  {acp ? t('acpTurnTokens') : recorded('tokens')}
+                </span>
               </>
             )}
             {cost && (
@@ -224,7 +230,12 @@ export function TraceUsage({
               </span>
             )}
           </div>
-          {whole !== null && whole > 0 && (
+          {acp && sum !== null && sum !== whole && (
+            <p className="text-caption text-muted-foreground">
+              {t('acpInputOutput', { count: sum })}
+            </p>
+          )}
+          {whole !== null && whole > 0 && whole === sum && (
             <div
               aria-hidden="true"
               className="flex h-1.5 gap-px overflow-hidden rounded-full bg-muted"
@@ -243,6 +254,12 @@ export function TraceUsage({
                   {usage('estimateTotal', { count: estimate.count })}
                 </dt>
                 <dd className="tabular-nums">{num(estimate.tokens)}</dd>
+              </div>
+            )}
+            {acp && input && cached !== null && cached <= input.tokens && (
+              <div data-trace-usage="uncached" className="flex items-baseline gap-1">
+                <dt className="text-muted-foreground">{t('excludingCache')}</dt>
+                <dd className="tabular-nums">{num(input.tokens - cached)}</dd>
               </div>
             )}
             {parts.map((part) => (

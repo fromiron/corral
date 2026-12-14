@@ -883,7 +883,20 @@ it('one-flow makes the selected HTTP MCP callable from the direct folder and a P
     roles: [{ grantedTools: expect.arrayContaining([echo]) }],
   });
   const talk = async (commandId: string) => {
-    s.fake.answerWith('Read docs.', { mcpCall: { name: echo, args: {} } });
+    const offered: string[][] = [];
+    s.fake.setResponses([
+      (ctx) => {
+        offered.push(getCurrentTools(ctx.messages).map((tool) => tool.name));
+        return fauxAssistantMessage([fauxToolCall('tool_search', { query: echo, limit: 1 })], {
+          stopReason: 'toolUse',
+        });
+      },
+      (ctx) => {
+        offered.push(getCurrentTools(ctx.messages).map((tool) => tool.name));
+        return fauxAssistantMessage([fauxToolCall(echo, {})], { stopReason: 'toolUse' });
+      },
+      fauxAssistantMessage('Read docs.'),
+    ]);
     const { runId } = await s.call('/runs/auto', {
       schemaVersion: '0.1',
       commandId,
@@ -899,6 +912,11 @@ it('one-flow makes the selected HTTP MCP callable from the direct folder and a P
       ['succeeded', 'failed', 'cancelled'].includes(p.status),
     );
     expect(done.status).toBe('succeeded');
+    expect(offered[0]).toEqual(
+      expect.arrayContaining(['tool_search', 'load_tools', 'run_command']),
+    );
+    expect(offered[0]?.filter((name) => name.startsWith('mcp__'))).toEqual([]);
+    expect(offered[1]?.filter((name) => name.startsWith('mcp__'))).toEqual([echo]);
     return lifecycle(events, echo);
   };
   const direct = await talk('direct_attempt');

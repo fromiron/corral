@@ -3,6 +3,7 @@ import { parseArgs } from 'node:util';
 import { ScriptedAgentAdapter, simulatedMeetingNotes, simulatedReply } from '@corral/testkit';
 import { startCorralServer } from './app.ts';
 import { loadFff } from './files/path-engine.ts';
+import { ketchWebSearch } from './ketch.ts';
 import { createLiveModels } from './live-models.ts';
 import { defaultLocalIntelligence } from './local-ai.ts';
 import {
@@ -35,7 +36,7 @@ const { values } = (() => {
         // Simulated agents only: no sign-in, no model calls.
         'no-live': { type: 'boolean', default: false },
         'allow-live-search': { type: 'boolean', default: false },
-        'search-request-limit': { type: 'string', default: '10' },
+        'search-request-limit': { type: 'string' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -50,6 +51,7 @@ if (values.help) {
 const port = parsePort(values.port) ?? fail(INVALID_PORT);
 
 const delayMs = Number(values['mock-delay']);
+const searchLimit = values['search-request-limit'];
 const server = await startCorralServer({
   workspace: resolve(values.workspace),
   port,
@@ -66,14 +68,10 @@ const server = await startCorralServer({
   fff: loadFff,
   extraOrigins: values['allow-origin'],
   ...(values['no-live'] ? {} : { live: createLiveModels() }),
-  ...(values['allow-live-search']
+  ...(values['allow-live-search'] && !values['no-live']
     ? {
         inputs: {
-          liveSearch: {
-            enabled: true as const,
-            apiKey: () => process.env.BRAVE_SEARCH_API_KEY,
-            maxRequests: Number(values['search-request-limit']),
-          },
+          liveSearch: ketchWebSearch(searchLimit === undefined ? undefined : Number(searchLimit)),
         },
       }
     : {}),

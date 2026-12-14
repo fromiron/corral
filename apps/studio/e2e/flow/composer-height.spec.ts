@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
-import { expect, test } from '../server/harness.ts';
+import { expect, loadTools, test } from '../server/harness.ts';
 import { newConversation, requestBox, runGoing } from '../workbench.ts';
 import { createProbe, measureChrome, type ShiftResult, waitForStill } from './probe.ts';
 
@@ -135,6 +135,7 @@ for (const scene of [
       };
       corral.fake?.setResponses([
         fauxAssistantMessage('A first short answer.'),
+        loadTools('update_plan'),
         async () => {
           reply.reach();
           await reply.opened;

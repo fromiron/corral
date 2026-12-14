@@ -95,6 +95,39 @@ it('separates prepared input from reported input and excludes it from usage tota
   expect(host.querySelector('strong')?.textContent).toBe('9');
 });
 
+it('labels an ACP total and separates cached input without inventing a missing breakdown', () => {
+  const p = emptyProjection('run');
+  p.usage.outside = {
+    usageId: 'outside',
+    kind: 'external_acp',
+    profileId: 'test',
+    attemptNo: 1,
+    inputTokens: 26,
+    outputTokens: 4,
+    totalTokens: 130,
+    costMicros: null,
+    unobserved: ['model_request_payload', 'provider_cost', 'per_call_permits'],
+  };
+  const request: RunProjection['modelCalls'][string] = call(4);
+  request.usage = {
+    inputTokens: 26,
+    outputTokens: 4,
+    cachedInputTokens: null,
+    reasoningTokens: null,
+  };
+  p.modelCalls.request = request;
+  const past = usage(p);
+  expect(past.querySelector('strong')?.textContent).toBe('130');
+  expect(past.querySelector('[data-trace-usage="cached"] dd')?.textContent).toBe('Not reported');
+  expect(past.textContent).toContain('30 tokens from input and output');
+  request.usage.inputTokens = 126;
+  request.usage.cachedInputTokens = 100;
+  const current = usage(p);
+  expect(current.querySelector('strong')?.textContent).toBe('130');
+  expect(current.querySelector('[data-trace-usage="uncached"] dd')?.textContent).toBe('26');
+  expect(current.textContent).not.toContain('30 tokens from input and output');
+});
+
 it('preserves missing output reports versus a genuine reported zero', () => {
   const projection = emptyProjection('run');
   const unknown = usage({ ...projection, modelCalls: { request: call(null) } });

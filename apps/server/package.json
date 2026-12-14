@@ -27,6 +27,7 @@
     "@fastify/static": "11.0.0",
     "@ff-labs/fff-node": "0.11.0",
     "fastify": "5.12.8",
+    "ketch-cli": "0.22.1",
     "node-pty": "1.1.0",
     "parse5": "8.1.1",
     "playwright": "1.65.2",

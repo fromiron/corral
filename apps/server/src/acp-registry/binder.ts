@@ -1,6 +1,8 @@
 import type { ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   type AcpConversation,
   type AcpConversationOptions,
@@ -16,8 +18,10 @@ import {
   type AgentRole,
   type AgentStartInput,
   type CommandError,
+  type MeetingRunOrigin,
   PROVIDER_HANDOFF_CHARACTERS,
   type Scheduler,
+  SECRETARY_ID,
   type SessionConversation,
 } from '@corral/contracts';
 import { redactPortableText } from '@corral/core';
@@ -46,15 +50,62 @@ const IDLE_TTL_MS = 15 * 60_000;
 interface Slot {
   leases: number;
   retired: boolean;
+  scratch?: string;
   cancelIdle?: (() => void) | undefined;
   conversation: AcpConversation;
+  participantSession?: AcpSessionRecord;
   signature: string;
   earlier: SessionConversation | undefined;
   lastRunId: string | null;
 }
 
+type Seat = Pick<MeetingRunOrigin, 'sessionId' | 'participantId'>;
+
 export function acpSessionStore(db: Db, now: () => string) {
   return {
+    takeParticipant(seat: Seat) {
+      return db
+        .prepare<
+          [string, string],
+          {
+            agentId: string;
+            bindingHash: string;
+            lastRunId: string;
+            acpSessionId: string;
+            protocolVersion: AcpProtocolVersion;
+          }
+        >(
+          `DELETE FROM acp_meeting_sessions WHERE session_id=? AND participant_id=?
+         RETURNING agent_id AS agentId, binding_hash AS bindingHash, last_run_id AS lastRunId,
+           acp_session_id AS acpSessionId, protocol_version AS protocolVersion`,
+        )
+        .get(seat.sessionId, seat.participantId);
+    },
+    saveParticipant(
+      seat: Seat,
+      agentId: string,
+      signature: string,
+      session: AcpSessionRecord,
+      runId: string,
+    ) {
+      db.prepare(
+        `INSERT INTO acp_meeting_sessions
+          (session_id,participant_id,agent_id,binding_hash,acp_session_id,protocol_version,last_run_id)
+          SELECT ?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM work_sessions WHERE id=?)
+            AND EXISTS (SELECT 1 FROM external_agents WHERE agent_id=?)
+          ON CONFLICT(session_id,participant_id) DO NOTHING`,
+      ).run(
+        seat.sessionId,
+        seat.participantId,
+        agentId,
+        signature,
+        session.sessionId,
+        session.protocolVersion ?? 1,
+        runId,
+        seat.sessionId,
+        agentId,
+      );
+    },
     read(sessionId: string): StoredSession | null {
       const row = db
         .prepare<[string], { agent_id: string; acp_session_id: string; caps_json: string }>(
@@ -177,7 +228,10 @@ export function externalAgentBinder(
     const done = slot.conversation
       .close()
       .then(() => {})
-      .finally(() => closing.delete(key));
+      .finally(() => {
+        closing.delete(key);
+        if (slot.scratch) rmSync(slot.scratch, { recursive: true, force: true });
+      });
     closing.set(key, done);
     return done;
   }
@@ -216,21 +270,47 @@ export function externalAgentBinder(
         ? await resolveAcpExecutable(command, mergeAgentEnvironment(agent.environment))
         : null;
       if (!command || !executable) throw denied('Registered ACP executable is unavailable');
-      const cwd = workFolder(input);
+      const inProject =
+        !input.meeting ||
+        (input.meeting.participantId !== SECRETARY_ID &&
+          input.role.allowedWorkTools.includes('read_file') &&
+          files.meetingReadsAllowed(input.meeting.sessionId));
+      const cwd = inProject ? workFolder(input) : undefined;
       const config = input.role.externalAgentConfig;
-      const sessionId = input.workspaceRef ? undefined : input.sessionId;
-      const key = `${sessionId ?? input.executionId}\0${agent.agentId}`;
+      const sessionId = input.workspaceRef || input.meeting ? undefined : input.sessionId;
+      const seat =
+        input.meetingAcp &&
+        input.meeting &&
+        !input.meeting.blind &&
+        input.meeting.participantId !== SECRETARY_ID
+          ? input.meeting
+          : undefined;
+      const owner = seat
+        ? `${seat.sessionId}\0participant\0${seat.participantId}`
+        : (sessionId ?? input.executionId);
+      const key = `${owner}\0${agent.agentId}`;
       const processKey = createHash('sha256')
         .update(JSON.stringify([executable, args, agent.environment ?? [], cwd]))
         .digest('hex');
       const protocolPreference = agent.protocolPreference ?? 'auto';
-      const signature = JSON.stringify([processKey, config ?? null, protocolPreference]);
+      const signature = createHash('sha256')
+        .update(
+          JSON.stringify([processKey, seat ? input.role : (config ?? null), protocolPreference]),
+        )
+        .digest('hex');
       const previous = input.conversation?.turns.at(-1)?.runId ?? null;
       if (closing.has(key)) await closing.get(key);
       let slot = slots.get(key);
+      if (seat && slot?.leases) throw denied('This participant is still answering');
       const stored = sessionId ? sessions.read(sessionId) : null;
+      const participant = seat ? sessions.takeParticipant(seat) : undefined;
       const lastRunId = slot ? slot.lastRunId : (stored?.lastRunId ?? null);
-      const continues = !input.conversation || lastRunId === null || lastRunId === previous;
+      const continues = seat
+        ? participant?.agentId === agent.agentId &&
+          participant.bindingHash === signature &&
+          participant.lastRunId === input.meetingAcp?.previous?.runId &&
+          (!slot || slot.lastRunId === participant.lastRunId)
+        : !input.conversation || lastRunId === null || lastRunId === previous;
       if (slot && (slot.signature !== signature || !continues)) {
         if (slot.leases) throw denied('An ACP turn is still using this conversation');
         await close(key);
@@ -246,9 +326,19 @@ export function externalAgentBinder(
           agent.environment,
           protocolPreference,
         );
+        const scratch = cwd ? undefined : mkdtempSync(join(tmpdir(), 'corral-acp-meeting-'));
+        const resume =
+          participant ??
+          (stored &&
+          stored.agentId === agent.agentId &&
+          stored.protocolPreference === protocolPreference &&
+          (stored.processKey ? stored.processKey === processKey : !agent.environment?.length)
+            ? stored
+            : undefined);
         const opened: Slot = {
+          ...(scratch ? { scratch } : {}),
           leases: 0,
-          retired: !sessionId,
+          retired: !sessionId && !seat,
           signature,
           earlier: input.conversation,
           lastRunId,
@@ -256,22 +346,18 @@ export function externalAgentBinder(
             agent: { id: agent.agentId, command: executable, args },
             preset: agent.preset,
             environment: agent.environment,
-            mcp,
-            cwd,
+            mcp: input.meeting ? undefined : mcp,
+            cwd: cwd ?? scratch!,
             killGroup,
             processGroup: process.platform === 'win32' ? windowsProcessGroup : undefined,
             protocolPreference,
-            ...(stored &&
-            continues &&
-            stored.agentId === agent.agentId &&
-            stored.protocolPreference === protocolPreference &&
-            (stored.processKey ? stored.processKey === processKey : !agent.environment?.length)
+            ...(resume && continues
               ? {
-                  resumeSessionId: stored.acpSessionId,
-                  resumeProtocolVersion: stored.protocolVersion,
+                  resumeSessionId: resume.acpSessionId,
+                  resumeProtocolVersion: resume.protocolVersion,
                 }
               : {}),
-            handoff: () => handoffText(opened.earlier),
+            handoff: input.meeting ? undefined : () => handoffText(opened.earlier),
             ...(config
               ? {
                   config,
@@ -286,19 +372,18 @@ export function externalAgentBinder(
                   },
                 }
               : {}),
-            ...(sessionId
-              ? {
-                  onSession: (session) =>
-                    sessions.write(
-                      sessionId,
-                      agent.agentId,
-                      session,
-                      opened.lastRunId,
-                      processKey,
-                      protocolPreference,
-                    ),
-                }
-              : {}),
+            onSession: (session) => {
+              if (seat) opened.participantSession = session;
+              if (sessionId)
+                sessions.write(
+                  sessionId,
+                  agent.agentId,
+                  session,
+                  opened.lastRunId,
+                  processKey,
+                  protocolPreference,
+                );
+            },
           }),
         };
         slot = opened;
@@ -313,15 +398,35 @@ export function externalAgentBinder(
         await release(key, serving);
         throw error;
       });
-      const settlement = handle.waitForSettlement().finally(async () => {
-        try {
-          serving.lastRunId = input.runId;
-          const acpSessionId = serving.conversation.sessionId;
-          if (sessionId && acpSessionId) sessions.served(sessionId, acpSessionId, input.runId);
-        } finally {
-          await release(key, serving);
-        }
-      });
+      const settlement = handle
+        .waitForSettlement()
+        .then((result) => {
+          if (seat && !serving.retired && slots.get(key) === serving) {
+            if (
+              result.outcome === 'succeeded' &&
+              result.finalTextModelCallId &&
+              serving.participantSession
+            )
+              sessions.saveParticipant(
+                seat,
+                agent.agentId,
+                signature,
+                serving.participantSession,
+                input.runId,
+              );
+            else serving.retired = true;
+          }
+          return result;
+        })
+        .finally(async () => {
+          try {
+            serving.lastRunId = input.runId;
+            const acpSessionId = serving.conversation.sessionId;
+            if (sessionId && acpSessionId) sessions.served(sessionId, acpSessionId, input.runId);
+          } finally {
+            await release(key, serving);
+          }
+        });
       return { ...handle, waitForSettlement: () => settlement };
     },
   };

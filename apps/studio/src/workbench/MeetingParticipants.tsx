@@ -1,4 +1,4 @@
-import { type MeetingView, SECRETARY_ID } from '@corral/contracts';
+import { type AutoModelChoice, type MeetingView, SECRETARY_ID } from '@corral/contracts';
 import { modelNameAlone } from '@corral/core';
 import {
   AgentAvatar,
@@ -21,7 +21,13 @@ import { useModelProfiles } from './useModels.ts';
 export function MeetingParticipants({ view }: { view: MeetingView }) {
   const t = useTranslations('Meetings');
   const profiles = useModelProfiles();
-  const model = (profileId: string, name: string) => {
+  const model = ({ modelProfile: profileId, externalAgent }: AutoModelChoice, name: string) => {
+    if (externalAgent) {
+      const label = externalAgent.config?.model.value;
+      return ['ACP', label === name ? null : label, externalAgent.config?.reasoning?.value]
+        .filter(Boolean)
+        .join(' · ');
+    }
     const profile = profiles?.find((item) => item.profileId === profileId);
     const label = profile?.label ?? profileId;
     return name === label || (profile && name === modelNameAlone(profile)) ? null : label;
@@ -31,13 +37,13 @@ export function MeetingParticipants({ view }: { view: MeetingView }) {
       id: participant.participantId,
       name: participant.name,
       role: participant.role,
-      model: model(participant.modelProfile, participant.name),
+      model: model(participant, participant.name),
     })),
     {
       id: SECRETARY_ID,
       name: t('secretary'),
       role: undefined,
-      model: model(view.config.secretary.modelProfile, t('secretary')),
+      model: model(view.config.secretary, t('secretary')),
     },
   ];
   return (

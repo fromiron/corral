@@ -1,5 +1,10 @@
 import { useTranslations } from 'use-intl';
-import { type AgentMark, type ModelOption, ModelPicker } from './index.ts';
+import {
+  type AgentMark,
+  type ModelOption,
+  ModelPicker,
+  type ModelPickerReasoning,
+} from './index.ts';
 
 /** A model profile as the pickers list it; the fields past `label` come from the server. */
 export interface ProfileChoice {
@@ -85,6 +90,7 @@ export function ModelSelect({
   options,
   onValueChange,
   disabled = false,
+  reasoning,
   missingLabel,
   placeholder,
   open,
@@ -98,6 +104,7 @@ export function ModelSelect({
   options: ModelOption[];
   onValueChange: (value: string) => void;
   disabled?: boolean;
+  reasoning?: ModelPickerReasoning | null;
   /** The note on a saved value that is not listed. */
   missingLabel?: string;
   /** The trigger's text while nothing is chosen. */
@@ -127,7 +134,7 @@ export function ModelSelect({
       {...(className ? { className } : {})}
       trigger="field"
       footer={false}
-      reasoning={null}
+      reasoning={reasoning ?? null}
       closeOnSelect
       {...(open !== undefined ? { open } : {})}
       {...(onOpenChange ? { onOpenChange } : {})}

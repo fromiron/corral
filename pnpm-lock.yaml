@@ -296,6 +296,9 @@ importers:
       fastify:
         specifier: 5.12.8
         version: 5.12.8
+      ketch-cli:
+        specifier: 0.22.1
+        version: 0.22.1
       node-pty:
         specifier: 1.1.0
         version: 1.1.0
@@ -1396,6 +1399,36 @@ packages:
 
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
+
+  '@ketch-cli/darwin-arm64@0.22.1':
+    resolution: {integrity: sha512-nq5b37n4Yzw61CYCda2Za6bSq+7H8qKSTYhFZR3y/Z6jRyC6+cXCZy6ErclP4OLdX7XSCTPYh/SnbxccsGb15A==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@ketch-cli/darwin-x64@0.22.1':
+    resolution: {integrity: sha512-bf/jygMf/X7CZPt4vpkpE8HMxYjOwUa+LOi4ZPNYY15wc1hR7r7nRfu+kAz8pFMcC5XDmBerKwBS9q6+qfuVMQ==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@ketch-cli/linux-arm64@0.22.1':
+    resolution: {integrity: sha512-rxSWzI6f9JxnJ1bP2NjJokOSuPn43ANsYPpOnsn/XKB1zpFGuMXWbi1M6+4R65xMCt/mGOH7HJ3paQ0eNdLyfg==}
+    cpu: [arm64]
+    os: [linux]
+
+  '@ketch-cli/linux-x64@0.22.1':
+    resolution: {integrity: sha512-QWIfNJTzjatzm0FLbeiDCgKhpcprqdlufCsO/hLQFLrjPZtL5oTjpPeIN4M6ZARvAvZ0YYn4ae5P+iGKeKTFNQ==}
+    cpu: [x64]
+    os: [linux]
+
+  '@ketch-cli/win32-arm64@0.22.1':
+    resolution: {integrity: sha512-9+LbvouU5h9YnADpZfdo3dxHLF0bwo2YOW9zStkym90R7yiC5nvDjQHSJ6/W7v9rdaz/+hocvTw0BiVmBZT4VA==}
+    cpu: [arm64]
+    os: [win32]
+
+  '@ketch-cli/win32-x64@0.22.1':
+    resolution: {integrity: sha512-JfWxM7VnQM/T8ccAM/GHfp+B14HGTJnlQtfxvKMQBD1VaNG1dBNqhV7QOOFBxNgifpi7YlQRIlK/FvT+HU6sgA==}
+    cpu: [x64]
+    os: [win32]
 
   '@lukeed/ms@2.0.2':
     resolution: {integrity: sha512-9I2Zn6+NJLfaGoz9jN3lpwDgAYvfGeNYdbAIjJOqzs4Tpc+VU3Jqq4IofSUBKajiDS8k9fZIg18/z13mpk1bsA==}
@@ -3751,6 +3784,11 @@ packages:
     resolution: {integrity: sha512-/B6p9eY9DX7aHBfpkHdpirDTZ5QH9xTwL9y837PWuzuv41O5jFdqNQwVQEQsimY0/iVNkwBY4+4hMfhQ7d4Dbw==}
     hasBin: true
 
+  ketch-cli@0.22.1:
+    resolution: {integrity: sha512-/hMcbQebMm21iWnINSpAeSdElwjTk2+cJyfXNHps9XVnzP/HSuCJUttnnaXyfac0lzsXvUmVsr3V3CQdL/sSKg==}
+    engines: {node: '>=16'}
+    hasBin: true
+
   keyv@4.5.4:
     resolution: {integrity: sha512-oxVHkHR/EJf2CNXnWxRLW6mg7JyCCUcG0DtEGmL2ctUo1PNTin1PUil+r/+4r5MpVgC/fn1kjsx7mjSujKqIpw==}
 
@@ -5974,6 +6012,24 @@ snapshots:
     dependencies:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.6.0
+
+  '@ketch-cli/darwin-arm64@0.22.1':
+    optional: true
+
+  '@ketch-cli/darwin-x64@0.22.1':
+    optional: true
+
+  '@ketch-cli/linux-arm64@0.22.1':
+    optional: true
+
+  '@ketch-cli/linux-x64@0.22.1':
+    optional: true
+
+  '@ketch-cli/win32-arm64@0.22.1':
+    optional: true
+
+  '@ketch-cli/win32-x64@0.22.1':
+    optional: true
 
   '@lukeed/ms@2.0.2': {}
 
@@ -8262,6 +8318,15 @@ snapshots:
   katex@0.18.10:
     dependencies:
       commander: 15.1.0
+
+  ketch-cli@0.22.1:
+    optionalDependencies:
+      '@ketch-cli/darwin-arm64': 0.22.1
+      '@ketch-cli/darwin-x64': 0.22.1
+      '@ketch-cli/linux-arm64': 0.22.1
+      '@ketch-cli/linux-x64': 0.22.1
+      '@ketch-cli/win32-arm64': 0.22.1
+      '@ketch-cli/win32-x64': 0.22.1
 
   keyv@4.5.4:
     dependencies:

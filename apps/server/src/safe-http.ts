@@ -158,7 +158,10 @@ export async function resolvePublic(
   const family = isIP(host);
   const addresses = family
     ? [{ address: host, family }]
-    : await aborted(network.resolve(host), signal);
+    : await aborted(network.resolve(host), signal).catch(() => {
+        signal.throwIfAborted();
+        throw new InputError('source DNS lookup failed');
+      });
   if (!addresses.length || addresses.some((item) => !publicAddress(item.address))) {
     throw new InputError('source DNS includes a non-public address');
   }

@@ -834,7 +834,7 @@ describe('a conversation with the session advisor on a Coordinator', () => {
               text: 'reviewing',
               usage: { inputTokens: 1, outputTokens: 1 },
             });
-            for (const args of [{ query: 'x' }, { query: 'x', provider: 'brave' }]) {
+            for (const args of [{ query: 'x' }, { query: 'x', provider: 'web' }]) {
               const outcome = await host.invokeTool({ name: 'search', args });
               results.push(outcome.ok ? 'ok' : outcome.error.code);
             }

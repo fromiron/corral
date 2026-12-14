@@ -1,4 +1,4 @@
-import type { ExternalToolKind } from '@corral/contracts';
+import { type ExternalToolKind, isAcpReadOnlyMode } from '@corral/contracts';
 import type { SessionConfigOption } from './acp-schema.ts';
 import {
   type AcpChangedPaths,
@@ -53,12 +53,6 @@ export interface AcpPermissionRequest {
   readonly kind: string | 'unknown';
   readonly command?: string;
   readonly toolCall?: AcpToolCallState;
-}
-
-export interface AcpTurnUsage {
-  readonly inputTokens: number | null;
-  readonly outputTokens: number | null;
-  readonly totalTokens: number | null;
 }
 
 export type AcpParsedSessionEvent =
@@ -157,15 +151,15 @@ export function parseSessionModeState(sessionResponse: {
   return { currentModeId, availableModes };
 }
 
-const READ_ONLY_MODE_IDS = ['read-only', 'readonly', 'read_only', 'plan'];
-
-export function readOnlyModeId(modes: AcpSessionModeState | undefined): string | undefined {
-  if (modes === undefined) return undefined;
-  for (const candidate of READ_ONLY_MODE_IDS) {
-    const mode = modes.availableModes.find((entry) => entry.id.toLowerCase() === candidate);
-    if (mode !== undefined) return mode.id;
-  }
-  return undefined;
+export function readOnlyModeId(
+  modes: AcpSessionModeState | undefined,
+  strict = false,
+): string | undefined {
+  const available = modes?.availableModes;
+  return (
+    available?.find((mode) => isAcpReadOnlyMode(mode.id))?.id ??
+    (strict ? undefined : available?.find((mode) => mode.id.toLowerCase() === 'plan')?.id)
+  );
 }
 
 function normalizeToolCallStatus(
@@ -442,14 +436,40 @@ function readableToolCallUpdate(update: Record<string, unknown>): boolean {
   );
 }
 
-export function parseTurnUsage(value: unknown): AcpTurnUsage {
-  const usage = unknownRecord(value);
+export function parseTurnUsage(value: unknown) {
+  const report = unknownRecord(value);
   const count = (entry: unknown) =>
     typeof entry === 'number' && Number.isSafeInteger(entry) && entry >= 0 ? entry : null;
+  const input = count(report?.inputTokens);
+  const outputTokens = count(report?.outputTokens);
+  const totalTokens = count(report?.totalTokens);
+  const read = count(report?.cachedReadTokens);
+  const write = count(report?.cachedWriteTokens);
+  const thought = count(report?.thoughtTokens);
+  const expanded = input === null ? null : count(input + (read ?? 0) + (write ?? 0));
+  const inputTokens =
+    expanded !== null && outputTokens !== null && expanded + outputTokens === totalTokens
+      ? expanded
+      : input;
+  const subset = (part: number | null, whole: number | null) =>
+    part !== null && whole !== null && part > whole ? null : part;
+  const raw = {
+    inputTokens: input,
+    outputTokens,
+    totalTokens,
+    cachedReadTokens: read,
+    cachedWriteTokens: write,
+    thoughtTokens: thought,
+  };
   return {
-    inputTokens: count(usage?.inputTokens),
-    outputTokens: count(usage?.outputTokens),
-    totalTokens: count(usage?.totalTokens),
+    turn: { inputTokens: input, outputTokens, totalTokens },
+    usage: {
+      inputTokens,
+      outputTokens,
+      cachedInputTokens: subset(read, inputTokens),
+      reasoningTokens: subset(thought, outputTokens),
+    },
+    rawUsage: Object.fromEntries(Object.entries(raw).filter(([, n]) => n !== null)),
   };
 }
 

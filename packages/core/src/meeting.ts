@@ -20,6 +20,7 @@ import {
   QueuedMeetingMessage,
   SECRETARY_ID,
   TERMINAL_RUN_STATUSES,
+  WEB_RESEARCH_TOOLS,
 } from '@corral/contracts';
 import { validTextAttachments } from './attachments.ts';
 import { readMeetingAddress } from './meeting-address.ts';
@@ -67,6 +68,7 @@ export interface MeetingServiceDeps {
   clock: Clock;
   newRoundId(): string;
   meetingReadsAllowed?(sessionId: string): boolean;
+  webSearch?: boolean;
   random(): number;
   /** Scores the participants; the meeting policy decides who answers. */
   selectParticipants?(input: MeetingSelectionInput): Promise<MeetingSelectorResult | null>;
@@ -104,8 +106,12 @@ const TOOK_TURN = new Set<MeetingAnswerView['status']>([
   'refused',
   'interrupted',
 ]);
-const PARTICIPANT_RULES =
-  'You are a participant in a group chat with a person and other AI models. Respond naturally to the latest message in its language, using the conversation so far. For a simple everyday question, offer your own answer briefly, usually in one to three sentences, and leave room for follow-up. Follow-up questions such as "why?" refer to the earlier conversation; explain or revise your opinion as the person adds preferences. Read the messages already posted before yours and respond to them where relevant instead of repeating the same answer. Speak only for yourself. Do not predict or invent another participant’s future words, intentions, reactions or personality; refer to what they have actually said. Role guidance below is optional and applies only when relevant to the current topic: an everyday question does not become a software task or a risk audit. Use detailed analysis, checklists or implementation plans only when the person requests them or the topic calls for that detail. Ask a short clarifying question when needed instead of forcing a finished proposal. You cannot change project files or execute commands. When addressing another participant, use @ followed by their exact display name and a space or punctuation. An explicit @mention asks that participant to reply next, even if they already spoke. Use mentions only when you want a response, not for every reference or courtesy acknowledgement; do not echo a tag automatically. Do not mention yourself. Only the person can request secretary minutes. Conversation does not adopt a decision or start implementation.';
+function participantRules(external: boolean) {
+  const access = external
+    ? 'Stay in read-only mode. Never edit files or request more privileges.'
+    : 'You cannot change project files or execute commands.';
+  return `You are a participant in a group chat with a person and other AI models. Respond naturally to the latest message in its language, using the conversation so far. For a simple everyday question, offer your own answer briefly, usually in one to three sentences, and leave room for follow-up. Follow-up questions such as "why?" refer to the earlier conversation; explain or revise your opinion as the person adds preferences. Read the messages already posted before yours and respond to them where relevant instead of repeating the same answer. Speak only for yourself. Do not predict or invent another participant’s future words, intentions, reactions or personality; refer to what they have actually said. Role guidance below is optional and applies only when relevant to the current topic: an everyday question does not become a software task or a risk audit. Use detailed analysis, checklists or implementation plans only when the person requests them or the topic calls for that detail. Ask a short clarifying question when needed instead of forcing a finished proposal. ${access} When addressing another participant, use @ followed by their exact display name and a space or punctuation. An explicit @mention asks that participant to reply next, even if they already spoke. Use mentions only when you want a response, not for every reference or courtesy acknowledgement; do not echo a tag automatically. Do not mention yourself. Only the person can request secretary minutes. Conversation does not adopt a decision or start implementation.`;
+}
 const SECRETARY_RULES =
   'You are the meeting secretary, called explicitly by the person to organise the conversation. Do not give opinions of your own. Summarise what was actually discussed, the participants’ views, emerging conclusions, unresolved disagreements and unverified facts. When the person asks for a development plan, turn the supported conclusions into proposed implementation steps, scope and completion criteria. Do not force a software plan onto an everyday conversation or invent a conclusion while the discussion is still open; decision candidates may be empty. Never count silence or a failed answer as agreement. Plans remain proposals for the person to review and adopt before handing them to an implementation session. Answer in the language of the person’s latest message.';
 
@@ -198,11 +204,14 @@ export function meetingAnswerDefinition(
   brief: string,
   repositoryReads = false,
   images: readonly ImageAttachment[] = [],
+  webSearch = false,
 ): CorralDefinition {
   const participant = config.participants.find((p) => p.participantId === participantId);
   const name = nameOf(config, participantId);
+  const model = participant ?? config.secretary;
+  const external = model.externalAgent;
   const prompt = participant
-    ? `Your display name: ${name}${participant.prompt ? `\nBackground role guidance (only for related topics): ${participant.prompt}` : ''}\n\n${PARTICIPANT_RULES}\n\nFor a message unrelated to that role, ignore the role guidance for this reply and answer normally. Do not announce your role, invent an evaluation framework, or report who has not spoken unless the person asks.`
+    ? `Your display name: ${name}${participant.prompt ? `\nBackground role guidance (only for related topics): ${participant.prompt}` : ''}\n\n${participantRules(!!external)}\n\nFor a message unrelated to that role, ignore the role guidance for this reply and answer normally. Do not announce your role, invent an evaluation framework, or report who has not spoken unless the person asks.`
     : `${SECRETARY_RULES}${config.secretary.prompt ? `\n\n${config.secretary.prompt}` : ''}\n\n${SECRETARY_MINUTES_INSTRUCTIONS}`;
   return {
     schemaVersion: '0.1',
@@ -218,12 +227,30 @@ export function meetingAnswerDefinition(
       {
         id: 'participant',
         name,
-        prompt,
-        modelProfile: participant?.modelProfile ?? config.secretary.modelProfile,
-        allowedWorkTools:
-          participant && repositoryReads
-            ? ['list_files', 'read_file', 'write_artifact']
-            : ['write_artifact'],
+        prompt: external
+          ? [
+              prompt,
+              !participant
+                ? 'Use only the supplied meeting record. Do not use tools.'
+                : repositoryReads
+                  ? 'The project is your working directory. Inspect it with read-only tools before answering questions about this project.'
+                  : 'No project is linked. Do not inspect local files. Use read-only public sources when needed.',
+            ].join('\n\n')
+          : prompt,
+        modelProfile: model.modelProfile,
+        ...(external
+          ? {
+              externalAgentId: external.agentId,
+              ...(external.config ? { externalAgentConfig: external.config } : {}),
+            }
+          : {}),
+        ...(model.reasoning ? { reasoning: model.reasoning } : {}),
+        ...(participant && webSearch && !external ? { webSourcesOnly: true as const } : {}),
+        allowedWorkTools: [
+          ...(participant && repositoryReads ? (['list_files', 'read_file'] as const) : []),
+          ...(participant && webSearch && !external ? WEB_RESEARCH_TOOLS : []),
+          'write_artifact',
+        ],
         allowedCollaborationTools: ['submit_result'],
         outputContract: 'text',
       },
@@ -814,6 +841,7 @@ export class MeetingService {
     const { config } = meeting;
     const lines = ['Participants:', ...config.participants.map((p) => `- ${p.name}`), ''];
     const messages: { order: number; text: string; runId?: string }[] = [];
+    const lastOrdinary = new Map<string, MeetingAnswer>();
     let sealedFrom = Number.POSITIVE_INFINITY;
     for (const [index, past] of meeting.rounds.entries()) {
       if (past.message !== null)
@@ -831,6 +859,11 @@ export class MeetingService {
       }
       for (const [n, answer] of view.answers.entries()) {
         if (answer.status === 'waiting' || answer.status === 'running' || !answer.runId) continue;
+        if (!past.blind && past.mode === 'live') {
+          if (answer.status === 'answered' && !past.stoppedAt)
+            lastOrdinary.set(answer.participantId, past.answers[n]!);
+          else lastOrdinary.delete(answer.participantId);
+        }
         messages.push({
           order: answerOrder(past, index, past.answers[n]!, n),
           runId: answer.runId,
@@ -859,6 +892,7 @@ export class MeetingService {
           : 'It is your turn to reply as yourself. Continue from the most recent posted messages above. React or add a new point instead of repeating a suggestion or question that was just posted.',
     );
     return {
+      lastOrdinary,
       throughOrder: Math.max(
         0,
         ...messages.map((message) => message.order).filter((order) => order < sealedFrom),
@@ -1076,10 +1110,12 @@ export class MeetingService {
           brief.render(),
           this.deps.meetingReadsAllowed?.(sessionId),
           round.images,
+          round.mode === 'live' && this.deps.webSearch,
         );
         let contextSource: MeetingRunOrigin['contextSource'];
-        if (!round.blind && this.deps.continuation) {
+        if (!round.blind && !definition.roles[0]?.externalAgentId && this.deps.continuation) {
           const previous = session.meeting.rounds
+            .filter((item) => !item.blind)
             .flatMap((item) => item.answers)
             .filter(
               (item) =>
@@ -1102,15 +1138,35 @@ export class MeetingService {
             break;
           }
         }
+        const reuseAcp =
+          !round.blind &&
+          round.mode === 'live' &&
+          next.participantId !== SECRETARY_ID &&
+          definition.roles[0]?.externalAgentId;
+        const prior = reuseAcp ? brief.lastOrdinary.get(next.participantId) : undefined;
         const result = await this.deps.transport.startRun({
           schemaVersion: '0.1',
           commandId: `meeting_${roundId}_${next.participantId}`,
           definition,
           mode: round.mode,
           sessionId,
+          ...(reuseAcp
+            ? {
+                meetingAcp:
+                  prior?.runId && prior.contextOrder !== undefined
+                    ? {
+                        previous: {
+                          runId: prior.runId,
+                          brief: brief.render(prior.contextOrder, prior),
+                        },
+                      }
+                    : {},
+              }
+            : {}),
           meeting: {
             sessionId,
             roundId,
+            ...(round.blind ? { blind: true } : {}),
             ...(round.replyTo ? { messageRoundId: messageRoundId(rounds, round) } : {}),
             participantId: next.participantId,
             ...(contextSource ? { contextSource } : {}),

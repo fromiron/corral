@@ -180,7 +180,7 @@ test('offers a newly discovered ACP model in the already open conversation', asy
   );
   await field(dialog, 'Command, one argument per line').fill(`${process.execPath}\n${worker}`);
   await dialog.getByRole('button', { name: 'Add', exact: true }).click();
-  await dialog.getByRole('button', { name: 'Ask for models', exact: true }).click();
+  await expect(dialog.getByRole('button', { name: 'Refresh models', exact: true })).toBeVisible();
   await expect(dialog.getByRole('list', { name: 'Models', exact: true })).toContainText('Beta');
   await dialog.getByRole('button', { name: 'Done', exact: true }).click();
   await closeSettings(page);
@@ -189,6 +189,16 @@ test('offers a newly discovered ACP model in the already open conversation', asy
   await expect(beta).toBeVisible();
   await beta.click();
   await expect(model).toHaveAccessibleName('Model: Beta');
+  const reasoning = page.getByRole('combobox', { name: 'Reasoning effort' });
+  await expect(reasoning).toBeVisible();
+  await reasoning.click();
+  await page.getByRole('option', { name: 'max', exact: true }).click();
+  await expect(reasoning).toContainText('max');
+  await page.getByRole('option', { name: /^Alpha,/ }).click();
+  await expect(reasoning).not.toContainText('max');
+  await reasoning.click();
+  await page.getByRole('option', { name: 'high', exact: true }).click();
+  await expect(reasoning).toContainText('high');
 });
 
 test('signing in from Settings shows the connection and its models, never the token', async ({

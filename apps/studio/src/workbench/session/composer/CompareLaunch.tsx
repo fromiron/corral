@@ -20,8 +20,6 @@ import {
   DialogPanel,
   DialogTitle,
   DialogTrigger,
-  ModelSelect,
-  profileChoices,
   Tooltip,
 } from '@corral/react/components';
 import { Plus, Split, X } from '@corral/react/icons';
@@ -31,6 +29,7 @@ import { useTranslations } from 'use-intl';
 import { z } from 'zod';
 import { projectsChanged } from '../../../projects.ts';
 import { useServices } from '../../../services.tsx';
+import { AutoModelMenu } from '../../AutoModelMenu.tsx';
 import { useExternalAgents } from '../../automation.ts';
 import { externalModelOptionId, useExternalModelOptions } from '../../externalModelOptions.ts';
 import type { ProfileInfo } from '../../useModels.ts';
@@ -93,7 +92,6 @@ export function CompareLaunch({
 }) {
   const t = useTranslations('Compare');
   const ta = useTranslations('Attempts');
-  const models = useTranslations('Composer');
   const { workspaces, workspaceId } = useServices();
   const connected = (profiles ?? []).filter((profile) => profile.available);
   const agents = useExternalAgents().value?.agents ?? [];
@@ -104,20 +102,16 @@ export function CompareLaunch({
       model: modelKey(profile),
       choice: { modelProfile: profile.profileId },
     })),
-    ...externals.map(({ option, choice }) => ({
-      id: option.id,
-      model: option.id,
-      choice: { modelProfile: preferred || 'external', externalAgent: choice },
-    })),
+    ...externals
+      .filter(({ option }) => !option.disabled)
+      .map(({ option, choice }) => ({
+        id: option.id,
+        model: option.id,
+        choice: { modelProfile: preferred || 'external', externalAgent: choice },
+      })),
   ];
-  const byId = new Map(choices.map(({ id, choice }) => [id, choice]));
-  const options = [
-    ...profileChoices(connected, {
-      profiles: models('modelPicker.profiles'),
-      unavailable: models('modelPicker.unavailable'),
-    }),
-    ...externals.map(({ option }) => option),
-  ];
+  const selectable = new Set(choices.map(({ id }) => id));
+  const [openField, setOpenField] = useState<number | null>(null);
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<AutoModelChoice[]>([]);
   const [busy, setBusy] = useState(false);
@@ -169,7 +163,7 @@ export function CompareLaunch({
   const ready =
     !problem &&
     (pending?.digest === key ||
-      (selected.length >= 2 && selected.every((choice) => byId.has(choiceId(choice)))));
+      (selected.length >= 2 && selected.every((choice) => selectable.has(choiceId(choice)))));
   const fallback = choices.find((choice) => choice.id === preferred) ?? choices[0];
   const second = choices.find((choice) => choice.model !== fallback?.model);
   const launch = async () => {
@@ -231,6 +225,7 @@ export function CompareLaunch({
                 ? [fallback.choice, second?.choice ?? fallback.choice]
                 : [],
           );
+        if (!next) setOpenField(null);
         setOpen(next);
       }}
     >
@@ -258,18 +253,21 @@ export function CompareLaunch({
               data-compare-model
               className="flex min-w-0 items-end gap-1"
             >
-              <ModelSelect
-                label={t('launchModel', { index: index + 1 })}
-                value={choiceId(value)}
-                options={options}
-                onValueChange={(id) => {
-                  const choice = byId.get(id);
-                  if (!choice) return;
+              <AutoModelMenu
+                field={{ kind: 'compare', label: t('launchModel', { index: index + 1 }) }}
+                value={value}
+                profiles={connected}
+                agents={agents}
+                open={openField === index}
+                onOpenChange={(open) =>
+                  setOpenField((at) => (open ? index : at === index ? null : at))
+                }
+                showReasoning
+                onChange={(choice) => {
                   setError(null);
                   setSelected(selected.map((item, at) => (at === index ? choice : item)));
                 }}
                 disabled={busy}
-                className="min-w-0 flex-1"
               />
               {selected.length > 2 ? (
                 <Tooltip content={t('launchRemove', { index: index + 1 })}>
