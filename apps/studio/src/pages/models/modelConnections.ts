@@ -7,6 +7,8 @@ import type {
 import { sha256Hex } from '@corral/core';
 import { profileReady } from '../../workbench/modelReadiness.ts';
 
+export const MODEL_FILTER_THRESHOLD = 6;
+
 /**
  * A model this connection can call now, by the pickers' rule: known, signed in or keyed, and one
  * a subscription sign-in may use; a named profile also needs its key.

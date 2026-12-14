@@ -41,6 +41,20 @@ export const installedAgent = (source: AgentSource, agents: readonly ExternalAge
       agent.observed.auth !== 'required',
   );
 
+export const allObserved = ({ observed }: ExternalAgentView) =>
+  observed.binary === 'found' &&
+  (observed.auth === 'accepted' || observed.auth === 'not_required') &&
+  observed.catalog.state === 'reported' &&
+  observed.runnable === 'ready';
+
+export const registryForMissingPreset = (
+  agent: ExternalAgentView,
+  agents: readonly ExternalAgentView[],
+) =>
+  agent.preset !== 'custom' && !agent.installation && agent.observed.binary === 'missing'
+    ? agents.find((other) => other.installation?.id === registryId(agent) && allObserved(other))
+    : undefined;
+
 export function agentReasoning(options: AcpConfigOption[] | null | undefined) {
   return (
     options?.find((option) => option.category === 'thought_level') ??
@@ -171,7 +185,7 @@ export function useExternalModelOptions(agents: readonly ExternalAgentView[], me
     };
   };
   const options = agents.flatMap<{ option: ModelOption; choice: ExternalAgentChoice }>((agent) => {
-    if (agent.observed.binary === 'missing' && installedAgent(agent, agents)) return [];
+    if (registryForMissingPreset(agent, agents)) return [];
     const { models, modelConfigId } = agent.observed.catalog;
     const logo = agentMark(agent);
     const mark = logo ? { mark: logo } : { markText: agent.name };

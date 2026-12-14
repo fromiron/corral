@@ -222,6 +222,63 @@ function catalogFixture(workspace = '/work/one') {
   };
 }
 
+test('a managed npm adapter keeps the original catalog but uses the current Node after the AppImage moves', async () => {
+  const f = catalogFixture();
+  try {
+    const missing = join(f.root, 'old-mount', 'node');
+    const script = join(f.root, 'installed', 'cli.js');
+    const command = [missing, script, '--acp'];
+    const previous = await f.registry.register({ preset: 'custom', command });
+    const installation = {
+      id: 'codex-acp',
+      version: '2.14.1',
+      distribution: 'npx',
+      integrity: 'registry',
+    };
+    f.db
+      .prepare(
+        "UPDATE external_agents SET agent_json=json_set(agent_json,'$.installation',json(?)) WHERE agent_id=?",
+      )
+      .run(JSON.stringify(installation), previous.agentId);
+    const cache = new ExternalAgentCatalogCache(f.file);
+    cache.record(f.registry.catalogKey(missing, command), reported, new Date(0).toISOString());
+    const login = vi.fn(async () => ({ status: 'no_method' as const }));
+    const registry = new AgentRegistry(
+      f.db,
+      () => 'custom_runner',
+      () => new Date(0).toISOString(),
+      f.probe,
+      {
+        workspace: '/work/one',
+        cache,
+        discover: f.discover,
+        login,
+      },
+    );
+    const old = (await registry.list()).agents[0];
+    expect(old?.observed.catalog.models).toEqual(reported.models);
+    expect(f.probe).not.toHaveBeenCalled();
+    expect(f.discover).not.toHaveBeenCalled();
+    const current = [process.execPath, script, '--acp'];
+    expect(old?.command).toEqual(current);
+    expect((await registry.check(previous.agentId)).observed.catalog.state).toBe('reported');
+    await expect(registry.login(previous.agentId)).rejects.toMatchObject({
+      code: 'CAPABILITY_DENIED',
+    });
+    f.discover.mockResolvedValueOnce(reported);
+    await registry.discoverCatalog(previous.agentId);
+    for (const op of [f.probe, f.discover, login])
+      expect(op).toHaveBeenCalledWith(current, undefined, 'auto');
+    const explicit = await registry.register({ preset: 'custom', command });
+    expect(explicit.observed.catalog.state).toBe('not_queried');
+    await registry.check(explicit.agentId);
+    expect(f.probe).toHaveBeenLastCalledWith(command, undefined, 'auto');
+    await registry.close();
+  } finally {
+    f.close();
+  }
+});
+
 test('a check stays a check and a failed discovery leaves the check as it was', async () => {
   const f = catalogFixture();
   try {

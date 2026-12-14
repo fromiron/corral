@@ -210,6 +210,38 @@ it.each(['thought_level', 'thinking'])(
   },
 );
 
+it.each([false, true])(
+  'groups an unavailable Codex preset without changing a saved runner (saved=%s)',
+  async (saved) => {
+    agents.list = [
+      agent({
+        probeState: 'not_found',
+        observed: { binary: 'missing', auth: 'unknown', catalog, runnable: 'blocked' },
+      }),
+      agent({
+        agentId: 'installed',
+        name: 'Codex',
+        preset: 'custom',
+        installation: {
+          id: 'codex-acp',
+          version: '2.14.1',
+          distribution: 'npx',
+          integrity: 'registry',
+        },
+      }),
+    ];
+    const container = await mount(saved ? { externalAgentId: 'agent_codex' } : {});
+    const choices = await openOptions(messages.Inspector.runBy);
+    expect(choices.some((choice) => choice.textContent?.startsWith('Codex ACP'))).toBe(saved);
+    expect(
+      choices.some((choice) => choice.textContent === `Codex${messages.Provenance.unobservedArea}`),
+    ).toBe(true);
+    expect(container.querySelector('[data-run-by]')?.getAttribute('data-run-by')).toBe(
+      saved ? 'agent_codex' : 'corral',
+    );
+  },
+);
+
 it('offers every registered agent, whatever its check says', async () => {
   agents.list = [
     agent({}),

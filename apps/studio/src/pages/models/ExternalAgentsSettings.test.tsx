@@ -219,7 +219,7 @@ describe('External agents in the connection list', () => {
     expect(installExternalAgent).not.toHaveBeenCalled();
   });
 
-  it('opens an installed Registry connection from a missing preset and prevents futile discovery', async () => {
+  it('keeps the missing PATH preset manageable inside its healthy Registry connection until repaired', async () => {
     const missing = agent(
       {
         agentId: 'preset',
@@ -244,18 +244,46 @@ describe('External agents in the connection list', () => {
       },
       { auth: 'accepted', catalog: { ...reported, state: 'reported', failure: null } },
     );
-    fixture.automation = { externalAgents: async () => ({ agents: [missing, ready], presets }) };
+    const custom = agent(
+      { ...missing, agentId: 'custom', preset: 'custom', name: 'Custom command' },
+      missing.observed,
+    );
+    const repaired = agent({ ...missing, probeState: 'ready' }, { ...ready.observed });
+    let direct = missing;
+    const checkExternalAgent = vi.fn(async (id: string) => {
+      expect(id).toBe('preset');
+      direct = repaired;
+      return repaired;
+    });
+    const discoverExternalAgentCatalog = vi.fn(async () => repaired);
+    fixture.automation = {
+      externalAgents: async () => ({ agents: [direct, ready, custom], presets }),
+      checkExternalAgent,
+      discoverExternalAgentCatalog,
+    };
     await show();
-    const connection = row('Codex ACP');
+    expect(row('Codex ACP')).toBeUndefined();
+    expect(row('Custom command')).toBeDefined();
+    const connection = row('Codex');
+    expect(coloredWords(connection)).toEqual([]);
     await click(connection?.querySelector('[data-connection-row]'));
-    const details = connection?.querySelector('[data-external-agent]') ?? document.body;
-    expect(control('Ask for models', details)?.hasAttribute('disabled')).toBe(true);
-    expect(control('Install from ACP Registry', details)).toBeUndefined();
-    await click(control('Open Codex', details));
+    expect(connection?.querySelector('[data-model="gemini-3-pro"]')).not.toBeNull();
+    const path = control(/Codex ACP.*PATH/, connection);
+    expect(path?.getAttribute('aria-expanded')).toBe('false');
+    await click(path);
+    const details = connection?.querySelector('[data-external-agent="preset"]');
+    expect(details).toBeTruthy();
+    expect(control('Ask for models', details ?? undefined)?.hasAttribute('disabled')).toBe(true);
+    expect(control('Install from ACP Registry', details ?? undefined)).toBeUndefined();
+    expect(control('Configure agent', details ?? undefined)).toBeDefined();
+    expect(control('Remove Codex ACP', details ?? undefined)).toBeDefined();
+    expect(checkExternalAgent).not.toHaveBeenCalled();
+    await click(control('Check install', details ?? undefined));
     await settle();
-    expect(
-      document.querySelector('[data-external-agent="registered"] [data-model="gemini-3-pro"]'),
-    ).not.toBeNull();
+    expect(checkExternalAgent).toHaveBeenCalledWith('preset');
+    expect(discoverExternalAgentCatalog).toHaveBeenCalledWith('preset');
+    expect(row('Codex ACP')).toBeDefined();
+    expect(all('article[data-connection]')).toHaveLength(3);
   });
 
   it.each(['en', 'ko'])(

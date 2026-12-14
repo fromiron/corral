@@ -1,4 +1,5 @@
 import type { ChildProcess } from 'node:child_process';
+import { isAbsolute } from 'node:path';
 import {
   ACP_PRESETS,
   type AcpLogin,
@@ -96,12 +97,16 @@ const unchecked = {
 const invocationOf = ({ command, environment, protocolPreference }: ExternalAgent) =>
   JSON.stringify([command, environment ?? [], protocolPreference ?? 'auto']);
 
-const invokeAgent = <T>(
-  start: AgentOperation<T>,
-  { command, environment, protocolPreference }: ExternalAgent,
-): Promise<T> => {
-  const overrides = environment?.length ? environment : undefined;
-  return start(command, overrides, protocolPreference ?? 'auto');
+function agentLaunch({ command, installation }: ExternalAgent) {
+  const [installedNode, script, ...args] = command;
+  if (installation?.distribution === 'npx' && script && isAbsolute(script))
+    return { command: [process.execPath, script, ...args], installedNode };
+  return { command };
+}
+
+const invokeAgent = <T>(start: AgentOperation<T>, agent: ExternalAgent): Promise<T> => {
+  const overrides = agent.environment?.length ? agent.environment : undefined;
+  return start(agentLaunch(agent).command, overrides, agent.protocolPreference ?? 'auto');
 };
 
 function resolveEnvironment(
@@ -174,20 +179,29 @@ export class AgentRegistry {
       protocolPreference,
     });
   }
-  private async keyOf({ command, environment, protocolPreference }: ExternalAgent) {
+  async resolveLaunch(agent: ExternalAgent) {
+    const { command, installedNode } = agentLaunch(agent);
     const [name = ''] = command;
-    const executable = await resolveAcpExecutable(name, mergeAgentEnvironment(environment));
-    return this.catalogKey(
-      executable ?? `unresolved:${name}`,
+    const executable = await resolveAcpExecutable(name, mergeAgentEnvironment(agent.environment));
+    const executableId = installedNode ?? executable ?? `unresolved:${name}`;
+    return {
       command,
-      environment,
-      protocolPreference,
-    );
+      executable,
+      executableId,
+      catalogKey: this.catalogKey(
+        executableId,
+        command,
+        agent.environment,
+        agent.protocolPreference,
+      ),
+    };
   }
   private async view(agent: ExternalAgent): Promise<ExternalAgentView> {
     const { environment, ...visible } = agent;
+    const launch = await this.resolveLaunch(agent);
     return {
       ...visible,
+      command: launch.command,
       ...(environment
         ? {
             environment: environment.map(({ name, value }) => ({
@@ -196,7 +210,7 @@ export class AgentRegistry {
             })),
           }
         : {}),
-      observed: observedOf(agent, this.catalog.read(await this.keyOf(agent))),
+      observed: observedOf(agent, this.catalog.read(launch.catalogKey)),
     };
   }
   async list(): Promise<ExternalAgentList> {
@@ -295,7 +309,7 @@ export class AgentRegistry {
   async discoverCatalog(id: string): Promise<ExternalAgentView> {
     const agent = this.get(id);
     const args = invocationOf(agent);
-    const key = await this.keyOf(agent);
+    const { catalogKey: key } = await this.resolveLaunch(agent);
     let work = this.discovering.get(key);
     if (!work) {
       work = invokeAgent(this.discover, agent)

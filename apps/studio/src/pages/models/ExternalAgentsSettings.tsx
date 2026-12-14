@@ -26,8 +26,9 @@ import { useServices } from '../../services.tsx';
 import { failureText, useExternalAgents } from '../../workbench/automation.ts';
 import {
   agentMark,
+  allObserved,
   externalCatalogModels,
-  installedAgent,
+  registryForMissingPreset,
   registryId,
   useObservedWords,
 } from '../../workbench/externalModelOptions.ts';
@@ -36,8 +37,9 @@ import { SettingsTaskPending } from '../../workbench/settingsTasks.ts';
 import { readExternalAgentsAgain } from '../../workbench/workspaceEvents.ts';
 import { SettingsFormDialog } from '../settings/SettingsPage.tsx';
 import { AgentConfigurationDialog } from './AgentConfigurationDialog.tsx';
+import { MODEL_FILTER_THRESHOLD } from './modelConnections.ts';
 
-export { agentMark };
+export { agentMark, allObserved };
 
 const OBSERVED = ['binary', 'auth', 'catalog', 'runnable'] as const;
 
@@ -49,12 +51,6 @@ export const argvOf = (text: string) =>
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean);
-
-export const allObserved = ({ observed }: ExternalAgentView) =>
-  observed.binary === 'found' &&
-  (observed.auth === 'accepted' || observed.auth === 'not_required') &&
-  observed.catalog.state === 'reported' &&
-  observed.runnable === 'ready';
 
 const asksForModels = ({ observed }: ExternalAgentView) =>
   observed.catalog.state === 'not_queried' || observed.catalog.state === 'failed';
@@ -87,7 +83,6 @@ export interface AgentConnections {
 
 export function useExternalAgentConnections(
   onInstallFromRegistry: InstallFromRegistry,
-  openAgent: (id: string) => void,
 ): AgentConnections | null {
   const t = useTranslations('ExternalAgents');
   const tc = useTranslations('Connections');
@@ -144,10 +139,36 @@ export function useExternalAgentConnections(
       if (url) window.open(url, '_blank', 'noopener,noreferrer');
     });
   const registryAvailable = mode === 'server';
-  const rows: Connection[] = list.agents.map((agent) => {
+  const details = (agent: ExternalAgentView, nested = false) => (
+    <AgentDetails
+      nested={nested}
+      agent={agent}
+      work={busy.get(agent.agentId)}
+      error={errors[agent.agentId] ?? null}
+      onInstallFromRegistry={registryAvailable && !nested ? onInstallFromRegistry : undefined}
+      onCheck={() => void check(agent.agentId)}
+      onDiscover={() => discover(agent.agentId)}
+      signInPage={signInPages[agent.agentId] ?? null}
+      onSignIn={() => signIn(agent.agentId)}
+      onEdit={() => setEditing({ agent, kind: 'command' })}
+      onConfigure={() => setEditing({ agent, kind: 'configure' })}
+      onRemove={() =>
+        void act(agent.agentId, 'remove', () => automation.removeExternalAgent(agent.agentId))
+      }
+    />
+  );
+  const presets = new Map<string, ExternalAgentView[]>();
+  const standalone = list.agents.filter((agent) => {
+    const parent = registryForMissingPreset(agent, list.agents);
+    if (!parent) return true;
+    const entries = presets.get(parent.agentId) ?? [];
+    entries.push(agent);
+    presets.set(parent.agentId, entries);
+    return false;
+  });
+  const rows: Connection[] = standalone.map((agent) => {
     const said = words(agent);
-    const linked =
-      agent.observed.binary === 'missing' ? installedAgent(agent, list.agents) : undefined;
+    const grouped = presets.get(agent.agentId);
     const work = busy.get(agent.agentId);
     const working = work !== undefined;
     const next =
@@ -195,22 +216,19 @@ export function useExternalAgentConnections(
           }
         : null,
       details: (
-        <AgentDetails
-          alternative={linked && { name: linked.name, open: () => openAgent(linked.agentId) }}
-          agent={agent}
-          work={work}
-          error={errors[agent.agentId] ?? null}
-          onInstallFromRegistry={registryAvailable ? onInstallFromRegistry : undefined}
-          onCheck={() => void check(agent.agentId)}
-          onDiscover={() => discover(agent.agentId)}
-          signInPage={signInPages[agent.agentId] ?? null}
-          onSignIn={() => signIn(agent.agentId)}
-          onEdit={() => setEditing({ agent, kind: 'command' })}
-          onConfigure={() => setEditing({ agent, kind: 'configure' })}
-          onRemove={() =>
-            void act(agent.agentId, 'remove', () => automation.removeExternalAgent(agent.agentId))
-          }
-        />
+        <>
+          {details(agent)}
+          {grouped && (
+            <Accordion className="w-full min-w-0">
+              {grouped.map((preset) => (
+                <AccordionItem key={preset.agentId} value={preset.agentId}>
+                  <AccordionTrigger>{t('pathSettings', { name: preset.name })}</AccordionTrigger>
+                  <AccordionContent>{details(preset, true)}</AccordionContent>
+                </AccordionItem>
+              ))}
+            </Accordion>
+          )}
+        </>
       ),
     };
   });
@@ -299,7 +317,7 @@ export function AgentCatalog({ agent, work }: { agent: ExternalAgentView; work?:
   const prefix = useId();
   const [expanded, setExpanded] = useState<string | null>(null);
   const [query, setQuery] = useState('');
-  const search = catalog.models.length > 6 ? query.trim().toLowerCase() : '';
+  const search = catalog.models.length > MODEL_FILTER_THRESHOLD ? query.trim().toLowerCase() : '';
   const shown = catalog.models.filter((model) =>
     `${model.name} ${model.modelId}`.toLowerCase().includes(search),
   );
@@ -355,7 +373,7 @@ export function AgentCatalog({ agent, work }: { agent: ExternalAgentView; work?:
               }}
             />
           </div>
-          {catalog.models.length > 6 && (
+          {catalog.models.length > MODEL_FILTER_THRESHOLD && (
             <Input
               type="search"
               aria-label={t('filterModels')}
@@ -537,7 +555,7 @@ function MissingAdapter({
 
 function AgentDetails({
   agent,
-  alternative,
+  nested,
   work,
   error,
   onCheck,
@@ -553,7 +571,7 @@ function AgentDetails({
   work: AgentWork | undefined;
   error: string | null;
   onCheck: () => void;
-  alternative?: ExistingConnection;
+  nested: boolean;
   onInstallFromRegistry?: InstallFromRegistry;
   onDiscover: () => void;
   signInPage: string | null;
@@ -573,7 +591,7 @@ function AgentDetails({
       aria-busy={busy || undefined}
       data-external-agent={agent.agentId}
     >
-      <AgentBoundary />
+      {nested ? <AgentObservations agent={agent} /> : <AgentBoundary />}
       <p className="m-0 flex min-w-0 flex-wrap items-baseline gap-x-2 text-caption">
         {agent.installation ? (
           <span>{t('registryInstalled', { version: agent.installation.version })}</span>
@@ -585,12 +603,7 @@ function AgentDetails({
         ) : null}
         {protocol ? <span className="text-muted-foreground">{protocol}</span> : null}
       </p>
-      <MissingAdapter
-        alternative={alternative}
-        agent={agent}
-        onInstallFromRegistry={onInstallFromRegistry}
-        busy={busy}
-      />
+      <MissingAdapter agent={agent} onInstallFromRegistry={onInstallFromRegistry} busy={busy} />
       <AgentCatalog agent={agent} work={work} />
       {agent.diagnostics ? (
         <Accordion className="-mx-3 w-[calc(100%+1.5rem)]">
