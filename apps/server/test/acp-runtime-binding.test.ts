@@ -10,7 +10,11 @@ import {
   RestCorralRepository,
   WorkspacesApi,
 } from '@corral/client';
-import { type CompareLaunchResult, TERMINAL_RUN_STATUSES } from '@corral/contracts';
+import {
+  type CompareLaunchResult,
+  type MeetingView,
+  TERMINAL_RUN_STATUSES,
+} from '@corral/contracts';
 import { externalTurnViews, InProcessTransport, waitForProjection } from '@corral/core';
 import { openDatabase, SqliteEvidenceStore, SqliteRunStore } from '@corral/storage-sqlite';
 import { linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
@@ -218,6 +222,149 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await f?.close();
+});
+
+it('keeps each blind reply and secretary action in a separate read-only ACP session', async () => {
+  vi.stubEnv('ACP_FIXTURE_MODES', 'read-only');
+  const { agentId } = await f.registerV1Fixture();
+  const external = (value: string) => ({
+    modelProfile: 'acp-only',
+    externalAgent: {
+      agentId,
+      config: {
+        model: { configId: 'model', value },
+        reasoning: { configId: 'thinking', value: 'high' },
+      },
+    },
+  });
+  const post = (path: string, body: unknown) =>
+    f.request(path, { method: 'POST', body: JSON.stringify(body) });
+  const created = await post('/sessions', {
+    projectId: 'default',
+    title: 'ACP meeting',
+    meeting: {
+      version: 1,
+      participants: ['alpha', 'beta'].map((name) => ({
+        name,
+        participantId: name,
+        ...external(name),
+        prompt: 'inspect before replying\n@tool read target.txt\n@say answer-' + name,
+      })),
+      secretary: {
+        ...external('notes'),
+        prompt:
+          'work from the record\n@say {"decisionPoints":[],"agreements":[],"remainingDissent":[],"unverifiedFacts":[]}',
+      },
+    },
+  });
+  expect(created.ok).toBe(true);
+  const { session } = await created.json();
+  const path = `/sessions/${session.sessionId}/meeting`;
+  const read = async () => (await (await f.request(path)).json()) as MeetingView;
+  const message = {
+    kind: 'message',
+    commandId: 'ask_acp',
+    mode: 'live',
+    text: 'Review',
+    blind: true,
+  };
+  expect((await post(path + '/rounds', message)).ok).toBe(true);
+  await vi.waitFor(async () => {
+    const view = await read();
+    expect(view.rounds[0]?.answers.map((a) => a.status)).toEqual(['answered', 'answered']);
+    expect(view.liveNotes?.readings[0]?.error).toBeNull();
+  }, wait);
+  const minutes = { kind: 'request_minutes', commandId: 'minutes_acp', mode: 'live' };
+  expect((await post(path + '/rounds', minutes)).ok).toBe(true);
+  await vi.waitFor(
+    async () => expect((await read()).rounds[1]?.answers[0]?.status).toBe('answered'),
+    wait,
+  );
+  expect((await post(path + '/rounds', minutes)).ok).toBe(true);
+  const events = (event: string) => f.log().filter((e) => e.event === event);
+  const prompts = events('prompt');
+  expect(prompts).toHaveLength(4);
+  expect(new Set(prompts.map((p) => p.sessionId)).size).toBe(4);
+  expect(prompts[0]?.text).not.toContain(
+    'answer-' + (String(prompts[0]?.text).includes('answer-alpha') ? 'beta' : 'alpha'),
+  );
+  expect(prompts[2]?.text).toContain('answer-alpha');
+  expect(prompts[2]?.text).toContain('answer-beta');
+  expect(events('new').map((e) => e.cwd === f.source)).toEqual([true, true, false, false]);
+  expect(events('set_mode').map((e) => e.modeId)).toEqual(Array(4).fill('read-only'));
+  const settings = events('set_config_option');
+  expect(
+    settings
+      .filter((e) => e.configId === 'model')
+      .map((e) => e.value)
+      .sort(),
+  ).toEqual(['alpha', 'beta', 'notes', 'notes']);
+  expect(settings.filter((e) => e.configId === 'thinking').map((e) => e.value)).toEqual(
+    Array(4).fill('high'),
+  );
+  expect(
+    f.db
+      .prepare('SELECT count(*) AS count FROM acp_sessions WHERE session_id=?')
+      .get(session.sessionId),
+  ).toMatchObject({ count: 0 });
+});
+
+it('stopping live notes cancels the ACP secretary and leaves the posted Pi reply alone', async () => {
+  vi.stubEnv('ACP_FIXTURE_MODES', 'read-only');
+  const { agentId } = await f.registerV1Fixture();
+  f.setPiResponses([fauxAssistantMessage('One useful reply.')]);
+  const post = (path: string, body: unknown) =>
+    f.request(path, { method: 'POST', body: JSON.stringify(body) });
+  const created = await post('/sessions', {
+    projectId: 'default',
+    title: 'Cancel notes',
+    meeting: {
+      version: 1,
+      participants: ['a', 'b'].map((id) => ({
+        participantId: id,
+        name: id,
+        prompt: '',
+        modelProfile: 'model-a',
+      })),
+      secretary: {
+        modelProfile: agentId,
+        externalAgent: { agentId },
+        prompt: '\n@hang\nWait for cancellation.',
+      },
+    },
+  });
+  expect(created.ok).toBe(true);
+  const { session } = await created.json();
+  const path = `/sessions/${session.sessionId}/meeting`;
+  const read = async () => (await (await f.request(path)).json()) as MeetingView;
+  expect(
+    (
+      await post(`${path}/rounds`, {
+        kind: 'message',
+        commandId: 'answer_once',
+        mode: 'live',
+        mentions: ['a'],
+        text: 'Review',
+      })
+    ).ok,
+  ).toBe(true);
+  await vi.waitFor(() => expect(f.log().some((e) => e.event === 'prompt')).toBe(true), wait);
+  const { revision } = await read();
+  const pause = await post(`${path}/board`, {
+    commandId: 'pause_notes',
+    expectedRevision: revision,
+    action: { kind: 'set_live_notes', paused: true },
+  });
+  expect(pause.ok).toBe(true);
+  await vi.waitFor(async () => {
+    expect(f.log().filter((e) => e.event === 'cancel')).toHaveLength(1);
+    const view = await read();
+    expect(view.liveNotes).toMatchObject({ paused: true, readingRoundId: null, readings: [] });
+    expect(view.rounds[0]?.answers[0]).toMatchObject({
+      status: 'answered',
+      text: 'One useful reply.',
+    });
+  }, wait);
 });
 
 it('applies an edited ACP environment to a fresh process on the next request', async () => {

@@ -1586,6 +1586,20 @@ describe('meeting messages', () => {
     });
   });
 
+  it('keeps folderless ACP participants able to consult read-only sources without granting access to project tools', () => {
+    const config = {
+      ...CONFIG,
+      participants: CONFIG.participants.map((p) =>
+        p.participantId === 'builder' ? { ...p, externalAgent: { agentId: 'external_one' } } : p,
+      ),
+    };
+    const role = meetingAnswerDefinition(config, 'builder', 'round_x', 'brief', false, [], true)
+      .roles[0]!;
+    expect(role.allowedWorkTools).toEqual(['write_artifact']);
+    expect(role.prompt).toContain('Do not inspect local files');
+    expect(role.prompt).not.toContain('Do not use tools');
+  });
+
   it('a meeting origin cannot lift limits from a Run with tools or from another session', async () => {
     const f = await fixture();
     const definition = meetingAnswerDefinition(CONFIG, 'builder', 'round_x', 'brief');

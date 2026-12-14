@@ -170,40 +170,45 @@ it('names the unobserved area on the agent choice before it is picked', async ()
   );
 });
 
-it('sets a reported model and reasoning and marks only what a run confirmed', async () => {
-  agents.list = [agent({})];
-  const onConfigChange = vi.fn();
-  const container = await mount(
-    {
-      externalAgentId: 'agent_codex',
-      externalAgentConfig: { model: { configId: 'model', value: 'gpt-6' } },
-    },
-    onConfigChange,
-  );
-  expect(container.querySelectorAll('[data-provenance="agent_reported"]')).toHaveLength(1);
-  const models = await openOptions(messages.Inspector.agentModel);
-  expect(models.map((option) => option.textContent)).toEqual([
-    messages.Inspector.agentDefault,
-    'GPT-6',
-    'GPT-6 Mini',
-  ]);
-  await act(async () => models[2]?.click());
-  expect(onConfigChange).toHaveBeenLastCalledWith({
-    model: { configId: 'model', value: 'gpt-6-mini' },
-  });
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
-  const levels = await openOptions(messages.Inspector.agentReasoning);
-  expect(levels.map((option) => option.textContent)).toEqual([
-    messages.Inspector.agentDefault,
-    'Medium',
-    `High${messages.ExternalAgents.confirmedShort}`,
-  ]);
-  await act(async () => levels[2]?.click());
-  expect(onConfigChange).toHaveBeenLastCalledWith({
-    model: { configId: 'model', value: 'gpt-6' },
-    reasoning: { configId: 'reasoning_effort', value: 'high' },
-  });
-});
+it.each(['thought_level', 'thinking'])(
+  'sets a reported model and %s and marks only what a run confirmed',
+  async (category) => {
+    const selected = agent({ observed: structuredClone(agent({}).observed) });
+    selected.observed.catalog.models[0]!.options![0]!.category = category;
+    agents.list = [selected];
+    const onConfigChange = vi.fn();
+    const container = await mount(
+      {
+        externalAgentId: 'agent_codex',
+        externalAgentConfig: { model: { configId: 'model', value: 'gpt-6' } },
+      },
+      onConfigChange,
+    );
+    expect(container.querySelectorAll('[data-provenance="agent_reported"]')).toHaveLength(1);
+    const models = await openOptions(messages.Inspector.agentModel);
+    expect(models.map((option) => option.textContent)).toEqual([
+      messages.Inspector.agentDefault,
+      'GPT-6',
+      'GPT-6 Mini',
+    ]);
+    await act(async () => models[2]?.click());
+    expect(onConfigChange).toHaveBeenLastCalledWith({
+      model: { configId: 'model', value: 'gpt-6-mini' },
+    });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
+    const levels = await openOptions(messages.Inspector.agentReasoning);
+    expect(levels.map((option) => option.textContent)).toEqual([
+      messages.Inspector.agentDefault,
+      'Medium',
+      `High${messages.ExternalAgents.confirmedShort}`,
+    ]);
+    await act(async () => levels[2]?.click());
+    expect(onConfigChange).toHaveBeenLastCalledWith({
+      model: { configId: 'model', value: 'gpt-6' },
+      reasoning: { configId: 'reasoning_effort', value: 'high' },
+    });
+  },
+);
 
 it('offers every registered agent, whatever its check says', async () => {
   agents.list = [

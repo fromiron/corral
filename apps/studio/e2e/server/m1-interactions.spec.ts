@@ -482,7 +482,9 @@ test('compares two Pi choices and a local ACP agent from the same starting tree'
   );
   await expect(page.getByRole('heading', { name: 'Compare runs', exact: true })).toBeVisible();
   await expect(
-    page.getByText(`Start files ${tree.slice(0, 7)} · Inputs`, { exact: true }),
+    page.getByText(`Permissions · Auto · Start files ${tree.slice(0, 7)} · Inputs`, {
+      exact: true,
+    }),
   ).toBeVisible();
   const attempts = page.getByRole('table', { name: '3 attempts' });
   const externalRow = attempts.getByRole('row', { name: new RegExp(agentName) });

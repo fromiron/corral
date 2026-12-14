@@ -235,6 +235,20 @@ describe('acpConversation', () => {
     ]);
   });
 
+  it('counts separately reported cache reads and writes once and keeps reasoning within output', async () => {
+    const { conversation } = open({ caps: 'v2', protocolPreference: 'v2' });
+    const turn = await ask(conversation, '@v2-cache');
+    expect(turn.settlement).toMatchObject({ outcome: 'succeeded' });
+    expect(turn.observed[0]).toMatchObject({
+      usage: { inputTokens: 160, cachedInputTokens: 120, outputTokens: 9, reasoningTokens: 4 },
+      rawUsage: { inputTokens: 37, cachedReadTokens: 120, cachedWriteTokens: 3, totalTokens: 169 },
+    });
+    const included = await ask(conversation, '@v2-inclusive');
+    expect(included.observed[0]).toMatchObject({
+      usage: { inputTokens: 160, cachedInputTokens: 120, outputTokens: 9, reasoningTokens: null },
+    });
+  });
+
   it('streams distinct v2 messages but confirms only the latest message', async () => {
     const { conversation } = open({ caps: 'v2', protocolPreference: 'v2' });
     const result = await ask(conversation, '@v2-messages');
@@ -743,6 +757,59 @@ describe('acpConversation', () => {
     expect(result.observed[0]).toMatchObject({ failed: true });
   });
 
+  it.each(['', 'plan'])(
+    'refuses a meeting before prompting without explicit read-only mode (%s)',
+    async (modes) => {
+      const { conversation, logFile } = open({ modes });
+      const fake = fakeHost();
+      const input = startInput('@say unsafe', ['read_file']);
+      input.meeting = { sessionId: 'm', roundId: 'r', participantId: 'participant' };
+      const handle = await conversation.adapter.start(input, fake.host);
+      expect(await handle.waitForSettlement()).toMatchObject({
+        outcome: 'failed',
+        error: 'acp_read_only_required',
+      });
+      expect(events(logFile)).not.toContain('prompt');
+      expect(fake.state.prepared).toBe(0);
+    },
+  );
+
+  it('refuses additional privileges in meetings despite an auto approval setting', async () => {
+    const mcp = vi.fn(async () => ({ tools: [] }));
+    const { conversation, logFile } = open({ modes: 'read-only', mcp });
+    const fake = fakeHost('auto');
+    fake.host.startExternalTerminal = vi.fn();
+    const input = startInput('@permit edit target.txt\n@say unsafe', ['read_file']);
+    input.meeting = { sessionId: 'm', roundId: 'r', participantId: 'participant' };
+    const handle = await conversation.adapter.start(input, fake.host);
+    const result = await handle.waitForSettlement();
+    expect(result.outcome).not.toBe('succeeded');
+    expect(fake.state.permissions).toHaveLength(0);
+    expect(mcp).not.toHaveBeenCalled();
+    expect(
+      entries(logFile).find((e) => e.event === 'initialize')?.clientCapabilities,
+    ).not.toHaveProperty('terminal');
+    expect(entries(logFile).find((e) => e.event === 'permission')?.outcome).toMatchObject({
+      outcome: 'cancelled',
+    });
+  });
+
+  it.each(['model', 'reasoning'])(
+    'rejects a permission setting supplied as the %s before applying it',
+    async (kind) => {
+      const access = { configId: 'access', value: 'high' };
+      const config =
+        kind === 'model'
+          ? { model: access }
+          : { model: { configId: 'model', value: 'gpt' }, reasoning: access };
+      const { conversation, logFile } = open({ config });
+      const result = await ask(conversation, '@say unsafe');
+      expect(result.settlement.outcome).toBe('failed');
+      expect(entries(logFile).find((e) => e.configId === 'access')).toBeUndefined();
+      expect(events(logFile)).not.toContain('prompt');
+    },
+  );
+
   it('opens a role without write tools in the read-only mode the agent advertises', async () => {
     const withMode = open({ modes: 'read-only' });
     await ask(withMode.conversation, '@say read', 'auto', ['read_file']);
@@ -761,6 +828,19 @@ describe('acpConversation', () => {
     expect(result.settlement.outcome).toBe('succeeded');
     expect(events(without.logFile)).not.toContain('set_mode');
     expect(result.tools.at(-1)).toMatchObject({ kind: 'edit', phase: 'finished' });
+  });
+
+  it('accepts a reasoning option announced after model selection but never prompts a reset model', async () => {
+    const config = {
+      model: { configId: 'model', value: 'custom' },
+      reasoning: { configId: 'effort', value: 'high' },
+    };
+    const later = open({ caps: 'late-options', config });
+    const changed = open({ caps: 'model-reset', config });
+    const delayed = await ask(later.conversation, '@say ok');
+    const refused = await ask(changed.conversation, '@say wrong model');
+    expect([delayed.answer, refused.settlement.outcome]).toEqual(['ok', 'failed']);
+    expect(events(changed.logFile)).not.toContain('prompt');
   });
 
   it('confirms the session configuration before the prompt and fails the run otherwise', async () => {
