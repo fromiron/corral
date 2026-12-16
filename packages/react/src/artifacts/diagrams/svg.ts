@@ -18,6 +18,14 @@ export function prepareSvg(markup: string, summary: string): PreparedSvg | null 
   const parsed = new DOMParser().parseFromString(markup, 'text/html').querySelector('svg');
   if (!parsed) return null;
   for (const element of parsed.querySelectorAll(INERT)) element.remove();
+  for (const label of parsed.querySelectorAll('text')) {
+    const text = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+    for (let node = text.nextNode(); node; node = text.nextNode()) {
+      node.nodeValue = (node.nodeValue ?? '').replace(/&#(34|35|38|60|62|96);/g, (_, code) =>
+        String.fromCharCode(Number(code)),
+      );
+    }
+  }
   for (const element of [parsed, ...parsed.querySelectorAll('*')])
     for (const { name, value } of [...element.attributes]) {
       const lower = name.toLowerCase();

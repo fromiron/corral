@@ -3243,6 +3243,8 @@
       "after": "After"
     },
     "openBrief": "Open Brief",
+    "guideSession": "AI review guide · All changes ({count, number})",
+    "guidePr": "AI review guide · Entire PR ({count, number})",
     "apply": "Apply {count, plural, one {# file} other {# files}} to the source folder",
     "wholeWorktree": "This plan covers the entire current worktree.",
     "nothing": "Nothing to apply to the source folder.",

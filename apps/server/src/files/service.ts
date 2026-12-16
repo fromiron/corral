@@ -113,6 +113,7 @@ import {
   LspProposalSummary,
   LspQuery,
   LspReport,
+  type MarkBriefRead,
   type OpenBranchDraft,
   PiEditInput,
   PiWriteInput,
@@ -4490,16 +4491,34 @@ export class WorkspaceService implements FileTools {
   }
 
   /** Marks what is there now as reviewed: the "since last review" scope starts here. */
-  async markReviewed(sessionId: string) {
+  async markReviewed(sessionId: string, expected?: MarkBriefRead) {
     const row = this.worktree(sessionId);
     if (!row) throw new WorkspaceError('TARGET_NOT_FOUND', 'this session has no working copy');
-    const tree = await this.lease(row.worktree_path, () => this.snapshotTree(row.worktree_path));
-    await this.pin(row.worktree_path, `refs/corral/${sessionId}/reviewed`, tree);
-    this.db
-      .prepare(
-        'UPDATE session_worktrees SET reviewed_tree = ?, reviewed_at = ? WHERE session_id = ?',
+    return this.lease(row.worktree_path, async () => {
+      const tree = await this.snapshotTree(row.worktree_path);
+      const current = this.worktree(sessionId);
+      if (
+        !current ||
+        current.copy_generation !== row.copy_generation ||
+        (expected &&
+          (current.pinned_head_tree ||
+            current.copy_generation !== expected.copyGeneration ||
+            current.base_tree !== expected.baseTree ||
+            tree !== expected.headTree ||
+            current.reviewed_tree !== expected.readTree ||
+            this.hasUnsafeWorktreeOwner(sessionId)))
       )
-      .run(tree, this.clock.nowIso(), sessionId);
+        throw new WorkspaceError(
+          'REVISION_CONFLICT',
+          'The working copy changed. Read the brief again.',
+        );
+      await this.pin(row.worktree_path, `refs/corral/${sessionId}/reviewed`, tree);
+      this.db
+        .prepare(
+          'UPDATE session_worktrees SET reviewed_tree = ?, reviewed_at = ? WHERE session_id = ? AND copy_generation = ?',
+        )
+        .run(tree, this.clock.nowIso(), sessionId, current.copy_generation);
+    });
   }
 
   // ── comparing ───────────────────────────────────────────────────────────────
@@ -12487,6 +12506,7 @@ export class WorkspaceService implements FileTools {
     comparisonBaseCommit: string | null;
     reviewPrOrigin: ReviewPrOrigin | null;
     reviewedAt: string | null;
+    reviewedTree: string | null;
     copyGeneration: number;
   } | null {
     const row = this.availableWorktree(sessionId) as
@@ -12512,6 +12532,7 @@ export class WorkspaceService implements FileTools {
       comparisonBaseCommit: row.comparison_base_commit,
       reviewPrOrigin: reviewOrigin ? JSON.parse(reviewOrigin) : null,
       reviewedAt: row.reviewed_at ?? null,
+      reviewedTree: row.reviewed_tree,
       copyGeneration: row.copy_generation,
     };
   }

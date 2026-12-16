@@ -21,7 +21,7 @@ import {
 import { History } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { lazy, type ReactElement, type ReactNode, Suspense, useContext, useState } from 'react';
-import { useTranslations } from 'use-intl';
+import { useLocale, useTranslations } from 'use-intl';
 import { type StudioServices, useServices } from '../../../services.tsx';
 import { type BriefAnchor, useBriefAnchor } from '../../../workbench/briefAnchor.ts';
 import {
@@ -31,11 +31,12 @@ import {
 import { useSettingsNavigation } from '../../../workbench/navigation.ts';
 import { reviewSessionSearch } from '../../../workbench/panels/routes.ts';
 import { useReading } from '../../../workbench/reading.ts';
+import { readWorkspaceAgain, useWorkspaceVersion } from '../../../workbench/workspaceEvents.ts';
 import { useBinding } from '../../FilesViews.tsx';
 import { DecisionPanel } from '../DecisionPanel.tsx';
 import { ChecksCompare } from './ChecksCompare.tsx';
 import { CriteriaMatrix, type CriterionRow } from './CriteriaMatrix.tsx';
-import { ReviewGuideSection } from './ReviewGuideSection.tsx';
+import { type GuideActions, prComparisonDrift, ReviewGuideSection } from './ReviewGuideSection.tsx';
 import { VisualCompare } from './VisualCompare.tsx';
 
 const semibold = { fontVariationSettings: fontWeights.semibold };
@@ -74,10 +75,6 @@ function ChangedFiles({
   );
 }
 
-function onlyRemoteMoved(brief: ProofBriefView) {
-  return brief.reviewComparison?.workingTree === brief.headTree;
-}
-
 function useStaleEvidence(provenance: ProofBriefView['overallProvenance'], remoteMoved: boolean) {
   const t = useTranslations('ProofBrief');
   const { staleDetail } = useProvenanceLabels();
@@ -100,7 +97,7 @@ export function ProofBrief({
   imageUrl,
   onCapture,
   onForget,
-  onGenerateReviewGuide,
+  guideActions,
   setupAction,
   renderCriterionEnd,
   criterionActions,
@@ -121,7 +118,7 @@ export function ProofBrief({
   imageUrl: (captureId: string) => string;
   onCapture?: (scenarioId: string, profileId?: string) => Promise<unknown>;
   onForget?: ((scenarioId: string, profileId: string) => Promise<unknown>) | undefined;
-  onGenerateReviewGuide?: (() => Promise<void>) | undefined;
+  guideActions?: GuideActions | undefined;
   setupAction?: ReactNode;
   renderCriterionEnd?: (row: CriterionRow) => ReactNode;
   criterionActions?: ((row: CriterionRow) => ReactNode) | undefined;
@@ -131,6 +128,14 @@ export function ProofBrief({
   const tc = useTranslations('Criteria');
   const tv = useTranslations('Artifact.verdict');
   const verdict = useTranslations('RunVerdict');
+  const results = useTranslations('RunResult');
+  const totalFiles = brief.guideContext?.totalFiles ?? files?.length;
+  const failing = brief.checksCompare.rows.filter(
+    ({ head }) =>
+      head.verdict === 'fail' &&
+      head.provenance.kind === 'observed' &&
+      head.provenance.tree === brief.headTree,
+  ).length;
   const checkSource = brief.checksCompare.provenance;
   const checkCommit =
     (checkSource.kind === 'observed' || checkSource.kind === 'stale') &&
@@ -168,7 +173,7 @@ export function ProofBrief({
     checksEmpty && verdict('checks'),
     visualEmpty && verdict('visual'),
   ].filter(Boolean);
-  const remoteMoved = onlyRemoteMoved(brief);
+  const remoteMoved = prComparisonDrift(brief) === 'prRemote';
   const staleEvidence = useStaleEvidence(brief.overallProvenance, remoteMoved);
   const labels = useProvenanceLabels();
   return (
@@ -177,13 +182,19 @@ export function ProofBrief({
       className="@container/brief mx-auto flex w-full max-w-(--chat-content-max-width) min-w-0 flex-col gap-6 **:scroll-mt-20 **:@max-[40rem]/brief:scroll-mb-44"
     >
       <header className="sticky top-0 z-10 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-background py-2">
-        <p data-testid="brief-change-summary" className="m-0 basis-full text-body" style={semibold}>
-          {files
-            ? verdict('changed', { count: files.length })
+        <p data-testid="brief-change-summary" className="m-0 text-body" style={semibold}>
+          {totalFiles !== undefined
+            ? verdict('changed', { count: totalFiles })
             : brief.baseTree === brief.headTree
               ? verdict('changed', { count: 0 })
               : verdict('recorded')}
           {application ? ` · ${verdict(application)}` : null}
+          {failing ? (
+            <span className="text-destructive">
+              {' '}
+              · {results('checks.fail', { count: failing })}
+            </span>
+          ) : null}
         </p>
         <p data-testid="brief-verdict" className="m-0 text-caption">
           {brief.latestVerdict
@@ -203,22 +214,6 @@ export function ProofBrief({
             remoteMoved && staleEvidence ? { ...labels, staleDetail: () => staleEvidence } : labels
           }
         />
-        {workingHead || haveCommit ? (
-          <details
-            key={JSON.stringify([workingHead, commits])}
-            open={Boolean(
-              workingHead && commits.some(([, commit]) => commit && commit !== workingHead),
-            )}
-            className="basis-full text-caption text-muted-foreground"
-          >
-            <summary className="cursor-pointer">{t('gitEvidence')}</summary>
-            {workingHead ? <p>{verdict('head', { commit: displayCommit(workingHead) })}</p> : null}
-            {commits.map(([key, sha]) =>
-              sha ? <p key={key}>{verdict(key, { commit: displayCommit(sha) })}</p> : null,
-            )}
-            {!haveCommit && <p>{verdict('recordedTreeOnly')}</p>}
-          </details>
-        ) : null}
         {staleEvidence && !remoteMoved ? (
           <p
             aria-hidden
@@ -229,6 +224,30 @@ export function ProofBrief({
           </p>
         ) : null}
       </header>
+      {brief.reviewGuide || brief.guideContext?.sinceRead?.reviewGuide || guideActions ? (
+        <ReviewGuideSection
+          key={brief.sessionId}
+          brief={brief}
+          actions={guideActions}
+          focusRequest={anchor && 'guide' in anchor ? anchor.at : undefined}
+        />
+      ) : null}
+      {workingHead || haveCommit ? (
+        <details
+          key={JSON.stringify([workingHead, commits])}
+          open={Boolean(
+            workingHead && commits.some(([, commit]) => commit && commit !== workingHead),
+          )}
+          className="min-w-0 text-caption text-muted-foreground"
+        >
+          <summary className="cursor-pointer">{t('gitEvidence')}</summary>
+          {workingHead ? <p>{verdict('head', { commit: displayCommit(workingHead) })}</p> : null}
+          {commits.map(([key, sha]) =>
+            sha ? <p key={key}>{verdict(key, { commit: displayCommit(sha) })}</p> : null,
+          )}
+          {!haveCommit && <p>{verdict('recordedTreeOnly')}</p>}
+        </details>
+      ) : null}
       {absent.length ? (
         <div className="flex flex-wrap items-center gap-2 text-caption text-muted-foreground">
           {verdict('unconfiguredGroups', { groups: absent.join(' · ') })}
@@ -282,14 +301,6 @@ export function ProofBrief({
             ))}
           </Suspense>
         </div>
-      ) : null}
-      {brief.reviewGuide || onGenerateReviewGuide ? (
-        <ReviewGuideSection
-          key={brief.sessionId}
-          sessionId={brief.sessionId}
-          guide={brief.reviewGuide}
-          onGenerate={onGenerateReviewGuide}
-        />
       ) : null}
       {brief.externalTurns?.length ? (
         <div data-testid="brief-external" className="flex min-w-0 flex-col gap-3">
@@ -383,13 +394,16 @@ export function ProofBriefPanel({
   copyChanged,
   frame = 'panel',
   readOnly = false,
+  prRefresh,
 }: {
   session: WorkSession;
   shown?: boolean;
   copyChanged?: string | undefined;
   frame?: 'panel' | 'page';
   readOnly?: boolean;
+  prRefresh?: GuideActions['prRefresh'];
 }) {
+  const locale = useLocale() === 'ko' ? 'ko' : 'en';
   const t = useTranslations('ProofBrief');
   const tf = useTranslations('Files');
   const tk = useTranslations('Checks');
@@ -409,10 +423,11 @@ export function ProofBriefPanel({
     setSeen(shown);
   }
   const workspaces = services.workspaces;
-  const version = `${copyChanged ?? ''}\n${tick}`;
+  const workspace = useWorkspaceVersion();
+  const version = `${locale}\n${copyChanged ?? ''}\n${workspace}\n${tick}`;
   const read = useReading(session.sessionId, version, async () => {
     if (!workspaces) throw new Error('No workspace service');
-    return workspaces.proofBrief(session.sessionId);
+    return workspaces.proofBrief(session.sessionId, locale);
   });
   const brief = read.value;
   const current = read.state === 'ready' ? read.value : null;
@@ -469,17 +484,74 @@ export function ProofBriefPanel({
     generatedGuide.copyChanged === copyChanged
       ? generatedGuide.guide
       : null;
-  const copyGeneration = brief.reviewComparison?.copyGeneration;
-  const displayedBrief =
+  const context = brief.guideContext;
+  const since = context?.sinceRead;
+  const copyGeneration = context?.copyGeneration ?? brief.reviewComparison?.copyGeneration;
+  let displayedBrief = brief;
+  if (
     receipt &&
     receipt.comparison.sessionId === session.sessionId &&
-    receipt.comparison.baseTree === brief.baseTree &&
+    (!receipt.locale || receipt.locale === locale) &&
     receipt.comparison.headTree === brief.headTree &&
     (copyGeneration === undefined || receipt.comparison.copyGeneration === copyGeneration)
-      ? { ...brief, reviewGuide: receipt }
-      : brief;
+  ) {
+    if (receipt.scope === 'since_read') {
+      if (context && since && receipt.comparison.baseTree === since.baseTree) {
+        displayedBrief = {
+          ...brief,
+          guideContext: { ...context, sinceRead: { ...since, reviewGuide: receipt } },
+        };
+      }
+    } else if (receipt.comparison.baseTree === brief.baseTree) {
+      displayedBrief = { ...brief, reviewGuide: receipt };
+    }
+  }
   const desk = frame === 'panel';
   const unchanged = brief.baseTree === brief.headTree;
+  const guideActions: GuideActions | undefined =
+    desk && !readOnly && !session.archivedAt && workspaces && services.mode === 'server'
+      ? {
+          reload: again,
+          prRefresh,
+          ready: read.state === 'ready',
+          generate: async (scope) => {
+            const baseTree = scope === 'since_read' ? since?.baseTree : brief.baseTree;
+            if (!baseTree) return;
+            try {
+              const guide = await workspaces.generateReviewGuide(session.sessionId, {
+                scope,
+                locale,
+                ...(copyGeneration
+                  ? { expected: { baseTree, headTree: brief.headTree, copyGeneration } }
+                  : {}),
+              });
+              setGeneratedGuide({ tick: tick + 1, copyChanged, guide });
+            } finally {
+              again();
+            }
+          },
+          markRead:
+            context &&
+            context.totalFiles !== null &&
+            !brief.reviewComparison &&
+            !session.reviewPrOrigin &&
+            loaded &&
+            !loaded.active &&
+            brief.overallProvenance.kind !== 'stale' &&
+            context.readTree !== brief.headTree &&
+            (!unchanged || since)
+              ? async () => {
+                  await workspaces.markReviewed(session.sessionId, {
+                    baseTree: brief.baseTree,
+                    headTree: brief.headTree,
+                    copyGeneration: context.copyGeneration,
+                    readTree: context.readTree,
+                  });
+                  readWorkspaceAgain();
+                }
+              : undefined,
+        }
+      : undefined;
   return (
     <div className="@container/brief flex min-h-full min-w-0 flex-col overflow-x-clip">
       <div className={cn('flex min-w-0 flex-1 flex-col gap-6', desk && 'px-3 py-4')}>
@@ -507,7 +579,7 @@ export function ProofBriefPanel({
               search={reviewSessionSearch({ scope: 'session', file: path })}
             />
           )}
-          anchor={shown ? anchor : null}
+          anchor={shown && desk && current ? anchor : null}
           imageUrl={(captureId) =>
             workspaces?.proofCaptureImageUrl(session.sessionId, captureId) ?? ''
           }
@@ -539,23 +611,7 @@ export function ProofBriefPanel({
                 }
               : undefined
           }
-          onGenerateReviewGuide={
-            desk &&
-            !readOnly &&
-            !session.archivedAt &&
-            !unchanged &&
-            workspaces &&
-            services.mode === 'server'
-              ? async () => {
-                  try {
-                    const guide = await workspaces.generateReviewGuide(session.sessionId);
-                    setGeneratedGuide({ tick: tick + 1, copyChanged, guide });
-                  } finally {
-                    again();
-                  }
-                }
-              : undefined
-          }
+          guideActions={guideActions}
           criterionActions={
             harnessShown && !readOnly
               ? (row) => <CriterionHarnessActions sessionId={session.sessionId} row={row} />
@@ -612,7 +668,7 @@ export function ProofBriefPanel({
       </div>
       <DecisionBar
         provenance={brief.overallProvenance}
-        remoteMoved={onlyRemoteMoved(brief)}
+        remoteMoved={prComparisonDrift(brief) === 'prRemote'}
         state={readOnly ? 'readOnly' : unchanged ? 'noChanges' : 'open'}
         padded={desk}
         slot={setBarSlot}

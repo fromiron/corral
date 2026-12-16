@@ -57,6 +57,7 @@ import {
   ImageAttachment,
   ImageAttachments,
   ImageInput,
+  MarkBriefRead,
   MarkSessionUnread,
   MaterializeJoinBranches,
   MeetingAdoptDecisionRequest,
@@ -89,6 +90,8 @@ import {
   ResumeRuntimeRequest,
   ReviewDecisionRequest,
   ReviewGuideFileRequest,
+  ReviewGuideLocale,
+  ReviewGuideRequest,
   type RunEvent,
   RunInput,
   RunReferences,
@@ -4235,19 +4238,29 @@ async function createCorralServer(
     }
   });
   app.post<SessionParams>('/api/v1/sessions/:sessionId/reviewed', async (request, reply) => {
+    const expected = MarkBriefRead.optional().safeParse(request.body);
+    if (!expected.success) return fail(reply, 'SCHEMA_INVALID', 'Invalid read comparison.');
+    if (expected.data) {
+      const session = await sessionOr404(reply, request.params.sessionId);
+      if (!session) return reply;
+      if (session.archivedAt)
+        return fail(reply, 'TARGET_TERMINAL', 'This conversation is archived.');
+    }
     try {
-      await files.markReviewed(request.params.sessionId);
+      await files.markReviewed(request.params.sessionId, expected.data);
       return reply.code(204).send();
     } catch (error) {
       return workspaceFail(reply, error);
     }
   });
   app.get<SessionParams>('/api/v1/sessions/:sessionId/proof-brief', async (request, reply) => {
+    const query = z.strictObject({ locale: ReviewGuideLocale.optional() }).safeParse(request.query);
+    if (!query.success) return fail(reply, 'SCHEMA_INVALID', 'Invalid guide locale.');
     const session = await sessionOr404(reply, request.params.sessionId);
     if (!session) return reply;
     try {
       reply.header('cache-control', 'private, no-store');
-      return await proofBriefs.view(session.sessionId, session.projectId);
+      return await proofBriefs.view(session.sessionId, session.projectId, query.data.locale);
     } catch (error) {
       return workspaceFail(reply, error);
     }
@@ -4259,8 +4272,10 @@ async function createCorralServer(
       if (!session) return reply;
       if (session.archivedAt)
         return fail(reply, 'TARGET_TERMINAL', 'This conversation is archived.');
+      const guide = ReviewGuideRequest.optional().safeParse(request.body);
+      if (!guide.success) return fail(reply, 'SCHEMA_INVALID', 'Invalid review guide request.');
       try {
-        return await proofBriefs.generateReviewGuide(session.sessionId);
+        return await proofBriefs.generateReviewGuide(session.sessionId, guide.data);
       } catch (error) {
         return workspaceFail(reply, error);
       }

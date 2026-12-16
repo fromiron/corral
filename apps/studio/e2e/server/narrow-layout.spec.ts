@@ -99,7 +99,7 @@ test.describe('visual review guide', () => {
         diagram: {
           kind: 'diagram_diff',
           title: 'Layout changes',
-          nodes: [{ nodeId: 'readme', label: 'Layout marker', change: 'changed' }],
+          nodes: [{ nodeId: 'readme', label: 'Layout "A" < B', change: 'changed' }],
           edges: [],
           fileBindings: [{ nodeId: 'readme', path: 'README.md', line: 35 }],
         },
@@ -112,7 +112,31 @@ test.describe('visual review guide', () => {
     await generate.press('Enter');
     const guide = page.getByTestId('brief-review-guide');
     await expect(guide.getByText('1 of 3 changed files covered', { exact: true })).toBeVisible();
-    await expect(guide.getByRole('img', { name: /Layout changes/ })).toBeVisible();
+    await expect(
+      guide.getByRole('heading', { name: 'AI review guide', exact: true }),
+    ).toBeFocused();
+    const preview = guide.getByRole('img', { name: /Layout changes/ });
+    await expect(preview).toBeVisible();
+    await expect(preview.locator('text')).toContainText(/"A"\s*<\s*B/);
+    const previewWidth = await preview.evaluate((img) => img.getBoundingClientRect().width);
+    const enlarge = guide.getByRole('button', { name: 'Enlarge diagram' });
+    await enlarge.press('Enter');
+    const expanded = page.getByRole('dialog', { name: 'Change diagram', exact: true });
+    const large = expanded.getByRole('img', { name: /Layout changes/ });
+    await expect(large).toBeVisible();
+    await expect
+      .poll(() => large.evaluate((img) => img.getBoundingClientRect().width))
+      .toBeGreaterThan(previewWidth);
+    const diagramFile = expanded.getByRole('button', { name: 'README.md:35', exact: true });
+    await diagramFile.press('Enter');
+    const file = page.getByRole('dialog', { name: 'README.md:35', exact: true });
+    await expect(file.getByText('Line 35: layout marker 35', { exact: true })).toBeInViewport();
+    await page.keyboard.press('Escape');
+    await expect(file).toBeHidden();
+    await expect(diagramFile).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(expanded).toBeHidden();
+    await expect(enlarge).toBeFocused();
     writeFileSync(readme, `Worktree-only line\n${compared}`);
     await guide.getByRole('button', { name: 'README.md:35–36', exact: true }).click();
     const excerpt = page.getByRole('dialog', { name: 'README.md:35–36', exact: true });
@@ -129,9 +153,11 @@ test.describe('visual review guide', () => {
     await expect(guide.getByText('변경 파일 3개 중 1개 다룸', { exact: true })).toBeVisible();
     await expect(guide.getByRole('img', { name: /Layout changes/ })).toBeVisible();
     await expect(guide.locator('[data-provenance="agent_summary"]:visible')).toHaveCount(1);
-    await expect(guide.getByRole('button', { name: /리뷰 가이드 만들기|다시 만들기/ })).toHaveCount(
-      0,
-    );
+    await expect(
+      guide.getByRole('button', {
+        name: /AI로 가이드 만들기|한국어로 만들기|다시 만들기|지금까지 모두 읽음/,
+      }),
+    ).toHaveCount(0);
     writeFileSync(readme, `Reader worktree-only line\n${compared}`);
     await guide.getByRole('button', { name: 'README.md:35', exact: true }).click();
     const pinned = page.getByRole('dialog', { name: 'README.md:35', exact: true });
@@ -148,6 +174,69 @@ test.describe('visual review guide', () => {
     await uncovered.press('Enter');
     await expect(page).toHaveURL(new RegExp(`[?&]file=${longPath}`));
     await expect(page.getByTestId('file-diff')).toContainText('Uncovered in the guide');
+    expect(corral.fake?.seen.hostRequests).toHaveLength(1);
+    expect(corral.errors).toEqual([]);
+  });
+
+  test('marks the visible brief read and follows just the new changes in Korean', async ({
+    page,
+    corral,
+  }, testInfo) => {
+    const { sessionId, copy } = await fixture(page, corral);
+    await page.evaluate(() => localStorage.setItem('corral:locale', 'ko'));
+    await page.setViewportSize({ width: 390, height: 844 });
+    const url = `${corral.server.url}/sessions/${sessionId}?panel=changes`;
+    await page.goto(url);
+    const panel = page
+      .getByRole('banner')
+      .getByRole('button', { name: '패널 여닫기', exact: true });
+    await panel.click();
+    const guide = page.getByRole('region', { name: 'AI 리뷰 가이드' });
+    const mark = guide.getByRole('button', { name: '지금까지 모두 읽음' });
+    await expect(mark).toBeEnabled();
+    await mark.press('Enter');
+    await expect(guide.getByRole('status')).toContainText('이 버전까지 모두 읽음');
+    await expect(guide.getByRole('heading', { name: 'AI 리뷰 가이드', exact: true })).toBeFocused();
+    writeFileSync(join(copy, 'other.txt'), 'follow-up\n');
+    await page.reload();
+    await panel.click();
+    const recent = guide.getByRole('button', { name: '읽음 기록 이후 (1)' });
+    await expect(recent).toBeVisible();
+    await recent.press('Enter');
+    await expect(recent).toHaveAttribute('aria-pressed', 'true');
+    expect(corral.fake?.seen.hostRequests).toHaveLength(0);
+    corral.fake?.replyText(
+      JSON.stringify({
+        summary: '후속 변경에서 안내 문구를 수정했습니다.',
+        highlights: ['안내 파일의 첫 줄을 수정했습니다.'],
+        reviewPoints: ['바뀐 문구가 용도에 맞는지 확인하세요.'],
+        stops: [
+          {
+            title: '안내 문구 확인',
+            rationale: '수정한 첫 줄을 읽습니다.',
+            filePath: 'other.txt',
+            startLine: 1,
+            endLine: 1,
+          },
+        ],
+      }),
+    );
+    await guide.getByRole('button', { name: 'AI로 가이드 만들기' }).press('Enter');
+    await expect(guide.getByText('후속 변경에서 안내 문구를 수정했습니다.')).toBeVisible();
+    await expect(guide.getByText('변경 파일 1개 중 1개 다룸')).toBeVisible();
+    await expect(guide.getByRole('button', { name: '전체 변경 (2)' })).toBeVisible();
+    await expect(guide.getByRole('button', { name: 'other.txt:1', exact: true })).toBeVisible();
+    await expect(guide.getByRole('button', { name: '지금까지 모두 읽음' })).toBeEnabled();
+    await expect(guide).toBeInViewport();
+    await page.screenshot({ path: testInfo.outputPath('guide-summary-ko.png') });
+    await reachable(mark);
+    await page.screenshot({ path: testInfo.outputPath('guide-delta-ko.png') });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    await page.reload();
+    await panel.click();
+    await expect(recent).toHaveAttribute('aria-pressed', 'false');
+    await recent.press('Enter');
+    await expect(guide.getByText('후속 변경에서 안내 문구를 수정했습니다.')).toBeVisible();
     expect(corral.fake?.seen.hostRequests).toHaveLength(1);
     expect(corral.errors).toEqual([]);
   });

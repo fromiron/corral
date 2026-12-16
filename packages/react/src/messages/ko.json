@@ -3243,6 +3243,8 @@
       "after": "후"
     },
     "openBrief": "브리프 열기",
+    "guideSession": "AI 리뷰 가이드 · 전체 변경 ({count, number})",
+    "guidePr": "AI 리뷰 가이드 · PR 전체 ({count, number})",
     "apply": "원본 폴더에 파일 {count, number}개 반영",
     "wholeWorktree": "현재 워크트리 전체의 변경을 반영하는 계획입니다.",
     "nothing": "원본 폴더에 반영할 것이 없습니다.",

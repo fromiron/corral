@@ -1247,10 +1247,26 @@ it('observes by number, marks remote or local drift, guards writes and refreshes
     status: 'stale',
     guideId: guide.guideId,
   });
+  await expect(f.api.generateReviewGuide(id, { locale: 'ko' })).rejects.toMatchObject({
+    code: 'REVISION_CONFLICT',
+  });
   rmSync(join(directory, 'local'));
   const brief = await f.api.proofBrief(id);
   expect(brief.reviewGuide?.status).toBe('current');
   assert(brief.reviewComparison);
+  assert(brief.guideContext);
+  expect(brief.guideContext.sinceRead).toBeUndefined();
+  await expect(f.api.generateReviewGuide(id, { scope: 'since_read' })).rejects.toMatchObject({
+    code: 'REVISION_CONFLICT',
+  });
+  await expect(
+    f.api.markReviewed(id, {
+      baseTree: brief.baseTree,
+      headTree: brief.headTree,
+      copyGeneration: brief.guideContext.copyGeneration,
+      readTree: null,
+    }),
+  ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
   await f.api.decide(id, {
     from: brief.baseTree,
     to: brief.headTree,
@@ -1267,6 +1283,9 @@ it('observes by number, marks remote or local drift, guards writes and refreshes
     status: 'stale',
     staleReason: 'base_changed',
     comparison: guide.comparison,
+  });
+  await expect(f.api.generateReviewGuide(id, { locale: 'ko' })).rejects.toMatchObject({
+    code: 'REVISION_CONFLICT',
   });
   expect((await refresh()).status).toBe(200);
   expect((await refresh()).status).toBe(200);

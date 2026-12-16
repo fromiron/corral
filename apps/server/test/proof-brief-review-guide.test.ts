@@ -160,8 +160,10 @@ it('keeps reads free of generation and computes coverage only from verified Head
     JSON.stringify({
       coverage: { totalFiles: 1, coveredFiles: 1, uncoveredFiles: [] },
       provenance: { kind: 'observed' },
+      reviewPoints: ['Check the response.', 'Check that ".[path]" resolves.'],
       stops: [
         { ...stop, linkedCriteriaIds: ['c99'] },
+        { ...stop, rationale: 'Fix the import from ".[path]".' },
         ...invalid.map((anchor) => ({ ...stop, ...anchor, title: 'Unverified' })),
       ],
       diagram: {
@@ -193,6 +195,7 @@ it('keeps reads free of generation and computes coverage only from verified Head
   expect(guide).toMatchObject({
     status: 'current',
     provenance: { kind: 'agent_summary' },
+    reviewPoints: ['Check the response.'],
     stops: [stop],
     diagram: {
       provenance: { kind: 'agent_summary' },
@@ -236,6 +239,9 @@ it('masks quoted credentials in provider input and SQLite and replaces model nod
   const secondNode = 'other_private_marker';
   const model = vi.fn<CallModel>().mockResolvedValue(
     JSON.stringify({
+      summary: JSON.stringify(credentials),
+      highlights: [JSON.stringify(credentials)],
+      reviewPoints: [JSON.stringify(credentials)],
       stops: [{ ...stop, rationale: `Check ${JSON.stringify(credentials)}` }],
       diagram: {
         kind: 'diagram_diff',
@@ -259,6 +265,9 @@ it('masks quoted credentials in provider input and SQLite and replaces model nod
     expect(raw).not.toContain(field);
   }
   expect(prompt).toContain('credential redacted');
+  expect(guide.summary).toContain('credential redacted');
+  expect(guide.highlights?.[0]).toContain('credential redacted');
+  expect(guide.reviewPoints?.[0]).toContain('credential redacted');
   expect(guide.stops[0]?.rationale).toContain('credential redacted');
   expect(raw).not.toContain(firstNode);
   expect(raw).not.toContain(secondNode);
@@ -671,5 +680,172 @@ it('shares concurrent requests for one comparison and discards a superseded gene
     });
   } finally {
     releaseOld.open();
+  }
+});
+
+it('keeps full and since-read AI guides per language, with private summaries and independent anchors', async () => {
+  const model = vi.fn<CallModel>().mockImplementation(async ({ systemPrompt }) =>
+    JSON.stringify({
+      summary: systemPrompt.includes('Korean') ? '경로를 수정했습니다.' : 'Updated the route.',
+      highlights: ['route.ts'],
+      reviewPoints: ['Check the response.'],
+      stops: [stop],
+    }),
+  );
+  const { workspaces, sessionId, copy, addChanges, restart } = await fixture(model);
+  await addChanges();
+  const before = await workspaces.proofBrief(sessionId);
+  await workspaces.markReviewed(sessionId);
+  await writeFile(join(copy, 'route.ts'), 'updated\nsecond\n');
+  const delta = { scope: 'since_read', locale: 'ko' } as const;
+  const [ko, en, since, again] = await Promise.all([
+    workspaces.generateReviewGuide(sessionId, { locale: 'ko' }),
+    workspaces.generateReviewGuide(sessionId),
+    workspaces.generateReviewGuide(sessionId, delta),
+    workspaces.generateReviewGuide(sessionId, delta),
+  ]);
+  expect(model).toHaveBeenCalledTimes(3);
+  expect(again).toEqual(since);
+  expect(ko).toMatchObject({
+    scope: 'session',
+    locale: 'ko',
+    summary: '경로를 수정했습니다.',
+    highlights: ['route.ts'],
+    reviewPoints: ['Check the response.'],
+    coverage: { totalFiles: 5 },
+  });
+  expect(en).toMatchObject({ locale: 'en', summary: 'Updated the route.' });
+  expect(since).toMatchObject({
+    scope: 'since_read',
+    comparison: { baseTree: before.headTree },
+    coverage: { totalFiles: 1, coveredFiles: 1 },
+  });
+  const inputs = model.mock.calls.map(([request]) => JSON.parse(request.content));
+  expect(inputs.filter((input) => input.totalChangedFiles === 1)).toMatchObject([
+    { changedFiles: ['route.ts'] },
+  ]);
+  const client = await restart();
+  const brief = await client.proofBrief(sessionId, 'ko');
+  expect(brief.reviewGuide).toEqual(ko);
+  expect(brief.guideContext).toMatchObject({
+    totalFiles: 5,
+    readTree: before.headTree,
+    sinceRead: { totalFiles: 1, reviewGuide: since },
+  });
+  expect((await client.proofBrief(sessionId, 'en')).reviewGuide).toEqual(en);
+  expect(publicProof(brief)).not.toHaveProperty('guideContext');
+  expect(publicProof(brief)).not.toHaveProperty('reviewGuide');
+  for (const guide of [en, ko, since]) {
+    const file = await client.reviewGuideFile(sessionId, {
+      guideId: guide.guideId,
+      headTree: guide.comparison.headTree,
+      path: 'route.ts',
+      line: 1,
+      endLine: 2,
+    });
+    expect(file.text).toBe('updated\nsecond\n');
+    expect(file.baseTree).toBe(guide.comparison.baseTree);
+  }
+  expect(await client.generateReviewGuide(sessionId, delta)).toEqual(since);
+  expect(model).toHaveBeenCalledTimes(3);
+});
+
+it('rejects a moved view before marking the brief read or sending a model request', async () => {
+  const model = vi.fn<CallModel>().mockResolvedValue(answer());
+  const { workspaces, sessionId, copy, addChanges, worktree } = await fixture(model);
+  await addChanges();
+  const { baseTree, headTree } = await workspaces.proofBrief(sessionId);
+  const expected = { baseTree, headTree, copyGeneration: worktree.copyGeneration };
+  await writeFile(join(copy, 'extra.txt'), 'not seen');
+  await expect(
+    workspaces.markReviewed(sessionId, { ...expected, readTree: null }),
+  ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+  await expect(workspaces.generateReviewGuide(sessionId, { expected })).rejects.toMatchObject({
+    code: 'REVISION_CONFLICT',
+  });
+  const current = await workspaces.proofBrief(sessionId);
+  expect(current.guideContext?.readTree).toBeNull();
+  await workspaces.markReviewed(sessionId, {
+    ...expected,
+    headTree: current.headTree,
+    readTree: null,
+  });
+  const read = await workspaces.proofBrief(sessionId);
+  expect(read.guideContext?.readTree).toBe(current.headTree);
+  expect(read.guideContext?.sinceRead).toBeUndefined();
+  await expect(
+    workspaces.markReviewed(sessionId, {
+      ...expected,
+      headTree: current.headTree,
+      readTree: null,
+    }),
+  ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+  expect(model).not.toHaveBeenCalled();
+});
+
+it('rejects a matching read receipt while a writer holds the copy', async () => {
+  const { workspaces, sessionId, copy, addChanges, withDb, worktree } = await fixture(async () =>
+    answer(),
+  );
+  await addChanges();
+  const { baseTree, headTree } = await workspaces.proofBrief(sessionId);
+  withDb((db) =>
+    db
+      .prepare(`INSERT INTO workspace_access
+    (owner_kind, owner_id, session_id, worktree_key, copy_generation, writer, state)
+    VALUES ('run','writing',?,?,?,1,'active')`)
+      .run(sessionId, copy, worktree.copyGeneration),
+  );
+  await expect(
+    workspaces.markReviewed(sessionId, {
+      baseTree,
+      headTree,
+      copyGeneration: worktree.copyGeneration,
+      readTree: null,
+    }),
+  ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+  expect((await workspaces.proofBrief(sessionId)).guideContext?.readTree).toBeNull();
+});
+
+it('requires the actual read pin and never substitutes the session base', async () => {
+  const model = vi.fn<CallModel>().mockResolvedValue(answer());
+  const { workspaces, sessionId, copy, addChanges, baseTree } = await fixture(model);
+  const generate = () => workspaces.generateReviewGuide(sessionId, { scope: 'since_read' });
+  await addChanges();
+  await expect(generate()).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+  await workspaces.markReviewed(sessionId);
+  await writeFile(join(copy, 'route.ts'), 'edited\nsecond\n');
+  await gitText(copy, ['update-ref', `refs/corral/${sessionId}/reviewed`, baseTree]);
+  await expect(generate()).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+  expect((await workspaces.proofBrief(sessionId)).guideContext?.sinceRead).toBeUndefined();
+  expect(model).not.toHaveBeenCalled();
+});
+
+it('discards a late since-read answer after marking read without invalidating the full guide', async () => {
+  const started = new Gate();
+  const release = new Gate();
+  const model = vi
+    .fn<CallModel>()
+    .mockImplementationOnce(async () => {
+      started.open();
+      await release.wait();
+      return answer('Late');
+    })
+    .mockResolvedValue(answer());
+  const { workspaces, sessionId, copy, addChanges } = await fixture(model);
+  await addChanges();
+  await workspaces.markReviewed(sessionId);
+  await writeFile(join(copy, 'route.ts'), 'edited\nsecond\n');
+  const pending = workspaces.generateReviewGuide(sessionId, { scope: 'since_read' });
+  try {
+    await Promise.race([started.wait(), pending]);
+    await workspaces.markReviewed(sessionId);
+    release.open();
+    await expect(pending).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+    const full = await workspaces.generateReviewGuide(sessionId);
+    await workspaces.markReviewed(sessionId);
+    expect((await workspaces.proofBrief(sessionId)).reviewGuide).toEqual(full);
+  } finally {
+    release.open();
   }
 });

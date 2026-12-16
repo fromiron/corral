@@ -1558,6 +1558,20 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
       PRIMARY KEY(session_id, participant_id)
     ) STRICT;`,
   },
+  {
+    name: '0103_review_guide_scopes',
+    sql: `CREATE TABLE scoped_review_guides (
+      session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+      scope_kind TEXT NOT NULL CHECK(scope_kind IN ('session','since_read')),
+      locale TEXT NOT NULL CHECK(locale IN ('en','ko')),
+      guide_json TEXT NOT NULL CHECK(json_valid(guide_json)),
+      PRIMARY KEY(session_id, scope_kind, locale)
+    ) STRICT;
+    INSERT INTO scoped_review_guides
+      SELECT session_id, 'session', 'en', guide_json FROM proof_review_guides;
+    DROP TABLE proof_review_guides;
+    ALTER TABLE scoped_review_guides RENAME TO proof_review_guides;`,
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

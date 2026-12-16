@@ -235,6 +235,23 @@ export const DiagramDiffBlock = z.strictObject({
   ),
 });
 export type DiagramDiffBlock = z.infer<typeof DiagramDiffBlock>;
+export const ReviewGuideScope = z.enum(['session', 'since_read']);
+export type ReviewGuideScope = z.infer<typeof ReviewGuideScope>;
+export const ReviewGuideLocale = z.enum(['en', 'ko']);
+export type ReviewGuideLocale = z.infer<typeof ReviewGuideLocale>;
+const BriefComparison = z.strictObject({
+  baseTree: TreeHash,
+  headTree: TreeHash,
+  copyGeneration: z.int().positive(),
+});
+export const MarkBriefRead = BriefComparison.extend({ readTree: TreeHash.nullable() });
+export type MarkBriefRead = z.infer<typeof MarkBriefRead>;
+export const ReviewGuideRequest = z.strictObject({
+  scope: ReviewGuideScope.optional(),
+  locale: ReviewGuideLocale.optional(),
+  expected: BriefComparison.optional(),
+});
+export type ReviewGuideRequest = z.infer<typeof ReviewGuideRequest>;
 export const ReviewGuideComparisonKey = z.strictObject({
   bindingId: Identifier,
   sessionId: Identifier,
@@ -286,7 +303,15 @@ export const ReviewGuideDiagram = DiagramDiffBlock.extend({
   edges: DiagramDiffBlock.shape.edges.max(40),
   fileBindings: DiagramDiffBlock.shape.fileBindings.max(32),
 });
+export const ReviewGuideSummary = z.object({
+  summary: z.string().trim().min(1).max(800).optional(),
+  highlights: z.array(z.string().trim().min(1).max(300)).max(6).optional(),
+  reviewPoints: z.array(z.string().trim().min(1).max(300)).max(6).optional(),
+});
 const ReviewGuide = {
+  ...ReviewGuideSummary.shape,
+  scope: ReviewGuideScope.optional(),
+  locale: ReviewGuideLocale.optional(),
   guideId: Identifier,
   comparison: ReviewGuideComparisonKey,
   provenance: ReviewGuideProvenance,
@@ -382,12 +407,27 @@ export const ProofBriefView = z.strictObject({
     z.discriminatedUnion('kind', [DataChartBlock, MetricCompareBlock, DiagramDiffBlock]),
   ),
   reviewGuide: ReviewGuideView.nullable().optional(),
+  guideContext: z
+    .strictObject({
+      copyGeneration: z.int().positive(),
+      totalFiles: z.int().nonnegative().nullable(),
+      readTree: TreeHash.nullable(),
+      sinceRead: z
+        .strictObject({
+          baseTree: TreeHash,
+          totalFiles: z.int().positive(),
+          reviewGuide: ReviewGuideView.nullable(),
+        })
+        .optional(),
+    })
+    .optional(),
 });
 export type ProofBriefView = z.infer<typeof ProofBriefView>;
 export const PublicProofBriefView = ProofBriefView.omit({
   authProfiles: true,
   criteriaSource: true,
   reviewGuide: true,
+  guideContext: true,
   reviewComparison: true,
 }).refine(
   ({ visualCompare }) =>

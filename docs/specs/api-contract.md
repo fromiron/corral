@@ -202,7 +202,7 @@ Studio는 시작할 때 `GET /session`으로 확인한 CSRF 값을 같은 서버
 | POST /sessions/:id/checkpoints/restore | `RestoreCheckpoint`: operationId·checkpointId·manifestHash·expectedTree | 복원 전 체크포인트를 남기고 되돌린 `CheckpointRestore` receipt(applying·applied·partial·uncertain·refused). 같은 operationId·본문은 기존 receipt, 다른 본문이나 지금 tree가 expectedTree와 다르면 409 `REVISION_CONFLICT`. [사본 관문](#3-오류)을 거친다 |
 | POST /sessions/:id/hunks/preview | `HunkRequest`: from·to tree·path | `HunkSet`: patchHash와 hunk의 id·patch. 파일을 바꾸지 않는다 |
 | POST /sessions/:id/hunks/plan | `HunkPlanRequest`: 미리보기의 것 + planId·patchHash·hunkIds(1–200)·action(`apply_original`·`revert_working_copy`) | 고른 hunk를 담은 체크포인트(kind `hunk_proposal`)를 만들고 `checkpoints/restore`로 적용할 `CheckpointRestorePlan`. 같은 planId에 다른 내용은 409 `REVISION_CONFLICT`. [사본 관문](#3-오류)을 거친다 |
-| POST /sessions/:id/reviewed | — | 지금 사본 전체를 읽음 기록으로 남김("읽음 기록 이후" 범위의 기준). 파일 검토·승인 아님 |
+| POST /sessions/:id/reviewed | 브리프에서는 `{baseTree, headTree, copyGeneration, readTree}`, 기존 메뉴 요청은 본문 생략 가능 | 지금 사본 전체를 읽음 기록으로 남김("읽음 기록 이후" 범위의 기준). 브리프에서 본 사본 세대·전체 비교·직전 읽음 기록이 달라졌거나 쓰기 실행이 있으면 409. 파일 검토·승인과 별개 |
 | GET·POST /sessions/:id/shared-config · /trust · /revoke | GET 검토, POST `{expectedHash}` 또는 취소. `armId`로 실행 사본 선택 | [실행 내용](features/repo-config.md#execution-content-and-scope). 받아들이기는 묻지 않는 선택 동작 |
 | GET /runs/:runId/registered-executions | 실행한 등록 명령과 거절한 실행의 로컬 기록 | [실행 근거](features/repo-config.md#execution-record) |
 | GET·POST /sessions/:id/verifications | POST `{commandId, operationId?}` | 검증 명령 실행(202)과 결과 목록. `stale`은 실행 tree가 현재 사본과 다름, `configChanged`는 그 검사의 등록 명령 정의가 지금과 다르거나 삭제됨(다른 검사 변경은 제외) |
