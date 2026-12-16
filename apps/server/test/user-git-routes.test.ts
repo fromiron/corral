@@ -1245,6 +1245,7 @@ it('merges the observed head and leaves branch deletion, which needs this copyâ€
     {
       clock: new FakeClock(),
       gh: async (args) => {
+        if (args[1] === 'user') return { code: 0, stdout: 'viewer' };
         if (args[1] === 'list' && args.includes('--base'))
           return { code: 0, stdout: JSON.stringify(children ? [{ number: 19 }] : []) };
         if (args[1] === 'list' || (args[1] === 'view' && args[0] === 'pr')) {
@@ -1463,6 +1464,7 @@ it('offers a merge with no checks and without this copyâ€™s push, and none while
     {
       clock: new FakeClock(),
       gh: async (args) => {
+        if (args[1] === 'user') return { code: 0, stdout: 'viewer' };
         if (args[1] === 'list') return { code: 0, stdout: JSON.stringify([pr()]) };
         if (args[1] === 'view' && args[0] === 'pr')
           return { code: 0, stdout: JSON.stringify(pr()) };

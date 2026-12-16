@@ -290,6 +290,39 @@ describe('SQLite database', () => {
     db.close();
   });
 
+  it('keeps unbound legacy PR body state separate from same-number repositories', async () => {
+    const file = tempFile();
+    const step = MIGRATIONS.findIndex((m) => m.name === '0104_conversation_completions') + 1;
+    const old = trackDatabase(new Database(file));
+    for (const migration of MIGRATIONS.slice(0, step)) {
+      old.exec(migration.sql);
+      migration.data?.(old);
+    }
+    old.pragma(`user_version = ${step}`);
+    const created = await repository(old).createSession({ projectId: 'default', title: 'Author' });
+    if (!created.ok) throw new Error(created.error);
+    const id = created.session.sessionId;
+    old
+      .prepare(
+        "INSERT INTO pull_request_body_writes(session_id,number,head_sha,state,updated_at) VALUES(?,1,'head','section_removed','now')",
+      )
+      .run(id);
+    old.close();
+    const upgraded = openDatabase(file);
+    expect(upgraded.prepare('SELECT * FROM pull_request_body_writes').get()).toMatchObject({
+      repository: '',
+      state: 'section_removed',
+    });
+    for (const repo of ['one/widgets', 'two/widgets'])
+      upgraded
+        .prepare(
+          "INSERT INTO pull_request_body_writes(session_id,repository,number,head_sha,state,updated_at) VALUES(?,?,1,'head','written','now')",
+        )
+        .run(id, repo);
+    expect(upgraded.prepare('SELECT * FROM pull_request_body_writes').all()).toHaveLength(3);
+    upgraded.close();
+  });
+
   it('upgrades read boundaries across old syntheses, invalid reports and intermediate replies', async () => {
     const file = tempFile();
     const step = MIGRATIONS.findIndex((m) => m.name === '0104_conversation_completions');

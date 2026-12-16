@@ -109,7 +109,14 @@ async function setup() {
     act(async () =>
       root.render(
         <IntlProvider locale="en" messages={messages}>
-          <PullRequestSettlement sessionId="s" view={v} onChanged={changed} />
+          <PullRequestSettlement
+            sessionId="s"
+            copyGeneration={
+              v.kind === 'open' ? v.mergeTarget?.copyGeneration : target.copyGeneration
+            }
+            view={v}
+            onChanged={changed}
+          />
         </IntlProvider>,
       ),
     );
@@ -193,3 +200,20 @@ it('deletes the branch of a PR merged on GitHub from the server-issued target wi
   expect(f.container.textContent).toContain('Remote branch deleted');
   expect(button('Delete remote branch')).toBeUndefined();
 });
+
+it.each([{ repository: 'other/widget' }, { copyGeneration: 3 }])(
+  'does not reuse merged receipts when the target changes %j',
+  async (patch) => {
+    const f = await setup();
+    await click('Merge PR');
+    await click('Merge', dialog()!);
+    const next = { ...target, ...patch };
+    await f.render({
+      ...view(next),
+      pr: { ...summary, url: 'https://github.com/' + next.repository + '/pull/71' },
+    } as PullRequestView);
+    expect(f.container.textContent).not.toContain(mergeCommit.slice(0, 7));
+    expect(button('Delete remote branch')).toBeUndefined();
+    expect(button('Merge PR')).toBeDefined();
+  },
+);

@@ -138,7 +138,9 @@ it('gives each row one action: its linked session, a review to open, or GitHub f
   ]);
   const f = await render({ listProjectPullRequests: vi.fn(async () => list) });
   const linked = f.row(1)?.querySelector('a');
-  expect(linked?.getAttribute('href')).toBe('/sessions/session_9');
+  expect(linked?.getAttribute('href')).toBe(
+    '/sessions/session_9?panel=pr&repository=acme%2Fwidgets&pr=1',
+  );
   expect(linked?.getAttribute('aria-label')).toBe('Open session: Review the parser');
   expect(f.row(1)?.querySelectorAll('button, a')).toHaveLength(1);
   expect(linked?.textContent).toContain('Review the parser');
@@ -195,11 +197,17 @@ it('makes each same-repo row one native link or button with title and badges ins
   expect(fork?.querySelector('a')?.textContent?.trim()).toBe('View on GitHub');
 });
 
-it('opens a review once and goes to its Changes brief, and says why on that row when it cannot', async () => {
+it('opens a review once and goes to its PR brief, and says why on that row when it cannot', async () => {
   const createPrReviewSession = vi
     .fn()
     .mockRejectedValueOnce(new ApiError(404, 'TARGET_NOT_FOUND', 'pull request not found'))
-    .mockResolvedValueOnce({ session: { sessionId: 'session_new' }, created: true });
+    .mockResolvedValueOnce({
+      session: {
+        sessionId: 'session_new',
+        reviewPrOrigin: { repository: 'acme/widgets', number: 7 },
+      },
+      created: true,
+    });
   const f = await render({
     listProjectPullRequests: vi.fn(async () => ready('all', [item(7), item(8)])),
     createPrReviewSession,
@@ -216,10 +224,15 @@ it('opens a review once and goes to its Changes brief, and says why on that row 
   expect(createPrReviewSession).toHaveBeenCalledTimes(2);
   expect(createPrReviewSession).toHaveBeenLastCalledWith(
     'alpha',
-    expect.objectContaining({ number: 7 }),
+    expect.objectContaining({ number: 7, expectedRepository: 'acme/widgets' }),
   );
   expect(f.router.state.location.pathname).toBe('/sessions/session_new');
-  expect(f.router.state.location.search).toEqual({ panel: 'changes', brief: true });
+  expect(f.router.state.location.search).toEqual({
+    panel: 'pr',
+    repository: 'acme/widgets',
+    pr: 7,
+    prView: 'brief',
+  });
 });
 
 it('reads the new filter when it changes and never shows one filter’s rows under another', async () => {

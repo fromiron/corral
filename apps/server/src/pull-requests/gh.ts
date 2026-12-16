@@ -1,6 +1,11 @@
 import { spawn } from 'node:child_process';
 
-export type GhResult = { code: number | 'missing' | 'timeout'; stdout: string; stderr?: string };
+export type GhResult = {
+  code: number | 'missing' | 'timeout';
+  stdout: string;
+  stderr?: string;
+  truncated?: true;
+};
 export type GhRunner = (args: string[], input?: string) => Promise<GhResult>;
 
 export function isGhSignedOut(result: GhResult) {
@@ -42,7 +47,13 @@ export function parseGitHubRemote(url: string): { owner: string; name: string } 
     : null;
 }
 
-const OUTPUT_LIMIT = 4 * 1024 * 1024;
+export class GhOutputLimit extends Error {
+  constructor() {
+    super('GitHub output exceeded the 4 MiB read limit.');
+  }
+}
+
+export const OUTPUT_LIMIT = 4 * 1024 * 1024;
 
 export function ghRunner(options: { cwd: string; timeoutMs?: number }): GhRunner {
   return (args, input) =>
@@ -61,6 +72,7 @@ export function ghRunner(options: { cwd: string; timeoutMs?: number }): GhRunner
       });
       child.stdin.on('error', () => {});
       child.stdin.end(input);
+      let bytes = 0;
       let stdout = '';
       let stderr = '';
       let settled = false;
@@ -75,7 +87,11 @@ export function ghRunner(options: { cwd: string; timeoutMs?: number }): GhRunner
         finish({ code: 'timeout', stdout, stderr });
       }, options.timeoutMs ?? 30_000);
       child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
-        if (stdout.length < OUTPUT_LIMIT) stdout += chunk;
+        bytes += Buffer.byteLength(chunk);
+        if (bytes > OUTPUT_LIMIT) {
+          child.kill('SIGKILL');
+          finish({ code: 1, stdout: '', stderr: 'gh output exceeds 4 MiB', truncated: true });
+        } else stdout += chunk;
       });
       child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
         if (stderr.length < 64 * 1024) stderr += chunk;

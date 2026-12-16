@@ -31,6 +31,7 @@ describe('the panel tabs (탭)', () => {
       artifacts: 'artifacts',
       plan: 'plan',
       browser: 'browser',
+      pr: 'pr',
     });
   });
 
@@ -164,4 +165,14 @@ describe('the "+" list', () => {
     expect(plusTarget('changes', { runIds: [] })).toEqual({ panel: 'changes' });
     expect(plusTarget('artifacts', { runIds: ['run_1'] })).toEqual({ panel: 'artifacts' });
   });
+});
+
+it('offers only a known PR after Changes and opens that exact PR from the plus menu', () => {
+  const context = {
+    folder: true,
+    runIds: ['run_1'],
+    linkedPr: { repository: 'org/repo', number: 7 },
+  };
+  expect(plusItems(context)).toEqual(['files', 'changes', 'pr', 'run-history', 'artifacts']);
+  expect(plusTarget('pr', context)).toEqual({ panel: 'pr', repository: 'org/repo', pr: 7 });
 });

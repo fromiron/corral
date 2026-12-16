@@ -1,5 +1,10 @@
-import type { PullRequestRemarkSource } from '@corral/contracts';
+import type {
+  PullRequestRemarkSource,
+  PullRequestTimeline,
+  PullRequestTimelineQuery,
+} from '@corral/contracts';
 import { z } from 'zod';
+import { WorkspaceError } from '../files/service.ts';
 import type { GhRunner } from './gh.ts';
 
 const fields = 'id body url isMinimized lastEditedAt author { login }';
@@ -185,4 +190,149 @@ export function isReviewAcknowledgement(remark: Remark) {
       remark.body.slice(0, 1000),
     )
   );
+}
+
+const timelineQuery = `query($owner:String!,$name:String!,$number:Int!,
+ $commentsAfter:String,$reviewsAfter:String,$threadsAfter:String,$repliesAfter:String,
+ $withComments:Boolean!,$withReviews:Boolean!,$withThreads:Boolean!) {
+ viewer { id } repository(owner:$owner,name:$name) { nameWithOwner pullRequest(number:$number) {
+ number headRefOid baseRefOid
+ comments(first:40,after:$commentsAfter) @include(if:$withComments) { ${comments} }
+ reviews(first:40,after:$reviewsAfter) @include(if:$withReviews) {
+ nodes { ${fields} submittedAt state } ${pageInfo} }
+ reviewThreads(first:1,after:$threadsAfter) @include(if:$withThreads) {
+ nodes { id path line originalLine comments(first:20,after:$repliesAfter) { ${comments} } } ${pageInfo} }
+ } }
+}`;
+const timelinePage = z.object({
+  viewer: z.object({ id: z.string() }),
+  repository: z.object({
+    nameWithOwner: z.string(),
+    pullRequest: z.object({
+      number: z.int(),
+      headRefOid: z.string(),
+      baseRefOid: z.string(),
+      comments: commentPage.optional(),
+      reviews: connection(review).optional(),
+      reviewThreads: connection(
+        z.object({
+          id: z.string(),
+          path: z.string(),
+          line: z.number().nullable(),
+          originalLine: z.number().nullish(),
+          comments: commentPage,
+        }),
+      ).optional(),
+    }),
+  }),
+});
+const position = z.string().max(750).nullable().optional();
+const timelineCursor = z.strictObject({
+  commentsAfter: position,
+  reviewsAfter: position,
+  threadsAfter: position,
+  repliesAfter: position,
+  thread: position,
+});
+function decodeCursor(encoded?: string): z.infer<typeof timelineCursor> {
+  if (!encoded) return {};
+  try {
+    return timelineCursor.parse(JSON.parse(Buffer.from(encoded, 'base64url').toString()));
+  } catch {
+    throw new WorkspaceError('SCHEMA_INVALID', 'Invalid timeline cursor');
+  }
+}
+export async function readTimeline(
+  gh: GhRunner,
+  input: PullRequestTimelineQuery,
+  clean: (value: string) => string,
+) {
+  const [owner, name] = input.expectedRepository.split('/');
+  const cursors = decodeCursor(input.cursor);
+  const args = ['-f', 'owner=' + owner, '-f', 'name=' + name, '-F', 'number=' + input.number];
+  for (const [key, value] of Object.entries(cursors))
+    if (value && key !== 'thread') args.push('-f', key + '=' + value);
+  for (const key of ['comments', 'reviews', 'threads'] as const)
+    args.push(
+      '-F',
+      'with' + key[0]!.toUpperCase() + key.slice(1) + '=' + (cursors[`${key}After`] !== null),
+    );
+  const result = await graph(gh, timelineQuery, args, timelinePage);
+  const pr = result.repository.pullRequest;
+  if (
+    result.viewer.id !== input.expectedViewer ||
+    result.repository.nameWithOwner.toLowerCase() !== input.expectedRepository.toLowerCase() ||
+    pr.number !== input.number ||
+    pr.headRefOid !== input.expectedHeadSha ||
+    pr.baseRefOid !== input.expectedBaseSha
+  )
+    throw new WorkspaceError('REVISION_CONFLICT', 'The discussion target changed');
+  const items: PullRequestTimeline['items'] = [];
+  type Item = PullRequestTimeline['items'][number];
+  function add(
+    kind: Item['kind'],
+    entry: z.infer<typeof note>,
+    createdAt: string,
+    meta: Partial<Item> = {},
+  ) {
+    if (entry.isMinimized) return;
+    const url = clean(entry.url);
+    items.push({
+      kind,
+      id: clean(entry.id),
+      createdAt,
+      author: entry.author ? clean(entry.author.login) : null,
+      body: clean(entry.body),
+      url: url.startsWith('https://github.com/')
+        ? url
+        : 'https://github.com/' + input.expectedRepository + '/pull/' + input.number,
+      threadId: null,
+      reviewState: null,
+      path: null,
+      line: null,
+      ...meta,
+    });
+  }
+  if (cursors.commentsAfter !== null) {
+    if (!pr.comments) throw invalid();
+    for (const item of pr.comments.nodes) if (item) add('comment', item, item.createdAt);
+    cursors.commentsAfter = next(pr.comments);
+  }
+  if (cursors.reviewsAfter !== null) {
+    if (!pr.reviews) throw invalid();
+    for (const item of pr.reviews.nodes)
+      if (item?.submittedAt)
+        add('review', item, item.submittedAt, { reviewState: clean(item.state) });
+    cursors.reviewsAfter = next(pr.reviews);
+  }
+  if (cursors.threadsAfter !== null) {
+    if (!pr.reviewThreads) throw invalid();
+    const thread = pr.reviewThreads.nodes[0];
+    if (cursors.thread && thread?.id !== cursors.thread)
+      throw new WorkspaceError('REVISION_CONFLICT', 'The review thread changed');
+    if (thread) {
+      for (const item of thread.comments.nodes)
+        if (item)
+          add('review_comment', item, item.createdAt, {
+            threadId: clean(thread.id),
+            path: clean(thread.path),
+            line: thread.line ?? thread.originalLine ?? null,
+          });
+    }
+    cursors.repliesAfter = thread ? next(thread.comments) : null;
+    cursors.thread = cursors.repliesAfter && thread ? thread.id : null;
+    if (!cursors.repliesAfter) cursors.threadsAfter = next(pr.reviewThreads);
+  }
+  const more =
+    cursors.commentsAfter !== null ||
+    cursors.reviewsAfter !== null ||
+    cursors.threadsAfter !== null;
+  const nextCursor = more ? Buffer.from(JSON.stringify(cursors)).toString('base64url') : null;
+  if (nextCursor && nextCursor === input.cursor) throw invalid();
+  return {
+    items: items.sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+    nextCursor,
+    truncated: more,
+    reason: more ? 'more_items' : null,
+  };
 }

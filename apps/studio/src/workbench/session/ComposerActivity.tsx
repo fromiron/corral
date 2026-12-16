@@ -34,7 +34,6 @@ import type { PanelResponse } from './PendingTray.tsx';
 import { revealPendingTray, useRespondInConversation, useTrayStore } from './pendingTrayState.ts';
 import { useLineHold } from './settle.ts';
 import { type ActivityAdvisor, type ActivityRole, roleSeen, useActivity } from './useActivity.ts';
-import { useWorkView, WorkEntry } from './WorkEntry.tsx';
 
 const toMs = (value: string | null | undefined) => (value ? Date.parse(value) : undefined);
 
@@ -170,18 +169,14 @@ export function ComposerActivity({
       model.chips.includes('changes') &&
       (model.changesLabel === 'error' || model.changeFiles !== 0),
   );
-  const work = useWorkView(
-    changesTabShown ? null : sessionId,
-    `${ownActive?.runId ?? ''}\n${model?.runId ?? ''}`,
-  );
   const parts =
-    lastRun || counted || changes || work ? (
+    lastRun || counted || changes ? (
       <>
         {lastRun ? (
           // The run's place leaves with the dot after it.
           <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap @max-2xl/composer-surface:hidden">
             {lastRun}
-            {counted || changes || work ? <MetaDot /> : null}
+            {counted || changes ? <MetaDot /> : null}
           </span>
         ) : null}
         {counted ? (
@@ -203,16 +198,8 @@ export function ComposerActivity({
             </span>
           </span>
         ) : null}
-        {counted && (changes || work) ? <MetaDot /> : null}
+        {counted && changes ? <MetaDot /> : null}
         {changes && model ? <ChangesChip model={model} /> : null}
-        {changes && work ? <MetaDot /> : null}
-        {work ? (
-          <WorkEntry
-            sessionId={sessionId}
-            view={work}
-            leading={line.kind === 'none' && !lastRun && !counted && !changes}
-          />
-        ) : null}
       </>
     ) : null;
 
@@ -273,7 +260,7 @@ export function ComposerActivity({
   const closed = ((): ActivityBarLine | null => {
     switch (line.kind) {
       case 'none':
-        return work ? { glyph: null, tone: 'neutral', parts } : null;
+        return null;
       case 'disconnected':
         return {
           glyph: 'failed',

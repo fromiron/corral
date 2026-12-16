@@ -103,7 +103,14 @@ Studio는 시작할 때 `GET /session`으로 확인한 CSRF 값을 같은 서버
 | POST /sessions/:id/compare-launch | `CompareLaunchRequest` `{commandId, prompt, mode, permissionMode?, references?}`와 `modelProfiles` 또는 `choices` | 같은 요청을 시작한 형제 서브세션의 결과 `{ sides }`. `modelProfiles`는 Pi 프로필 ID, `choices`는 ACP를 함께 선택할 수 있는 `AutoModelChoice`의 배열이다. 선택은 둘 이상이고 `sides`는 같은 순서다. 참조·시작·재전송은 [실행 비교](features/compare.md#계약)를 따른다. |
 | GET /sessions/:id/attempt-groups | — | 그 세션이 부모이거나 구성원인 시도 묶음 `AttemptGroup[]`. 읽을 때 계산하며 아무것도 쓰지 않는다. 세션이 없으면 `TARGET_NOT_FOUND`. [실행 비교](features/compare.md#계약) |
 | GET /sessions/:id/parent-merge | — | 서브세션의 브랜치를 부모에 합칠 때 들어갈 것의 읽기 전용 요약 `{parentSessionId, branch, commits, parentPaddock}`. 부모가 없으면 `TARGET_NOT_FOUND`. [서브세션](features/sub-sessions.md#계약) |
-| GET /sessions/:id/pull-request | 질의 `remote=1`(GitHub도 읽기) | `PullRequestView`: 세션 워크트리 브랜치의 PR과 열 수 있는 행동. [풀 리퀘스트](features/pull-requests.md#계약) |
+| GET /sessions/:id/pull-request | 질의 `remote=1`(GitHub도 읽기) 또는 `passive=1`(수동 읽기) | `PullRequestView`: 세션 워크트리 브랜치의 PR과 열 수 있는 행동. [풀 리퀘스트](features/pull-requests.md#계약) |
+| GET /sessions/:id/pull-request/detail | `expectedRepository`, `number` | [PR 상세와 본문 동기화 상태](features/pull-requests.md#상세-조회) |
+| GET /sessions/:id/pull-request/timeline | [PR과 페이지](features/pull-requests.md#상세-조회) | 리뷰와 댓글 스레드 |
+| GET /sessions/:id/pull-request/diff | [PR과 페이지·파일](features/pull-requests.md#상세-조회) | 변경 파일 목록 또는 선택한 파일의 비교 |
+| POST /sessions/:id/pull-request/evidence-block | `{number}` | [본문에 증거 절 넣기](features/pull-requests.md#본문-동기화) |
+| POST /sessions/:id/pull-request/evidence-block/refresh | [갱신 대상과 작업 ID](features/pull-requests.md#본문-동기화) | 기존 블록 갱신 결과와 동기화 상태·사유 |
+| POST /sessions/:id/pull-request/merge | `{operationId, target}` | [세션 PR 병합](features/pull-requests.md#세션-pr-병합) |
+| POST /sessions/:id/pull-request/delete-branch | `{operationId, target}` | [병합한 PR의 원격 브랜치 삭제](features/pull-requests.md#세션-pr-병합) |
 | POST /sessions/:id/pull-request/draft | `{operationId, base?}` | PR 제목·본문 초안 `{title, body, head, base, repository, mergeBase, source}`. 모델 요청은 같은 작업 ID로 한 번만. [풀 리퀘스트](features/pull-requests.md#계약) |
 | POST /sessions/:id/pull-request | `{operationId, title, body, head, base, repository, mergeBase}` | `gh pr create`로 PR을 연다. 열린 PR이 이미 있으면 그것을 돌려준다. [풀 리퀘스트](features/pull-requests.md#계약) |
 | POST /sessions/:id/pull-request/push-check | `{head, base, repository, mergeBase}` | push 전에 초안의 비교가 아직 맞는지 확인한다. 아무것도 쓰지 않는다. [풀 리퀘스트](features/pull-requests.md#계약) |

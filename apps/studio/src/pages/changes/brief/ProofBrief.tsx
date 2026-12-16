@@ -395,7 +395,9 @@ export function ProofBriefPanel({
   frame = 'panel',
   readOnly = false,
   prRefresh,
+  fileLink,
 }: {
+  fileLink?: (path: string) => ReactElement;
   session: WorkSession;
   shown?: boolean;
   copyChanged?: string | undefined;
@@ -572,13 +574,16 @@ export function ProofBriefPanel({
           files={loaded?.files}
           workingHead={loaded?.workingHead}
           application={application.state === 'ready' ? application.value : null}
-          fileLink={(path) => (
-            <Link
-              to="/sessions/$sessionId"
-              params={{ sessionId: session.sessionId }}
-              search={reviewSessionSearch({ scope: 'session', file: path })}
-            />
-          )}
+          fileLink={
+            fileLink ??
+            ((path) => (
+              <Link
+                to="/sessions/$sessionId"
+                params={{ sessionId: session.sessionId }}
+                search={reviewSessionSearch({ scope: 'session', file: path })}
+              />
+            ))
+          }
           anchor={shown && desk && current ? anchor : null}
           imageUrl={(captureId) =>
             workspaces?.proofCaptureImageUrl(session.sessionId, captureId) ?? ''

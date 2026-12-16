@@ -150,6 +150,8 @@ export function tabOf(tab: PanelTab): PanelTab {
           }
         : { kind: 'document', source, path };
     }
+    case 'pr':
+      return { kind: 'pr', repository: tab.repository.toLowerCase(), number: tab.number };
     case 'graph':
       return { kind: 'graph', corralId: tab.corralId };
     case 'tools':
@@ -339,7 +341,9 @@ export function runTabHeadRun(state: PanelState): string | null {
 
 function byAddress(room: boolean, requested?: SessionSearch): Presentation {
   if (room) return 'beside';
-  return requested?.panel === 'changes' && requested.review ? 'drawer' : 'withdrawn';
+  return requested?.panel === 'pr' || (requested?.panel === 'changes' && requested.review)
+    ? 'drawer'
+    : 'withdrawn';
 }
 
 // An opening action on this screen, or an in-app link carrying `panel`.
@@ -787,6 +791,22 @@ function touched(state: PanelState, event: PanelEvent): PanelState {
 // is seen.
 function settle(state: PanelState, ctx: PanelContext): PanelState {
   let next = ctx.runIds !== null ? answered(state, ctx.runIds, ctx) : state;
+  if (
+    ctx.originRepository !== undefined &&
+    next.tabs.some(
+      (tab) => tab.kind === 'pr' && tab.repository !== ctx.originRepository?.toLowerCase(),
+    )
+  ) {
+    const tabs = next.tabs.filter(
+      (tab) => tab.kind !== 'pr' || tab.repository === ctx.originRepository?.toLowerCase(),
+    );
+    const selected = tabs.some((t) => tabKey(t) === next.selected)
+      ? next.selected
+      : tabs[0]
+        ? tabKey(tabs[0])
+        : null;
+    next = { ...next, tabs, selected, presentation: selected ? next.presentation : 'closed' };
+  }
   if (ctx.terminalIds) next = terminalsAnswered(next, ctx.terminalIds);
   if (ctx.corralIds) next = graphsAnswered(next, ctx.corralIds);
   if (ctx.leaseIds) next = leasesAnswered(next, ctx.leaseIds);

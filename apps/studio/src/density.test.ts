@@ -46,6 +46,18 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/workbench/PullRequestLineage.tsx',
     'apps/studio/src/pages/changes/ComparisonSearch.tsx',
   ],
+  pullRequests: [
+    'apps/studio/src/workbench/pr/PullRequestPanel.tsx',
+    'apps/studio/src/workbench/pr/PullRequestPanelHeader.tsx',
+    'apps/studio/src/workbench/pr/PullRequestBriefSyncBar.tsx',
+    'apps/studio/src/workbench/pr/PullRequestSummaryTab.tsx',
+    'apps/studio/src/workbench/pr/PullRequestTimelineTab.tsx',
+    'apps/studio/src/workbench/pr/PullRequestCodeTab.tsx',
+    'apps/studio/src/workbench/pr/PullRequestPatchView.tsx',
+    'apps/studio/src/workbench/pr/PullRequestChecksPopover.tsx',
+    'apps/studio/src/workbench/pr/PullRequestMetadata.tsx',
+    'apps/studio/src/workbench/pr/ReadError.tsx',
+  ],
   files: [
     'apps/studio/src/workbench/FilePanel.tsx',
     'apps/studio/src/workbench/FileTree.tsx',

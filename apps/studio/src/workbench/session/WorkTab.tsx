@@ -8,7 +8,7 @@ import {
 import { type AnswerAsRequest, Button, cn, fontWeights, useSize } from '@corral/react/components';
 import { ArrowLeft } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useBinding } from '../../pages/FilesViews.tsx';
 import { sessionRoute } from '../../router.tsx';
@@ -78,6 +78,7 @@ export function WorkTab({
   conversationInoperable = false,
   onChange,
   sessionReads = NO_READS,
+  aside,
   runsListed = true,
   reference,
   onReferenceUsed,
@@ -86,6 +87,7 @@ export function WorkTab({
   onRunStarted,
   seenAtEntry,
 }: {
+  aside?: ReactNode;
   branch?: ConversationBranchDraft | null | undefined;
   session: WorkSession;
   seenAtEntry?: SeenMemory | null;
@@ -242,6 +244,7 @@ export function WorkTab({
         value={{ canOpen: canOpenDelegation, focus: returning, message: currentSearch.message }}
       >
         <ChatView
+          aside={aside}
           centerEmpty={!branch}
           head={
             session.goal ? (

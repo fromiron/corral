@@ -16,23 +16,45 @@ import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { shortHash } from './automation.ts';
-import { type PrAction, usePullRequestSettlement } from './pullRequestSettlementData.ts';
+import {
+  type PrAction,
+  pullRepository,
+  usePullRequestSettlement,
+} from './pullRequestSettlementData.ts';
 
 export function PullRequestSettlement({
   sessionId,
   view,
+  copyGeneration,
+  hideCopy,
   onChanged,
 }: {
   sessionId: string;
   view: PullRequestView;
+  copyGeneration?: number | undefined;
+  hideCopy?: boolean;
   onChanged(): void;
 }) {
   const { workspaceId } = useServices();
   const summary = view.kind === 'open' ? view.pr : view.kind === 'none' ? view.previous : null;
   if (!summary) return null;
+  const repository = pullRepository(summary.url, summary.number);
+  const offer =
+    view.kind === 'open' ? view.mergeTarget : view.kind === 'none' ? view.deleteTarget : undefined;
+  const generation = copyGeneration ?? offer?.copyGeneration;
+  const issued =
+    offer &&
+    offer.number === summary.number &&
+    offer.repository.toLowerCase() === repository &&
+    offer.copyGeneration === generation
+      ? offer
+      : undefined;
   return (
     <Actions
-      key={JSON.stringify([workspaceId, sessionId, summary.number])}
+      key={JSON.stringify([workspaceId, sessionId, summary.number, repository, generation])}
+      repository={repository}
+      generation={generation}
+      hideCopy={hideCopy}
       sessionId={sessionId}
       number={summary.number}
       url={summary.url}
@@ -41,8 +63,8 @@ export function PullRequestSettlement({
           ? { branch: summary.headRefName, commit: summary.headSha }
           : null
       }
-      target={view.kind === 'open' ? view.mergeTarget : undefined}
-      deleteTarget={view.kind === 'none' ? view.deleteTarget : undefined}
+      target={view.kind === 'open' ? issued : undefined}
+      deleteTarget={view.kind === 'none' ? issued : undefined}
       onChanged={onChanged}
     />
   );
@@ -53,6 +75,9 @@ function Actions({
   number,
   url,
   historicalHead,
+  repository,
+  generation,
+  hideCopy,
   target,
   deleteTarget,
   onChanged,
@@ -60,6 +85,9 @@ function Actions({
   sessionId: string;
   number: number;
   url: string;
+  repository: string | null;
+  generation: number | undefined;
+  hideCopy: boolean | undefined;
   historicalHead: PullRequestMergeTarget['head'] | null;
   target: PullRequestMergeTarget | undefined;
   deleteTarget: PullRequestMergeTarget | undefined;
@@ -67,21 +95,31 @@ function Actions({
 }) {
   const t = useTranslations('PullRequests.settlement'),
     pr = useTranslations('PullRequests');
-  const { record, busy, failure, run } = usePullRequestSettlement(sessionId, number, onChanged);
+  const { record, busy, failure, run } = usePullRequestSettlement(
+    sessionId,
+    number,
+    onChanged,
+    repository,
+    generation,
+  );
   const [review, setReview] = useState<{ action: PrAction; target: PullRequestMergeTarget } | null>(
     null,
   );
   const cancel = useRef<HTMLButtonElement>(null);
-  const stale =
-    review?.action === 'merge' &&
-    (!target || canonicalJson(target) !== canonicalJson(review.target));
+  const validReceipt =
+    record?.merged &&
+    historicalHead &&
+    canonicalJson(record.target.head) === canonicalJson(historicalHead);
+  const deletable = deleteTarget ?? (validReceipt ? record.target : undefined);
+  const offered = review?.action === 'merge' ? target : deletable;
+  const stale = review && (!offered || canonicalJson(offered) !== canonicalJson(review.target));
   const ref = (branch: PullRequestMergeTarget['head']) => (
     <code className="break-all" title={branch.commit}>
       {branch.branch} {shortHash(branch.commit)}
     </code>
   );
   const recordHead = record?.merged ? record.target.head : historicalHead;
-  const deletable = record?.merged ? record.target : deleteTarget;
+
   const confirm = async () => {
     if (!review || stale || busy) return;
     const v = review;
@@ -128,7 +166,7 @@ function Actions({
           {t('mergePr')}
         </Button>
       ) : null}
-      <CopyTextButton text={url} label={t('copy')} />
+      {hideCopy ? null : <CopyTextButton text={url} label={t('copy')} />}
       {failure ? (
         <span role="alert" className="text-caption text-danger">
           {failure === 'ghMissing'

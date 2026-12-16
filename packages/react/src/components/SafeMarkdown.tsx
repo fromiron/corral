@@ -208,17 +208,31 @@ export function SafeMarkdown({
   size = 'compact',
   highlight,
   proseOnly = false,
+  relativeLink,
 }: {
   text: string;
   size?: 'compact' | 'reader' | 'chat';
   highlight?: SourceRange | undefined;
   proseOnly?: boolean;
+  relativeLink?: ((path: string, children: ReactNode) => ReactNode) | undefined;
 }) {
   const t = useTranslations('Markdown');
   const reader = size === 'reader';
   // The same components every render: new ones would draw a code block, a table or a link
   // anew each time the reply renders, and a passage chosen in it would be lost.
-  const components = useMemo(() => markdownComponents(t), [t]);
+  const components = useMemo<Components>(() => {
+    const base = markdownComponents(t);
+    if (!relativeLink) return base;
+    return {
+      ...base,
+      a: ({ href, children }) =>
+        href && !SAFE_SCHEMES.test(href) ? (
+          relativeLink(href, children)
+        ) : (
+          <MessageLink href={href}>{children}</MessageLink>
+        ),
+    };
+  }, [t, relativeLink]);
   const host = useContext(AnswerHostContext);
   const parts = useMemo(
     () => (proseOnly || highlight ? null : answerParts(text)),
@@ -241,7 +255,11 @@ export function SafeMarkdown({
         skipHtml
         remarkPlugins={[remarkGfm]}
         rehypePlugins={highlight ? [highlightPassage(source, highlight)] : []}
-        urlTransform={safeUrl}
+        urlTransform={
+          relativeLink
+            ? (url, key) => (key === 'href' ? defaultUrlTransform(url) : safeUrl(url))
+            : safeUrl
+        }
         components={components}
       >
         {source}

@@ -23,6 +23,16 @@ type Dependencies = {
   sessions(id: string): Promise<WorkSession[]>;
 };
 
+export async function githubBinding(
+  deps: Pick<Dependencies, 'project' | 'projects'>,
+  projectId: string,
+  repository: string,
+) {
+  if (!(await deps.projects()).some((p) => p.projectId === projectId && !p.archivedAt)) return null;
+  const binding = await deps.project(projectId);
+  return binding?.originRepository?.toLowerCase() === repository.toLowerCase() ? binding : null;
+}
+export const activeGithubViewer = (gh: GhRunner) => gh(['api', 'user', '--jq', '.node_id']);
 const login = z.object({ login: z.string() });
 const nodes = <T extends z.ZodType>(schema: T) => z.object({ nodes: z.array(schema.nullable()) });
 const common = z.object({
@@ -256,7 +266,7 @@ export class GitHubWork {
       }
     });
     const account = readings.some((row) => row.viewer)
-      ? await this.deps.gh(['api', 'user', '--jq', '.node_id']).catch(() => null)
+      ? await activeGithubViewer(this.deps.gh).catch(() => null)
       : null;
     const viewer = account?.code === 0 ? account.stdout.trim() : null;
     const current = readings.length ? await this.sources() : groups;
@@ -280,14 +290,7 @@ export class GitHubWork {
   }
 
   async detail(projectId: string, input: GitHubDetailQuery) {
-    const active = async () => {
-      if (!(await this.deps.projects()).some((p) => p.projectId === projectId && !p.archivedAt))
-        return null;
-      const binding = await this.deps.project(projectId);
-      return binding?.originRepository?.toLowerCase() === input.repository.toLowerCase()
-        ? binding
-        : null;
-    };
+    const active = () => githubBinding(this.deps, projectId, input.repository);
     const binding = await active();
     if (!binding) return null;
     const [owner, name] = input.repository.split('/');
@@ -353,7 +356,7 @@ export class GitHubWork {
           ? { reviewHead: origin.headSha }
           : {}),
       }));
-    const account = await this.deps.gh(['api', 'user', '--jq', '.node_id']).catch(() => null);
+    const account = await activeGithubViewer(this.deps.gh).catch(() => null);
     if (
       account?.code !== 0 ||
       account.stdout.trim() !== viewer ||

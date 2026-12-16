@@ -14,7 +14,8 @@ import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { ShipChanges } from './ShipChanges.tsx';
-import { WorkEntry, type WorkView } from './session/WorkEntry.tsx';
+import { SessionDetailsCard } from './session/SessionDetailsCard.tsx';
+import { TopbarSlotContext } from './TopbarSlot.tsx';
 
 const f = vi.hoisted(() => ({ services: {} as object }));
 vi.mock('../services.tsx', () => ({ useServices: () => f.services }));
@@ -26,6 +27,7 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await act(async () => root.unmount());
   sessionStorage.clear();
   document.body.innerHTML = '';
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 const A = 'a'.repeat(40),
@@ -47,7 +49,7 @@ async function click(label: string) {
   await act(async () => button(label)?.click());
 }
 
-async function setup(branch = 'feature', unknown = false, insideChip = false) {
+async function setup(branch = 'feature', unknown = false, insideCard = false) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
@@ -191,6 +193,7 @@ async function setup(branch = 'feature', unknown = false, insideChip = false) {
       pullRequestDraft: draft,
       openPullRequest: open,
       pullRequest: async () => view(),
+      pullRequestPassive: async () => view(),
       projectGitAuthor: async () => ({
         source: 'git',
         author: { name: 'Pat', email: 'pat@example.test' },
@@ -198,25 +201,41 @@ async function setup(branch = 'feature', unknown = false, insideChip = false) {
       proposeCommitMessage: proposal,
     },
   };
+  let resize: (width: number) => Promise<void>;
   const mount = async () => {
     const node = document.createElement('div');
     document.body.append(node);
     const root = createRoot(node);
     roots.push(root);
-    await act(async () =>
-      root.render(
-        <IntlProvider locale="en" messages={messages}>
-          {insideChip ? (
-            <WorkEntry sessionId="session" view={view() as WorkView} />
-          ) : (
-            <ShipChanges sessionId="session" view={view()} />
-          )}
-        </IntlProvider>,
-      ),
-    );
+    resize = async (width: number) => {
+      await act(async () =>
+        root.render(
+          <IntlProvider locale="en" messages={messages}>
+            {insideCard ? (
+              <TopbarSlotContext.Provider value={{ actions: node, crumbs: null }}>
+                <SessionDetailsCard
+                  sessionId="session"
+                  projectId="project"
+                  folder="project"
+                  mode="copy"
+                  workArea={width}
+                  panelOpen={false}
+                  version=""
+                  onOpen={() => {}}
+                />
+              </TopbarSlotContext.Provider>
+            ) : (
+              <ShipChanges sessionId="session" view={view()} />
+            )}
+          </IntlProvider>,
+        ),
+      );
+    };
+    await resize(1200);
   };
   await mount();
   return {
+    resize: (width: number) => resize(width),
     gitChange,
     open,
     read,
@@ -364,12 +383,10 @@ it('continues at push after a lost commit response is confirmed by its receipt',
   expect(f.open).toHaveBeenCalledOnce();
 });
 
-it('keeps the default-branch confirmation usable from the work-chip popover', async () => {
+it('keeps the default-branch confirmation usable from the session details popover', async () => {
   const f = await setup('main', false, true);
   expect(f.gitChange).not.toHaveBeenCalled();
-  const chip = document.querySelector<HTMLButtonElement>('[data-work-entry]');
-  expect(chip).not.toBeNull();
-  await act(async () => chip?.click());
+  await click('Session details');
   await click('Commit and push');
   const dialog = [...document.querySelectorAll('[role="dialog"]')].find((node) =>
     node.querySelector('h2')?.textContent?.includes('origin/main'),
@@ -380,4 +397,29 @@ it('keeps the default-branch confirmation usable from the work-chip popover', as
   await act(async () => send?.click());
   expect(f.gitChange.mock.calls.map(([, cmd]) => cmd.kind)).toEqual(['commit', 'push']);
   expect(f.open).not.toHaveBeenCalled();
+});
+
+it('keeps the selected target and PR operation through collapse, relocation and recovery', async () => {
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(0, 0, 1400, 600),
+  );
+  const f = await setup('feature', true, true);
+  await click('Session details');
+  await selectBase('develop');
+  await f.resize(1400);
+  await click('Session details');
+  expect(button('Commit, push and open PR')).toBeUndefined();
+  await click('Session details');
+  await click('Commit, push and open PR');
+  expect(f.open.mock.calls[0]?.[1].base).toBe('develop');
+  const request = f.open.mock.calls[0]?.[1];
+  await f.resize(1200);
+  await click('Session details');
+  expect(document.body.textContent).toContain(B.slice(0, 7));
+  f.progress.pr = { ...f.progress.pr!, state: 'failed', code: 'POLICY_ERROR' };
+  await click('Check PR');
+  f.recover();
+  await click('Retry opening PR');
+  expect(f.open.mock.calls[1]?.[1]).toEqual(request);
+  expect(f.gitChange.mock.calls.map(([, c]) => c.kind)).toEqual(['commit', 'push']);
 });

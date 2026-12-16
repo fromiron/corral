@@ -1013,6 +1013,18 @@ async function bodies(
     calls,
     writer,
     dataDir: data,
+    verifyBody: async () => ({
+      body: remote.body,
+      identity: {
+        viewer: 'v',
+        copyGeneration: 1,
+        baseSha: HEAD_A,
+        headSha: remote.headRefOid,
+        mergeBase: HEAD_A,
+        baseTree: TREE_B,
+        headTree: TREE_A,
+      },
+    }),
     edits: () => calls.filter((call) => call === 'pr edit').length,
     written: () =>
       f.db
@@ -1044,6 +1056,7 @@ it('rewrites only the block on a new head and keeps the person text around it', 
   const f = await bodies({ body: `## Summary\n\nMine.\n\n${blockAt(HEAD_A)}\n\nAdded on GitHub.` });
   await f.screen(pr());
   f.writer.opened(f.sessionId, 12, {
+    repo: 'acme/widgets',
     headSha: HEAD_A,
     block: blockAt(HEAD_A),
     input: f.state.input,
@@ -1064,6 +1077,7 @@ it('writes a head at most twice, never for an unchanged input, and never because
   const f = await bodies({ body: blockAt(HEAD_A) });
   await f.screen(pr());
   f.writer.opened(f.sessionId, 12, {
+    repo: 'acme/widgets',
     headSha: HEAD_A,
     block: blockAt(HEAD_A),
     input: f.state.input,
@@ -1111,10 +1125,10 @@ it('never touches a PR without markers until the person adds the block, once and
 
   const target = f.watcher.bodyTarget(f.sessionId);
   if (!target) throw new Error('not watched');
-  expect(await f.writer.insert(f.sessionId, target)).toBe('written');
+  expect(await f.writer.insert(f.sessionId, target, f.verifyBody)).toBe('written');
   expect(f.edits()).toBe(1);
   expect(f.remote.body).toBe(`Opened on GitHub.\n\n${blockAt(HEAD_B)}`);
-  expect(await f.writer.insert(f.sessionId, target)).toBe('written');
+  expect(await f.writer.insert(f.sessionId, target, f.verifyBody)).toBe('written');
   expect(f.edits()).toBe(1);
   expect(await f.wakes()).toEqual([]);
 
@@ -1130,7 +1144,7 @@ it('never touches a PR without markers until the person adds the block, once and
   await off.again();
   const offTarget = off.watcher.bodyTarget(off.sessionId);
   if (!offTarget) throw new Error('not watched');
-  expect(await off.writer.insert(off.sessionId, offTarget)).toBe('no_markers');
+  expect(await off.writer.insert(off.sessionId, offTarget, off.verifyBody)).toBe('no_markers');
   expect(off.edits()).toBe(0);
   off.close();
   f.close();
@@ -1140,6 +1154,7 @@ it('stops for good once the markers are deleted or broken', async () => {
   const f = await bodies({ body: blockAt(HEAD_A) });
   await f.screen(pr());
   f.writer.opened(f.sessionId, 12, {
+    repo: 'acme/widgets',
     headSha: HEAD_A,
     block: blockAt(HEAD_A),
     input: f.state.input,
@@ -1156,6 +1171,7 @@ it('stops for good once the markers are deleted or broken', async () => {
   const broken = await bodies({ body: blockAt(HEAD_A) });
   await broken.screen(pr());
   broken.writer.opened(broken.sessionId, 12, {
+    repo: 'acme/widgets',
     headSha: HEAD_A,
     block: blockAt(HEAD_A),
     input: broken.state.input,
@@ -1165,7 +1181,9 @@ it('stops for good once the markers are deleted or broken', async () => {
   expect(broken.written()).toMatchObject({ state: 'section_removed' });
   const target = broken.watcher.bodyTarget(broken.sessionId);
   if (!target) throw new Error('not watched');
-  expect(await broken.writer.insert(broken.sessionId, target)).toBe('section_removed');
+  expect(await broken.writer.insert(broken.sessionId, target, broken.verifyBody)).toBe(
+    'section_removed',
+  );
   await broken.push('e'.repeat(40));
   expect(broken.edits()).toBe(0);
   expect(broken.remote.body).toBe(`${PR_BLOCK_START}\nhalf`);
@@ -1176,6 +1194,7 @@ it('records a denied body edit without a retry on that head, a card or a wake', 
   const f = await bodies({ body: blockAt(HEAD_A) });
   await f.screen(pr());
   f.writer.opened(f.sessionId, 12, {
+    repo: 'acme/widgets',
     headSha: HEAD_A,
     block: blockAt(HEAD_A),
     input: f.state.input,
@@ -1199,6 +1218,7 @@ it('tries a new head again after an edit that failed without a denial, the input
   const f = await bodies({ body: blockAt(HEAD_A) });
   await f.screen(pr());
   f.writer.opened(f.sessionId, 12, {
+    repo: 'acme/widgets',
     headSha: HEAD_A,
     block: blockAt(HEAD_A),
     input: f.state.input,
@@ -1228,6 +1248,7 @@ it('makes no automatic edit where a workflow reruns on an edited pull request', 
   });
   await f.screen(pr());
   f.writer.opened(f.sessionId, 12, {
+    repo: 'acme/widgets',
     headSha: HEAD_A,
     block: blockAt(HEAD_A),
     input: f.state.input,
@@ -1244,6 +1265,7 @@ it('still writes the block when the evidence report cannot be uploaded', async (
   const f = await bodies({ body: blockAt(HEAD_A) });
   await f.screen(pr());
   f.writer.opened(f.sessionId, 12, {
+    repo: 'acme/widgets',
     headSha: HEAD_A,
     block: blockAt(HEAD_A),
     input: f.state.input,

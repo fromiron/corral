@@ -4,8 +4,10 @@ import type { PullRequestView } from '@corral/contracts';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
+import { TopbarSlotContext } from '../TopbarSlot.tsx';
+import { SessionListUpdates } from '../useConversationSignals.ts';
 import { WORKSPACE_CHANGED } from '../workspaceEvents.ts';
-import { useWorkView, WorkEntry } from './WorkEntry.tsx';
+import { SessionDetailsCard } from './SessionDetailsCard.tsx';
 
 Element.prototype.getAnimations ??= () => [];
 const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
@@ -13,6 +15,7 @@ vi.mock('use-intl', () => {
   const say = (namespace: string) => (key: string, values?: Record<string, unknown>) =>
     values ? `${namespace}.${key}(${Object.values(values).join(',')})` : `${namespace}.${key}`;
   return {
+    useLocale: () => 'en',
     useTranslations: (namespace: string) =>
       Object.assign(say(namespace), {
         rich: (key: string, values: Record<string, unknown>) =>
@@ -28,8 +31,16 @@ vi.mock('use-intl', () => {
 });
 vi.mock('../../services.tsx', () => ({ useServices: () => fixture.services }));
 vi.mock('@tanstack/react-router', () => ({
-  Link: ({ children, search }: { children?: React.ReactNode; search?: unknown }) => (
-    <a href="/" data-search={JSON.stringify(search)}>
+  Link: ({
+    children,
+    search,
+    params,
+  }: {
+    children?: React.ReactNode;
+    search?: unknown;
+    params?: { sessionId: string };
+  }) => (
+    <a href={params?.sessionId ?? '/'} data-search={JSON.stringify(search)}>
       {children}
     </a>
   ),
@@ -38,6 +49,7 @@ vi.mock('@tanstack/react-router', () => ({
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 const settle = async () => {
@@ -67,12 +79,11 @@ const open: PullRequestView = {
   ...seen,
 };
 
-function Harness() {
-  const view = useWorkView('s1', '');
-  return view ? <WorkEntry sessionId="s1" view={view} /> : null;
-}
-
-async function render(view: PullRequestView, extra: Record<string, unknown> = {}) {
+async function render(
+  view: PullRequestView,
+  extra: Record<string, unknown> = {},
+  { mode = 'copy', childCount = 1 }: { mode?: 'copy' | 'direct'; childCount?: number } = {},
+) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
@@ -89,45 +100,92 @@ async function render(view: PullRequestView, extra: Record<string, unknown> = {}
     await act(async () => root.unmount());
     container.remove();
   });
-  await act(async () => root.render(<Harness />));
+  const onOpen = vi.fn();
+  const draw = async (width: number) => {
+    await act(async () =>
+      root.render(
+        <TopbarSlotContext.Provider value={{ actions: container, crumbs: null }}>
+          <SessionListUpdates.Provider
+            value={{
+              sessions: [
+                { sessionId: 'parent', title: 'Parent conversation' },
+                ...Array.from({ length: childCount }, (_, index) => ({
+                  sessionId: index ? `child-${index}` : 'child',
+                  hasContent: true,
+                  parentSessionId: 's1',
+                  title: `Child conversation ${index + 1}`,
+                })),
+              ] as never,
+              runs: [{ sessionId: 'child', status: 'running' }] as never,
+            }}
+          >
+            <SessionDetailsCard
+              sessionId="s1"
+              projectId="p1"
+              folder="widgets"
+              mode={mode}
+              workArea={width}
+              panelOpen={false}
+              version=""
+              onOpen={onOpen}
+            />
+          </SessionListUpdates.Provider>
+        </TopbarSlotContext.Provider>,
+      ),
+    );
+    await settle();
+  };
+  await draw(1200);
   await settle();
-  const chip = () => container.querySelector<HTMLButtonElement>('[data-work-entry]');
+  const trigger = () =>
+    container.querySelector<HTMLButtonElement>('[aria-label="SessionDetails.title"]');
+  const card = () => document.querySelector<HTMLElement>('[data-session-details]');
   const button = (label: string) =>
     [...document.querySelectorAll<HTMLButtonElement>('button')].find(
       (node) => node.textContent === label,
     );
   const reveal = async () => {
-    await act(async () => chip()?.click());
+    await act(async () => trigger()?.click());
     await settle();
   };
-  return { container, chip, button, reveal, pullRequestPassive, pullRequest };
+  return {
+    container,
+    card,
+    trigger,
+    draw,
+    onOpen,
+    button,
+    reveal,
+    pullRequestPassive,
+    pullRequest,
+  };
 }
 
 it('reads the PR without acknowledging it and shows the branch and PR number', async () => {
   const f = await render(open);
   expect(f.pullRequestPassive.mock.calls).toEqual([['s1']]);
   expect(f.pullRequest).not.toHaveBeenCalled();
-  expect(f.chip()?.textContent).toContain('corral/fix-abc123');
-  expect(f.chip()?.querySelector('[data-branch-tail]')?.textContent).toBe('-abc123');
-  expect(f.chip()?.textContent).toContain('#12');
-  expect(f.chip()?.hasAttribute('data-stale')).toBe(false);
+  await f.reveal();
+  expect(f.card()?.textContent).toContain('corral/fix-abc123');
+  expect(f.card()?.querySelector('[data-branch-tail]')?.textContent).toBe('-abc123');
+  expect(f.card()?.textContent).toContain('#12');
+  expect(!!f.card()?.querySelector('[data-provenance="stale"]')).toBe(false);
   await act(async () => window.dispatchEvent(new Event(WORKSPACE_CHANGED)));
   await settle();
   expect(f.pullRequestPassive).toHaveBeenCalledTimes(2);
   expect(f.pullRequest).not.toHaveBeenCalled();
 });
 
-it('marks the chip and its popover stale when the copy moved past the PR head', async () => {
+it('marks the linked PR stale when the copy moved past the PR head', async () => {
   const f = await render({ ...open, head: 'd'.repeat(40) });
-  expect(f.chip()?.hasAttribute('data-stale')).toBe(true);
-  expect(f.chip()?.textContent).toContain('Provenance.stale');
   await f.reveal();
   const stale = document.querySelector<HTMLElement>('[data-provenance="stale"]');
   expect(stale?.textContent).toContain('Provenance.stale · ccccccc → ddddddd');
-  const link = document.querySelector<HTMLAnchorElement>(
-    'a[href="https://github.com/acme/widgets/pull/12"]',
+  const pr = [...f.card()!.querySelectorAll('button')].find((b) =>
+    b.textContent?.includes('Fix the login check'),
   );
-  expect(link?.textContent).toContain('Fix the login check');
+  await act(async () => pr?.click());
+  expect(f.onOpen).toHaveBeenCalledWith({ panel: 'pr', repository: 'acme/widgets', pr: 12 });
 });
 
 const unopened: PullRequestView = {
@@ -174,12 +232,11 @@ const closed = () =>
 
 it('opens the Changes tab and the same PR dialog from its popover', async () => {
   const f = await render(unopened, { pullRequestDraft: pullRequestDraft() });
-  expect(f.chip()?.textContent).not.toContain('#');
   await f.reveal();
-  const changes = [...document.querySelectorAll<HTMLAnchorElement>('a[data-search]')].find(
-    (node) => node.textContent === 'PullRequests.work.openChanges',
-  );
-  expect(JSON.parse(changes?.dataset.search ?? '{}')).toEqual({ panel: 'changes' });
+  expect(f.card()?.textContent).not.toContain('#');
+  await act(async () => f.button('PullRequests.work.openChanges')?.click());
+  expect(f.onOpen).toHaveBeenCalledWith({ panel: 'git' });
+  await f.reveal();
   await act(async () => f.button('PullRequests.open')?.click());
   await settle();
   expect(f.button('PullRequests.dialog.open')?.disabled).toBe(true);
@@ -327,42 +384,68 @@ it('says GitHub could not be read, never that no PR is there, when the check aft
 
 it('offers a retry when the server could not read the copy’s branch at all', async () => {
   const f = await render({ kind: 'read_failed' });
-  expect(f.chip()?.hasAttribute('data-unavailable')).toBe(true);
   await f.reveal();
   expect(document.body.textContent).toContain('PullRequests.readFailed');
   f.pullRequestPassive.mockResolvedValue(open);
   await act(async () => f.button('PullRequests.retry')?.click());
   await settle();
-  expect(f.chip()?.textContent).toContain('#12');
+  expect(f.card()?.textContent).toContain('#12');
 });
 
 it('says the PR could not be read instead of keeping the last branch and PR', async () => {
   const f = await render(open);
-  expect(f.chip()?.textContent).toContain('#12');
+  await f.reveal();
+  expect(f.card()?.textContent).toContain('#12');
   f.pullRequestPassive.mockRejectedValue(new Error('offline'));
   await act(async () => window.dispatchEvent(new Event(WORKSPACE_CHANGED)));
   await settle();
-  expect(f.chip()?.hasAttribute('data-unavailable')).toBe(true);
-  expect(f.chip()?.textContent).not.toContain('corral/fix-abc123');
-  expect(f.chip()?.textContent).not.toContain('#12');
-  await f.reveal();
+  expect(f.card()?.textContent).not.toContain('corral/fix-abc123');
+  expect(f.card()?.textContent).not.toContain('#12');
   expect(document.body.textContent).toContain('PullRequests.readFailed');
   expect(document.querySelector('a[href="https://github.com/acme/widgets/pull/12"]')).toBeNull();
   f.pullRequestPassive.mockResolvedValue(open);
   await act(async () => f.button('PullRequests.retry')?.click());
   await settle();
-  expect(f.chip()?.textContent).toContain('#12');
+  expect(f.card()?.textContent).toContain('#12');
 });
 
-it('has no chip without a copy on a branch, and the branch alone when GitHub is not read', async () => {
-  expect((await render({ kind: 'hidden', reason: 'detached' })).chip()).toBeNull();
+it('omits detached branch controls and explains a missing GitHub CLI', async () => {
+  const detached = await render({ kind: 'hidden', reason: 'detached' });
+  await detached.reveal();
+  expect(detached.card()?.querySelector('[data-branch-tail]')).toBeNull();
+  await detached.reveal();
   const f = await render({ kind: 'gh_missing', branch: 'corral/fix-abc123' });
-  expect(f.chip()?.textContent).toBe('corral/fix-abc123');
   await f.reveal();
+  expect(f.card()?.textContent).toContain('corral/fix-abc123');
   expect(document.body.textContent).toContain('PullRequests.ghMissing');
 });
 
-it('shows staged shipping in the conversation work-chip popover without running it on open', async () => {
+it('skips shipping and empty sub-sessions when working directly in the project', async () => {
+  const gitStatus = vi.fn().mockRejectedValue(new Error('no worktree'));
+  const f = await render(
+    open,
+    { gitStatus, gitShipProgress: vi.fn() },
+    { mode: 'direct', childCount: 0 },
+  );
+  await f.reveal();
+  expect(f.card()?.textContent).toContain('SessionDetails.direct');
+  expect(gitStatus).not.toHaveBeenCalled();
+  expect(f.card()?.textContent).not.toContain('Git.unavailable');
+  expect(f.card()?.textContent).not.toContain('SessionDetails.children');
+});
+
+it('expands and folds the sub-session list while keeping the full count', async () => {
+  const f = await render(open, {}, { childCount: 2 });
+  await f.reveal();
+  expect(f.card()?.textContent).toContain('SessionDetails.children2');
+  expect(f.card()?.textContent).not.toContain('Child conversation 2');
+  await act(async () => f.button('SessionDetails.more')?.click());
+  expect(f.card()?.textContent).toContain('Child conversation 2');
+  await act(async () => f.button('SessionDetails.less')?.click());
+  expect(f.card()?.textContent).not.toContain('Child conversation 2');
+});
+
+it('shows staged shipping in the session details popover without running it on open', async () => {
   const target = {
     kind: 'session',
     hostId: 'host',
@@ -394,4 +477,94 @@ it('shows staged shipping in the conversation work-chip popover without running 
   await vi.waitFor(() => expect(document.body.textContent).toContain('to-ship.ts'));
   expect(f.button('Git.ship.commitPushPr')).toBeDefined();
   expect(change).not.toHaveBeenCalled();
+});
+
+it('shows the workspace, latest evidence, Git, and children only, then routes Brief to the linked PR', async () => {
+  const f = await render(open, {
+    proofBrief: async () => ({
+      overallProvenance: { kind: 'observed', tree: PR_HEAD },
+      latestVerdict: 'pass',
+      checksCompare: {
+        rows: [
+          { commandId: 'a', head: { verdict: 'pass' } },
+          { commandId: 'b', head: { verdict: 'fail' } },
+          { commandId: 'c', head: { verdict: 'fail' } },
+        ],
+      },
+      visualCompare: { pairs: [{}] },
+    }),
+    verifications: async () => [{ commandId: 'c', state: 'running', tree: PR_HEAD }],
+  });
+  await f.reveal();
+  const card = f.card()!;
+  for (const text of [
+    'widgets',
+    'SessionDetails.copy',
+    'ccccccc',
+    'SessionDetails.pass',
+    'SessionDetails.checks(1,1,1)',
+    'SessionDetails.captured',
+    'Fix the login check',
+    'PullRequests.checksPassed',
+    'Child conversation',
+  ])
+    expect(card.textContent).toContain(text);
+  expect(card.textContent).not.toContain('Parent conversation');
+  expect(
+    card.querySelector('a[href="child"] [role="img"]')?.getAttribute('aria-label'),
+  ).toBeTruthy();
+  await act(async () => card.querySelector<HTMLButtonElement>('[data-details-brief]')?.click());
+  expect(f.onOpen).toHaveBeenCalledWith({
+    panel: 'pr',
+    repository: 'acme/widgets',
+    pr: 12,
+    prView: 'brief',
+  });
+});
+
+it('routes unlinked evidence to Changes Brief and branch switching to Git', async () => {
+  const f = await render(unopened);
+  await f.reveal();
+  await act(async () =>
+    f.card()?.querySelector<HTMLButtonElement>('[data-details-brief]')?.click(),
+  );
+  expect(f.onOpen).toHaveBeenCalledWith({ panel: 'changes', brief: true });
+  await f.reveal();
+  await act(async () =>
+    f
+      .card()
+      ?.querySelector('button[aria-label="corral/fix-abc123"]')
+      ?.dispatchEvent(new MouseEvent('click', { bubbles: true })),
+  );
+  expect(f.onOpen).toHaveBeenLastCalledWith({ panel: 'git' });
+});
+
+it('returns focus to the single trigger when an inline row disappears or the popup closes', async () => {
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(0, 0, 1400, 600),
+  );
+  const f = await render(unopened);
+  await f.draw(1304);
+  expect(f.trigger()?.getAttribute('aria-expanded')).toBe('true');
+  f.card()!.querySelector('button')!.focus();
+  await f.reveal();
+  expect(f.card()).toBeNull();
+  expect(document.activeElement).toBe(f.trigger());
+  await f.reveal();
+  f.card()!.querySelector('button')!.focus();
+  await f.draw(1303);
+  expect(document.activeElement).toBe(f.trigger());
+  await f.reveal();
+  await act(async () => {
+    f.card()!.querySelector('button')!.focus();
+    document.activeElement?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    );
+  });
+  await settle();
+  expect(f.trigger()?.getAttribute('aria-expanded')).toBe('false');
+  expect(document.activeElement).toBe(f.trigger());
+  await f.draw(1304);
+  expect(f.trigger()?.getAttribute('aria-expanded')).toBe('true');
+  expect(document.activeElement).toBe(f.trigger());
 });

@@ -53,6 +53,7 @@ export * from './project-tools.ts';
 export * from './proof-auth.ts';
 export * from './proof-brief.ts';
 export * from './provider-portability.ts';
+export * from './pull-request-detail.ts';
 export * from './pull-requests.ts';
 export * from './queue-steering.ts';
 export * from './reasoning.ts';
