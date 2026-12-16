@@ -720,6 +720,8 @@ function layOut(popups: 'over' | 'far' = 'over', pageLeft = () => PLACE.left) {
       toJSON() {},
     }) as DOMRect;
   Element.prototype.getBoundingClientRect = function (this: Element) {
+    if (this instanceof HTMLElement && this.style.width === '0px' && this.style.height === '0px')
+      return box(0, 0, 0, 0);
     if (this.matches('[data-slot="browser-page"]'))
       return box(pageLeft(), PLACE.top, PLACE.width, PLACE.height);
     if (this.matches('[data-slot="side-panel-scrim"]')) return box(0, 0, 1400, 900);
@@ -1963,4 +1965,22 @@ it('discards a pending browser screenshot after leaving its conversation', async
   await act(async () => deliver());
   expect(uploadImage).not.toHaveBeenCalled();
   expect(document.querySelector('[data-attachment="screenshot.png"]')).toBeNull();
+});
+
+it('swaps a native browser page for its picture only while the session details popover overlaps it', async () => {
+  layOut();
+  const bridge = createFakeBrowserBridge();
+  bridge.stillAnswer = STILL;
+  await livePage(bridge);
+  const trigger = document.querySelector<HTMLButtonElement>('button[aria-label="Session details"]');
+  expect(bridge.callsTo('still')).toEqual([]);
+  await act(async () => trigger?.click());
+  await until(() => bridge.callsTo('freeze').length > 0);
+  expect(picture()?.getAttribute('src')).toBe(STILL.dataUrl);
+  expect(bridge.callsTo('freeze')).toEqual([['b_one', 's_1']]);
+  await keydown(document.activeElement, { key: 'Escape' });
+  await until(() => bridge.callsTo('thaw').length > 0 && !picture());
+  expect(bridge.callsTo('thaw')).toEqual([['b_one']]);
+  expect(picture()).toBeNull();
+  expect(document.activeElement).toBe(trigger);
 });

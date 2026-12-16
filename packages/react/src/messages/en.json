@@ -6170,6 +6170,30 @@
       "noTokenMatch": "No matching tokens"
     }
   },
+  "SessionDetails": {
+    "title": "Session details",
+    "workspace": "Workspace",
+    "copy": "Worktree",
+    "direct": "Direct",
+    "none": "No folder",
+    "loading": "Loading…",
+    "failed": "Folder unavailable",
+    "brief": "Brief · Checks",
+    "unobserved": "No evidence",
+    "pass": "Approved",
+    "revise": "Changes requested",
+    "inconclusive": "Inconclusive",
+    "checks": "{passed} passed · {failed} failed · {running} running",
+    "captured": "Visual capture available",
+    "noCapture": "No visual capture",
+    "briefFailed": "Could not read the brief.",
+    "git": "Git · PR",
+    "changes": "Uncommitted files · {count}{more}",
+    "push": "Push",
+    "children": "Sub-sessions",
+    "more": "Show all",
+    "less": "Show fewer"
+  },
   "SessionPanel": {
     "label": "Panel",
     "sourceFolderSuffix": "project source folder",

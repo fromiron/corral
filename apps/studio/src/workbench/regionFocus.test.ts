@@ -196,3 +196,18 @@ it('keeps F6 inside an open native dialog and ignores it once closed', () => {
   expect(cycleRegion(1, seen)).toBe(true);
   expect(focused()).toBe('row');
 });
+
+it('cycles from inline session details as part of the conversation', () => {
+  const $ = screen(
+    SESSION.replace(
+      '</section>',
+      '</section><aside data-focus-region="conversation"><button id="details">Branch</button></aside>',
+    ),
+  );
+  $('#details').focus();
+  expect(cycleRegion(1, seen)).toBe(true);
+  expect(focused()).toBe('input');
+  $('#details').focus();
+  expect(cycleRegion(-1, seen)).toBe(true);
+  expect(focused()).toBe('row');
+});

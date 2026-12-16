@@ -138,9 +138,6 @@
 .chat-timeline {
   scrollbar-gutter: stable;
 }
-/* Overview widgets float in the empty margin right of the centered conversation and
-   stay put while it scrolls; the view keeps its own layout. When that margin cannot hold them
-   they hide, and the composer's Overview button opens the same widgets. */
 [data-chat-view] {
   container: chat-view / inline-size;
   /* The conversation column is 744px with its gutters (its text 696px), over a composer as
@@ -182,25 +179,8 @@
     opacity: 1;
   }
 }
-.chat-overview {
-  position: absolute;
-  top: 0;
-  right: 0.75rem;
-  z-index: 10;
-  display: none;
-  flex-direction: column;
-  width: min(18rem, calc((100cqw - var(--chat-content-max-width)) / 2 - 1.5rem));
-  max-height: calc(100% - 12rem);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
 .session-widget-access {
   display: flex;
-}
-@container chat-view (min-width: 75rem) {
-  .chat-overview:not(:empty) {
-    display: flex;
-  }
 }
 @media (prefers-reduced-motion: reduce) {
   /* a running turn's header stays still; its ticking time still says it works. */

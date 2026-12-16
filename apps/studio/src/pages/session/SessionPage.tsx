@@ -139,6 +139,7 @@ import {
 } from '../../workbench/session/PendingTray.tsx';
 import { SessionActions } from '../../workbench/session/SessionActions.tsx';
 import { SessionChat } from '../../workbench/session/SessionChat.tsx';
+import { SessionDetailsCard } from '../../workbench/session/SessionDetailsCard.tsx';
 import { PANEL_ID_PREFIX, SessionPanelSide } from '../../workbench/session/SessionPanelSide.tsx';
 import {
   ArtifactsPanel,
@@ -516,7 +517,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
   const side = useRef<HTMLElement | null>(null);
   // What opened the panel, and in which conversation: one opened elsewhere is not this one's
   // (features/session-panel.md 접근성).
-  const opener = useRef<{ sessionId: string; element: HTMLElement } | null>(null);
+  const opener = useRef<{ sessionId: string; element: HTMLElement | 'details' } | null>(null);
   /** Where focus goes after the next change: the selected tab, or a tab or the list after a close. */
   const focusNext = useRef<
     'tab' | { closed: TabKey | 'selected' | 'list' } | { removed: Element } | null
@@ -528,7 +529,10 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
       focused !== document.body &&
       !side.current?.contains(focused)
     )
-      opener.current = { sessionId: session.sessionId, element: focused };
+      opener.current = {
+        sessionId: session.sessionId,
+        element: focused.closest('[data-session-details]') ? 'details' : focused,
+      };
   }, [session.sessionId]);
   const watchDelegation = useCallback(
     (runId: string) => {
@@ -952,7 +956,12 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
         else document.querySelector<HTMLElement>('.app-sidebar-trigger')?.focus();
         return;
       }
-      const own = opener.current?.sessionId === session.sessionId ? opener.current.element : null;
+      const source =
+        opener.current?.sessionId === session.sessionId ? opener.current.element : null;
+      const own =
+        source === 'details'
+          ? document.querySelector<HTMLElement>('[data-session-details-trigger]')
+          : source;
       const back =
         own?.isConnected && !side.current?.contains(own)
           ? own
@@ -1695,6 +1704,29 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                                   projectId: session.projectId,
                                   sessionId: session.sessionId,
                                 })}
+                                aside={
+                                  <SessionDetailsCard
+                                    sessionId={session.sessionId}
+                                    projectId={session.projectId}
+                                    folder={binding?.path.split(/[\\/]/).filter(Boolean).at(-1)}
+                                    mode={
+                                      copyNow.copy
+                                        ? 'copy'
+                                        : folderFailed
+                                          ? 'failed'
+                                          : binding === undefined
+                                            ? 'loading'
+                                            : binding && !binding.missing
+                                              ? 'direct'
+                                              : 'none'
+                                    }
+                                    origin={session.reviewPrOrigin}
+                                    workArea={workArea}
+                                    panelOpen={onScreen}
+                                    version={runStates(runs)}
+                                    onOpen={open}
+                                  />
+                                }
                                 openBrowserLink={browserTabs?.openMessageLink}
                                 connection={connection}
                                 session={session}

@@ -377,7 +377,7 @@ export function PullRequestRow({
             <span className="inline-flex items-center gap-1.5 text-foreground">
               <GitPullRequest size={14} aria-hidden className="shrink-0" />
               {repository ? (
-                <Button variant="ghost" size="compact" onClick={() => openPr(summary.number)}>
+                <Button variant="ghost" onClick={() => openPr(summary.number)}>
                   {t('number', { number: summary.number })}
                 </Button>
               ) : (

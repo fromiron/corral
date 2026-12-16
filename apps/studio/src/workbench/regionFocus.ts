@@ -141,7 +141,11 @@ export function holdRegion(region: FocusRegion, arrived: () => boolean, frames =
 export function cycleRegion(step: 1 | -1, seen: Seen = onScreen): boolean {
   if ([...document.querySelectorAll(OPEN_LAYER)].some(seen)) return false;
   const all = stops(seen);
-  const at = all.findIndex((stop) => stop.root.contains(document.activeElement));
+  const at = all.findIndex(
+    (stop) =>
+      stop.root.contains(document.activeElement) ||
+      (stop.region === 'conversation' && regionOf(document.activeElement) === 'conversation'),
+  );
   const next =
     at < 0 ? (step > 0 ? all[0] : all.at(-1)) : all[(at + step + all.length) % all.length];
   if (!next || next === all[at]) return false;

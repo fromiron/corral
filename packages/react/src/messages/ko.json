@@ -6170,6 +6170,30 @@
       "noTokenMatch": "맞는 토큰이 없습니다"
     }
   },
+  "SessionDetails": {
+    "title": "세션 상세",
+    "workspace": "작업 공간",
+    "copy": "사본",
+    "direct": "직접",
+    "none": "폴더 없음",
+    "loading": "읽는 중…",
+    "failed": "폴더를 읽지 못했습니다",
+    "brief": "브리프 · 검증",
+    "unobserved": "근거 없음",
+    "pass": "승인됨",
+    "revise": "수정 필요",
+    "inconclusive": "판단 보류",
+    "checks": "통과 {passed} · 실패 {failed} · 진행 {running}",
+    "captured": "시각 캡처 있음",
+    "noCapture": "시각 캡처 없음",
+    "briefFailed": "브리프를 읽지 못했습니다.",
+    "git": "Git · PR",
+    "changes": "미커밋 파일 · {count}{more}",
+    "push": "푸시",
+    "children": "계보",
+    "more": "모두 보기",
+    "less": "접기"
+  },
   "SessionPanel": {
     "label": "패널",
     "sourceFolderSuffix": "프로젝트 원본 폴더",

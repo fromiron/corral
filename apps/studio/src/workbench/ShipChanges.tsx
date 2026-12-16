@@ -1,7 +1,7 @@
-import type { GitShipProgress, PullRequestView } from '@corral/contracts';
+import type { GitShipProgress, GitStatus, PullRequestView } from '@corral/contracts';
 import { Button, Input, Switch } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { shortHash } from './automation.ts';
@@ -50,18 +50,26 @@ export function ShipReceipts({
   );
 }
 
-export function ShipChanges({ sessionId, view }: { sessionId: string; view: PullRequestView }) {
+type ShipProps = {
+  sessionId: string;
+  view: PullRequestView;
+  children?: (form: ReactNode, status: GitStatus | undefined) => ReactNode;
+  openGit?: () => void;
+};
+
+export function ShipChanges({ sessionId, view, ...props }: ShipProps) {
   const { workspaceId } = useServices();
   return (
     <ShipForm
       key={JSON.stringify([workspaceId, sessionId, view.branch])}
       sessionId={sessionId}
       view={view}
+      {...props}
     />
   );
 }
 
-function ShipForm({ sessionId, view }: { sessionId: string; view: PullRequestView }) {
+function ShipForm({ sessionId, view, children, openGit }: ShipProps) {
   const t = useTranslations('Git.ship'),
     g = useTranslations('Git'),
     a = useTranslations('Git.author');
@@ -116,7 +124,7 @@ function ShipForm({ sessionId, view }: { sessionId: string; view: PullRequestVie
     (!p?.pr && group?.sent === 'pr') ||
     (!p?.push && group?.sent === 'push') ||
     (!p?.commit && group?.sent === 'commit');
-  return (
+  const form = (
     <div className="flex min-w-0 flex-col items-start gap-2">
       {flow.status.state === 'failed' || flow.progress.state === 'failed' ? (
         <div role="alert">
@@ -190,8 +198,11 @@ function ShipForm({ sessionId, view }: { sessionId: string; view: PullRequestVie
           <Button
             size="compact"
             variant="tertiary"
+            onClick={openGit}
             render={
-              <Link to="/sessions/$sessionId" params={{ sessionId }} search={{ panel: 'git' }} />
+              openGit ? undefined : (
+                <Link to="/sessions/$sessionId" params={{ sessionId }} search={{ panel: 'git' }} />
+              )
             }
           >
             {t('selectFiles')}
@@ -220,6 +231,11 @@ function ShipForm({ sessionId, view }: { sessionId: string; view: PullRequestVie
           {t('error.' + flow.error)}
         </p>
       ) : null}
+    </div>
+  );
+  return (
+    <>
+      {children ? children(form, flow.status.state === 'ready' ? status : undefined) : form}
       <PushDefaultDialog
         value={flow.asking}
         onKeep={flow.dismiss}
@@ -227,6 +243,6 @@ function ShipForm({ sessionId, view }: { sessionId: string; view: PullRequestVie
           if (v.head) void flow.confirm(v.head);
         }}
       />
-    </div>
+    </>
   );
 }
