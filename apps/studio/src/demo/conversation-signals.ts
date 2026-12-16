@@ -5,6 +5,7 @@ import {
   type CompletionRef,
   completionKey,
   type RunCompletionFact,
+  type RunCompletionPage,
   type RunNotificationMode,
   type SessionReadState,
   type SessionTriageView,
@@ -260,14 +261,23 @@ export function demoConversationSignals(
       }
       return { mode, revision };
     },
-    async runCompletions(after?: string) {
+    async runCompletions(
+      after?: string,
+      options?: { inApp?: boolean },
+    ): Promise<RunCompletionPage> {
       const given = after === undefined ? emptyCompletionBoundary : decodeCompletionCursor(after);
       if (!given) throw new ApiError(400, 'SCHEMA_INVALID', 'Invalid completion cursor');
       await observe();
-      const start = laterCompletionBoundary(given, since);
-      const cursor = encodeCompletionCursor(laterCompletionBoundary(start, tail));
+      const osStart = laterCompletionBoundary(given, since);
+      const page: RunCompletionPage = {
+        mode,
+        cursor: encodeCompletionCursor(laterCompletionBoundary(osStart, tail)),
+        facts: [],
+        ...(options?.inApp ? { inAppFacts: [] } : {}),
+      };
+      if (after === undefined || (mode === 'off' && !options?.inApp)) return page;
+      const start = options?.inApp ? given : osStart;
       const known = new Set(start.ids);
-      if (mode === 'off' || after === undefined) return { mode, cursor, facts: [] };
       const fresh = facts.filter(
         (fact) =>
           fact.at > (start.at ?? '') || (fact.at === start.at && !known.has(identity(fact))),
@@ -276,12 +286,21 @@ export function demoConversationSignals(
         (await repository.listProjects()).filter((p) => !p.archivedAt).map((p) => p.projectId),
       );
       const visible = await Promise.all(
-        fresh.map(async ({ at: _at, ...fact }) => {
+        fresh.map(async (fact) => {
           const session = await repository.getSession(fact.sessionId);
           return session && !session.archivedAt && active.has(session.projectId) ? [fact] : [];
         }),
       );
-      return { mode, cursor, facts: visible.flat() };
+      const osKnown = new Set(osStart.ids);
+      for (const { at, ...fact } of visible.flat()) {
+        page.inAppFacts?.push(fact);
+        if (
+          page.mode !== 'off' &&
+          (at > (osStart.at ?? '') || (at === osStart.at && !osKnown.has(identity(fact))))
+        )
+          page.facts.push(fact);
+      }
+      return page;
     },
   };
 }

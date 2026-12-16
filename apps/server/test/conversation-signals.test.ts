@@ -425,6 +425,15 @@ it.each(['success', 'invalid report', 'failed analysis', 'stop', 'refused', 'bud
     await f.ok(path + '/rounds', 'POST', question);
     expect((await f.client().runCompletions(final.cursor)).facts).toEqual([]);
     expect((await f.read(sessionId)).unread).toBe(false);
+    if (scenario === 'refused') {
+      await f.client().setRunNotificationMode('off', 1);
+      expect(await f.client().runCompletions(start.cursor, { inApp: true })).toEqual({
+        mode: 'off',
+        cursor: final.cursor,
+        facts: [],
+        inAppFacts: [{ sessionId, runId: null, roundId, outcome: 'failed' }],
+      });
+    }
   },
 );
 
@@ -498,7 +507,11 @@ it('gives web and desktop one private fact per success or failure and suppresses
   expect(setting).toEqual({ mode: 'off', revision: 0 });
   const initial = await s.ok(feed);
   await s.run(id, 'finished while off');
-  expect((await s.ok(feed + '?after=' + initial.cursor)).facts).toEqual([]);
+  expect(await s.ok(feed + '?after=' + initial.cursor)).toEqual({
+    mode: 'off',
+    cursor: expect.any(String),
+    facts: [],
+  });
   const active = await s.client().setRunNotificationMode('notifications-and-sound', 0);
   expect(active.revision).toBe(1);
   expect((await s.call(path, 'PUT', { mode: 'sound', expectedRevision: 0 })).body.error.code).toBe(
@@ -522,6 +535,98 @@ it('gives web and desktop one private fact per success or failure and suppresses
   expect(inbox.some((i: { runId: string }) => [success, failed].includes(i.runId))).toBe(false);
   await s.reopen(true);
   expect(await s.ok(path)).toEqual(active);
+});
+
+it('baselines in-app notifications and delivers only new visible completions while OS notifications are off', async () => {
+  const s = await fixture();
+  const api = s.client();
+  const sessionId = await s.session('Active');
+  await s.run(sessionId, 'history');
+  const initial = await api.runCompletions(undefined, { inApp: true });
+  expect(initial).toEqual({ mode: 'off', cursor: expect.any(String), facts: [], inAppFacts: [] });
+  const success = await s.run(sessionId, 'success');
+  const archived = await s.session('Archive');
+  const removed = await s.session('Delete');
+  await s.run(archived, 'archived result');
+  await s.run(removed, 'deleted result');
+  await s.ok('/sessions/' + archived, 'PATCH', {
+    archived: true,
+    expectedRevision: (await s.ok('/sessions/' + archived)).revision,
+  });
+  await s.ok('/sessions/' + removed, 'DELETE', {
+    expectedRevision: (await s.ok('/sessions/' + removed)).revision,
+  });
+  const failed = await s.run(sessionId, 'failure');
+  const page = await api.runCompletions(initial.cursor, { inApp: true });
+  expect(page).toEqual({
+    mode: 'off',
+    cursor: expect.any(String),
+    facts: [],
+    inAppFacts: [
+      { sessionId, runId: success, outcome: 'succeeded' },
+      { sessionId, runId: failed, outcome: 'failed' },
+    ],
+  });
+  expect(await api.runCompletions(initial.cursor, { inApp: false })).toEqual({
+    mode: 'off',
+    cursor: page.cursor,
+    facts: [],
+  });
+  expect(await api.runCompletions(page.cursor, { inApp: true })).toEqual({
+    ...page,
+    inAppFacts: [],
+  });
+});
+
+it('keeps in-app completions across OS opt-in and separates events tied at the opt-in time', async () => {
+  const s = await fixture();
+  const api = s.client();
+  const sessionId = await s.session('Mode change');
+  const { cursor } = await api.runCompletions(undefined, { inApp: true });
+  const early = await s.run(sessionId, 'success');
+  s.clock.advance(1000);
+  const before = await s.run(sessionId, 'failure');
+  await api.setRunNotificationMode('notifications', 0);
+  const after = await s.run(sessionId, 'success');
+  const page = await api.runCompletions(cursor, { inApp: true });
+  const latest = { sessionId, runId: after, outcome: 'succeeded' };
+  expect(page).toEqual({
+    mode: 'notifications',
+    cursor: expect.any(String),
+    facts: [latest],
+    inAppFacts: [
+      { sessionId, runId: early, outcome: 'succeeded' },
+      { sessionId, runId: before, outcome: 'failed' },
+      latest,
+    ],
+  });
+  expect(await api.runCompletions(undefined, { inApp: true })).toEqual({
+    ...page,
+    facts: [],
+    inAppFacts: [],
+  });
+  const next = await s.run(sessionId, 'failure');
+  const tied = { sessionId, runId: next, outcome: 'failed' };
+  expect(await api.runCompletions(page.cursor, { inApp: true })).toMatchObject({
+    facts: [tied],
+    inAppFacts: [tied],
+  });
+});
+
+it('accepts only a single inApp=1 on the completion feed', async () => {
+  const s = await fixture();
+  const feed = '/notifications/run-completions?inApp=';
+  expect(await s.call('/notifications/run-completions?after=')).toMatchObject({
+    status: 400,
+    body: { error: { code: 'SCHEMA_INVALID', message: 'Invalid completion cursor.' } },
+  });
+  expect(await s.ok(feed + '1')).toMatchObject({ facts: [], inAppFacts: [] });
+  for (const invalid of ['', '0', 'true', '2', '1&inApp=1', '1&extra=1', '1&after=invalid']) {
+    expect(await s.call(feed + invalid)).toMatchObject({
+      status: 400,
+      body: { error: { code: 'SCHEMA_INVALID' } },
+    });
+  }
 });
 
 it('keeps a waiting approval in needs-you while completion notifications are off and excludes cancellation from unread and notification facts', async () => {
