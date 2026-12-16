@@ -3323,6 +3323,24 @@ it.each([
   },
 );
 
+it('does not claim the linked folder has no worktree before a successful worktree read', async () => {
+  const world = await createShellWorld({ server: true, folder: true });
+  const pending = Promise.withResolvers<null>();
+  Object.assign(world.services.workspaces!, {
+    binding: async () => ({ path: '/sample/repository', isGit: true, missing: false }),
+    worktree: () => pending.promise,
+  });
+  await open(world, `/sessions/${world.sessionId}`, NARROW);
+  await press(buttons('Session details')[0]);
+  const details = () => document.querySelector('[data-session-details]')?.textContent;
+  expect(details()).toContain('repository');
+  expect(details()).not.toContain(messages.SessionDetails.direct);
+  await act(async () => pending.reject(new Error('offline')));
+  await settle();
+  expect(details()).toContain(messages.SessionDetails.failed);
+  expect(details()).not.toContain(messages.SessionDetails.direct);
+});
+
 it('opens a linked PR from session details, focuses its outer tab and restores the trigger after drawer dismissal', async () => {
   const world = await createShellWorld({ server: true });
   Object.assign(world.services, {

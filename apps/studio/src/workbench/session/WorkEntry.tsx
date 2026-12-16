@@ -1,7 +1,7 @@
 import type { GitStatus, PullRequestView, ReviewPrOrigin } from '@corral/contracts';
 import { Button, Tooltip } from '@corral/react/components';
 import { FileDiff, GitBranch, GitPullRequest } from '@corral/react/icons';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect, useEffectEvent, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { usePullRequestDialog } from '../PullRequestDialog.tsx';
@@ -18,12 +18,17 @@ export type DetailsTarget =
   | { panel: 'pr'; repository: string; pr: number; prView?: 'brief' };
 
 type Linked = Extract<DetailsTarget, { panel: 'pr' }>;
+export type BriefAction = {
+  state: 'idle' | 'checking' | 'failed';
+  open: () => void;
+};
 
 export function SessionWork({
   sessionId,
   version,
   origin,
   active,
+  shown,
   copy,
   open,
   children,
@@ -32,9 +37,10 @@ export function SessionWork({
   version: string;
   origin: ReviewPrOrigin | null | undefined;
   active: boolean;
+  shown: boolean;
   copy: boolean;
   open: (target: DetailsTarget) => void;
-  children: (git: ReactNode, linked: Linked | null) => ReactNode;
+  children: (git: ReactNode, brief: BriefAction) => ReactNode;
 }) {
   const { workspaces } = useServices();
   const read = useSessionPullRequest(
@@ -50,6 +56,36 @@ export function SessionWork({
   const number = origin?.number ?? summary?.number;
   const linked: Linked | null =
     repository && number ? { panel: 'pr', repository, pr: number } : null;
+  const [requested, setRequested] = useState<string | null>(null);
+  const waiting = shown && requested === sessionId;
+  if (requested && !waiting) setRequested(null);
+  const checking = !origin && !!workspaces?.pullRequestPassive && read.state === 'loading';
+  const failed =
+    !origin &&
+    !checking &&
+    !!view &&
+    (view.kind === 'read_failed' ||
+      view.kind === 'gh_missing' ||
+      view.kind === 'gh_signed_out' ||
+      (!!summary && !linked));
+  const openBrief = () =>
+    open(linked ? { ...linked, prView: 'brief' } : { panel: 'changes', brief: true });
+  const resume = useEffectEvent(() => {
+    setRequested(null);
+    if (!failed) openBrief();
+  });
+  useEffect(() => {
+    if (waiting && !checking) resume();
+  }, [waiting, checking]);
+  const brief: BriefAction = {
+    state: failed ? 'failed' : waiting ? 'checking' : 'idle',
+    open: () => {
+      if (waiting) return;
+      if (!checking && !failed) return openBrief();
+      setRequested(sessionId);
+      if (failed) readWorkspaceAgain();
+    },
+  };
   const canShip =
     active &&
     copy &&
@@ -71,7 +107,7 @@ export function SessionWork({
       <GitDetails view={view} linked={linked} status={current} open={open} begin={dialog.begin}>
         {form}
       </GitDetails>,
-      linked,
+      brief,
     );
   return (
     <>

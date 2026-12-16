@@ -19,10 +19,10 @@ import { useSettingsNavigation } from '../navigation.ts';
 import { sessionPresences } from '../sessionList.ts';
 import { TopbarActions } from '../TopbarSlot.tsx';
 import { SessionListUpdates } from '../useConversationSignals.ts';
-import { readWorkspaceAgain, useChecksVersion } from '../workspaceEvents.ts';
+import { useChecksVersion } from '../workspaceEvents.ts';
 import { useWorkspaceReading } from '../workspaceReading.ts';
 import { resolveSessionDetailsCardLayout } from './sessionDetailsCardLayout.ts';
-import { type DetailsTarget, SessionWork } from './WorkEntry.tsx';
+import { type BriefAction, type DetailsTarget, SessionWork } from './WorkEntry.tsx';
 
 type DetailsProps = {
   sessionId: string;
@@ -31,6 +31,7 @@ type DetailsProps = {
   folder: string | undefined;
   mode: 'copy' | 'direct' | 'none' | 'loading' | 'failed';
   origin?: ReviewPrOrigin | null | undefined;
+  waiting?: boolean;
   workArea: number | null;
   panelOpen: boolean;
   onOpen: (target: DetailsTarget) => void;
@@ -39,44 +40,85 @@ type DetailsProps = {
 function BriefSummary({
   sessionId,
   version,
+  waiting,
   enabled,
   essential,
-  open,
-}: Pick<DetailsProps, 'sessionId' | 'version'> & {
+  action,
+}: Pick<DetailsProps, 'sessionId' | 'version' | 'waiting'> & {
   enabled: boolean;
   essential: boolean;
-  open: () => void;
+  action: BriefAction;
 }) {
   const t = useTranslations('SessionDetails');
   const pr = useTranslations('PullRequests');
   const { workspaces } = useServices();
   const locale = useLocale() === 'ko' ? 'ko' : 'en';
   const checks = useChecksVersion();
-  const read = useWorkspaceReading(
+  const [checksAttempt, retryChecks] = useState(0);
+  const [briefAttempt, retryBrief] = useState(0);
+  const [decisionAttempt, retryDecisions] = useState(0);
+  const activity = useWorkspaceReading(
+    ['details-checks', sessionId, String(enabled)],
+    JSON.stringify([checks, version, checksAttempt]),
+    async () => {
+      if (!enabled || !workspaces?.verifications) return null;
+      const records = await workspaces.verifications(sessionId);
+      return records
+        .filter((r) => r.state === 'running' && !r.stale && !r.configChanged)
+        .map((r) => r.commandId);
+    },
+    (running) => !!running?.length,
+  );
+  const summary = useWorkspaceReading(
     ['details-brief', sessionId, locale, String(enabled)],
-    JSON.stringify([checks, version]),
+    JSON.stringify([checks, version, briefAttempt, activity.value ?? []]),
     async () => {
       if (!enabled || !workspaces?.proofBrief) return null;
-      const [brief, records] = await Promise.all([
-        workspaces.proofBrief(sessionId, locale),
-        workspaces.verifications?.(sessionId) ?? [],
-      ]);
-      const running = records.filter((r) => r.state === 'running' && !r.stale && !r.configChanged);
-      const rows = brief.checksCompare.rows.filter(
-        (row) => !running.some((r) => r.commandId === row.commandId),
-      );
+      const brief = await workspaces.proofBrief(sessionId, locale);
       return {
+        from: brief.baseTree,
+        to: brief.headTree,
         source: brief.overallProvenance,
         verdict: brief.latestVerdict,
-        passed: rows.filter((row) => row.head.verdict === 'pass').length,
-        failed: rows.filter((row) => row.head.verdict === 'fail').length,
-        running: running.length,
+        checks: brief.checksCompare.rows.map(({ commandId, head }) => ({
+          commandId,
+          verdict: head.verdict,
+        })),
         captured: brief.visualCompare.pairs.length > 0,
       };
     },
-    (value) => !!value?.running,
   );
-  const value = read.state === 'failed' ? null : read.value;
+  const decisions = useWorkspaceReading(
+    ['details-decisions', sessionId, String(enabled)],
+    JSON.stringify([version, decisionAttempt]),
+    async () => {
+      if (!enabled || !workspaces?.decisions) return null;
+      const [latest] = await workspaces.decisions(sessionId);
+      if (!latest) return null;
+      const { from, to, stale, decision } = latest;
+      return { from, to, stale, decision };
+    },
+  );
+  const value = summary.state === 'ready' ? summary.value : null;
+  const running = activity.state === 'ready' ? activity.value : null;
+  const rows = value?.checks.filter((row) => !running?.includes(row.commandId));
+  const latest = decisions.state === 'ready' ? decisions.value : null;
+  const decision =
+    value && latest
+      ? latest.stale || latest.from !== value.from || latest.to !== value.to
+        ? 'earlierDecision'
+        : latest.decision === 'approved'
+          ? 'approved'
+          : 'changesRequested'
+      : null;
+  const failure = (key: 'briefFailed' | 'checksFailed' | 'decisionsFailed', retry: () => void) => (
+    <div role="alert" className="text-caption">
+      {t(key)}{' '}
+      <Button variant="tertiary" onClick={retry}>
+        {pr('retry')}
+      </Button>
+    </div>
+  );
   return (
     <>
       <Button
@@ -84,7 +126,8 @@ function BriefSummary({
         data-details-brief=""
         aria-label={t('brief')}
         className="h-auto w-full justify-start py-1 text-left"
-        onClick={open}
+        aria-disabled={action.state === 'checking'}
+        onClick={action.open}
       >
         <span className="flex min-w-0 flex-col gap-1 whitespace-normal text-caption">
           {essential || !enabled ? (
@@ -93,39 +136,59 @@ function BriefSummary({
               {t('brief')}
             </span>
           ) : null}
-          {!value && enabled ? (read.state === 'loading' ? t('loading') : t('unobserved')) : null}
+          {enabled && summary.state === 'loading' ? t('loading') : null}
           {value ? (
-            <>
-              <span className="flex flex-wrap items-center gap-1">
-                {value.source.kind === 'unavailable' ? (
-                  t('unobserved')
-                ) : (
-                  <Provenance provenance={value.source} />
-                )}
-                {value.verdict ? t(value.verdict) : null}
-              </span>
-              <span className="tabular-nums">
-                {t('checks', {
-                  passed: value.passed,
-                  failed: value.failed,
-                  running: value.running,
-                })}
-              </span>
-              <span className="text-muted-foreground">
-                {t(value.captured ? 'captured' : 'noCapture')}
-              </span>
-            </>
+            <span className="flex flex-wrap items-center gap-1">
+              {value.source.kind === 'unavailable' ? (
+                t('unobserved')
+              ) : (
+                <Provenance provenance={value.source} />
+              )}
+              {value.verdict ? <span>{t(value.verdict)}</span> : null}
+            </span>
+          ) : null}
+          {decision ? <span>{t(decision)}</span> : null}
+          {enabled && decisions.state === 'loading' ? <span>{t('decisionsLoading')}</span> : null}
+          {enabled && waiting ? <span>{t('waiting')}</span> : null}
+          {enabled && activity.state === 'loading' ? <span>{t('checksLoading')}</span> : null}
+          {running ? (
+            <span className="tabular-nums">
+              {rows
+                ? t('checks', {
+                    passed: rows.filter((row) => row.verdict === 'pass').length,
+                    failed: rows.filter((row) => row.verdict === 'fail').length,
+                    running: running.length,
+                  })
+                : t('running', { count: running.length })}
+            </span>
+          ) : null}
+          {value ? (
+            <span className="text-muted-foreground">
+              {t(value.captured ? 'captured' : 'noCapture')}
+            </span>
           ) : null}
         </span>
       </Button>
-      {read.state === 'failed' && read.error?.code !== 'TARGET_NOT_FOUND' ? (
+      {action.state === 'checking' ? (
+        <div role="status" className="text-caption">
+          {t('checkingPr')}
+        </div>
+      ) : null}
+      {action.state === 'failed' ? (
         <div role="alert" className="text-caption">
-          {t('briefFailed')}{' '}
-          <Button variant="tertiary" onClick={readWorkspaceAgain}>
-            {pr('retry')}
+          {t('linkFailed')}{' '}
+          <Button variant="tertiary" onClick={action.open}>
+            {t('retryBrief')}
           </Button>
         </div>
       ) : null}
+      {summary.state === 'failed' ? failure('briefFailed', () => retryBrief((n) => n + 1)) : null}
+      {activity.state === 'failed'
+        ? failure('checksFailed', () => retryChecks((n) => n + 1))
+        : null}
+      {decisions.state === 'failed'
+        ? failure('decisionsFailed', () => retryDecisions((n) => n + 1))
+        : null}
     </>
   );
 }
@@ -198,6 +261,7 @@ export function SessionDetailsCard({
   mode,
   folder,
   workArea,
+  waiting = false,
   panelOpen,
   version,
   onOpen,
@@ -298,11 +362,12 @@ export function SessionDetailsCard({
           sessionId={sessionId}
           version={version}
           active={activated}
+          shown={shown}
           copy={mode === 'copy'}
           origin={origin}
           open={open}
         >
-          {(git, linked) => {
+          {(git, brief) => {
             if (!shown) return null;
             const card = (
               <Card
@@ -319,13 +384,17 @@ export function SessionDetailsCard({
                   {!essential ? <SectionLabel>{t('workspace')}</SectionLabel> : null}
                   <Button
                     variant="ghost"
-                    className="w-full justify-start"
+                    className="h-auto w-full justify-start py-1 text-left"
                     render={<Link {...settings.link('workspace', projectId, 'row:folder')} />}
                     onClick={close}
                   >
                     <Folder aria-hidden />
-                    {folder ? <span className="truncate">{folder}</span> : null}
-                    <span className="shrink-0 text-caption text-muted-foreground">{t(mode)}</span>
+                    <span className="flex min-w-0 flex-col gap-1">
+                      {folder ? <span className="truncate">{folder}</span> : null}
+                      <span className="whitespace-normal text-caption text-muted-foreground">
+                        {t(mode)}
+                      </span>
+                    </span>
                   </Button>
                 </section>
                 <section className="min-w-0">
@@ -333,13 +402,10 @@ export function SessionDetailsCard({
                   <BriefSummary
                     sessionId={sessionId}
                     version={version}
+                    waiting={waiting}
                     enabled={mode === 'copy'}
                     essential={essential}
-                    open={() =>
-                      open(
-                        linked ? { ...linked, prView: 'brief' } : { panel: 'changes', brief: true },
-                      )
-                    }
+                    action={brief}
                   />
                 </section>
                 <section className="min-w-0">
@@ -371,7 +437,9 @@ export function SessionDetailsCard({
                 align="end"
                 padding="none"
                 width="md"
-                finalFocus={() => (transferring.current ? false : trigger.current)}
+                finalFocus={() =>
+                  transferring.current || brief.state === 'checking' ? false : trigger.current
+                }
               >
                 {card}
               </PopoverPopup>

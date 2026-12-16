@@ -210,6 +210,7 @@
     "apps/studio/src/workbench/session/PendingTray.tsx": 5,
     "apps/studio/src/workbench/session/SessionCriteriaDialog.tsx": 1,
     "apps/studio/src/workbench/session/SessionPanels.tsx": 3,
+    "apps/studio/src/workbench/session/WorkEntry.tsx": 1,
     "apps/studio/src/workbench/session/WorkTab.tsx": 1,
     "apps/studio/src/workbench/session/composer/AdvisorControl.tsx": 1,
     "apps/studio/src/workbench/session/composer/meeting.tsx": 2,
