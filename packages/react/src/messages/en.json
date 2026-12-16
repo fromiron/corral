@@ -4796,6 +4796,7 @@
     "personalDefaults": "Personal default Harness",
     "conversation": "Conversation",
     "switchSession": "Switch conversation",
+    "switchNamedSession": "Switch conversation: {name}",
     "openParent": "Open parent conversation: {title}"
   },
   "WorkPlan": {

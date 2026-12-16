@@ -63,7 +63,7 @@ export const SessionMenu = memo(function SessionMenu({
       <MenuTrigger
         render={
           <Button
-            aria-label={n('switchSession')}
+            aria-label={n('switchNamedSession', { name: title })}
             variant="ghost"
             size="compact"
             className={`${crumb} max-w-full text-foreground`}
@@ -79,7 +79,7 @@ export const SessionMenu = memo(function SessionMenu({
         </span>
         <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
       </MenuTrigger>
-      <MenuPopup align="start" className="max-w-96 min-w-64">
+      <MenuPopup align="start" aria-label={n('switchSession')} className="max-w-96 min-w-64">
         <MenuRadioGroup value={sessionId} onValueChange={(value) => onOpen(String(value))}>
           {siblings.map((session) => {
             const run = latest?.get(session.sessionId);

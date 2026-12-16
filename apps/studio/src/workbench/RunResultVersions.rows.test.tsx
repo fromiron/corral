@@ -129,7 +129,8 @@ it('keeps identically named snapshot versions distinguishable and only opens ret
   const container = await render('compact', true);
   expect(container.querySelector('table')).toBeNull();
   const part = container.querySelector('[data-result-version="v_part1"]');
-  expect(part?.textContent).toContain('execution 2');
+  expect(part?.textContent).toBe('notes-part v1 · execution 2');
+  expect(part?.getAttribute('aria-label')).toBe(part?.textContent);
   expect(container.textContent).toContain('execution 3');
   expect(container.textContent).toContain(messages.RunMonitor.resultVersions.notKept);
   expect(container.querySelectorAll('button')).toHaveLength(2);

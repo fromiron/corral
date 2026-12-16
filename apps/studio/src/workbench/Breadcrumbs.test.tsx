@@ -94,7 +94,11 @@ it('names the current session as the page title and switches within the project 
   expect(heading?.textContent).toContain('Session current');
   const trigger = heading?.querySelector('button');
   expect(trigger?.getAttribute('aria-haspopup')).toBe('menu');
+  expect(trigger?.getAttribute('aria-label')).toBe('Switch conversation: Session current');
   const items = await open(trigger);
+  expect(document.querySelector('[role="menu"]')?.getAttribute('aria-label')).toBe(
+    'Switch conversation',
+  );
   expect(items).toHaveLength(3);
   ['Session pinned', 'Session current', 'Session old'].forEach((title, index) => {
     expect(items[index]?.textContent).toContain(title);

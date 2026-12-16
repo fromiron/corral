@@ -4796,6 +4796,7 @@
     "personalDefaults": "개인 기본 하네스",
     "conversation": "대화",
     "switchSession": "대화 바꾸기",
+    "switchNamedSession": "대화 바꾸기: {name}",
     "openParent": "부모 대화 열기: {title}"
   },
   "WorkPlan": {
