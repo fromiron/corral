@@ -5,7 +5,7 @@
 | 순서 | 맥락과 이슈 | 명세 | 진행 |
 |---|---|---|---|
 | 1 | 초안 리비전 #461, 권한 반영과 전송 #476 | [작성창](../specs/features/composer-flow.md), [권한](../specs/features/permission-surface.md) | 구현 완료. 두 탭과 지연 저장 E2E 2건 통과. Hive DeepSeek에서 실제 실행 1건, 권한 일치, 저장본 복원 |
-| 2 | PR 파일별 diff #459, 다음 페이지 복원 #463 | [PR](../specs/features/pull-requests.md), [패널](../specs/features/session-panel.md) | 대기 |
+| 2 | PR 파일별 diff #459, 다음 페이지 복원 #463 | [PR](../specs/features/pull-requests.md), [패널](../specs/features/session-panel.md) | 완료. 파일과 목록 제한 분리, 저장 경로 복원, PR 관련 76건과 101개 파일의 로컬 Git·Chromium 검증 통과 |
 | 3 | 곁질문 조합 #462, 포인터 #470, 비활성 명령 #477, 대상 이름 #472 | [컨텍스트](../specs/features/transparent-context.md), [작성창](../specs/features/composer-flow.md) | 대기 |
 | 4 | 첫 요청 중복 #466, 초안 탐색 #469 | [작업대](../specs/workbench.md), [API](../specs/api-contract.md) | 대기 |
 | 5 | 세션 검토와 근거 #460 #467, 연결 PR #474 #471, 작업 위치 #475 | [상세](../specs/chat-widgets-contract.md), [패널](../specs/features/session-panel.md) | 대기 |
@@ -13,4 +13,4 @@
 | 7 | 데모 복귀 #468, 폴더 연결 부분 실패 #473 | [데모](../specs/features/demo-release.md), [작업대](../specs/workbench.md) | 대기 |
 | 8 | 통합 검증과 최종 범위 확인 | [테스트 운영](../guides/testing.md) | 대기 |
 
-다음 단계는 #459와 #463에서 PR 파일의 상태와 목록 상태를 나누고 URL의 파일을 찾는 것이다. 입력 개선 뒤 Cursor ACP의 Grok 4.7로 검증한다.
+다음 단계는 작성창의 곁질문·슬래시 명령·전송 대상과 실제 한글 조합 및 Cursor ACP Grok 4.7 검증이다.

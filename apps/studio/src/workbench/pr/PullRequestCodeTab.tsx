@@ -19,12 +19,19 @@ interface Props {
   context: Comparison;
   runs: RunSummary[];
   selected: string | undefined;
-  select(path: string): void;
+  select(path?: string): void;
   reload(): void;
   viewed: Set<string>;
   onViewed(value: Set<string>): void;
 }
 type Page = { cursor?: string; data: PullRequestDiff };
+
+function revealSelection(row: HTMLDivElement | null) {
+  const list = row?.parentElement;
+  if (!row || !list) return;
+  const delta = row.getBoundingClientRect().bottom - list.getBoundingClientRect().bottom;
+  if (delta > 0) list.scrollTop += delta;
+}
 
 export function PullRequestCodeTab(props: Props) {
   const { detail, session, selected, select, reload, viewed, onViewed } = props;
@@ -37,11 +44,32 @@ export function PullRequestCodeTab(props: Props) {
   const read = useReading('files', cursor ?? '', () =>
     serverResult(workspaces?.pullRequestDiff(session.sessionId, pageQuery(detail, cursor))),
   );
-  if (read.state === 'failed' || (read.state === 'ready' && !samePage(detail, read.value)))
-    return <ReadError reload={reload} />;
+  const failed =
+    read.state === 'failed' || (read.state === 'ready' && !samePage(detail, read.value));
+  const back = (
+    <Button
+      variant="tertiary"
+      onClick={() => {
+        select();
+        if (failed) reload();
+      }}
+    >
+      {t('backToFiles')}
+    </Button>
+  );
+  if (failed)
+    return (
+      <>
+        <ReadError reload={reload} />
+        {selected ? back : null}
+      </>
+    );
   const page = read.state === 'ready' ? read.value : null;
   const loaded: Page[] = page ? [...pages, { ...(cursor ? { cursor } : {}), data: page }] : pages;
   const current = loaded.find((item) => item.data.files.some((f) => f.path === selected));
+  const next = page?.nextCursor;
+  const more = !!next && Number(next) > Number(cursor ?? 1) && !!page?.files.length;
+  if (selected && !current && more) setPages(loaded);
   const files = loaded
     .flatMap((p) => p.data.files)
     .filter((f) => f.path.toLowerCase().includes(filter.toLowerCase()));
@@ -57,7 +85,11 @@ export function PullRequestCodeTab(props: Props) {
         {files.map((file) => {
           const key = JSON.stringify([detail.viewer, detail.baseSha, detail.headSha, file.path]);
           return (
-            <div className="flex min-w-0 items-center gap-1 tabular-nums" key={key}>
+            <div
+              ref={selected === file.path ? revealSelection : undefined}
+              className="flex min-w-0 items-center gap-1 tabular-nums"
+              key={key}
+            >
               <Checkbox
                 iconOnly
                 label={t('viewed', { path: file.path })}
@@ -89,15 +121,20 @@ export function PullRequestCodeTab(props: Props) {
       </div>
       {!page ? <span role="status">{t('loading')}</span> : !files.length ? t('emptyFiles') : null}
       {page?.truncated ? <TruncationNotice reason={page.reason} /> : null}
-      {page?.nextCursor ? (
+      {more ? (
         <Button variant="tertiary" onClick={() => setPages(loaded)}>
           {t('moreItems')}
         </Button>
       ) : null}
       {selected && current ? (
         <SelectedFile {...props} key={selected} path={selected} cursor={current.cursor} />
-      ) : selected && page && !page.nextCursor ? (
-        <p role="status">{t('notChanged')}</p>
+      ) : selected && page && !more ? (
+        <>
+          <p role="status">
+            {next || page.reason === 'missing_files' ? t('incompleteFiles') : t('notChanged')}
+          </p>
+          {back}
+        </>
       ) : null}
     </section>
   );
@@ -114,12 +151,12 @@ function SelectedFile(props: Props & { path: string; cursor: string | undefined 
   if (read.state === 'loading') return <span role="status">{t('loading')}</span>;
   if (read.state === 'failed' || !samePage(detail, read.value) || read.value.file?.path !== path)
     return <ReadError reload={reload} />;
-  const { file, source, truncated } = read.value;
+  const { file, source } = read.value;
   const side = (text: string | null, absent: boolean): FileSideView | null =>
     text !== null ? { kind: 'text', text } : absent ? { kind: 'absent' } : null;
   const before = side(file.before, file.status === 'added'),
     after = side(file.after, file.status === 'removed');
-  if (truncated || file.incomplete || file.binary || !before || !after)
+  if (file.incomplete || file.binary || !before || !after)
     return <PullRequestPatchView diff={read.value} />;
   const loadKey = JSON.stringify([
     session.sessionId,

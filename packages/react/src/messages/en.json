@@ -8593,6 +8593,8 @@
     "binary": "Binary file",
     "missing": "Patch unavailable",
     "notChanged": "This path is not in the changed files.",
+    "incompleteFiles": "Could not check all changed files.",
+    "backToFiles": "Back to changed files",
     "no_markers": "No evidence block",
     "synced": "Up to date",
     "pending_input": "Waiting for evidence",

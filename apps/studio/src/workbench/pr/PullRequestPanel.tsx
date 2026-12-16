@@ -78,7 +78,7 @@ function ActivePanel({
   const context = comparisonOf(detail, session);
   const view = search.prView ?? (context.linked ? 'brief' : 'summary');
   const shared = { detail, session, context, reload };
-  const select = (file: string) => onView('code', file);
+  const select = (file?: string) => onView('code', file);
   return (
     <Tabs
       value={view}

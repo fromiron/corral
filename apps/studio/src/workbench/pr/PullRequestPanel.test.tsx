@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import type { PrBodySync, PullRequestDetail, PullRequestTimeline } from '@corral/contracts';
+import type {
+  PrBodySync,
+  PullRequestDetail,
+  PullRequestDiff,
+  PullRequestDiffQuery,
+  PullRequestTimeline,
+} from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -137,23 +143,27 @@ async function setup(
   const timeline = vi.fn(
     async (): Promise<PullRequestTimeline> => ({ ...common, items: [], nextCursor: null }),
   );
-  const diff = vi.fn(async (_id: string, q: { file?: string }) => ({
-    ...common,
-    source:
-      data.context === 'author' && data.comparison.status === 'matched' ? 'local_copy' : 'gh_diff',
-    nextCursor: null,
-    files: [file],
-    file: q.file
-      ? {
-          ...file,
-          before: 'old',
-          after: 'new',
-          patch: '--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-old\n+new',
-          ...(data.context === 'unlinked' ? { incomplete: true, reason: 'patch_limit' } : {}),
-        }
-      : null,
-    truncated: data.context === 'unlinked',
-  }));
+  const diff = vi.fn(
+    async (_id: string, q: PullRequestDiffQuery): Promise<PullRequestDiff> => ({
+      ...common,
+      source:
+        data.context === 'author' && data.comparison.status === 'matched'
+          ? 'local_copy'
+          : 'gh_diff',
+      nextCursor: null,
+      files: [file],
+      file: q.file
+        ? {
+            ...file,
+            before: 'old',
+            after: 'new',
+            patch: '--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-old\n+new',
+            ...(data.context === 'unlinked' ? { incomplete: true, reason: 'patch_limit' } : {}),
+          }
+        : null,
+      truncated: data.context === 'unlinked',
+    }),
+  );
   const target = {
     sessionId: 's',
     projectId: 'p',
@@ -259,6 +269,111 @@ it('keeps one active Brief and defers timeline and code until chosen', async () 
   expect(text()).toContain('Full diff');
   expect(text()).toContain('Local comments');
 });
+it.each(['binary', 'more_files'])(
+  'keeps complete text and local comments on a page limited by %s',
+  async (reason) => {
+    const f = await setup();
+    const normal = f.diff.getMockImplementation()!;
+    f.diff.mockImplementation(async (id, q) => ({
+      ...(await normal(id, q)),
+      truncated: true,
+      reason,
+      nextCursor: reason === 'more_files' ? '2' : null,
+      files:
+        reason === 'binary'
+          ? [file, { ...file, path: 'logo.png', binary: true, incomplete: true, reason }]
+          : [file],
+    }));
+    await click(tab('Code'));
+    await click(button(file.path));
+    expect(text()).toContain('Truncated · ' + reason);
+    expect(text()).toContain('Full diff');
+    expect(text()).toContain('Local comments');
+    expect(f.diff).toHaveBeenCalledTimes(2);
+  },
+);
+it('shows the selected binary file without offering local comments', async () => {
+  const f = await setup();
+  const normal = f.diff.getMockImplementation()!;
+  f.diff.mockImplementation(async (id, q) => {
+    const result = await normal(id, q);
+    const binary = { ...file, path: 'logo.png', binary: true, incomplete: true, reason: 'binary' };
+    return {
+      ...result,
+      files: [file, binary],
+      file: q.file ? { ...binary, before: null, after: null, patch: null } : null,
+      truncated: true,
+      reason: 'binary',
+    };
+  });
+  await click(tab('Code'));
+  await click(button('logo.png'));
+  expect(text()).toContain(messages.PrPanel.binary);
+  expect(text()).not.toContain('Full diff');
+  expect(text()).not.toContain('Local comments');
+});
+it('restores a saved path on a later page and queries the file at the same cursor', async () => {
+  const f = await setup({ changedFiles: 101 });
+  const normal = f.diff.getMockImplementation()!;
+  f.diff.mockImplementation(async (id, q) => {
+    const result = await normal(id, q);
+    return q.cursor === '2'
+      ? result
+      : {
+          ...result,
+          files: [{ ...file, path: 'first.ts' }],
+          truncated: true,
+          reason: 'more_files',
+          nextCursor: '2',
+        };
+  });
+  await click(tab('Code'));
+  await click(button(messages.PrPanel.moreItems));
+  await click(button(file.path));
+  await f.render(false);
+  f.diff.mockClear();
+  await f.render(true);
+  expect(button(file.path)?.getAttribute('aria-pressed')).toBe('true');
+  expect(text()).toContain('Full diff');
+  expect(f.diff).toHaveBeenLastCalledWith(
+    's',
+    expect.objectContaining({
+      cursor: '2',
+      file: file.path,
+      expectedHeadSha: headSha,
+      expectedBaseSha: baseSha,
+      expectedViewer: 'user',
+    }),
+  );
+});
+it.each([null, 'missing_files', 'more_files'])(
+  'returns to the list for an unrestorable path (%s)',
+  async (reason) => {
+    const f = await setup();
+    await click(button(file.path));
+    await f.render(false);
+    f.diff.mockClear().mockImplementation(async (_id, q) => ({
+      ...common,
+      source: 'gh_diff',
+      file: null,
+      files: [{ ...file, path: q.cursor ? 'last.ts' : 'other.ts' }],
+      truncated: !!reason,
+      reason,
+      nextCursor: reason === 'more_files' ? '2' : null,
+    }));
+    await f.render(true);
+    expect(text()).toContain(
+      reason ? 'Could not check all changed files.' : messages.PrPanel.notChanged,
+    );
+    expect(f.diff.mock.calls.length).toBeLessThanOrEqual(2);
+    await click(button('Back to changed files'));
+    expect(button('other.ts')).toBeDefined();
+    expect(text()).not.toContain('Back to changed files');
+    await f.render(false);
+    await f.render(true);
+    expect(text()).not.toContain('Back to changed files');
+  },
+);
 it.each(['en', 'ko'] as const)(
   'groups large counts and localizes review states in %s',
   async (locale) => {

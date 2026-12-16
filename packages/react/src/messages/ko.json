@@ -8593,6 +8593,8 @@
     "binary": "바이너리 파일",
     "missing": "패치를 읽을 수 없습니다",
     "notChanged": "변경 파일에 없는 경로입니다.",
+    "incompleteFiles": "변경 파일을 모두 확인하지 못했습니다.",
+    "backToFiles": "변경 파일 목록으로 돌아가기",
     "no_markers": "증거 절 없음",
     "synced": "최신 상태",
     "pending_input": "근거 준비 중",
