@@ -54,6 +54,7 @@ import {
 } from './composerMenu.ts';
 import { useSkillDescription } from './harness/skillDescription.ts';
 import { type Preferences, sendKeyRole } from './preferences.ts';
+import { useCompositionKeys } from './useCompositionKeys.ts';
 
 const ICON: Record<MentionKind | PinItem['kind'], LucideIcon> = {
   file: File,
@@ -154,8 +155,7 @@ export function ComposerInput({
   } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [offGitHub, setOffGitHub] = useState<ComposerSources | null>(null);
-  // An IME composition owns every key until it ends, whether or not a key says so itself.
-  const composing = useRef(false);
+  const composition = useCompositionKeys();
   const found: Trigger | null =
     !menus || !focused || dismissed === value ? null : triggerAt(value, caret);
   const trigger =
@@ -206,7 +206,14 @@ export function ComposerInput({
   const mentions = current?.mentions;
   const skillOnly = kind === 'slash' && (query ?? '').toLowerCase().startsWith('skill:');
 
-  const available = skillOnly ? [] : commands.filter((c) => c.slash && !c.disabled);
+  const exact =
+    kind === 'slash' && query ? commands.find((c) => c.slash === query.toLowerCase()) : null;
+  const blocked = exact?.disabled ? exact : null;
+  const available = blocked
+    ? [blocked]
+    : skillOnly
+      ? []
+      : commands.filter((c) => c.slash && !c.disabled);
   // A command whose name starts with what was typed comes first; then fuzzy matches.
   const prefix =
     kind === 'slash'
@@ -239,7 +246,7 @@ export function ComposerInput({
       rows.push({ kind: 'pin', id: exact.id, item: exact });
     for (const item of pins) rows.push({ kind: 'pin', id: item.id, item });
   }
-  if (kind === 'slash' && onSkill) {
+  if (kind === 'slash' && onSkill && !blocked) {
     const needle = skillOnly ? (query ?? '').slice(6) : (query ?? '');
     for (const item of rankFuzzy(needle, current?.skills ?? [], (skill) => skill.name, 12))
       rows.push({ kind: 'skill', id: `skill:${item.resourceHash}:${item.entry}`, item });
@@ -247,7 +254,7 @@ export function ComposerInput({
   let failure = '';
   if (mentions?.unread.length)
     failure = t('unreadLine', { what: format.list(mentions.unread.map((s) => t(`unread.${s}`))) });
-  else if (current?.failure) {
+  else if (current?.failure && !blocked) {
     const why = current.failure;
     if (kind === 'github_number' && (why === 'gh_missing' || why === 'gh_signed_out'))
       failure = t(`pin.github.${why}`, { command: 'gh auth login' });
@@ -409,7 +416,7 @@ export function ComposerInput({
                     const detail =
                       row.kind === 'command'
                         ? row.command.disabled
-                          ? row.command.hint
+                          ? (row.command.hint ?? t('notNow'))
                           : row.command.title
                         : row.kind === 'skill'
                           ? describeSkill(
@@ -423,7 +430,8 @@ export function ComposerInput({
                               : t(`pinDetail.${row.item.kind}`)
                             : row.item.detail;
                     return (
-                      <div
+                      <button
+                        type="button"
                         key={row.id}
                         id={`${listId}-${at}`}
                         role="option"
@@ -433,11 +441,11 @@ export function ComposerInput({
                           row.kind === 'command' && row.command.disabled ? true : undefined
                         }
                         onMouseMove={() => setIndex(at)}
-                        onMouseDown={(event) => {
-                          event.preventDefault();
-                          choose(row);
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={(event) => {
+                          if (event.button === 0) choose(row);
                         }}
-                        className={`flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-caption ${selected === at ? 'bg-subtle' : ''} ${row.kind === 'command' && row.command.disabled ? 'opacity-50' : ''}`}
+                        className={`flex w-full cursor-pointer text-start items-center gap-2 rounded-lg px-2 py-1.5 text-caption ${selected === at ? 'bg-subtle' : ''} ${row.kind === 'command' && row.command.disabled ? 'opacity-50' : ''}`}
                       >
                         <Icon
                           className="size-4 shrink-0 text-muted-foreground"
@@ -449,29 +457,32 @@ export function ComposerInput({
                         >
                           {name}
                         </span>
-                        <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                        <span
+                          className={`min-w-0 flex-1 text-muted-foreground ${blocked ? 'break-words' : 'truncate'}`}
+                        >
                           {detail}
                         </span>
                         {row.kind === 'command' && row.command.shortcut ? (
                           <Kbd>{row.command.shortcut}</Kbd>
                         ) : null}
-                      </div>
+                      </button>
                     );
                   })}
                 </div>
               ))}
               {retry ? (
-                <div
+                <button
+                  type="button"
                   id={`${listId}-${count - 1}`}
                   role="option"
                   tabIndex={-1}
                   aria-selected={selected === count - 1}
                   onMouseMove={() => setIndex(count - 1)}
-                  onMouseDown={(event) => {
-                    event.preventDefault();
-                    choose(retry);
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={(event) => {
+                    if (event.button === 0) choose(retry);
                   }}
-                  className={`flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-caption ${selected === count - 1 ? 'bg-subtle' : ''}`}
+                  className={`flex w-full cursor-pointer text-start items-center gap-2 rounded-lg px-2 py-1.5 text-caption ${selected === count - 1 ? 'bg-subtle' : ''}`}
                 >
                   <RefreshCw className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                   <span className="min-w-0 flex-1 truncate text-muted-foreground">
@@ -483,7 +494,7 @@ export function ComposerInput({
                   >
                     {t('readAgain')}
                   </span>
-                </div>
+                </button>
               ) : null}
             </div>,
             document.body,
@@ -516,15 +527,19 @@ export function ComposerInput({
           onChange(e.target.value);
         }}
         onCompositionStart={(e) => {
-          composing.current = true;
+          composition.start();
           textareaProps?.onCompositionStart?.(e);
         }}
         onCompositionEnd={(e) => {
-          composing.current = false;
+          composition.end();
           textareaProps?.onCompositionEnd?.(e);
         }}
         onKeyDown={(e) => {
-          if (composing.current || e.nativeEvent.isComposing || e.keyCode === 229) return;
+          if (composition.owns(e)) return;
+          if (blocked && (e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey) {
+            e.preventDefault();
+            return;
+          }
           if (e.repeat && sendKeyRole(e, sendKey)) {
             e.preventDefault();
             return;

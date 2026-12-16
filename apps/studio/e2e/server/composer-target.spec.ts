@@ -135,6 +135,79 @@ test('file and line references remain independent and Escape clears only an empt
   }
 });
 
+test.describe('command selection', () => {
+  test.use({ hasTouch: true });
+  test('preserves the draft on cancelled pointer gestures and applies click, tap and Enter once', async ({
+    page,
+    corral,
+  }) => {
+    await corral.open('/');
+    await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+    const box = requestBox(page);
+    const changes: boolean[] = [];
+    page.on('request', (request) => {
+      if (
+        request.method() === 'PATCH' &&
+        new URL(request.url()).pathname.endsWith(new URL(page.url()).pathname)
+      ) {
+        const value = request.postDataJSON().pinned;
+        if (typeof value === 'boolean') changes.push(value);
+      }
+    });
+    await box.fill('/pin');
+    const row = page.getByRole('option').filter({ hasText: '/pin' }).first();
+    for (const button of ['right', 'middle', 'left'] as const) {
+      await row.hover();
+      await page.mouse.down({ button });
+      await expect(box).toHaveValue('/pin');
+      if (button === 'left') await page.mouse.move(1, 1);
+      await page.mouse.up({ button });
+      await expect(box).toHaveValue('/pin');
+      await expect(box).toBeFocused();
+      expect(changes).toEqual([]);
+    }
+    await row.click();
+    await expect.poll(() => changes).toEqual([true]);
+    await box.fill('/unpin');
+    await page.getByRole('option').filter({ hasText: '/unpin' }).first().tap();
+    await expect.poll(() => changes).toEqual([true, false]);
+    await box.fill('/pin');
+    await expect(row).toBeVisible();
+    await box.press('Enter');
+    await expect.poll(() => changes).toEqual([true, false, true]);
+    await expect(box).toHaveValue('');
+    expect(corral.errors).toEqual([]);
+  });
+  test('shows the reason for unavailable exact commands in English and Korean', async ({
+    page,
+    corral,
+  }) => {
+    await corral.open('/');
+    await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+    const box = page.locator('[data-composer-input]:visible');
+    for (const [locale, command, reason] of [
+      ['en', '/pause', 'Only a running request can be paused.'],
+      ['ko', '/stop', '중지할 요청이 없습니다.'],
+    ] as const) {
+      await page.evaluate((value) => localStorage.setItem('corral:locale', value), locale);
+      await page.reload();
+      await box.fill(command);
+      const url = page.url();
+      const disabled = page.getByRole('option', { disabled: true }).filter({ hasText: command });
+      await expect(disabled).toContainText(reason);
+      for (const key of ['Enter', 'Tab']) {
+        await box.press(key);
+        await expect(box).toHaveValue(command);
+        await expect(box).toBeFocused();
+        await expect(page).toHaveURL(url);
+        await expect(disabled).toBeVisible();
+      }
+    }
+    expect(corral.server.coordinator.listRuns()).toHaveLength(0);
+    expect(corral.errors).toEqual([]);
+  });
+});
+
 test.describe('viewed and active execution', () => {
   let reply = Promise.resolve();
   let releaseReply = () => {};
@@ -144,6 +217,40 @@ test.describe('viewed and active execution', () => {
     });
   };
   test.use({ agentReply: { reply: () => 'Deterministic reply', beforeReply: () => reply } });
+  test('runs an available pause command once from the keyboard', async ({ page, corral }) => {
+    holdReply();
+    try {
+      await corral.open('/');
+      await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+      const box = requestBox(page);
+      await box.fill('Keep this request active.');
+      await box.press('Enter');
+      await expect(runGoing(page)).toBeVisible();
+      let pauses = 0;
+      page.on('request', (r) => {
+        if (
+          r.method() === 'POST' &&
+          r.url().endsWith('/commands') &&
+          r.postDataJSON()?.type === 'pause'
+        )
+          pauses++;
+      });
+      await box.fill('/pause');
+      await expect(page.getByRole('option').filter({ hasText: '/pause' }).first()).toBeEnabled();
+      await box.press('Enter');
+      await expect.poll(() => corral.server.coordinator.listRuns()[0]?.status).toBe('pausing');
+      releaseReply();
+      await expect.poll(() => corral.server.coordinator.listRuns()[0]?.status).toBe('paused');
+      expect(pauses).toBe(1);
+      await expect(box).toHaveValue('');
+      await box.fill('/resume');
+      await expect(page.getByRole('option').filter({ hasText: '/resume' }).first()).toBeEnabled();
+      await box.press('Enter');
+      await expect.poll(() => corral.server.coordinator.listRuns()[0]?.status).toBe('succeeded');
+    } finally {
+      releaseReply();
+    }
+  });
   // workbench.md: a next request is decided when it is sent, so while Run #2 works it waits behind
   // it; choosing an instruction and then the next request again keeps the draft, and visiting the
   // run record changes neither the draft nor where it goes. The conversation speaks of the active

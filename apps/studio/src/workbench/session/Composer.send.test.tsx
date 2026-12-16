@@ -664,7 +664,7 @@ describe('sending while a run goes', () => {
     );
     expect(option, document.body.textContent ?? '').toBeDefined();
     await act(async () => {
-      option?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      option?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     await f.type('Stop and look at session.ts');
     await f.press();
@@ -682,9 +682,8 @@ describe('the target', () => {
     const several = await mount({ executions: { exec_writer: 'active', exec_review: 'active' } });
     const trigger = several.container.querySelectorAll('[data-slot="composer-target"]')[0];
     expect(trigger?.tagName).toBe('BUTTON');
-    expect(trigger?.getAttribute('aria-label')).toBe(
-      messages.Composer.targetLabel.replace('{name}', 'Writer'),
-    );
+    expect(trigger?.getAttribute('aria-label')).toBe('Join · Writer');
+    expect(trigger?.textContent).toBe('Join · Writer');
     // The opening mark, as the tool line's other choices have.
     expect(trigger?.querySelectorAll('svg')).toHaveLength(1);
   });
@@ -1676,7 +1675,7 @@ describe('the composer', () => {
       node.textContent?.includes('/interrupt'),
     );
     await act(async () => {
-      option?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      option?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     await f.type('Stop');
     await f.press();
@@ -1841,7 +1840,7 @@ describe('Stop in the status panel', () => {
         );
         expect(option).toBeDefined();
         await act(async () => {
-          option?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+          option?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
         });
       }
       expect(cancels(f.sendCommand)).toHaveLength(1);
@@ -1861,7 +1860,7 @@ describe('Stop in the status panel', () => {
           node.textContent?.includes('/stop'),
         );
         await act(async () => {
-          option?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+          option?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
         });
       }
       expect(cancels(f.sendCommand)).toHaveLength(0);
@@ -1888,7 +1887,7 @@ describe('Stop in the status panel', () => {
             node.textContent?.includes('/stop'),
           );
           await act(async () => {
-            option?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+            option?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
           });
         }
         await act(async () => {});
@@ -2063,7 +2062,7 @@ describe('Stop in the status panel', () => {
     );
     expect(option, document.body.textContent ?? '').toBeDefined();
     await act(async () => {
-      option?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      option?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     expect(f.sendCommand.mock.calls.map(([command]) => command.type)).toEqual(['pause']);
     expect(f.container.textContent).not.toContain(messages.Activity.commandUnconfirmed);
