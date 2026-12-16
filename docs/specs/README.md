@@ -34,6 +34,7 @@ Corral은 명세 우선(spec-driven)으로 개발한다. **이 디렉터리가 �
 | 브라우저 탭의 주석·요소 고르기·스타일 바꿔 보기·모아 두기 | [features/browser-annotate.md](features/browser-annotate.md) |
 | 어드바이저 역할과 조언 | [공통 어드바이저](features/shared-outrider.md), [자동 관찰](features/advisor.md) |
 | 채팅 위젯·현황 카드·Todo·모델 생성 인터랙티브 미리보기 | [chat-widgets-contract.md](chat-widgets-contract.md), [격리 캔버스](features/interactive-canvas.md) |
+| 실행 완료·실패와 새 확인 필요 항목의 앱 내 알림 | [features/in-app-notifications.md](features/in-app-notifications.md) |
 | Desktop·명령·preview | [desktop-contract.md](desktop-contract.md) |
 | 개인 하네스·Skill·MCP·확장 | [harness-contract.md](harness-contract.md), [ACP 에이전트 등록·대화 드라이버·권한 요청](features/acp-adapter.md) |
 | 모델·추론·리소스 | [models-and-resources.md](models-and-resources.md) |
