@@ -1,0 +1,16 @@
+# Studio 열린 이슈 개선
+
+대상은 develop `d974e08`에서 보고된 열린 이슈 19건이다. 닫힌 이슈는 조사 대상에서 뺀다. 데이터 유실과 실행 설정을 먼저 다루고, 같은 코드에서 고쳐야 하는 경로를 이어서 확인한다. 각 단계에서 연결한 명세, 재현 테스트, 구현, 영향 범위 검증 순으로 진행한다.
+
+| 순서 | 맥락과 이슈 | 명세 | 진행 |
+|---|---|---|---|
+| 1 | 초안 리비전 #461, 권한 반영과 전송 #476 | [작성창](../specs/features/composer-flow.md), [권한](../specs/features/permission-surface.md) | #461 구현, 재현 4건 포함 68건 통과 |
+| 2 | PR 파일별 diff #459, 다음 페이지 복원 #463 | [PR](../specs/features/pull-requests.md), [패널](../specs/features/session-panel.md) | 대기 |
+| 3 | 곁질문 조합 #462, 포인터 #470, 비활성 명령 #477, 대상 이름 #472 | [컨텍스트](../specs/features/transparent-context.md), [작성창](../specs/features/composer-flow.md) | 대기 |
+| 4 | 첫 요청 중복 #466, 초안 탐색 #469 | [작업대](../specs/workbench.md), [API](../specs/api-contract.md) | 대기 |
+| 5 | 세션 검토와 근거 #460 #467, 연결 PR #474 #471, 작업 위치 #475 | [상세](../specs/chat-widgets-contract.md), [패널](../specs/features/session-panel.md) | 대기 |
+| 6 | 실시간 Trace 초점 #464, 경계 라벨 #465 | [실행 기록](../specs/features/execution-monitor.md) | 대기 |
+| 7 | 데모 복귀 #468, 폴더 연결 부분 실패 #473 | [데모](../specs/features/demo-release.md), [작업대](../specs/workbench.md) | 대기 |
+| 8 | 통합 검증과 최종 범위 확인 | [테스트 운영](../guides/testing.md) | 대기 |
+
+다음 단계는 #476의 권한 저장 실패·불일치·전송 보류와 복구다. 두 탭 재로드는 통합 검증에 포함한다.

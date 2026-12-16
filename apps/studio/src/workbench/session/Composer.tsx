@@ -561,6 +561,7 @@ function SessionComposer({
       if (body && (now.autoBlocked || now.notReady.length)) connectModel.current?.focus();
       return;
     }
+    const revision = draft.revision();
     // Whether the advisor rides along is not known: the session is read first, or nothing goes.
     if (!goalControl && advisorUnknown && !(await recheckAdvisor())) {
       if (mounted.current) setError(tc('advisor.unconfirmedSend'));
@@ -570,7 +571,6 @@ function SessionComposer({
     permission.dismissFailure();
     lastPick.current = how.kind === 'new' ? pick : how.kind;
     setLowered(false);
-    const revision = draft.submit();
     if (!goalControl && (readOnly || admits(how.intent))) {
       setBusy(true);
       const ready = readOnly ? await admission.dropCopy() : await admission.admit();

@@ -23,6 +23,7 @@ export const COMPOSER_DRAFT_SENT = 'corral:composer-draft-sent';
 export const CARRY_ANSWER = 'corral:carry-answer';
 type DraftRevision = {
   value: string | null;
+  stored: string | null | undefined;
   revision: number;
   selection?: { start: number; end: number; direction: HTMLTextAreaElement['selectionDirection'] };
 };
@@ -195,9 +196,10 @@ export function readComposerDraft(sessionId: string): ComposerDraft {
 
 function recordRevision(sessionId: string, value: string | null) {
   const previous = revisions.get(sessionId);
-  if (previous?.value === value) return previous.revision;
+  const stored = derived.get(sessionId);
+  if (previous?.value === value && previous.stored === stored) return previous.revision;
   const revision = (previous?.revision ?? 0) + 1;
-  revisions.set(sessionId, { value, revision });
+  revisions.set(sessionId, { value, stored, revision });
   return revision;
 }
 
@@ -299,17 +301,25 @@ export function clearSentComposerDraft(
   const current = revisions.get(sessionId);
   if (current?.revision !== revision) return;
   try {
-    if (window.localStorage.getItem(key(sessionId)) !== current.value) return;
+    if (
+      !writtenElsewhere(sessionId) &&
+      window.localStorage.getItem(key(sessionId)) !== current.value
+    )
+      return;
   } catch {
     // Without storage the mounted Composer still owns its in-memory draft revision.
   }
   const previous = parseComposerDraft(current.value);
-  writeComposerDraft(sessionId, {
-    ...empty(),
-    ...(preserveAttachments ? { attachments: previous.attachments } : {}),
-    ...(preserveAttachments && previous.pinTokens ? { pinTokens: previous.pinTokens } : {}),
-    ...(preserveImages ? { images: previous.images } : {}),
-  });
+  writeComposerDraft(
+    sessionId,
+    {
+      ...empty(),
+      ...(preserveAttachments ? { attachments: previous.attachments } : {}),
+      ...(preserveAttachments && previous.pinTokens ? { pinTokens: previous.pinTokens } : {}),
+      ...(preserveImages ? { images: previous.images } : {}),
+    },
+    { onChanged: null },
+  );
   window.dispatchEvent(
     new CustomEvent(COMPOSER_DRAFT_SENT, {
       detail: { sessionId, revision, preserveAttachments, preserveImages },

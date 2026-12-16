@@ -1012,6 +1012,50 @@ describe('a queued request taken back to edit', () => {
   });
 });
 
+describe('sending with another tab open', () => {
+  const revision = 'corral:session-draft-revision:session';
+  const body = 'corral:session-draft:session';
+
+  it.each(['accepted', 'refused'])('keeps the other tab’s newer draft when %s', async (result) => {
+    const f = await mount({ active: null, executions: {} });
+    await f.type('First draft');
+    localStorage.setItem(revision, 'other');
+    localStorage.setItem(body, 'Second draft');
+    if (result === 'refused') f.startAuto.mockRejectedValueOnce(new Error('offline'));
+    await f.press();
+    expect(f.startAuto).toHaveBeenCalledOnce();
+    expect(readComposerDraft('session').text).toBe('Second draft');
+    expect(localStorage.getItem(revision)).toBe('other');
+    expect(f.box().value).toBe(result === 'accepted' ? '' : 'First draft');
+  });
+
+  it('keeps a new revision with identical text while waiting for the receipt', async () => {
+    const f = await mount({ active: null, executions: {} });
+    const receipt = Promise.withResolvers<Awaited<ReturnType<typeof f.startAuto>>>();
+    f.startAuto.mockReturnValueOnce(receipt.promise);
+    await f.type('Same draft');
+    await f.press();
+    expect(f.startAuto).toHaveBeenCalledOnce();
+    const original = localStorage.getItem(body)!;
+    localStorage.setItem(revision, 'edited');
+    localStorage.setItem(body, 'Temporary edit');
+    localStorage.setItem(revision, 'restored');
+    localStorage.setItem(body, original);
+    await act(async () =>
+      receipt.resolve({
+        runId: 'run_new',
+        receipt: { commandId: 'x', accepted: true },
+        autoRoute: null,
+      }),
+    );
+    expect(f.box().value).toBe('');
+    expect(readComposerDraft('session').text).toBe('Same draft');
+    expect(localStorage.getItem(revision)).toBe('restored');
+    await f.type('Intentional edit');
+    expect(readComposerDraft('session').text).toBe('Intentional edit');
+  });
+});
+
 // features/permission-surface.md "권한 칩": the mode belongs to the conversation. A request that
 // starts now names none and the server resolves it; a request that waits keeps the choice made.
 describe('the conversation’s permission mode', () => {

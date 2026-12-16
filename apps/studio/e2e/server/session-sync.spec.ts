@@ -3,6 +3,33 @@ import { expect, test } from './harness.ts';
 
 test.use({ live: true, codexLogin: true });
 
+test('sending the older draft keeps the second tab’s saved edit across reload', async ({
+  page,
+  context,
+  corral,
+}) => {
+  await corral.open('/');
+  await newConversation(page);
+  await requestBox(page).fill('Send this request.');
+  const second = await context.newPage();
+  try {
+    await second.goto(page.url());
+    await expect(requestBox(second)).toHaveValue('Send this request.');
+    await requestBox(second).fill('Keep this later edit.');
+    await second.reload();
+    await expect(requestBox(second)).toHaveValue('Keep this later edit.');
+    corral.fake?.answerWith('Sent from the older tab.');
+    await requestBox(page).press('Enter');
+    await expect(requestBox(page)).toHaveValue('');
+    await expect(page.getByTestId('chat-timeline')).toContainText('Sent from the older tab.');
+    await second.reload();
+    await expect(requestBox(second)).toHaveValue('Keep this later edit.');
+    expect(corral.server.coordinator.listRuns()).toHaveLength(1);
+  } finally {
+    await second.close();
+  }
+});
+
 test('an idle second tab discovers a remote request and answer without replacing its draft', async ({
   page,
   context,
