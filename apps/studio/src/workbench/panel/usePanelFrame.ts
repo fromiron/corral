@@ -3,6 +3,7 @@ import { discardCancelConfirmation } from '@corral/react';
 import { useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { patchSessionSearch, type SessionSearch, validateSessionSearch } from '../panels/routes.ts';
+import { useReading } from '../reading.ts';
 import {
   addressedTab,
   nextSearch,
@@ -66,6 +67,7 @@ interface LocationState {
 }
 
 export interface PanelFrameInput {
+  origin?: { version: string; read: () => Promise<string | null> };
   sessionId: string;
   /** The session route's validated search. */
   search: SessionSearch;
@@ -117,6 +119,8 @@ export interface PanelFrameInput {
 export interface PanelFrame {
   state: PanelState;
   ctx: PanelContext;
+  originFailed: boolean;
+  retryOrigin(): void;
   /** The room is known and the conversation has been entered. */
   entered: boolean;
   dispatch(event: PanelEvent, own?: SessionSearch): PanelResult;
@@ -165,7 +169,16 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
   const [visit, setVisit] = useState<{ sessionId: string; seen: SeenMemory | null } | null>(null);
   const state = held?.sessionId === sessionId ? held.state : EMPTY_PANEL;
   const entered = held?.sessionId === sessionId;
+  const [originRetry, retryOrigin] = useState(0);
+  const needsOrigin = state.tabs.some((tab) => tab.kind === 'pr');
+  const origin = useReading(
+    JSON.stringify([sessionId, needsOrigin, input.origin?.version, originRetry]),
+    '',
+    async () => (needsOrigin ? (input.origin?.read() ?? null) : null),
+  );
+  const originRepository = needsOrigin && origin.state === 'ready' ? origin.value : undefined;
   const ctx: PanelContext = {
+    originRepository,
     room: room ?? false,
     folder,
     runIds,
@@ -401,7 +414,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
   const contextSeen = useRef<string | null>(null);
   const markRead = input.markRead;
   useEffect(() => {
-    const key = `${sessionId}|${room}|${folder}|${runKey}|${currentRunId}|${paddock}|${plan}|${terminalKey}|${corralKey}|${leaseKey}|${browser}|${wide}`;
+    const key = `${originRepository}|${sessionId}|${room}|${folder}|${runKey}|${currentRunId}|${paddock}|${plan}|${terminalKey}|${corralKey}|${leaseKey}|${browser}|${wide}`;
     if (!entered || room === null) {
       contextSeen.current = null;
       return;
@@ -417,6 +430,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
     dispatch({ type: 'context' });
   }, [
     entered,
+    originRepository,
     sessionId,
     room,
     folder,
@@ -456,6 +470,8 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
     entered,
     dispatch,
     writeTab,
+    originFailed: origin.state === 'failed',
+    retryOrigin: () => retryOrigin((n) => n + 1),
     tabSearch: (key) => tabStates.current.get(key),
     fronts: fronts.current,
     seenAtEntry: visit?.sessionId === sessionId ? visit.seen : null,

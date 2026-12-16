@@ -10,17 +10,31 @@ export async function openPrReview(
   projectId: string,
   number: number,
   onOpened?: () => void,
+  expectedRepository?: string,
 ) {
   const { session } = await automation.createPrReviewSession(projectId, {
     commandId: `review_${crypto.randomUUID().replaceAll('-', '')}`,
     number,
+    ...(expectedRepository ? { expectedRepository } : {}),
   });
+  const origin = session.reviewPrOrigin;
+  if (
+    !origin ||
+    origin.number !== number ||
+    (expectedRepository && origin.repository.toLowerCase() !== expectedRepository.toLowerCase())
+  )
+    throw new ApiError(409, 'REVISION_CONFLICT', 'PR');
   projectsChanged();
   onOpened?.();
   await navigate({
     to: '/sessions/$sessionId',
     params: { sessionId: session.sessionId },
-    search: { panel: 'changes', brief: true },
+    search: {
+      panel: 'pr',
+      repository: origin.repository.toLowerCase(),
+      pr: number,
+      prView: 'brief',
+    },
   });
 }
 

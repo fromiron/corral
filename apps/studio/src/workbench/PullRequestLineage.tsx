@@ -1,6 +1,7 @@
 import type { PullRequestLineage, PullRequestStackLayer } from '@corral/contracts';
 import {
   Badge,
+  Button,
   cn,
   focusRing,
   fontWeights,
@@ -10,6 +11,7 @@ import {
   shortTree,
   Tooltip,
 } from '@corral/react/components';
+import { ExternalLink } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { useId } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
@@ -34,7 +36,12 @@ const Arrow = () => (
   </span>
 );
 
-function Layer({ layer, time }: { layer: PullRequestStackLayer; time: string }) {
+type OpenLayer = { onOpen?: ((number: number) => void) | undefined };
+function Layer({
+  layer,
+  time,
+  onOpen,
+}: { layer: PullRequestStackLayer; time: string } & OpenLayer) {
   const t = useTranslations('PullRequests.lineage');
   const { pr, session } = layer;
   const name = pr
@@ -63,6 +70,11 @@ function Layer({ layer, time }: { layer: PullRequestStackLayer; time: string }) 
     : layer.branch;
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5">
+      {pr && onOpen ? (
+        <Button size="compact" variant="ghost" onClick={() => onOpen(pr.number)}>
+          {name}
+        </Button>
+      ) : null}
       {pr ? (
         <Tooltip content={detail} className={NOTE}>
           <a
@@ -72,7 +84,7 @@ function Layer({ layer, time }: { layer: PullRequestStackLayer; time: string }) 
             data-lineage-layer={pr.number}
             className="text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
           >
-            {name}
+            {onOpen ? <ExternalLink size={12} aria-hidden /> : name}
             <span className="sr-only"> {detail}</span>
           </a>
         </Tooltip>
@@ -147,7 +159,7 @@ function LineageReason({ status, reason }: { status: string; reason: string }) {
   );
 }
 
-export function LineageRail({ lineage }: { lineage: PullRequestLineage }) {
+export function LineageRail({ lineage, onOpen }: { lineage: PullRequestLineage } & OpenLayer) {
   const t = useTranslations('PullRequests.lineage');
   const format = useFormatter();
   const { stack } = lineage;
@@ -187,7 +199,7 @@ export function LineageRail({ lineage }: { lineage: PullRequestLineage }) {
         {stack.layers.map((layer) => (
           <li key={layer.branch} className="inline-flex min-w-0 items-center gap-1.5">
             <Arrow />
-            <Layer layer={layer} time={time} />
+            <Layer layer={layer} time={time} onOpen={onOpen} />
           </li>
         ))}
         {stack.openAbove ? (

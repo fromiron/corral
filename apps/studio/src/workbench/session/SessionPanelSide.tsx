@@ -25,6 +25,7 @@ import {
   FileLock2,
   FileText,
   Folder,
+  GitPullRequest,
   Globe,
   History,
   ListChecks,
@@ -36,7 +37,7 @@ import {
   Terminal,
   Users,
 } from '@corral/react/icons';
-import type { ReactNode, Ref } from 'react';
+import { type ReactNode, type Ref, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useBrowserPages } from '../browser/browserTabs.tsx';
 import { usePageHoldSwitch } from '../browser/usePageStill.ts';
@@ -61,6 +62,7 @@ import {
   type TabKey,
   tabKey,
 } from '../panel/tabs.ts';
+import { useReading } from '../reading.ts';
 import { listedRunPresence } from '../sessionList.ts';
 import {
   type DockPlus,
@@ -82,6 +84,7 @@ const ICONS = {
   files: Folder,
   document: File,
   graph: Route,
+  pr: GitPullRequest,
   tools: ListChecks,
   terminal: Terminal,
   changes: FileDiff,
@@ -94,6 +97,7 @@ const PLUS_ICONS: Record<PlusItem, (typeof ICONS)[Kind]> = {
   files: Folder,
   terminal: Terminal,
   changes: FileDiff,
+  pr: GitPullRequest,
   'run-history': History,
   artifacts: FileText,
   plan: Users,
@@ -115,6 +119,7 @@ export function usePanelTabName(
   const tp = useTranslations('SessionPanel');
   const tplan = useTranslations('PlanPanel');
   return (tab: PanelTab): { label: string; shortLabel?: string } => {
+    if (tab.kind === 'pr') return { label: `PR #${tab.number}`, shortLabel: `#${tab.number}` };
     if (tab.kind === 'plan') return { label: tplan('heading') };
     if (tab.kind === 'document') return { label: tab.path.split('/').at(-1) ?? tab.path };
     if (tab.kind === 'graph') return { label: teamNames[tab.corralId] || t('team') };
@@ -179,11 +184,15 @@ function useBrowserTabName() {
   };
 }
 
-export function usePlusLabel() {
+export function usePlusLabel(pr?: PanelContext['linkedPr']) {
   const t = useTranslations('Docking');
   const tplan = useTranslations('PlanPanel');
   return (item: PlusItem) =>
-    item === 'plan' ? tplan('heading') : t(item === 'run-history' ? 'history' : item);
+    item === 'pr'
+      ? `PR #${pr?.number}`
+      : item === 'plan'
+        ? tplan('heading')
+        : t(item === 'run-history' ? 'history' : item);
 }
 
 /** One run of the "+" list's run history: its state's mark, its number and its request. */
@@ -279,6 +288,7 @@ export function SessionPanelSide({
   onMoveOut,
   onMoveIn,
   onPlus,
+  readLinkedPr,
   terminalRow,
   terminals,
   onTerminal,
@@ -307,7 +317,8 @@ export function SessionPanelSide({
   onMoveOut: (key: TabKey) => void;
   /** A terminal's tab dragged in from the bottom dock, let go before the tab at `index`. */
   onMoveIn: (terminalId: string, index: number) => void;
-  onPlus: (item: Exclude<PlusItem, 'terminal'>) => void;
+  readLinkedPr?: () => Promise<PanelContext['linkedPr']>;
+  onPlus: (item: Exclude<PlusItem, 'terminal'>, pr?: PanelContext['linkedPr']) => void;
   /** The "+" list's 터미널 row: null when the conversation has no Paddock in server mode. */
   terminalRow: DockPlus['terminal'];
   /** The conversation's terminals as its list says them: a terminal tab says its state. */
@@ -339,12 +350,21 @@ export function SessionPanelSide({
   const candidates = openCandidate && previews ? shownCandidates(previews) : [];
   const name = usePanelTabName(ctx.runIds, ctx.terminalIds, teamNames);
   const documentNames = documentTabNames(state.tabs);
-  const plusLabel = usePlusLabel();
+  const [menu, setMenu] = useState(false);
+  const readPr =
+    Boolean(readLinkedPr) && (menu || (!state.tabs.length && state.presentation !== 'closed'));
+  const link = useReading(JSON.stringify([sessionId, readPr]), '', async () =>
+    readPr ? readLinkedPr?.() : null,
+  );
+  const linkedPr = link.state === 'ready' ? link.value : null;
+  const plusLabel = usePlusLabel(linkedPr);
+  const choose = (item: Exclude<PlusItem, 'terminal'>) =>
+    item === 'pr' ? onPlus(item, linkedPr) : onPlus(item);
   const browserTab = useBrowserTabName();
   // While a tab is dragged, a browser tab's page is a picture (its view would take the pointer).
   const tabDrag = usePageHoldSwitch();
   const terminalPlusRow = useTerminalPlusRow();
-  const items = plusItems(ctx);
+  const items = plusItems({ ...ctx, linkedPr });
   const presenceOf = useRunPresences(ctx.runIds, runs);
   const terminalState = useTerminalTabState(terminals);
   const history = useHistoryRuns(ctx, presenceOf, runNames);
@@ -397,7 +417,7 @@ export function SessionPanelSide({
                     <Button
                       variant="ghost"
                       className="w-full justify-start gap-2"
-                      onClick={() => onPlus(item)}
+                      onClick={() => choose(item)}
                     >
                       {content}
                     </Button>
@@ -446,6 +466,7 @@ export function SessionPanelSide({
       id: key,
       icon: original ? FileLock2 : ICONS[tab.kind],
       ...name(tab),
+      ...(tab.kind === 'pr' ? { description: tab.repository } : {}),
       ...(tab.kind === 'document' ? { label: documentNames.get(key) ?? name(tab).label } : {}),
       ...(original ? { nameSuffix: t('sourceFolderSuffix') } : {}),
       ...(marked
@@ -499,7 +520,7 @@ export function SessionPanelSide({
           }}
           trailing={
             items.length > 0 ? (
-              <Menu>
+              <Menu onOpenChange={setMenu}>
                 <Tooltip content={t('add')}>
                   <MenuTrigger
                     render={<Button variant="ghost" size="icon-compact" aria-label={t('add')} />}
@@ -523,7 +544,7 @@ export function SessionPanelSide({
                         </MenuSubPopup>
                       </MenuSub>
                     ) : (
-                      <MenuItem key={item} icon={Icon} onClick={() => onPlus(item)}>
+                      <MenuItem key={item} icon={Icon} onClick={() => choose(item)}>
                         {plusLabel(item)}
                       </MenuItem>
                     );

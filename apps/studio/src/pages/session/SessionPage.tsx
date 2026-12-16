@@ -122,6 +122,9 @@ import {
 import { useGivenWorkAreaWidth } from '../../workbench/panel/workAreaWidth.ts';
 import { sessionRunViews } from '../../workbench/panelRun.ts';
 import { SessionPlanPanel } from '../../workbench/plan/SessionPlanPanel.tsx';
+import { PullRequestPanel } from '../../workbench/pr/PullRequestPanel.tsx';
+import { ReadError as PrReadError } from '../../workbench/pr/ReadError.tsx';
+import { pullRepository } from '../../workbench/pullRequestSettlementData.ts';
 import { QuickOpen, requestFileReveal } from '../../workbench/QuickOpen.tsx';
 import { SessionChangesPanel } from '../../workbench/SessionChangesPanel.tsx';
 import { SessionTriageStatus } from '../../workbench/SessionTriageStatus.tsx';
@@ -158,7 +161,7 @@ import { useTerminalList } from '../../workbench/terminals/useTerminalList.ts';
 import { useSessionRuns } from '../../workbench/useSessionRuns.ts';
 import { WorkbenchToolsPanel } from '../../workbench/WorkbenchToolsPanel.tsx';
 import { ChatWidgetProvider } from '../../workbench/widgets/useChatWidgets.tsx';
-import { WORKSPACE_CHANGED } from '../../workbench/workspaceEvents.ts';
+import { useWorkspaceVersion, WORKSPACE_CHANGED } from '../../workbench/workspaceEvents.ts';
 import { TeamDesign } from '../editor/EditorPage.tsx';
 import { useBinding } from '../FilesViews.tsx';
 import { MeetingPage } from '../meeting/MeetingPage.tsx';
@@ -185,7 +188,7 @@ function namesSelected(
   if (kind === null) return false;
   if (kind === 'terminal') return target.terminal ? key === `terminal:${target.terminal}` : false;
   // A 문서 or 팀 그래프 tab is named by its file or its design, not by its kind alone.
-  if (kind === 'document' || kind === 'graph') {
+  if (kind === 'document' || kind === 'graph' || kind === 'pr') {
     const source = target.source ?? (target.target === 'original' ? 'original' : undefined);
     const tab = targetTab({ ...target, panel: target.panel, ...(source ? { source } : {}) }, null);
     return tab ? key === tabKey(tab) : false;
@@ -394,7 +397,14 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
   // The bottom dock's part, made further down: what an address the dock opens is handed to.
   const dockAreaRef = useRef<ReturnType<typeof useSessionDockArea> | null>(null);
   const previews = useSessionPreviews(session.sessionId);
+  const workspaceVersion = useWorkspaceVersion();
   const frame = usePanelFrame({
+    origin: {
+      version: JSON.stringify([session.projectId, workspaceVersion]),
+      read: async () =>
+        (await services.automation?.prImages(session.projectId))?.originRepository?.toLowerCase() ??
+        null,
+    },
     sessionId: session.sessionId,
     search,
     workArea,
@@ -568,15 +578,18 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     place?: 'tree',
   ): boolean => {
     if (heldByConfirmation()) return false;
-    const { panel, run, terminal, corral, lease, trace, followRun, ...rest } = target;
+    const { panel, run, terminal, corral, lease, trace, followRun, repository, pr, ...rest } =
+      target;
     // A 문서 tab is named by its file (and its source): they are its identity, not its state.
-    const documentTarget =
-      panel === 'document' && rest.file
-        ? {
-            file: rest.file,
-            ...(rest.target === 'original' ? { source: 'original' as const } : {}),
-          }
-        : {};
+    const tabTarget =
+      panel === 'pr'
+        ? { repository, pr }
+        : panel === 'document' && rest.file
+          ? {
+              file: rest.file,
+              ...(rest.target === 'original' ? { source: 'original' as const } : {}),
+            }
+          : {};
     const { file: _file, target: _source, ...named } = rest;
     const inner = panel === 'document' ? named : rest;
     dockAreaRef.current?.cancelPending();
@@ -590,7 +603,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     }
     rememberOpener();
     const tab = targetTab(
-      { panel, run, terminal, corral, followRun, ...documentTarget },
+      { panel, run, terminal, corral, followRun, ...tabTarget },
       ctx.runIds,
       ctx.currentRunId,
     );
@@ -613,7 +626,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
           ...(terminal ? { terminal } : {}),
           ...(corral ? { corral } : {}),
           ...(lease && panel === 'browser' ? { lease } : {}),
-          ...documentTarget,
+          ...tabTarget,
         },
         from,
       },
@@ -646,7 +659,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
       if (key) setOpened((last) => ({ sessionId: session.sessionId, key, n: (last?.n ?? 0) + 1 }));
       return leaseTab;
     }
-    focusOpened({ panel, terminal, corral, ...documentTarget }, next, before);
+    focusOpened({ panel, terminal, corral, ...tabTarget }, next, before);
     return leaseTab;
   };
   // The 작업 tab's previews open in a preview tab where the desktop's browser tab is: one value
@@ -1271,6 +1284,27 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
         () => strip.current?.focusTab(tabKey(tab)),
       );
     if (tab.kind === 'files') return renderFiles(column);
+    if (tab.kind === 'pr')
+      return frame.originFailed ? (
+        <PrReadError reload={frame.retryOrigin} />
+      ) : ctx.originRepository === tab.repository ? (
+        <PullRequestPanel
+          session={session}
+          repository={tab.repository}
+          number={tab.number}
+          runs={runs}
+          visible={selected && onScreen}
+          search={selected ? search : (frame.tabSearch(tabKey(tab)) ?? {})}
+          onView={(prView, prFile) =>
+            frame.writeTab(
+              { panel: 'pr', repository: tab.repository, pr: tab.number, prView, prFile },
+              { replace: true },
+            )
+          }
+          onDocument={(doc) => openDocument(doc)}
+          onReviewRefresh={() => void router.invalidate()}
+        />
+      ) : null;
     if (tab.kind === 'browser') return <BrowserTab tab={tab} visible={selected && onScreen} />;
     if (tab.kind === 'document')
       return tab.source === 'copy' && documents ? (
@@ -1723,7 +1757,24 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                               }
                               runs={runs}
                               runNames={runNames}
-                              onPlus={(item) => open(plusTarget(item, ctx), 'plus')}
+                              readLinkedPr={async () => {
+                                if (session.reviewPrOrigin) return session.reviewPrOrigin;
+                                if (!services.workspaces || services.mode !== 'server') return null;
+                                const view = await services.workspaces.pullRequestPassive(
+                                  session.sessionId,
+                                );
+                                const pr =
+                                  view.kind === 'open'
+                                    ? view.pr
+                                    : view.kind === 'none'
+                                      ? view.previous
+                                      : null;
+                                const repository = pr && pullRepository(pr.url, pr.number);
+                                return pr && repository ? { repository, number: pr.number } : null;
+                              }}
+                              onPlus={(item, linkedPr) =>
+                                open(plusTarget(item, { ...ctx, linkedPr }), 'plus')
+                              }
                               terminalRow={dockArea.terminalRow}
                               terminals={terminalList.value?.list?.terminals ?? []}
                               onTerminal={(shellId) => dockArea.onPlusTerminal('panel', shellId)}

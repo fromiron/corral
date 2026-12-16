@@ -17,6 +17,7 @@ import {
   useProvenanceLabels,
 } from '@corral/react/components';
 import { ExternalLink, GitPullRequest } from '@corral/react/icons';
+import { useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useFormatter, useNow, useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
@@ -32,6 +33,7 @@ import {
 import { LineageRail, READ_TIME } from './PullRequestLineage.tsx';
 import { PullRequestSettlement } from './PullRequestSettlement.tsx';
 import { useGitHubTerminalLogin } from './pullRequestData.ts';
+import { pullRepository } from './pullRequestSettlementData.ts';
 import { readWorkspaceAgain } from './workspaceEvents.ts';
 
 const TODAY_TIME = { timeStyle: 'short' } as const;
@@ -294,6 +296,7 @@ export function useFetchLatest(sessionId: string, onChanged: () => void) {
 export function PullRequestRow({
   sessionId,
   archived = false,
+  copyGeneration,
   view,
   review,
   onSync,
@@ -302,6 +305,7 @@ export function PullRequestRow({
 }: {
   sessionId: string;
   archived?: boolean;
+  copyGeneration?: number | undefined;
   view: PullRequestView | null;
   review?: ReviewPrOrigin | null | undefined;
   onSync(): void;
@@ -310,6 +314,7 @@ export function PullRequestRow({
 }) {
   const t = useTranslations('PullRequests');
   const { workspaces, terminals } = useServices();
+  const navigate = useNavigate();
   const openLogin = useGitHubTerminalLogin(sessionId);
   const dialog = usePullRequestDialog(sessionId, onChanged);
   const [pushing, setPushing] = useState(false);
@@ -332,6 +337,15 @@ export function PullRequestRow({
   };
 
   const summary = view.kind === 'open' ? view.pr : view.kind === 'none' ? view.previous : null;
+  const repository = summary ? pullRepository(summary.url, summary.number) : null;
+  const openPr = (pr: number) => {
+    if (repository)
+      void navigate({
+        to: '/sessions/$sessionId',
+        params: { sessionId },
+        search: { panel: 'pr', repository, pr },
+      });
+  };
   const wakes = view.kind === 'open' || view.kind === 'none' ? view.wakes : [];
   return (
     <div
@@ -362,7 +376,13 @@ export function PullRequestRow({
           <>
             <span className="inline-flex items-center gap-1.5 text-foreground">
               <GitPullRequest size={14} aria-hidden className="shrink-0" />
-              {t('number', { number: summary.number })}
+              {repository ? (
+                <Button variant="ghost" size="compact" onClick={() => openPr(summary.number)}>
+                  {t('number', { number: summary.number })}
+                </Button>
+              ) : (
+                t('number', { number: summary.number })
+              )}
             </span>
             <PullRequestFacts summary={summary} />
           </>
@@ -425,7 +445,12 @@ export function PullRequestRow({
         ) : null}
         {own ? <PullRequestWakeLog wakes={wakes} /> : null}
         {own && summary ? (
-          <PullRequestSettlement sessionId={sessionId} view={view} onChanged={onChanged} />
+          <PullRequestSettlement
+            sessionId={sessionId}
+            view={view}
+            copyGeneration={copyGeneration}
+            onChanged={onChanged}
+          />
         ) : null}
         {summary ? (
           <a
@@ -445,7 +470,7 @@ export function PullRequestRow({
         </p>
       ) : null}
       {own && (view.kind === 'open' || view.kind === 'none') && view.lineage ? (
-        <LineageRail lineage={view.lineage} />
+        <LineageRail lineage={view.lineage} onOpen={repository ? openPr : undefined} />
       ) : null}
       {dialog.element}
     </div>

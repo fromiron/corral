@@ -1,0 +1,395 @@
+// @vitest-environment jsdom
+import type { PrBodySync, PullRequestDetail } from '@corral/contracts';
+import type { WorkSession } from '@corral/core';
+import { act, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { IntlProvider } from 'use-intl';
+import { afterEach, expect, it, vi } from 'vitest';
+import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import type { SessionSearch } from '../panels/routes.ts';
+import { PullRequestPanel } from './PullRequestPanel.tsx';
+
+const f = vi.hoisted(() => ({ services: {} as object }));
+vi.mock('../../services.tsx', () => ({ useServices: () => f.services }));
+vi.mock('../navigation.ts', () => ({
+  useSettingsNavigation: () => ({ link: () => ({ to: '/settings' }) }),
+}));
+vi.mock('@tanstack/react-router', () => ({
+  Link: ({ children }: { children: React.ReactNode }) => <a href="/settings">{children}</a>,
+  useNavigate: () => () => {},
+}));
+vi.mock('../../router.tsx', () => ({ reviewRoute: {} }));
+vi.mock('../../pages/changes/ReviewPage.tsx', () => ({
+  ProofBriefPanel: ({ fileLink }: { fileLink: (p: string) => React.ReactElement }) => (
+    <div>Session evidence{fileLink('src/a.ts')}</div>
+  ),
+  FileDiff: () => <div>Full diff</div>,
+  CommentsPanel: () => <div>Local comments</div>,
+}));
+Element.prototype.getAnimations ??= () => [];
+let root: ReturnType<typeof createRoot>;
+afterEach(async () => {
+  await act(async () => root.unmount());
+  document.body.replaceChildren();
+  sessionStorage.clear();
+  vi.unstubAllGlobals();
+});
+const repository = 'org/repo',
+  number = 7,
+  headSha = 'a'.repeat(40),
+  baseSha = 'b'.repeat(40),
+  date = '2026-01-01T00:00:00Z';
+const trees = { baseTree: 'c'.repeat(40), headTree: 'd'.repeat(40) },
+  remote = { ...trees, mergeBase: 'e'.repeat(40) };
+const common = {
+  repository,
+  number,
+  headSha,
+  baseSha,
+  viewer: 'user',
+  truncated: false,
+  reason: null,
+};
+const identity = { ...remote, baseSha, headSha, viewer: 'user', copyGeneration: 2 };
+const file = {
+  path: 'src/a.ts',
+  status: 'modified',
+  binary: false,
+  incomplete: false,
+  reason: null,
+  previousPath: null,
+  additions: 1,
+  deletions: 1,
+};
+const block = '<!-- corral:evidence:start v1 -->\n## Evidence here\n<!-- corral:evidence:end -->';
+const detail: PullRequestDetail = {
+  ...common,
+  pr: {
+    number,
+    url: 'https://github.com/org/repo/pull/7',
+    title: 'Long title '.repeat(12),
+    state: 'open',
+    isDraft: false,
+    checks: null,
+    review: null,
+    headSha,
+    headRefName: 'topic',
+    baseRefName: 'main',
+    conflicting: false,
+  },
+  author: 'dev',
+  updatedAt: date,
+  observedAt: date,
+  changedFiles: 1,
+  additions: 1,
+  deletions: 1,
+  labels: ['urgent'],
+  reviewers: [],
+  currentChecks: [{ name: 'build', workflow: 'CI', url: null, status: 'passed' }],
+  body: block,
+  context: 'author',
+  comparison: { local: trees, remote, status: 'matched', reason: null },
+  comparisonIdentity: identity,
+  sync: { status: 'stale', action: 'refresh', reason: 'Refresh evidence' },
+  mergeTarget: {
+    repository,
+    number,
+    copyGeneration: 2,
+    head: { branch: 'topic', commit: headSha },
+    base: { branch: 'main', commit: baseSha },
+  },
+};
+const button = (name: string) =>
+  [...document.querySelectorAll('button')].find(
+    (b) => b.textContent === name || b.getAttribute('aria-label') === name,
+  );
+const click = async (el: HTMLElement | undefined) => {
+  expect(el).toBeDefined();
+  await act(async () => el?.click());
+};
+const tab = (name: string) =>
+  [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find((b) =>
+    b.textContent?.includes(name),
+  );
+const text = () => document.body.textContent;
+async function setup(
+  patch: Partial<PullRequestDetail> = {},
+  start?: SessionSearch['prView'],
+  generation = 2,
+) {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    },
+  );
+  const data = { ...detail, ...patch };
+  const timeline = vi.fn(async () => ({ ...common, items: [], nextCursor: null }));
+  const diff = vi.fn(async (_id: string, q: { file?: string }) => ({
+    ...common,
+    source:
+      data.context === 'author' && data.comparison.status === 'matched' ? 'local_copy' : 'gh_diff',
+    nextCursor: null,
+    files: [file],
+    file: q.file
+      ? {
+          ...file,
+          before: 'old',
+          after: 'new',
+          patch: '+new',
+          ...(data.context === 'unlinked' ? { incomplete: true, reason: 'patch_limit' } : {}),
+        }
+      : null,
+    truncated: data.context === 'unlinked',
+  }));
+  const target = {
+    sessionId: 's',
+    projectId: 'p',
+    bindingId: 'b',
+    hostId: 'h',
+    copyGeneration: generation,
+  };
+  const readDocument = vi.fn(async () => ({
+    path: file.path,
+    target,
+    content: { kind: 'text', text: 'new' },
+  }));
+  const attach = vi.fn(async () => ({ state: 'written' })),
+    refresh = vi.fn(async () => ({
+      sync: { ...data.sync, status: 'synced', action: null },
+      state: 'written',
+    }));
+  const open = vi.fn(),
+    changes = vi.fn(async () => ({ from: trees.baseTree, to: trees.headTree, files: [file] }));
+  f.services = {
+    workspaceId: 'h',
+    automation: {},
+    workspaces: {
+      pullRequestDetail: async () => data,
+      pullRequestTimeline: timeline,
+      pullRequestDiff: diff,
+      comments: async () => [],
+      decisions: async () => [
+        {
+          decisionId: 'j',
+          from: trees.baseTree,
+          to: trees.headTree,
+          decision: 'approved',
+          note: 'Looks good',
+          createdAt: date,
+        },
+      ],
+      changes,
+      addPullRequestEvidenceBlock: attach,
+      refreshPullRequestEvidenceBlock: refresh,
+      readDocument,
+      worktree: async () => target,
+      fileVersions: async () => ({ path: file.path, after: { kind: 'text', text: 'new' } }),
+    },
+  };
+  const session = {
+    sessionId: 's',
+    projectId: 'p',
+    ...(data.context === 'review'
+      ? {
+          reviewPrOrigin: {
+            repository,
+            number,
+            headSha,
+            baseSha: 'f'.repeat(40),
+            baseRefName: 'main',
+            headRefName: 'topic',
+          },
+        }
+      : {}),
+  } as WorkSession;
+  const container = document.createElement('div');
+  container.style.width = '360px';
+  document.body.append(container);
+  root = createRoot(container);
+  function Host({ visible }: { visible: boolean }) {
+    const [search, set] = useState<SessionSearch>({ prView: start });
+    return (
+      <IntlProvider timeZone="UTC" locale="en" messages={messages}>
+        <PullRequestPanel
+          session={session}
+          repository={repository}
+          number={number}
+          visible={visible}
+          search={search}
+          onView={(prView, prFile) => set({ prView, prFile })}
+          onDocument={open}
+          runs={[]}
+        />
+      </IntlProvider>
+    );
+  }
+  const render = async (visible: boolean) =>
+    act(async () => root.render(<Host visible={visible} />));
+  await render(true);
+  return { timeline, diff, attach, refresh, readDocument, open, changes, render };
+}
+it('keeps one active Brief and defers timeline and code until chosen', async () => {
+  const f = await setup();
+  expect(text()).toContain('Session evidence');
+  expect(button('Merge PR')).toBeDefined();
+  expect(f.timeline).not.toHaveBeenCalled();
+  expect(f.diff).not.toHaveBeenCalled();
+  await f.render(false);
+  expect(text()).not.toContain('Session evidence');
+  await f.render(true);
+  await click(tab('Timeline'));
+  expect(text()).toContain('Looks good');
+  expect(text()).toContain('Local only');
+  expect(f.diff).not.toHaveBeenCalled();
+  await click(tab('Code'));
+  await click(button(file.path));
+  expect(text()).toContain('Full diff');
+  expect(text()).toContain('Local comments');
+});
+it('retains local Brief on base mismatch without attributing a patch to local changes', async () => {
+  const f = await setup({
+    comparison: {
+      local: { ...trees, baseTree: headSha },
+      remote,
+      status: 'stale',
+      reason: 'comparison_changed',
+    },
+    comparisonIdentity: null,
+    mergeTarget: undefined,
+  });
+  expect(text()).toContain('Stale');
+  expect(text()).toContain('Session evidence');
+  expect(button('Merge PR')).toBeUndefined();
+  await click(tab('Code'));
+  await click(button(file.path));
+  expect(text()).not.toContain('Local comments');
+  expect(f.changes).not.toHaveBeenCalled();
+});
+it('offers a pinned review refresh on a base-only move and never publishes or merges', async () => {
+  await setup({ context: 'review' });
+  expect(text()).toContain('Session evidence');
+  expect(button(messages.PullRequests.fetchLatest)).toBeDefined();
+  expect(button('Merge PR')).toBeUndefined();
+  expect(button('Refresh evidence')).toBeUndefined();
+});
+it('defaults a stack parent to read-only Summary even when trees coincide', async () => {
+  await setup({ context: 'unlinked' });
+  expect(tab('Summary')?.getAttribute('aria-selected')).toBe('true');
+  expect(button('Merge PR')).toBeUndefined();
+  expect(button('Refresh evidence')).toBeUndefined();
+  await click(tab('Code'));
+  await click(button(file.path));
+  expect(text()).toContain('+new');
+  expect(text()).toContain('Truncated');
+  expect(text()).not.toContain('Full diff');
+  expect(text()).not.toContain('Local comments');
+});
+it.each([2, 3])(
+  'renders prose and the v1 card and validates the checkout generation %i',
+  async (generation) => {
+    const f = await setup(
+      {
+        body:
+          '<script>oops()</script>\n\n![tracking](https://bad.example/img)\n\n[valid](src/a.ts) [up](../x) [abs](/x) [encoded](%2e%2e/x)\n\n~~~corral-canvas\n<html></html>\n~~~\n\n' +
+          block,
+      },
+      'summary',
+      generation,
+    );
+    expect(document.querySelector('img,script,iframe')).toBeNull();
+    expect(text()).toContain('Evidence here');
+    expect(button('Open Brief')).toBeDefined();
+    for (const invalid of ['up', 'abs', 'encoded']) expect(button(invalid)).toBeUndefined();
+    await click(button('valid'));
+    expect(f.readDocument).toHaveBeenCalledOnce();
+    expect(f.open).toHaveBeenCalledTimes(generation === 2 ? 1 : 0);
+  },
+);
+it.each([
+  'no_markers',
+  'stale',
+  'pending_input',
+  'section_removed',
+  'edited_listener',
+  'cap_reached',
+] as const)('uses the server sync action only for %s', async (status) => {
+  const action: PrBodySync['action'] =
+    status === 'no_markers' ? 'attach' : status === 'stale' ? 'refresh' : null;
+  const f = await setup({
+    body: action === 'attach' ? '' : block,
+    sync: { status, reason: 'Server reason', action },
+  });
+  expect(text()).toContain('Server reason');
+  if (action === 'attach') {
+    await click(button(messages.PullRequests.addEvidenceBlock));
+    expect(f.attach).toHaveBeenCalledWith('s', 7);
+  } else if (action === 'refresh') {
+    await click(button('Refresh evidence'));
+    expect(f.refresh).toHaveBeenCalledWith(
+      's',
+      expect.objectContaining({
+        comparisonIdentity: identity,
+        branch: 'topic',
+        expectedHeadSha: headSha,
+        expectedRepository: repository,
+        number,
+        operationId: expect.any(String),
+      }),
+    );
+  } else {
+    expect(button('Refresh evidence')).toBeUndefined();
+    expect(button(messages.PullRequests.addEvidenceBlock)).toBeUndefined();
+  }
+});
+it('wraps header controls and closes the checks overlay with Escape before leaving the panel', async () => {
+  await setup();
+  const trigger = button('Checks');
+  expect(trigger?.parentElement?.className).toContain('flex-wrap');
+  trigger?.focus();
+  await click(trigger);
+  expect(text()).toContain('build');
+  await act(async () => {
+    document.activeElement?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    );
+  });
+  expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+  await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
+});
+
+it('refuses a stale refresh when the visible body contains repeated markers', async () => {
+  await setup({ body: block + '\n' + block });
+  expect(button('Refresh evidence')).toBeUndefined();
+});
+it('reuses the exact refresh operation after an uncertain result across tab switches', async () => {
+  const f = await setup();
+  f.refresh.mockRejectedValueOnce(new Error('lost'));
+  await click(button('Refresh evidence'));
+  expect(text()).toContain(messages.PrPanel.writeFailed);
+  await click(tab('Summary'));
+  await click(button('Refresh evidence'));
+  expect(f.refresh.mock.calls).toHaveLength(2);
+  expect(f.refresh.mock.calls[1]).toEqual(f.refresh.mock.calls[0]);
+});
+it('opens a Brief file in the PR Code view', async () => {
+  const f = await setup();
+  await click(button(file.path));
+  expect(tab('Code')?.getAttribute('aria-selected')).toBe('true');
+  expect(f.diff).toHaveBeenLastCalledWith('s', {
+    expectedRepository: repository,
+    number,
+    expectedHeadSha: headSha,
+    expectedBaseSha: baseSha,
+    expectedViewer: 'user',
+    file: file.path,
+  });
+});

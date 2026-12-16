@@ -27,6 +27,8 @@ export type AddressCase =
 export type PanelAddress =
   | {
       readonly panel: SessionPanel;
+      readonly repository?: string;
+      readonly pr?: number;
       readonly run?: string;
       readonly terminal?: string;
       readonly file?: string;
@@ -42,6 +44,10 @@ export type PanelAddress =
 export const FRAME_PARAMS = [
   'panel',
   'run',
+  'repository',
+  'pr',
+  'prView',
+  'prFile',
   'view',
   'result',
   'execution',
@@ -87,6 +93,7 @@ export function readAddress(search: SessionSearch): AddressCase {
 export function panelTarget(search: SessionSearch): PanelTarget | null {
   const { panel } = search;
   if (!panel) return null;
+  if (panel === 'pr') return { panel, repository: search.repository, pr: search.pr };
   if (panel === 'run')
     return {
       panel,
@@ -114,6 +121,7 @@ export function panelTarget(search: SessionSearch): PanelTarget | null {
 export function panelAddress(state: PanelState, fronts?: PanelFronts): PanelAddress {
   const tab = selectedTab(state);
   if (state.presentation === 'closed' || !tab) return { compose: true };
+  if (tab.kind === 'pr') return { panel: 'pr', repository: tab.repository, pr: tab.number };
   if (tab.kind === 'run')
     return {
       panel: 'run',
@@ -137,6 +145,10 @@ export function panelAddress(state: PanelState, fronts?: PanelFronts): PanelAddr
 
 /** What a tab writes into the address beside `panel`; respond and message are not. */
 export const TAB_PARAMS = [
+  'repository',
+  'pr',
+  'prView',
+  'prFile',
   'view',
   'result',
   'execution',

@@ -90,7 +90,11 @@ export function RelatedWork({
                 <Link
                   to="/sessions/$sessionId"
                   params={{ sessionId: s.sessionId }}
-                  search={s.reviewHead ? { panel: 'changes', brief: true } : {}}
+                  search={
+                    args.kind === 'pull_request'
+                      ? { panel: 'pr', repository: args.repository.toLowerCase(), pr: args.number }
+                      : {}
+                  }
                 />
               }
             >
