@@ -35,6 +35,7 @@ import {
   type SidebarRailProps,
   SidebarSearchField,
   SidebarWorkspaceHeader,
+  type ToastMessage,
   Tooltip,
   useSidebar,
   useSize,
@@ -67,6 +68,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -90,19 +92,22 @@ import { ConnectionIndicator, type ConnectionState } from './ConnectionIndicator
 import { useLiveRunPresences } from './liveRunPresence.ts';
 import { openNewMeeting } from './NewMeeting.tsx';
 import { sessionIdInPath, useSettingsNavigation } from './navigation.ts';
-import { useNeedsYou } from './needsYouData.ts';
+import { useNeedsYouSnapshot } from './needsYouData.ts';
 import {
   completionBody,
   completionHref,
+  type DesktopNotificationTarget,
   inboxNotificationTargets,
   type NotificationTarget,
   notificationDestination,
   notificationSound,
+  presentNeedsYou,
   presentRunCompletion,
+  windowFocused,
 } from './notifications.ts';
 import { PresenceMark } from './PresenceMark.tsx';
 import { navigateFromOutside } from './panel/historyActions.ts';
-import { changePreferences, preferences } from './preferences.ts';
+import { changePreferences, inAppGeneration, preferences } from './preferences.ts';
 import { RenameSessionDialog } from './RenameSessionDialog.tsx';
 import { playCompletionAudio, unlockCompletionAudio } from './runCompletionAudio.ts';
 import { watchRunList } from './runList.ts';
@@ -123,10 +128,11 @@ import { WorkspaceNav } from './WorkspaceNav.tsx';
 
 const CALM = new Set<Presence['kind']>(['succeeded', 'cancelled', 'ready', 'empty']);
 
-export function useCorralSidebar() {
+export function useCorralSidebar(addToast?: (message: ToastMessage) => void) {
   const { repository, transport, workspaces } = useServices();
   const td = useTranslations('Desktop');
   const tn = useTranslations('RunNotifications');
+  const alerts = useTranslations('InAppNotifications');
   const tp = useTranslations('Projects');
   const failureText = useFailureText();
   const navigate = useNavigate();
@@ -167,24 +173,58 @@ export function useCorralSidebar() {
   }, [sessions, generation, summary]);
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const soundEnabled = useRef(false);
+  const path = useRouterState({ select: (state) => state.location.pathname });
+  const pathname = useRef(path);
+  pathname.current = path;
+  const scope = useMemo(
+    () => ({
+      active: true,
+      destination: (target: DesktopNotificationTarget) =>
+        workspaces &&
+        notificationDestination(target, {
+          getSession: (id) => repository.getSession(id),
+          inbox: (id) => workspaces.inbox(id),
+        }),
+    }),
+    [repository, workspaces],
+  );
+  const surface = {
+    focused: windowFocused,
+    current: () => scope.active,
+    name: async (target: DesktopNotificationTarget) => {
+      const session =
+        sessions.find((s) => s.sessionId === target.sessionId) ??
+        (await repository.getSession(target.sessionId));
+      if (!session || session.archivedAt) return null;
+      const title = completionBody(session, undefined, target);
+      if (title) return title;
+      const project =
+        projects.find((p) => p.projectId === session.projectId) ??
+        (await repository.listProjects()).find((p) => p.projectId === session.projectId);
+      return (
+        completionBody(session, project && projectName(project, tp('defaultName')), target) ?? ''
+      );
+    },
+    toast: addToast && {
+      add: addToast,
+      actionLabel: alerts('open'),
+      pathname: () => pathname.current,
+      activate: async (target: DesktopNotificationTarget) => {
+        if (!scope.active) return;
+        try {
+          const href = await scope.destination(target);
+          if (scope.active && href) await navigate({ href });
+        } catch {}
+      },
+    },
+  };
   const { settings: completionSetting } = useRunNotifications(
     typeof workspaces?.runCompletions === 'function' ? workspaces : null,
-    (fact, mode) => {
-      void presentRunCompletion(fact, mode, {
+    (fact, channels) => {
+      void presentRunCompletion(fact, channels.mode, {
+        ...surface,
+        toast: channels.inApp ? surface.toast : undefined,
         labels: { succeeded: tn('succeeded'), failed: tn('failed') },
-        focused: () => document.visibilityState === 'visible' && document.hasFocus(),
-        name: async () => {
-          const session =
-            sessions.find((s) => s.sessionId === fact.sessionId) ??
-            (await repository.getSession(fact.sessionId));
-          if (!session || session.archivedAt) return null;
-          const title = completionBody(session);
-          if (title) return title;
-          const project =
-            projects.find((p) => p.projectId === session.projectId) ??
-            (await repository.listProjects()).find((p) => p.projectId === session.projectId);
-          return completionBody(session, project && projectName(project, tp('defaultName'))) ?? '';
-        },
         open: (target) => {
           window.focus();
           void navigateFromOutside(navigate as never, completionHref(target));
@@ -196,7 +236,8 @@ export function useCorralSidebar() {
   );
   const sound = notificationSound(completionSetting?.mode);
   soundEnabled.current = sound;
-  const items = useNeedsYou().value;
+  const reading = useNeedsYouSnapshot();
+  const items = reading.value?.items;
   const inbox = items?.length ?? 0;
   const waiting = useMemo(() => [...new Set(items?.map((item) => item.sessionId))], [items]);
   const terminalAttention = useMemo(
@@ -208,17 +249,36 @@ export function useCorralSidebar() {
     itemsKey.current = JSON.stringify(
       items.map(({ sessionId, kind, runId, terminalId }) => [sessionId, kind, runId, terminalId]),
     );
-  const seen = useRef<NotificationTarget[] | null>(null);
+  const seen = useRef<{
+    workspace: typeof workspaces;
+    targets: NotificationTarget[];
+    generation: number;
+  } | null>(null);
+  const notifyAdded = useEffectEvent(
+    (added: NotificationTarget[], count: number, inApp: boolean) => {
+      if (!added.length) return;
+      if (windowFocused()) {
+        if (inApp) presentNeedsYou(added, alerts('attention'), surface);
+      } else if (preferences.getState().notify) {
+        void desktop
+          ?.notify(td('notifyTitle'), td('notifyBody', { count }), added[0])
+          .catch(() => {});
+      }
+    },
+  );
   useEffect(() => {
-    if (!items) return;
-    const added = inboxNotificationTargets(items, seen.current ?? items);
-    seen.current = inboxNotificationTargets(items);
+    if (reading.state !== 'ready') return;
+    const { items, generation } = reading.value;
+    const previous = seen.current?.workspace === workspaces ? seen.current : null;
+    const added = inboxNotificationTargets(items, previous?.targets ?? items);
+    seen.current = { workspace: workspaces, targets: inboxNotificationTargets(items), generation };
     void desktop?.badge(items.length).catch(() => {});
-    if (added[0] && preferences.getState().notify && !document.hasFocus())
-      void desktop
-        ?.notify(td('notifyTitle'), td('notifyBody', { count: items.length }), added[0])
-        .catch(() => {});
-  }, [items, td]);
+    notifyAdded(
+      added,
+      items.length,
+      previous?.generation === generation && generation === inAppGeneration(),
+    );
+  }, [reading, workspaces]);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     void version;
@@ -278,6 +338,7 @@ export function useCorralSidebar() {
     return watcher.dispose;
   }, [repository, transport, version, failureText]);
   useEffect(() => {
+    scope.active = true;
     if (sound) {
       window.addEventListener('pointerdown', unlockCompletionAudio, { once: true });
       window.addEventListener('keydown', unlockCompletionAudio, { once: true });
@@ -287,11 +348,9 @@ export function useCorralSidebar() {
       workspaces &&
       desktop?.onNotification?.((target) => {
         const request = ++version;
-        void notificationDestination(target, {
-          getSession: (id) => repository.getSession(id),
-          inbox: (id) => workspaces.inbox(id),
-        })
-          .then(async (to) => {
+        void scope
+          .destination(target)
+          ?.then(async (to) => {
             if (!to || request !== version) return;
             // An OS notification is an address from outside the app (features/session-panel.md).
             await navigateFromOutside(navigate as never, to);
@@ -302,12 +361,13 @@ export function useCorralSidebar() {
           .catch(() => {});
       });
     return () => {
+      scope.active = false;
       version++;
       off?.();
       window.removeEventListener('pointerdown', unlockCompletionAudio);
       window.removeEventListener('keydown', unlockCompletionAudio);
     };
-  }, [repository, workspaces, navigate, sound]);
+  }, [workspaces, navigate, sound, scope]);
   return useMemo(
     () => ({
       projects,

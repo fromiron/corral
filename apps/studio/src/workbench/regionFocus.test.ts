@@ -186,3 +186,13 @@ describe('F6 moves the focus between the regions on screen', () => {
     expect(focusRegion('dock', seen)).toBe(false);
   });
 });
+
+it('keeps F6 inside an open native dialog and ignores it once closed', () => {
+  const $ = screen(SESSION + '<dialog open><button id="confirm">Confirm</button></dialog>');
+  $('#confirm').focus();
+  expect(cycleRegion(1, seen)).toBe(false);
+  expect(focused()).toBe('confirm');
+  $('dialog').removeAttribute('open');
+  expect(cycleRegion(1, seen)).toBe(true);
+  expect(focused()).toBe('row');
+});

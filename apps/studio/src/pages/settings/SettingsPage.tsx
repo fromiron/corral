@@ -104,6 +104,7 @@ export function SettingsPage({
   const tp = useTranslations('Preferences');
   const { serverVersion, mode, workspaces } = useServices();
   const target = useSettingsRowTarget();
+  const alerts = useTranslations('InAppNotifications');
   const prefs = usePreferences();
   const { sendKey, notify, density } = prefs;
   const followUpKeys = sendKeyLabels(sendKey, 'Enter');
@@ -226,6 +227,19 @@ export function SettingsPage({
             {typeof workspaces?.runNotificationSettings === 'function' ? (
               <RunNotificationSettingsRow api={workspaces} />
             ) : null}
+            <section {...target('in-app-notifications')} className="settings-row">
+              <div>
+                <h3>{alerts('title')}</h3>
+              </div>
+              <Switch
+                label={alerts('title')}
+                checked={prefs.inAppNotifications}
+                onToggle={() =>
+                  changePreferences({ inAppNotifications: !prefs.inAppNotifications })
+                }
+                className="[&>span:last-child]:sr-only"
+              />
+            </section>
             {mode === 'server' ? (
               <>
                 <RecoverySettingsRow />

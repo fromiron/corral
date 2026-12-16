@@ -3381,6 +3381,12 @@
     "sidebarResizeHint": "Drag or use arrow keys to resize",
     "sidebarCollapseHint": "Click to collapse"
   },
+  "InAppNotifications": {
+    "title": "In-app notifications",
+    "close": "Close notification",
+    "open": "Open conversation",
+    "attention": "Needs you"
+  },
   "RunNotifications": {
     "title": "Run completion alerts",
     "off": "Off",

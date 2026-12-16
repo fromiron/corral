@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import type { NeedsYouItem } from '@corral/contracts';
 import type { RunSummary, WorkSession } from '@corral/core';
+import type { ToastMessage } from '@corral/react/components';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -374,6 +375,130 @@ it('presents new completion facts once from the mounted sidebar and opens their 
     Reflect.deleteProperty(services.repository, 'getSession');
     for (const key of Object.keys(settings)) Reflect.deleteProperty(services.workspaces, key);
     Reflect.deleteProperty(fixture.desktop, 'onNotification');
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  }
+});
+
+it('baselines every successful global inbox read and filters all additions before limiting foreground alerts', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  freshInbox();
+  changePreferences({ notify: true, inAppNotifications: true });
+  const item = (runId: string): NeedsYouItem => ({
+    projectId: 'other',
+    kind: 'decision',
+    sessionId: otherSession.sessionId,
+    sessionTitle: 'Private prompt',
+    runId,
+    detail: 'Private error or response',
+  });
+  fixture.href = '/sessions/current/review';
+  fixture.allInbox.mockResolvedValue([item('initial')]);
+  fixture.desktop.notify.mockClear();
+  navigate.mockClear();
+  const getSession = vi.fn(async (): Promise<WorkSession | null> => otherSession);
+  Object.assign(services.repository, { getSession });
+  const messages: ToastMessage[] = [];
+  function View() {
+    useCorralSidebar((toast) => messages.push(toast));
+    return null;
+  }
+  const root = createRoot(document.createElement('div'));
+  const poll = async (items: NeedsYouItem[]) => {
+    fixture.allInbox.mockResolvedValue(items);
+    await act(async () => {
+      window.dispatchEvent(new Event('online'));
+    });
+  };
+  const dialog = document.createElement('div');
+  dialog.setAttribute('role', 'dialog');
+  try {
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={en}>
+          <View />
+        </IntlProvider>,
+      ),
+    );
+    expect(messages).toEqual([]);
+    const current = { ...item('current'), sessionId: 'current' };
+    await poll([current, item('second')]);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatchObject({
+      type: 'attention',
+      title: 'Needs you',
+      description: 'Terminal only',
+    });
+    expect(JSON.stringify(messages)).not.toContain('Private');
+    fixture.allInbox.mockRejectedValueOnce(new Error('temporary'));
+    await poll([]);
+    await poll([current, item('second')]);
+    expect(messages).toHaveLength(1);
+    await poll([current, item('replacement')]);
+    expect(messages).toHaveLength(2);
+    fixture.inbox.mockResolvedValue([item('replacement')]);
+    await messages[1]!.onAction();
+    expect(navigate.mock.calls).toEqual([
+      [{ href: '/sessions/other_session?panel=run&view=run&run=replacement&respond=true' }],
+    ]);
+    navigate.mockClear();
+    fixture.href = '/inbox';
+    await poll([item('inbox')]);
+    fixture.href = '/issues';
+    await poll([item('inbox')]);
+    document.body.append(dialog);
+    await poll([item('modal')]);
+    dialog.remove();
+    await poll([item('modal')]);
+    changePreferences({ inAppNotifications: false });
+    await poll([item('disabled')]);
+    const late = Promise.withResolvers<NeedsYouItem[]>();
+    fixture.allInbox.mockReturnValueOnce(late.promise);
+    await poll([]);
+    changePreferences({ inAppNotifications: true });
+    await act(async () => late.resolve([item('disabled')]));
+    await poll([item('between')]);
+    await poll([item('between')]);
+    expect(messages).toHaveLength(2);
+    expect(fixture.desktop.notify).not.toHaveBeenCalled();
+    visibility.mockReturnValue('hidden');
+    await poll([item('hidden')]);
+    visibility.mockReturnValue('visible');
+    focus.mockReturnValue(false);
+    await poll([item('blurred')]);
+    focus.mockReturnValue(true);
+    await poll([item('blurred')]);
+    expect(fixture.desktop.notify).toHaveBeenCalledTimes(2);
+    expect(messages).toHaveLength(2);
+    fixture.href = '/library/teams';
+    const terminal = {
+      ...item(''),
+      kind: 'uncertain_terminal' as const,
+      runId: null,
+      terminalId: 'first',
+    };
+    await poll([terminal, terminal]);
+    expect(messages).toHaveLength(3);
+    fixture.inbox.mockResolvedValue([{ ...terminal, terminalId: 'other' }]);
+    await messages[2]!.onAction();
+    getSession
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ ...otherSession, archivedAt: 'now' });
+    await messages[1]!.onAction();
+    await messages[1]!.onAction();
+    expect(navigate).not.toHaveBeenCalled();
+    await poll(['a', 'b', 'c', 'd', 'e'].map(item));
+    expect(messages).toHaveLength(6);
+  } finally {
+    dialog.remove();
+    await act(async () => root.unmount());
+    Reflect.deleteProperty(services.repository, 'getSession');
+    fixture.href = '/projects/default';
+    changePreferences({ notify: false, inAppNotifications: true });
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();

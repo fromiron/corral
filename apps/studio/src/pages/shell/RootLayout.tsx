@@ -8,9 +8,13 @@ import {
   BannerTitle,
   Button,
   cn,
+  createCorralToastManager,
   fontWeights,
   SidebarProvider,
   type SidebarRailProps,
+  type ToastMessage,
+  ToastProvider,
+  ToastViewport,
   Tooltip,
   TooltipProvider,
   useShape,
@@ -92,10 +96,15 @@ const UsageDialog = lazy(() => import('../usage/UsagePage.tsx'));
 const ROOT_ANSWER_HOST: AnswerHost = { canvas: renderCanvas };
 
 export function RootLayout() {
+  const [toasts] = useState(createCorralToastManager);
+  const alerts = useTranslations('InAppNotifications');
   return (
     <SettingsLifecycle>
       <AnswerHostContext.Provider value={ROOT_ANSWER_HOST}>
-        <RootFrame />
+        <ToastProvider manager={toasts.manager}>
+          <RootFrame addToast={toasts.add} />
+          <ToastViewport labels={{ region: alerts('title'), close: alerts('close') }} />
+        </ToastProvider>
       </AnswerHostContext.Provider>
     </SettingsLifecycle>
   );
@@ -112,7 +121,7 @@ function readSidebarLayout() {
   return matchMedia(wideDesktopQuery).matches ? 'wide' : 'compact';
 }
 
-function RootFrame() {
+function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) {
   useShortcutBindings();
   const navigate = useNavigate();
   const router = useRouter();
@@ -140,7 +149,7 @@ function RootFrame() {
   const prefs = usePreferences();
   const location = useRouterState({ select: (s) => s.location });
   // Run/Inbox/desktop notifications live for the frame, including settings and narrow dialogs.
-  const sidebar = useCorralSidebar();
+  const sidebar = useCorralSidebar(addToast);
   const delegationLinks = useMemo(() => {
     const waiting = new Map(
       sidebar.runs.flatMap((run) =>

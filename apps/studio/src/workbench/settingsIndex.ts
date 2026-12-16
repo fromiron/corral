@@ -58,6 +58,12 @@ export function findSettings(query: string, available: Availability): SettingRow
       (m) => m.RunNotifications.title,
       'finished failed notifications sound 성공 실패 소리 알림',
     ),
+    row(
+      'in-app-notifications',
+      'general',
+      (m) => m.InAppNotifications.title,
+      'toast in app notifications needs you run completion 토스트 확인 필요 실행 완료 실패',
+    ),
     row('language', 'general', (m) => m.Desktop.language, 'locale english korean 한국어 영어'),
     ...(available.server
       ? [

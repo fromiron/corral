@@ -12,7 +12,16 @@ const ROOT: Record<FocusRegion, string> = {
 const ANY_ROOT = Object.values(ROOT).join(', ');
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-const OPEN_LAYER = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
+const DIALOG = 'dialog[open], [role="dialog"], [role="alertdialog"]';
+const OPEN_LAYER = `${DIALOG}, [role="menu"], [role="listbox"]`;
+
+export function blockingDialogOpen() {
+  return [...document.querySelectorAll(DIALOG)].some(
+    (element) =>
+      !element.closest('[hidden], [inert], [aria-hidden="true"]') &&
+      element.getAttribute('aria-modal') !== 'false',
+  );
+}
 const WAITING = '[data-pending-tray]';
 
 type Seen = (element: Element) => boolean;

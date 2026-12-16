@@ -3381,6 +3381,12 @@
     "sidebarResizeHint": "드래그하거나 방향키로 너비 조절",
     "sidebarCollapseHint": "클릭하여 접기"
   },
+  "InAppNotifications": {
+    "title": "앱 내 알림",
+    "close": "알림 닫기",
+    "open": "대화 열기",
+    "attention": "확인이 필요합니다"
+  },
   "RunNotifications": {
     "title": "실행 완료 알림",
     "off": "끔",

@@ -1,6 +1,7 @@
 import { ApiError, type WorkspacesApi } from '@corral/client';
 import type {
   RunCompletionFact,
+  RunCompletionPage,
   RunNotificationMode,
   RunNotificationSettings,
   UndoneSettle,
@@ -17,6 +18,7 @@ import {
 } from 'react';
 import { projectsChanged, useProjectsVersion } from '../projects.ts';
 import { useServices } from '../services.tsx';
+import { inAppGeneration, preferences } from './preferences.ts';
 import { watchRefresh } from './refresh.ts';
 import { sessionOpened, useSessionVisitVersion, WORKSPACE_CHANGED } from './workspaceEvents.ts';
 import { serverResult, useWorkspaceReading } from './workspaceReading.ts';
@@ -212,8 +214,26 @@ export function useSessionSettle(
 
 export type RunNotificationDelivery = (
   fact: RunCompletionFact,
-  mode: Exclude<RunNotificationMode, 'off'>,
+  channels: { mode: RunNotificationMode; inApp: boolean },
 ) => void;
+
+function deliverPage(page: RunCompletionPage, inApp: boolean, deliver: RunNotificationDelivery) {
+  const key = (fact: RunCompletionFact) =>
+    JSON.stringify([fact.sessionId, completionKey(fact.runId ?? fact)]);
+  const pending = new Map<
+    string,
+    { fact: RunCompletionFact; mode: RunNotificationMode; inApp: boolean }
+  >();
+  if (page.mode !== 'off')
+    for (const fact of page.facts) pending.set(key(fact), { fact, mode: page.mode, inApp: false });
+  if (inApp)
+    for (const fact of page.inAppFacts ?? []) {
+      const id = key(fact);
+      pending.set(id, { fact, mode: pending.get(id)?.mode ?? 'off', inApp: true });
+    }
+  for (const { fact, mode, inApp } of pending.values()) deliver(fact, { mode, inApp });
+}
+
 const settingsChanged = 'corral:run-notification-settings';
 function notificationStore(api: NotifyApi | null, deliver?: RunNotificationDelivery) {
   let current: { settings: RunNotificationSettings | null; error: Error | null } = {
@@ -223,6 +243,7 @@ function notificationStore(api: NotifyApi | null, deliver?: RunNotificationDeliv
   const listeners = new Set<() => void>();
   let watch: ReturnType<typeof watchRefresh> | undefined;
   let cursor: string | undefined;
+  let baseline: number | undefined;
   let generation = 0;
   const publish = (settings: RunNotificationSettings | null, error: Error | null) => {
     if (current.settings?.revision === settings?.revision && current.error === error) return;
@@ -237,16 +258,25 @@ function notificationStore(api: NotifyApi | null, deliver?: RunNotificationDeliv
         watch = watchRefresh(
           async (active) => {
             const issued = generation;
+            const alerts = inAppGeneration();
             try {
               const [settings, page] = await Promise.all([
                 api.runNotificationSettings(),
-                deliver ? api.runCompletions(cursor) : undefined,
+                deliver ? api.runCompletions(cursor, { inApp: true }) : undefined,
               ]);
               if (!active() || issued !== generation) return;
-              if (page) cursor = page.cursor;
+              const previous = cursor;
+              const inApp =
+                baseline === alerts &&
+                inAppGeneration() === alerts &&
+                preferences.getState().inAppNotifications;
+              if (page) {
+                cursor = page.cursor;
+                baseline = alerts;
+              }
               publish(settings, null);
-              if (page && page.mode !== 'off')
-                for (const fact of page.facts) deliver?.(fact, page.mode);
+              if (page && deliver && previous !== undefined && previous !== cursor)
+                deliverPage(page, inApp, deliver);
             } catch (error) {
               if (active() && issued === generation)
                 publish(
@@ -264,6 +294,7 @@ function notificationStore(api: NotifyApi | null, deliver?: RunNotificationDeliv
           watch?.dispose();
           watch = undefined;
           cursor = undefined;
+          baseline = undefined;
         }
       };
     },
@@ -292,7 +323,7 @@ export function useRunNotifications(api: NotifyApi | null, onFact?: RunNotificat
     () =>
       notificationStore(
         api,
-        listening ? (fact, mode) => receiver.current?.(fact, mode) : undefined,
+        listening ? (fact, channels) => receiver.current?.(fact, channels) : undefined,
       ),
     [api, listening],
   );
