@@ -36,32 +36,32 @@
   padding: 0 calc(var(--spacing) * 4) calc(var(--spacing) * 3);
 }
 .trace-time-ruler {
-  position: relative;
-  height: calc(var(--spacing) * 6);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--spacing);
+  padding-block: var(--spacing);
+  overflow: clip;
   color: var(--muted-foreground);
   font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
 }
-.trace-time-tick {
-  position: absolute;
-  top: var(--spacing);
-}
-.trace-time-tick:not(:first-child) {
-  transform: translateX(-50%);
+.trace-time-tick,
+.trace-now-label {
+  position: relative;
+  grid-area: 1 / 1;
+  justify-self: start;
+  white-space: nowrap;
 }
 .trace-now-label {
-  position: absolute;
-  top: var(--spacing);
-  transform: translateX(-50%);
-  max-width: 8em;
+  grid-row: 2;
   border-radius: var(--radius-sm);
   padding-inline: var(--spacing);
-  white-space: nowrap;
   background: color-mix(in srgb, var(--emphasis) 11%, var(--card));
   color: var(--emphasis);
 }
 .trace-plot-board {
   position: relative;
+  container-type: inline-size;
   isolation: isolate;
   overflow: clip;
 }
@@ -79,6 +79,9 @@
 }
 .trace-lane {
   position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
   min-height: calc(var(--spacing) * 12);
   border-bottom: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
 }
@@ -92,7 +95,11 @@
   align-items: center;
   gap: var(--spacing);
   min-width: 0;
-  max-width: min(15rem, 85%);
+  width: fit-content;
+  max-width: 100%;
+  translate: min(var(--trace-role-at), 100cqi - 100%);
+  text-align: start;
+  overflow-wrap: anywhere;
   margin-block-start: var(--spacing);
   padding: 0 var(--spacing);
   color: var(--foreground);
@@ -122,10 +129,9 @@
   color: var(--destructive);
 }
 .trace-lane-track {
-  position: absolute;
-  top: calc(var(--spacing) * 6);
+  position: relative;
+  margin-top: var(--spacing);
   height: calc(var(--spacing) * 4.5);
-  inset-inline: 0;
 }
 .trace-lifeline {
   position: absolute;
@@ -264,6 +270,7 @@
     ) {
     transition:
       left var(--duration-slow) linear,
+      translate var(--duration-slow) linear,
       right var(--duration-slow) linear,
       width var(--duration-slow) linear;
   }
@@ -295,20 +302,7 @@
     display: none;
   }
   .trace-lane {
-    display: grid;
-    min-height: calc(var(--spacing) * 12);
     padding-block: var(--spacing);
-    align-content: start;
-  }
-  .trace-role-label {
-    position: static;
-    width: fit-content;
-    max-width: 100%;
-  }
-  .trace-lane-track {
-    position: relative;
-    top: auto;
-    margin-top: var(--spacing);
   }
   .trace-relation {
     position: static;
@@ -377,6 +371,7 @@
 @container summary (width < 32rem) {
   .trace-role-label {
     position: static;
+    translate: none;
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;

@@ -607,6 +607,51 @@ it('keeps each distinct delegated task in a visible narrow label and selects tha
   }
 });
 
+it.each(['model', 'span', 'outside'] as const)(
+  'keeps focus in the right place when a new event moves earlier work off screen (%s)',
+  async (target) => {
+    const width = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(900);
+    const media = window.matchMedia;
+    window.matchMedia = () =>
+      ({
+        matches: true,
+        addEventListener() {},
+        removeEventListener() {},
+      }) as unknown as MediaQueryList;
+    const outside = document.createElement('button');
+    document.body.append(outside);
+    try {
+      const history = [...events];
+      const live = projection({ status: 'running' });
+      const { step, render } = show({ waterfall: true, events: history, projection: live });
+      const lane = step('lead')!;
+      const role = lane.querySelector<HTMLButtonElement>('.trace-role-label')!;
+      const call = lane.querySelector<HTMLButtonElement>('[data-call-kind="model"]')!;
+      const span = lane.querySelector<HTMLButtonElement>('[data-trace-span]')!;
+      const focused = target === 'model' ? call : target === 'span' ? span : outside;
+      focused.focus();
+      expect(document.activeElement).toBe(focused);
+      history.push(created('late', 'writer', 24000));
+      await act(async () => {
+        render(live);
+      });
+      expect(call.isConnected).toBe(false);
+      expect(span.isConnected).toBe(false);
+      const expected = target === 'outside' ? outside : role;
+      expect(document.activeElement).toBe(expected);
+      await act(async () => {
+        render(projection({ status: 'succeeded' }));
+      });
+      expect(step('lead')?.querySelector('[data-call-kind="model"]')).toBeTruthy();
+      expect(document.activeElement).toBe(expected);
+    } finally {
+      outside.remove();
+      window.matchMedia = media;
+      width.mockRestore();
+    }
+  },
+);
+
 it('pins Now in the wide live view and can return from the full timeline to that camera', () => {
   vi.useFakeTimers();
   const width = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(900);

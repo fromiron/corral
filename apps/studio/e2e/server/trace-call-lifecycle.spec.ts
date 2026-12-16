@@ -1,13 +1,51 @@
 import { Gate, linearCorral } from '@corral/testkit';
-import { expect, test } from './harness.ts';
+import type { Page } from '@playwright/test';
+import { expect, type Harness, test } from './harness.ts';
 
 let hold: Gate | null = null;
+let mobile: Gate | null = null;
 test.use({
   agentReply: {
-    beforeReply: () => hold?.wait() ?? Promise.resolve(),
+    beforeReply: (_, input) =>
+      (input.nodeId === 'mobile' ? mobile : hold)?.wait() ?? Promise.resolve(),
     reply: () => 'Checked the recorded changes.',
   },
 });
+
+async function startTrace(
+  page: Page,
+  corral: Harness,
+  definition: ReturnType<typeof linearCorral>,
+) {
+  await corral.open('/');
+  return page.evaluate(async (definition) => {
+    const { csrfToken } = await (await fetch('/api/v1/session')).json();
+    const create = async (path: string, body: object) => {
+      const res = await fetch(`/api/v1${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) throw new Error(`setup ${path}: ${res.status}`);
+      return res.json();
+    };
+    const { record } = await create('/corrals', { definition, projectId: 'default' });
+    const { session } = await create('/sessions', {
+      projectId: 'default',
+      corralId: record.corralId,
+      title: 'Review the release',
+    });
+    const { runId } = await create('/runs', {
+      schemaVersion: '0.1',
+      commandId: 'start-trace-gate',
+      sessionId: session.sessionId,
+      corralId: record.corralId,
+      definitionRevision: record.definitionRevision,
+      mode: 'mock',
+    });
+    return { runId: runId as string, sessionId: session.sessionId as string };
+  }, definition);
+}
 
 test('a dispatched call is selectable before completion and its Replay position never reads the next event', async ({
   page,
@@ -21,34 +59,7 @@ test('a dispatched call is selectable before completion and its Replay position 
     const writer = definition.roles[0];
     if (!writer) throw new Error('Fixture writer missing');
     writer.name = 'Release engineer';
-    await corral.open('/');
-    const { runId, sessionId } = await page.evaluate(async (definition) => {
-      const { csrfToken } = await (await fetch('/api/v1/session')).json();
-      const create = async (path: string, body: object) => {
-        const res = await fetch(`/api/v1${path}`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
-          body: JSON.stringify(body),
-        });
-        if (!res.ok) throw new Error(`setup ${path}: ${res.status}`);
-        return res.json();
-      };
-      const { record } = await create('/corrals', { definition, projectId: 'default' });
-      const { session } = await create('/sessions', {
-        projectId: 'default',
-        corralId: record.corralId,
-        title: 'Review the release',
-      });
-      const { runId } = await create('/runs', {
-        schemaVersion: '0.1',
-        commandId: 'start-trace-gate',
-        sessionId: session.sessionId,
-        corralId: record.corralId,
-        definitionRevision: record.definitionRevision,
-        mode: 'mock',
-      });
-      return { runId: runId as string, sessionId: session.sessionId as string };
-    }, definition);
+    const { runId, sessionId } = await startTrace(page, corral, definition);
     await expect
       .poll(() =>
         Object.values(coordinator.getSnapshot(runId).projection.effects).some(
@@ -128,3 +139,121 @@ test('a dispatched call is selectable before completion and its Replay position 
     hold = null;
   }
 });
+
+for (const locale of ['en', 'ko'] as const) {
+  test(`keeps the first event and late role readable at both edges (${locale})`, async ({
+    page,
+    corral,
+  }) => {
+    const ko = locale === 'ko';
+    hold = new Gate();
+    mobile = new Gate();
+    try {
+      const definition = linearCorral(['author', 'mobile']);
+      const name = ko
+        ? '모바일 화면 성능 검증 담당자 (최종 확인)'
+        : 'Performance verification (mobile)';
+      definition.nodes[1]!.label = name;
+      const { runId } = await startTrace(page, corral, definition);
+      await page.evaluate((l) => localStorage.setItem('corral:locale', l), locale);
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await corral.open('/runs/' + runId);
+      await page
+        .getByRole('banner')
+        .getByRole('button', { name: ko ? '트레이스' : 'Trace', exact: true })
+        .click();
+      await page.getByRole('tab', { name: ko ? '시간축' : 'Timeline', exact: true }).click();
+      const chart = page.getByTestId('trace-steps');
+      const board = chart.locator('[data-trace-board]');
+      const marker = chart.locator('.trace-now-label');
+      await expect(marker).toBeVisible();
+      const inside = () =>
+        chart.evaluate((node) => {
+          const plot = node.querySelector('[data-trace-board]')!.getBoundingClientRect();
+          const labels = [
+            ...node.querySelectorAll('.trace-time-tick,.trace-now-label,.trace-role-label'),
+          ];
+          const clipped = labels.filter((label) => {
+            const rect = label.getBoundingClientRect();
+            const range = document.createRange();
+            range.selectNodeContents(label.querySelector('.trace-role-sign + span') ?? label);
+            const text = range.getBoundingClientRect();
+            return (
+              Math.min(rect.left, text.left) < plot.left - 1 ||
+              Math.max(rect.right, text.right) > plot.right + 1 ||
+              text.bottom > rect.bottom + 1
+            );
+          });
+          const times = labels
+            .filter((n) => !n.matches('.trace-role-label'))
+            .map((n) => n.getBoundingClientRect());
+          const overlaps = times.some((a, i) =>
+            times
+              .slice(i + 1)
+              .some(
+                (b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom,
+              ),
+          );
+          return { clipped: clipped.map((l) => l.textContent), overlaps };
+        });
+      await expect.poll(inside, { timeout: 2000 }).toEqual({ clipped: [], overlaps: false });
+      await page.setViewportSize({ width: 320, height: 844 });
+      await expect.poll(inside, { timeout: 2000 }).toEqual({ clipped: [], overlaps: false });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await expect(chart).toHaveAttribute('data-trace-camera', 'follow');
+      if (!ko) await page.emulateMedia({ reducedMotion: 'no-preference' });
+      hold.open();
+      const role = board.locator('.trace-role-label').filter({ hasText: name });
+      await expect(role).toBeVisible();
+      const late = board
+        .locator('[data-trace-step]')
+        .last()
+        .locator('[data-call-kind="model"]')
+        .first();
+      await expect(late).toBeVisible();
+      await expect.poll(inside, { timeout: 2000 }).toEqual({ clipped: [], overlaps: false });
+      if (!ko) {
+        const first = board.locator('[data-trace-step]').first();
+        const label = first.locator('.trace-role-label');
+        const call = first.locator('[data-call-kind="model"]').first();
+        await first.locator('[data-trace-span]').first().focus();
+        await page.keyboard.press('Tab');
+        await expect(call).toBeFocused();
+        await page.clock.setFixedTime(new Date(Date.now() + 21000));
+        await expect(call).toHaveCount(0);
+        await expect(label).toBeFocused({ timeout: 2000 });
+        await page.keyboard.press('Tab');
+        await expect(role).toBeFocused();
+        await page.getByRole('button', { name: 'Show full timeline' }).click();
+        await expect(call).toBeVisible();
+        const follow = page.getByRole('button', { name: 'Follow live' });
+        await follow.press('Enter');
+        await expect(call).toHaveCount(0);
+        await expect(page.getByRole('button', { name: 'Show full timeline' })).toBeFocused();
+      }
+      await role.focus();
+      mobile.open();
+      await expect
+        .poll(() => corral.server.coordinator.getSnapshot(runId).projection.status)
+        .toBe('succeeded');
+      await expect(chart).toHaveAttribute('data-trace-camera', 'overview');
+      await expect(role).toBeFocused();
+      await expect(role).toHaveAccessibleName(new RegExp(ko ? '최종 확인' : 'mobile'));
+      for (const width of [1440, 390, 320]) {
+        await page.setViewportSize({ width, height: 900 });
+        for (const zoom of [1, 1.5]) {
+          await page.evaluate((zoom) => {
+            document.body.style.zoom = String(zoom);
+          }, zoom);
+          await expect.poll(inside, { timeout: 2000 }).toEqual({ clipped: [], overlaps: false });
+        }
+      }
+      expect(corral.errors).toEqual([]);
+    } finally {
+      hold.open();
+      mobile.open();
+      hold = mobile = null;
+    }
+  });
+}
