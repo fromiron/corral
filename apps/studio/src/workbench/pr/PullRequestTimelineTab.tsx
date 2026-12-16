@@ -7,6 +7,7 @@ import { READ_TIME } from '../PullRequestLineage.tsx';
 import { useReading } from '../reading.ts';
 import { serverResult } from '../workspaceReading.ts';
 import { pageQuery, samePage } from './comparison.ts';
+import { ReviewState, TruncationNotice } from './PullRequestMetadata.tsx';
 import { type ProseProps, PullRequestProse } from './PullRequestSummaryTab.tsx';
 import { ReadError } from './ReadError.tsx';
 
@@ -59,7 +60,16 @@ export function PullRequestTimelineTab(props: ProseProps & { reload: () => void 
             <article className="py-2" key={item.kind + item.id}>
               <div className="mb-2 flex flex-wrap items-center gap-2 text-muted-foreground">
                 <strong className="text-foreground">{item.author}</strong>
-                {t(item.kind)} {item.reviewState}
+                <span>{t(item.kind)}</span>
+                {item.reviewState &&
+                !(
+                  item.kind === 'review_comment' &&
+                  item.reviewState.trim().toLowerCase() === 'commented'
+                ) ? (
+                  <span>
+                    <ReviewState state={item.reviewState} />
+                  </span>
+                ) : null}
                 <a
                   href={item.url.startsWith('https://') ? item.url : undefined}
                   target="_blank"
@@ -85,11 +95,9 @@ export function PullRequestTimelineTab(props: ProseProps & { reload: () => void 
       ) : !threads.size ? (
         t('emptyTimeline')
       ) : null}
-      {page?.truncated ? (
-        <span className="text-warning">{t('truncated', { reason: page.reason ?? '—' })}</span>
-      ) : null}
+      {page?.truncated ? <TruncationNotice reason={page.reason} /> : null}
       {page?.nextCursor ? (
-        <Button size="compact" variant="tertiary" onClick={() => setPages(loaded)}>
+        <Button variant="tertiary" onClick={() => setPages(loaded)}>
           {t('moreItems')}
         </Button>
       ) : null}

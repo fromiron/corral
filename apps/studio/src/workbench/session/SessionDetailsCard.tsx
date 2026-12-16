@@ -10,7 +10,7 @@ import {
   SectionLabel,
   Tooltip,
 } from '@corral/react/components';
-import { Folder, Info, ScanEye } from '@corral/react/icons';
+import { ClipboardList, Folder, ScanEye } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { useCallback, useContext, useId, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'use-intl';
@@ -143,8 +143,9 @@ function Children({
   const presence = useTranslations('Presence');
   const list = useContext(SessionListUpdates);
   const children = list?.sessions.filter((s) => s.parentSessionId === sessionId) ?? [];
-  const states = sessionPresences(children, list?.runs ?? []);
   const [all, setAll] = useState(false);
+  if (!children.length) return null;
+  const states = sessionPresences(children, list?.runs ?? []);
   return (
     <section className="min-w-0">
       <SectionLabel count={children.length}>{t('children')}</SectionLabel>
@@ -268,12 +269,13 @@ export function SessionDetailsCard({
       variant="ghost"
       size="icon-compact"
       data-session-details-trigger=""
+      className="aria-expanded:bg-active"
       aria-label={label}
       aria-expanded={shown}
       aria-controls={inline ? id : undefined}
       onClick={inline ? () => setCollapsed(!collapsed) : undefined}
     >
-      <Info aria-hidden />
+      <ClipboardList aria-hidden />
     </Button>
   );
   return (
@@ -307,9 +309,10 @@ export function SessionDetailsCard({
                 size="compact"
                 data-session-details={layout.density}
                 className={cn(
-                  'scroll-py-2 overflow-y-auto overscroll-contain rounded-xl p-2 text-body',
+                  'scroll-py-2 divide-y divide-border overflow-y-auto overscroll-contain rounded-xl p-2 text-body',
+                  '[&>section>h2]:px-3 [&>section:first-child]:pt-0 [&>section:last-child]:pb-0',
                   inline && 'pointer-events-auto max-h-full border border-border bg-surface-3',
-                  layout.density === 'full' ? 'gap-3' : 'gap-1',
+                  layout.density === 'full' ? '[&>section]:py-2' : '[&>section]:py-1',
                 )}
               >
                 <section className="min-w-0">

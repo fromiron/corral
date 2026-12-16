@@ -1,10 +1,11 @@
 import { type FileDocument, type PullRequestDetail, ResourcePath } from '@corral/contracts';
 import { locatePrBlock, type WorkSession } from '@corral/core';
-import { Button, SafeMarkdown } from '@corral/react/components';
+import { Badge, Button, SafeMarkdown } from '@corral/react/components';
 import { type ReactNode, useCallback, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import type { Comparison } from './comparison.ts';
+import { ReviewState, TruncationNotice } from './PullRequestMetadata.tsx';
 
 export interface ProseProps {
   detail: PullRequestDetail;
@@ -96,25 +97,36 @@ export function PullRequestSummaryTab(props: ProseProps & { onBrief: () => void 
   return (
     <div className="flex min-w-0 flex-col gap-3 p-3 text-caption [overflow-wrap:anywhere]">
       {reviewers.length ? (
-        <div>
-          {t('reviewers')} · {reviewers.map((r) => r.name + ' (' + r.state + ')').join(', ')}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="text-muted-foreground">{t('reviewers')}</span>
+          {reviewers.map(({ name, state }) => (
+            <span key={name} className="inline-flex max-w-full flex-wrap items-baseline gap-x-1">
+              <span className="font-medium">{name}</span>
+              <span className="text-muted-foreground">
+                <ReviewState state={state} />
+              </span>
+            </span>
+          ))}
         </div>
       ) : null}
       {labels.length ? (
-        <div>
-          {t('labels')} · {labels.join(', ')}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-muted-foreground">{t('labels')}</span>
+          {labels.map((label) => (
+            <Badge key={label} className="h-auto min-h-5 max-w-full whitespace-normal py-1">
+              {label}
+            </Badge>
+          ))}
         </div>
       ) : null}
-      {detail.truncated ? (
-        <span className="text-warning">{t('truncated', { reason: detail.reason ?? '—' })}</span>
-      ) : null}
+      {detail.truncated ? <TruncationNotice reason={detail.reason} /> : null}
       {block.kind === 'one' ? (
         <>
           <PullRequestProse {...props} text={body.slice(0, block.start)} />
           <section className="rounded-xl border border-border bg-surface-3 p-3">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <strong>Corral</strong>
-              <Button variant="tertiary" size="compact" onClick={onBrief}>
+              <Button variant="tertiary" onClick={onBrief}>
                 {t('jump')}
               </Button>
             </div>

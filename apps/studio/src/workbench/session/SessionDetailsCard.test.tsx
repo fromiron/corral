@@ -79,7 +79,11 @@ const open: PullRequestView = {
   ...seen,
 };
 
-async function render(view: PullRequestView, extra: Record<string, unknown> = {}) {
+async function render(
+  view: PullRequestView,
+  extra: Record<string, unknown> = {},
+  { mode = 'copy', childCount = 1 }: { mode?: 'copy' | 'direct'; childCount?: number } = {},
+) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
@@ -105,12 +109,12 @@ async function render(view: PullRequestView, extra: Record<string, unknown> = {}
             value={{
               sessions: [
                 { sessionId: 'parent', title: 'Parent conversation' },
-                {
-                  sessionId: 'child',
+                ...Array.from({ length: childCount }, (_, index) => ({
+                  sessionId: index ? `child-${index}` : 'child',
                   hasContent: true,
                   parentSessionId: 's1',
-                  title: 'Child conversation',
-                },
+                  title: `Child conversation ${index + 1}`,
+                })),
               ] as never,
               runs: [{ sessionId: 'child', status: 'running' }] as never,
             }}
@@ -119,7 +123,7 @@ async function render(view: PullRequestView, extra: Record<string, unknown> = {}
               sessionId="s1"
               projectId="p1"
               folder="widgets"
-              mode="copy"
+              mode={mode}
               workArea={width}
               panelOpen={false}
               version=""
@@ -414,6 +418,31 @@ it('omits detached branch controls and explains a missing GitHub CLI', async () 
   await f.reveal();
   expect(f.card()?.textContent).toContain('corral/fix-abc123');
   expect(document.body.textContent).toContain('PullRequests.ghMissing');
+});
+
+it('skips shipping and empty sub-sessions when working directly in the project', async () => {
+  const gitStatus = vi.fn().mockRejectedValue(new Error('no worktree'));
+  const f = await render(
+    open,
+    { gitStatus, gitShipProgress: vi.fn() },
+    { mode: 'direct', childCount: 0 },
+  );
+  await f.reveal();
+  expect(f.card()?.textContent).toContain('SessionDetails.direct');
+  expect(gitStatus).not.toHaveBeenCalled();
+  expect(f.card()?.textContent).not.toContain('Git.unavailable');
+  expect(f.card()?.textContent).not.toContain('SessionDetails.children');
+});
+
+it('expands and folds the sub-session list while keeping the full count', async () => {
+  const f = await render(open, {}, { childCount: 2 });
+  await f.reveal();
+  expect(f.card()?.textContent).toContain('SessionDetails.children2');
+  expect(f.card()?.textContent).not.toContain('Child conversation 2');
+  await act(async () => f.button('SessionDetails.more')?.click());
+  expect(f.card()?.textContent).toContain('Child conversation 2');
+  await act(async () => f.button('SessionDetails.less')?.click());
+  expect(f.card()?.textContent).not.toContain('Child conversation 2');
 });
 
 it('shows staged shipping in the session details popover without running it on open', async () => {

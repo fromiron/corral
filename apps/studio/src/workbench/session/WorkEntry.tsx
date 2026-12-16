@@ -52,6 +52,7 @@ export function SessionWork({
     repository && number ? { panel: 'pr', repository, pr: number } : null;
   const canShip =
     active &&
+    copy &&
     workspaces?.gitShipProgress &&
     view?.branch &&
     (view.kind === 'none' ||

@@ -3,12 +3,13 @@ import type { PullRequestDetail, PullRequestDiff } from '@corral/contracts';
 import type { RunSummary, WorkSession } from '@corral/core';
 import { Button, ChangeOriginMark, Checkbox, Input } from '@corral/react/components';
 import { useState } from 'react';
-import { useTranslations } from 'use-intl';
+import { useFormatter, useTranslations } from 'use-intl';
 import { CommentsPanel, FileDiff } from '../../pages/changes/ReviewPage.tsx';
 import { useServices } from '../../services.tsx';
 import { useReading } from '../reading.ts';
 import { serverResult } from '../workspaceReading.ts';
 import { type Comparison, pageQuery, samePage } from './comparison.ts';
+import { TruncationNotice } from './PullRequestMetadata.tsx';
 import { PullRequestPatchView } from './PullRequestPatchView.tsx';
 import { ReadError } from './ReadError.tsx';
 
@@ -24,9 +25,11 @@ interface Props {
   onViewed(value: Set<string>): void;
 }
 type Page = { cursor?: string; data: PullRequestDiff };
+
 export function PullRequestCodeTab(props: Props) {
   const { detail, session, selected, select, reload, viewed, onViewed } = props;
   const t = useTranslations('PrPanel');
+  const format = useFormatter();
   const { workspaces } = useServices();
   const [filter, setFilter] = useState('');
   const [pages, setPages] = useState<Page[]>([]);
@@ -45,7 +48,6 @@ export function PullRequestCodeTab(props: Props) {
   return (
     <section className="flex min-w-0 flex-col gap-2 p-3 text-caption">
       <Input
-        size="compact"
         aria-label={t('filter')}
         placeholder={t('filter')}
         value={filter}
@@ -55,7 +57,7 @@ export function PullRequestCodeTab(props: Props) {
         {files.map((file) => {
           const key = JSON.stringify([detail.viewer, detail.baseSha, detail.headSha, file.path]);
           return (
-            <div className="flex min-w-0 items-center gap-1" key={key}>
+            <div className="flex min-w-0 items-center gap-1 tabular-nums" key={key}>
               <Checkbox
                 iconOnly
                 label={t('viewed', { path: file.path })}
@@ -68,7 +70,6 @@ export function PullRequestCodeTab(props: Props) {
               />
               <Button
                 variant="ghost"
-                size="compact"
                 aria-label={file.path}
                 aria-pressed={selected === file.path}
                 className="min-w-0 flex-1 justify-start aria-pressed:bg-active"
@@ -76,18 +77,20 @@ export function PullRequestCodeTab(props: Props) {
               >
                 <span className="truncate font-mono">{file.path}</span>
               </Button>
-              <span className="text-success tabular-nums">+{file.additions}</span>
-              <span className="text-destructive tabular-nums">−{file.deletions}</span>
+              <span className={file.additions ? 'text-success' : 'text-muted-foreground'}>
+                +{format.number(file.additions)}
+              </span>
+              <span className={file.deletions ? 'text-destructive' : 'text-muted-foreground'}>
+                −{format.number(file.deletions)}
+              </span>
             </div>
           );
         })}
       </div>
       {!page ? <span role="status">{t('loading')}</span> : !files.length ? t('emptyFiles') : null}
-      {page?.truncated ? (
-        <span className="text-warning">{t('truncated', { reason: page.reason ?? '—' })}</span>
-      ) : null}
+      {page?.truncated ? <TruncationNotice reason={page.reason} /> : null}
       {page?.nextCursor ? (
-        <Button size="compact" variant="tertiary" onClick={() => setPages(loaded)}>
+        <Button variant="tertiary" onClick={() => setPages(loaded)}>
           {t('moreItems')}
         </Button>
       ) : null}

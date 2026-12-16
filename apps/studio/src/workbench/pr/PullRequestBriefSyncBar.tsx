@@ -3,7 +3,7 @@ import { canonicalJson, type PullRequestDetail } from '@corral/contracts';
 import { locatePrBlock, type WorkSession } from '@corral/core';
 import { Button } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useLocale, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { useSettingsNavigation } from '../navigation.ts';
@@ -24,6 +24,7 @@ export function PullRequestBriefSyncBar({
   const t = useTranslations('PrPanel'),
     p = useTranslations('PullRequests');
   const locale = useLocale();
+  const disclosure = useId();
   const navigation = useSettingsNavigation();
   const { workspaces, workspaceId } = useServices();
   const [busy, setBusy] = useState(false);
@@ -76,37 +77,49 @@ export function PullRequestBriefSyncBar({
     }
   };
   return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border bg-surface-3 px-3 py-2 text-caption">
-      <span>
-        {t('body')} · {t(sync.status === 'stale' ? 'outdated' : sync.status)}
-      </span>
-      <span className="text-muted-foreground">
-        {sync.reason === 'unlinked'
-          ? t('unlinked')
-          : sync.reason === 'comparison_changed'
-            ? t('mismatch')
-            : sync.reason === 'comparison_unavailable'
-              ? t('unavailable')
-              : sync.reason === 'read_only'
-                ? t('readOnly')
-                : locale === 'ko'
-                  ? t(`reason.${sync.status}`)
-                  : sync.reason}
-      </span>
-      <Button
-        variant="ghost"
-        size="compact"
-        render={<Link {...navigation.link('pull-requests', session.projectId)} />}
-      >
-        {t('settings')}
-      </Button>
-      {enabled ? (
-        <>
-          <span className="basis-full text-warning">{t('race')}</span>
-          <Button variant="tertiary" size="compact" disabled={busy} onClick={() => void write()}>
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border bg-surface-3 px-3 py-1.5 text-caption">
+      <div className="min-w-0 flex-1 basis-40 break-keep">
+        <span className="font-medium">
+          {t('body')} · {t(sync.status === 'stale' ? 'outdated' : sync.status)}
+        </span>{' '}
+        <span className="text-muted-foreground">
+          {sync.reason === 'unlinked'
+            ? t('unlinked')
+            : sync.reason === 'comparison_changed'
+              ? t('mismatch')
+              : sync.reason === 'comparison_unavailable'
+                ? t('unavailable')
+                : sync.reason === 'read_only'
+                  ? t('readOnly')
+                  : locale === 'ko'
+                    ? t(`reason.${sync.status}`)
+                    : sync.reason}
+        </span>
+      </div>
+      <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1">
+        {enabled ? (
+          <Button
+            variant="tertiary"
+            className="px-2"
+            aria-describedby={disclosure}
+            disabled={busy}
+            onClick={() => void write()}
+          >
             {attach ? p('addEvidenceBlock') : t('refresh')}
           </Button>
-        </>
+        ) : null}
+        <Button
+          variant="ghost"
+          className="px-2"
+          render={<Link {...navigation.link('pull-requests', session.projectId)} />}
+        >
+          {t('settings')}
+        </Button>
+      </div>
+      {enabled ? (
+        <p id={disclosure} className="w-full break-keep text-micro text-muted-foreground">
+          {t('race')}
+        </p>
       ) : null}
       {failed ? (
         <span role="alert" className="text-destructive">

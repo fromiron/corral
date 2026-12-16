@@ -9,7 +9,15 @@ export function PullRequestChecksPopover({ detail }: { detail: PullRequestDetail
     checks.filter((c) => c.status === status).length;
   return (
     <Popover>
-      <PopoverTrigger render={<Button variant="ghost" size="compact" aria-label={t('checks')} />}>
+      <PopoverTrigger
+        render={
+          <Button
+            variant="ghost"
+            className="-ml-2 h-auto max-w-full flex-wrap justify-start px-2 py-1"
+            aria-label={t('checks')}
+          />
+        }
+      >
         {t('checks')}{' '}
         {(['passed', 'pending', 'failed'] as const).map((s) =>
           count(s) ? (
@@ -28,7 +36,7 @@ export function PullRequestChecksPopover({ detail }: { detail: PullRequestDetail
           ) : null,
         )}
       </PopoverTrigger>
-      <PopoverPopup align="end" width="md" className="max-h-72 overflow-y-auto text-caption">
+      <PopoverPopup align="start" width="md" className="max-h-72 overflow-y-auto text-caption">
         {!checks.length ? t('emptyChecks') : null}
         {checks.map((c) => {
           const label = [c.workflow, c.name].filter(Boolean).join(' · ');

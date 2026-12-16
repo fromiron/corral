@@ -1,6 +1,7 @@
 import type { PullRequestDetail, PullRequestView } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import {
+  Badge,
   Button,
   CopyTextButton,
   Popover,
@@ -38,6 +39,8 @@ export function PullRequestPanelHeader({
   const t = useTranslations('PrPanel'),
     p = useTranslations('PullRequests');
   const format = useFormatter();
+  const state = pr.isDraft && pr.state === 'open' ? 'draft' : pr.state;
+  const stateColors = { draft: 'gray', open: 'green', merged: 'violet', closed: 'red' } as const;
   const base = {
     branch: pr.headRefName,
     base: pr.baseRefName,
@@ -63,7 +66,7 @@ export function PullRequestPanelHeader({
         >
           {repository} #{number}
         </a>
-        <span>{p(pr.isDraft && pr.state === 'open' ? 'state.draft' : `state.${pr.state}`)}</span>
+        <Badge color={stateColors[state]}>{p(`state.${state}`)}</Badge>
         <div className="ml-auto flex max-w-full flex-wrap items-center gap-1">
           {identity && (mergeTarget || deleteTarget) ? (
             <PullRequestSettlement
@@ -100,11 +103,17 @@ export function PullRequestPanelHeader({
         <code className="min-w-0">
           {pr.baseRefName} ← {pr.headRefName}
         </code>
-        <span>{t('files', { count: detail.changedFiles })}</span>
-        <span className="text-success">+{detail.additions}</span>
-        <span className="text-destructive">−{detail.deletions}</span>
+        <span>
+          {t('files', { count: detail.changedFiles, total: format.number(detail.changedFiles) })}
+        </span>
+        <span className="text-success">+{format.number(detail.additions)}</span>
+        <span className="text-destructive">−{format.number(detail.deletions)}</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 tabular-nums">
         <PullRequestChecksPopover detail={detail} />
-        {context.matched ? <span>{t('observed', { sha: shortTree(detail.headSha) })}</span> : null}
+        {context.matched ? (
+          <Badge variant="dot">{t('observed', { sha: shortTree(detail.headSha) })}</Badge>
+        ) : null}
       </div>
       {context.linked && !context.matched ? (
         <div className="flex flex-wrap items-center gap-1 text-warning">
@@ -129,7 +138,6 @@ export function PullRequestPanelHeader({
           )}
           {review && moved && latest.offered ? (
             <Button
-              size="compact"
               variant="tertiary"
               disabled={latest.fetching}
               onClick={() => void latest.fetchLatest()}

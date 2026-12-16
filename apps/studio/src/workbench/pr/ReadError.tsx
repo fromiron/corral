@@ -8,7 +8,7 @@ export function ReadError({ reload }: { reload: () => void }) {
       className="flex flex-wrap items-center gap-2 p-3 text-caption text-destructive"
     >
       {t('error')}
-      <Button size="compact" variant="tertiary" onClick={reload}>
+      <Button variant="tertiary" onClick={reload}>
         {t('reload')}
       </Button>
     </div>

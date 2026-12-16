@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-import type { PrBodySync, PullRequestDetail } from '@corral/contracts';
+import type { PrBodySync, PullRequestDetail, PullRequestTimeline } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import ko from '../../../../../packages/react/src/messages/ko.json' with { type: 'json' };
 import type { SessionSearch } from '../panels/routes.ts';
 import { PullRequestPanel } from './PullRequestPanel.tsx';
 
@@ -116,6 +117,7 @@ async function setup(
   patch: Partial<PullRequestDetail> = {},
   start?: SessionSearch['prView'],
   generation = 2,
+  locale: 'en' | 'ko' = 'en',
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', () => ({
@@ -132,7 +134,9 @@ async function setup(
     },
   );
   const data = { ...detail, ...patch };
-  const timeline = vi.fn(async () => ({ ...common, items: [], nextCursor: null }));
+  const timeline = vi.fn(
+    async (): Promise<PullRequestTimeline> => ({ ...common, items: [], nextCursor: null }),
+  );
   const diff = vi.fn(async (_id: string, q: { file?: string }) => ({
     ...common,
     source:
@@ -144,7 +148,7 @@ async function setup(
           ...file,
           before: 'old',
           after: 'new',
-          patch: '+new',
+          patch: '--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-old\n+new',
           ...(data.context === 'unlinked' ? { incomplete: true, reason: 'patch_limit' } : {}),
         }
       : null,
@@ -218,7 +222,7 @@ async function setup(
   function Host({ visible }: { visible: boolean }) {
     const [search, set] = useState<SessionSearch>({ prView: start });
     return (
-      <IntlProvider timeZone="UTC" locale="en" messages={messages}>
+      <IntlProvider timeZone="UTC" locale={locale} messages={locale === 'en' ? messages : ko}>
         <PullRequestPanel
           session={session}
           repository={repository}
@@ -255,6 +259,63 @@ it('keeps one active Brief and defers timeline and code until chosen', async () 
   expect(text()).toContain('Full diff');
   expect(text()).toContain('Local comments');
 });
+it.each(['en', 'ko'] as const)(
+  'groups large counts and localizes review states in %s',
+  async (locale) => {
+    const labels = (locale === 'en' ? messages : ko).PrPanel;
+    const f = await setup(
+      {
+        changedFiles: 1024,
+        additions: 1126,
+        deletions: 2000,
+        reviewers: [
+          { name: 'dev', state: 'aPpRoVeD' },
+          { name: 'team', state: 'REQUESTED' },
+          { name: 'guest', state: 'FUTURE_STATE' },
+        ],
+        truncated: true,
+      },
+      'summary',
+      2,
+      locale,
+    );
+    expect(text()).toContain(locale === 'en' ? '1,024 files' : '파일 1,024개');
+    expect(text()).toContain('+1,126');
+    expect(text()).toContain('−2,000');
+    expect(text()).toContain(labels.reviewState.approved);
+    expect(text()).toContain(labels.reviewState.requested);
+    expect(text()).toContain(labels.reviewState.unknown);
+    expect(text()).not.toContain('FUTURE_STATE');
+    expect(text()).toContain(labels.truncated);
+    expect(text()).not.toContain(`${labels.truncated} ·`);
+    f.timeline.mockResolvedValueOnce({
+      ...common,
+      nextCursor: null,
+      truncated: true,
+      reason: '  ',
+      items: [
+        {
+          kind: 'review',
+          id: 'r',
+          author: 'dev',
+          createdAt: date,
+          body: 'Please revise.',
+          url: detail.pr.url,
+          threadId: null,
+          reviewState: 'CHANGES_REQUESTED',
+          path: null,
+          line: null,
+        },
+      ],
+    });
+    await click(tab(labels.timeline));
+    expect(text()).toContain(labels.reviewState.changes_requested);
+    expect(text()).not.toContain('CHANGES_REQUESTED');
+    expect(text()).toContain(labels.truncated);
+    expect(text()).not.toContain(`${labels.truncated} ·`);
+  },
+);
+
 it('retains local Brief on base mismatch without attributing a patch to local changes', async () => {
   const f = await setup({
     comparison: {
@@ -288,7 +349,11 @@ it('defaults a stack parent to read-only Summary even when trees coincide', asyn
   expect(button('Refresh evidence')).toBeUndefined();
   await click(tab('Code'));
   await click(button(file.path));
-  expect(text()).toContain('+new');
+  expect(document.querySelector('pre')?.textContent).toBe(
+    '--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-old\n+new',
+  );
+  expect(text()).not.toContain('Truncated · —');
+  expect(text()).toContain('Truncated · patch_limit');
   expect(text()).toContain('Truncated');
   expect(text()).not.toContain('Full diff');
   expect(text()).not.toContain('Local comments');
@@ -329,6 +394,7 @@ it.each([
     sync: { status, reason: 'Server reason', action },
   });
   expect(text()).toContain('Server reason');
+  if (action) expect(text()).toContain(messages.PrPanel.race);
   if (action === 'attach') {
     await click(button(messages.PullRequests.addEvidenceBlock));
     expect(f.attach).toHaveBeenCalledWith('s', 7);
