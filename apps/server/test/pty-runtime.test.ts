@@ -61,7 +61,9 @@ function setup(
       return { dispose() {} };
     },
   };
-  const spawn = vi.fn(() => child);
+  const spawn = vi.fn(
+    (_file: string, _args: string[], _options: import('node-pty').IPtyForkOptions) => child,
+  );
   const cleanup = vi.fn(async () => {
     await options.cleanup?.wait();
     return true;
@@ -129,6 +131,40 @@ function setup(
     exit: () => exit({ exitCode: 0 }),
   };
 }
+
+it.each([true, false])(
+  'shares the human Git and gh settings without passing API keys into the terminal (explicit gh directory %s)',
+  async (explicit) => {
+    const s = setup();
+    const config = join(s.path, 'config');
+    vi.stubEnv('HOME', s.path);
+    vi.stubEnv('XDG_CONFIG_HOME', config);
+    vi.stubEnv('GH_CONFIG_DIR', explicit ? join(s.path, 'gh-custom') : undefined);
+    vi.stubEnv('GIT_CONFIG_GLOBAL', join(s.path, 'git-settings'));
+    vi.stubEnv('DBUS_SESSION_BUS_ADDRESS', 'unix:path=/test-bus');
+    vi.stubEnv('SSH_AUTH_SOCK', 'test-agent');
+    vi.stubEnv('OPENAI_API_KEY', 'fake-key');
+    vi.stubEnv('GH_TOKEN', 'fake-token');
+    try {
+      await s.runtime.create('session', s.request);
+      await s.spawned.wait();
+      const env = s.spawn.mock.calls[0]?.[2].env;
+      if (!env) throw new Error('Terminal environment missing');
+      expect(env).toMatchObject({
+        GH_CONFIG_DIR: explicit ? join(s.path, 'gh-custom') : join(config, 'gh'),
+        GIT_CONFIG_GLOBAL: join(s.path, 'git-settings'),
+        DBUS_SESSION_BUS_ADDRESS: 'unix:path=/test-bus',
+        SSH_AUTH_SOCK: 'test-agent',
+      });
+      expect(env.HOME).not.toBe(s.path);
+      expect(env.GH_TOKEN).toBeUndefined();
+      expect(env.OPENAI_API_KEY).toBeUndefined();
+      expect(env.GH_PROMPT_DISABLED).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+);
 
 it('does not admit input while the spawned child is still establishing its PTY identity', async () => {
   const capture = new Gate();

@@ -10,6 +10,7 @@ import {
   OBSERVATION_KEYS,
   type ObservationKey,
   type ObservationReason,
+  ResourcePath,
   type RunEvidence,
   type RunObservationLevels,
   RuntimeCheckpointState,
@@ -204,6 +205,19 @@ export class EvidenceRecorder implements EvidenceSink {
       else this.mark(entry.ref, 'writer_failed');
     }
     this.write(rows);
+  }
+
+  toolPaths(runId: string) {
+    const targets = new Map<string, string>();
+    for (const { toolCallId, path } of this.store.fileToolPaths(runId)) {
+      if (
+        ResourcePath.safeParse(path).success &&
+        !path.includes('[redacted]') &&
+        redactCredentials(path) === path
+      )
+        targets.set(toolCallId, path);
+    }
+    return Array.from(targets, ([toolCallId, path]) => ({ toolCallId, path }));
   }
 
   read(runId: string, commands: EvidenceCommand[]): RunEvidence | null {

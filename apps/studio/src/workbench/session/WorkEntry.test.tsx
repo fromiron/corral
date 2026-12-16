@@ -147,10 +147,21 @@ const pullRequestDraft = () =>
     source: 'commits',
   }));
 
+const pickMain = async () => {
+  await act(async () => document.getElementById('pull-request-base')?.click());
+  await settle();
+  const main = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((node) =>
+    node.textContent?.startsWith('main'),
+  );
+  await act(async () => main?.click());
+  await settle();
+};
+
 const send = async (f: Awaited<ReturnType<typeof render>>) => {
   await f.reveal();
   await act(async () => f.button('PullRequests.open')?.click());
   await settle();
+  await pickMain();
   await act(async () => f.button('PullRequests.dialog.open')?.click());
   await settle();
 };
@@ -171,6 +182,8 @@ it('opens the Changes tab and the same PR dialog from its popover', async () => 
   expect(JSON.parse(changes?.dataset.search ?? '{}')).toEqual({ panel: 'changes' });
   await act(async () => f.button('PullRequests.open')?.click());
   await settle();
+  expect(f.button('PullRequests.dialog.open')?.disabled).toBe(true);
+  await pickMain();
   expect(document.querySelector<HTMLInputElement>('input[name="pull-request-title"]')?.value).toBe(
     'Fix the login check',
   );
@@ -200,6 +213,7 @@ it('reads the branch’s PR from GitHub once the PR is sent, so the watch starts
   await f.reveal();
   await act(async () => f.button('PullRequests.open')?.click());
   await settle();
+  await pickMain();
   await act(async () => f.button('PullRequests.dialog.open')?.click());
   await settle();
   expect(openPullRequest).toHaveBeenCalledTimes(1);
@@ -215,6 +229,7 @@ it('settles an unknown outcome by reading the branch, and lets the person send a
   await f.reveal();
   await act(async () => f.button('PullRequests.open')?.click());
   await settle();
+  await pickMain();
   await act(async () => f.button('PullRequests.dialog.open')?.click());
   await settle();
   expect(f.pullRequest.mock.calls).toEqual([['s1', true]]);

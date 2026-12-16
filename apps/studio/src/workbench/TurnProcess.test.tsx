@@ -225,7 +225,8 @@ it.each(['en', 'ko'] as const)(
       `${messages.Permission.label} ${messages.Composer.permissionMode.accept_checks} · ${messages.Permission.source.project}`,
     );
     expect(rows).toHaveLength(7);
-    expect(rows[0]).toContain(`npm test · ${done}`);
+    expect(rows[0]).toBe('npm test');
+    expect(rows[0]).not.toContain(done);
     for (const mark of Object.values(messages.Permission.basis))
       expect(rows[0]).not.toContain(mark);
     // The agent's own words for why, first on the line, when it gave them (llm-runtime.md).
@@ -391,6 +392,160 @@ it('shows each request’s applied level and wire check without opening the row'
   expect(container.textContent).not.toContain('생략');
 });
 
+it('lists routine reads directly and folds model requests while keeping each result, source and failure reachable', async () => {
+  const { act } = await import('react');
+  const { createRoot } = await import('react-dom/client');
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+  const projection = emptyProjection('compact');
+  projection.status = 'succeeded';
+  projection.executionOrder = ['lead'];
+  projection.executions.lead = {
+    executionId: 'lead',
+    nodeId: 'lead',
+    status: 'succeeded',
+    modelCallIds: ['m1', 'm2'],
+  } as unknown as (typeof projection.executions)[string];
+  projection.artifacts.report = {
+    name: 'notes',
+    artifactVersionId: 'report',
+    authorExecutionId: 'lead',
+  } as (typeof projection.artifacts)[string];
+  const events: unknown[] = [];
+  for (const id of ['m1', 'm2', 'error']) {
+    if (id !== 'error') {
+      projection.modelCalls[id] = {
+        modelCallId: id,
+        executionId: 'lead',
+        finished: true,
+        inputArtifactVersionIds: ['report'],
+      } as unknown as (typeof projection.modelCalls)[string];
+      events.push({
+        type: 'model.request_prepared',
+        payload: {
+          executionId: 'lead',
+          modelCallId: id,
+          directiveIds: [],
+          inputArtifactVersionIds: ['report'],
+        },
+      });
+    }
+    events.push(
+      {
+        type: 'tool.requested',
+        actor: { kind: 'agent', id: 'lead' },
+        payload: {
+          executionId: 'lead',
+          toolCallId: id,
+          name: 'read',
+          validatedArgs: id === 'm2' ? { hash: 'a'.repeat(64), bytes: 70 } : { path: id + '.ts' },
+        },
+      },
+      {
+        type: 'tool.finished',
+        payload: {
+          executionId: 'lead',
+          toolCallId: id,
+          resultRef: 'result_' + id,
+          error: id === 'error' ? 'tool_timeout' : null,
+        },
+      },
+    );
+  }
+  projection.executionOrder.push('helper');
+  projection.executions.helper = {
+    ...projection.executions.lead,
+    executionId: 'helper',
+    nodeId: 'helper',
+    modelCallIds: [],
+  } as (typeof projection.executions)[string];
+  projection.artifacts.helper = {
+    ...projection.artifacts.report,
+    artifactVersionId: 'helper',
+    name: 'helper notes',
+    authorExecutionId: 'helper',
+  } as (typeof projection.artifacts)[string];
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const loaded: string[] = [];
+  await act(async () =>
+    root.render(
+      <IntlProvider locale="ko" messages={ko}>
+        <TurnProcess
+          events={events as RunEvent[]}
+          projection={projection}
+          streams={{}}
+          label={(id) => id}
+          open
+          onOpenChange={() => {}}
+          toolTargets={
+            new Map([
+              ['m2', 'm2.ts'],
+              ['unknown', 'other.ts'],
+            ])
+          }
+          toolBody={{
+            of: () => 'kept',
+            load: (ref) => {
+              loaded.push(ref);
+            },
+          }}
+        />
+      </IntlProvider>,
+    ),
+  );
+  const visible = () =>
+    [...container.querySelectorAll<HTMLButtonElement>('button')].filter(
+      (b) => !b.closest('[hidden],[inert]'),
+    );
+  const click = async (part: string) => {
+    const button = visible().find((b) =>
+      (b.getAttribute('aria-label') ?? b.textContent)?.includes(part),
+    );
+    expect(button, part).toBeTruthy();
+    await act(async () => button?.click());
+  };
+  expect(visible().some((b) => b.textContent?.includes('모델 요청 1'))).toBe(false);
+  expect(
+    visible().some(
+      (b) =>
+        b.textContent?.includes('error.ts') &&
+        b.textContent.includes(ko.Permission.reason.tool_timeout),
+    ),
+  ).toBe(true);
+  const helper = () =>
+    [...container.querySelectorAll('span')].some(
+      (el) => el.textContent === 'helper notes' && !el.closest('[hidden],[inert]'),
+    );
+  expect(helper()).toBe(false);
+  await click('helper');
+  expect(helper()).toBe(true);
+  expect(
+    visible()
+      .filter((b) => b.textContent?.includes('.ts'))
+      .map((b) => b.textContent),
+  ).toEqual(['m1.ts 읽음', 'm2.ts 읽음', expect.stringContaining('error.ts')]);
+  expect(visible().some((b) => b.textContent?.includes('읽기 2회'))).toBe(false);
+  expect(loaded).toEqual([]);
+  expect(visible().some((b) => b.textContent?.includes('other.ts'))).toBe(false);
+  await click('m2.ts');
+  expect(loaded).toEqual(['result_m2']);
+  await click('모델 요청 2건');
+  const notes = () =>
+    [...container.querySelectorAll('span')].filter(
+      (el) => el.textContent === 'notes' && !el.closest('[inert],[hidden]'),
+    );
+  expect(notes()).toHaveLength(0);
+  await click('모델 요청 1');
+  expect(notes().length).toBeGreaterThan(0);
+  await act(async () => root.unmount());
+  container.remove();
+});
+
 it('opens a step’s details from its row, by pointer or keyboard, with no details label', async () => {
   const { act } = await import('react');
   const { createRoot } = await import('react-dom/client');
@@ -454,7 +609,10 @@ it('opens a step’s details from its row, by pointer or keyboard, with no detai
   await act(async () => opener?.click());
   expect(opener?.getAttribute('aria-expanded')).toBe('true');
   expect(panel?.hasAttribute('inert')).toBe(false);
-  expect(panel?.textContent).toContain('read_file');
+  expect(panel?.textContent).toContain('Arguments');
+  expect(panel?.textContent).toContain('README.md');
+  expect(panel?.querySelector('button[aria-expanded]')).toBeNull();
+  expect(panel?.textContent).not.toContain('read_file');
   // A native button: Enter and Space toggle it from the keyboard.
   expect(opener?.tagName).toBe('BUTTON');
   expect(opener?.getAttribute('type')).toBe('button');
@@ -537,7 +695,8 @@ it.each(['en', 'ko'] as const)(
       row.querySelector('span')?.textContent?.includes(messages.Turn.tool.ask_user),
     );
     expect(askRow?.querySelector('button[aria-expanded]')).toBeNull();
-    expect(plan).toContain(locale === 'en' ? 'Done' : '완료');
+    expect(plan).toContain(messages.Turn.tool.update_plan);
+    expect(plan).not.toContain(messages.Transcript.tool.finished);
     // Like any other state, the head's time is the time the turn worked, to its last record.
     const header = container.querySelector('[data-testid="turn-process-header"]')?.textContent;
     expect(header).not.toContain(messages.Presence.state.awaiting_user);

@@ -53,26 +53,39 @@ export function signingRequired(identity: Record<string, string>) {
   return /^(true|yes|on|1)$/i.test(identity['commit.gpgsign'] ?? '');
 }
 
+export function gitLoginEnvironment(): Record<string, string> {
+  const env: Record<string, string> = {
+    PATH: process.env.PATH ?? '/usr/bin:/bin',
+    HOME: process.env.HOME ?? '',
+    GH_PROMPT_DISABLED: '1',
+    GH_NO_UPDATE_NOTIFIER: '1',
+    GH_PAGER: 'cat',
+    LANG: 'C.UTF-8',
+    GIT_TERMINAL_PROMPT: '0',
+    GCM_INTERACTIVE: 'never',
+    GIT_NO_LAZY_FETCH: '1',
+  };
+  for (const key of [
+    'SSH_AUTH_SOCK',
+    'USERPROFILE',
+    'APPDATA',
+    'LOCALAPPDATA',
+    'XDG_CONFIG_HOME',
+    'XDG_RUNTIME_DIR',
+    'DBUS_SESSION_BUS_ADDRESS',
+    'GH_CONFIG_DIR',
+    'GIT_CONFIG_GLOBAL',
+    'SystemRoot',
+    'WINDIR',
+    'TEMP',
+    'TMP',
+  ])
+    if (process.env[key]) env[key] = process.env[key];
+  return env;
+}
+
 function environment(signing: boolean, remote = false): NodeJS.ProcessEnv {
-  if (remote) {
-    const env: NodeJS.ProcessEnv = {
-      PATH: process.env.PATH ?? '/usr/bin:/bin',
-      HOME: process.env.HOME ?? '',
-      LANG: 'C.UTF-8',
-      GIT_TERMINAL_PROMPT: '0',
-      GCM_INTERACTIVE: 'never',
-      GIT_NO_LAZY_FETCH: '1',
-    };
-    for (const key of [
-      'SSH_AUTH_SOCK',
-      'USERPROFILE',
-      'APPDATA',
-      'LOCALAPPDATA',
-      'XDG_CONFIG_HOME',
-    ])
-      if (process.env[key]) env[key] = process.env[key];
-    return env;
-  }
+  if (remote) return gitLoginEnvironment();
   const env: NodeJS.ProcessEnv = {
     PATH: process.env.PATH ?? '/usr/bin:/bin',
     HOME: process.env.HOME ?? '',

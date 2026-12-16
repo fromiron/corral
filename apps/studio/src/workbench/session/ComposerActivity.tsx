@@ -338,7 +338,12 @@ export function ComposerActivity({
       case 'summary': {
         if (!run) return null;
         // An advisor's own trouble is said on its row; the widgets leave it out of attention.
-        const attention = unansweredAttention(model);
+        const priorToolFailure =
+          run.live &&
+          model?.action.summary === 'failure' &&
+          model.failedExecutionId &&
+          projection?.executions[model.failedExecutionId]?.status === 'active';
+        const attention = !priorToolFailure && unansweredAttention(model);
         const state = line.stateShown ? stateOf(run.presence, `run:${run.runId}`) : undefined;
         return {
           glyph: run.presence.glyph,

@@ -1448,6 +1448,7 @@
     "toolIdentity": "Tool identity and call fingerprint",
     "toolPolicyRevision": "Policy revision {revision}",
     "toolSummary": {
+      "gitLogin": "Use local Git settings and GitHub login for this command",
       "proposedFileContent": "Proposed file content",
       "requestedReplacements": "Requested replacements",
       "before": "Before",
@@ -2936,15 +2937,17 @@
       "type_changed": "Type changed"
     },
     "provenance": {
+      "commandWindow": "The file went from the last tool edit to this version during a command in the same run. The writer is unknown.",
       "managed_agent": "Corral",
       "external_observed": "Changed by a command or outside Corral",
-      "mixed": "Written by Corral, then changed by a command or outside Corral",
+      "mixed": "The content differs from the last file tool edit. A formatter in this run or an outside edit can also cause this.",
       "unknown": "Changed while a write or process had not confirmed it ended",
       "pulled_in": "Changed only by upstream commits a command pulled in"
     },
     "provenanceMark": {
+      "commandWindow": "Changed during command",
       "external_observed": "Command or outside",
-      "mixed": "Changed after Corral",
+      "mixed": "Mixed edits",
       "unknown": "Write unconfirmed",
       "pulled_in": "Pulled in"
     },
@@ -7387,6 +7390,10 @@
     "agentStatus": "{label} · {status}",
     "openRun": "Open the run beside the conversation",
     "tool": {
+      "load_tools": "Load tools",
+      "read_batch": "Read files",
+      "read": "Read",
+      "write": "Write",
       "read_file": "Read",
       "list_files": "List",
       "write_file": "Write",
@@ -7418,6 +7425,16 @@
     "statCacheUnreported": "cache not reported",
     "statSession": "Conversation total",
     "artifactTarget": "{name} · v{version}",
+    "readPath": "Read <path>{file}</path>",
+    "editPath": "Edited <path>{file}</path>",
+    "listPath": "Listed <path>{file}</path>",
+    "movePath": "Moved <path>{file}</path>",
+    "deletePath": "Deleted <path>{file}</path>",
+    "reads": "{count, plural, one {# read} other {# reads}}",
+    "edits": "{count, plural, one {# edit} other {# edits}}",
+    "searches": "{count, plural, one {# lookup} other {# lookups}}",
+    "commands": "{count, plural, one {# command} other {# commands}}",
+    "requests": "{count, plural, one {# model request} other {# model requests}}",
     "request": "Model request {no}",
     "requestPreparing": "Preparing response",
     "requestGenerating": "Generating response",
@@ -8596,6 +8613,8 @@
     "dialog": {
       "title": "Pull request",
       "base": "Base",
+      "chooseBase": "Choose PR base branch",
+      "noCommits": "No new commits compared with {base}. Commit your changes or choose a different branch.",
       "baseDefault": "Default branch",
       "baseParent": "Parent: {title}",
       "otherBase": "This branch already has an open pull request into another base. Close this to see it.",

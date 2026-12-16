@@ -1448,6 +1448,7 @@
     "toolIdentity": "도구 식별 정보와 호출 지문",
     "toolPolicyRevision": "정책 revision {revision}",
     "toolSummary": {
+      "gitLogin": "이번 명령에 기존 Git 설정과 GitHub 로그인 사용",
       "proposedFileContent": "쓸 파일 내용",
       "requestedReplacements": "요청한 교체 내용",
       "before": "교체 전",
@@ -2936,15 +2937,17 @@
       "type_changed": "종류 바뀜"
     },
     "provenance": {
+      "commandWindow": "파일 도구가 쓴 내용이 같은 실행의 명령 전후로 달라졌습니다. 누가 수정했는지는 확인할 수 없습니다.",
       "managed_agent": "Corral",
       "external_observed": "명령이나 Corral 밖에서 바뀜",
-      "mixed": "Corral이 쓴 뒤 명령이나 Corral 밖에서 바뀜",
+      "mixed": "마지막 파일 편집과 내용이 다릅니다. 실행 중 서식 정리 명령이나 외부 편집으로도 바뀔 수 있습니다.",
       "unknown": "종료를 확인하지 못한 쓰기나 프로세스가 남은 채 바뀜",
       "pulled_in": "명령이 들여온 위쪽 커밋에서만 바뀜"
     },
     "provenanceMark": {
+      "commandWindow": "명령 중 변경",
       "external_observed": "명령·외부",
-      "mixed": "Corral이 쓴 뒤 바뀜",
+      "mixed": "복합 변경",
       "unknown": "쓰기 미확인",
       "pulled_in": "당겨 옴"
     },
@@ -7387,6 +7390,10 @@
     "agentStatus": "{label} · {status}",
     "openRun": "대화 옆에서 실행 열기",
     "tool": {
+      "load_tools": "도구 불러오기",
+      "read_batch": "여러 파일 읽기",
+      "read": "읽기",
+      "write": "쓰기",
       "read_file": "읽기",
       "list_files": "목록",
       "write_file": "쓰기",
@@ -7418,6 +7425,16 @@
     "statCacheUnreported": "캐시 보고 없음",
     "statSession": "대화 누계",
     "artifactTarget": "{name} · 버전 {version}",
+    "readPath": "<path>{file}</path> 읽음",
+    "editPath": "<path>{file}</path> 편집함",
+    "listPath": "<path>{file}</path> 목록 확인함",
+    "movePath": "<path>{file}</path> 이동함",
+    "deletePath": "<path>{file}</path> 삭제함",
+    "reads": "읽기 {count, number}회",
+    "edits": "편집 {count, number}회",
+    "searches": "탐색 {count, number}회",
+    "commands": "명령 {count, number}개 실행",
+    "requests": "모델 요청 {count, number}건",
     "request": "모델 요청 {no}",
     "requestPreparing": "응답 준비 중",
     "requestGenerating": "응답 생성 중",
@@ -8596,6 +8613,8 @@
     "dialog": {
       "title": "풀 리퀘스트",
       "base": "병합 대상",
+      "chooseBase": "PR 대상 브랜치 선택",
+      "noCommits": "{base}에 없는 커밋이 없습니다. 변경을 커밋하거나 다른 대상 브랜치를 선택하세요.",
       "baseDefault": "기본 브랜치",
       "baseParent": "부모: {title}",
       "otherBase": "이 브랜치에는 다른 병합 대상으로 열린 PR이 이미 있습니다. 닫으면 그 PR이 보입니다.",
