@@ -1,4 +1,11 @@
-import { createContext, useContext, useMemo, useSyncExternalStore } from 'react';
+import {
+  createContext,
+  type RefObject,
+  useCallback,
+  useContext,
+  useMemo,
+  useSyncExternalStore,
+} from 'react';
 import { forgetOnReset } from './viewMemory.ts';
 
 const LIMIT = 200;
@@ -14,6 +21,40 @@ const subscribe = (listener: () => void) => {
 };
 
 export const RunTabShownContext = createContext<string | null>(null);
+
+const chatRunLabels = new Map<HTMLElement, string>();
+
+export function useChatRunLabelRef(
+  anchor: RefObject<HTMLDivElement | null>,
+  visible: ReadonlySet<string>,
+  barTarget: string | undefined,
+) {
+  const beside = useContext(RunTabShownContext);
+  const target = `run:${beside}`;
+  const named = visible.has(target) || barTarget === target ? beside : null;
+  return useCallback(
+    (node: HTMLDivElement | null) => {
+      anchor.current = node;
+      if (!node || !named) return;
+      chatRunLabels.set(node, named);
+      for (const listener of listeners) listener();
+      return () => {
+        anchor.current = null;
+        chatRunLabels.delete(node);
+        for (const listener of listeners) listener();
+      };
+    },
+    [anchor, named],
+  );
+}
+
+export function useRunNamedInChat(runId: string) {
+  return useSyncExternalStore(
+    subscribe,
+    () => [...chatRunLabels.values()].includes(runId),
+    () => false,
+  );
+}
 
 export function shownRunView(runId: string): string | null {
   return views.get(runId) ?? null;
@@ -107,5 +148,6 @@ export function useSnapshotDetails(runId: string | null) {
 
 forgetOnReset(() => {
   views.clear();
+  chatRunLabels.clear();
   clearStepDetails();
 });

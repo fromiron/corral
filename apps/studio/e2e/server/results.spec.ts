@@ -95,7 +95,9 @@ test('a completed run explains failed file steps and opens their reasons', async
   const summaryFailures = page.locator('[data-trace-failures]:visible');
   const firstFailure = summaryFailures.getByRole('button', { name: 'Inspect first failed call' });
   const failureText = `Completed · ${failedCalls.length} unresolved tool failures`;
-  await expect(page.locator('[data-run-snapshot-row]')).toContainText('Completed');
+  await expect(
+    page.locator('[data-run-snapshot-row]').getByRole('img', { name: 'Completed', exact: true }),
+  ).toBeVisible();
   await expect(summaryFailures).toContainText(`${failedCalls.length} unresolved tool failures`);
   await expect(page.getByTestId('trace-context')).not.toBeVisible();
   await firstFailure.press('Enter');

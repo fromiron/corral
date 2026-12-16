@@ -23,14 +23,16 @@ import {
   EmptyView,
   focusRing,
   fontWeights,
+  PresenceBadge,
   PresenceLabel,
   useNow,
 } from '@corral/react/components';
 import { ChevronRight } from '@corral/react/icons';
 import { type ReactNode, useCallback, useId, useMemo } from 'react';
 import { useTranslations } from 'use-intl';
+import { PresenceMark } from './PresenceMark.tsx';
 import { RunVerdictLine } from './RunVerdictLine.tsx';
-import { observeSnapshotDetail } from './shownRunView.ts';
+import { observeSnapshotDetail, useRunNamedInChat } from './shownRunView.ts';
 import { useTraceReducedMotion } from './TraceFlow.tsx';
 import { TraceStepLedger } from './TraceStepLedger.tsx';
 import { TraceContext, TraceUsage } from './TraceTelemetry.tsx';
@@ -185,6 +187,19 @@ export function RunSummary({
       ) : null}
       {children}
     </div>
+  );
+}
+
+export function SnapshotRunPresence({ runId, presence }: { runId: string; presence: Presence }) {
+  const t = useTranslations('Presence');
+  const named = useRunNamedInChat(runId);
+  if (!named || !presence.glyph)
+    return <PresenceBadge presence={presence} target={`run:${runId}`} />;
+  return (
+    <>
+      <PresenceMark presence={presence} />
+      {presence.detailKey ? <span className="text-caption">{t(presence.detailKey)}</span> : null}
+    </>
   );
 }
 

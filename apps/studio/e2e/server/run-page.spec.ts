@@ -665,7 +665,9 @@ test('opens trace from the run snapshot and returns to chat after reloading trac
   const snapshotOpen = page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true });
   await expect(record.getByRole('button', { name: 'Open trace', exact: true })).toHaveCount(0);
   await expect(record.getByRole('button', { name: 'Replay run', exact: true })).toHaveCount(0);
-  await expect(record.locator('[data-run-snapshot-row]')).toContainText('Completed');
+  await expect(
+    record.locator('[data-run-snapshot-row]').getByRole('img', { name: 'Completed', exact: true }),
+  ).toBeVisible();
   await expect(record.locator('[data-run-snapshot] table')).toHaveCount(0);
   const draft = record.getByRole('button', { name: 'draft v1', exact: true });
   await expect(draft).toBeVisible();

@@ -127,7 +127,7 @@ import { useRecoveryRecord } from '../../workbench/RunRecoveryRecord.tsx';
 import { RunResponseArea } from '../../workbench/RunResponseArea.tsx';
 import { RunResultVersions } from '../../workbench/RunResultVersions.tsx';
 import { ExecutionContext, RunStatusCards } from '../../workbench/RunStatusCards.tsx';
-import { RunSummary } from '../../workbench/RunSummary.tsx';
+import { RunSummary, SnapshotRunPresence } from '../../workbench/RunSummary.tsx';
 import { RunTimeChart } from '../../workbench/RunTimeChart.tsx';
 import { RuntimeRecovery } from '../../workbench/RuntimeRecovery.tsx';
 import { RunViews } from '../../workbench/RunViews.tsx';
@@ -1140,9 +1140,9 @@ function RunWorkspace({
                           <>
                             {projection ? (
                               <>
-                                <PresenceBadge
+                                <SnapshotRunPresence
+                                  runId={runId}
                                   presence={projectionPresence(projection, events)}
-                                  target={`run:${runId}`}
                                 />
                                 <span className="text-caption text-muted-foreground">
                                   <RunElapsed
