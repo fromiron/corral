@@ -135,7 +135,12 @@ export async function newConversation(page: Page) {
   await expect(page).toHaveURL(/\/sessions\/session_/);
 }
 
-/** From any screen: the sidebar's New conversation starts one in the project opened last. */
+export async function newConversationFromShortcut(page: Page) {
+  await globalSearchButton(page).press('Control+Alt+n');
+  await expect(page).toHaveURL(/\/sessions\/session_/);
+}
+
+/** From an open project pane, start a conversation in the project opened last. */
 export async function newConversationFromSidebar(page: Page) {
   await page
     .getByTestId('app-sidebar')
@@ -144,22 +149,25 @@ export async function newConversationFromSidebar(page: Page) {
   await expect(page).toHaveURL(/\/sessions\/session_/);
 }
 
-/** Use the path picker when available and the sidebar on pages without one. */
+/** Open a project from its path picker, the project list or the current conversation’s folder. */
 export async function openProject(page: Page, name?: string) {
   const switcher = page
     .getByRole('navigation', { name: 'Current location', exact: true })
     .getByRole('button', { name: /^Switch project: / });
-  if (!(await switcher.isVisible())) {
-    const sidebar = page.getByTestId('app-sidebar');
-    const project = name
-      ? sidebar.getByRole('link', { name, exact: true }).first()
-      : sidebar
-          .locator('[data-sidebar-index]')
-          .filter({
-            has: page.locator('[data-session-row] a[aria-current="page"]'),
-          })
-          .locator('a[data-project-row]');
-    await project.click();
+  const hasPicker = await switcher.isVisible();
+  if (!hasPicker && name) {
+    if (new URL(page.url()).pathname !== '/projects') await openAllProjects(page);
+    await page
+      .getByRole('table', { name: 'Projects', exact: true })
+      .getByRole('link', { name, exact: true })
+      .click();
+  } else if (!hasPicker) {
+    await page
+      .getByTestId('app-sidebar')
+      .locator('[data-sidebar-index]')
+      .filter({ has: page.locator('[data-session-row] a[aria-current="page"]') })
+      .locator('a[data-project-row]')
+      .click();
   } else {
     await switcher.click();
     await (name
@@ -170,13 +178,15 @@ export async function openProject(page: Page, name?: string) {
   await expect(page).toHaveURL(/\/projects\/[^/?#]+(?:[?#].*)?$/);
 }
 
-/** Opens All projects from the workspace menu at the top of the sidebar. */
 export async function openAllProjects(page: Page) {
-  await page
-    .getByTestId('app-sidebar')
-    .getByRole('button', { name: /^Corral menu · / })
-    .click();
-  await page.getByRole('menuitem', { name: 'All projects', exact: true }).click();
+  const sidebar = page.getByTestId('app-sidebar');
+  const menu = sidebar.getByRole('button', { name: /^Corral menu · / });
+  if (await menu.isVisible()) {
+    await menu.click();
+    await page.getByRole('menuitem', { name: 'All projects', exact: true }).click();
+  } else {
+    await sidebar.getByRole('link', { name: 'All projects', exact: true }).click();
+  }
   await expect(page).toHaveURL(/\/projects(?:[?#].*)?$/);
 }
 

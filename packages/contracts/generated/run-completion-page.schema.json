@@ -74,6 +74,66 @@
           }
         ]
       }
+    },
+    "inAppFacts": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "sessionId": {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+              },
+              "runId": {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "succeeded",
+                  "failed"
+                ]
+              }
+            },
+            "required": [
+              "sessionId",
+              "runId",
+              "outcome"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "sessionId": {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+              },
+              "runId": {
+                "type": "null"
+              },
+              "roundId": {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+              },
+              "outcome": {
+                "type": "string",
+                "const": "failed"
+              }
+            },
+            "required": [
+              "sessionId",
+              "runId",
+              "roundId",
+              "outcome"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
     }
   },
   "required": [

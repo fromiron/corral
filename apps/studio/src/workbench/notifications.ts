@@ -1,5 +1,10 @@
 import type { NeedsYouItem, RunCompletionFact, RunNotificationMode } from '@corral/contracts';
 import { redactPortableText } from '@corral/core';
+import type { ToastMessage } from '@corral/react/components';
+import { modalConfirmationOpen } from './modalConfirmation.ts';
+import { sessionIdInPath, settingsInteractionBlocked } from './navigation.ts';
+import { inAppGeneration, preferences } from './preferences.ts';
+import { blockingDialogOpen } from './regionFocus.ts';
 
 export type NotificationTarget = Pick<NeedsYouItem, 'kind' | 'sessionId' | 'runId' | 'terminalId'>;
 export type CompletionTarget = { sessionId: string; kind: 'completion' } & (
@@ -8,8 +13,11 @@ export type CompletionTarget = { sessionId: string; kind: 'completion' } & (
 );
 export type DesktopNotificationTarget = NotificationTarget | CompletionTarget;
 
-const key = (item: NotificationTarget) =>
-  JSON.stringify([item.kind, item.sessionId, item.runId, item.terminalId]);
+const detailId = (item: DesktopNotificationTarget) =>
+  item.kind === 'completion' ? ('roundId' in item ? item.roundId : undefined) : item.terminalId;
+
+const key = (item: DesktopNotificationTarget) =>
+  JSON.stringify([item.kind, item.sessionId, item.runId, detailId(item)]);
 
 export function inboxNotificationTargets(
   items: readonly NeedsYouItem[],
@@ -116,33 +124,98 @@ export function notificationVisible(mode: RunNotificationMode) {
   return mode === 'notifications' || mode === 'notifications-and-sound';
 }
 
+export const windowFocused = () => document.visibilityState === 'visible' && document.hasFocus();
+
+interface NotificationSurface {
+  name: (target: DesktopNotificationTarget) => Promise<string | null>;
+  focused: () => boolean;
+  current?: () => boolean;
+  toast?: {
+    add: (message: ToastMessage) => void;
+    actionLabel: string;
+    pathname: () => string;
+    activate: (target: DesktopNotificationTarget) => Promise<void>;
+  };
+}
+
+function eligible(target: DesktopNotificationTarget, surface: NotificationSurface) {
+  if (
+    !surface.toast ||
+    !preferences.getState().inAppNotifications ||
+    !surface.focused() ||
+    surface.current?.() === false ||
+    settingsInteractionBlocked() ||
+    modalConfirmationOpen() ||
+    blockingDialogOpen()
+  )
+    return false;
+  const path = surface.toast.pathname();
+  const session = sessionIdInPath(path);
+  return (
+    session !== target.sessionId &&
+    session !== encodeURIComponent(target.sessionId) &&
+    (target.kind === 'completion' || path !== '/inbox')
+  );
+}
+
+async function presentToast(
+  target: DesktopNotificationTarget,
+  title: string,
+  type: ToastMessage['type'],
+  surface: NotificationSurface,
+) {
+  const { toast } = surface;
+  if (!toast || !eligible(target, surface)) return;
+  const issued = inAppGeneration();
+  const body = await surface.name(target);
+  if (body === null || issued !== inAppGeneration() || !eligible(target, surface)) return;
+  toast.add({
+    id: key(target),
+    type,
+    title,
+    ...(body ? { description: body } : {}),
+    actionLabel: toast.actionLabel,
+    onAction: () => toast.activate(target),
+  });
+}
+
+export function presentNeedsYou(
+  added: NotificationTarget[],
+  title: string,
+  surface: NotificationSurface,
+) {
+  const targets = added.filter((target) => eligible(target, surface)).slice(0, 3);
+  for (const target of targets)
+    void presentToast(target, title, 'attention', surface).catch(() => {});
+}
+
 export async function presentRunCompletion(
   fact: RunCompletionFact,
   mode: RunNotificationMode,
-  surface: {
+  surface: NotificationSurface & {
     labels: Record<RunCompletionFact['outcome'], string>;
-    name: () => Promise<string | null>;
-    focused: () => boolean;
     play: (outcome: RunCompletionFact['outcome']) => void;
     open: (target: CompletionTarget) => void;
     native?: (title: string, body: string, target: CompletionTarget) => Promise<boolean>;
   },
 ) {
   if (notificationSound(mode)) surface.play(fact.outcome);
-  if (!notificationVisible(mode) || surface.focused()) return;
-  if (
-    !surface.native &&
-    (typeof Notification === 'undefined' || Notification.permission !== 'granted')
-  )
-    return;
-  const body = await surface.name();
-  if (body === null || surface.focused()) return;
   const target: CompletionTarget = {
     kind: 'completion',
     sessionId: fact.sessionId,
     ...(fact.runId === null ? { runId: null, roundId: fact.roundId } : { runId: fact.runId }),
   };
   const title = surface.labels[fact.outcome];
+  if (surface.focused())
+    return presentToast(target, title, fact.outcome === 'failed' ? 'error' : 'success', surface);
+  if (!notificationVisible(mode)) return;
+  if (
+    !surface.native &&
+    (typeof Notification === 'undefined' || Notification.permission !== 'granted')
+  )
+    return;
+  const body = await surface.name(target);
+  if (body === null || surface.focused() || surface.current?.() === false) return;
   if (surface.native) {
     await surface.native(title, body, target);
     return;
@@ -157,12 +230,15 @@ export async function presentRunCompletion(
 export function completionBody(
   session: { sessionId: string; title: string; projectId: string },
   projectName?: string,
+  target?: DesktopNotificationTarget,
 ) {
   const safeName = (value: string | undefined) => {
     const name = value?.trim();
     return name &&
       name !== session.sessionId &&
       name !== session.projectId &&
+      name !== target?.runId &&
+      (!target || name !== detailId(target)) &&
       !/\b[A-Za-z]:\//u.test(name) &&
       redactPortableText(name) === name
       ? name

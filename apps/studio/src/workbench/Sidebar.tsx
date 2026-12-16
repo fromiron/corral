@@ -35,6 +35,7 @@ import {
   type SidebarRailProps,
   SidebarSearchField,
   SidebarWorkspaceHeader,
+  type ToastMessage,
   Tooltip,
   useSidebar,
   useSize,
@@ -67,6 +68,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -86,22 +88,26 @@ import {
 import { useServices } from '../services.tsx';
 import { useShortcutBindings } from '../shortcutBindings.ts';
 import { shortcutLabel } from '../shortcuts.ts';
+import { ConnectionIndicator, type ConnectionState } from './ConnectionIndicator.tsx';
 import { useLiveRunPresences } from './liveRunPresence.ts';
 import { openNewMeeting } from './NewMeeting.tsx';
 import { sessionIdInPath, useSettingsNavigation } from './navigation.ts';
-import { useNeedsYou } from './needsYouData.ts';
+import { useNeedsYouSnapshot } from './needsYouData.ts';
 import {
   completionBody,
   completionHref,
+  type DesktopNotificationTarget,
   inboxNotificationTargets,
   type NotificationTarget,
   notificationDestination,
   notificationSound,
+  presentNeedsYou,
   presentRunCompletion,
+  windowFocused,
 } from './notifications.ts';
 import { PresenceMark } from './PresenceMark.tsx';
 import { navigateFromOutside } from './panel/historyActions.ts';
-import { changePreferences, preferences } from './preferences.ts';
+import { changePreferences, inAppGeneration, preferences } from './preferences.ts';
 import { RenameSessionDialog } from './RenameSessionDialog.tsx';
 import { playCompletionAudio, unlockCompletionAudio } from './runCompletionAudio.ts';
 import { watchRunList } from './runList.ts';
@@ -116,17 +122,17 @@ import {
   useSessionSettleReceipts,
   useSessionSidebar,
 } from './useConversationSignals.ts';
-import { useModelProfiles } from './useModels.ts';
 import { useSessionAge } from './useSessionAge.ts';
 import { useSettledPresence } from './useSettledPresence.ts';
 import { WorkspaceNav } from './WorkspaceNav.tsx';
 
 const CALM = new Set<Presence['kind']>(['succeeded', 'cancelled', 'ready', 'empty']);
 
-export function useCorralSidebar() {
+export function useCorralSidebar(addToast?: (message: ToastMessage) => void) {
   const { repository, transport, workspaces } = useServices();
   const td = useTranslations('Desktop');
   const tn = useTranslations('RunNotifications');
+  const alerts = useTranslations('InAppNotifications');
   const tp = useTranslations('Projects');
   const failureText = useFailureText();
   const navigate = useNavigate();
@@ -167,24 +173,58 @@ export function useCorralSidebar() {
   }, [sessions, generation, summary]);
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const soundEnabled = useRef(false);
+  const path = useRouterState({ select: (state) => state.location.pathname });
+  const pathname = useRef(path);
+  pathname.current = path;
+  const scope = useMemo(
+    () => ({
+      active: true,
+      destination: (target: DesktopNotificationTarget) =>
+        workspaces &&
+        notificationDestination(target, {
+          getSession: (id) => repository.getSession(id),
+          inbox: (id) => workspaces.inbox(id),
+        }),
+    }),
+    [repository, workspaces],
+  );
+  const surface = {
+    focused: windowFocused,
+    current: () => scope.active,
+    name: async (target: DesktopNotificationTarget) => {
+      const session =
+        sessions.find((s) => s.sessionId === target.sessionId) ??
+        (await repository.getSession(target.sessionId));
+      if (!session || session.archivedAt) return null;
+      const title = completionBody(session, undefined, target);
+      if (title) return title;
+      const project =
+        projects.find((p) => p.projectId === session.projectId) ??
+        (await repository.listProjects()).find((p) => p.projectId === session.projectId);
+      return (
+        completionBody(session, project && projectName(project, tp('defaultName')), target) ?? ''
+      );
+    },
+    toast: addToast && {
+      add: addToast,
+      actionLabel: alerts('open'),
+      pathname: () => pathname.current,
+      activate: async (target: DesktopNotificationTarget) => {
+        if (!scope.active) return;
+        try {
+          const href = await scope.destination(target);
+          if (scope.active && href) await navigate({ href });
+        } catch {}
+      },
+    },
+  };
   const { settings: completionSetting } = useRunNotifications(
     typeof workspaces?.runCompletions === 'function' ? workspaces : null,
-    (fact, mode) => {
-      void presentRunCompletion(fact, mode, {
+    (fact, channels) => {
+      void presentRunCompletion(fact, channels.mode, {
+        ...surface,
+        toast: channels.inApp ? surface.toast : undefined,
         labels: { succeeded: tn('succeeded'), failed: tn('failed') },
-        focused: () => document.visibilityState === 'visible' && document.hasFocus(),
-        name: async () => {
-          const session =
-            sessions.find((s) => s.sessionId === fact.sessionId) ??
-            (await repository.getSession(fact.sessionId));
-          if (!session || session.archivedAt) return null;
-          const title = completionBody(session);
-          if (title) return title;
-          const project =
-            projects.find((p) => p.projectId === session.projectId) ??
-            (await repository.listProjects()).find((p) => p.projectId === session.projectId);
-          return completionBody(session, project && projectName(project, tp('defaultName'))) ?? '';
-        },
         open: (target) => {
           window.focus();
           void navigateFromOutside(navigate as never, completionHref(target));
@@ -196,7 +236,8 @@ export function useCorralSidebar() {
   );
   const sound = notificationSound(completionSetting?.mode);
   soundEnabled.current = sound;
-  const items = useNeedsYou().value;
+  const reading = useNeedsYouSnapshot();
+  const items = reading.value?.items;
   const inbox = items?.length ?? 0;
   const waiting = useMemo(() => [...new Set(items?.map((item) => item.sessionId))], [items]);
   const terminalAttention = useMemo(
@@ -208,17 +249,36 @@ export function useCorralSidebar() {
     itemsKey.current = JSON.stringify(
       items.map(({ sessionId, kind, runId, terminalId }) => [sessionId, kind, runId, terminalId]),
     );
-  const seen = useRef<NotificationTarget[] | null>(null);
+  const seen = useRef<{
+    workspace: typeof workspaces;
+    targets: NotificationTarget[];
+    generation: number;
+  } | null>(null);
+  const notifyAdded = useEffectEvent(
+    (added: NotificationTarget[], count: number, inApp: boolean) => {
+      if (!added.length) return;
+      if (windowFocused()) {
+        if (inApp) presentNeedsYou(added, alerts('attention'), surface);
+      } else if (preferences.getState().notify) {
+        void desktop
+          ?.notify(td('notifyTitle'), td('notifyBody', { count }), added[0])
+          .catch(() => {});
+      }
+    },
+  );
   useEffect(() => {
-    if (!items) return;
-    const added = inboxNotificationTargets(items, seen.current ?? items);
-    seen.current = inboxNotificationTargets(items);
+    if (reading.state !== 'ready') return;
+    const { items, generation } = reading.value;
+    const previous = seen.current?.workspace === workspaces ? seen.current : null;
+    const added = inboxNotificationTargets(items, previous?.targets ?? items);
+    seen.current = { workspace: workspaces, targets: inboxNotificationTargets(items), generation };
     void desktop?.badge(items.length).catch(() => {});
-    if (added[0] && preferences.getState().notify && !document.hasFocus())
-      void desktop
-        ?.notify(td('notifyTitle'), td('notifyBody', { count: items.length }), added[0])
-        .catch(() => {});
-  }, [items, td]);
+    notifyAdded(
+      added,
+      items.length,
+      previous?.generation === generation && generation === inAppGeneration(),
+    );
+  }, [reading, workspaces]);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     void version;
@@ -278,6 +338,7 @@ export function useCorralSidebar() {
     return watcher.dispose;
   }, [repository, transport, version, failureText]);
   useEffect(() => {
+    scope.active = true;
     if (sound) {
       window.addEventListener('pointerdown', unlockCompletionAudio, { once: true });
       window.addEventListener('keydown', unlockCompletionAudio, { once: true });
@@ -287,11 +348,9 @@ export function useCorralSidebar() {
       workspaces &&
       desktop?.onNotification?.((target) => {
         const request = ++version;
-        void notificationDestination(target, {
-          getSession: (id) => repository.getSession(id),
-          inbox: (id) => workspaces.inbox(id),
-        })
-          .then(async (to) => {
+        void scope
+          .destination(target)
+          ?.then(async (to) => {
             if (!to || request !== version) return;
             // An OS notification is an address from outside the app (features/session-panel.md).
             await navigateFromOutside(navigate as never, to);
@@ -302,12 +361,13 @@ export function useCorralSidebar() {
           .catch(() => {});
       });
     return () => {
+      scope.active = false;
       version++;
       off?.();
       window.removeEventListener('pointerdown', unlockCompletionAudio);
       window.removeEventListener('keydown', unlockCompletionAudio);
     };
-  }, [repository, workspaces, navigate, sound]);
+  }, [workspaces, navigate, sound, scope]);
   return useMemo(
     () => ({
       projects,
@@ -503,15 +563,85 @@ const SessionRow = memo(function SessionRow({
 
 type SidebarModel = ReturnType<typeof useCorralSidebar> & { recent?: string | undefined };
 
-export const Sidebar = memo(function Sidebar({
-  model,
-  mobile = false,
-  railProps,
-}: {
+interface SidebarProps {
   model: SidebarModel;
-  mobile?: boolean;
-  railProps?: SidebarRailProps;
+  connection: ConnectionState;
+  showProjects: boolean;
+  railProps?: SidebarRailProps | undefined;
+  onClose?: () => void;
+}
+
+export const Sidebar = memo(function Sidebar(props: SidebarProps) {
+  const { model, showProjects, onClose } = props;
+  const mobile = Boolean(onClose);
+  const path = useRouterState({ select: (s) => s.location.pathname });
+  const activeSessionId = sessionIdInPath(path);
+  const followed = useLiveRunPresences(
+    useMemo(() => model.runs.map((run) => run.runId), [model.runs]),
+  );
+  const { open: listOpen } = useSidebar();
+  // Rows read the held state (exit grace); archiving reads the live one.
+  const livePresence = useMemo(
+    () => sessionLiveStates(model.sessions, model.runs, followed),
+    [model.sessions, model.runs, followed],
+  );
+  const shownPresence = useSettledPresence(livePresence);
+  const activity = useMemo(() => {
+    let running = false;
+    let unread = false;
+    for (const session of model.sessions) {
+      if (session.sessionId === activeSessionId) continue;
+      const presence = shownPresence.get(session.sessionId);
+      running ||= Boolean(presence && sessionGroupOf(presence, false) === 'running');
+      unread ||= Boolean(session.readState?.unread);
+      if (running && unread) break;
+    }
+    return { running, unread };
+  }, [model.sessions, activeSessionId, shownPresence]);
+  return (
+    <div
+      data-testid="app-sidebar"
+      className={cn('peer flex min-h-0 shrink-0', mobile ? 'h-full flex-col' : 'h-full')}
+      data-variant="inset"
+      data-side="left"
+      data-state={mobile || (showProjects && listOpen) ? 'expanded' : 'collapsed'}
+    >
+      <WorkspaceNav
+        projectId={model.current}
+        sessionId={model.recent}
+        path={path}
+        waiting={model.inbox}
+        mobile={mobile}
+        focusRegion={!showProjects}
+        activity={activity}
+      />
+      {showProjects && (
+        <ProjectsPane
+          {...props}
+          path={path}
+          livePresence={livePresence}
+          shownPresence={shownPresence}
+        />
+      )}
+    </div>
+  );
+});
+
+function ProjectsPane({
+  model,
+  connection,
+  railProps,
+  onClose,
+  path,
+  livePresence,
+  shownPresence,
+}: SidebarProps & {
+  path: string;
+  livePresence: ReturnType<typeof sessionLiveStates>;
+  shownPresence: ReturnType<typeof useSettledPresence>;
 }) {
+  const mobile = Boolean(onClose);
+  const { open: listOpen } = useSidebar();
   useShortcutBindings();
   const t = useTranslations('Desktop');
   const tw = useTranslations('Workbench');
@@ -521,13 +651,10 @@ export const Sidebar = memo(function Sidebar({
   const studio = useTranslations('Studio');
   const failureText = useFailureText();
   const ago = useSessionAge();
-  const profiles = useModelProfiles();
-  const connected = Boolean(profiles?.some((p) => p.available));
-  const { repository, mode, live, sessionDeletion, leaveDemo, workspaces } = useServices();
+  const { repository, sessionDeletion, workspaces } = useServices();
   const receipts = useSessionSettleReceipts(workspaces);
   const router = useRouter();
   const navigate = useNavigate();
-  const path = useRouterState({ select: (s) => s.location.pathname });
   const settingsNavigation = useSettingsNavigation();
   const [editing, setEditing] = useState<ListedSession | null>(null);
   const [deleting, setDeleting] = useState<ListedSession | null>(null);
@@ -547,22 +674,20 @@ export const Sidebar = memo(function Sidebar({
   const compact = size.variant === 'compact';
   const heights = useMemo(() => sidebarRowHeights(compact), [compact]);
   const [projectHeight, setProjectHeight] = useState<number | undefined>(undefined);
-  const followed = useLiveRunPresences(
-    useMemo(() => model.runs.map((run) => run.runId), [model.runs]),
-  );
-  const { open: listOpen } = useSidebar();
-  // Rows read the held state (exit grace); archiving reads the live one.
-  const livePresence = useMemo(
-    () => sessionLiveStates(model.sessions, model.runs, followed),
-    [model.sessions, model.runs, followed],
-  );
-  const shownPresence = useSettledPresence(livePresence);
   const currentSessions = useMemo(
     () =>
       model.sessions.map((session) => {
         const receipt = receipts?.get(session.sessionId);
         return receipt && session.revision < receipt.revision
-          ? { ...session, revision: receipt.revision, triage: receipt.triage ?? undefined }
+          ? {
+              ...session,
+              revision: receipt.revision,
+              triage: receipt.triage ?? undefined,
+              pinned:
+                receipt.undoRevision !== undefined
+                  ? false
+                  : (receipt.pinnedBefore ?? session.pinned),
+            }
           : session;
       }),
     [model.sessions, receipts],
@@ -573,7 +698,7 @@ export const Sidebar = memo(function Sidebar({
     const result: (
       | { kind: 'project'; project: ProjectSummary }
       | { kind: 'heading' }
-      | { kind: 'session'; session: ListedSession; depth: number }
+      | { kind: 'session'; session: ListedSession; depth: number; inPins?: boolean }
       | { kind: 'empty'; id: string; settled: number }
     )[] = [];
     const settled = new Map<string, number>();
@@ -585,10 +710,15 @@ export const Sidebar = memo(function Sidebar({
       currentSessions,
       (s) =>
         receipts?.get(s.sessionId)?.undoRevision === s.revision || activeSessionId === s.sessionId,
+      (s) => {
+        const receipt = receipts?.get(s.sessionId);
+        return s.pinned || (receipt?.undoRevision === s.revision && receipt.pinnedBefore === true);
+      },
     );
     if (pinned.length) {
       if (!pinsFolded)
-        for (const { session, depth } of pinned) result.push({ kind: 'session', session, depth });
+        for (const { session, depth } of pinned)
+          result.push({ kind: 'session', session, depth, inPins: true });
       result.push({ kind: 'heading' });
     }
     for (const { project, sessions, hasPins } of folders) {
@@ -834,28 +964,13 @@ export const Sidebar = memo(function Sidebar({
         contextRow.session)
       : null;
 
-  // One reading of whether requests reach a real model, said once: the header's word, which
-  // only no model, the demo and simulation have; a normal connection shows none. The full form
-  // is only the Corral menu's accessible name.
-  const noModel = mode === 'server' && live && !connected;
-  const connection =
-    mode !== 'server'
+  const stateLabel =
+    connection === 'demo' || connection === 'leaveDemo'
       ? studio('demoShort')
-      : !live
+      : connection === 'simulated'
         ? studio('serverShort')
-        : connected
-          ? shell('connected')
-          : shell('noModel');
-  const connectionWord =
-    mode !== 'server'
-      ? shell('stateDemo')
-      : !live
-        ? shell('stateSimulated')
-        : connected
-          ? null
-          : shell('stateNoModel');
-  // The word always shows whole: the name before it is what gives way in a narrow sidebar.
-  const word = 'shrink-0 whitespace-nowrap text-muted-foreground';
+        : connection && shell(connection);
+  const actionable = connection === 'noModel' || connection === 'leaveDemo';
   const newShortcut = shortcutLabel('session.new');
   const conversationProject = path === '/compare' ? settingsNavigation.projectId : model.current;
   const projectsById = useMemo(
@@ -908,7 +1023,7 @@ export const Sidebar = memo(function Sidebar({
           nested={Boolean(session.parentSessionId)}
           age={ago(session.updatedAt)}
           origin={
-            session.pinned
+            row.inPins
               ? projectName(projectsById.get(session.projectId), tp('defaultName'))
               : undefined
           }
@@ -963,21 +1078,15 @@ export const Sidebar = memo(function Sidebar({
                     <CorralWordmark className="h-3.5 w-auto max-w-full" />
                   </span>
                   <span className="sr-only">Corral</span>
-                  {noModel || leaveDemo || !connectionWord ? null : (
-                    <span
-                      data-testid="sidebar-connection"
-                      className={word}
-                      style={{ fontVariationSettings: fontWeights.normal }}
-                    >
-                      {connectionWord}
-                    </span>
-                  )}
+                  {!actionable && <ConnectionIndicator state={connection} />}
                 </span>
               }
               tile={mobile ? <CorralSymbol className="block h-5 w-auto text-foreground" /> : null}
               labels={{
                 menu: shell('workspace'),
-                switchWorkspace: shell('workspaceMenuState', { state: connection }),
+                switchWorkspace: stateLabel
+                  ? shell('workspaceMenuState', { state: stateLabel })
+                  : 'Corral',
                 toggleSidebar: tw('expandSidebar'),
               }}
               menu={
@@ -996,34 +1105,7 @@ export const Sidebar = memo(function Sidebar({
               }
             />
           </div>
-          {noModel ? (
-            // Without a model the word is the way to connect one: beside the menu, not in it.
-            <Button
-              data-testid="sidebar-connection"
-              variant="ghost"
-              size="compact"
-              aria-label={shell('openModelSettings')}
-              className="shrink-0 px-1.5"
-              onClick={() => void navigate(settingsNavigation.link('models'))}
-            >
-              <span className={word} style={{ fontVariationSettings: fontWeights.normal }}>
-                {connectionWord}
-              </span>
-            </Button>
-          ) : leaveDemo ? (
-            <Button
-              data-testid="sidebar-connection"
-              variant="ghost"
-              size="compact"
-              aria-label={shell('leaveDemo')}
-              className="shrink-0 px-1.5"
-              onClick={leaveDemo}
-            >
-              <span className={word} style={{ fontVariationSettings: fontWeights.normal }}>
-                {connectionWord}
-              </span>
-            </Button>
-          ) : null}
+          {actionable && <ConnectionIndicator state={connection} />}
           <Tooltip
             escapeThrough
             content={tw('collapseSidebar')}
@@ -1033,7 +1115,7 @@ export const Sidebar = memo(function Sidebar({
               variant="ghost"
               size="icon-compact"
               aria-label={tw('collapseSidebar')}
-              onClick={() => changePreferences({ sidebarOpen: false })}
+              onClick={onClose ?? (() => changePreferences({ sidebarOpen: false }))}
             >
               <PanelLeft />
             </Button>
@@ -1198,7 +1280,7 @@ export const Sidebar = memo(function Sidebar({
                           {projectsHeader}
                         </li>
                       );
-                    if (row?.kind !== 'session' || !row.session.pinned) return null;
+                    if (row?.kind !== 'session' || !row.inPins) return null;
                     return renderSession(item, row, {
                       ...position,
                       left: `calc(var(--spacing) * ${row.depth * 3})`,
@@ -1382,33 +1464,18 @@ export const Sidebar = memo(function Sidebar({
       ) : null}
     </KitSidebar>
   );
-  return (
-    <div
-      data-testid="app-sidebar"
-      className={cn('peer flex min-h-0 shrink-0', mobile ? 'h-full flex-col' : 'h-full')}
-      data-variant="inset"
-      data-side="left"
-      data-state={mobile || listOpen ? 'expanded' : 'collapsed'}
-    >
-      <WorkspaceNav
-        projectId={model.current}
-        sessionId={model.recent}
-        path={path}
-        waiting={model.inbox}
-        mobile={mobile}
-      />
-      <SessionMenuItems.Provider value={sessionItems}>{projectsPane}</SessionMenuItems.Provider>
-    </div>
-  );
-});
+  return <SessionMenuItems.Provider value={sessionItems}>{projectsPane}</SessionMenuItems.Provider>;
+}
 
 export function SidebarDrawer({
   model,
+  connection,
   open,
   onOpenChange,
   finalFocus,
 }: {
   model: SidebarModel;
+  connection: ConnectionState;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   finalFocus?: ComponentProps<typeof DialogContent>['finalFocus'];
@@ -1423,7 +1490,12 @@ export function SidebarDrawer({
         finalFocus={finalFocus}
       >
         <DialogTitle className="sr-only">{shell('title')}</DialogTitle>
-        <Sidebar model={model} mobile />
+        <Sidebar
+          model={model}
+          connection={open ? connection : null}
+          showProjects
+          onClose={() => onOpenChange(false)}
+        />
       </DialogContent>
     </Dialog>
   );

@@ -4009,11 +4009,14 @@ export class WorkspacesApi {
   ): Promise<import('@corral/contracts').RunNotificationSettings> {
     return this.send('/settings/run-notifications', 'PUT', { mode, expectedRevision });
   }
-  runCompletions(after?: string): Promise<import('@corral/contracts').RunCompletionPage> {
-    return this.send(
-      '/notifications/run-completions' +
-        (after === undefined ? '' : `?after=${encodeURIComponent(after)}`),
-    );
+  runCompletions(
+    after?: string,
+    options?: { inApp?: boolean },
+  ): Promise<import('@corral/contracts').RunCompletionPage> {
+    const query = new URLSearchParams();
+    if (after !== undefined) query.set('after', after);
+    if (options?.inApp) query.set('inApp', '1');
+    return this.send('/notifications/run-completions' + (query.size ? '?' + query : ''));
   }
   settleSession(
     sessionId: string,

@@ -381,6 +381,9 @@
     "pulls": "Pull requests",
     "navigation": "Workspace navigation",
     "chats": "Chats",
+    "chatsRunning": "Conversations running",
+    "chatsUnread": "Unread conversations",
+    "chatsRunningUnread": "Running and unread conversations",
     "title": "Navigation",
     "workspace": "Workspace",
     "workspaceMenuState": "Corral menu · {state}",
@@ -3377,6 +3380,12 @@
     "sidebarProjects": "Projects",
     "sidebarResizeHint": "Drag or use arrow keys to resize",
     "sidebarCollapseHint": "Click to collapse"
+  },
+  "InAppNotifications": {
+    "title": "In-app notifications",
+    "close": "Close notification",
+    "open": "Open conversation",
+    "attention": "Needs you"
   },
   "RunNotifications": {
     "title": "Run completion alerts",

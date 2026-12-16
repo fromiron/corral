@@ -1,4 +1,10 @@
-import { newConversation, openConversationDetails, openLibrary, requestBox } from '../workbench.ts';
+import {
+  newConversation,
+  openConversationDetails,
+  openLibrary,
+  openProject,
+  requestBox,
+} from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test.describe('ordinary chat entry', () => {
@@ -186,8 +192,11 @@ test('a late first request creation cannot redirect or dispatch after the user s
   release.resolve();
   await arrived;
   await expect(
-    page.getByTestId('app-sidebar').getByRole('link', { name: 'New conversation' }).last(),
-  ).toBeVisible();
+    page.getByTestId('app-sidebar').getByRole('link', { name: 'Library', exact: true }),
+  ).toHaveAttribute('aria-current', 'page');
+  await expect(
+    page.getByTestId('app-sidebar').getByRole('link', { name: 'New conversation' }),
+  ).toHaveCount(0);
   await expect(page).toHaveURL(/\/library/);
   await page.goto(corral.server.url + '/sessions/' + session);
   await expect(requestBox(page)).toHaveValue(text);
@@ -231,10 +240,7 @@ test('an explicit optional Crew choice and draft survive project navigation', as
   await expect(
     page.getByRole('tablist', { name: 'Library views' }).getByRole('tab', { name: 'Crews' }),
   ).toHaveAttribute('aria-selected', 'true');
-  await page
-    .getByTestId('app-sidebar')
-    .getByRole('link', { name: 'My project', exact: true })
-    .click();
+  await openProject(page, 'My project');
   // Saved details are shown before the conversation starts with them.
   await page.getByRole('button', { name: 'New conversation', exact: true }).click();
   await expect(details.getByRole('combobox', { name: 'Crew', exact: true })).toContainText(

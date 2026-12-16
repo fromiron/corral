@@ -64,6 +64,10 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
     this.newCorralId = options.newCorralId;
     this.newProjectId =
       options.newProjectId ?? (() => `project_${globalThis.crypto.randomUUID().slice(0, 8)}`);
+    db.prepare(`UPDATE work_sessions
+      SET triage_json=json_set(triage_json, '$.settled', json('false'),
+        '$.resurfaced', json_object('reason','manual','at',?)), revision=revision+1
+      WHERE pinned=1 AND json_extract(triage_json,'$.settled')=1`).run(this.clock.nowIso());
     const tables = new Set(
       db
         .prepare<[], string>(
@@ -419,6 +423,18 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
           error: 'revision_conflict',
           message: 'An active review session already exists for this PR',
         };
+      if (change.pinned && previous?.triage?.settled)
+        this.db
+          .prepare('UPDATE work_sessions SET triage_json=? WHERE id=?')
+          .run(JSON.stringify(result.session.triage), sessionId);
+      if (change.pinned === false && previous?.pinned)
+        this.db
+          .prepare(`UPDATE work_sessions SET triage_evidence_at=nullif(max(
+          coalesce(triage_evidence_at,''),
+          coalesce((SELECT max(observed_at) FROM session_triage_observations WHERE session_id=@id),''),
+          coalesce((SELECT max(created_at) FROM review_decisions WHERE session_id=@id AND decision='approved'),'')
+        ),'') WHERE id=@id`)
+          .run({ id: sessionId });
       return this.saveSession(result);
     })();
   }

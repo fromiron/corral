@@ -381,6 +381,9 @@
     "pulls": "풀 리퀘스트",
     "navigation": "작업 공간 탐색",
     "chats": "대화",
+    "chatsRunning": "실행 중인 대화가 있습니다",
+    "chatsUnread": "읽지 않은 대화가 있습니다",
+    "chatsRunningUnread": "실행 중인 대화와 읽지 않은 대화가 있습니다",
     "title": "탐색",
     "workspace": "작업 공간",
     "workspaceMenuState": "Corral 메뉴 · {state}",
@@ -3377,6 +3380,12 @@
     "sidebarProjects": "프로젝트",
     "sidebarResizeHint": "드래그하거나 방향키로 너비 조절",
     "sidebarCollapseHint": "클릭하여 접기"
+  },
+  "InAppNotifications": {
+    "title": "앱 내 알림",
+    "close": "알림 닫기",
+    "open": "대화 열기",
+    "attention": "확인이 필요합니다"
   },
   "RunNotifications": {
     "title": "실행 완료 알림",

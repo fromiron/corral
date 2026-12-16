@@ -4720,12 +4720,23 @@ async function createCorralServer(
     );
   });
   app.get('/api/v1/notifications/run-completions', (request, reply) => {
-    const input = z.strictObject({ after: z.string().min(1).optional() }).safeParse(request.query);
-    if (!input.success) return fail(reply, 'SCHEMA_INVALID', 'Invalid completion cursor.');
+    const input = z
+      .strictObject({ after: z.string().min(1).optional(), inApp: z.literal('1').optional() })
+      .safeParse(request.query);
+    if (!input.success) {
+      const invalidFlag = input.error.issues.some((issue) => issue.path[0] === 'inApp');
+      return fail(
+        reply,
+        'SCHEMA_INVALID',
+        invalidFlag ? 'Invalid inApp flag.' : 'Invalid completion cursor.',
+      );
+    }
     const after =
       input.data.after === undefined ? undefined : decodeCompletionCursor(input.data.after);
     if (after === null) return fail(reply, 'SCHEMA_INVALID', 'Invalid completion cursor.');
-    return reply.header('Cache-Control', 'private, no-store').send(signals.completions(after));
+    return reply
+      .header('Cache-Control', 'private, no-store')
+      .send(signals.completions(after, input.data.inApp === '1'));
   });
   app.post<SessionParams>('/api/v1/sessions/:sessionId/opened', (request, reply) => {
     const body = parse(OpenedSession, request, reply);

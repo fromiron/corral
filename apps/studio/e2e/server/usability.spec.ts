@@ -6,7 +6,7 @@ import {
   activityBar,
   closePanel,
   maximizePanel,
-  newConversationFromSidebar,
+  newConversationFromShortcut,
   openActivity,
   openConversationDetails,
   openLibraryTeams,
@@ -39,7 +39,7 @@ async function session(page: Page, corral: Harness, definition = linearCorral(['
     buffer: Buffer.from(JSON.stringify(definition)),
   });
   await expect(page).toHaveURL(/\/edit$/);
-  await newConversationFromSidebar(page);
+  await newConversationFromShortcut(page);
   await expect(page).toHaveURL(/\/sessions\/session_/);
   // a new session starts in auto mode; these journeys run the imported team.
   await selectSessionTeam(page, definition.name);

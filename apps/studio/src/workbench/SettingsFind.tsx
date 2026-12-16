@@ -41,6 +41,8 @@ export function SettingsFind({ reopenGeneral }: { reopenGeneral: () => void }) {
       if (!(await confirmLeave())) return;
       reopenGeneral();
     }
+    if (list.current?.contains(document.activeElement))
+      input.current?.focus({ preventScroll: true });
     setQuery('');
     const key = `row:${item.id}`;
     if (navigation.item === key && navigation.section === item.section) {

@@ -150,7 +150,10 @@ export function CommandLayer({
   }, []);
   const restoreFocus = useCallback(() => {
     const target = returnTo.current;
-    queueMicrotask(() => (target?.isConnected ? target : fallbackFocus?.current)?.focus());
+    queueMicrotask(() => {
+      const opener = target?.isConnected && target !== document.body && !target.closest('[inert]');
+      (opener ? target : fallbackFocus?.current)?.focus();
+    });
   }, [fallbackFocus]);
   const close = useCallback(() => {
     setPalette(null);
@@ -177,16 +180,18 @@ export function CommandLayer({
     };
   }, [open]);
   useEffect(() => {
+    const onRegionKey = (event: globalThis.KeyboardEvent) => {
+      if (!isRegionKey(event)) return;
+      event.stopPropagation();
+      if (!held() && !palette && !help && cycleRegion(event.shiftKey ? -1 : 1))
+        event.preventDefault();
+    };
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (held()) return;
       if (event.isComposing || event.keyCode === 229) return;
       if (help && event.key === 'Escape') {
         event.preventDefault();
         close();
-        return;
-      }
-      if (isRegionKey(event)) {
-        if (!palette && !help && cycleRegion(event.shiftKey ? -1 : 1)) event.preventDefault();
         return;
       }
       const hit = shortcutFor(event);
@@ -212,8 +217,12 @@ export function CommandLayer({
         event.preventDefault();
       }
     };
+    document.addEventListener('keydown', onRegionKey);
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onRegionKey);
+      window.removeEventListener('keydown', onKey);
+    };
   }, [palette, help, open, close]);
   useGlobalCommands(() => open('help'), runs, projectId);
   useEffect(() => {

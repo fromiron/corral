@@ -76,5 +76,6 @@ export const RunCompletionPage = z.strictObject({
   mode: RunNotificationMode,
   cursor: z.string().min(1),
   facts: z.array(RunCompletionFact),
+  inAppFacts: z.array(RunCompletionFact).optional(),
 });
 export type RunCompletionPage = z.infer<typeof RunCompletionPage>;
