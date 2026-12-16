@@ -3,7 +3,7 @@ import type { RunProjection } from '@corral/core';
 import { type RunTrace, type TraceCall, type TraceTiming, useAgentName } from '@corral/react';
 import { Button, cn, focusRing, useNow } from '@corral/react/components';
 import { GitBranch, Maximize2, Pause, Play, ScanEye } from '@corral/react/icons';
-import { type CSSProperties, type ReactNode, useCallback, useId, useMemo, useState } from 'react';
+import { type CSSProperties, useCallback, useId, useMemo, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { TraceFlow, useTraceReducedMotion } from './TraceFlow.tsx';
 import { useTraceCallName, useTraceCallState } from './trace-call-text.ts';
@@ -53,9 +53,6 @@ export function TraceWaterfall({
   selectedCall,
   onSelectExecution,
   onSelectCall,
-  actions,
-  notice,
-  children,
 }: {
   trace: RunTrace;
   projection: RunProjection;
@@ -66,9 +63,6 @@ export function TraceWaterfall({
   selectedCall: TraceCall | null;
   onSelectExecution: (id: string) => void;
   onSelectCall: ((call: TraceCall) => void) | undefined;
-  actions: ReactNode;
-  notice: ReactNode;
-  children: ReactNode;
 }) {
   const t = useTranslations('RunSummary');
   const run = useTranslations('Run');
@@ -186,7 +180,6 @@ export function TraceWaterfall({
             {t('criticalPath', { duration: spanText(timing.critical.durationMs) })}
           </span>
         ) : null}
-        {notice}
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {following && wide ? (
             <Button
@@ -214,7 +207,6 @@ export function TraceWaterfall({
               {pausedAt === null ? <Pause /> : <Play />}
             </Button>
           ) : null}
-          {actions}
         </div>
       </header>
       <div className="trace-plot" ref={ref}>
@@ -439,7 +431,6 @@ export function TraceWaterfall({
           ) : null}
         </div>
       </div>
-      {children}
     </section>
   );
 }

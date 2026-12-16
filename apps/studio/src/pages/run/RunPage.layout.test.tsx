@@ -1352,7 +1352,7 @@ it('beside a session’s conversation, a result is read under the run’s view r
   const reader = container.querySelector<HTMLElement>('[data-testid="run-document"]');
   expect(reader?.closest('[hidden]')).toBeNull();
   expect(reader?.textContent).not.toContain('Back to work');
-  await chooseRunView(container, 'By agent', 'Trace');
+  await chooseRunView(container, 'By agent', 'Timeline');
   expect(navigations.at(-1)?.patch).toMatchObject({
     result: undefined,
     artifact: undefined,
@@ -1949,7 +1949,8 @@ it('primary views retain the graph when switching and keep the active view on a 
     ...container.querySelectorAll<HTMLElement>('[aria-label="Run views"] [role="tab"]'),
   ];
   expect(tabs().map((el) => el.textContent)).toEqual([
-    expect.stringContaining('Trace'),
+    expect.stringContaining('Overview'),
+    expect.stringContaining('Timeline'),
     expect.stringContaining('Workflow & graph'),
     expect.stringContaining('Events 0'),
     expect.stringContaining('Results'),
@@ -1969,15 +1970,15 @@ it('primary views retain the graph when switching and keep the active view on a 
 
 it('keeps the timeline view selection across primary workspace switches', async () => {
   const { container } = await mount('inline_team', null);
-  await chooseRunView(container, 'By task', 'Trace');
+  await chooseRunView(container, 'By task', 'Timeline');
   const taskTab = viewTab(container, 'By task');
   expect(taskTab?.getAttribute('aria-selected')).toBe('true');
   await chooseRunView(container, 'Workflow & graph');
-  await chooseRunView(container, 'Trace');
+  await chooseRunView(container, 'Timeline');
   expect(taskTab?.isConnected).toBe(true);
   expect(taskTab?.getAttribute('aria-selected')).toBe('true');
-  await chooseRunView(container, 'Trace');
-  await chooseRunView(container, 'Trace');
+  await chooseRunView(container, 'Timeline');
+  await chooseRunView(container, 'Timeline');
   expect(taskTab?.isConnected).toBe(true);
   expect(taskTab?.getAttribute('aria-selected')).toBe('true');
 });
@@ -3890,18 +3891,25 @@ describe('a run tab beside the conversation and over it', () => {
     expect(viewRow(container)?.hidden).toBe(true);
     expect(snapshot()?.querySelector('[data-testid="run-summary"]')).not.toBeNull();
     expect(snapshot()?.textContent).toContain(messages.RunSummary.noSteps);
-    await act(async () =>
-      container.querySelector<HTMLButtonElement>('[data-testid="open-trace"]')?.click(),
+    expect(container.querySelector('[data-testid="open-trace"]')).toBeNull();
+    expect(container.querySelector('[data-run-snapshot-row]')?.textContent).not.toContain(
+      'Replay run',
     );
-    expect(onOpenTrace).toHaveBeenCalledTimes(1);
+    const row = container.querySelector('[data-run-snapshot-row]');
+    expect(row?.textContent).toContain('Completed');
+    expect(row?.textContent).toContain('1:30');
+    const scroll = snapshot();
+    if (!scroll) throw new Error('Missing snapshot');
+    scroll.scrollTop = 120;
     await setOperable(false);
     await setTrace(true);
     expect(snapshot()).toBeNull();
     expect(viewRow(container)?.hidden).toBe(false);
-    expect(selectedView(container)).toContain('Trace');
+    expect(selectedView(container)).toContain('Overview');
+    await chooseView(container, 'Timeline');
     expect(
-      container.querySelector('[aria-label="Trace"] [aria-selected="true"]')?.textContent,
-    ).toContain('Overview');
+      container.querySelector('[aria-label="Timeline"] [aria-selected="true"]')?.textContent,
+    ).toContain('Waterfall');
     await chooseView(container, 'Workflow & graph');
     const graph = Array.from(
       container.querySelectorAll<HTMLButtonElement>('[aria-label="Workflow & graph"] [role=tab]'),
@@ -3910,7 +3918,7 @@ describe('a run tab beside the conversation and over it', () => {
     await setTrace(false);
     await setOperable(true);
     expect(viewRow(container)?.hidden).toBe(true);
-    expect(snapshot()).not.toBeNull();
+    expect(snapshot()?.scrollTop).toBe(120);
     await setOperable(false);
     await setTrace(true);
     expect(selectedView(container)).toContain('Workflow & graph');

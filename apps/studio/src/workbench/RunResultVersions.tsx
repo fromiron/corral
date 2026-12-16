@@ -44,7 +44,7 @@ export function RunResultVersions({
   const size = useSize();
   const label = size.type;
   const inset = size.variant === 'compact' ? '-ml-3' : '-ml-4';
-  const frame = bare ? 'w-full' : 'mx-auto w-full max-w-[1040px] px-6 py-5';
+  const frame = 'mx-auto w-full max-w-[1040px] px-6 py-5';
   if (!projection || !results) return null;
   const source = (item: ResultItem) => {
     const execution = projection.executions[item.authorExecutionId];
@@ -82,6 +82,58 @@ export function RunResultVersions({
       final: false,
     },
   ].filter((section) => section.items.length > 0);
+  if (bare) {
+    const versions = new Map<string, number>();
+    const versionName = (item: ResultItem) =>
+      t('itemName', { name: item.name, version: item.version });
+    for (const { items } of sections)
+      for (const item of items) {
+        const key = versionName(item);
+        versions.set(key, (versions.get(key) ?? 0) + 1);
+      }
+    return sections.map((section) => (
+      <section
+        key={section.id}
+        aria-label={section.heading}
+        className="min-w-0 border-t border-border pt-3"
+      >
+        <SectionLabel count={section.items.length}>{section.heading}</SectionLabel>
+        {section.items.map((item) => {
+          const id = item.artifactVersionId;
+          const version = versionName(item);
+          const author =
+            (versions.get(version) ?? 0) > 1 && item.authorExecutionNumber
+              ? t('authorExecution', { number: item.authorExecutionNumber })
+              : null;
+          const name = author ? [version, author].join(' · ') : version;
+          if (!canReadArtifactBody(current, id))
+            return (
+              <p key={id} className="break-words py-1 text-caption">
+                {name} · {m('notKept')}
+              </p>
+            );
+          return (
+            <Button
+              key={id}
+              variant="ghost"
+              className="w-full justify-between"
+              data-result-version={id}
+              aria-label={name}
+              onClick={(event) =>
+                (section.final ? onOpenResult : onOpenArtifact)(id, event.currentTarget)
+              }
+            >
+              <span className="truncate">{item.name}</span>
+              <span className="text-caption text-muted-foreground tabular-nums">
+                {author ? `${author} · ` : null}
+                {m('versionNumber', { version: item.version })}
+              </span>
+            </Button>
+          );
+        })}
+      </section>
+    ));
+  }
   // No results yet, or none at all once the run ended: the state as a title. The run header
   // already says the run is still working, so no sentence promises results later.
   if (!sections.length)

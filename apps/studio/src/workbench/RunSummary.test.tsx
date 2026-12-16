@@ -168,6 +168,8 @@ afterEach(() => {
 function show(
   over: {
     compact?: boolean;
+    waterfall?: boolean;
+    modelObservation?: 'observed' | 'unobserved';
     replayAt?: number;
     projection?: RunProjection;
     events?: RunEvent[];
@@ -188,6 +190,8 @@ function show(
             events={over.events ?? events}
             definition={linearCorral(['lead', 'writer'])}
             compact={over.compact ?? false}
+            waterfall={over.waterfall ?? false}
+            modelObservation={over.modelObservation}
             replayAt={over.replayAt}
             onSelectExecution={onSelectExecution}
             onSelectCall={onSelectCall}
@@ -206,7 +210,7 @@ function show(
 }
 
 it('lists each execution under the one that delegated it, a failed one with its recorded reason', () => {
-  const { container, step, onSelectExecution } = show();
+  const { container, step, onSelectExecution } = show({ waterfall: true });
   expect(
     [...container.querySelectorAll('[data-trace-step]')].map((row) =>
       row.getAttribute('data-trace-step'),
@@ -272,7 +276,9 @@ it.each([true, false])(
       events: history,
     });
     const summary = container.querySelector('[data-trace-failures]');
-    expect(summary?.textContent).toContain('Completed · 2 unresolved tool failures');
+    expect(summary?.textContent).toContain(
+      compact ? '2 unresolved tool failures' : 'Completed · 2 unresolved tool failures',
+    );
     act(() => summary?.querySelector('button')?.click());
     expect(onSelectCall).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -311,9 +317,10 @@ it('does not advertise a failure before it finishes or when its effect was cance
   ).toBeNull();
 });
 
-it('keeps the snapshot to executions: no calls and nothing to expand', () => {
+it('lists delegated tasks without a mini timeline or expanded call lists', () => {
   const { container } = show({ compact: true });
   expect(container.querySelectorAll('[data-trace-step]')).toHaveLength(2);
+  expect(container.querySelector('[data-testid="trace-steps"], [data-call-kind]')).toBeNull();
   expect(container.querySelector('[data-testid="trace-context"]')).toBeNull();
   expect(container.querySelector('[data-testid="trace-usage"]')).toBeNull();
   expect(container.querySelector('[aria-expanded]')).toBeNull();
@@ -335,11 +342,11 @@ it('keeps the failed Snapshot row’s reason and observed elapsed time in its ac
   expect(describe('aria-describedby')).toContain('2.0s');
 });
 
-it('selects only the matching Snapshot execution from its reason, call marks or elapsed time', () => {
+it('selects only the matching Snapshot execution from its reason, name or elapsed time', () => {
   const { step, onSelectExecution, onSelectCall } = show({ compact: true });
   act(() => {
     step('helper')?.querySelector<HTMLElement>('[title="bash exited with 1"]')?.click();
-    step('lead')?.querySelector<HTMLElement>('[data-call-kind="model"]')?.click();
+    step('lead')?.querySelector<HTMLElement>('button')?.click();
     step('helper')?.querySelector<HTMLElement>('[id$="-elapsed"]')?.click();
   });
   expect(onSelectExecution.mock.calls).toEqual([['helper'], ['lead'], ['helper']]);
@@ -368,7 +375,7 @@ it('shows closed waits and repeated waits for the same work, leaving an open wai
     waiting('waiting_approval', 4000),
     record('approval.requested', {}, 6500),
   ];
-  const { step } = show({ events: history });
+  const { step } = show({ waterfall: true, events: history });
   const waits = step('helper')?.querySelector('[data-trace-waits]')?.textContent;
   expect(waits).toContain('Waiting for children');
   expect(waits).toContain('2.0s');
@@ -394,6 +401,7 @@ it('counts matching completed waits when the run withheld their arguments', () =
     ...tool(toolCallId, from + 1, from + 5),
   ];
   const { step } = show({
+    waterfall: true,
     events: [
       created('helper', 'writer', 0),
       ...request('await_a', 'a'.repeat(64), 30),
@@ -427,7 +435,7 @@ it('marks the exact linked attempts in the critical path and leaves independent 
     ...attempt('lead_again', 'lead', 2400, 4400, 'lead'),
     ...attempt('helper', 'writer', 4500, 12_000),
   ].map((event, index) => ({ ...event, runSeq: index + 1 }));
-  const { container, step } = show({ events: history });
+  const { container, step } = show({ waterfall: true, events: history });
   expect(container.querySelector('[data-trace-critical-path]')?.textContent).toContain('4.0s');
   expect(step('lead')?.textContent).toContain('On critical path');
   expect(step('lead_again')?.textContent).toContain('On critical path');
@@ -473,6 +481,7 @@ it('grows the actual active span without remounting it; pausing motion keeps the
     vi.setSystemTime(START + 1800);
     const history = events.slice(0, 6);
     const { step, container, onSelectExecution } = show({
+      waterfall: true,
       events: history,
       projection: projection({ status: 'running' }),
     });
@@ -497,6 +506,7 @@ it.each(['paused', 'awaiting_user', 'succeeded', 'replay'])(
   'never marks a %s timeline live',
   (status) => {
     const { container } = show({
+      waterfall: true,
       events: events.slice(0, 6),
       projection: projection({ status: status === 'replay' ? 'running' : status }),
       ...(status === 'replay' ? { replayAt: START + 1100 } : {}),
@@ -509,7 +519,10 @@ it.each(['paused', 'awaiting_user', 'succeeded', 'replay'])(
 it.each([true, false])(
   'returns only the departing motion control’s own focus at run completion: %s',
   async (onControl) => {
-    const { container, step, render } = show({ projection: projection({ status: 'running' }) });
+    const { container, step, render } = show({
+      waterfall: true,
+      projection: projection({ status: 'running' }),
+    });
     const control = container.querySelector<HTMLButtonElement>('[data-trace-motion-control]');
     const other = step('lead')?.querySelector<HTMLButtonElement>('button[aria-pressed]');
     (onControl ? control : other)?.focus();
@@ -568,7 +581,11 @@ it('clips a long call to real activity on both sides of a parent wait', () => {
 
 it('counts two working executions of the same role but not their waiting parent', () => {
   const { container } = show(sameRoleDelegations());
-  expect(container.querySelector('.trace-active-counter')?.textContent).toBe('2 agents working');
+  expect(
+    show({ ...sameRoleDelegations(), waterfall: true }).container.querySelector(
+      '.trace-active-counter',
+    )?.textContent,
+  ).toBe('2 agents working');
   expect(container.querySelector('[data-step-entry="parent"]')?.textContent).toContain(
     'Waiting for children',
   );
@@ -578,7 +595,7 @@ it('counts two working executions of the same role but not their waiting parent'
 });
 
 it('keeps each distinct delegated task in a visible narrow label and selects that execution', () => {
-  const { step, onSelectExecution } = show(sameRoleDelegations());
+  const { step, onSelectExecution } = show({ ...sameRoleDelegations(), waterfall: true });
   for (const [id, title] of [
     ['first', 'Sources for part 1'],
     ['second', 'Sources for part 2'],
@@ -595,7 +612,7 @@ it('pins Now in the wide live view and can return from the full timeline to that
   const width = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(900);
   try {
     vi.setSystemTime(START + 3000);
-    const { container, render } = show(sameRoleDelegations());
+    const { container, render } = show({ ...sameRoleDelegations(), waterfall: true });
     const chart = container.querySelector('[data-trace-camera]');
     const edge = () => container.querySelector<HTMLElement>('[data-trace-now]')?.style.left;
     expect(chart?.getAttribute('data-trace-camera')).toBe('follow');
@@ -618,8 +635,16 @@ it('pins Now in the wide live view and can return from the full timeline to that
   }
 });
 
-it('expands a call ledger without replacing waterfall rows and marks; both routes retain their selection', () => {
-  const { container, step, onSelectCall } = show();
+it('keeps the ledger in Overview and the chart in Timeline, with the same call in both', () => {
+  const { container, onSelectCall } = show();
+  const chart = show({ waterfall: true });
+  const { step } = chart;
+  expect(container.querySelector('[data-trace-step]')).toBeNull();
+  expect(
+    chart.container.querySelector(
+      '[data-step-entry], [data-testid="trace-context"], [data-testid="trace-usage"]',
+    ),
+  ).toBeNull();
   const lead = step('lead');
   const call = lead?.querySelector<HTMLButtonElement>('[data-call-kind="model"]');
   const opener = container.querySelector<HTMLButtonElement>(
@@ -637,14 +662,21 @@ it('expands a call ledger without replacing waterfall rows and marks; both route
       )
       ?.click(),
   );
-  expect(onSelectCall.mock.calls.map(([item]) => item.callId)).toEqual(['call_plan', 'call_plan']);
+  expect([chart.onSelectCall, onSelectCall].map((fn) => fn.mock.calls[0]?.[0]?.callId)).toEqual([
+    'call_plan',
+    'call_plan',
+  ]);
 });
 
 it('grows a dispatched model call before another event and keeps the same prefix frozen in Replay', () => {
   vi.useFakeTimers();
   try {
     vi.setSystemTime(START + 1400);
-    const live = { events: events.slice(0, 4), projection: projection({ status: 'running' }) };
+    const live = {
+      waterfall: true,
+      events: events.slice(0, 4),
+      projection: projection({ status: 'running' }),
+    };
     const board = show(live);
     const call = board
       .step('lead')
@@ -701,14 +733,17 @@ it('keeps same-ID model and tool marks separate and reports their observed outco
   expect(tool?.dataset.callStatus).toBe('unknown');
   expect(tool?.getAttribute('title')).toMatch(/Tool call · Outcome unknown$/);
   expect(step.textContent).toContain('Outcome unknown');
-  expect(step.querySelectorAll('button')).toHaveLength(1);
-  const button = step.querySelector('button');
-  const details = document.getElementById(button?.getAttribute('aria-details') ?? '');
-  expect(details?.textContent).toContain(model?.title);
-  expect(details?.textContent).toContain(tool?.title);
-  act(() => button?.click());
-  expect(board.onSelectExecution).toHaveBeenCalledWith('lead');
-  expect(board.onSelectCall).not.toHaveBeenCalled();
+  expect(model?.tagName).toBe('BUTTON');
+  expect(tool?.tagName).toBe('BUTTON');
+  act(() => {
+    model?.click();
+    tool?.click();
+  });
+  expect(board.onSelectCall.mock.calls.map(([call]) => [call.kind, call.callId])).toEqual([
+    ['model', 'same'],
+    ['tool', 'same'],
+  ]);
+  expect(board.onSelectExecution).not.toHaveBeenCalled();
   expect(consoleErrors.mock.calls.some(([message]) => String(message).includes('same key'))).toBe(
     false,
   );
@@ -727,46 +762,54 @@ it.each([
   expect(mark?.title).toBe(`Tool call · ${word} · 240ms`);
 });
 
-it('anchors open Snapshot calls at the current edge without changing their identity, and freezes the same historical prefix', () => {
-  vi.useFakeTimers();
-  try {
-    vi.setSystemTime(START + 1200);
-    const prefix = {
-      compact: true,
-      events: sharedCallHistory().slice(0, 5),
-      projection: projection({ status: 'running' }),
-    };
-    const board = show(prefix);
-    const marks = () => [
-      ...(board.step('lead')?.querySelectorAll<HTMLElement>('[data-call-status="running"]') ?? []),
-    ];
-    const [model, tool] = marks();
-    expect(marks()).toHaveLength(2);
-    if (!model || !tool) throw new Error('Expected both Snapshot call marks');
-    expect(model?.style.right).toBe('0%');
-    expect(tool?.style.right).toBe('0%');
-    expect(parseFloat(model.style.left)).toBeCloseTo(10);
-    expect(parseFloat(tool.style.left)).toBeCloseTo(20);
-    act(() => vi.advanceTimersByTime(1000));
-    expect(marks()[0]).toBe(model);
-    expect(marks()[1]).toBe(tool);
-    expect(parseFloat(tool.style.left)).toBeCloseTo((100 * 240) / 2200);
-    expect(tool?.getAttribute('title')).toMatch(/Working$/);
-    const past = show({ ...prefix, replayAt: START + 240 });
-    const old = past.step('lead')?.querySelector<HTMLElement>('[data-call-kind="model"]');
-    if (!old) throw new Error('Missing call in historical Snapshot');
-    expect(parseFloat(old.style.left)).toBeCloseTo(50);
-    const frozen = old.getAttribute('style');
-    act(() => vi.advanceTimersByTime(4000));
-    expect(old.getAttribute('style')).toBe(frozen);
-    expect(
-      past
-        .step('lead')
-        ?.querySelector('[data-call-status="unknown"],[data-call-status="interrupted"]'),
-    ).toBeNull();
-  } finally {
-    vi.useRealTimers();
-  }
+it('keeps a single task expanded with a retry and an observer, and still opens the prior attempt', () => {
+  const retry = {
+    executionId: 'again',
+    nodeId: 'lead',
+    taskId: 'task_lead',
+    attemptNo: 2,
+    previousExecutionId: 'lead',
+    iterationId: null,
+  };
+  const board = show({
+    compact: true,
+    projection: projection({
+      executions: {
+        lead: execution('lead', 'lead', 'failed'),
+        again: execution('again', 'lead', 'succeeded', retry),
+        advice: execution('advice', 'writer', 'succeeded', { advisor: true }),
+      },
+    }),
+    events: [
+      created('lead', 'lead', 0),
+      record('execution.settled', { executionId: 'lead', outcome: 'failed' }, 100),
+      record('execution.created', retry, 110),
+      created('advice', 'writer', 120),
+      record('tool.started', { executionId: 'again', toolCallId: 'new' }, 150),
+    ],
+  });
+  expect(board.step('advice')).toBeNull();
+  expect(board.step('again')?.querySelector('[data-call-kind="tool"]')).toBeTruthy();
+  const older = board.step('lead')?.closest('details');
+  expect(older?.open).toBe(false);
+  act(() => older?.querySelector('summary')?.click());
+  act(() => board.step('lead')?.querySelector('button')?.click());
+  expect(board.onSelectExecution).toHaveBeenCalledWith('lead');
+});
+
+it('keeps both open calls selectable during updates without painting a clock in the snapshot', () => {
+  const board = show({
+    compact: true,
+    events: sharedCallHistory().slice(0, 5),
+    projection: projection({ status: 'running' }),
+  });
+  const marks = () => [...board.container.querySelectorAll('[data-call-status="running"]')];
+  const before = marks();
+  expect(before).toHaveLength(2);
+  board.render(projection({ status: 'running' }));
+  expect(marks()[0]).toBe(before[0]);
+  expect(marks()[1]).toBe(before[1]);
+  expect(board.container.querySelector('[data-testid="trace-steps"]')).toBeNull();
 });
 
 it('leaves gaps across child waits and grows only the newly resumed part before any further event', () => {
@@ -781,7 +824,7 @@ it('leaves gaps across child waits and grows only the newly resumed part before 
       stateAt('helper', 'active', 3500),
     ];
     const board = show({
-      compact: true,
+      waterfall: true,
       events: history,
       projection: projection({ status: 'running' }),
     });
@@ -791,11 +834,67 @@ it('leaves gaps across child waits and grows only the newly resumed part before 
     expect(parts).toHaveLength(2);
     const [beforeWait, resumed] = parts;
     if (!beforeWait || !resumed) throw new Error('Expected a gap across the wait');
-    expect(parseFloat(beforeWait.style.left)).toBeCloseTo(20);
-    expect(parseFloat(beforeWait.style.width)).toBeCloseTo(4);
-    expect(parseFloat(resumed.style.left)).toBeCloseTo(70);
-    expect(resumed.style.right).toBe('0%');
+    expect(parseFloat(beforeWait.style.left)).toBeCloseTo(100 / 6);
+    expect(parseFloat(beforeWait.style.width)).toBeCloseTo(20 / 6);
+    expect(parseFloat(resumed.style.left)).toBeCloseTo(350 / 6);
+    const first = beforeWait.style.cssText;
+    const last = resumed.style.cssText;
+    act(() => vi.advanceTimersByTime(480));
+    expect(beforeWait.style.cssText).toBe(first);
+    expect(resumed.style.cssText).not.toBe(last);
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('distinguishes missing provider visibility from an observed zero and from simulation', () => {
+  const snapshot = (mode: 'live' | 'mock', modelObservation: 'observed' | 'unobserved') =>
+    show({
+      compact: true,
+      modelObservation,
+      events: [],
+      projection: projection({ mode, modelCalls: {}, toolCalls: {} }),
+    }).container.textContent;
+  const missing = snapshot('live', 'unobserved');
+  expect(missing?.split(messages.RunVerdict.unobserved)).toHaveLength(2);
+  expect(missing).not.toContain(messages.RunVerdict.noRequests);
+  expect(snapshot('live', 'observed')).toContain(messages.RunVerdict.noRequests);
+  const simulated = snapshot('mock', 'unobserved');
+  expect(simulated).toContain(messages.RunVerdict.simulated);
+  expect(simulated).not.toContain(messages.RunVerdict.unobserved);
+});
+
+it('keeps consecutive loop rounds together and hides question responders from the task count', () => {
+  const round = (no: number) =>
+    record(
+      'execution.created',
+      {
+        executionId: `run${no}`,
+        nodeId: 'writer',
+        taskId: `write${no}`,
+        attemptNo: 1,
+        iterationId: `iteration${no}`,
+      },
+      no * 100,
+    );
+  const board = show({
+    compact: true,
+    events: [
+      round(1),
+      record('execution.settled', { executionId: 'run1', outcome: 'succeeded' }, 180),
+      round(2),
+      created('answer', 'lead', 210),
+      record('tool.started', { executionId: 'run2', toolCallId: 'edit' }, 220),
+    ],
+    projection: projection({
+      iterations: {
+        iteration1: { loopNodeId: 'review', parentIterationId: null, no: 1 },
+        iteration2: { loopNodeId: 'review', parentIterationId: null, no: 2 },
+      },
+      questions: { clarify: { delivery: 'agent', taskId: 'task_answer' } },
+    }),
+  });
+  expect(board.step('answer')).toBeNull();
+  expect(board.step('run1')?.closest('details')?.open).toBe(false);
+  expect(board.step('run2')?.querySelector('[data-call-kind="tool"]')).toBeTruthy();
 });

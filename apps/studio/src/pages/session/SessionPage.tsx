@@ -592,7 +592,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     );
     const own = Object.values(inner).some((value) => value !== undefined)
       ? inner
-      : followRun
+      : followRun && !(trace && tab && tabKey(tab) === panelNow.current.selected)
         ? {}
         : tab
           ? frame.tabSearch(tabKey(tab))

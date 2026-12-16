@@ -870,9 +870,19 @@ function RunWorkspace({
     setCall(null);
     setPanel('closed');
     setSearch({ execution: undefined, artifact: undefined });
-    requestAnimationFrame(() =>
-      (trigger.current?.isConnected ? trigger.current : detailsButton.current)?.focus(),
-    );
+    requestAnimationFrame(() => {
+      const origin = trigger.current;
+      const workspace = detailsButton.current?.closest('[data-testid="run-column"]');
+      const restored =
+        origin?.dataset.snapshotKey && workspace
+          ? [...workspace.querySelectorAll<HTMLElement>('[data-snapshot-key]')].find(
+              (button) => button.dataset.snapshotKey === origin.dataset.snapshotKey,
+            )
+          : null;
+      const target = origin?.isConnected && !origin.closest('[hidden]') ? origin : restored;
+      target?.closest('details')?.setAttribute('open', '');
+      (target ?? detailsButton.current)?.focus();
+    });
   };
   const highlightedNode = selectedNodeId ?? executionNodeId;
   // The execution read in the side; it offers Give instruction only when a person may instruct it.
@@ -951,7 +961,7 @@ function RunWorkspace({
     embedded ? sessionId : null,
   );
   const replay =
-    projection && !past && (trace || TERMINAL_RUN_STATUSES.has(projection.status)) ? (
+    !snapshot && projection && !past && (trace || TERMINAL_RUN_STATUSES.has(projection.status)) ? (
       <Button
         variant="tertiary"
         size="compact"
@@ -1070,11 +1080,6 @@ function RunWorkspace({
             hidden={steeringOpen && !documentOpen}
             className="min-h-0 flex-1"
           >
-            {projection?.providerHandoff ? (
-              <div className="px-4 py-3">
-                <ProviderHandoff key={runId} runId={runId} record={projection.providerHandoff} />
-              </div>
-            ) : null}
             {projection?.status === 'interrupted' &&
             !recoveryRecord.continued &&
             projection.mode === 'live' &&
@@ -1106,9 +1111,14 @@ function RunWorkspace({
                 {...(past ? {} : { runId })}
                 groups={[
                   {
-                    id: 'trace',
-                    label: m('traceView'),
-                    views: ['summary', 'time', 'time-tasks'],
+                    id: 'summary',
+                    label: m('overview'),
+                    views: ['summary'],
+                  },
+                  {
+                    id: 'timeline',
+                    label: m('time'),
+                    views: ['waterfall', 'time', 'time-tasks'],
                   },
                   {
                     id: 'structure',
@@ -1128,19 +1138,22 @@ function RunWorkspace({
                     ? {
                         row: (
                           <>
-                            <RunCounts session={session} runId={runId} onOpen={openInfo} />
-                            {runInfo}
-                            {onOpenTrace ? (
-                              <Button
-                                variant="secondary"
-                                className="ml-auto shrink-0"
-                                data-testid="open-trace"
-                                onClick={onOpenTrace}
-                              >
-                                {summary('openTrace')}
-                              </Button>
+                            {projection ? (
+                              <>
+                                <PresenceBadge
+                                  presence={projectionPresence(projection, events)}
+                                  target={`run:${runId}`}
+                                />
+                                <span className="text-caption text-muted-foreground">
+                                  <RunElapsed
+                                    startedAt={projection.startedAt}
+                                    endedAt={projection.endedAt}
+                                    live={!TERMINAL_RUN_STATUSES.has(projection.status)}
+                                  />
+                                </span>
+                              </>
                             ) : null}
-                            {wide || !sideShown ? replay : null}
+                            <div className="ml-auto">{runInfo}</div>
                           </>
                         ),
                         body: (
@@ -1148,6 +1161,53 @@ function RunWorkspace({
                             bundle={resultBundle}
                             onReviewChanges={reviewChanges}
                             compact
+                            selectedCall={sideShown ? call : null}
+                            modelObservation={evidence?.levels.modelRequests.level}
+                            handoff={
+                              projection?.providerHandoff ? (
+                                <ProviderHandoff
+                                  compact
+                                  runId={runId}
+                                  record={projection.providerHandoff}
+                                />
+                              ) : null
+                            }
+                            singleTask={(id) => {
+                              const task = projection?.executions[id];
+                              if (
+                                !task ||
+                                !projection ||
+                                (panel === 'selection' && sideShown && execution === id)
+                              )
+                                return null;
+                              return (
+                                <>
+                                  {!TERMINAL_EXECUTION_STATUSES.has(task.status) ? (
+                                    <ExecutionControls
+                                      session={session}
+                                      executionId={id}
+                                      name={[
+                                        nameOf(task.nodeId),
+                                        projection.tasks[task.taskId]?.label,
+                                      ]
+                                        .filter(Boolean)
+                                        .join(' · ')}
+                                      steer={takesInstruction(task)}
+                                      cancel={!task.advisor}
+                                      onSteer={() => openSteering(id)}
+                                    />
+                                  ) : null}
+                                  {sessionId ? (
+                                    <ExecutionEvidence
+                                      key={projection.endedAt ?? id}
+                                      session={session}
+                                      sessionId={sessionId}
+                                      executionId={id}
+                                    />
+                                  ) : null}
+                                </>
+                              );
+                            }}
                             trace={readTrace()}
                             projection={projection}
                             events={events}
@@ -1249,6 +1309,11 @@ function RunWorkspace({
                     render: () => (
                       <RunSummary
                         bundle={resultBundle}
+                        handoff={
+                          shown?.providerHandoff ? (
+                            <ProviderHandoff runId={runId} record={shown.providerHandoff} />
+                          ) : null
+                        }
                         onReviewChanges={reviewChanges}
                         trace={readTrace()}
                         projection={shown}
@@ -1268,6 +1333,27 @@ function RunWorkspace({
                             <TraceCompare sessionId={sessionId} runId={runId} />
                           ) : null
                         }
+                      />
+                    ),
+                  },
+                  {
+                    id: 'waterfall',
+                    label: m('waterfall'),
+                    render: () => (
+                      <RunSummary
+                        waterfall
+                        trace={readTrace()}
+                        projection={shown}
+                        events={shownEvents}
+                        definition={definition}
+                        replayAt={replayRecord ? Date.parse(replayRecord.recordedAt) : undefined}
+                        selectedExecution={
+                          panel === 'selection' && sideShown ? execution : undefined
+                        }
+                        selectedCall={sideShown ? call : null}
+                        onSelectExecution={chooseExecution}
+                        onSelectCall={chooseCall}
+                        onOpenUsage={() => openInfo('usage')}
                       />
                     ),
                   },
@@ -1518,6 +1604,18 @@ function RunWorkspace({
                   ) : null}
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
+                  {snapshot && onOpenTrace && (panel === 'call' || panel === 'selection') ? (
+                    <Button
+                      variant="tertiary"
+                      size="compact"
+                      onClick={() => {
+                        setView(panel === 'call' ? 'waterfall' : 'summary');
+                        onOpenTrace();
+                      }}
+                    >
+                      {summary('openTrace')}
+                    </Button>
+                  ) : null}
                   {!wide && sideShown ? replay : null}
                   {closeDetails}
                 </div>

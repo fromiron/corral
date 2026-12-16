@@ -1711,10 +1711,13 @@ it('닫았다가 다시 연 실행 탭은 처음 연 것처럼 시작한다', as
   const { world } = await quietRun();
   await open(world, `/sessions/${world.sessionId}`);
   await openRunTab();
-  const openTrace = () => side()?.querySelector<HTMLElement>('[data-testid="open-trace"]');
+  const openTrace = () =>
+    buttons(messages.SessionPanel.trace, document.querySelector('[data-session-workspace]'))[0];
   const timeline = () => buttons(W.byAgent, side()).find(operable);
   await until(() => Boolean(openTrace()));
   await press(openTrace());
+  await until(() => Boolean(buttons('Timeline', side()).find(operable)));
+  await press(buttons('Timeline', side()).find(operable));
   await until(() => Boolean(timeline()));
   await press(timeline());
   expect(timeline()?.getAttribute('aria-selected')).toBe('true');
@@ -1725,9 +1728,8 @@ it('닫았다가 다시 연 실행 탭은 처음 연 것처럼 시작한다', as
   await until(() => selectedName() === W.runNumber(1));
   await until(() => Boolean(openTrace()));
   await press(openTrace());
-  await until(() => Boolean(timeline()));
-
-  expect(timeline()?.getAttribute('aria-selected')).toBe('false');
+  await until(() => Boolean(side()?.querySelector('[data-testid="run-summary-tab"]')));
+  expect(timeline()).toBeUndefined();
   expect(
     side()?.querySelector('[data-testid="run-summary-tab"]')?.getAttribute('aria-selected'),
   ).toBe('true');

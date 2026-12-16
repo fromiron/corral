@@ -7391,8 +7391,8 @@
     "partialKind": "{count, plural, other {부분 결과}}"
   },
   "RunMonitor": {
-    "traceView": "트레이스",
-    "structureView": "워크플로우·그래프",
+    "waterfall": "전체 폭포",
+    "structureView": "워크플로우",
     "backToWork": "작업으로 돌아가기",
     "runInfo": "실행 정보",
     "steer": "지시하기",
@@ -9483,6 +9483,7 @@
     "aggregating": "단계 집계 중",
     "partial": "사용량 일부 미보고",
     "simulated": "시뮬레이션 활동",
+    "noRequests": "모델 요청 없음",
     "unobserved": "실제 공급자 호출을 관측하지 못함",
     "changed": "파일 {count}개 변경",
     "recorded": "변경 있음",
@@ -9548,6 +9549,9 @@
     "modelRequest": "모델 요청",
     "toolCall": "도구 호출",
     "expandCalls": "{name}의 호출 {count}개",
+    "previousAttempts": "이전 시도·회차 {count}개",
+    "callsCount": "호출 {count}건",
+    "workLog": "작업 기록",
     "failedCalls": "실패한 호출 {count}개",
     "openFirstFailure": "첫 실패 호출 보기",
     "noSteps": "아직 단계 없음",
