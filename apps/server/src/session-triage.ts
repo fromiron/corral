@@ -24,6 +24,7 @@ type VerifyMerge = (
 ) => Promise<'current' | 'stale' | 'blocked'>;
 interface SessionRow {
   revision: number;
+  pinned: number;
   archived_at: string | null;
   triage_json: string | null;
   triage_watermark: string | null;
@@ -48,7 +49,7 @@ export class SessionTriage {
   private row(id: string) {
     return this.db
       .prepare(`
-      SELECT revision, archived_at, triage_json, triage_watermark, triage_activity_watermark,
+      SELECT revision, pinned, archived_at, triage_json, triage_watermark, triage_activity_watermark,
         triage_evidence_at
       FROM work_sessions WHERE id=?
     `)
@@ -178,10 +179,11 @@ export class SessionTriage {
     watermark: string,
     evidenceAt: string | null,
     updatedAt?: string,
+    pinned?: boolean,
   ) {
     this.db
       .prepare(`
-      UPDATE work_sessions SET triage_json=@view,
+      UPDATE work_sessions SET triage_json=@view, pinned=coalesce(@pinned,pinned),
         triage_watermark=max(coalesce(triage_watermark,''), @watermark),
         triage_activity_watermark=coalesce((
           SELECT sequence FROM session_triage_activity WHERE session_id=@id
@@ -190,7 +192,14 @@ export class SessionTriage {
         revision=revision+1, updated_at=max(updated_at, coalesce(@updatedAt, updated_at))
       WHERE id=@id
     `)
-      .run({ id, view: JSON.stringify(view), watermark, evidenceAt, updatedAt: updatedAt ?? null });
+      .run({
+        id,
+        view: JSON.stringify(view),
+        watermark,
+        evidenceAt,
+        updatedAt: updatedAt ?? null,
+        pinned: pinned === undefined ? null : Number(pinned),
+      });
   }
 
   set(id: string, settled: boolean, expectedRevision: number) {
@@ -207,7 +216,14 @@ export class SessionTriage {
       const triage: SessionTriageView = settled
         ? { settled, reason: 'manual', settledAt: now }
         : { ...current, settled, resurfaced: { reason: 'manual', at: now } };
-      this.save(id, triage, watermark, evidence?.at ?? row.triage_evidence_at);
+      this.save(
+        id,
+        triage,
+        watermark,
+        evidence?.at ?? row.triage_evidence_at,
+        undefined,
+        settled ? false : undefined,
+      );
       return { ok: true, triage, before: row } as const;
     })();
     if (result.ok && result.before) {
@@ -232,9 +248,10 @@ export class SessionTriage {
       )
         return { ok: false, error: 'REVISION_CONFLICT' } as const;
       this.db
-        .prepare(`UPDATE work_sessions SET triage_json=?,triage_watermark=?,triage_activity_watermark=?,
+        .prepare(`UPDATE work_sessions SET pinned=?,triage_json=?,triage_watermark=?,triage_activity_watermark=?,
         triage_evidence_at=?,revision=revision+1 WHERE id=?`)
         .run(
+          previous.pinned,
           previous.triage_json,
           previous.triage_watermark,
           previous.triage_activity_watermark,
@@ -283,6 +300,22 @@ export class SessionTriage {
       const fromApproval = current?.settled && current.reason === 'proof_approved';
       const observations = this.evidence(id);
       const evidence = observations[0];
+      if (row.pinned) {
+        if (current?.settled) {
+          const at = this.clock.nowIso();
+          this.save(
+            id,
+            { ...current, settled: false, resurfaced: { reason: 'manual', at } },
+            at,
+            evidence?.at ?? row.triage_evidence_at,
+          );
+        } else if (evidence && (!row.triage_evidence_at || evidence.at > row.triage_evidence_at)) {
+          this.db
+            .prepare('UPDATE work_sessions SET triage_evidence_at=? WHERE id=?')
+            .run(evidence.at, id);
+        }
+        return;
+      }
       const result = (merge: MergeEvidence) =>
         checked?.find(
           (item) =>

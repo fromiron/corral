@@ -562,7 +562,15 @@ export const Sidebar = memo(function Sidebar({
       model.sessions.map((session) => {
         const receipt = receipts?.get(session.sessionId);
         return receipt && session.revision < receipt.revision
-          ? { ...session, revision: receipt.revision, triage: receipt.triage ?? undefined }
+          ? {
+              ...session,
+              revision: receipt.revision,
+              triage: receipt.triage ?? undefined,
+              pinned:
+                receipt.undoRevision !== undefined
+                  ? false
+                  : (receipt.pinnedBefore ?? session.pinned),
+            }
           : session;
       }),
     [model.sessions, receipts],
@@ -573,7 +581,7 @@ export const Sidebar = memo(function Sidebar({
     const result: (
       | { kind: 'project'; project: ProjectSummary }
       | { kind: 'heading' }
-      | { kind: 'session'; session: ListedSession; depth: number }
+      | { kind: 'session'; session: ListedSession; depth: number; inPins?: boolean }
       | { kind: 'empty'; id: string; settled: number }
     )[] = [];
     const settled = new Map<string, number>();
@@ -585,10 +593,15 @@ export const Sidebar = memo(function Sidebar({
       currentSessions,
       (s) =>
         receipts?.get(s.sessionId)?.undoRevision === s.revision || activeSessionId === s.sessionId,
+      (s) => {
+        const receipt = receipts?.get(s.sessionId);
+        return s.pinned || (receipt?.undoRevision === s.revision && receipt.pinnedBefore === true);
+      },
     );
     if (pinned.length) {
       if (!pinsFolded)
-        for (const { session, depth } of pinned) result.push({ kind: 'session', session, depth });
+        for (const { session, depth } of pinned)
+          result.push({ kind: 'session', session, depth, inPins: true });
       result.push({ kind: 'heading' });
     }
     for (const { project, sessions, hasPins } of folders) {
@@ -908,7 +921,7 @@ export const Sidebar = memo(function Sidebar({
           nested={Boolean(session.parentSessionId)}
           age={ago(session.updatedAt)}
           origin={
-            session.pinned
+            row.inPins
               ? projectName(projectsById.get(session.projectId), tp('defaultName'))
               : undefined
           }
@@ -1198,7 +1211,7 @@ export const Sidebar = memo(function Sidebar({
                           {projectsHeader}
                         </li>
                       );
-                    if (row?.kind !== 'session' || !row.session.pinned) return null;
+                    if (row?.kind !== 'session' || !row.inPins) return null;
                     return renderSession(item, row, {
                       ...position,
                       left: `calc(var(--spacing) * ${row.depth * 3})`,

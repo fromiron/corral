@@ -137,6 +137,7 @@ async function fixture(
       return server;
     },
     client,
+    database: join(root, '.corral', 'corral.db'),
     async reopen(replay = false) {
       await server.close();
       if (replay) {
@@ -256,22 +257,29 @@ it('undoes a manual settle to its exact previous state and rejects undo after an
     });
   const undo = (revision: number) =>
     s.call(path + '/triage/undo', 'POST', { expectedRevision: revision });
+  const pin = async () =>
+    s.ok(path, 'PATCH', { pinned: true, expectedRevision: (await snapshot()).revision });
+  await pin();
   const first = await settle(true);
+  expect((await snapshot()).pinned).toBe(false);
   expect(first.undoRevision).toBe((await snapshot()).revision);
   expect(await s.client().undoSessionSettle(id, first.undoRevision!)).toMatchObject({
     triage: null,
   });
   expect((await snapshot()).triage).toBeUndefined();
+  expect((await snapshot()).pinned).toBe(true);
   await settle(true);
   await settle(false);
   const prior = (await snapshot()).triage;
   const again = await settle(true);
   expect((await undo(again.undoRevision!)).body.triage).toEqual(prior);
   expect((await snapshot()).triage).toEqual(prior);
+  await pin();
   const stale = await settle(true);
   await s.ok(path, 'PATCH', { title: 'Renamed', expectedRevision: stale.undoRevision });
   expect((await undo(stale.undoRevision!)).body.error.code).toBe('REVISION_CONFLICT');
   await settle(false);
+  await pin();
   const beforeRestart = await settle(true);
   await s.reopen();
   expect((await undo(beforeRestart.undoRevision!)).body.error.code).toBe('REVISION_CONFLICT');
@@ -611,3 +619,38 @@ it('marks the selected completion unread across restart and keeps the previous v
   expect(await s.read(other)).toMatchObject({ unread: true, seenRunId: null });
   expect(await s.opened(id, last)).toMatchObject({ unread: false });
 });
+
+it.each(['pin', 'legacy'])(
+  'keeps %s resurfacing across restart, navigation, search, project reads and unpin',
+  async (mode) => {
+    const s = await fixture();
+    const id = await s.session('Resurface');
+    const path = '/sessions/' + id;
+    const db = openDatabase(s.database);
+    const at = s.clock.nowIso();
+    try {
+      db.prepare(
+        "INSERT INTO review_decisions (id,session_id,from_tree,to_tree,decision,note,created_at) VALUES ('first',?,'from','to','approved','',?)",
+      ).run(id, at);
+      const before = await s.ok(path);
+      expect(before.triage).toMatchObject({ settled: true, reason: 'proof_approved' });
+      s.clock.advance(1000);
+      if (mode === 'legacy') db.prepare('UPDATE work_sessions SET pinned=1 WHERE id=?').run(id);
+      else await s.ok(path, 'PATCH', { pinned: true, expectedRevision: before.revision });
+    } finally {
+      db.close();
+    }
+    await s.reopen();
+    const triage = { settled: false, reason: 'proof_approved', settledAt: at };
+    const pinned = { sessionId: id, pinned: true, triage };
+    expect(await s.ok('/sessions?view=navigation')).toMatchObject([pinned]);
+    expect((await s.client().searchSessions({ query: 'Resurface' })).hits).toMatchObject([
+      { sessionId: id, triage },
+    ]);
+    expect(await s.ok('/sessions?projectId=default')).toMatchObject([pinned]);
+    const current = await s.ok(path);
+    expect(current).toMatchObject(pinned);
+    await s.ok(path, 'PATCH', { pinned: false, expectedRevision: current.revision });
+    expect(await s.ok(path)).toMatchObject({ pinned: false, triage });
+  },
+);

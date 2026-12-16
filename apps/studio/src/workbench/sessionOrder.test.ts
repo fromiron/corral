@@ -110,3 +110,17 @@ describe('previous and next conversation follow the sidebar as it shows', () => 
     expect(sessionStepTarget([], undefined, 1)).toBeUndefined();
   });
 });
+
+it('counts the same active rows for number jumps and sidebar steps, excluding even archived pins', () => {
+  const items = [
+    ...sessions,
+    { ...session('archived', 'p1', '2027', true), archivedAt: '2027' },
+    { ...session('settled', 'p1', '2027'), triage: { settled: true } },
+  ];
+  const expected = ['pinned', 'new', 'old'];
+  expect([1, 2, 3, 4].map((d) => sessionJumpTarget(items, 'p1', d)?.sessionId)).toEqual([
+    ...expected,
+    undefined,
+  ]);
+  expect(sidebarSessionOrder([{ projectId: 'p1' }], items, {})).toEqual(expected);
+});

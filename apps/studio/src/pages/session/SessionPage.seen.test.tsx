@@ -245,3 +245,49 @@ it('keeps an explicitly unread open demo conversation unread until re-entry, and
     code: 'REVISION_CONFLICT',
   });
 });
+
+it('demo restores the previous pin and triage once and refuses stale updates and undo', async () => {
+  const { services, sessionId: id, projectId } = await createShellWorld();
+  const { repository } = services;
+  const api = services.workspaces!;
+  const revision = (await repository.getSession(id))!.revision;
+  const first = await api.settleSession(id, { settled: true, expectedRevision: revision });
+  expect(
+    (await repository.updateSession(id, { pinned: true, expectedRevision: revision })).ok,
+  ).toBe(false);
+  expect((await repository.getSession(id))?.triage?.settled).toBe(true);
+  const pin = await repository.updateSession(id, {
+    pinned: true,
+    expectedRevision: first.undoRevision!,
+  });
+  const active = {
+    settled: false,
+    reason: 'manual',
+    settledAt: first.settledAt,
+    resurfaced: { reason: 'manual' },
+  };
+  expect(pin).toMatchObject({ ok: true, session: { pinned: true, triage: active } });
+  expect(await repository.listSessions(projectId)).toMatchObject([
+    { pinned: true, triage: active },
+  ]);
+  const token = await api.settleSession(id, { settled: true, expectedRevision: revision + 2 });
+  expect(await repository.getSession(id)).toMatchObject({
+    revision: revision + 3,
+    pinned: false,
+    triage: { settled: true },
+  });
+  await api.undoSessionSettle(id, token.undoRevision!);
+  expect(await repository.getSession(id)).toMatchObject({
+    revision: revision + 4,
+    pinned: true,
+    triage: active,
+  });
+  await expect(api.undoSessionSettle(id, token.undoRevision!)).rejects.toMatchObject({
+    code: 'REVISION_CONFLICT',
+  });
+  const again = await api.settleSession(id, { settled: true, expectedRevision: revision + 4 });
+  await repository.updateSession(id, { title: 'Renamed', expectedRevision: again.undoRevision! });
+  await expect(api.undoSessionSettle(id, again.undoRevision!)).rejects.toMatchObject({
+    code: 'REVISION_CONFLICT',
+  });
+});

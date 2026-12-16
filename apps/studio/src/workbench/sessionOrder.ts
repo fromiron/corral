@@ -8,18 +8,14 @@ export function bySidebarOrder(a: Ordered, b: Ordered): number {
 }
 
 /** The session Mod+digit opens: the Nth of the current project in sidebar order. */
-export function sessionJumpTarget<T extends Ordered>(
+export function sessionJumpTarget<T extends Listed>(
   sessions: readonly T[],
   projectId: string | undefined,
   digit: number,
 ): T | undefined {
   if (!projectId) return undefined;
-  const local = sessions.filter((session) => session.projectId === projectId);
-  const pinned = familyOrder(local.filter((item) => item.pinned));
-  return (
-    pinned[digit - 1] ??
-    familyOrder(local.filter((item) => !item.pinned))[digit - 1 - pinned.length]
-  )?.session;
+  const { pinned, folders } = projectSessions([{ projectId }], sessions);
+  return (pinned[digit - 1] ?? folders[0]?.sessions[digit - 1 - pinned.length])?.session;
 }
 
 type Linked = Ordered & { parentSessionId?: string | null };
@@ -28,7 +24,12 @@ export interface SessionNode<T> {
   children: SessionNode<T>[];
 }
 
-export function sessionTree<T extends Linked>(sessions: readonly T[]): SessionNode<T>[] {
+const sessionPinned = (session: Ordered) => Boolean(session.pinned);
+
+export function sessionTree<T extends Linked>(
+  sessions: readonly T[],
+  isPinned: (session: T) => boolean = sessionPinned,
+): SessionNode<T>[] {
   const nodes = new Map(sessions.map((session) => [session.sessionId, { session, children: [] }]));
   const roots: SessionNode<T>[] = [];
   for (const node of nodes.values()) {
@@ -51,7 +52,7 @@ export function sessionTree<T extends Linked>(sessions: readonly T[]): SessionNo
   const order = (list: SessionNode<T>[]) => {
     list.sort(
       (a, b) =>
-        Number(Boolean(b.session.pinned)) - Number(Boolean(a.session.pinned)) ||
+        Number(isPinned(b.session)) - Number(isPinned(a.session)) ||
         latestOf(b).localeCompare(latestOf(a)),
     );
     for (const node of list) order(node.children);
@@ -60,7 +61,10 @@ export function sessionTree<T extends Linked>(sessions: readonly T[]): SessionNo
   return roots;
 }
 
-export function familyOrder<T extends Linked>(sessions: readonly T[]) {
+export function familyOrder<T extends Linked>(
+  sessions: readonly T[],
+  isPinned?: (session: T) => boolean,
+) {
   const out: { session: T; depth: number }[] = [];
   const seen = new Set<string>();
   const walk = (node: SessionNode<T>, depth: number) => {
@@ -69,25 +73,30 @@ export function familyOrder<T extends Linked>(sessions: readonly T[]) {
     out.push({ session: node.session, depth });
     for (const child of node.children) walk(child, depth + 1);
   };
-  for (const root of sessionTree(sessions)) walk(root, 0);
+  for (const root of sessionTree(sessions, isPinned)) walk(root, 0);
   return out;
 }
 
-type Listed = Linked & { triage?: { settled?: unknown } | null };
+type Listed = Linked & { archivedAt?: string | null; triage?: { settled?: unknown } | null };
 
 export function projectSessions<P extends { projectId: string }, T extends Listed>(
   projects: readonly P[],
   sessions: readonly T[],
   keepSettled?: (session: T) => boolean,
+  isPinned: (session: T) => boolean = sessionPinned,
 ) {
   const available = new Set(projects.map((project) => project.projectId));
   const pinned: T[] = [];
   const pinnedProjects = new Set<string>();
   const groups = new Map<string, T[]>();
   for (const session of sessions) {
-    if (!available.has(session.projectId) || (session.triage?.settled && !keepSettled?.(session)))
+    if (
+      session.archivedAt ||
+      !available.has(session.projectId) ||
+      (session.triage?.settled && !keepSettled?.(session))
+    )
       continue;
-    if (session.pinned) {
+    if (isPinned(session)) {
       pinned.push(session);
       pinnedProjects.add(session.projectId);
       continue;
@@ -97,7 +106,7 @@ export function projectSessions<P extends { projectId: string }, T extends Liste
     groups.set(session.projectId, group);
   }
   return {
-    pinned: familyOrder(pinned),
+    pinned: familyOrder(pinned, isPinned),
     folders: projects.map((project) => ({
       hasPins: pinnedProjects.has(project.projectId),
       project,

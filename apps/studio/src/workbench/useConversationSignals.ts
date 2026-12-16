@@ -135,7 +135,7 @@ export function useMeetingAnswersRead(
   }, [repository, sessionId, markRead]);
 }
 
-type SettleReceipt = UndoneSettle & { undoRevision?: number };
+type SettleReceipt = UndoneSettle & { undoRevision?: number; pinnedBefore?: boolean };
 const receipts = new WeakMap<SettleApi, Map<string, SettleReceipt>>();
 const listeners = new Set<() => void>();
 const subscribeUndo = (listener: () => void) => {
@@ -161,7 +161,12 @@ export function useSessionSettleReceipts(api: SettleApi | null) {
   );
 }
 
-export function useSessionSettle(api: SettleApi, sessionId: string, revision: number) {
+export function useSessionSettle(
+  api: SettleApi,
+  sessionId: string,
+  revision: number,
+  pinnedBefore?: boolean,
+) {
   const receipt = useSyncExternalStore(
     subscribeUndo,
     () => receipts.get(api)?.get(sessionId),
@@ -181,6 +186,7 @@ export function useSessionSettle(api: SettleApi, sessionId: string, revision: nu
         revision: newToken ?? expectedRevision + 1,
         triage,
         undoRevision: newToken,
+        pinnedBefore,
       });
     return result;
   };
@@ -193,15 +199,11 @@ export function useSessionSettle(api: SettleApi, sessionId: string, revision: nu
         throw new ApiError(409, 'REVISION_CONFLICT', 'Settle undo is no longer available');
       try {
         const result = await api.undoSessionSettle(sessionId, undoRevision);
-        if (receipts.get(api)?.get(sessionId) === receipt) recordSettle(api, sessionId, result);
+        if (receipts.get(api)?.get(sessionId) === receipt)
+          recordSettle(api, sessionId, { ...result, pinnedBefore: receipt?.pinnedBefore });
         return result;
       } catch (error) {
-        if (
-          error instanceof ApiError &&
-          (error.code === 'REVISION_CONFLICT' || error.code === 'TARGET_NOT_FOUND') &&
-          receipts.get(api)?.get(sessionId) === receipt
-        )
-          recordSettle(api, sessionId);
+        if (receipts.get(api)?.get(sessionId) === receipt) recordSettle(api, sessionId);
         throw error;
       }
     },

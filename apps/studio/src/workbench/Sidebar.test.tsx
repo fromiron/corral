@@ -1749,3 +1749,44 @@ it('keeps the open conversation in place when Corral settles it, and points a pr
   );
   expect(settled).toBeDefined();
 });
+
+it.each(['undo', 'rename', 'restart'] as const)(
+  'retains the last pinned row and focus over a folded folder until %s',
+  async (outcome) => {
+    fixture.collapsed = { alpha: true };
+    const item = sessions[123]!;
+    const triage = { settled: true, reason: 'manual', settledAt: createdAt } as const;
+    fixture.services.workspaces = {
+      settleSession: async () => ({ ...triage, undoRevision: 2 }),
+      undoSessionSettle: async () => {
+        if (outcome === 'restart') throw new ApiError(409, 'REVISION_CONFLICT', 'Expired');
+        return { revision: 3, triage: null };
+      },
+    };
+    const container = await mount({ sessions: [item] });
+    const locate = () => container.querySelector<HTMLElement>('[data-session-row]');
+    const row = locate()!;
+    const check = row.querySelector<HTMLButtonElement>('[aria-label="Settle"]')!;
+    await act(async () => {
+      check.focus();
+      check.click();
+    });
+    const settled = { ...item, pinned: false, revision: 2, triage };
+    await redraw({ sessions: [settled] });
+    expect(locate()).toBe(row);
+    const undo = row.querySelector<HTMLButtonElement>('[aria-label="Undo"]')!;
+    expect(undo).toBe(document.activeElement);
+    if (outcome === 'rename')
+      await redraw({ sessions: [{ ...settled, title: 'Renamed', revision: 3 }] });
+    else await act(async () => undo.click());
+    if (outcome === 'undo') {
+      expect(locate()).toBe(row);
+      expect(row.querySelector('[aria-label="Settle"]')).toBe(document.activeElement);
+      await redraw({ sessions: [{ ...item, revision: 3 }] });
+      expect(locate()).toBe(row);
+    } else {
+      expect(locate()).toBeNull();
+      expect(container.querySelector('[aria-label="Pinned"]')).toBeNull();
+    }
+  },
+);

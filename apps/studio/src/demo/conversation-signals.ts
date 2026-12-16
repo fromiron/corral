@@ -16,6 +16,8 @@ import {
   encodeCompletionCursor,
   laterCompletionBoundary,
   type RuntimeTransport,
+  type SessionChange,
+  type SessionResult,
   type WorkSession,
 } from '@corral/core';
 
@@ -27,7 +29,10 @@ export function demoConversationSignals(
 ) {
   const visits = new Map<string, { openedAt: string; through: number }>();
   const triages = new Map<string, SessionTriageView>();
-  const undos = new Map<string, { revision: number; previous: SessionTriageView | null }>();
+  const undos = new Map<
+    string,
+    { revision: number; previous: SessionTriageView | null; previousPinned: boolean }
+  >();
   const facts: (RunCompletionFact & { at: string })[] = [];
   let tail = emptyCompletionBoundary;
   const positions = new Map<string, number>();
@@ -119,8 +124,8 @@ export function demoConversationSignals(
     if (session.revision !== expectedRevision) throw conflict();
     return session;
   }
-  async function advance(id: string, expectedRevision: number) {
-    const result = await repository.updateSession(id, { expectedRevision });
+  async function advance(id: string, expectedRevision: number, pinned: boolean) {
+    const result = await repository.updateSession(id, { expectedRevision, pinned });
     if (!result.ok) {
       if (result.error === 'not_found') throw new ApiError(404, 'TARGET_NOT_FOUND', result.message);
       throw conflict();
@@ -129,6 +134,19 @@ export function demoConversationSignals(
   }
   return {
     sessionReads: {
+      async updateSession(id: string, change: SessionChange): Promise<SessionResult> {
+        const result = await repository.updateSession(id, change);
+        if (!result.ok) return result;
+        const previous = triages.get(id);
+        if (change.pinned && previous?.settled)
+          triages.set(id, {
+            ...previous,
+            settled: false,
+            resurfaced: { reason: 'manual', at: clock.nowIso() },
+          });
+        undos.delete(id);
+        return { ...result, session: withRead(result.session) };
+      },
       async listSessions(projectId: string) {
         const sessions = await repository.listSessions(projectId);
         if (sessions.length) await observe(sessions);
@@ -205,14 +223,14 @@ export function demoConversationSignals(
       const session = await current(id, expectedRevision);
       const previous = triages.get(id) ?? session.triage ?? null;
       if (previous?.settled === settled) return previous;
-      const revision = await advance(id, expectedRevision);
+      const revision = await advance(id, expectedRevision, settled ? false : session.pinned);
       const at = clock.nowIso();
       const triage: SessionTriageView = settled
         ? { settled, reason: 'manual', settledAt: at }
         : { ...previous, settled, resurfaced: { reason: 'manual', at } };
       triages.set(id, triage);
       if (settled) {
-        undos.set(id, { revision, previous });
+        undos.set(id, { revision, previous, previousPinned: session.pinned });
         return { ...triage, undoRevision: revision };
       }
       undos.delete(id);
@@ -222,7 +240,7 @@ export function demoConversationSignals(
       await current(id, expectedRevision);
       const token = undos.get(id);
       if (!token || token.revision !== expectedRevision) throw conflict();
-      const revision = await advance(id, expectedRevision);
+      const revision = await advance(id, expectedRevision, token.previousPinned);
       if (token.previous) triages.set(id, token.previous);
       else triages.delete(id);
       undos.delete(id);
