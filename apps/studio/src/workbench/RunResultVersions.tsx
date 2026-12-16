@@ -123,9 +123,9 @@ export function RunResultVersions({
                 (section.final ? onOpenResult : onOpenArtifact)(id, event.currentTarget)
               }
             >
-              <span className="truncate">{item.name}</span>{' '}
+              <span className="truncate">{item.name}</span>
               <span className="text-caption text-muted-foreground tabular-nums">
-                {m('versionNumber', { version: item.version })}
+                {` ${m('versionNumber', { version: item.version })}`}
                 {author ? ` · ${author}` : null}
               </span>
             </Button>
