@@ -1,17 +1,22 @@
 import { useSyncExternalStore } from 'react';
 
-export interface BriefAnchor {
-  criterion: number;
-  at: number;
-}
+export type BriefAnchor =
+  | { criterion: number; at: number }
+  | { criterion?: never; guide: true; at: number };
 
 let held: { sessionId: string; anchor: BriefAnchor } | null = null;
 let opened = 0;
 const listeners = new Set<() => void>();
 
-export function anchorBrief(sessionId: string, criterion: number | undefined) {
+export function anchorBrief(sessionId: string, criterion: number | 'guide' | undefined) {
   opened += 1;
-  held = criterion === undefined ? null : { sessionId, anchor: { criterion, at: opened } };
+  held =
+    criterion === undefined
+      ? null
+      : {
+          sessionId,
+          anchor: criterion === 'guide' ? { guide: true, at: opened } : { criterion, at: opened },
+        };
   for (const listener of listeners) listener();
 }
 

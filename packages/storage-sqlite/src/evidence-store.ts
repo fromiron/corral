@@ -195,6 +195,25 @@ export class SqliteEvidenceStore {
       .get(runId, toolCallId);
   }
 
+  fileToolPaths(runId: string) {
+    return this.db
+      .prepare<[string, string], { toolCallId: string; path: string }>(`
+      SELECT a.tool_call_id toolCallId,json_extract(a.args_json,'$.path') path
+      FROM run_events e JOIN run_tool_args a
+        ON a.run_id=e.run_id AND a.tool_call_id=json_extract(e.event_json,'$.payload.toolCallId')
+      WHERE e.run_id=? AND e.type='tool.requested'
+        AND json_extract(e.event_json,'$.payload.name') IN
+         ('read','read_file','read_hashline','list_files','edit','edit_hashline','write','write_file','delete_file','move_file')
+        AND a.truncated=0 AND json_valid(a.args_json)
+        AND json_type(a.args_json,'$.path')='text'
+      UNION ALL
+      SELECT tool_call_id,path FROM file_operations
+      WHERE run_id=? AND state='applied' AND tool_call_id IS NOT NULL
+      GROUP BY tool_call_id HAVING count(DISTINCT path)=1
+    `)
+      .all(runId, runId);
+  }
+
   reads(runId: string): EvidenceRead[] {
     return this.db
       .prepare<[string], EvidenceRead>(

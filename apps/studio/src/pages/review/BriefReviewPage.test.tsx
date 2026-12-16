@@ -133,7 +133,7 @@ it('says there is no Brief without a worktree and leads back to the conversation
 it('reads the Brief alone in the page frame, with no capture or setup action', async () => {
   const workspaces = services();
   const { container, crumbs, actions } = await show(true);
-  expect(workspaces.proofBrief).toHaveBeenCalledWith('session');
+  expect(workspaces.proofBrief).toHaveBeenCalledWith('session', 'en');
   expect(container.querySelector('[data-testid="proof-brief"]')).not.toBeNull();
   const visual = container.querySelector('[data-testid="brief-visual"]');
   expect(visual?.querySelector('[data-testid="unavailable-visual"]')).not.toBeNull();

@@ -29,6 +29,15 @@ module/native-library paths and handshakes from both Pi worker implementations.
 Electron's installer downloads its official binary; other dependency lifecycle scripts remain
 blocked by the repository's pnpm policy.
 
+Start the desktop executable with `--allow-live-search` to let live chat and
+meeting participants look up public sources on demand. A search sends its query
+to external providers. The packaged server runs the pinned Ketch CLI directly,
+with no login, plugin installation or PATH lookup. With no key it uses Ketch's
+default provider chain. Set `KETCH_BRAVE_API_KEY` or the existing
+`BRAVE_SEARCH_API_KEY` to use only Brave through Ketch. Web search stays off in
+mock mode and when the flag is absent. The [search contract](../../docs/specs/features/web-research.md)
+covers permissions and source handling. By default, searches and model calls in a meeting have no cumulative request limit.
+
 Package on the target OS and architecture. The builder accepts Windows x64/arm64
 (portable EXE and per-user NSIS installer), macOS x64/arm64 (DMG and ZIP), and Linux
 x64/arm64 (AppImage). These are build targets, not a statement that every target has been

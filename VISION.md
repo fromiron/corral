@@ -49,6 +49,8 @@ Imagine a check passed, then a second edit changed the same file. When you retur
 
 ## Research influences
 
-[Microsoft FreeHand](https://github.com/microsoft/FreeHand/tree/67a968330f376e5b3791e2778caf27cd908c5781) inspires experiments with fewer instructions and model-directed context management. [Microsoft TokenEconomizer](https://github.com/microsoft/TokenEconomizer) suggests learning from recurring project failures and reusing reviewed experience across sessions. We want to evaluate these ideas one at a time on comparable tasks in Corral.
+[Microsoft FreeHand](https://github.com/microsoft/FreeHand/tree/67a968330f376e5b3791e2778caf27cd908c5781) inspires experiments with fewer instructions and model-directed context management. The [study](https://arxiv.org/abs/2612.02442v2) found that the results depended on model capability. Give the model a small starting set and let it [choose additional tools](docs/specs/llm-runtime.md#on-demand-declarations). Evaluate the full task on each model, including the cost of extra calls and whether the model finds the files it needs.
+
+[Microsoft TokenEconomizer](https://github.com/microsoft/TokenEconomizer) suggests learning from recurring project failures and reusing reviewed experience across sessions. We want to evaluate these ideas one at a time on comparable tasks in Corral.
 
 **External benchmark numbers belong to those experiments. They are not Corral results.**

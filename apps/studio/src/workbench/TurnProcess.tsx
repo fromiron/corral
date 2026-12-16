@@ -20,12 +20,13 @@ import {
 import {
   AdviceSummary,
   AdviceText,
+  Button,
   Collapse,
   cn,
   DisclosureChevron,
   ExecutionToolGroup,
   FailureNotice,
-  focusRing,
+  focusRingInset,
   fontWeights,
   MetaDot,
   ReasoningLevelLabel,
@@ -40,26 +41,43 @@ import {
   useSize,
   useToolBasis,
 } from '@corral/react/components';
+import { Activity } from '@corral/react/icons';
 import { type ComponentProps, type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { PresenceMark } from './PresenceMark.tsx';
 import { MetaLine, RunHead } from './RunRow.tsx';
 import { useWorkFlowShownBeside } from './shownRunView.ts';
 
-type IconName = 'brain' | 'search' | 'pencil' | 'play' | 'users' | 'message-circle' | 'dot' | 'x';
+type IconName =
+  | 'file'
+  | 'folder'
+  | 'terminal'
+  | 'sliders-horizontal'
+  | 'brain'
+  | 'search'
+  | 'pencil'
+  | 'play'
+  | 'users'
+  | 'message-circle'
+  | 'dot'
+  | 'x';
 const ICONS: Record<string, IconName> = {
-  read_file: 'search',
-  list_files: 'search',
-  read_hashline: 'search',
-  read_document: 'search',
-  read_artifact: 'search',
+  load_tools: 'sliders-horizontal',
+  read_batch: 'file',
+  read: 'file',
+  write: 'pencil',
+  read_file: 'file',
+  list_files: 'folder',
+  read_hashline: 'file',
+  read_document: 'file',
+  read_artifact: 'file',
   search: 'search',
   write_file: 'pencil',
   edit: 'pencil',
   edit_hashline: 'pencil',
   delete_file: 'pencil',
   move_file: 'pencil',
-  run_command: 'play',
+  run_command: 'terminal',
   preview_app: 'play',
   preview_action: 'play',
   ask_user: 'message-circle',
@@ -98,84 +116,169 @@ function useElapsed(from: string | null, to: string | null, active: boolean) {
   if (!from) return null;
   return Math.max(0, Math.round(((to ? Date.parse(to) : now) - Date.parse(from)) / 1000));
 }
-/**
- * A step row that opens its own details. The row's second line is the disclosure button, with a
- * chevron, and its hit area covers the whole row; its name says which step's details it opens.
- */
-function StepDetails({
-  step,
-  description,
-  detail,
+const FILE_READS = new Set(['read', 'read_file', 'read_hashline']);
+const EDITS = new Set(['edit', 'edit_hashline', 'write', 'write_file', 'delete_file', 'move_file']);
+const SEARCHES = new Set(['search', 'grep', 'find', 'list_files']);
+
+function workLog(process: TurnProcessModel) {
+  const requests: Extract<ProcessRow, { kind: 'model' }>[] = [];
+  const rows: ProcessRow[] = [];
+  for (const row of process.rows) {
+    if (row.kind === 'model' && (row.phase === 'finished' || row.active) && process.steps)
+      requests.push(row);
+    else rows.push(row);
+  }
+  return { rows, requests, activeRequest: requests.find((row) => row.active) };
+}
+
+function workCounts(projection: RunProjection) {
+  const counts = { reads: 0, edits: 0, searches: 0, commands: 0 };
+  for (const call of Object.values(projection.toolCalls)) {
+    if (call.executionId !== projection.executionOrder[0] || call.phase !== 'finished') continue;
+    if (FILE_READS.has(call.name)) counts.reads++;
+    else if (EDITS.has(call.name)) counts.edits++;
+    else if (SEARCHES.has(call.name)) counts.searches++;
+    else if (call.name === 'run_command') counts.commands++;
+  }
+  return counts;
+}
+
+function CompactStep({
+  icon,
+  label,
   target,
-  mark,
+  status,
+  statusNode,
+  quiet = false,
+  caption,
+  active = false,
+  last,
   actions,
   onOpen,
+  notice,
+  detail,
   children,
 }: {
-  step: string;
-  description: string;
-  /** What the state's detail says, beside it (presence.md). */
-  detail?: string;
-  /** What the description's state words speak of, when they name a state. */
-  target?: `execution:${string}`;
-  mark?: ReactNode;
+  icon: IconName;
+  label: string;
+  target?: string;
+  status?: string | undefined;
+  statusNode?: ReactNode;
+  quiet?: boolean;
+  caption?: { content: ReactNode; name: string } | null;
+  active?: boolean;
+  last: boolean;
   actions?: ReactNode;
   onOpen?: () => void;
-  children: ReactNode;
+  notice?: ReactNode;
+  detail?: ReactNode;
+  children?: ReactNode | (() => ReactNode);
 }) {
   const t = useTranslations('Turn');
   const size = useSize();
-  const [open, setOpen] = useState(false);
   const id = useId();
-  const opener = (
-    <button
-      type="button"
-      aria-expanded={open}
-      aria-controls={id}
-      aria-label={t('stepDetails', {
-        step: [step, description, detail].filter(Boolean).join(' · '),
-      })}
-      onClick={() => {
-        if (!open) onOpen?.();
-        setOpen(!open);
-      }}
-      className={cn(
-        size.type.body,
-        'flex w-fit max-w-full cursor-pointer items-center gap-1 rounded-sm text-left text-muted-foreground after:absolute after:inset-0 hover:text-foreground',
-        focusRing,
-      )}
-    >
-      {mark ? (
-        <span className="inline-flex min-w-0 items-center gap-1">
-          {mark}
-          {detail}
+  const [expanded, setExpanded] = useState<boolean | null>(null);
+  const open = expanded === true;
+  const title = active ? `${label}…` : label;
+  const action = caption?.name ?? [title, target].filter(Boolean).join(' ');
+  const name = [action, status].filter(Boolean).join(' · ');
+  const header = (
+    <>
+      {caption ? (
+        <span className="min-w-0 flex-1 truncate" title={target}>
+          {caption.content}
         </span>
-      ) : description ? (
-        <span className="min-w-0">
-          <span data-presence-label={target}>{description}</span>
-          {detail ? ` · ${detail}` : null}
+      ) : (
+        <span className="flex min-w-0 flex-1 items-baseline gap-2">
+          <span
+            className={cn(
+              'min-w-0 [overflow-wrap:anywhere]',
+              !quiet && 'text-foreground',
+              target && 'shrink-0 max-w-[60%]',
+              active && 'shimmer-text',
+            )}
+            style={{ fontVariationSettings: quiet ? fontWeights.normal : fontWeights.semibold }}
+          >
+            {title}
+          </span>
+          {target ? (
+            <span className="min-w-0 truncate" title={target}>
+              {' '}
+              {target}
+              {status && !quiet ? <span className="sr-only"> ·</span> : null}
+            </span>
+          ) : null}
+        </span>
+      )}
+      {status && !quiet ? (
+        <span
+          className={cn(
+            'max-w-[55%] text-right [overflow-wrap:anywhere]',
+            icon === 'x' && 'text-danger',
+          )}
+        >
+          {' '}
+          {statusNode ?? status}
         </span>
       ) : null}
-      <DisclosureChevron open={open} size={12} className="text-current" />
-    </button>
+    </>
+  );
+  const line = cn(
+    size.type.body,
+    'flex min-h-6 min-w-0 flex-1 items-center gap-2 px-1 text-muted-foreground',
   );
   return (
-    <>
-      {actions ? (
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2">
-          {opener}
-          <span className="relative -mr-1.5 ml-auto flex shrink-0 items-center gap-1">
+    <ThinkingStep
+      icon={icon}
+      status={active ? 'active' : 'complete'}
+      isLast={last}
+      className="turn-process-row"
+      compact
+      label={
+        children ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              aria-label={t('stepDetails', { step: name })}
+              aria-expanded={open}
+              aria-controls={id}
+              onClick={() => {
+                if (!open) onOpen?.();
+                setExpanded(!open);
+              }}
+              className={cn(
+                line,
+                'group/log-step cursor-pointer rounded-sm text-left hover:text-foreground',
+                focusRingInset,
+              )}
+            >
+              {header}
+              <DisclosureChevron
+                open={open}
+                size={12}
+                className={cn(
+                  'shrink-0 text-current',
+                  quiet &&
+                    !open &&
+                    'pointer-fine:opacity-0 group-hover/log-step:opacity-100 group-focus-visible/log-step:opacity-100',
+                )}
+              />
+            </button>
             {actions}
-          </span>
-        </div>
-      ) : (
-        opener
-      )}
-      {/* Above the row's hit area, so the details' own controls stay reachable. */}
-      <Collapse id={id} open={open} hideWhenClosed className="relative">
-        <div className="pt-1">{children}</div>
-      </Collapse>
-    </>
+          </div>
+        ) : (
+          <div className={line}>{header}</div>
+        )
+      }
+    >
+      {notice}
+      {children ? (
+        <Collapse id={id} open={open} hideWhenClosed>
+          {detail}
+          {typeof children === 'function' ? expanded !== null && children() : children}
+        </Collapse>
+      ) : null}
+    </ThinkingStep>
   );
 }
 
@@ -194,7 +297,7 @@ function RowAction({
       type="button"
       aria-label={`${step} · ${children}`}
       onClick={onClick}
-      className={cn(size.type.body, ROW_ACTION, focusRing)}
+      className={cn(size.type.body, ROW_ACTION, focusRingInset)}
     >
       {children}
     </button>
@@ -280,6 +383,8 @@ export function TurnProcess({
   callChanges,
   onOpenCall,
   toolBody,
+  toolTargets,
+  onTrace,
   process: given,
   label,
   open,
@@ -302,6 +407,8 @@ export function TurnProcess({
   callChanges?: ((toolCallId: string) => number) | undefined;
   onOpenCall?: ((toolCallId: string) => void) | undefined;
   toolBody?: ToolBody;
+  toolTargets?: ReadonlyMap<string, string>;
+  onTrace?: () => void;
   /** The process the host already built from these events, so it is not built twice. */
   process?: TurnProcessModel;
   streams: RunSessionState['streams'];
@@ -358,8 +465,8 @@ export function TurnProcess({
       : null;
   const named = (status: string, executionId?: string) =>
     words(presenceOf(status, executionId)) ?? status;
-  const size = useSize();
   const panel = useId();
+  const panelWords = useTranslations('SessionPanel');
   const stepName = useStepName();
   const process = useMemo(
     () => given ?? buildTurnProcess(events, projection, {}, label),
@@ -414,6 +521,18 @@ export function TurnProcess({
       summary.steps > 0 ||
       Object.keys(projection.modelCalls).length > 0);
   const shown = canOpen && open;
+  const permission = <RunPermission events={events} className="text-caption text-foreground" />;
+  const trace = onTrace ? (
+    <Button variant="ghost" leadingIcon={Activity} onClick={onTrace} className="ml-auto">
+      {panelWords('trace')}
+    </Button>
+  ) : null;
+  const counts = useMemo(() => workCounts(projection), [projection]);
+  const activities = (['reads', 'edits', 'searches', 'commands'] as const).flatMap((key) =>
+    counts[key]
+      ? [{ key, node: <span className="shrink-0">{t(key, { count: counts[key] })}</span> }]
+      : [],
+  );
   const values = [
     role
       ? {
@@ -435,6 +554,7 @@ export function TurnProcess({
           node: <span className="shrink-0 text-danger">{t('failedCount', { count: failed })}</span>,
         }
       : null,
+    ...activities,
     seconds !== null
       ? {
           key: 'time',
@@ -445,7 +565,7 @@ export function TurnProcess({
           ),
         }
       : null,
-    toggle && summary.steps
+    toggle && summary.steps && !activities.length
       ? {
           key: 'steps',
           node: <span className="shrink-0">{t('steps', { count: summary.steps })}</span>,
@@ -498,6 +618,207 @@ export function TurnProcess({
       label: named(state, owner),
     };
   };
+  const { rows, requests, activeRequest } = useMemo(() => workLog(process), [process]);
+  function step(row: ProcessRow, last: boolean): ReactNode {
+    if (row.kind === 'advice') {
+      const observer = projection.executions[row.observerExecutionId];
+      return (
+        <AdviceStep
+          key={`advice:${row.id}`}
+          row={row}
+          name={observer ? label(observer.nodeId) : row.observerExecutionId}
+          isLast={last}
+          criteria={criteria}
+        />
+      );
+    }
+    if (row.kind === 'model') {
+      const label = stepName(row);
+      // The applied level stays on the row; the rest of the record is in the details.
+      return (
+        <CompactStep
+          key={`model:${row.id}`}
+          icon="brain"
+          label={label}
+          active={row.active}
+          last={last}
+          status={modelDescription(row)}
+          notice={<ReasoningLevelLabel call={row.call} open={row.open} />}
+          actions={
+            onTimePoint ? (
+              <RowAction step={label} onClick={() => onTimePoint(row.seq)}>
+                {tr('timePoint')}
+              </RowAction>
+            ) : undefined
+          }
+        >
+          {carried.get(row.id)?.recorded ? (
+            <RequestCarried
+              call={row.call}
+              open={row.open}
+              inputs={carried.get(row.id) as RequestInputs}
+              projection={projection}
+              onOpenArtifact={onOpenArtifact}
+              readSkillBody={readSkillBody}
+            />
+          ) : row.call.reasoning ? (
+            <div className="-ml-3">
+              <ReasoningSummary call={row.call} open={row.open} />
+            </div>
+          ) : null}
+          {carried.get(row.id)?.recorded ? null : <Sources sources={row.sources} />}
+        </CompactStep>
+      );
+    }
+    if (row.kind === 'tool') {
+      const label = stepName(row);
+      const icon =
+        row.status === 'blocked' || row.status === 'failed' ? 'x' : (ICONS[row.name] ?? 'dot');
+      const key = `tool:${row.id}`;
+      if (asking && ASKS.has(row.name) && (row.status === 'requested' || row.status === 'allowed'))
+        return (
+          <ThinkingStep
+            key={key}
+            icon={icon}
+            label={label}
+            status={row.active ? 'active' : 'complete'}
+            isLast={last}
+            className="turn-process-row"
+          />
+        );
+      const subject = row.target ?? toolTargets?.get(row.id);
+      const target = [row.intent, row.artifact ? t('artifactTarget', row.artifact) : subject]
+        .filter(Boolean)
+        .join(' · ');
+      const quiet = row.status === 'finished' && !row.basis && !row.reviewed;
+      const file = subject?.split('/').at(-1) || subject;
+      const action = FILE_READS.has(row.name)
+        ? 'readPath'
+        : row.name === 'list_files'
+          ? 'listPath'
+          : EDITS.has(row.name)
+            ? row.name === 'delete_file'
+              ? 'deletePath'
+              : row.name === 'move_file'
+                ? 'movePath'
+                : 'editPath'
+            : null;
+      let caption = null;
+      if (quiet && !row.intent && subject) {
+        if (action && file) {
+          const text = t.markup(action, { file, path: (name) => name });
+          caption = {
+            name: target === file ? text : `${text} · ${target}`,
+            content: (
+              <span className="flex items-baseline gap-1">
+                {t.rich(action, {
+                  file,
+                  path: (chunks) => (
+                    <span className="min-w-0 truncate underline decoration-dotted underline-offset-2">
+                      {chunks}
+                    </span>
+                  ),
+                })}
+              </span>
+            ),
+          };
+        } else if (row.name === 'run_command') {
+          caption = { name: `${label} · ${subject}`, content: subject };
+        }
+      }
+      const changed = onOpenCall ? (callChanges?.(row.id) ?? 0) : 0;
+      return (
+        <CompactStep
+          key={key}
+          icon={icon}
+          label={label}
+          target={target}
+          quiet={quiet}
+          caption={caption}
+          detail={basis.detail(row)}
+          status={basis.status(row, tt(`tool.${row.status}`))}
+          active={row.active}
+          last={last}
+          actions={
+            changed && onOpenCall ? (
+              <RowAction step={label} onClick={() => onOpenCall(row.id)}>
+                {to('changed', { count: changed })}
+              </RowAction>
+            ) : undefined
+          }
+          onOpen={() => {
+            const ref = row.resultRef;
+            if (ref?.startsWith('result_') && toolBody?.of(ref) === 'kept') toolBody.load(ref);
+          }}
+        >
+          {() => (
+            <>
+              <ExecutionToolGroup
+                tools={[row]}
+                ownBasis={false}
+                activityState={activityState(row.active)}
+                detailsOnly
+                onOpenArtifact={onOpenArtifact}
+                body={toolBody}
+              />
+              <Sources sources={row.sources} />
+            </>
+          )}
+        </CompactStep>
+      );
+    }
+    // A team role's row says its own state once, by its execution, and keeps its failure.
+    const rowPresence = presenceOf(row.status, row.id);
+    const state = rowPresence ? tp(rowPresence.labelKey) : row.status;
+    const rowDetail = rowPresence?.detailKey ? tp(rowPresence.detailKey) : undefined;
+    const rowKind = rowPresence?.kind;
+    const target = `execution:${row.id}` as const;
+    const error = projection.executions[row.id]?.error;
+    const mark = saidBeside && rowPresence ? <PresenceMark presence={rowPresence} /> : undefined;
+    return (
+      <div key={`agent:${row.id}`} data-chat-part={`role:${row.id}`}>
+        <CompactStep
+          icon={rowKind && ENDED_SHORT.has(rowKind) ? 'x' : 'users'}
+          label={row.label}
+          active={row.active}
+          last={last}
+          status={rowDetail ? `${state} · ${rowDetail}` : state}
+          statusNode={
+            mark ? (
+              <span className="inline-flex items-center gap-1">
+                {mark}
+                {rowDetail}
+              </span>
+            ) : (
+              <>
+                <span data-presence-label={target}>{state}</span>
+                {rowDetail ? ` · ${rowDetail}` : null}
+              </>
+            )
+          }
+          notice={
+            error ? <FailureNotice message={error} cancelled={rowKind === 'cancelled'} /> : null
+          }
+        >
+          {row.tools.length || row.sources.length ? (
+            <>
+              {row.tools.length ? (
+                <ExecutionToolGroup
+                  tools={row.tools}
+                  activityState={activityState(row.active, row.status, row.id)}
+                  onOpenArtifact={onOpenArtifact}
+                  callChanges={callChanges}
+                  onOpenCall={onOpenCall}
+                  body={toolBody}
+                />
+              ) : null}
+              <Sources sources={row.sources} />
+            </>
+          ) : null}
+        </CompactStep>
+      </div>
+    );
+  }
   return (
     <ThinkingSteps
       data-testid="turn-process"
@@ -545,181 +866,33 @@ export function TurnProcess({
       {delegations}
       {canOpen ? (
         <ThinkingStepsContent id={panel} settledOnMount={returning}>
-          <RunPermission events={events} className="pb-1.5 pl-8 text-caption text-foreground" />
-          {process.rows.map((row, index) => {
-            const last = index === process.rows.length - 1;
-            if (row.kind === 'advice') {
-              const observer = projection.executions[row.observerExecutionId];
-              return (
-                <AdviceStep
-                  key={`advice:${row.id}`}
-                  row={row}
-                  name={observer ? label(observer.nodeId) : row.observerExecutionId}
-                  isLast={last}
-                  criteria={criteria}
-                />
-              );
-            }
-            if (row.kind === 'model') {
-              const label = stepName(row);
-              // The applied level stays on the row; the rest of the record is in the details.
-              return (
-                <ThinkingStep
-                  key={`model:${row.id}`}
-                  icon="brain"
-                  label={label}
-                  status={row.active ? 'active' : 'complete'}
-                  isLast={last}
-                  className="turn-process-row"
-                >
-                  <ReasoningLevelLabel call={row.call} open={row.open} />
-                  <StepDetails
-                    step={label}
-                    description={modelDescription(row)}
-                    actions={
-                      onTimePoint ? (
-                        <RowAction step={label} onClick={() => onTimePoint(row.seq)}>
-                          {tr('timePoint')}
-                        </RowAction>
-                      ) : undefined
-                    }
-                  >
-                    {carried.get(row.id)?.recorded ? (
-                      <RequestCarried
-                        call={row.call}
-                        open={row.open}
-                        inputs={carried.get(row.id) as RequestInputs}
-                        projection={projection}
-                        onOpenArtifact={onOpenArtifact}
-                        readSkillBody={readSkillBody}
-                      />
-                    ) : row.call.reasoning ? (
-                      <div className="-ml-3">
-                        <ReasoningSummary call={row.call} open={row.open} />
-                      </div>
-                    ) : null}
-                  </StepDetails>
-                  <Sources sources={row.sources} />
-                </ThinkingStep>
-              );
-            }
-            if (row.kind === 'tool') {
-              const label = stepName(row);
-              // The open ask's question shows only in the notice above the composer, so its row
-              // offers no details until it is answered.
-              const pendingAsk =
-                asking &&
-                ASKS.has(row.name) &&
-                (row.status === 'requested' || row.status === 'allowed');
-              const changed = onOpenCall ? (callChanges?.(row.id) ?? 0) : 0;
-              return (
-                <ThinkingStep
-                  key={`tool:${row.id}`}
-                  icon={
-                    row.status === 'blocked' || row.status === 'failed'
-                      ? 'x'
-                      : (ICONS[row.name] ?? 'dot')
-                  }
-                  label={label}
-                  status={row.active ? 'active' : 'complete'}
-                  isLast={last}
-                  className="turn-process-row"
-                >
-                  {pendingAsk ? null : (
-                    <StepDetails
-                      step={label}
-                      description={[
-                        row.intent,
-                        row.artifact ? t('artifactTarget', row.artifact) : row.target,
-                        basis.status(row, tt(`tool.${row.status}`)),
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                      actions={
-                        changed && onOpenCall ? (
-                          <RowAction step={label} onClick={() => onOpenCall(row.id)}>
-                            {to('changed', { count: changed })}
-                          </RowAction>
-                        ) : undefined
-                      }
-                      onOpen={() => {
-                        const ref = row.resultRef;
-                        if (ref?.startsWith('result_') && toolBody?.of(ref) === 'kept')
-                          toolBody.load(ref);
-                      }}
-                    >
-                      <div className={cn(size.type.body, 'empty:hidden pb-1.5')}>
-                        {basis.detail(row)}
-                      </div>
-                      <ExecutionToolGroup
-                        tools={[row]}
-                        activityState={activityState(row.active)}
-                        ownBasis={false}
-                        onOpenArtifact={onOpenArtifact}
-                        defaultOpenIds={[row.id]}
-                        body={toolBody}
-                      />
-                    </StepDetails>
-                  )}
-                  <Sources sources={row.sources} />
-                </ThinkingStep>
-              );
-            }
-            // A team role's row says its own state once, by its execution, and keeps its failure.
-            const rowPresence = presenceOf(row.status, row.id);
-            const state = rowPresence ? tp(rowPresence.labelKey) : row.status;
-            const rowDetail = rowPresence?.detailKey ? tp(rowPresence.detailKey) : undefined;
-            const rowKind = rowPresence?.kind;
-            const target = `execution:${row.id}` as const;
-            const error = projection.executions[row.id]?.error;
-            const mark =
-              saidBeside && rowPresence ? <PresenceMark presence={rowPresence} /> : undefined;
-            return (
-              <div key={`agent:${row.id}`} data-chat-part={`role:${row.id}`}>
-                <ThinkingStep
-                  icon={rowKind && ENDED_SHORT.has(rowKind) ? 'x' : 'users'}
-                  label={row.label}
-                  status={row.active ? 'active' : 'complete'}
-                  isLast={last}
-                  className="turn-process-row"
-                >
-                  {row.tools.length ? (
-                    <StepDetails
-                      step={row.label}
-                      description={state}
-                      detail={rowDetail}
-                      target={target}
-                      mark={mark}
-                    >
-                      <ExecutionToolGroup
-                        tools={row.tools}
-                        activityState={activityState(row.active, row.status, row.id)}
-                        onOpenArtifact={onOpenArtifact}
-                        callChanges={callChanges}
-                        onOpenCall={onOpenCall}
-                        body={toolBody}
-                      />
-                    </StepDetails>
-                  ) : (
-                    <span
-                      className={cn(
-                        size.type.body,
-                        'text-muted-foreground',
-                        mark && 'inline-flex items-center gap-1',
-                      )}
-                    >
-                      {mark ?? <span data-presence-label={target}>{state}</span>}
-                      {mark ? rowDetail : rowDetail ? ` · ${rowDetail}` : null}
-                    </span>
-                  )}
-                  {error ? (
-                    <FailureNotice message={error} cancelled={rowKind === 'cancelled'} />
-                  ) : null}
-                  <Sources sources={row.sources} />
-                </ThinkingStep>
+          <div className="ml-2 border-l border-border pl-2">
+            {rows.map((row, index) => step(row, index === rows.length - 1))}
+          </div>
+          <div className="mt-1 pl-4 text-caption text-muted-foreground">
+            {requests.length ? (
+              <CompactStep
+                label={t('requests', { count: requests.length })}
+                icon="brain"
+                active={!!activeRequest}
+                status={activeRequest ? modelDescription(activeRequest) : undefined}
+                last
+                actions={trace}
+              >
+                {() => (
+                  <>
+                    {permission}
+                    {requests.map((row, index) => step(row, index === requests.length - 1))}
+                  </>
+                )}
+              </CompactStep>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                {permission}
+                {trace}
               </div>
-            );
-          })}
+            )}
+          </div>
           {children ? (
             <div className="flex flex-col gap-2 px-2 pt-1 text-caption">{children}</div>
           ) : null}

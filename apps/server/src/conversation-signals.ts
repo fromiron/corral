@@ -1,5 +1,7 @@
 import type {
   Clock,
+  CollaborationStatus,
+  CompletionRef,
   RunCompletionFact,
   RunCompletionPage,
   RunNotificationMode,
@@ -18,13 +20,13 @@ import {
 } from '@corral/core';
 import { type Db, publishedWorkSessions } from '@corral/storage-sqlite';
 
-const terminal = `e.type='run.state_changed' AND json_extract(e.event_json,'$.payload.to') IN ('succeeded','failed')
-  AND coalesce(json_extract(r.snapshot_json,'$.aside'),0)=0`;
-const terminalTime = "strftime('%Y-%m-%dT%H:%M:%fZ',json_extract(e.event_json,'$.recordedAt'))";
 const listedSession =
   's.archived_at IS NULL AND s.project_id IN (SELECT id FROM projects WHERE archived_at IS NULL AND deleted_at IS NULL)';
-const fromRuns = `FROM run_events e JOIN runs r ON r.id=e.run_id JOIN ${publishedWorkSessions} s ON s.id=r.session_id AND ${listedSession}`;
-interface ReadRow extends Omit<SessionReadState, 'unread'> {
+const fromCompletions = `FROM conversation_completions e JOIN ${publishedWorkSessions} s ON s.id=e.session_id AND ${listedSession}`;
+interface ReadRow extends Omit<SessionReadState, 'unread' | 'latestRoundId' | 'seenRoundId'> {
+  result: CollaborationStatus | null;
+  seenRoundId: string | null;
+  latestRoundId: string | null;
   revision: number;
   sessionId: string;
   unread: number;
@@ -33,7 +35,13 @@ interface ReadRow extends Omit<SessionReadState, 'unread'> {
 export class ConversationSignals {
   private readonly db: Db;
   private readonly clock: Clock;
-  constructor(db: Db, clock: Clock) {
+  private readonly activeCollaboration: (id: string) => 'running' | 'cancelling' | undefined;
+  constructor(
+    db: Db,
+    clock: Clock,
+    activeCollaboration: (id: string) => 'running' | 'cancelling' | undefined,
+  ) {
+    this.activeCollaboration = activeCollaboration;
     this.db = db;
     this.clock = clock;
   }
@@ -48,7 +56,12 @@ export class ConversationSignals {
   }
 
   navigation(): SessionNavigation[] {
-    const seen = new Map(this.rows(null, null, true).map((s) => [s.sessionId, s.readState]));
+    const seen = new Map(
+      this.rows(null, null, true).map(({ sessionId, revision: _revision, ...signals }) => [
+        sessionId,
+        signals,
+      ]),
+    );
     type Row = SessionLocation & {
       revision: number;
       title: string;
@@ -93,7 +106,7 @@ export class ConversationSignals {
           ...(triage ? { triage: JSON.parse(triage) } : {}),
           queued: running.includes(null),
           started: running.filter((id) => id !== null),
-          readState: seen.get(row.sessionId),
+          ...seen.get(row.sessionId),
         };
       },
     );
@@ -110,34 +123,56 @@ export class ConversationSignals {
     const rows = this.db
       .prepare<string[], ReadRow>(`
       SELECT s.id AS sessionId,s.revision,v.opened_at AS openedAt,seen.run_id AS seenRunId,last.run_id AS latestRunId,
-        coalesce(last.rowid,0)>coalesce(v.through_event,0) AS unread
+        seen.round_id AS seenRoundId,last.round_id AS latestRoundId,
+        coalesce(last.position,0)>coalesce(v.through_event,0) AS unread,
+        CASE WHEN json_extract(s.meeting_json,'$.rounds[#-1].kind')='synthesis' THEN
+          CASE WHEN json_extract(s.meeting_json,'$.rounds[#-1].stoppedAt') IS NOT NULL OR EXISTS (
+              SELECT 1 FROM meeting_budgets b WHERE b.session_id=s.id
+              AND b.message_id=json_extract(s.meeting_json,'$.rounds[#-1].basedOnRoundId')
+              AND json_extract(b.state,'$.stop') IS NOT NULL
+            ) THEN 'cancelled'
+            WHEN json_extract(s.meeting_json,'$.rounds[#-1].answers[0].state')='refused' THEN 'failed'
+            WHEN json_type(s.meeting_json,'$.rounds[#-1].completion')='null' THEN 'interrupted'
+            ELSE json_extract(s.meeting_json,'$.rounds[#-1].completion.outcome') END
+        END AS result
       FROM ${publishedWorkSessions} s LEFT JOIN session_visits v ON v.session_id=s.id
-      LEFT JOIN run_events seen ON seen.rowid=v.through_event
-      LEFT JOIN run_events last ON last.rowid=(SELECT max(e.rowid) FROM runs r
-        JOIN run_events e ON e.run_id=r.id WHERE r.session_id=s.id AND ${terminal})
+      LEFT JOIN conversation_completions seen ON seen.position=v.through_event AND seen.session_id=s.id
+      LEFT JOIN conversation_completions last ON last.position=(
+        SELECT max(position) FROM conversation_completions WHERE session_id=s.id)
       WHERE ${scope} ${active} ORDER BY s.id`)
       .all(...(value ? [value] : []));
-    return rows.map(({ sessionId, revision, unread, ...rest }) => ({
-      sessionId,
-      revision,
-      readState: { ...rest, unread: !!unread },
-    }));
+    return rows.map(
+      ({ sessionId, revision, unread, result, seenRoundId, latestRoundId, ...rest }) => {
+        const collaborationStatus = this.activeCollaboration(sessionId) ?? result;
+        return {
+          sessionId,
+          revision,
+          ...(collaborationStatus ? { collaborationStatus } : {}),
+          readState: {
+            ...rest,
+            ...(seenRoundId ? { seenRoundId } : {}),
+            ...(latestRoundId ? { latestRoundId } : {}),
+            unread: !!unread,
+          },
+        };
+      },
+    );
   }
 
-  private completionPosition(id: string, runId: string) {
+  private completionPosition(id: string, ref: CompletionRef) {
+    const run = typeof ref === 'string';
     return this.db
       .prepare<[string, string], { position: number }>(`
-        SELECT e.rowid AS position FROM runs r JOIN run_events e ON e.run_id=r.id
-        WHERE r.session_id=? AND r.id=? AND ${terminal} ORDER BY e.rowid DESC LIMIT 1`)
-      .get(id, runId);
+        SELECT position FROM conversation_completions WHERE session_id=? AND ${run ? 'run_id' : 'round_id'}=?
+        ORDER BY position DESC LIMIT 1`)
+      .get(id, run ? ref : ref.roundId);
   }
 
-  open(id: string, throughRunId: string | null) {
+  open(id: string, through: CompletionRef | null) {
     return this.db.transaction(() => {
       if (!this.db.prepare(`SELECT 1 FROM ${publishedWorkSessions} WHERE id=?`).get(id))
         return null;
-      const event =
-        throughRunId === null ? { position: 0 } : this.completionPosition(id, throughRunId);
+      const event = through === null ? { position: 0 } : this.completionPosition(id, through);
       if (!event) return null;
       this.db
         .prepare(`INSERT INTO session_visits(session_id,opened_at,through_event) VALUES(?,?,?)
@@ -148,14 +183,13 @@ export class ConversationSignals {
     })();
   }
 
-  markUnread(id: string, throughRunId: string) {
+  markUnread(id: string, through: CompletionRef) {
     return this.db.transaction(() => {
-      const event = this.completionPosition(id, throughRunId);
+      const event = this.completionPosition(id, through);
       if (!event) return null;
       this.db
         .prepare(`UPDATE session_visits SET through_event=min(through_event, coalesce((
-        SELECT max(e.rowid) FROM runs r JOIN run_events e ON e.run_id=r.id
-        WHERE r.session_id=? AND e.rowid<? AND ${terminal}), 0)) WHERE session_id=?`)
+        SELECT max(position) FROM conversation_completions WHERE session_id=? AND position<?), 0)) WHERE session_id=?`)
         .run(id, event.position, id);
       return this.rows(null, id)[0]?.readState ?? null;
     })();
@@ -163,13 +197,13 @@ export class ConversationSignals {
 
   private latest(): CompletionBoundary {
     const latest = this.db
-      .prepare<[], { at: string }>(`SELECT ${terminalTime} AS at ${fromRuns} WHERE ${terminal}
-      ORDER BY ${terminalTime} DESC LIMIT 1`)
+      .prepare<[], { at: string }>(`SELECT e.at ${fromCompletions} ORDER BY e.at DESC LIMIT 1`)
       .get();
     if (!latest) return emptyCompletionBoundary;
     const ties = this.db
-      .prepare<[string], { id: string }>(`SELECT e.event_id AS id ${fromRuns}
-      WHERE ${terminal} AND ${terminalTime}=? ORDER BY e.event_id`)
+      .prepare<[string], { id: string }>(
+        `SELECT e.event_id AS id ${fromCompletions} WHERE e.at=? ORDER BY e.event_id`,
+      )
       .all(latest.at);
     return { at: latest.at, ids: ties.map((e) => e.id) };
   }
@@ -210,16 +244,27 @@ export class ConversationSignals {
       const cursor = encodeCompletionCursor(end);
       if (mode === 'off' || after === undefined || !end.at) return { mode, cursor, facts: [] };
       const rows = this.db
-        .prepare<[string], RunCompletionFact & { id: string; at: string }>(`
-        SELECT r.session_id AS sessionId,r.id AS runId,json_extract(e.event_json,'$.payload.to') AS outcome,
-          e.event_id AS id,${terminalTime} AS at ${fromRuns}
-        WHERE ${terminal} AND ${terminalTime}>=?
-        ORDER BY ${terminalTime},e.rowid`)
+        .prepare<
+          [string],
+          {
+            sessionId: string;
+            runId: string | null;
+            roundId: string | null;
+            outcome: RunCompletionFact['outcome'];
+            id: string;
+            at: string;
+          }
+        >(`
+        SELECT e.session_id AS sessionId,e.run_id AS runId,e.round_id AS roundId,e.outcome,e.event_id AS id,e.at
+        ${fromCompletions} WHERE e.at>=? ORDER BY e.at,e.position`)
         .all(start.at ?? '');
       const known = new Set(start.ids);
-      const facts = rows.flatMap(({ at, id, ...fact }) =>
-        at === start.at && known.has(id) ? [] : [fact],
-      );
+      const facts: RunCompletionFact[] = [];
+      for (const { at, id, sessionId, runId, roundId, outcome } of rows) {
+        if (at === start.at && known.has(id)) continue;
+        if (runId) facts.push({ sessionId, runId, outcome });
+        else if (roundId) facts.push({ sessionId, runId: null, roundId, outcome: 'failed' });
+      }
       return { mode, cursor, facts };
     })();
   }

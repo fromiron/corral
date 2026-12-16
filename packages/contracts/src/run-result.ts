@@ -155,6 +155,7 @@ export interface BundlePoint {
   target: 'working_copy' | 'original';
 }
 export interface SessionResultReview {
+  guideFiles?: number | null;
   check: {
     verificationId: string;
     name: string;

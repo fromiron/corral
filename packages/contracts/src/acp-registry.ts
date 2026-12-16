@@ -109,6 +109,15 @@ export const ExternalAgentConfig = z
   });
 export type ExternalAgentConfig = z.infer<typeof ExternalAgentConfig>;
 
+export const isAcpReasoningCategory = (category: unknown) =>
+  category === 'thought_level' || category === 'thinking';
+
+export const isAcpModelOption = (option: { id: string; category?: unknown }) =>
+  option.category === 'model' || (option.id === 'model' && option.category == null);
+
+export const isAcpReadOnlyMode = (id: string) =>
+  ['read-only', 'readonly', 'read_only'].includes(id.toLowerCase());
+
 export const AcpConfigOption = z.strictObject({
   id: acpId,
   name: acpText,

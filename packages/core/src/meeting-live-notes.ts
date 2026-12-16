@@ -28,6 +28,8 @@ export interface MeetingNotesRequest {
   roundId: string;
   mode: 'mock' | 'live';
   modelProfile: string;
+  externalAgent?: MeetingConfig['secretary']['externalAgent'];
+  reasoning?: MeetingConfig['secretary']['reasoning'];
   systemPrompt: string;
   content: string;
   answers: { roundId: string; participantId: string; name: string; text: string }[];
@@ -104,7 +106,9 @@ export function liveNotesRequest(input: {
   const target = rounds.at(-1)!;
   const nameOf = (participantId: string) =>
     config.participants.find((p) => p.participantId === participantId)?.name ?? participantId;
-  const shown = rounds.filter((round) => !sealedBlindRound(round)).slice(-(EARLIER_ROUNDS + 1));
+  const shown = rounds
+    .filter((round) => !round.collaboration && !sealedBlindRound(round))
+    .slice(-(EARLIER_ROUNDS + 1));
   const newest = shown.filter(
     (round) =>
       round === target || (round.kind !== 'secretary' && !input.coveredRoundIds.has(round.roundId)),
@@ -148,6 +152,8 @@ export function liveNotesRequest(input: {
     roundId: target.roundId,
     mode: target.mode ?? 'mock',
     modelProfile: config.secretary.modelProfile,
+    ...(config.secretary.externalAgent ? { externalAgent: config.secretary.externalAgent } : {}),
+    ...(config.secretary.reasoning ? { reasoning: config.secretary.reasoning } : {}),
     systemPrompt: `${SECRETARY_LIVE_NOTES_INSTRUCTIONS}${config.secretary.prompt ? `\n\n${config.secretary.prompt}` : ''}`,
     content,
     answers,

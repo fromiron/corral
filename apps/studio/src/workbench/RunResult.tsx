@@ -92,6 +92,7 @@ export function RunResult({
   sessionId,
   runId,
   held,
+  latest,
   runNumber,
   onOpenBrief,
   onOpenPanel,
@@ -102,8 +103,9 @@ export function RunResult({
   sessionId: string;
   runId: string;
   held: boolean;
+  latest: boolean;
   runNumber?: RunNumber | undefined;
-  onOpenBrief: (criterion?: number) => void;
+  onOpenBrief: (criterion?: number | 'guide') => void;
   onOpenPanel: (panel: Extract<SessionPanel, 'checks' | 'changes'>) => void;
   onOpenChanges: (review: ReviewSearch) => void;
   onInspect?: () => void;
@@ -137,6 +139,7 @@ export function RunResult({
       </div>
     ) : null;
   const { verdict } = bundle;
+  const guideFiles = latest && briefed ? (bundle.sessionReview?.guideFiles ?? null) : null;
   const coverage = checkCoverage(bundle);
   const quietInterruption =
     verdict?.runStatus === 'interrupted' &&
@@ -205,9 +208,20 @@ export function RunResult({
             {traceLabel('inspectFailure')}
           </Button>
         ) : null}
+        {guideFiles !== null ? (
+          <Button
+            size="compact"
+            variant="ghost"
+            data-testid="run-result-brief"
+            onClick={() => onOpenBrief('guide')}
+          >
+            <PanelRight aria-hidden />
+            {t(bundle.source === 'pr_review' ? 'guidePr' : 'guideSession', { count: guideFiles })}
+          </Button>
+        ) : null}
         {open ? (
           <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1">
-            {briefed ? (
+            {briefed && guideFiles === null ? (
               <button
                 type="button"
                 data-testid="run-result-brief"

@@ -7,7 +7,7 @@ import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
 import en from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { templateForWorkspace } from '../../src/demo/templates.ts';
-import { expect, type Harness, test } from '../server/harness.ts';
+import { expect, type Harness, loadTools, test } from '../server/harness.ts';
 import {
   activityBar,
   activityLine,
@@ -238,7 +238,8 @@ function teamResponses(children: Promise<void>) {
     if (!lead && !all.includes('Read the session store') && !all.includes('Draft the fix'))
       return fauxAssistantMessage('Fix the slow login');
     if (lead) {
-      if (!results.length)
+      if (!results.length) return loadTools('spawn_subagents', 'await_tasks');
+      if (results.length === 1)
         return fauxAssistantMessage(
           [
             fauxToolCall('spawn_subagents', {
@@ -262,7 +263,7 @@ function teamResponses(children: Promise<void>) {
       } catch {
         taskIds = [];
       }
-      if (results.length === 1)
+      if (results.length === 2)
         return fauxAssistantMessage([fauxToolCall('await_tasks', { taskIds })], {
           stopReason: 'toolUse',
         });
@@ -334,6 +335,10 @@ test('② a team: the bar names no role whose row is on screen, and joins from i
       .toBeGreaterThanOrEqual(3);
     await waitForStill(page);
     await noDuplicates(page, 'team');
+    const snapshot = page.locator('[data-run-snapshot-row]');
+    const workingMark = snapshot.getByRole('img', { name: 'Working', exact: true });
+    await expect(workingMark).toBeVisible();
+    await expect(snapshot).not.toContainText('Working');
     // The work log open, its role rows say what each role waits for beside its state; the
     // line does not say it again (presence.md "한 화면에 한 번").
     const head = page.locator('[data-chat-part="head"] button[aria-expanded]').last();
@@ -406,6 +411,7 @@ test('② a team: the bar names no role whose row is on screen, and joins from i
     for (const [label, { count }] of Object.entries(open))
       expect.soft(count, `${label} on screen ${count} times`).toBe(1);
     await noDuplicates(page, 'panel open, rows away');
+    await expect(workingMark).toBeVisible();
     // A working role's spinner says it works: the bar writes the word once, not once a row.
     // (The run's work flow beside the conversation has a card for each role, with its own state.)
     const working = await writtenInBar(page, 'Working');
@@ -1175,6 +1181,7 @@ test('⑩ open, the work plan keeps its height as its steps go from waiting to w
   ];
   // Each request writes the plan's next state, then the next request is held until it is let go.
   corral.fake?.setResponses([
+    loadTools('update_plan'),
     ...states.map(([look, fix], index) => async () => {
       if (index > 0) {
         gates[index - 1]?.reach();

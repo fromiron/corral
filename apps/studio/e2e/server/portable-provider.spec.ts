@@ -104,9 +104,12 @@ test('imports a transcript and opens its handoff and source on a narrow screen',
     .getByRole('region', { name: 'Run #1' })
     .getByRole('button', { name: 'Run #1', exact: true })
     .click();
-  await expect(page.getByRole('region', { name: 'Provider Handoff' })).toContainText(
-    '2 messages included',
-  );
+  await page.getByRole('tab', { name: 'Overview', exact: true }).click();
+  const overview = page.getByRole('tabpanel', { name: 'Overview', exact: true });
+  const record = overview.getByRole('region', { name: 'Provider Handoff' });
+  await expect(record).toContainText('2 messages included');
+  await record.getByText('Read carried text').press('Enter');
+  await expect(record.locator('pre')).toContainText('Earlier CLI reply');
   expect(branchPointRequests).toBe(0);
   expect(corral.errors).toEqual([]);
 });

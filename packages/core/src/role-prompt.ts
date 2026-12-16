@@ -1,5 +1,6 @@
-export const ROLE_RULES =
-  'Use only the task and inputs you were given, keep exact artifact versions and evidence references, and submit with submit_result. Do not hide tool failures or missing evidence.';
+import { ROLE_RULES } from '@corral/contracts';
+
+export { ROLE_RULES };
 
 /** Single-prompt roles carry their duty before the common rules. */
 export const rolePrompt = (duty: string) => `${duty} ${ROLE_RULES}`;

@@ -27,7 +27,7 @@ import { CheckpointPanel } from './CheckpointPanel.tsx';
 import type { AttachmentCapture } from './context/bridge.ts';
 import { GitPanel } from './GitPanel.tsx';
 import { PaddockSetupStatus, setupWord } from './PaddockSetupStatus.tsx';
-import { PullRequestRow } from './PullRequestRow.tsx';
+import { PullRequestRow, useFetchLatest } from './PullRequestRow.tsx';
 import type { ReviewSearch } from './panels/routes.ts';
 import { ReviewSetup } from './ReviewSetup.tsx';
 import { readWorkspaceAgain, WORKSPACE_CHANGED } from './workspaceEvents.ts';
@@ -310,6 +310,11 @@ export function SessionChangesPanel({
     setPointsOf(session.sessionId);
     setSourcePoints(null);
   }
+  const onCopyChanged = () => {
+    setRefreshTick((count) => count + 1);
+    copy.reread(true);
+  };
+  const latestPr = useFetchLatest(session.sessionId, onCopyChanged);
   const childCopyChanged = refreshTick ? `${copyChanged ?? ''}\n${refreshTick}` : copyChanged;
   const choose = (next: ChangesView) => {
     setView(next);
@@ -435,10 +440,8 @@ export function SessionChangesPanel({
           setRevealBranch((count) => count + 1);
           choose('git');
         }}
-        onChanged={() => {
-          setRefreshTick((count) => count + 1);
-          copy.reread(true);
-        }}
+        latest={latestPr}
+        onChanged={onCopyChanged}
       />
       {failed ? (
         <div className="flex shrink-0 flex-col items-start gap-2 p-3">
@@ -482,6 +485,7 @@ export function SessionChangesPanel({
             session={session}
             shown={visible && shown === 'brief'}
             copyChanged={childCopyChanged}
+            prRefresh={latestPr.offered && session.reviewPrOrigin ? latestPr : undefined}
           />
         ) : null}
       </TabPanel>

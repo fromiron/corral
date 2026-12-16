@@ -362,7 +362,7 @@ test.describe('single conversation results', () => {
     try {
       corral.fake?.replyText('No changes required.');
       await corral.open('/');
-      const sessionId = await page.evaluate(async (path) => {
+      const { sessionId, bindingId } = await page.evaluate(async (path) => {
         const { csrfToken } = await (await fetch('/api/v1/session')).json();
         const send = async (route: string, body: unknown, method = 'POST') => {
           const response = await fetch('/api/v1' + route, {
@@ -373,7 +373,7 @@ test.describe('single conversation results', () => {
           if (!response.ok) throw new Error(`fixture ${route}: ${response.status}`);
           return response.json();
         };
-        await send('/projects/default/workspace', { path }, 'PUT');
+        const { binding } = await send('/projects/default/workspace', { path }, 'PUT');
         const { session } = await send('/sessions', { projectId: 'default', title: 'Review' });
         await send(`/sessions/${session.sessionId}/worktree`, {});
         await send('/runs/auto', {
@@ -385,10 +385,21 @@ test.describe('single conversation results', () => {
           team: 'none',
           mode: 'live',
         });
-        return session.sessionId;
+        return { sessionId: session.sessionId, bindingId: binding.bindingId };
       }, original);
+      writeFileSync(
+        join(`${corral.workspace}-worktrees`, bindingId, sessionId, 'README.md'),
+        'Review these notes.\n',
+      );
       await page.goto(`${corral.server.url}/sessions/${sessionId}`);
       const result = page.getByTestId('chat-timeline').getByTestId('run-result');
+      const brief = result.getByRole('button', {
+        name: 'AI review guide · All changes (1)',
+        exact: true,
+      });
+      await expect(brief).toBeVisible();
+      expect(corral.fake?.seen.hostRequests).toHaveLength(0);
+      await expect(result.getByTestId('run-result-line')).toHaveAttribute('aria-expanded', 'false');
       await result.getByTestId('run-result-line').click();
       const composer = requestBox(page);
       const draft = 'Keep this draft while inspecting the result.';
@@ -400,9 +411,13 @@ test.describe('single conversation results', () => {
       await page.getByRole('banner').getByRole('button', { name: 'Chat', exact: true }).click();
       await expect(composer).toHaveValue(draft);
       await page.setViewportSize({ width: 720, height: 800 });
-      const brief = result.getByRole('button', { name: 'Open Brief', exact: true });
-      await brief.click();
+      await brief.press('Enter');
       await expect(page.getByTestId('proof-brief')).toBeVisible();
+      await expect(
+        page.getByRole('heading', { name: 'AI review guide', exact: true }),
+      ).toBeFocused();
+      await expect(page.getByRole('button', { name: 'Generate review guide' })).toBeEnabled();
+      expect(corral.fake?.seen.hostRequests).toHaveLength(0);
       await expect(page.getByRole('link', { name: 'Back to comparison' })).toHaveCount(0);
       await page.keyboard.press('Escape');
       await expect(page.getByTestId('proof-brief')).toBeHidden();

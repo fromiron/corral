@@ -422,6 +422,49 @@ describe('direct folder file access', () => {
     }
   });
 
+  it.each([true, false])(
+    'keeps manifests and sibling folders discoverable in a large chat folder (git=%s)',
+    async (git) => {
+      const s = await directFolder(false, git);
+      try {
+        const path = 'app';
+        const app = join(s.root, path);
+        for (const dir of ['output', 'reports']) {
+          mkdirSync(join(app, dir), { recursive: true });
+          for (let i = 0; i < 501; i++) writeFileSync(join(app, dir, String(i)), 'generated');
+        }
+        mkdirSync(join(app, 'packages', 'adapter'), { recursive: true });
+        writeFileSync(join(app, 'package.json'), '{"workspaces":["packages/*"]}');
+        writeFileSync(join(app, 'packages', 'adapter', 'package.json'), '{"@example/pi":"1.2.3"}');
+
+        const listed = await s.call('list_files', { path });
+        expect(listed.truncated).toBe(true);
+        const paths = filePaths(listed);
+        expect(paths).toHaveLength(500);
+        expect(paths[0]).toBe('app/package.json');
+        expect(paths.some((item) => item.startsWith('app/output/'))).toBe(true);
+        expect(paths.some((item) => item.startsWith('app/reports/'))).toBe(true);
+        const miss = await s.call('list_files', { path, query: '"pi"' });
+        expect(miss).toMatchObject({
+          files: [],
+          truncated: true,
+          samplePaths: paths.slice(0, 8),
+        });
+        expect(JSON.stringify(miss)).not.toContain('1.2.3');
+        const staleName = await s.call('list_files', { path, query: '@old-scope/adapter' });
+        expect(staleName).toMatchObject({ files: [], truncated: true });
+        expect((staleName.samplePaths as string[])[0]).toBe('app/packages/adapter/package.json');
+        const found = await s.call('list_files', { path, query: 'pi' });
+        expect(found.truncated).toBe(true);
+        expect(filePaths(found)).toEqual(['app/packages/adapter/package.json']);
+        expect(found).not.toHaveProperty('samplePaths');
+      } finally {
+        await s.service.dispose();
+        s.db.close();
+      }
+    },
+  );
+
   it('lists, reads and searches the linked folder and refuses paths that leave it', async () => {
     const s = await directFolder();
     try {
@@ -439,7 +482,9 @@ describe('direct folder file access', () => {
       expect(await s.call('read_file', { path: 'a.txt' })).toMatchObject({ text: 'needle\n' });
       const found = await s.call('list_files', { query: 'needle' });
       expect(found.files).toEqual([{ path: 'a.txt', bytes: 7, match: { line: 1, offset: 0 } }]);
-      expect((await s.call('list_files', { query: 'secret' })).files).toEqual([]);
+      const miss = await s.call('list_files', { query: 'secret' });
+      expect(miss.files).toEqual([]);
+      expect(miss.samplePaths).toEqual(filePaths(listed));
       const folderName = s.root.split('/').at(-1) ?? 'missing';
       for (const path of ['../secret.txt', '/etc/passwd', 'outside/secret.txt', 'linked.txt']) {
         await expect(s.call('read_file', { path })).rejects.toMatchObject({

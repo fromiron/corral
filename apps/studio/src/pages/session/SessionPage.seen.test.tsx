@@ -147,6 +147,52 @@ it('marks a foreground meeting opened and reads a participant Run when its answe
   expect((await seen(world))?.openedAt).toBeNull();
 });
 
+it('counts the meeting outcome once in demo memory even after a failed verification', async () => {
+  const world = await createShellWorld({ holds: () => false });
+  const { repository, workspaces } = world.services;
+  const result = await repository.createSession({
+    projectId: world.projectId,
+    title: 'Meeting',
+    meeting: {
+      version: 1,
+      participants: [
+        { participantId: 'first', name: 'First', modelProfile: 'model-a', prompt: '' },
+        { participantId: 'second', name: 'Second', modelProfile: 'model-b', prompt: '' },
+      ],
+      secretary: { modelProfile: 'model-a' },
+    },
+  });
+  if (!result.ok) throw new Error(result.message);
+  const { sessionId } = result.session;
+  let id = 0;
+  const meetings = new MeetingService({
+    repository,
+    transport: world.transport,
+    clock: new FakeClock(),
+    newRoundId: () => `round_${++id}`,
+    random: () => 0,
+  });
+  await workspaces!.setRunNotificationMode('sound', 0);
+  const start = await workspaces!.runCompletions();
+  await meetings.send(sessionId, {
+    kind: 'message',
+    mode: 'mock',
+    commandId: 'joint',
+    text: 'Review.',
+    collaboration: 'verify',
+  });
+  await meetings.idle(sessionId);
+  const answer = (await meetings.view(sessionId))!.rounds.at(-1)!.answers[0]!;
+  expect(answer.status).toBe('failed');
+  expect((await workspaces!.runCompletions(start.cursor)).facts).toEqual([
+    { sessionId, runId: answer.runId, outcome: 'failed' },
+  ]);
+  expect(await repository.getSession(sessionId)).toMatchObject({
+    collaborationStatus: 'failed',
+    readState: { latestRunId: answer.runId, unread: true },
+  });
+});
+
 it('answers the desktop and web completion contract in demo memory and keeps the sidebar watermark separate from polling', async () => {
   const world = await createShellWorld({ holds: () => false }),
     api = world.services.workspaces!;

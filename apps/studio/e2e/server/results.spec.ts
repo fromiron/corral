@@ -95,7 +95,10 @@ test('a completed run explains failed file steps and opens their reasons', async
   const summaryFailures = page.locator('[data-trace-failures]:visible');
   const firstFailure = summaryFailures.getByRole('button', { name: 'Inspect first failed call' });
   const failureText = `Completed · ${failedCalls.length} unresolved tool failures`;
-  await expect(summaryFailures).toContainText(failureText);
+  await expect(
+    page.locator('[data-run-snapshot-row]').getByRole('img', { name: 'Completed', exact: true }),
+  ).toBeVisible();
+  await expect(summaryFailures).toContainText(`${failedCalls.length} unresolved tool failures`);
   await expect(page.getByTestId('trace-context')).not.toBeVisible();
   await firstFailure.press('Enter');
   const callDetail = page.getByTestId('trace-call');
@@ -105,7 +108,7 @@ test('a completed run explains failed file steps and opens their reasons', async
   expect(failedCalls.map((item) => item.toolCallId)).toContain(callId);
   await page.getByRole('button', { name: 'Close details', exact: true }).click();
   await expect(firstFailure).toBeFocused();
-  await page.getByRole('button', { name: 'Open trace', exact: true }).click();
+  await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
   await expect(summaryFailures).toContainText(failureText);
   await expect(page.getByTestId('trace-context')).toBeVisible();
   await firstFailure.click();
@@ -340,7 +343,7 @@ async function finishedRun(page: Page, corral: { open(path?: string): Promise<vo
   await corral.open(`/runs/${runId}`);
   // Beside the conversation the record does not say the run's state; the conversation does.
   await expect(lastRunSucceeded(page)).toBeVisible({ timeout: 15_000 });
-  await page.getByRole('button', { name: 'Open trace', exact: true }).click();
+  await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
   await openResult(page);
 }
 

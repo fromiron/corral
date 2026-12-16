@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Locator, Page } from '@playwright/test';
-import { expect, test } from '../server/harness.ts';
+import { expect, loadTools, test } from '../server/harness.ts';
 import { newConversation, requestBox } from '../workbench.ts';
 import { createProbe, type ShiftResult, shiftedByResultLine, waitForStill } from './probe.ts';
 
@@ -149,6 +149,7 @@ test('the meta line says what became of each message and moves nothing', async (
     });
   const reply = 'Reading the store one file at a time.';
   corral.fake?.setResponses([
+    loadTools('update_plan'),
     async () => {
       first.reach();
       await first.opened;
@@ -401,6 +402,7 @@ test('a page opened again while the run goes follows the instruction to its end'
     return run ? corral.server.coordinator.getSnapshot(run.runId).projection : null;
   };
   corral.fake?.setResponses([
+    loadTools('update_plan'),
     async () => {
       first.reach();
       await first.opened;

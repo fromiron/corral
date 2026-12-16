@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-13T06:14:34.661Z",
+  "generatedAt": "2026-12-14T09:27:50.184Z",
   "node": "v26.14.0",
   "packageManager": "pnpm@12.26.0",
   "note": "Registry facts for pinned direct dependencies. Compatibility evidence is the CI gate result, not this file.",
@@ -65,10 +65,10 @@
     },
     {
       "name": "@earendil-works/pi-agent-core",
-      "version": "1.9.0",
+      "version": "1.10.0",
       "license": "MIT",
-      "integrity": "sha512-VvnINyMEW+vYD94VeoCHbSPd4EEzyG78jV+GQMY/A5vnlJuDP6DnGDa0tekswXJ6c4lQSMOuohq7vqSaXewd/w==",
-      "published": "2026-12-09T21:04:06.985Z",
+      "integrity": "sha512-dxsOeeJIWmTJyWPFvQkfCZcQCLlmqcmRRNnxjzJ6RbgedqqPqs1XfxyXgKd1zllgk7oXAk54Iw6tFb+1F6GC5g==",
+      "published": "2026-12-11T22:19:54.113Z",
       "repository": "git+https://github.com/earendil-works/pi.git",
       "gitHead": null,
       "engines": {
@@ -83,10 +83,10 @@
     },
     {
       "name": "@earendil-works/pi-ai",
-      "version": "1.9.0",
+      "version": "1.10.0",
       "license": "MIT",
-      "integrity": "sha512-9KCbKoXv6a79bButLXfH0qShNkpVo1H4HSJYt2vd1jTvi8UZUb9TpCozy9kydn+JbAKW2e6QJ5LCF0veyPzdqQ==",
-      "published": "2026-12-09T21:05:20.602Z",
+      "integrity": "sha512-hLqgzg3X5kNHgNAHo38LX/er0U3nDpsoO/bWRpGu79LcHzXv95oN1kuGx3xJBBIOu4TdEWhbZ0os2Bz7DEon8g==",
+      "published": "2026-12-11T22:19:59.734Z",
       "repository": "git+https://github.com/earendil-works/pi.git",
       "gitHead": null,
       "engines": {
@@ -104,10 +104,10 @@
     },
     {
       "name": "@earendil-works/pi-coding-agent",
-      "version": "1.9.0",
+      "version": "1.10.0",
       "license": "MIT",
-      "integrity": "sha512-ktE3RzkYPjKoxJAOU6cthRjE9BtRmEvhEB9LCPCyQBjZfQgflcBLCHV6bf+d+Ng2Rxm5rg+bkYuRkmDcgBH4oA==",
-      "published": "2026-12-09T21:09:27.838Z",
+      "integrity": "sha512-9300XHCA+1ZeRH8QeDhA2JVKhDhRAtyUZ5/goIzDMy0dfmNH+K4/wtLZczrSy10KyULW3c2a6E8XLmHqr6rArg==",
+      "published": "2026-12-11T22:25:19.042Z",
       "repository": "git+https://github.com/earendil-works/pi.git",
       "gitHead": null,
       "engines": {
@@ -121,10 +121,10 @@
     },
     {
       "name": "@earendil-works/pi-mcp",
-      "version": "1.9.0",
+      "version": "1.10.0",
       "license": "MIT",
-      "integrity": "sha512-Y2U33qX398rhvAhB4EokUYlOGTkbq2pNHe7tbIdm1oX6vGQW2D/XE5GcX4E8qZaAexQEe3ZDBTBVLLlqR4JRAw==",
-      "published": "2026-12-09T21:04:40.362Z",
+      "integrity": "sha512-GI0f3pUrA1i2wk3kVlMslHeRwc+euBygW2EiZTWrUxRdRxgVZUSy4Z8sq87YwDpzYnUd0y22Atmm9ZGvzQJyVA==",
+      "published": "2026-12-11T22:20:04.846Z",
       "repository": "git+https://github.com/earendil-works/pi.git",
       "gitHead": null,
       "engines": {
@@ -857,6 +857,23 @@
       "scope": "development",
       "usedBy": [
         "@corral/react"
+      ]
+    },
+    {
+      "name": "ketch-cli",
+      "version": "0.22.1",
+      "license": "MIT",
+      "integrity": "sha512-/hMcbQebMm21iWnINSpAeSdElwjTk2+cJyfXNHps9XVnzP/HSuCJUttnnaXyfac0lzsXvUmVsr3V3CQdL/sSKg==",
+      "published": "2026-12-09T16:39:23.894Z",
+      "repository": "git+https://github.com/1broseidon/ketch.git",
+      "gitHead": "150f931929632e319cdddf2e40d94d6ee3807e2a",
+      "engines": {
+        "node": ">=16"
+      },
+      "peerDependencies": null,
+      "scope": "runtime",
+      "usedBy": [
+        "@corral/server"
       ]
     },
     {

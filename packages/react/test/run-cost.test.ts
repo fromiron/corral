@@ -41,6 +41,31 @@ const snapshot = (profile: string, auth: 'oauth' | 'api_key' | 'mock', modelId =
 });
 
 describe('estimateRunCost', () => {
+  it('does not apply the session profile subscription to a turn run by ACP', () => {
+    const p = projectionWith({
+      mode: 'live',
+      modelProfiles: { a: snapshot('a', 'oauth') },
+      modelCalls: {
+        c: call('c', 'a', null, { inputTokens: 5, outputTokens: 2, cachedInputTokens: 1 }),
+      },
+      usage: {
+        e: {
+          usageId: 'e',
+          kind: 'external_acp',
+          profileId: 'a',
+          attemptNo: 1,
+          inputTokens: 4,
+          outputTokens: 2,
+          totalTokens: 7,
+          costMicros: null,
+          unobserved: ['model_request_payload', 'provider_cost', 'per_call_permits'],
+        },
+      },
+    });
+    expect(attemptCost(p, prices)).toEqual({ basis: 'unknown', usd: null });
+    expect(estimateRunCost(p, prices)).toMatchObject({ unknownCalls: 1, subscriptionCalls: 0 });
+  });
+
   it('prices each API-key call from its own token counts, cache reads at their rate', () => {
     const p = projectionWith({
       modelProfiles: { a: snapshot('a', 'api_key') },

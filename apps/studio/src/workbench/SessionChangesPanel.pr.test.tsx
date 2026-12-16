@@ -319,6 +319,10 @@ it('drafts, pushes with the Git command and opens the PR at the drafted head', a
   );
   await act(async () => f.button('PullRequests.pushAndOpen')?.click());
   await settle();
+  expect(pullRequestDraft).not.toHaveBeenCalled();
+  expect(f.button('PullRequests.dialog.pushAndOpen')?.disabled).toBe(true);
+  expect(document.querySelector<HTMLInputElement>('#pull-request-title')?.disabled).toBe(true);
+  await pick('main');
   const title = document.querySelector<HTMLInputElement>('input[name="pull-request-title"]');
   expect(title?.value).toBe('Fix the login check');
   await act(async () => f.button('PullRequests.dialog.pushAndOpen')?.click());
@@ -347,7 +351,7 @@ it('drafts, pushes with the Git command and opens the PR at the drafted head', a
       blockDigest: 'd'.repeat(64),
     }),
   );
-  expect(pullRequestDraft.mock.calls[0]?.[1]).toMatchObject({ via: 'dialog' });
+  expect(pullRequestDraft.mock.calls[0]?.[1]).toMatchObject({ via: 'dialog', base: 'main' });
   expect(f.pullRequest.mock.calls.at(-1)?.[1]).toBe(true);
   expect(signals[0]?.aborted).toBe(false);
 });
@@ -373,6 +377,7 @@ it('stops the draft when the dialog closes before it arrives', async () => {
   );
   await act(async () => f.button('PullRequests.open')?.click());
   await settle();
+  await pick('main');
   await act(async () => f.button('PullRequests.dialog.cancel')?.click());
   expect(signals[0]?.aborted).toBe(true);
 });
@@ -420,6 +425,7 @@ it('after a lost push response, reads that push back by its ID instead of pushin
   );
   await act(async () => f.button('PullRequests.pushAndOpen')?.click());
   await settle();
+  await pick('main');
   await act(async () => f.button('PullRequests.dialog.pushAndOpen')?.click());
   await settle();
   expect(openPullRequest).not.toHaveBeenCalled();
@@ -527,6 +533,7 @@ async function openWithCaptures(
   );
   await act(async () => f.button('PullRequests.open')?.click());
   await settle();
+  await pick('main');
   const captures = () => document.querySelector<HTMLElement>('[data-pull-request-captures]');
   const checkbox = () =>
     document.querySelector<HTMLElement>('[data-pull-request-captures] [role="checkbox"]');
@@ -788,6 +795,7 @@ it.each([2, 0, null])(
     );
     await act(async () => f.button('PullRequests.open')?.click());
     await settle();
+    await pick('main');
     const comparison = document.querySelector<HTMLElement>('[data-pull-request-comparison]');
     expect(comparison?.textContent).toContain(
       'PullRequests.dialog.compare.sessionRange(eeeeeee,fffffff)',
@@ -1002,6 +1010,7 @@ it('re-drafts against the parent branch picked as the base, and opens the PR int
   );
   await act(async () => f.button('PullRequests.open')?.click());
   await settle();
+  await pick('main');
   const comparison = () =>
     document.querySelector<HTMLElement>('[data-pull-request-comparison]')?.textContent;
   const range = () => document.querySelector<HTMLElement>('[data-pull-request-range]');
@@ -1010,7 +1019,7 @@ it('re-drafts against the parent branch picked as the base, and opens the PR int
   expect(range()?.textContent).toContain('←corral/fix-abc123· aaaaaaa');
   const option = await pick(PARENT);
   expect(option?.textContent).toBe(`${PARENT}PullRequests.dialog.baseParent(Rework sign-in)`);
-  expect(pullRequestDraft.mock.calls.map((call) => call[1].base)).toEqual([undefined, PARENT]);
+  expect(pullRequestDraft.mock.calls.map((call) => call[1].base)).toEqual(['main', PARENT]);
   expect(range()?.querySelector('#pull-request-base')?.textContent).toContain(PARENT);
   expect(document.querySelector('[data-pull-request-inherited]')).toBeNull();
   await act(async () => f.button('PullRequests.dialog.open')?.click());
@@ -1073,14 +1082,11 @@ it('opens only with the draft of the latest base choice, even after switching aw
   );
   await act(async () => f.button('PullRequests.open')?.click());
   await settle();
+  await pick('main');
   expect(f.button('PullRequests.dialog.open')?.disabled).toBe(false);
   await pick(PARENT);
   await pick('main');
-  expect(pullRequestDraft.mock.calls.map((call) => call[1].base)).toEqual([
-    undefined,
-    PARENT,
-    undefined,
-  ]);
+  expect(pullRequestDraft.mock.calls.map((call) => call[1].base)).toEqual(['main', PARENT, 'main']);
   expect(f.button('PullRequests.dialog.open')?.disabled).toBe(true);
   await act(async () => waiting[0]?.());
   await settle();
@@ -1121,6 +1127,7 @@ it('pushes nothing when origin points at another repository than the draft', asy
   );
   await act(async () => f.button('PullRequests.pushAndOpen')?.click());
   await settle();
+  await pick('main');
   await act(async () => f.button('PullRequests.dialog.pushAndOpen')?.click());
   await settle();
   expect(checkPullRequestPush).toHaveBeenCalledTimes(1);
@@ -1149,6 +1156,7 @@ it('does not take an open PR at another head as the outcome of a lost open', asy
   );
   await act(async () => f.button('PullRequests.open')?.click());
   await settle();
+  await pick('main');
   f.pullRequest.mockResolvedValue(open);
   await act(async () => f.button('PullRequests.dialog.open')?.click());
   await settle();
@@ -1174,6 +1182,7 @@ it('does not take an open PR into another base as the outcome of a lost open', a
   );
   await act(async () => f.button('PullRequests.open')?.click());
   await settle();
+  await pick('main');
   f.pullRequest.mockResolvedValue({
     ...open,
     pr: { ...open.pr, baseRefName: 'release' },

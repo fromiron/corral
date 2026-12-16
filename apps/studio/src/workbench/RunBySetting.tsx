@@ -4,12 +4,15 @@ import { useId } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { useExternalAgents } from './automation.ts';
-import { externalCatalogModels, useObservedWords } from './externalModelOptions.ts';
+import {
+  agentReasoning,
+  externalCatalogModels,
+  registryForMissingPreset,
+  useObservedWords,
+} from './externalModelOptions.ts';
 
 export const CORRAL_RUNNER = 'corral';
 const AGENT_DEFAULT = '__agent_default';
-
-const isReasoning = (option: { category: string | null }) => option.category === 'thought_level';
 
 export function RunBySetting({
   role,
@@ -28,7 +31,11 @@ export function RunBySetting({
   const noteId = useId();
   const { automation } = useServices();
   const read = useExternalAgents();
-  const agents = read.value?.agents ?? [];
+  const registered = read.value?.agents ?? [];
+  const agents = registered.filter(
+    (agent) =>
+      agent.agentId === role.externalAgentId || !registryForMissingPreset(agent, registered),
+  );
   if (!automation || (!agents.length && !role.externalAgentId)) return null;
   const selected = agents.find((agent) => agent.agentId === role.externalAgentId);
   const missing = role.externalAgentId && !selected ? role.externalAgentId : null;
@@ -114,7 +121,7 @@ function AgentModelSettings({
     )
       ? { hint: te('confirmedShort') }
       : {};
-  const reasoning = model?.options?.find(isReasoning);
+  const reasoning = agentReasoning(model?.options);
   const unlisted = (value: string) => ({
     value,
     label: t('agentValueUnavailable', { value }),

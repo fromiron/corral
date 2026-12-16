@@ -420,6 +420,10 @@ export const RunCard = memo(function RunCard({
           result={result}
           sessionId={sessionId}
           runId={run.runId}
+          latest={
+            runs.findLast((item) => !item.aside && TERMINAL_RUN_STATUSES.has(item.status))
+              ?.runId === run.runId
+          }
           held={runs.some((item) => !TERMINAL_RUN_STATUSES.has(item.status))}
           runNumber={(runId) => runs.findIndex((item) => item.runId === runId) + 1 || undefined}
           onOpenBrief={(criterion) => {

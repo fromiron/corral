@@ -18,8 +18,10 @@ import {
   type MeetingState,
   type MeetingView,
   QueuedMeetingMessage,
+  reviewWithoutAdditions,
   SECRETARY_ID,
   TERMINAL_RUN_STATUSES,
+  WEB_RESEARCH_TOOLS,
 } from '@corral/contracts';
 import { validTextAttachments } from './attachments.ts';
 import { readMeetingAddress } from './meeting-address.ts';
@@ -38,6 +40,13 @@ import {
   type ReserveNote,
 } from './meeting-budget.ts';
 import { type ModelNames, meetingCallings, SECRETARY_CALLINGS } from './meeting-callings.ts';
+import {
+  checkedSynthesis,
+  collaborationPrompt,
+  collaborationStages,
+  contributionKey,
+  verificationContext,
+} from './meeting-collaboration.ts';
 import { recordMeetingMinutes, SECRETARY_MINUTES_INSTRUCTIONS } from './meeting-decisions.ts';
 import { formatMeetingEvidence } from './meeting-evidence.ts';
 import { followsUp } from './meeting-follow-up.ts';
@@ -67,6 +76,7 @@ export interface MeetingServiceDeps {
   clock: Clock;
   newRoundId(): string;
   meetingReadsAllowed?(sessionId: string): boolean;
+  webSearch?: boolean;
   random(): number;
   /** Scores the participants; the meeting policy decides who answers. */
   selectParticipants?(input: MeetingSelectionInput): Promise<MeetingSelectorResult | null>;
@@ -104,8 +114,12 @@ const TOOK_TURN = new Set<MeetingAnswerView['status']>([
   'refused',
   'interrupted',
 ]);
-const PARTICIPANT_RULES =
-  'You are a participant in a group chat with a person and other AI models. Respond naturally to the latest message in its language, using the conversation so far. For a simple everyday question, offer your own answer briefly, usually in one to three sentences, and leave room for follow-up. Follow-up questions such as "why?" refer to the earlier conversation; explain or revise your opinion as the person adds preferences. Read the messages already posted before yours and respond to them where relevant instead of repeating the same answer. Speak only for yourself. Do not predict or invent another participant’s future words, intentions, reactions or personality; refer to what they have actually said. Role guidance below is optional and applies only when relevant to the current topic: an everyday question does not become a software task or a risk audit. Use detailed analysis, checklists or implementation plans only when the person requests them or the topic calls for that detail. Ask a short clarifying question when needed instead of forcing a finished proposal. You cannot change project files or execute commands. When addressing another participant, use @ followed by their exact display name and a space or punctuation. An explicit @mention asks that participant to reply next, even if they already spoke. Use mentions only when you want a response, not for every reference or courtesy acknowledgement; do not echo a tag automatically. Do not mention yourself. Only the person can request secretary minutes. Conversation does not adopt a decision or start implementation.';
+function participantRules(external: boolean) {
+  const access = external
+    ? 'Stay in read-only mode. Never edit files or request more privileges.'
+    : 'You cannot change project files or execute commands.';
+  return `You are a participant in a group chat with a person and other AI models. Respond naturally to the latest message in its language, using the conversation so far. For a simple everyday question, offer your own answer briefly, usually in one to three sentences, and leave room for follow-up. Follow-up questions such as "why?" refer to the earlier conversation; explain or revise your opinion as the person adds preferences. Read the messages already posted before yours and respond to them where relevant instead of repeating the same answer. Speak only for yourself. Do not predict or invent another participant’s future words, intentions, reactions or personality; refer to what they have actually said. Role guidance below is optional and applies only when relevant to the current topic: an everyday question does not become a software task or a risk audit. Use detailed analysis, checklists or implementation plans only when the person requests them or the topic calls for that detail. Ask a short clarifying question when needed instead of forcing a finished proposal. ${access} When addressing another participant, use @ followed by their exact display name and a space or punctuation. An explicit @mention asks that participant to reply next, even if they already spoke. Use mentions only when you want a response, not for every reference or courtesy acknowledgement; do not echo a tag automatically. Do not mention yourself. Only the person can request secretary minutes. Conversation does not adopt a decision or start implementation.`;
+}
 const SECRETARY_RULES =
   'You are the meeting secretary, called explicitly by the person to organise the conversation. Do not give opinions of your own. Summarise what was actually discussed, the participants’ views, emerging conclusions, unresolved disagreements and unverified facts. When the person asks for a development plan, turn the supported conclusions into proposed implementation steps, scope and completion criteria. Do not force a software plan onto an everyday conversation or invent a conclusion while the discussion is still open; decision candidates may be empty. Never count silence or a failed answer as agreement. Plans remain proposals for the person to review and adopt before handing them to an implementation session. Answer in the language of the person’s latest message.';
 
@@ -198,12 +212,18 @@ export function meetingAnswerDefinition(
   brief: string,
   repositoryReads = false,
   images: readonly ImageAttachment[] = [],
+  webSearch = false,
+  stagePrompt?: string,
 ): CorralDefinition {
   const participant = config.participants.find((p) => p.participantId === participantId);
   const name = nameOf(config, participantId);
-  const prompt = participant
-    ? `Your display name: ${name}${participant.prompt ? `\nBackground role guidance (only for related topics): ${participant.prompt}` : ''}\n\n${PARTICIPANT_RULES}\n\nFor a message unrelated to that role, ignore the role guidance for this reply and answer normally. Do not announce your role, invent an evaluation framework, or report who has not spoken unless the person asks.`
-    : `${SECRETARY_RULES}${config.secretary.prompt ? `\n\n${config.secretary.prompt}` : ''}\n\n${SECRETARY_MINUTES_INSTRUCTIONS}`;
+  const model = participant ?? config.secretary;
+  const external = model.externalAgent;
+  const prompt = stagePrompt
+    ? `Your display name: ${name}\n${model.prompt ?? ''}\n\n${stagePrompt}`
+    : participant
+      ? `Your display name: ${name}${participant.prompt ? `\nBackground role guidance (only for related topics): ${participant.prompt}` : ''}\n\n${participantRules(!!external)}\n\nFor a message unrelated to that role, ignore the role guidance for this reply and answer normally. Do not announce your role, invent an evaluation framework, or report who has not spoken unless the person asks.`
+      : `${SECRETARY_RULES}${config.secretary.prompt ? `\n\n${config.secretary.prompt}` : ''}\n\n${SECRETARY_MINUTES_INSTRUCTIONS}`;
   return {
     schemaVersion: '0.1',
     id: `meeting_${roundId}`,
@@ -218,12 +238,30 @@ export function meetingAnswerDefinition(
       {
         id: 'participant',
         name,
-        prompt,
-        modelProfile: participant?.modelProfile ?? config.secretary.modelProfile,
-        allowedWorkTools:
-          participant && repositoryReads
-            ? ['list_files', 'read_file', 'write_artifact']
-            : ['write_artifact'],
+        prompt: external
+          ? [
+              prompt,
+              !participant
+                ? 'Use only the supplied meeting record. Do not use tools.'
+                : repositoryReads
+                  ? 'The project is your working directory. Inspect it with read-only tools before answering questions about this project.'
+                  : 'No project is linked. Do not inspect local files. Use read-only public sources when needed.',
+            ].join('\n\n')
+          : prompt,
+        modelProfile: model.modelProfile,
+        ...(external
+          ? {
+              externalAgentId: external.agentId,
+              ...(external.config ? { externalAgentConfig: external.config } : {}),
+            }
+          : {}),
+        ...(model.reasoning ? { reasoning: model.reasoning } : {}),
+        ...(participant && webSearch && !external ? { webSourcesOnly: true as const } : {}),
+        allowedWorkTools: [
+          ...(participant && repositoryReads ? (['list_files', 'read_file'] as const) : []),
+          ...(participant && webSearch && !external ? WEB_RESEARCH_TOOLS : []),
+          'write_artifact',
+        ],
         allowedCollaborationTools: ['submit_result'],
         outputContract: 'text',
       },
@@ -305,12 +343,18 @@ export class MeetingService {
   /** One serial conversation driver per session; reading history never creates one. */
   private readonly watchers = new Map<string, Promise<void>>();
   private readonly answering = new Set<string>();
+  private readonly collaborations = new Map<string, 'running' | 'cancelling'>();
+
   private readonly notes = new Map<string, Promise<void>>();
   private readonly noting = new Map<string, { roundId: string; stop: Cancellable }>();
   private readonly reading = new Map<string, string>();
 
   constructor(deps: MeetingServiceDeps) {
     this.deps = deps;
+  }
+
+  collaborationStatus(sessionId: string) {
+    return this.collaborations.get(sessionId);
   }
 
   create(input: { projectId: string; title: string; config: MeetingConfig }) {
@@ -335,11 +379,19 @@ export class MeetingService {
     session = await this.deps.repository.getSession(sessionId);
     if (!session?.meeting) return null;
     const stops = this.deps.meetingBudgets?.stops(sessionId);
+    const cache = new Map<MeetingAnswer, Promise<MeetingAnswerView>>();
     const rounds = await Promise.all(
       session.meeting.rounds.map((round, _, all) =>
-        this.roundView(sessionId, round, stops?.get(messageRoundId(all, round))),
+        this.roundView(sessionId, round, stops?.get(messageRoundId(all, round)), all, cache),
       ),
     );
+    for (const round of rounds) {
+      if (round.collaboration && round.active)
+        round.answers = round.answers.map(({ verification, readFiles, ...answer }) => ({
+          ...answer,
+          text: null,
+        }));
+    }
     return {
       sessionId,
       revision: session.revision,
@@ -392,7 +444,7 @@ export class MeetingService {
       if (action.kind === 'pin_passage') {
         const round = meeting.rounds.find((r) => r.roundId === action.source.roundId);
         const answer = round?.answers.find((a) => a.participantId === action.source.participantId);
-        if (round && answer && answer.participantId !== SECRETARY_ID) {
+        if (round && !round.collaboration && answer && answer.participantId !== SECRETARY_ID) {
           const view = await this.answerView(sessionId, round, answer);
           if (view.status === 'answered') quote = view.text;
         }
@@ -463,7 +515,10 @@ export class MeetingService {
         });
       }
       if (request.kind === 'message') {
-        const mentions = request.blind
+        if (request.collaboration && (request.blind || request.mentions?.length))
+          return err('invalid', 'A collaborative question goes to all participants.');
+        const blind = Boolean(request.blind || request.collaboration);
+        const mentions = blind
           ? []
           : messageMentions(
               request.text,
@@ -477,7 +532,8 @@ export class MeetingService {
           ? mentions
           : meeting.config.participants.map((p) => p.participantId);
         if (previous)
-          return Boolean(previous.blind) === Boolean(request.blind) &&
+          return previous.collaboration === request.collaboration &&
+            Boolean(previous.blind) === blind &&
             !previous.challengeCardId &&
             previous.message === request.text &&
             (previous.mode === undefined || previous.mode === request.mode) &&
@@ -490,7 +546,7 @@ export class MeetingService {
             ? { ok: true, outcome: 'started', roundId: previous.roundId }
             : err('conflict', 'This command was already sent with different arguments.');
         if (meeting.queued?.commandId === request.commandId)
-          return !request.blind &&
+          return !blind &&
             meeting.queued.text === request.text &&
             meeting.queued.mode === request.mode &&
             sameParticipants(meeting.queued.mentions, mentions) &&
@@ -500,7 +556,8 @@ export class MeetingService {
             ? { ok: true, outcome: 'queued' }
             : err('conflict', 'This command was already sent with different arguments.');
         return this.start(session, {
-          ...(request.blind ? { blind: true } : {}),
+          ...(blind ? { blind: true } : {}),
+          ...(request.collaboration ? { collaboration: request.collaboration } : {}),
           commandId: request.commandId,
           mode: request.mode,
           kind: mentions.includes(SECRETARY_ID) ? 'secretary' : mentions.length ? 'mention' : 'all',
@@ -510,7 +567,7 @@ export class MeetingService {
           ...(request.images ? { images: request.images } : {}),
           basedOnRoundId: null,
           rebuttalNo: null,
-          ...(!request.blind && request.mentions?.length
+          ...(!blind && request.mentions?.length
             ? { selection: { strategy: 'explicit', reason: 'composer_recipients' } }
             : {}),
         });
@@ -561,9 +618,18 @@ export class MeetingService {
       const current = (await this.roundView(sessionId, round)).active;
       const active: MeetingRound[] = [];
       for (const item of session.meeting.rounds) {
-        if (item.roundId === roundId || (current && (await this.roundView(sessionId, item)).active))
+        const sameQuestion =
+          round.collaboration &&
+          messageRoundId(session.meeting.rounds, item) ===
+            messageRoundId(session.meeting.rounds, round);
+        if (round.collaboration ? !sameQuestion : item.collaboration) continue;
+        if (
+          (!round.collaboration && item.roundId === roundId) ||
+          ((current || sameQuestion) && (await this.roundView(sessionId, item)).active)
+        )
           active.push(item);
       }
+      if (!active.length) return { ok: true, outcome: 'updated', roundId };
       const { meeting } = session;
       const saved = await this.save(
         session,
@@ -576,6 +642,8 @@ export class MeetingService {
         { ok: true, outcome: 'updated', roundId },
       );
       if (!saved.ok) return saved;
+      if (round.collaboration && active.some((item) => item.answers.some((a) => a.runId)))
+        this.collaborations.set(sessionId, 'cancelling');
       const noting = this.noting.get(sessionId);
       if (active.some((item) => item.roundId === noting?.roundId)) noting?.stop.cancel();
       for (const item of active) await this.cancelAnswers(item.roundId, item.answers);
@@ -679,7 +747,8 @@ export class MeetingService {
 
   private nextRebuttal(meeting: MeetingState) {
     const last = meeting.rounds.at(-1);
-    if (!last || last.kind === 'secretary' || !last.participantIds.length) return null;
+    if (!last || last.kind === 'secretary' || last.collaboration || !last.participantIds.length)
+      return null;
     const rebuttalNo = last.kind === 'rebuttal' ? (last.rebuttalNo ?? 0) + 1 : 1;
     return { basedOnRoundId: last.roundId, rebuttalNo };
   }
@@ -696,14 +765,13 @@ export class MeetingService {
     round: MeetingRound,
     answer: MeetingAnswer,
   ): Promise<MeetingAnswerView> {
-    const base: Pick<MeetingAnswerView, 'participantId' | 'runId' | 'order' | 'detail' | 'usage'> =
-      {
-        participantId: answer.participantId,
-        runId: answer.runId,
-        ...(answer.order === undefined ? {} : { order: answer.order }),
-        detail: answer.detail,
-        usage: null,
-      };
+    const base: Omit<MeetingAnswerView, 'text' | 'status'> = {
+      participantId: answer.participantId,
+      runId: answer.runId,
+      ...(answer.order === undefined ? {} : { order: answer.order }),
+      detail: answer.detail,
+      usage: null,
+    };
     if (answer.state !== 'started' || !answer.runId)
       return {
         ...base,
@@ -731,6 +799,8 @@ export class MeetingService {
         text: null,
       };
     }
+    if (projection.startedAt) base.startedAt = projection.startedAt;
+    if (projection.endedAt) base.endedAt = projection.endedAt;
     const usage = usageTotals(projection);
     base.usage = {
       modelCalls: usage.requests,
@@ -739,6 +809,7 @@ export class MeetingService {
     };
     if (!TERMINAL_RUN_STATUSES.has(projection.status))
       return { ...base, status: 'running', text: null };
+    if (round.collaboration && round.stoppedAt) return { ...base, status: 'stopped', text: null };
     if (projection.status === 'succeeded') {
       const texts = await Promise.all(
         (projection.output?.artifactVersionIds ?? []).map((id) =>
@@ -782,10 +853,36 @@ export class MeetingService {
     sessionId: string,
     round: MeetingRound,
     stop?: MeetingBudgetStop,
+    rounds: MeetingRound[] = [],
+    cache?: Map<MeetingAnswer, Promise<MeetingAnswerView>>,
   ): Promise<RoundView> {
     const answers = await Promise.all(
       round.answers.map(async (answer) => {
-        const view = await this.answerView(sessionId, round, answer);
+        const pending = cache?.get(answer) ?? this.answerView(sessionId, round, answer);
+        cache?.set(answer, pending);
+        const view = await pending;
+        if (
+          round.kind === 'synthesis' &&
+          round.collaboration === 'verify' &&
+          view.status === 'answered'
+        ) {
+          const root = rounds.find((item) => item.roundId === round.basedOnRoundId);
+          if (root) {
+            const stages =
+              round.reportVersion === 2
+                ? await Promise.all(
+                    rounds
+                      .filter(
+                        (item) =>
+                          item === root ||
+                          (item.kind === 'review' && item.basedOnRoundId === root.roundId),
+                      )
+                      .map((stage) => this.roundView(sessionId, stage, undefined, [], cache)),
+                  )
+                : undefined;
+            return checkedSynthesis(view, root, stages);
+          }
+        }
         if (stop && answer.state === 'queued')
           return { ...view, status: 'stopped' as const, detail: null };
         return view;
@@ -795,7 +892,7 @@ export class MeetingService {
       ...round,
       ...(stop?.roundId === round.roundId ? { budgetLimit: stop.limit } : {}),
       answers,
-      ...(round.blind
+      ...(round.blind && !round.collaboration
         ? {
             synthesisReady:
               !round.stoppedAt &&
@@ -804,7 +901,14 @@ export class MeetingService {
               answers.every((a) => !['waiting', 'running', 'not_started'].includes(a.status)),
           }
         : {}),
-      active: answers.some((answer) => answer.status === 'running' || answer.status === 'waiting'),
+      active:
+        answers.some((answer) => answer.status === 'running' || answer.status === 'waiting') ||
+        (round.kind === 'synthesis' &&
+          round.completion === null &&
+          !round.stoppedAt &&
+          !stop &&
+          this.answering.has(`${sessionId}/${round.roundId}`) &&
+          round.answers.some((a) => a.state === 'started' && !a.followed)),
     };
   }
 
@@ -814,14 +918,28 @@ export class MeetingService {
     const { config } = meeting;
     const lines = ['Participants:', ...config.participants.map((p) => `- ${p.name}`), ''];
     const messages: { order: number; text: string; runId?: string }[] = [];
+    const lastOrdinary = new Map<string, MeetingAnswer>();
     let sealedFrom = Number.POSITIVE_INFINITY;
+    const contributions = new Map<string, { text: string }>();
+    let hasAnalysis = false;
+    let hasReview = false;
+    const questionIndex = round.collaboration
+      ? meeting.rounds.findIndex((item) => item.roundId === (round.basedOnRoundId ?? round.roundId))
+      : -1;
     for (const [index, past] of meeting.rounds.entries()) {
+      const inQuestion =
+        round.collaboration &&
+        round.basedOnRoundId &&
+        (past.roundId === round.basedOnRoundId || past.basedOnRoundId === round.basedOnRoundId);
+      if (questionIndex >= 0 && index > questionIndex && !inQuestion) continue;
       if (past.message !== null)
         messages.push({
           order: roundOrder(past, index),
           text: `Message ${index + 1} [roundId=${past.roundId}] — Person: ${past.message}\n${formatMeetingEvidence(past.attachments)}${past.images?.length ? `\nAttached images: ${JSON.stringify(past.images.map((image) => image.name))}` : ''}`,
         });
-      const view = await this.roundView(session.sessionId, past);
+      if (past.collaboration && (past.stoppedAt || (past.kind !== 'synthesis' && !inQuestion)))
+        continue;
+      const view = await this.roundView(session.sessionId, past, undefined, meeting.rounds);
       if (sealedBlindRound(view)) {
         sealedFrom = Math.min(
           sealedFrom,
@@ -830,14 +948,49 @@ export class MeetingService {
         continue;
       }
       for (const [n, answer] of view.answers.entries()) {
-        if (answer.status === 'waiting' || answer.status === 'running' || !answer.runId) continue;
-        messages.push({
-          order: answerOrder(past, index, past.answers[n]!, n),
-          runId: answer.runId,
-          text: `[roundId=${past.roundId}] ${nameOf(config, answer.participantId)} [participantId=${answer.participantId}]: ${answer.status === 'answered' ? answer.text : `(no answer: ${answer.status})`}`,
-        });
+        if (answer.status === 'waiting' || answer.status === 'running') continue;
+        if (!answer.runId && !inQuestion) continue;
+        const phase = past.kind === 'all' ? 'analysis' : past.kind;
+        const label = past.collaboration ? `[${phase}] ` : '';
+        const author = `${label}[roundId=${past.roundId}] ${nameOf(config, answer.participantId)} [participantId=${answer.participantId}]`;
+        let body = answer.status === 'answered' ? answer.text : `(no answer: ${answer.status})`;
+        let contribution: string | undefined;
+        if (inQuestion && answer.status === 'answered' && past.kind !== 'synthesis') {
+          const key = contributionKey(answer.text ?? '');
+          if (!key) continue;
+          if (past.kind === 'all') hasAnalysis = true;
+          if (past.kind === 'review') hasReview = true;
+          if (reviewWithoutAdditions(past.kind, key)) {
+            body = '(review completed without additions, no position asserted)';
+          } else {
+            const repeated = contributions.get(key);
+            if (repeated) {
+              repeated.text = `${author} · ${repeated.text}`;
+              continue;
+            }
+            contribution = key;
+          }
+        }
+        const report = answer.verification ? `\n${verificationContext(answer.verification)}` : '';
+        if (!past.blind && past.mode === 'live') {
+          if (answer.status === 'answered' && !past.stoppedAt)
+            lastOrdinary.set(answer.participantId, past.answers[n]!);
+          else lastOrdinary.delete(answer.participantId);
+        }
+        const posted = {
+          order:
+            past.kind === 'synthesis'
+              ? roundOrder(past, index) + 0.5
+              : answerOrder(past, index, past.answers[n]!, n),
+          ...(answer.runId ? { runId: answer.runId } : {}),
+          text: `${author}: ${body}${report}`,
+        };
+        messages.push(posted);
+        if (contribution) contributions.set(contribution, posted);
       }
     }
+    if (round.kind === 'review' && !hasAnalysis) return null;
+    if (round.kind === 'synthesis' && (!hasAnalysis || !hasReview)) return null;
     messages.sort((a, b) => a.order - b.order);
     const board = currentMeetingBoard(meeting);
     const noted = round.kind === 'secretary' ? meetingNotedBrief(board) : [];
@@ -852,13 +1005,16 @@ export class MeetingService {
       );
     tail.push(
       '',
-      round.selection?.reason === 'request_minutes'
-        ? 'Prepare meeting minutes. Propose a conclusion grounded in the discussion: an implementation plan for development work, or a decision and its reasons for an everyday choice. Keep unresolved questions separate from agreements.'
-        : round.message === null
-          ? 'Latest request: respond to the other participants’ preceding messages, explaining your view naturally.'
-          : 'It is your turn to reply as yourself. Continue from the most recent posted messages above. React or add a new point instead of repeating a suggestion or question that was just posted.',
+      round.collaboration
+        ? `Current question: roundId=${round.basedOnRoundId ?? round.roundId}. Follow your assigned stage for this question only.`
+        : round.selection?.reason === 'request_minutes'
+          ? 'Prepare meeting minutes. Propose a conclusion grounded in the discussion: an implementation plan for development work, or a decision and its reasons for an everyday choice. Keep unresolved questions separate from agreements.'
+          : round.message === null
+            ? 'Latest request: respond to the other participants’ preceding messages, explaining your view naturally.'
+            : 'It is your turn to reply as yourself. Continue from the most recent posted messages above. React or add a new point instead of repeating a suggestion or question that was just posted.',
     );
     return {
+      lastOrdinary,
       throughOrder: Math.max(
         0,
         ...messages.map((message) => message.order).filter((order) => order < sealedFrom),
@@ -917,7 +1073,8 @@ export class MeetingService {
             participantId: null,
             text: past.message.slice(0, 2000),
           });
-        const view = await this.roundView(session.sessionId, past);
+        if (past.collaboration && past.kind !== 'synthesis') continue;
+        const view = await this.roundView(session.sessionId, past, undefined, meeting.rounds);
         for (const [n, answer] of view.answers.entries()) {
           if (TOOK_TURN.has(answer.status)) hadTurn.add(answer.participantId);
           if (answer.status === 'answered' && answer.text)
@@ -992,7 +1149,8 @@ export class MeetingService {
         detail: null,
       })),
     };
-    const carried = spec.message !== null ? stoppedChain(meeting) : null;
+    const carried = spec.message !== null && !spec.collaboration ? stoppedChain(meeting) : null;
+    const stages = collaborationStages(round, () => this.deps.newRoundId());
     const recorded = await this.save(
       session,
       {
@@ -1000,27 +1158,40 @@ export class MeetingService {
         rounds: [
           ...meeting.rounds.map((past) => ({
             ...past,
-            // New human input supersedes unstarted replies; a tag moves its recipients next.
-            answers: past.answers.filter(
-              (answer) => answer.state !== 'queued' || Boolean(spec.replyTo),
-            ),
+            answers:
+              past.collaboration || spec.replyTo
+                ? past.answers
+                : past.answers.filter((answer) => answer.state !== 'queued'),
           })),
           round,
+          ...stages,
         ],
         ...(consumeQueue ? { queued: null } : {}),
       },
       { ok: true, outcome: 'started', roundId: round.roundId },
     );
     if (!recorded.ok) return recorded;
-    this.answering.add(`${session.sessionId}/${round.roundId}`);
+    for (const item of [round, ...stages])
+      this.answering.add(`${session.sessionId}/${item.roundId}`);
     const watching = this.watchers.has(session.sessionId);
-    if (!watching || round.blind) {
+    const stops = this.deps.meetingBudgets?.stops(session.sessionId);
+    const collaborating = meeting.rounds.some(
+      (item) =>
+        item.collaboration &&
+        !item.stoppedAt &&
+        !stops?.has(messageRoundId(meeting.rounds, item)) &&
+        this.answering.has(`${session.sessionId}/${item.roundId}`) &&
+        item.answers.some((a) => a.state === 'queued' || (a.state === 'started' && !a.followed)),
+    );
+    if (!watching || (round.blind && !collaborating)) {
       const first = await this.startNext(
         session.sessionId,
         round.blind ? round.roundId : undefined,
       ).catch(() => err('storage_unavailable', 'The conversation could not be prepared.'));
       if (!first.ok) {
-        this.answering.delete(`${session.sessionId}/${round.roundId}`);
+        if (!watching) this.collaborations.delete(session.sessionId);
+        for (const item of [round, ...stages])
+          this.answering.delete(`${session.sessionId}/${item.roundId}`);
         return first;
       }
       if (!watching) this.watch(session.sessionId, first.speaker);
@@ -1048,22 +1219,32 @@ export class MeetingService {
       }
     const stops = this.deps.meetingBudgets?.stops(sessionId);
     const rounds = session.meeting.rounds;
-    const round = [...rounds]
-      .reverse()
-      .find(
-        (item) =>
-          (!immediateRoundId || item.roundId === immediateRoundId) &&
-          !item.stoppedAt &&
-          this.answering.has(`${sessionId}/${item.roundId}`) &&
-          item.answers.some((answer) => answer.state === 'queued') &&
-          !stops?.has(messageRoundId(rounds, item)),
-      );
+    const candidates = rounds.filter(
+      (item) =>
+        (!immediateRoundId || item.roundId === immediateRoundId) &&
+        !item.stoppedAt &&
+        this.answering.has(`${sessionId}/${item.roundId}`) &&
+        item.answers.some((answer) => answer.state === 'queued') &&
+        !stops?.has(messageRoundId(rounds, item)),
+    );
+    const round = candidates.find((item) => item.collaboration) ?? candidates.at(-1);
     if (!round) return { ok: true, speaker: null };
     const roundId = round.roundId;
     const pending = round.answers.filter((answer) => answer.state === 'queued');
     if (!round.mode) return err('invalid', 'The reply has no saved execution mode.');
     // All independent replies see the same posted-message snapshot, even if an earlier model finishes quickly.
     const brief = await this.brief(session, round);
+    if (!brief) {
+      const skipped = await this.skipRemaining(session, round);
+      if (!skipped.ok) return skipped;
+      return this.startNext(sessionId);
+    }
+    if (round.collaboration) this.collaborations.set(sessionId, 'running');
+    else this.collaborations.delete(sessionId);
+    const images =
+      round.kind === 'review'
+        ? rounds.find((item) => item.roundId === round.basedOnRoundId)?.images
+        : round.images;
     const batch = round.replyTo ? pending.slice(0, 1) : pending;
     const started: MeetingAnswer[] = [];
     for (const [index, next] of batch.entries()) {
@@ -1075,11 +1256,14 @@ export class MeetingService {
           roundId,
           brief.render(),
           this.deps.meetingReadsAllowed?.(sessionId),
-          round.images,
+          images,
+          round.mode === 'live' && this.deps.webSearch,
+          round.collaboration ? collaborationPrompt(round, index) : undefined,
         );
         let contextSource: MeetingRunOrigin['contextSource'];
-        if (!round.blind && this.deps.continuation) {
+        if (!round.blind && !definition.roles[0]?.externalAgentId && this.deps.continuation) {
           const previous = session.meeting.rounds
+            .filter((item) => !item.blind)
             .flatMap((item) => item.answers)
             .filter(
               (item) =>
@@ -1102,16 +1286,38 @@ export class MeetingService {
             break;
           }
         }
+        const reuseAcp =
+          !round.blind &&
+          round.mode === 'live' &&
+          next.participantId !== SECRETARY_ID &&
+          definition.roles[0]?.externalAgentId;
+        const prior = reuseAcp ? brief.lastOrdinary.get(next.participantId) : undefined;
         const result = await this.deps.transport.startRun({
           schemaVersion: '0.1',
           commandId: `meeting_${roundId}_${next.participantId}`,
           definition,
           mode: round.mode,
           sessionId,
+          ...(reuseAcp
+            ? {
+                meetingAcp:
+                  prior?.runId && prior.contextOrder !== undefined
+                    ? {
+                        previous: {
+                          runId: prior.runId,
+                          brief: brief.render(prior.contextOrder, prior),
+                        },
+                      }
+                    : {},
+              }
+            : {}),
           meeting: {
             sessionId,
             roundId,
-            ...(round.replyTo ? { messageRoundId: messageRoundId(rounds, round) } : {}),
+            ...(round.blind ? { blind: true } : {}),
+            ...(round.replyTo || round.collaboration
+              ? { messageRoundId: messageRoundId(rounds, round) }
+              : {}),
             participantId: next.participantId,
             ...(contextSource ? { contextSource } : {}),
           },
@@ -1143,6 +1349,41 @@ export class MeetingService {
     return { ok: true, speaker: started[0] ? { round, answer: started[0] } : null };
   }
 
+  private async skipRemaining(session: WorkSession, round: MeetingRound) {
+    const meeting = session.meeting!;
+    const prior = meeting.rounds.find((item) =>
+      round.kind === 'review'
+        ? item.roundId === round.basedOnRoundId
+        : item.kind === 'review' && item.basedOnRoundId === round.basedOnRoundId,
+    );
+    const answers = prior ? (await this.roundView(session.sessionId, prior)).answers : [];
+    const failed = answers
+      .filter((answer) => answer.status === 'failed' && answer.runId)
+      .sort((a, b) => (b.endedAt ?? '').localeCompare(a.endedAt ?? ''))[0];
+    const completion =
+      failed || (answers.length && answers.every((a) => a.status === 'refused'))
+        ? { runId: failed?.runId ?? null, outcome: 'failed' as const, at: this.deps.clock.nowIso() }
+        : null;
+    return this.save(
+      session,
+      {
+        ...meeting,
+        rounds: meeting.rounds.map((item) =>
+          item.collaboration && item.basedOnRoundId === round.basedOnRoundId
+            ? {
+                ...item,
+                ...(item.kind === 'synthesis' ? { completion } : {}),
+                answers: item.answers.map((answer) =>
+                  answer.state === 'queued' ? { ...answer, state: 'not_started' } : answer,
+                ),
+              }
+            : item,
+        ),
+      },
+      { ok: true, outcome: 'updated', roundId: round.roundId },
+    );
+  }
+
   private async recordAnswer(
     sessionId: string,
     roundId: string,
@@ -1152,6 +1393,21 @@ export class MeetingService {
     for (let attempt = 0; attempt < 5; attempt++) {
       const session = await this.deps.repository.getSession(sessionId);
       if (!session?.meeting) return err('not_found', 'The meeting no longer exists.');
+      const { rounds } = session.meeting;
+      const stage = rounds.find((item) => item.roundId === roundId);
+      let completion: MeetingRound['completion'];
+      if (
+        stage?.kind === 'synthesis' &&
+        answer.followed &&
+        !stage.stoppedAt &&
+        !this.deps.meetingBudgets?.stops(sessionId).has(messageRoundId(rounds, stage))
+      ) {
+        const result = (await this.roundView(sessionId, stage, undefined, rounds)).answers[0];
+        if (result?.status === 'answered' && answer.runId)
+          completion = { runId: answer.runId, outcome: 'succeeded', at: this.deps.clock.nowIso() };
+        else if (result?.status === 'failed' || result?.status === 'refused')
+          completion = { runId: answer.runId, outcome: 'failed', at: this.deps.clock.nowIso() };
+      }
       const saved = await this.save(
         session,
         {
@@ -1160,6 +1416,7 @@ export class MeetingService {
             round.roundId === roundId
               ? {
                   ...round,
+                  ...(completion ? { completion } : {}),
                   answers: round.answers.map((current) =>
                     current.participantId === answer.participantId ? answer : current,
                   ),
@@ -1262,6 +1519,7 @@ export class MeetingService {
   private watch(sessionId: string, first: Speaker | null) {
     const retire = () => {
       this.watchers.delete(sessionId);
+      this.collaborations.delete(sessionId);
       for (const key of this.answering)
         if (key.startsWith(`${sessionId}/`)) this.answering.delete(key);
     };
@@ -1284,7 +1542,7 @@ export class MeetingService {
               followed: true,
             });
             if (!recorded.ok) return recorded;
-            this.noteRound(sessionId, completed.round.roundId);
+            if (!completed.round.collaboration) this.noteRound(sessionId, completed.round.roundId);
           }
           const pending = await this.startNext(sessionId);
           if (pending.ok && !pending.speaker) {

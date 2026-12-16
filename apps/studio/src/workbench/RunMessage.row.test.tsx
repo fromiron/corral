@@ -1801,11 +1801,31 @@ async function until(ready: () => boolean) {
     });
 }
 
-it('a request row of the work log opens the run at that request’s time point, two clicks from the closed log', async () => {
+it('summarizes the completed work and opens Trace for this specific run without changing the adjacent run button', async () => {
+  const onPanel = vi.fn();
+  const f = await showWork({ onPanel });
+  const head = part(f.container, 'head');
+  expect(head?.textContent).toContain('1 edit');
+  expect(head?.textContent).toContain('1 command');
+  await act(async () => toggle(f.container)?.click());
+  const trace = [...f.container.querySelectorAll<HTMLButtonElement>('button')].filter(
+    (b) => b.textContent === 'Trace',
+  );
+  expect(head?.textContent).toContain('Run #1');
+  expect(trace).toHaveLength(1);
+  await act(async () => trace[0]?.click());
+  expect(onPanel).toHaveBeenCalledWith('run', { run: RUN, trace: true });
+});
+
+it('the folded model history opens the run at the exact request’s time point', async () => {
   const onPanel = vi.fn();
   const f = await showWork({ onPanel });
   expect(toggle(f.container)?.getAttribute('aria-expanded')).toBe('false');
   await act(async () => toggle(f.container)?.click());
+  const history = rowButtons(f.container, /^1 model request$/);
+  expect(history).toHaveLength(1);
+  expect(history[0]?.getAttribute('aria-expanded')).toBe('false');
+  await act(async () => history[0]?.click());
   const points = rowButtons(f.container, /^This point$/);
   await act(async () => points[0]?.click());
   expect(onPanel.mock.calls).toEqual([['run', { run: RUN, view: 'run', atSeq: 7 }]]);
@@ -1859,14 +1879,19 @@ it('a tool row shows its kept output where it is, two clicks from the closed log
   await act(async () => fixture.store?.setState({ loadArtifact: load }));
   await act(async () => toggle(f.container)?.click());
   expect(load).not.toHaveBeenCalled();
-  const step = f.container.querySelector<HTMLButtonElement>(
-    `button[aria-label^="${messages.Turn.stepDetails.replace('{step}', messages.Turn.tool.write_file)}"]`,
-  );
+  const [step] = rowButtons(f.container, /^Edited notes\.md$/);
+  expect(step?.getAttribute('aria-label')).toBe('Details of Edited notes.md · Done');
   expect(step?.getAttribute('aria-expanded')).toBe('false');
   await act(async () => step?.click());
   expect(load.mock.calls).toEqual([['result_edit_notes']]);
   const row = step?.closest('.turn-process-row');
-  expect(row?.querySelector('[data-status]')?.hasAttribute('data-open')).toBe(true);
+  expect(step?.getAttribute('aria-expanded')).toBe('true');
+  const details = f.container.querySelector(
+    `#${CSS.escape(step?.getAttribute('aria-controls') ?? '')}`,
+  );
+  expect(details?.hasAttribute('inert')).toBe(false);
+  expect(details?.querySelector('button[aria-expanded]')).toBeNull();
+  expect(details?.textContent).toContain('"bytes": 12');
   expect(row?.textContent).toContain('"bytes": 12');
   expect(row?.textContent).not.toContain('result_edit_notes');
 });

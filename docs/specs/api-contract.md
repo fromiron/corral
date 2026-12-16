@@ -202,7 +202,7 @@ Studio는 시작할 때 `GET /session`으로 확인한 CSRF 값을 같은 서버
 | POST /sessions/:id/checkpoints/restore | `RestoreCheckpoint`: operationId·checkpointId·manifestHash·expectedTree | 복원 전 체크포인트를 남기고 되돌린 `CheckpointRestore` receipt(applying·applied·partial·uncertain·refused). 같은 operationId·본문은 기존 receipt, 다른 본문이나 지금 tree가 expectedTree와 다르면 409 `REVISION_CONFLICT`. [사본 관문](#3-오류)을 거친다 |
 | POST /sessions/:id/hunks/preview | `HunkRequest`: from·to tree·path | `HunkSet`: patchHash와 hunk의 id·patch. 파일을 바꾸지 않는다 |
 | POST /sessions/:id/hunks/plan | `HunkPlanRequest`: 미리보기의 것 + planId·patchHash·hunkIds(1–200)·action(`apply_original`·`revert_working_copy`) | 고른 hunk를 담은 체크포인트(kind `hunk_proposal`)를 만들고 `checkpoints/restore`로 적용할 `CheckpointRestorePlan`. 같은 planId에 다른 내용은 409 `REVISION_CONFLICT`. [사본 관문](#3-오류)을 거친다 |
-| POST /sessions/:id/reviewed | — | 지금 사본 전체를 읽음 기록으로 남김("읽음 기록 이후" 범위의 기준). 파일 검토·승인 아님 |
+| POST /sessions/:id/reviewed | 브리프에서는 `{baseTree, headTree, copyGeneration, readTree}`, 기존 메뉴 요청은 본문 생략 가능 | 지금 사본 전체를 읽음 기록으로 남김("읽음 기록 이후" 범위의 기준). 브리프에서 본 사본 세대·전체 비교·직전 읽음 기록이 달라졌거나 쓰기 실행이 있으면 409. 파일 검토·승인과 별개 |
 | GET·POST /sessions/:id/shared-config · /trust · /revoke | GET 검토, POST `{expectedHash}` 또는 취소. `armId`로 실행 사본 선택 | [실행 내용](features/repo-config.md#execution-content-and-scope). 받아들이기는 묻지 않는 선택 동작 |
 | GET /runs/:runId/registered-executions | 실행한 등록 명령과 거절한 실행의 로컬 기록 | [실행 근거](features/repo-config.md#execution-record) |
 | GET·POST /sessions/:id/verifications | POST `{commandId, operationId?}` | 검증 명령 실행(202)과 결과 목록. `stale`은 실행 tree가 현재 사본과 다름, `configChanged`는 그 검사의 등록 명령 정의가 지금과 다르거나 삭제됨(다른 검사 변경은 제외) |
@@ -236,13 +236,13 @@ P8 입력·기록 주소. 문서 도구에는 이 주소에서 받은 ID만 전�
 | POST /runs/:id/export | `{privateTranscript?:boolean}` | 기본은 원문 없는 공개 요약. 명시적 `true`는 현재 최종 결과 본문·일반 대화 차례·관계 메타데이터를 포함한 비공개 bundle(format 3). 해제된 본문·내부 컨텍스트는 `unavailableBodyRefs`에 명시 |
 | POST /history/import | archive | 검증한 읽기 전용 기록. 실행·effect 재전송·현재 workspace 기록 삽입 없음 |
 
-`POST /session`은 기존 204 응답과 함께 `x-corral-csrf` 헤더도 반환한다. 그 외 API 변경 요청은 세션 cookie, 허용 Origin, 세션 CSRF token을 모두 요구한다. API query string의 credential 키 이름은 거절하며 값은 오류에 반영하지 않는다. 요청 본문은 2 MiB(초과 413), 요청 머리글은 Node HTTP 서버의 한도(초과 431)이며 431의 본문도 다른 오류와 같은 `{error:{code:"SCHEMA_INVALID",message}}`다. 등록 문서는 UTF-8 1 MiB, workspace 입력은 32 MiB·1,000개로 제한한다. 로컬 서버 전체에서 일반 읽기는 분당 1,200회, 변경은 bootstrap을 포함해 분당 120회, 동시 SSE는 16개까지 허용한다. 유효한 세션 쿠키로 보내는 프로젝트·크루·실행·대화 목록, 대화 상세와 분류, 프로젝트 인박스, 종료 확인이 필요한 터미널 목록 GET은 별도의 탐색 한도인 분당 3,000회를 함께 쓴다. 같은 경로의 미인증 읽기와 HEAD는 일반 읽기 한도를 쓴다. 한도를 넘으면 429다.
+`POST /session`은 기존 204 응답과 함께 `x-corral-csrf` 헤더도 반환한다. 그 외 API 변경 요청은 세션 cookie, 허용 Origin, 세션 CSRF token을 모두 요구한다. API query string의 credential 키 이름은 거절하며 값은 오류에 반영하지 않는다. 요청 본문은 2 MiB(초과 413), 요청 머리글은 Node HTTP 서버의 한도(초과 431)이며 431의 본문도 다른 오류와 같은 `{error:{code:"SCHEMA_INVALID",message}}`다. 등록 문서는 건당 UTF-8 1 MiB, 직접 가져온 텍스트 문서는 작업공간 합계 32 MiB·1,000개로 제한한다. 공개 웹 주소와 웹에서 수집한 불변 문서·원문은 이 합계에서 제외한다. 로컬 서버 전체에서 일반 읽기는 분당 1,200회, 변경은 bootstrap을 포함해 분당 120회, 동시 SSE는 16개까지 허용한다. 유효한 세션 쿠키로 보내는 프로젝트·크루·실행·대화 목록, 대화 상세와 분류, 프로젝트 인박스, 종료 확인이 필요한 터미널 목록 GET은 별도의 탐색 한도인 분당 3,000회를 함께 쓴다. 같은 경로의 미인증 읽기와 HEAD는 일반 읽기 한도를 쓴다. 한도를 넘으면 429다.
 
 Studio 클라이언트가 프로젝트·대화·워크트리 등의 목록과 상세를 GET으로 탐색할 때, 연결 설정 객체와 전송 함수, 주소(쿼리 포함), 요청 헤더가 모두 같으면 동시에 요청한 유한한 JSON 응답을 한 번만 읽는다. 각 호출은 자기 결과나 오류를 받는다. 마지막 호출이 취소되면 전송을 중단하고, 응답이 끝난 뒤 다시 읽으면 새로 요청한다. 변경 요청과 이벤트·바이너리 스트림은 개별 전송한다.
 
-`read_document`는 `{documentId}` 또는 `{sourceId}`만 받는다. URL 읽기는 live Run에서만 실행하며 각 연결·redirect에서 모든 DNS 주소를 검사하고 검사한 IP로 연결을 고정한다. HTTPS 443·정상 TLS 인증서·최대 3회 redirect·전체 30초·1 MiB·UTF-8 text/Markdown만 허용한다. HTML·압축 응답·사설/특수 주소·URL 자격 증명은 거절한다. 원격 본문도 불변 documentId로 저장한다.
+`read_document`는 `{documentId}` 또는 `{sourceId}`만 받는다. URL 읽기는 live Run에서만 실행하며 각 연결·redirect에서 모든 DNS 주소를 검사하고 검사한 IP로 연결을 고정한다. HTTPS 443·정상 TLS 인증서·최대 3회 redirect·전체 30초·1 MiB·UTF-8 text/Markdown 및 아래의 HTML 본문 추출만 허용한다. 압축 응답·사설/특수 주소·URL 자격 증명은 거절한다. 원격 본문도 불변 documentId로 저장한다.
 
-`search`는 `{query,provider?:"corpus"|"brave",limit?:1..10}`이며 기본은 등록 문서의 키 없는 corpus 검색이다. Brave는 live Run, 명시적 `provider:"brave"`, 서버의 `--allow-live-search`, backend 환경의 `BRAVE_SEARCH_API_KEY`를 모두 요구한다. `--search-request-limit`은 서버 세션 전체의 요청 수(실패 포함)를 제한하며 기본 10·최대 100이다. 자동 재시도·provider 전환은 없고, 결과 URL은 검증 후 sourceId로만 반환한다. Provider 인증 헤더는 redirect에 전달하지 않는다.
+`search`는 `{query,provider?:"corpus"|"web",limit?:1..10}`이며 등록 문서 검색이 기본이다. `query`는 공백을 뺀 1~500자, `limit`의 기본값은 5다. [공개 웹만 허용한 대화 역할](features/web-research.md)은 `webSourcesOnly`로 표시한다. 이 역할의 모델에는 `provider`를 노출하지 않고 웹 검색만 실행하며 `read_document`는 같은 실행에서 검색한 `sourceId`와 선택적인 `offset`만 받는다. 처음 읽은 불변 문서를 사용해 본문을 최대 8,192자씩 돌려준다. 남은 내용이 있으면 같은 출처에 사용할 `nextOffset`을 제공한다. 위치는 0부터 센 유니코드 문자 단위다. 공개 검색은 live Run과 서버의 명시적 활성화가 필요하다. 기본 검색 횟수에는 상한이 없다. 운영자가 `--search-request-limit`에 양의 안전한 정수를 명시한 경우에만 서버를 시작한 뒤 실행한 검색 수(실패 포함)를 제한한다. 검색 결과는 검증한 `sourceId`, 제목, 출처 호스트, 경로(최대 160자), 페이지 번호가 있으면 그 번호, 짧은 발췌로 반환한다. 다른 쿼리 값은 발췌 경로에 넣지 않는다.
 
 모델 로그인 주소. 응답은 상태와 만료만 담고 token·키·콜백 주소는 담지 않는다.
 
@@ -313,10 +313,11 @@ Worktree Git 상태의 `commitMessageModelReady`는 보관하지 않은 대화�
 
 ### 대화 정리·검색과 작업공간 조회
 
-- `GET /sessions?view=sidebar`는 프로젝트를 넘기지 않아도 현재 프로젝트 목록의 보관하지 않은 대화마다 `{ sessionId, revision, readState }`를 한 번에 반환한다. `projectId`를 함께 주면 그 프로젝트만 읽는다. 일반 세션 목록과 단건 조회는 `readState: { openedAt, seenRunId, latestRunId, unread }`를 함께 준다. `POST /sessions/:id/opened`는 화면이 보고 있는 완료 Run을 `{ throughRunId }`로 받아 그 대화의 읽음 기준을 앞으로 옮긴다. `null`은 방문만 기록한다. 응답은 갱신한 읽음 상태다. 대화나 해당 대화의 완료 Run을 찾을 수 없으면 `TARGET_NOT_FOUND`다.
-- `POST /sessions/:id/unread { throughRunId }`는 지정한 같은 대화의 성공·실패를 다시 읽지 않음으로 표시한다. 이전 방문 시각을 유지하며 `SessionReadState`를 반환한다. 유효하지 않은 본문은 `SCHEMA_INVALID`, 대화나 해당 완료를 찾을 수 없으면 `TARGET_NOT_FOUND`다.
+- `GET /sessions?view=sidebar`는 프로젝트를 넘기지 않아도 현재 프로젝트 목록의 보관하지 않은 대화마다 `{ sessionId, revision, readState, collaborationStatus? }`를 한 번에 반환한다. `projectId`를 함께 주면 그 프로젝트만 읽는다. 협업의 `collaborationStatus`는 대화 탐색용 목록과 프로젝트 세션 목록에서 같은 [표시 상태](features/presence.md)를 준다. 일반 세션 목록과 단건 조회는 `readState: { openedAt, seenRunId, latestRunId, unread }`를 함께 준다. `POST /sessions/:id/opened`는 화면이 보고 있는 완료 Run을 `{ throughRunId }`로 받아 그 대화의 읽음 기준을 앞으로 옮긴다. `null`은 방문만 기록한다. 응답은 갱신한 읽음 상태다. 대화나 해당 대화의 완료 Run을 찾을 수 없으면 `TARGET_NOT_FOUND`다.
+- `POST /sessions/:id/unread { throughRunId }`는 지정한 같은 대화의 성공·실패를 다시 읽지 않음으로 표시한다. 이전 방문 시각을 유지하며 `SessionReadState`를 반환한다.
+- [협업 답변](features/meeting-whiteboard-plan.md#협업-답변)에서 실행 전에 거절된 실패는 해당 위치의 Run ID를 `null`로 두고 `seenRoundId` 또는 `latestRoundId`에 질문 ID를 준다. 이 항목에 대한 읽음과 읽지 않음 요청은 `{ throughRoundId }`를 사용한다. 유효하지 않은 본문은 `SCHEMA_INVALID`, 대화나 해당 완료를 찾을 수 없으면 `TARGET_NOT_FOUND`다.
 - `PATCH /sessions/:id/triage { settled, expectedRevision }`는 목록 표시 상태를 바꾼다. 새로 정리한 응답에는 `undoRevision`이 있다. `POST /sessions/:id/triage/undo { expectedRevision }`는 그 판의 정리를 되돌리고 `{ revision, triage }`를 반환한다. 앞서 표시 상태가 없었다면 `triage`는 null이다. 더 이상 되돌릴 수 없으면 `REVISION_CONFLICT`다. 세션 조회에는 정리와 최근 복귀의 근거·시각이 남는다. 원본 반영을 되돌려 자동 정리의 승인 근거가 사라지고 다른 유효한 근거도 없으면, `triage.settled`는 `false`, `triage.resurfaced.reason`은 `proof_withdrawn`이다. [세션 목록과 검색](workbench.md#세션-목록과-검색)
-- `GET /settings/run-notifications`는 `{ mode, revision }`, 같은 경로의 `PUT { mode, expectedRevision }`은 갱신한 값을 반환한다. 오래된 판은 `REVISION_CONFLICT`다. `GET /notifications/run-completions[?after=<cursor>]`는 `{ mode, cursor, facts: [{ sessionId, runId, outcome }] }`를 반환한다. 첫 읽기는 기준점만 주며, 꺼진 동안에도 기준은 나아간다. 호출자는 커서를 불투명한 문자열로 받아 다음 조회에 그대로 보낸다. 기준은 마지막 완료 시각과 그 시각에 본 이벤트 ID들이므로 최근 대화가 삭제되어도 같은 시각의 다른 완료를 놓치지 않는다. [알림 자료](desktop-contract.md#시스템-알림)
+- `GET /settings/run-notifications`는 `{ mode, revision }`, 같은 경로의 `PUT { mode, expectedRevision }`은 갱신한 값을 반환한다. 오래된 판은 `REVISION_CONFLICT`다. `GET /notifications/run-completions[?after=<cursor>]`는 `{ mode, cursor, facts: [{ sessionId, runId, outcome }] }`를 반환한다. 실행 전 거절로 끝난 협업은 `{ sessionId, runId: null, roundId, outcome: "failed" }`로 한 번 알린다. 첫 읽기는 기준점만 주며, 꺼진 동안에도 기준은 나아간다. 호출자는 커서를 불투명한 문자열로 받아 다음 조회에 그대로 보낸다. 기준은 마지막 완료 시각과 그 시각에 본 이벤트 ID들이므로 최근 대화가 삭제되어도 같은 시각의 다른 완료를 놓치지 않는다. [알림 자료](desktop-contract.md#시스템-알림)
 - `GET /projects/:id/session-triage`는 보관하지 않은 대화의 정리 및 활성 복귀 이력을 대화 ID·revision·활동 시각과 함께 조회한다. 프로젝트 대화 탭은 기존 확인 필요 갱신 주기에 이 조회를 읽는다.
 - `GET /sessions/triage`는 활성 프로젝트 전체에서 같은 정보를 조회한다. 사이드바는 기존 실행 목록 갱신 주기에 이 조회를 읽는다.
 - `POST /sessions/search`의 세션 결과는 일치한 브랜치 또는 PR 번호를 표시할 메타데이터를 반환한다. copy generation과 마지막 Git 브랜치 관측, 연결된 PR의 번호와 URL 변경을 색인에 반영한다.
@@ -548,7 +549,7 @@ SSE의 일반 미전송 데이터는 다음 UTF-8 frame을 포함해 1 MiB로 �
 
 `read_document({sourceId})`는 live Run의 기존 입력 도구 경로에서만 HTTPS를 수집한다. HTML은 plain text로 추출하며 결과에 `sourceId`, 불변 `documentId`, `source` metadata를 포함한다. 원문/본문 hash, 최초·최종 URL, 수집 시각, extractor 버전과 비신뢰 출처 표시를 보존한다. 같은 URL의 새 수집은 기존 문서를 덮지 않는다. 직접 document import는 기존 plain text/Markdown만 허용한다.
 
-인증된 `GET /api/v1/documents/:documentId/source`는 `{ metadata, rawText }` JSON을 반환한다. `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`를 사용하고 HTML로 렌더링하지 않는다. 형식이 잘못된 ID는 400, 등록 출처가 없는 문서는 404다. 원문까지 포함한 workspace 입력의 저장 용량은 기존 32 MiB 상한 안에서 계산한다.
+인증된 `GET /api/v1/documents/:documentId/source`는 `{ metadata, rawText }` JSON을 반환한다. `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`를 사용하고 HTML로 렌더링하지 않는다. 형식이 잘못된 ID는 400, 등록 출처가 없는 문서는 404다. 원문과 추출 본문은 함께 보존하며 이전 문서를 덮어쓰지 않는다.
 
 
 ## Ultra 제거

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
-import { expect, type Harness, test } from '../server/harness.ts';
+import { expect, type Harness, loadTools, test } from '../server/harness.ts';
 import {
   activityBar,
   activityLine,
@@ -92,6 +92,7 @@ test('④ one dock keeps the approval and question in reach while the person rea
   let afterCommand = '';
   let afterAnswer = '';
   corral.fake?.setResponses([
+    loadTools('ask_user'),
     async () => {
       asked.reach();
       await asked.opened;
@@ -256,11 +257,18 @@ test('④ one dock keeps the approval and question in reach while the person rea
       timeout: 30_000,
     });
 
-    // The draft is where it was typed.
+    // A draft for the ended run needs confirmation. The composer is idle once it is cleared.
     await expect(box).toHaveValue(DRAFT);
+    const newRequest = shownButtons(page, msg('Composer.sendJoinAsNew'));
+    await expect(newRequest).toBeVisible();
+    await box.press('Enter');
+    await expect(box).toHaveValue(DRAFT);
+    expect(runs()).toHaveLength(1);
     await checkLabels(page, SCENE, 'end');
-    await checkChrome(page, SCENE, 'end');
     await shot(page, SCENE, 'end');
+    await box.fill('');
+    await expect(newRequest).toBeHidden();
+    await checkChrome(page, SCENE, 'idle');
     nothingWaiting(corral.server.coordinator, SCENE);
     expect(corral.errors).toEqual([]);
   } finally {

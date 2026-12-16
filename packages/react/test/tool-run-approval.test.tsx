@@ -375,6 +375,33 @@ describe('a decision for the conversation', () => {
 // features/permission-surface.md "직접 모드": the card says where the command runs. A command in the
 // source folder is not a command in a worktree, whatever its relative path.
 describe('where a command runs', () => {
+  it('names local login use and shows the exact GitHub CLI arguments on the decision card', async () => {
+    const pending = approval('approval_tool', 'pending', 'tool_body');
+    const argv = ['pr', 'create', '--base', 'develop', '--title', 'Fix search'];
+    const command = 'gh pr create --base develop --title "Fix search"';
+    const plan = commandIn({
+      command,
+      shellId: 'direct',
+      executable: 'gh',
+      argv,
+      request: { command: 'gh', gitArgs: argv },
+    });
+    show(
+      {
+        approval_tool: {
+          ...pending,
+          tool: { ...pending.tool, fingerprint: plan.fingerprint, allowScopes: ['once'] as never },
+        },
+      },
+      'en',
+      undefined,
+      plan,
+    );
+    const summary = await screen.findByTestId('command-approval-summary');
+    expect(visibleText(summary)).toContain(en.Approvals.toolSummary.gitLogin);
+    expect(visibleText(summary)).toContain(command);
+    expect(screen.queryByRole('button', { name: en.Approvals.approveToolConversation })).toBeNull();
+  });
   it.each([
     ['en', {}, 'Worktree root'],
     ['en', { workspaceKind: 'worktree', cwd: 'packages/app' }, 'packages/app'],

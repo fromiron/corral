@@ -17,6 +17,7 @@ import type {
   ProfileContextOverrides,
   ProfileContextPolicy,
   ReasoningCapabilities,
+  ReasoningPolicy,
   TeamAssistantRequest,
   TeamAssistantResponse,
 } from '@corral/contracts';
@@ -772,6 +773,7 @@ export class ModelRegistry implements ModelResolver {
       operationId: string;
       profileId: string | null;
       exactProfile?: boolean;
+      reasoning?: ReasoningPolicy;
       sessionId?: string;
       goalRunId?: string;
       onDispatch?: () => (() => void) | null;
@@ -824,7 +826,8 @@ export class ModelRegistry implements ModelResolver {
             }),
       },
       fixedReasoning(
-        lowest ? { mode: 'fixed', level: lowest } : { mode: 'provider_default' },
+        request.reasoning ??
+          (lowest ? { mode: 'fixed', level: lowest } : { mode: 'provider_default' }),
         'team_assistant',
       ),
     );

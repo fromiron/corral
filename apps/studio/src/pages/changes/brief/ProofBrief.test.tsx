@@ -147,17 +147,21 @@ it('identifies the source HEAD of the matching check without guessing from the f
     <ProofBrief brief={briefView()} reports={reports} workingHead={OLDER} imageUrl={imageUrl} />,
   );
   const header = container.querySelector('[data-testid="proof-brief"] > header');
-  expect(textOf(header)).toContain(`Check source HEAD when recorded · ${short(BASE)}`);
-  expect(header?.querySelector('details')?.open).toBe(true);
+  expect(header?.querySelector('details')).toBeNull();
+  const evidence = container.querySelector<HTMLDetailsElement>(
+    '[data-testid="proof-brief"] > details',
+  );
+  expect(textOf(evidence)).toContain(`Check source HEAD when recorded · ${short(BASE)}`);
+  expect(evidence?.open).toBe(true);
 });
 
 it('shows a changed worktree HEAD alongside the distinct commit recorded by the guide', async () => {
   const { container } = await render(
     <ProofBrief brief={briefView({ reviewGuide })} workingHead={OLDER} imageUrl={imageUrl} />,
   );
-  const header = container.querySelector('[data-testid="proof-brief"] > header');
-  expect(textOf(header)).toContain(`Current worktree HEAD · ${short(OLDER)}`);
-  expect(textOf(header)).toContain(
+  const evidence = container.querySelector('[data-testid="proof-brief"] > details');
+  expect(textOf(evidence)).toContain(`Current worktree HEAD · ${short(OLDER)}`);
+  expect(textOf(evidence)).toContain(
     `Review guide recorded at · ${short(reviewGuide.comparison.headSha)}`,
   );
 });
@@ -347,7 +351,7 @@ function services(overrides: Record<string, unknown> = {}) {
 it('reads the brief for the session with its check reports and the decision bar', async () => {
   const workspaces = services();
   const { container } = await render(<ProofBriefPanel session={session} />);
-  expect(workspaces.proofBrief).toHaveBeenCalledWith('session');
+  expect(workspaces.proofBrief).toHaveBeenCalledWith('session', 'en');
   expect(textOf(container.querySelector('[data-testid="brief-checks"]'))).toContain('4.2s');
   expect(textOf(container.querySelector('[data-testid="decision"]'))).toBe(`${BASE}..${HEAD}`);
   expect(container.querySelector('[data-testid="brief-decision"]')?.className).toContain('sticky');
@@ -442,7 +446,7 @@ it('generates on demand and labels the ordered guide as an agent summary with ex
     [...container.querySelectorAll('button')].find((item) => textOf(item) === label);
   expect(generateReviewGuide).not.toHaveBeenCalled();
   await click(button('Generate review guide'));
-  expect(generateReviewGuide).toHaveBeenCalledWith('session');
+  expect(generateReviewGuide).toHaveBeenCalledWith('session', { locale: 'en', scope: 'session' });
   await drawn(container, 'Modules touched');
   const section = container.querySelector('[data-testid="brief-review-guide"]');
   expect(textOf(section)).toContain('Agent summary');
@@ -521,7 +525,7 @@ it('offers regeneration for a retargeted guide and leaves its old lines inactive
   await click(
     [...(section?.querySelectorAll('button') ?? [])].find((item) => textOf(item) === 'Regenerate'),
   );
-  expect(generateReviewGuide).toHaveBeenCalledWith('session');
+  expect(generateReviewGuide).toHaveBeenCalledWith('session', { locale: 'en', scope: 'session' });
 });
 
 it('says when the brief could not be read and reads it again on request', async () => {
@@ -599,8 +603,9 @@ it('lists the changed files in the row the review uses, each opening the review 
     ),
   );
   expect(rows()).toHaveLength(10);
-  expect(parts(container).slice(0, 5)).toEqual([
+  expect(parts(container).slice(0, 6)).toEqual([
     'header',
+    'brief-review-guide',
     'brief-criteria',
     'brief-checks',
     'brief-visual',
@@ -701,4 +706,133 @@ it('opens at the criterion a result row named, and at the top again when opened 
     Element.prototype.scrollIntoView = scrollIntoView;
     anchorBrief('session', undefined);
   }
+});
+
+const ranges = {
+  copyGeneration: 1,
+  readTree: OLDER,
+  totalFiles: 5,
+  sinceRead: { baseTree: OLDER, totalFiles: 2, reviewGuide: null },
+};
+const guideButton = (container: HTMLElement, name: string) =>
+  [
+    ...container.querySelectorAll<HTMLButtonElement>('[data-testid="brief-review-guide"] button'),
+  ].find((el) => textOf(el).includes(name));
+
+it('changes just the AI scope and opens uncovered files within the same range', async () => {
+  const full = {
+    ...reviewGuide,
+    summary: 'Full summary',
+    highlights: ['New token handling'],
+    reviewPoints: ['Check empty input'],
+  };
+  const delta = {
+    ...reviewGuide,
+    scope: 'since_read' as const,
+    comparison: { ...reviewGuide.comparison, baseTree: OLDER },
+    summary: 'Only the follow-up',
+    coverage: { totalFiles: 2, coveredFiles: 1, uncoveredFiles: ['follow-up.ts'] },
+  };
+  const proofBrief = vi.fn(async () => briefView({ reviewGuide: full, guideContext: ranges }));
+  const generateReviewGuide = vi.fn(async () => {
+    proofBrief.mockResolvedValue(
+      briefView({
+        reviewGuide: full,
+        guideContext: { ...ranges, sinceRead: { ...ranges.sinceRead, reviewGuide: delta } },
+      }),
+    );
+    return delta;
+  });
+  services({ proofBrief, generateReviewGuide });
+  const { container } = await render(<ProofBriefPanel session={session} />);
+  expect(textOf(container)).toContain('Full summary');
+  expect(textOf(container)).toContain('New token handling');
+  expect(textOf(container)).toContain('Check empty input');
+  await click(guideButton(container, 'Since marked read'));
+  expect(generateReviewGuide).not.toHaveBeenCalled();
+  expect(textOf(container)).not.toContain('Full summary');
+  await click(guideButton(container, 'Generate review guide'));
+  expect(generateReviewGuide).toHaveBeenCalledExactlyOnceWith('session', {
+    scope: 'since_read',
+    locale: 'en',
+    expected: { baseTree: OLDER, headTree: HEAD, copyGeneration: 1 },
+  });
+  expect(textOf(container)).toContain('Only the follow-up');
+  expect(textOf(container.querySelector('[data-testid="decision"]'))).toBe(`${BASE}..${HEAD}`);
+  expect(
+    container.querySelector('[data-testid="brief-review-guide"] details a')?.getAttribute('href'),
+  ).toContain('scope=review');
+  await act(async () => anchorBrief('session', 'guide'));
+  expect(textOf(container)).toContain('Full summary');
+  expect(textOf(document.activeElement)).toBe('AI review guide');
+  anchorBrief('session', undefined);
+});
+
+it('marks only the viewed copy read after an explicit action and clears the delta choice', async () => {
+  const proofBrief = vi.fn(async () => briefView({ guideContext: ranges, reviewGuide }));
+  const markReviewed = vi.fn(async () => {
+    proofBrief.mockResolvedValue(
+      briefView({ guideContext: { ...ranges, readTree: HEAD, sinceRead: undefined }, reviewGuide }),
+    );
+  });
+  services({ proofBrief, markReviewed });
+  const { container } = await render(<ProofBriefPanel session={session} />);
+  expect(markReviewed).not.toHaveBeenCalled();
+  await click(guideButton(container, 'Mark all read'));
+  expect(markReviewed).toHaveBeenCalledExactlyOnceWith('session', {
+    baseTree: BASE,
+    headTree: HEAD,
+    copyGeneration: 1,
+    readTree: OLDER,
+  });
+  expect(guideButton(container, 'Since marked read')).toBeUndefined();
+  expect(textOf(container)).toContain('Marked all read');
+});
+
+it('does not regenerate an unavailable comparison or mark stale evidence read', async () => {
+  const generateReviewGuide = vi.fn();
+  const proofBrief = vi.fn(async () =>
+    briefView({
+      guideContext: ranges,
+      overallProvenance: stale(),
+      reviewGuide: { ...reviewGuide, status: 'stale', staleReason: 'comparison_unavailable' },
+    }),
+  );
+  services({ proofBrief, generateReviewGuide, markReviewed: vi.fn() });
+  const { container } = await render(<ProofBriefPanel session={session} />);
+  expect(guideButton(container, 'Regenerate')).toBeUndefined();
+  expect(guideButton(container, 'Mark all read')?.disabled ?? true).toBe(true);
+  await click(guideButton(container, 'Reload'));
+  expect(proofBrief).toHaveBeenCalledTimes(2);
+  expect(generateReviewGuide).not.toHaveBeenCalled();
+});
+
+it('offers a fresh read instead of generation if the initial comparison could not be verified', async () => {
+  const proofBrief = vi.fn(async () =>
+    briefView({
+      guideContext: { totalFiles: null, readTree: null, copyGeneration: 1 },
+    }),
+  );
+  services({ proofBrief });
+  const { container } = await render(<ProofBriefPanel session={session} />);
+  expect(guideButton(container, 'Generate review guide')).toBeUndefined();
+  expect(guideButton(container, 'Mark all read')).toBeUndefined();
+  await click(guideButton(container, 'Reload brief'));
+  expect(proofBrief).toHaveBeenCalledTimes(2);
+});
+
+it('keeps the since-read comparison available when earlier changes were reverted', async () => {
+  const proofBrief = vi.fn(async () =>
+    briefView({
+      headTree: BASE,
+      guideContext: { ...ranges, totalFiles: 0 },
+      reviewGuide: { ...reviewGuide, status: 'stale', staleReason: 'files_changed' },
+    }),
+  );
+  services({ proofBrief });
+  const { container } = await render(<ProofBriefPanel session={session} />);
+  expect(textOf(container)).toContain('There are no changes to explain');
+  expect(guideButton(container, 'Regenerate')).toBeUndefined();
+  await click(guideButton(container, 'Since marked read'));
+  expect(guideButton(container, 'Generate review guide')).toBeTruthy();
 });

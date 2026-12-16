@@ -78,6 +78,7 @@ test('a failed model call does not borrow its execution error or disclose the fa
     await page.screenshot({ path: screenshot });
     await info.attach('failed-model-call', { path: screenshot, contentType: 'image/png' });
     await corral.open(`${trace}&atSeq=${cursor}`);
+    await page.getByRole('tab', { name: 'Timeline', exact: true }).click();
     await page
       .getByTestId('trace-steps')
       .locator('button[data-call-kind="model"][data-call-status="running"]')

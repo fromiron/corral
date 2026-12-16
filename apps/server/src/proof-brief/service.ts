@@ -8,6 +8,8 @@ import {
   type ProofCaptureRequest,
   type ProofProvenance,
   type ReviewGuideFileRequest,
+  type ReviewGuideLocale,
+  type ReviewGuideRequest,
   type Scheduler,
   StructuralPair,
   VerificationReport,
@@ -88,6 +90,7 @@ export class ProofBriefService {
     }
     return {
       baseTree: copy.baseTree,
+      readTree: copy.reviewedTree,
       headTree: copy.pinnedHeadTree ?? headTree,
       reviewComparison,
       reviewDrift,
@@ -112,13 +115,14 @@ export class ProofBriefService {
       : { lines: [], findings: [], verdict: null, itemMap: [] };
     return { run, inputs };
   }
-  generateReviewGuide(sessionId: string) {
+  generateReviewGuide(sessionId: string, input?: ReviewGuideRequest) {
     if (!this.deps.reviewGuides)
       throw new ToolRefusal('COMMAND_NOT_SUPPORTED', 'Review guide generation is unavailable.');
     return this.deps.reviewGuides.generate(
       sessionId,
       () => this.trees(sessionId),
       () => this.review(sessionId).inputs.lines,
+      input,
     );
   }
   readReviewGuideFile(sessionId: string, input: ReviewGuideFileRequest) {
@@ -129,7 +133,11 @@ export class ProofBriefService {
       throw new WorkspaceError('TARGET_NOT_FOUND', 'No Paddock for this session');
     return reviewGuides.file(sessionId, copy.worktree, worktree, input);
   }
-  async view(sessionId: string, projectId: string): Promise<ProofBriefView> {
+  async view(
+    sessionId: string,
+    projectId: string,
+    locale: ReviewGuideLocale = 'en',
+  ): Promise<ProofBriefView> {
     const { db, files, store } = this.deps;
     const trees = await this.trees(sessionId);
     const { baseTree, headTree, directory } = trees;
@@ -276,7 +284,9 @@ export class ProofBriefService {
       checksCompare: checks,
       visualCompare: visual,
       extraBlocks: extras,
-      reviewGuide: (await this.deps.reviewGuides?.view(sessionId, trees, inputs.lines)) ?? null,
+      ...((await this.deps.reviewGuides?.view(sessionId, trees, inputs.lines, locale)) ?? {
+        reviewGuide: null,
+      }),
     });
     if (run) {
       const proof = JSON.stringify(publicProof(view));

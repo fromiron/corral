@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { access, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   type HostProcessReservation,
@@ -542,6 +542,20 @@ export class PtyRuntime {
       const cwd = await realpath(directory);
       if (cwd !== directory) throw new Error('working copy path changed');
       entry.home = await mkdtemp(join(tmpdir(), 'corral-terminal-'));
+      const env = commandEnvironment(entry.home);
+      delete env.CI;
+      const home = homedir();
+      const config = process.env.XDG_CONFIG_HOME || join(home, '.config');
+      env.GH_CONFIG_DIR = process.env.GH_CONFIG_DIR || join(config, 'gh');
+      const globalGit = join(home, '.gitconfig');
+      env.GIT_CONFIG_GLOBAL =
+        process.env.GIT_CONFIG_GLOBAL ||
+        (await access(globalGit).then(
+          () => globalGit,
+          () => join(config, 'git', 'config'),
+        ));
+      for (const key of ['SSH_AUTH_SOCK', 'DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR'])
+        if (process.env[key]) env[key] = process.env[key];
       const spawn = this.options.spawn ?? (await import('node-pty')).spawn;
       if (entry.stopped) {
         await this.settle(entry);
@@ -549,8 +563,6 @@ export class PtyRuntime {
       }
       if (!this.options.target(input.target.sessionId, input.target).writable)
         throw new Error('working copy is no longer writable');
-      const env = commandEnvironment(entry.home);
-      delete env.CI;
       const owner = entry.view.generation;
       env.CORRAL_PROCESS_OWNER = owner;
       env.TERM = 'xterm-256color';

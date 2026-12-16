@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -687,11 +688,19 @@ it('gives an image uploaded to the meeting to the answers of its message, and re
   }
 });
 
-it('publishes a cited answer from a real trusted folder and exposes only a relative read path', async () => {
+it.each(['plain', 'large Git'])('publishes a cited answer from a %s folder', async (kind) => {
   const root = mkdtempSync(join(tmpdir(), 'meeting-read-'));
   const folder = mkdtempSync(join(tmpdir(), 'meeting-repo-'));
   const token = 'test-bootstrap-token-0123456789abcdef';
   writeFileSync(join(folder, 'source.txt'), 'Repository evidence 72');
+  if (kind === 'large Git') {
+    execFileSync('git', ['init', '-q', folder]);
+    await mkdir(join(folder, 'output'));
+    await mkdir(join(folder, 'src'));
+    for (let i = 0; i < 501; i++) writeFileSync(join(folder, 'output', String(i)), 'generated');
+    writeFileSync(join(folder, 'src', 'main.ts'), 'export const version = 1;');
+    execFileSync('git', ['-C', folder, 'add', 'source.txt', 'src/main.ts']);
+  }
   const server = await startCorralServer({
     workspace: root,
     worktreeRoot: join(root, 'copies'),
@@ -708,8 +717,20 @@ it('publishes a cited answer from a real trusted folder and exposes only a relat
           expect(denied.ok).toBe(false);
           return null;
         }
+        if (kind === 'large Git') {
+          const root = await host.invokeTool({ name: 'list_files', args: {} });
+          if (!root.ok) throw Error(root.error.message);
+          expect(root.result.truncated).toBe(true);
+          expect(root.result.files).toHaveLength(500);
+          expect(root.result.files).toContainEqual(expect.objectContaining({ path: 'source.txt' }));
+          expect(root.result.files).toContainEqual(
+            expect.objectContaining({ path: 'src/main.ts' }),
+          );
+        }
         const listed = await host.invokeTool({ name: 'list_files', args: { query: 'evidence' } });
         expect(listed).toMatchObject({ ok: true, result: { files: [{ path: 'source.txt' }] } });
+        const missing = await host.invokeTool({ name: 'read_file', args: { path: 'missing.txt' } });
+        expect(missing).toMatchObject({ ok: false, error: { code: 'TARGET_NOT_FOUND' } });
         const read = await host.invokeTool({ name: 'read_file', args: { path: 'source.txt' } });
         if (!read.ok) throw Error(read.error.message);
         const { modelCallId } = await host.prepareModelRequest();

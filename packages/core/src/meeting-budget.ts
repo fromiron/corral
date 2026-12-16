@@ -2,7 +2,7 @@ import type { MeetingRound, MeetingRunOrigin, MeetingView } from '@corral/contra
 import type { MeetingNotesRequest } from './meeting-live-notes.ts';
 
 export interface MeetingBudgetPolicy {
-  maxCalls: number;
+  maxCalls?: number;
   maxConcurrent: number;
 }
 
@@ -30,6 +30,7 @@ export interface MeetingBudgetStore {
 }
 
 export function messageRoundId(rounds: MeetingRound[], round: MeetingRound) {
+  if (round.collaboration && round.basedOnRoundId) return round.basedOnRoundId;
   let index = rounds.indexOf(round);
   while (index > 0 && rounds[index]?.replyTo) index--;
   return rounds[index]?.roundId ?? round.roundId;
@@ -40,11 +41,12 @@ export class MeetingBudgets {
   private readonly policy: MeetingBudgetPolicy;
   private readonly pending = new Map<string, () => void>();
 
-  constructor(
-    store: MeetingBudgetStore,
-    policy: MeetingBudgetPolicy = { maxCalls: 18, maxConcurrent: 6 },
-  ) {
-    if (![policy.maxCalls, policy.maxConcurrent].every((n) => Number.isSafeInteger(n) && n > 0))
+  constructor(store: MeetingBudgetStore, policy: MeetingBudgetPolicy = { maxConcurrent: 6 }) {
+    const positive = (n: number) => Number.isSafeInteger(n) && n > 0;
+    if (
+      !positive(policy.maxConcurrent) ||
+      (policy.maxCalls !== undefined && !positive(policy.maxCalls))
+    )
       throw new RangeError('Meeting call limits must be positive integers.');
     this.policy = { ...policy };
     this.store = store;
@@ -57,13 +59,14 @@ export class MeetingBudgets {
   private reserve(sessionId: string, messageId: string, roundId: string) {
     const state = this.store.reserve(sessionId, messageId, (saved) => {
       const current: MeetingBudgetState = saved ?? { ...this.policy, used: 0, active: 0 };
-      const full = current.used >= current.maxCalls;
+      const total = current.maxCalls;
+      const full = total !== undefined && current.used >= total;
       if (!current.stop && !full && current.active < current.maxConcurrent)
         return { ...current, used: current.used + 1, active: current.active + 1 };
       const stop: MeetingBudgetStop = current.stop ?? {
         roundId,
         limit: full
-          ? { kind: 'total', limit: current.maxCalls }
+          ? { kind: 'total', limit: total }
           : { kind: 'concurrent', limit: current.maxConcurrent },
       };
       return { ...current, stop };

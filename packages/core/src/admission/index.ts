@@ -3,6 +3,7 @@ import {
   CodeGraphQuery,
   CommandProposalArgs,
   deferredMcpNames,
+  deferredPiTools,
   type ErrorCode,
   FILE_TOOLS,
   GenerateImageArgs,
@@ -14,6 +15,7 @@ import {
   PreviewActionArgs,
   PreviewAppArgs,
   PreviewFileArgs,
+  piExecutionTools,
   ReadBatchArgs,
   RecallRequest,
   ReportClaimsArgs,
@@ -25,6 +27,7 @@ import {
   type ToolBlockedReason,
   type ToolProposal,
   UserInputRequest,
+  usesOnDemandTools,
   workPlanProblem,
 } from '@corral/contracts';
 import { utf8ToBytes } from '@noble/hashes/utils.js';
@@ -97,6 +100,7 @@ export interface ToolGateView extends ModelGateView {
   };
   /** Whether search/read_document have a backend in this runtime. */
   externalTools: boolean;
+  webAccess?: { selected: boolean; sourceFromSearch: boolean };
   recall?: boolean;
   /** Whether this run's session has a managed worktree for file tools. */
   fileTools: boolean;
@@ -288,6 +292,27 @@ const roleAllowlist: Gate<ToolGateView> = {
       ? ADVISOR_COLLABORATION_TOOLS
       : input.role.allowedCollaborationTools;
     const allow: GateDecision = { kind: 'allow' };
+    if (
+      proposal.name === 'load_tools' &&
+      (!view.descriptor || view.descriptor.source === 'corral')
+    ) {
+      if (
+        input.mode !== 'live' ||
+        input.role.externalAgentId ||
+        proposal.parentToolCallId ||
+        (input.harness &&
+          (view.descriptor?.exposure !== 'model-only' || view.descriptor.sideEffect !== 'none'))
+      )
+        return denied('tool selection is unavailable');
+      const offered = deferredPiTools({ ...input, tools: piExecutionTools(input) });
+      return Object.keys(args).length === 1 &&
+        Array.isArray(args.names) &&
+        args.names.length > 0 &&
+        args.names.length <= offered.length &&
+        args.names.every((name) => typeof name === 'string' && offered.includes(name))
+        ? allow
+        : denied('select only tools offered for this execution');
+    }
     if (proposal.name === 'report_claims') {
       if (
         input.meeting ||
@@ -361,7 +386,11 @@ const roleAllowlist: Gate<ToolGateView> = {
     if (proposal.name === 'tool_search' && view.descriptor?.source === MCP_SEARCH_SOURCE) {
       return harness?.policy === 'trusted-native' &&
         !proposal.parentToolCallId &&
-        deferredMcpNames(harness.allowedTools, harness.projectTools?.mcpServerIds ?? []).size &&
+        deferredMcpNames(
+          harness.allowedTools,
+          harness.projectTools?.mcpServerIds ?? [],
+          usesOnDemandTools(input),
+        ).size &&
         typeof args.query === 'string' &&
         args.query.trim() &&
         (args.limit === undefined ||
@@ -521,15 +550,30 @@ const roleAllowlist: Gate<ToolGateView> = {
         !view.externalTools
       )
         return denied(`role may not use ${proposal.name}`);
+      if (input.role.webSourcesOnly) {
+        if (input.mode !== 'live' || !view.webAccess?.selected)
+          return denied('select web research tools before use');
+        if (proposal.name === 'search' && args.provider !== undefined)
+          return denied('only public web search is permitted');
+        if (
+          proposal.name === 'read_document' &&
+          (typeof args.sourceId !== 'string' || !view.webAccess.sourceFromSearch)
+        )
+          return denied('read a source returned by this execution');
+        if (proposal.name === 'read_document')
+          return Object.keys(args).every((key) => key === 'sourceId' || key === 'offset') &&
+            (args.offset === undefined ||
+              (Number.isSafeInteger(args.offset) && Number(args.offset) >= 0))
+            ? allow
+            : refuse('SCHEMA_INVALID', 'use a search sourceId and optional nonnegative offset');
+      }
       const keys = Object.keys(args);
       if (proposal.name === 'search')
         return typeof args.query === 'string' &&
           args.query.trim().length > 0 &&
           args.query.length <= 500 &&
           keys.every((k) => ['query', 'provider', 'limit'].includes(k)) &&
-          (args.provider === undefined ||
-            args.provider === 'corpus' ||
-            args.provider === 'brave') &&
+          (args.provider === undefined || args.provider === 'corpus' || args.provider === 'web') &&
           (args.limit === undefined ||
             (Number.isInteger(args.limit) && Number(args.limit) >= 1 && Number(args.limit) <= 10))
           ? allow

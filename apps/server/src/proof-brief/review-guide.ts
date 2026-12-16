@@ -4,6 +4,9 @@ import {
   ReviewGuideComparisonKey,
   type ReviewGuideFileRequest,
   ReviewGuideFileView,
+  type ReviewGuideLocale,
+  type ReviewGuideRequest,
+  type ReviewGuideScope,
   ReviewGuideView,
   TreeHash,
 } from '@corral/contracts';
@@ -15,6 +18,7 @@ import {
   REVIEW_GUIDE_PROMPT,
   type ReviewGuideTarget,
   reviewGuideInput,
+  reviewGuidePaths,
   verifiedGuideContent,
 } from './review-guide-content.ts';
 import { proofGitEnvironment, textLineCount, treeText } from './tree-file.ts';
@@ -26,6 +30,7 @@ export type ProofComparisonTrees = {
   comparisonBaseCommit?: string | null;
   directory: string;
   baseTree: string;
+  readTree?: string | null;
   headTree: string;
   copy: GuideCopy | null;
 };
@@ -35,6 +40,7 @@ export type ReviewGuideModel = (
   signal: AbortSignal,
 ) => Promise<string>;
 
+type GuideSelection = { scope: ReviewGuideScope; locale: ReviewGuideLocale };
 type CurrentGuide = Extract<ReviewGuideView, { status: 'current' }>;
 type StaleReason = Extract<ReviewGuideView, { status: 'stale' }>['staleReason'];
 
@@ -96,9 +102,21 @@ export class ReviewGuideService {
 
   private async target(
     sessionId: string,
-    { directory, baseTree, headTree, copy, comparisonBaseCommit }: ProofComparisonTrees,
+    {
+      directory,
+      baseTree: sessionBase,
+      readTree,
+      headTree,
+      copy,
+      comparisonBaseCommit,
+      reviewComparison,
+    }: ProofComparisonTrees,
     readCriteria: () => readonly string[],
+    scope: ReviewGuideScope,
   ): Promise<ReviewGuideTarget> {
+    const sinceRead = scope === 'since_read';
+    const baseTree = sinceRead ? readTree : sessionBase;
+    if (!baseTree || (sinceRead && reviewComparison)) throw comparisonMoved();
     if (!copy) throw new WorkspaceError('TARGET_NOT_FOUND', 'No Paddock for this session');
     const baseCommit = TreeHash.parse(copy.baseCommit);
     const read = async (args: string[], absent: string | null) => {
@@ -113,7 +131,7 @@ export class ReviewGuideService {
     const headSha = comparisonBaseCommit
       ? baseCommit
       : TreeHash.parse(await read(['rev-parse', '--verify', 'HEAD^{commit}'], null));
-    const baseRef = `refs/corral/${sessionId}/base`;
+    const baseRef = `refs/corral/${sessionId}/${sinceRead ? 'reviewed' : 'base'}`;
     const [headRef, mergeBase, pinnedBase] = await Promise.all([
       comparisonBaseCommit ? 'HEAD' : read(['symbolic-ref', '-q', 'HEAD'], 'HEAD'),
       comparisonBaseCommit ?? read(['merge-base', baseCommit, headSha], null),
@@ -143,12 +161,17 @@ export class ReviewGuideService {
     };
   }
 
-  private saved(sessionId: string) {
+  private saved(sessionId: string, selection: GuideSelection, fallback = false) {
     const row = this.deps.db
-      .prepare<[string], { guide_json: string }>(
-        'SELECT guide_json FROM proof_review_guides WHERE session_id=?',
+      .prepare<[string, string, string, number, string], { guide_json: string }>(
+        `SELECT guide_json FROM proof_review_guides WHERE session_id=? AND scope_kind=?
+          AND (locale=? OR ?) ORDER BY locale=? DESC LIMIT 1`,
       )
-      .get(sessionId);
+      .get(sessionId, selection.scope, selection.locale, Number(fallback), selection.locale);
+    return this.parseGuide(row);
+  }
+
+  private parseGuide(row: { guide_json: string } | undefined) {
     if (!row) return null;
     const parsed = ReviewGuideView.options[0].safeParse(JSON.parse(row.guide_json));
     return parsed.success ? parsed.data : null;
@@ -158,12 +181,48 @@ export class ReviewGuideService {
     sessionId: string,
     trees: ProofComparisonTrees,
     criteria: readonly string[],
-  ): Promise<ReviewGuideView | null> {
-    const saved = this.saved(sessionId);
-    if (!saved) return null;
-    const target = await this.target(sessionId, trees, () => criteria).catch(() => null);
-    const reason = staleReason(saved.comparison, target?.comparison ?? null) ?? trees.reviewDrift;
-    return reason ? { ...saved, status: 'stale', staleReason: reason } : saved;
+    locale: ReviewGuideLocale,
+  ): Promise<Pick<ProofBriefView, 'reviewGuide' | 'guideContext'>> {
+    const { copy, directory, baseTree, headTree } = trees;
+    const readTree = trees.reviewComparison ? null : (trees.readTree ?? null);
+    const range = async (scope: ReviewGuideScope, base: string) => {
+      const saved = this.saved(sessionId, { scope, locale }, true);
+      const target = await this.target(sessionId, trees, () => criteria, scope).catch(() => null);
+      let reviewGuide: ReviewGuideView | null = null;
+      if (saved) {
+        const reason =
+          staleReason(saved.comparison, target?.comparison ?? null) ?? trees.reviewDrift;
+        reviewGuide = reason ? { ...saved, status: 'stale', staleReason: reason } : saved;
+      }
+      const totalFiles = !target
+        ? null
+        : reviewGuide?.status === 'current'
+          ? reviewGuide.coverage.totalFiles
+          : await reviewGuidePaths(directory, base, headTree, this.runGit).then(
+              (paths) => paths.length,
+              () => null,
+            );
+      return { baseTree: base, totalFiles, reviewGuide };
+    };
+    const [full, since] = await Promise.all([
+      range('session', baseTree),
+      readTree && readTree !== headTree ? range('since_read', readTree) : null,
+    ]);
+    return {
+      reviewGuide: full.reviewGuide,
+      ...(copy
+        ? {
+            guideContext: {
+              copyGeneration: copy.copyGeneration,
+              totalFiles: full.totalFiles,
+              readTree,
+              ...(since?.totalFiles
+                ? { sinceRead: { ...since, totalFiles: since.totalFiles } }
+                : {}),
+            },
+          }
+        : {}),
+    };
   }
 
   async file(
@@ -172,7 +231,13 @@ export class ReviewGuideService {
     copy: GuideCopy,
     input: ReviewGuideFileRequest,
   ): Promise<ReviewGuideFileView> {
-    const guide = this.saved(sessionId);
+    const guide = this.parseGuide(
+      this.deps.db
+        .prepare<[string, string], { guide_json: string }>(
+          "SELECT guide_json FROM proof_review_guides WHERE session_id=? AND json_extract(guide_json, '$.guideId')=?",
+        )
+        .get(sessionId, input.guideId),
+    );
     if (
       !guide ||
       guide.guideId !== input.guideId ||
@@ -211,14 +276,18 @@ export class ReviewGuideService {
     sessionId: string,
     readTrees: () => Promise<ProofComparisonTrees>,
     readCriteria: () => readonly string[],
+    { scope = 'session', locale = 'en', expected }: ReviewGuideRequest = {},
   ): Promise<ReviewGuideView> {
-    const previous = this.acquisitions.get(sessionId) ?? Promise.resolve();
-    const acquired = previous.then(() => this.acquire(sessionId, readTrees, readCriteria));
+    const key = JSON.stringify([sessionId, scope, locale]);
+    const previous = this.acquisitions.get(key) ?? Promise.resolve();
+    const acquired = previous.then(() =>
+      this.acquire(sessionId, readTrees, readCriteria, key, { scope, locale }, expected),
+    );
     const settled = () => {
-      if (this.acquisitions.get(sessionId) === tail) this.acquisitions.delete(sessionId);
+      if (this.acquisitions.get(key) === tail) this.acquisitions.delete(key);
     };
     const tail = acquired.then(settled, settled);
-    this.acquisitions.set(sessionId, tail);
+    this.acquisitions.set(key, tail);
     return acquired.then(({ result }) => result);
   }
 
@@ -226,39 +295,52 @@ export class ReviewGuideService {
     sessionId: string,
     readTrees: () => Promise<ProofComparisonTrees>,
     readCriteria: () => readonly string[],
+    key: string,
+    selection: GuideSelection,
+    expected: ReviewGuideRequest['expected'],
   ): Promise<{ result: Promise<ReviewGuideView> }> {
     this.requireActiveSession(sessionId);
     const trees = await readTrees();
-    const target = await this.target(sessionId, trees, readCriteria);
+    const target = await this.target(sessionId, trees, readCriteria, selection.scope);
     this.requireActiveSession(sessionId);
     const { comparison } = target;
-    const active = this.active.get(sessionId);
+    if (
+      expected &&
+      (comparison.baseTree !== expected.baseTree ||
+        comparison.headTree !== expected.headTree ||
+        comparison.copyGeneration !== expected.copyGeneration)
+    )
+      throw comparisonMoved();
+    const active = this.active.get(key);
     if (active && !staleReason(active.comparison, comparison)) return { result: active.result };
     if (active) {
-      this.active.delete(sessionId);
+      this.active.delete(key);
       active.abort.abort();
     }
-    const cached = this.saved(sessionId);
+    const cached = this.saved(sessionId, selection);
     if (cached && !staleReason(cached.comparison, comparison))
       return { result: Promise.resolve(withReviewDrift(cached, trees)) };
+    if (trees.reviewDrift) throw comparisonMoved();
     const abort = new AbortController();
-    const result: Promise<ReviewGuideView> = this.build(target, abort.signal)
+    const result: Promise<ReviewGuideView> = this.build(target, selection, abort.signal)
       .then(async (guide) => {
         if (abort.signal.aborted) throw comparisonMoved();
         const latest = await readTrees().catch(() => null);
         const current =
-          latest && (await this.target(sessionId, latest, readCriteria).catch(() => null));
+          latest &&
+          (await this.target(sessionId, latest, readCriteria, selection.scope).catch(() => null));
         if (
           !latest ||
-          this.active.get(sessionId)?.result !== result ||
+          latest.reviewDrift ||
+          this.active.get(key)?.result !== result ||
           staleReason(guide.comparison, current?.comparison ?? null)
         )
           throw comparisonMoved();
         const saved = this.deps.db
-          .prepare(`INSERT INTO proof_review_guides(session_id,guide_json)
-          SELECT id, ? FROM work_sessions WHERE id=? AND archived_at IS NULL
-          ON CONFLICT(session_id) DO UPDATE SET guide_json=excluded.guide_json`)
-          .run(JSON.stringify(guide), sessionId);
+          .prepare(`INSERT INTO proof_review_guides(session_id,scope_kind,locale,guide_json)
+          SELECT id, ?, ?, ? FROM work_sessions WHERE id=? AND archived_at IS NULL
+          ON CONFLICT(session_id,scope_kind,locale) DO UPDATE SET guide_json=excluded.guide_json`)
+          .run(selection.scope, selection.locale, JSON.stringify(guide), sessionId);
         if (!saved.changes) throw archivedSession();
         return withReviewDrift(guide, latest);
       })
@@ -267,13 +349,17 @@ export class ReviewGuideService {
         throw error;
       })
       .finally(() => {
-        if (this.active.get(sessionId)?.result === result) this.active.delete(sessionId);
+        if (this.active.get(key)?.result === result) this.active.delete(key);
       });
-    this.active.set(sessionId, { comparison, abort, result });
+    this.active.set(key, { comparison, abort, result });
     return { result };
   }
 
-  private async build(target: ReviewGuideTarget, signal: AbortSignal): Promise<CurrentGuide> {
+  private async build(
+    target: ReviewGuideTarget,
+    selection: GuideSelection,
+    signal: AbortSignal,
+  ): Promise<CurrentGuide> {
     const { model, clock, nextId } = this.deps;
     const input = await reviewGuideInput(target, this.runGit, signal);
     this.requireActiveSession(target.comparison.sessionId);
@@ -282,7 +368,7 @@ export class ReviewGuideService {
       {
         sessionId: target.comparison.sessionId,
         operationId: guideId,
-        systemPrompt: REVIEW_GUIDE_PROMPT,
+        systemPrompt: `${REVIEW_GUIDE_PROMPT}\nWrite all prose, titles, and diagram labels in ${selection.locale === 'ko' ? 'Korean. Use polite Korean sentences and concise headings' : 'English'}.`,
         content: input.content,
       },
       signal,
@@ -292,6 +378,7 @@ export class ReviewGuideService {
     const content = await verifiedGuideContent(raw, target, input, provenance, this.runGit, signal);
     return ReviewGuideView.options[0].parse({
       ...content,
+      ...selection,
       comparison: target.comparison,
       guideId,
       status: 'current',

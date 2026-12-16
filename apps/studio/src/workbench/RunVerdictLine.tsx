@@ -1,4 +1,4 @@
-import type { RunResultBundle, RunVerdictSummary } from '@corral/contracts';
+import type { ObservationLevel, RunResultBundle, RunVerdictSummary } from '@corral/contracts';
 import { attemptChecks } from '@corral/react';
 import { usePresenceWord } from '@corral/react/components';
 import { useTranslations } from 'use-intl';
@@ -7,13 +7,19 @@ import { checkCoverage } from './runResult.ts';
 export function RunVerdictLine({
   verdict,
   bundle,
+  compact = false,
+  modelObservation,
+  noRequests,
 }: {
   verdict: RunVerdictSummary;
+  compact?: boolean;
+  modelObservation?: ObservationLevel | undefined;
+  noRequests?: boolean;
   bundle?: RunResultBundle | null | undefined;
 }) {
   const word = usePresenceWord();
   const t = useTranslations('RunVerdict');
-  const parts = [word(verdict.runStatus)];
+  const parts = compact ? [] : [word(verdict.runStatus)];
   const results = useTranslations('RunResult');
   const notes: string[] = [];
   if (verdict.unresolvedToolFailures)
@@ -24,8 +30,9 @@ export function RunVerdictLine({
   const checks = verdict.checks;
   if (bundle) {
     const { earlier, incomplete, pass, fail, inconclusive } = checkCoverage(bundle);
-    if (attemptChecks(bundle, false).kind === 'no_record') parts.push(t('noCheckRecord'));
-    else {
+    if (attemptChecks(bundle, false).kind === 'no_record') {
+      if (!compact) parts.push(t('noCheckRecord'));
+    } else {
       if (fail) notes.push(results('checks.fail', { count: fail }));
       if (inconclusive) notes.push(results('checks.open', { count: inconclusive }));
       if (incomplete) notes.push(t('incomplete', { count: incomplete }));
@@ -40,17 +47,25 @@ export function RunVerdictLine({
             ? t('passed')
             : t('evaluated', { passed: checks.passed, total: checks.evaluatedTotal }),
         );
-      else parts.push(t(checks.kind === 'unconfigured' ? 'unconfigured' : 'notRun'));
+      else if (!compact) parts.push(t(checks.kind === 'unconfigured' ? 'unconfigured' : 'notRun'));
     }
   }
   if (verdict.usageCompleteness === 'aggregating') parts.push(t('aggregating'));
   if (verdict.usageCompleteness === 'partial_unreported') parts.push(t('partial'));
+  const level = bundle?.observation.modelRequests.level ?? modelObservation;
   if (verdict.usageCompleteness === 'simulated') parts.push(t('simulated'));
-  if (bundle?.observation.modelRequests.level === 'unobserved') parts.push(t('unobserved'));
+  else if (level === 'unobserved') parts.push(t('unobserved'));
+  else if (compact && level === 'observed' && noRequests) parts.push(t('noRequests'));
+  if (!parts.length && !notes.length) return null;
   return (
     <span>
       {parts.join(' · ')}
-      {notes.length ? <span className="text-warning"> · {notes.join(' · ')}</span> : null}
+      {notes.length ? (
+        <span className="text-warning">
+          {parts.length ? ' · ' : null}
+          {notes.join(' · ')}
+        </span>
+      ) : null}
     </span>
   );
 }

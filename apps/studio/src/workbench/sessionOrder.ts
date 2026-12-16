@@ -14,8 +14,12 @@ export function sessionJumpTarget<T extends Ordered>(
   digit: number,
 ): T | undefined {
   if (!projectId) return undefined;
-  return familyOrder(sessions.filter((session) => session.projectId === projectId))[digit - 1]
-    ?.session;
+  const local = sessions.filter((session) => session.projectId === projectId);
+  const pinned = familyOrder(local.filter((item) => item.pinned));
+  return (
+    pinned[digit - 1] ??
+    familyOrder(local.filter((item) => !item.pinned))[digit - 1 - pinned.length]
+  )?.session;
 }
 
 type Linked = Ordered & { parentSessionId?: string | null };
@@ -76,19 +80,33 @@ export function projectSessions<P extends { projectId: string }, T extends Liste
   sessions: readonly T[],
   keepSettled?: (session: T) => boolean,
 ) {
+  const available = new Set(projects.map((project) => project.projectId));
+  const pinned: T[] = [];
+  const pinnedProjects = new Set<string>();
   const groups = new Map<string, T[]>();
   for (const session of sessions) {
-    if (session.triage?.settled && !keepSettled?.(session)) continue;
+    if (!available.has(session.projectId) || (session.triage?.settled && !keepSettled?.(session)))
+      continue;
+    if (session.pinned) {
+      pinned.push(session);
+      pinnedProjects.add(session.projectId);
+      continue;
+    }
     const group = groups.get(session.projectId) ?? [];
     group.push(session);
     groups.set(session.projectId, group);
   }
-  return projects.map((project) => ({
-    project,
-    sessions: familyOrder(groups.get(project.projectId) ?? []),
-  }));
+  return {
+    pinned: familyOrder(pinned),
+    folders: projects.map((project) => ({
+      hasPins: pinnedProjects.has(project.projectId),
+      project,
+      sessions: familyOrder(groups.get(project.projectId) ?? []),
+    })),
+  };
 }
 
+export const PINNED_SECTION = ':pinned';
 export const SIDEBAR_COLLAPSED = 'corral:sidebar-collapsed:v1';
 
 export function sidebarSessionOrder<T extends Listed>(
@@ -96,11 +114,15 @@ export function sidebarSessionOrder<T extends Listed>(
   sessions: readonly T[],
   collapsed: Readonly<Record<string, boolean>> | null | undefined,
 ): string[] {
-  return projectSessions(projects, sessions).flatMap((group) =>
-    collapsed?.[group.project.projectId] === true
-      ? []
-      : group.sessions.map(({ session }) => session.sessionId),
-  );
+  const { pinned, folders } = projectSessions(projects, sessions);
+  return [
+    ...(collapsed?.[PINNED_SECTION] === true ? [] : pinned.map(({ session }) => session.sessionId)),
+    ...folders.flatMap((group) =>
+      collapsed?.[group.project.projectId] === true
+        ? []
+        : group.sessions.map(({ session }) => session.sessionId),
+    ),
+  ];
 }
 
 export function sessionStepTarget(

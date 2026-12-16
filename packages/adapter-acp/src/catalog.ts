@@ -6,8 +6,10 @@ import type {
   CatalogWarning,
   ExternalAgentCatalogModel,
 } from '@corral/contracts';
+import { isAcpModelOption as isModel } from '@corral/contracts';
 import { type AcpEnvironment, mergeAgentEnvironment } from './instance-environment.ts';
 import { type AcpAgent, executable, record, registerAcpAgent } from './provider.ts';
+import { CONFIG_UPDATE_QUIET_MS } from './session-config.ts';
 import {
   AcpInvalidFrame,
   AcpTimeout,
@@ -53,7 +55,6 @@ const MODELS = 200;
 const OPTIONS = 16;
 const CHOICES = 64;
 const UPDATES = 64;
-const QUIET_MS = 100;
 const SETTLE_MS = 2_000;
 
 const hosted: CatalogConnect = ({ binary, args, env }, onNotification) => {
@@ -87,11 +88,11 @@ const hosted: CatalogConnect = ({ binary, args, env }, onNotification) => {
           if (lost) return reject(lost);
           const now = performance.now();
           const quiet = now - Math.max(start, heard);
-          if (quiet >= QUIET_MS) resolve(true);
+          if (quiet >= CONFIG_UPDATE_QUIET_MS) resolve(true);
           else if (now - start >= SETTLE_MS) resolve(false);
-          else setTimeout(wait, QUIET_MS - quiet);
+          else setTimeout(wait, CONFIG_UPDATE_QUIET_MS - quiet);
         };
-        setTimeout(wait, QUIET_MS);
+        setTimeout(wait, CONFIG_UPDATE_QUIET_MS);
       }),
     protocolError: broken,
     close: peer.close,
@@ -102,9 +103,6 @@ const text = (value: unknown, max = 200) =>
   typeof value === 'string' && value.length > 0 && value.length <= max && !/\p{Cc}/u.test(value)
     ? value
     : null;
-
-const isModel = (option: Pick<AcpConfigOption, 'id' | 'category'>) =>
-  option.id === 'model' || option.category === 'model';
 
 function readOptions(value: unknown, version: AcpProtocolVersion): AcpConfigOption[] {
   if (!Array.isArray(value)) return [];

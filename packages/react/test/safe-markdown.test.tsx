@@ -22,6 +22,22 @@ const show = (text: string) =>
   ).container;
 
 describe('SafeMarkdown', () => {
+  it('highlights the cited occurrence through formatting without enabling HTML or remote images', () => {
+    const quote = '취소 **요청 방법**만';
+    const text = `취소 요청 방법만\n\n| 근거 |\n| --- |\n| 이는 ${quote} 규정합니다. |\n\n<img src="https://invalid.test/a"> ![alt](https://invalid.test/b)`;
+    const start = text.indexOf(quote);
+    const { container } = render(
+      <IntlProvider locale="ko" messages={ko} timeZone="UTC">
+        <SafeMarkdown text={text} highlight={{ start, end: start + quote.length }} />
+      </IntlProvider>,
+    );
+    expect(container.querySelector('td strong mark')?.textContent).toBe('요청 방법');
+    expect([...container.querySelectorAll('mark')].map((node) => node.textContent).join('')).toBe(
+      '취소 요청 방법만',
+    );
+    expect(container.querySelector('p mark, img')).toBeNull();
+  });
+
   it('offers only desktop conversation web links the built-in action and preserves their primary link', async () => {
     const open = vi.fn();
     const external = 'https://docs.example.test/guide';

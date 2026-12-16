@@ -12,6 +12,7 @@ export {
   hashlineFixtureDriver,
 } from './evaluation-edits.ts';
 export { loadFff } from './files/path-engine.ts';
+export { ketchWebSearch } from './ketch.ts';
 export { createLiveModels } from './live-models.ts';
 export { defaultLocalIntelligence } from './local-ai.ts';
 export * from './models/index.ts';

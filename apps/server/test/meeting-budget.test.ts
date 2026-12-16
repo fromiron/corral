@@ -76,6 +76,14 @@ async function meeting(workspace: string, options: Partial<ServerOptions>, saved
     statuses: () => server.coordinator.listRuns().map((run) => run.status),
     close,
     read,
+    collaborate: () =>
+      post(path + '/rounds', {
+        kind: 'message',
+        commandId: 'team',
+        mode: 'mock',
+        text: 'Plan it.',
+        collaboration: 'verify',
+      }),
     requestMinutes: () =>
       post(path + '/rounds', { kind: 'request_minutes', commandId: 'minutes', mode: 'mock' }),
     send: (commandId: string, blind = false) =>
@@ -136,6 +144,40 @@ it('shares one budget across chained mentions and notes; replay and restart cann
   expect(limits(await restarted.settled())).toHaveLength(2);
   expect(replies + notes.mock.calls.length).toBe(8);
 });
+
+it.each([3, 5])(
+  'shares %i calls across analysis, review and synthesis without replaying them',
+  async (maxCalls) => {
+    const workspace = temp();
+    const reply = vi.fn(simulatedReply);
+    const options = {
+      meetingBudget: { maxCalls, maxConcurrent: 2 },
+      agents: new ScriptedAgentAdapter({ ...script, reply }),
+      simulatedMeetingNotes,
+    };
+    const m = await meeting(workspace, options);
+    const sent = await m.collaborate();
+    const view = await m.settled();
+    const result = view.rounds.at(-1)?.answers[0];
+    expect(view.minutes).toEqual([]);
+    if (maxCalls === 3) {
+      expect(limits(view)).toEqual([{ kind: 'total', limit: 3 }]);
+      expect(result?.status).toBe('stopped');
+    } else {
+      expect(result?.verification).toEqual({
+        evidence: [],
+        dissent: [],
+        unverified: ['All claims'],
+      });
+      expect(result?.text).toContain('Simulation');
+    }
+    await m.close();
+    const reopened = await meeting(workspace, options, m.path);
+    expect((await reopened.collaborate()).roundId).toBe(sent.roundId);
+    expect((await reopened.settled()).rounds).toEqual(view.rounds);
+    expect(reply).toHaveBeenCalledTimes(maxCalls);
+  },
+);
 
 it('gives requested minutes one new budget, never a second call on replay or restart', async () => {
   const workspace = temp();

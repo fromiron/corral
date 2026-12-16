@@ -428,6 +428,7 @@ it('a run row reads its check again when a check starts or ends, without a reloa
         result={useRunResult('session', 'run_1', 'succeeded')}
         sessionId="session"
         runId="run_1"
+        latest
         held={false}
         onOpenBrief={() => {}}
         onOpenChanges={() => {}}

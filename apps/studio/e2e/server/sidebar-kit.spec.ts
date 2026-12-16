@@ -300,7 +300,7 @@ test('500 conversations retain source project hierarchy and offscreen keyboard n
   await expect.poll(() => conversations.count()).toBeGreaterThan(0);
   await expect.poll(() => conversations.count()).toBeLessThan(80);
   expect(
-    await conversations.first().evaluate((link) => {
+    await conversations.nth(1).evaluate((link) => {
       const submenu = link.closest('[data-sidebar="menu-sub"]');
       return (
         submenu?.tagName === 'UL' &&
@@ -337,9 +337,25 @@ test('500 conversations retain source project hierarchy and offscreen keyboard n
   await expect(last).toBeInViewport({ ratio: 1 });
   await expect.poll(() => conversations.count()).toBeLessThan(80);
   await last.press('Home');
+  const pinned = sidebar.getByRole('link', { name: /Pinned conversation/ });
+  await expect(pinned).toBeFocused();
+  await expect(pinned).toBeInViewport({ ratio: 1 });
+  await expect(pinned).toContainText('My project ·');
+  await expect(pinned).toHaveCount(1);
+  await pinned.press('ArrowDown');
   await expect(project).toBeFocused();
   await expect(project).toBeInViewport({ ratio: 1 });
-  await expect(conversations.first()).toContainText('Pinned conversation');
+  const toggle = sidebar.getByRole('button', { name: 'Pinned', exact: true });
+  await toggle.click();
+  await expect(pinned).toHaveCount(0);
+  await expect(conversations.first()).toContainText('Conversation 0');
+  await toggle.click();
+  await expect(pinned).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('sidebar-kit-hierarchy.png') });
+  await pinned.hover();
+  await actions.click();
+  await page.getByRole('menuitem', { name: 'Unpin', exact: true }).click();
+  await expect(toggle).toHaveCount(0);
+  await expect(conversations.first()).toContainText('Conversation 0');
   expect(corral.errors).toEqual([]);
 });

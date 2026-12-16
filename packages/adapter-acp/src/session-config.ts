@@ -1,3 +1,4 @@
+import { isAcpReasoningCategory } from '@corral/contracts';
 import type * as EffectAcpSchema from './acp-schema.ts';
 import type { AcpSessionModeState } from './runtime-model.ts';
 
@@ -30,6 +31,7 @@ export const ACP_SESSION_MODE_OPTION_ID = '_corral/session-mode';
 
 export const ACP_EMPTY_OPTION_VALUE = '_corral/empty';
 
+export const CONFIG_UPDATE_QUIET_MS = 100;
 const MAX_OPTION_DESCRIPTORS = 16;
 const MAX_OPTION_CHOICES = 64;
 const MAX_TEXT_LENGTH = 256;
@@ -51,8 +53,7 @@ export const acpChoiceId = (value: string): string | undefined =>
       : boundedOpaqueValue(value, MAX_TEXT_LENGTH);
 
 export const isAcpThoughtLevelOption = (option: EffectAcpSchema.SessionConfigOption): boolean =>
-  option.category === 'thought_level' ||
-  (option.category === 'thinking' && option.type === 'select');
+  option.type === 'select' && isAcpReasoningCategory(option.category);
 
 export function flattenSelectChoices(
   options: EffectAcpSchema.SessionConfigSelectOptions,

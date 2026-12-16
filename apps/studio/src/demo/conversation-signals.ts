@@ -1,10 +1,13 @@
 import { ApiError } from '@corral/client';
-import type {
-  Clock,
-  RunCompletionFact,
-  RunNotificationMode,
-  SessionReadState,
-  SessionTriageView,
+import {
+  type Clock,
+  type CollaborationStatus,
+  type CompletionRef,
+  completionKey,
+  type RunCompletionFact,
+  type RunNotificationMode,
+  type SessionReadState,
+  type SessionTriageView,
 } from '@corral/contracts';
 import {
   type CorralRepository,
@@ -20,6 +23,7 @@ export function demoConversationSignals(
   repository: CorralRepository,
   transport: RuntimeTransport,
   clock: Pick<Clock, 'nowIso'>,
+  active?: (id: string) => 'running' | 'cancelling' | undefined,
 ) {
   const visits = new Map<string, { openedAt: string; through: number }>();
   const triages = new Map<string, SessionTriageView>();
@@ -30,34 +34,83 @@ export function demoConversationSignals(
   let mode: RunNotificationMode = 'off',
     revision = 0,
     since = emptyCompletionBoundary;
-  function completed(sessionId: string, runId: string, status: string) {
-    if ((status === 'succeeded' || status === 'failed') && !positions.has(runId)) {
-      const at = clock.nowIso();
-      facts.push({ sessionId, runId, outcome: status, at });
-      tail = laterCompletionBoundary(tail, { at, ids: [runId] });
-      positions.set(runId, facts.length);
-    }
+  const identity = (fact: RunCompletionFact) => fact.runId ?? fact.roundId;
+  const position = (fact: RunCompletionFact) => positions.get(completionKey(fact.runId ?? fact))!;
+  function completed(fact: RunCompletionFact) {
+    const key = completionKey(fact.runId ?? fact);
+    if (positions.has(key)) return;
+    const at = clock.nowIso();
+    facts.push({ ...fact, at });
+    tail = laterCompletionBoundary(tail, { at, ids: [identity(fact)] });
+    positions.set(key, facts.length);
   }
-  async function observe() {
-    for (const run of (await transport.listRuns()).toReversed()) {
-      if (!run.sessionId || run.aside) continue;
-      completed(run.sessionId, run.runId, run.status);
+  async function observe(selected?: WorkSession[]) {
+    const runs = (await transport.listRuns()).toReversed();
+    const sessions =
+      selected ??
+      (
+        await Promise.all(
+          (await repository.listProjects()).map((p) => repository.listSessions(p.projectId)),
+        )
+      ).flat();
+    const listed = new Map(sessions.map((s) => [s.sessionId, s]));
+    const ordinary = new Set<string>();
+    const outcomes = new Map<string, 'succeeded' | 'failed'>();
+    for (const { sessionId, meeting } of sessions) {
+      for (const round of meeting?.rounds ?? []) {
+        if (
+          !round.collaboration ||
+          (round.kind === 'synthesis' && round.completion === undefined && !round.stoppedAt)
+        ) {
+          for (const answer of round.answers) if (answer.runId) ordinary.add(answer.runId);
+        } else if (round.kind === 'synthesis' && !round.stoppedAt && round.completion) {
+          const { runId, outcome } = round.completion;
+          if (runId) outcomes.set(runId, outcome);
+          else if (round.basedOnRoundId)
+            completed({ sessionId, runId: null, roundId: round.basedOnRoundId, outcome: 'failed' });
+        }
+      }
+    }
+    for (const { sessionId, runId, aside, status } of runs) {
+      if (!sessionId || aside || !listed.has(sessionId)) continue;
+      if (listed.get(sessionId)?.meeting && !ordinary.has(runId) && !outcomes.has(runId)) continue;
+      const outcome = outcomes.get(runId) ?? status;
+      if (outcome === 'succeeded' || outcome === 'failed') completed({ sessionId, runId, outcome });
     }
   }
   function read(id: string): SessionReadState {
     const visit = visits.get(id);
     const latest = facts.findLast((fact) => fact.sessionId === id);
+    const seen = facts[(visit?.through ?? 0) - 1];
     return {
       openedAt: visit?.openedAt ?? null,
-      seenRunId: facts[(visit?.through ?? 0) - 1]?.runId ?? null,
+      seenRunId: seen?.runId ?? null,
       latestRunId: latest?.runId ?? null,
-      unread: !!latest && positions.get(latest.runId)! > (visit?.through ?? 0),
+      ...(seen?.runId === null ? { seenRoundId: seen.roundId } : {}),
+      ...(latest?.runId === null ? { latestRoundId: latest.roundId } : {}),
+      unread: !!latest && position(latest) > (visit?.through ?? 0),
+    };
+  }
+  function state(session: WorkSession) {
+    const last = session.meeting?.rounds.at(-1);
+    const result: CollaborationStatus | undefined =
+      last?.kind !== 'synthesis'
+        ? undefined
+        : last.stoppedAt
+          ? 'cancelled'
+          : last.completion === null
+            ? 'interrupted'
+            : last.completion?.outcome;
+    const collaborationStatus = active?.(session.sessionId) ?? result;
+    return {
+      readState: read(session.sessionId),
+      ...(collaborationStatus ? { collaborationStatus } : {}),
     };
   }
   const withRead = (session: WorkSession) => ({
     ...session,
     ...(triages.has(session.sessionId) ? { triage: triages.get(session.sessionId)! } : {}),
-    readState: read(session.sessionId),
+    ...state(session),
   });
   const conflict = () => new ApiError(409, 'REVISION_CONFLICT', 'Reload the conversation');
   async function current(id: string, expectedRevision: number) {
@@ -78,13 +131,13 @@ export function demoConversationSignals(
     sessionReads: {
       async listSessions(projectId: string) {
         const sessions = await repository.listSessions(projectId);
-        if (sessions.length) await observe();
+        if (sessions.length) await observe(sessions);
         return sessions.map(withRead);
       },
       async getSession(id: string) {
         const session = await repository.getSession(id);
         if (!session) return null;
-        await observe();
+        await observe([session]);
         return withRead(session);
       },
     },
@@ -106,24 +159,23 @@ export function demoConversationSignals(
       const projects = all.filter(
         (p) => !p.archivedAt && (!projectId || p.projectId === projectId),
       );
-      const [sessions] = await Promise.all([
-        Promise.all(projects.map((p) => repository.listSessions(p.projectId))),
-        observe(),
-      ]);
+      const sessions = (
+        await Promise.all(projects.map((p) => repository.listSessions(p.projectId)))
+      ).flat();
+      await observe(sessions);
       return sessions
-        .flat()
         .filter((s) => !s.archivedAt)
         .map((s) => ({
           sessionId: s.sessionId,
           revision: s.revision,
-          readState: read(s.sessionId),
+          ...state(s),
         }));
     },
-    async markSessionOpened(id: string, throughRunId: string | null) {
+    async markSessionOpened(id: string, ref: CompletionRef | null) {
       const session = await repository.getSession(id);
       if (!session) throw new ApiError(404, 'TARGET_NOT_FOUND', 'Conversation not found');
-      await observe();
-      const through = throughRunId ? positions.get(throughRunId) : 0;
+      await observe([session]);
+      const through = ref ? positions.get(completionKey(ref)) : 0;
       if (through === undefined || (through > 0 && facts[through - 1]?.sessionId !== id))
         throw new ApiError(404, 'TARGET_NOT_FOUND', 'Completed Run not found');
       visits.set(id, {
@@ -132,17 +184,17 @@ export function demoConversationSignals(
       });
       return read(id);
     },
-    async markSessionUnread(id: string, throughRunId: string) {
-      if (!(await repository.getSession(id)))
-        throw new ApiError(404, 'TARGET_NOT_FOUND', 'Conversation not found');
-      await observe();
-      const through = positions.get(throughRunId);
+    async markSessionUnread(id: string, ref: CompletionRef) {
+      const session = await repository.getSession(id);
+      if (!session) throw new ApiError(404, 'TARGET_NOT_FOUND', 'Conversation not found');
+      await observe([session]);
+      const through = positions.get(completionKey(ref));
       if (!through || facts[through - 1]?.sessionId !== id)
         throw new ApiError(404, 'TARGET_NOT_FOUND', 'Completed Run not found');
       const visit = visits.get(id);
       if (visit && visit.through >= through) {
         const previous = facts.slice(0, through - 1).findLast((f) => f.sessionId === id);
-        visits.set(id, { ...visit, through: previous ? positions.get(previous.runId)! : 0 });
+        visits.set(id, { ...visit, through: previous ? position(previous) : 0 });
       }
       return read(id);
     },
@@ -199,7 +251,8 @@ export function demoConversationSignals(
       const known = new Set(start.ids);
       if (mode === 'off' || after === undefined) return { mode, cursor, facts: [] };
       const fresh = facts.filter(
-        (fact) => fact.at > (start.at ?? '') || (fact.at === start.at && !known.has(fact.runId)),
+        (fact) =>
+          fact.at > (start.at ?? '') || (fact.at === start.at && !known.has(identity(fact))),
       );
       const active = new Set(
         (await repository.listProjects()).filter((p) => !p.archivedAt).map((p) => p.projectId),

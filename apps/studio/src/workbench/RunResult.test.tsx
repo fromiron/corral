@@ -54,12 +54,14 @@ function Ended({
   onOpenChanges,
   onInspect,
   held,
+  latest,
 }: {
-  onOpenBrief: (criterion?: number) => void;
+  onOpenBrief: (criterion?: number | 'guide') => void;
   onOpenPanel: (panel: 'checks' | 'changes') => void;
   onOpenChanges: (review: ReviewSearch) => void;
   onInspect: () => void;
   held: boolean;
+  latest: boolean;
 }) {
   const result = useRunResult('session', 'run_2', 'succeeded');
   return (
@@ -68,6 +70,7 @@ function Ended({
         result={result}
         sessionId="session"
         runId="run_2"
+        latest={latest}
         held={held}
         runNumber={() => 2}
         onOpenBrief={onOpenBrief}
@@ -84,6 +87,7 @@ async function mount(
   onOpenBrief = vi.fn(),
   {
     held = false,
+    latest = false,
     onInspect = vi.fn(),
     onOpenPanel = vi.fn(),
     onOpenChanges = vi.fn(),
@@ -106,6 +110,7 @@ async function mount(
         onOpenBrief={onOpenBrief}
         onOpenPanel={onOpenPanel}
         onOpenChanges={onOpenChanges}
+        latest={latest}
         held={held}
       />,
     ),
@@ -859,4 +864,51 @@ it('marks private comparison images in the completed run result', async () => {
   const row = container.querySelector('[data-testid="run-result-captures"]');
   expect(row?.querySelectorAll('img')).toHaveLength(2);
   expect(row?.textContent).toContain('ProofBrief.visual.private');
+});
+
+it.each(['worktree', 'pr_review'] as const)(
+  'offers the full guide on the latest collapsed %s result even after a no-change check',
+  async (source) => {
+    const bundle = resultBundle({
+      source,
+      changes: { kind: 'snapshot', from: 'a', to: 'a', files: [] },
+      sessionReview: { check: null, integration: null, pullRequest: null, guideFiles: 3 },
+    });
+    const { container, onOpenBrief } = await mount(
+      server(async () => bundle),
+      vi.fn(),
+      { latest: true },
+    );
+    const guide = () =>
+      container.querySelector<HTMLButtonElement>('[data-testid="run-result-brief"]');
+    expect(guide()).not.toBeNull();
+    expect(guide()?.textContent).toContain('3');
+    await act(async () => guide()?.click());
+    expect(onOpenBrief).toHaveBeenCalledExactlyOnceWith('guide');
+    expect(line(container)?.getAttribute('aria-expanded')).toBe('false');
+    await open(container);
+    expect(container.querySelectorAll('[data-testid="run-result-brief"]')).toHaveLength(1);
+    const older = await mount(server(async () => bundle));
+    expect(older.container.querySelector('[data-testid="run-result-brief"]')).toBeNull();
+    await open(older.container);
+    expect(older.container.querySelector('[data-testid="run-result-brief"]')).not.toBeNull();
+  },
+);
+
+it('keeps a plain expanded Brief action if the conversation has no guide comparison', async () => {
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({
+        source: 'worktree',
+        sessionReview: { check: null, integration: null, pullRequest: null, guideFiles: null },
+      }),
+    ),
+    vi.fn(),
+    { latest: true },
+  );
+  expect(container.querySelector('[data-testid="run-result-brief"]')).toBeNull();
+  await open(container);
+  expect(container.querySelector('[data-testid="run-result-brief"]')?.textContent).toContain(
+    'RunResult.openBrief',
+  );
 });

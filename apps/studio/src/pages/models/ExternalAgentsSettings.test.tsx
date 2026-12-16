@@ -219,6 +219,73 @@ describe('External agents in the connection list', () => {
     expect(installExternalAgent).not.toHaveBeenCalled();
   });
 
+  it('keeps the missing PATH preset manageable inside its healthy Registry connection until repaired', async () => {
+    const missing = agent(
+      {
+        agentId: 'preset',
+        name: 'Codex ACP',
+        preset: 'codex-acp',
+        command: ['codex-acp'],
+        probeState: 'not_found',
+      },
+      { binary: 'missing', runnable: 'blocked' },
+    );
+    const ready = agent(
+      {
+        agentId: 'registered',
+        name: 'Codex',
+        preset: 'custom',
+        installation: {
+          id: 'codex-acp',
+          version: '2.0.0',
+          distribution: 'npx',
+          integrity: 'registry',
+        },
+      },
+      { auth: 'accepted', catalog: { ...reported, state: 'reported', failure: null } },
+    );
+    const custom = agent(
+      { ...missing, agentId: 'custom', preset: 'custom', name: 'Custom command' },
+      missing.observed,
+    );
+    const repaired = agent({ ...missing, probeState: 'ready' }, { ...ready.observed });
+    let direct = missing;
+    const checkExternalAgent = vi.fn(async (id: string) => {
+      expect(id).toBe('preset');
+      direct = repaired;
+      return repaired;
+    });
+    const discoverExternalAgentCatalog = vi.fn(async () => repaired);
+    fixture.automation = {
+      externalAgents: async () => ({ agents: [direct, ready, custom], presets }),
+      checkExternalAgent,
+      discoverExternalAgentCatalog,
+    };
+    await show();
+    expect(row('Codex ACP')).toBeUndefined();
+    expect(row('Custom command')).toBeDefined();
+    const connection = row('Codex');
+    expect(coloredWords(connection)).toEqual([]);
+    await click(connection?.querySelector('[data-connection-row]'));
+    expect(connection?.querySelector('[data-model="gemini-3-pro"]')).not.toBeNull();
+    const path = control(/Codex ACP.*PATH/, connection);
+    expect(path?.getAttribute('aria-expanded')).toBe('false');
+    await click(path);
+    const details = connection?.querySelector('[data-external-agent="preset"]');
+    expect(details).toBeTruthy();
+    expect(control('Ask for models', details ?? undefined)?.hasAttribute('disabled')).toBe(true);
+    expect(control('Install from ACP Registry', details ?? undefined)).toBeUndefined();
+    expect(control('Configure agent', details ?? undefined)).toBeDefined();
+    expect(control('Remove Codex ACP', details ?? undefined)).toBeDefined();
+    expect(checkExternalAgent).not.toHaveBeenCalled();
+    await click(control('Check install', details ?? undefined));
+    await settle();
+    expect(checkExternalAgent).toHaveBeenCalledWith('preset');
+    expect(discoverExternalAgentCatalog).toHaveBeenCalledWith('preset');
+    expect(row('Codex ACP')).toBeDefined();
+    expect(all('article[data-connection]')).toHaveLength(3);
+  });
+
   it.each(['en', 'ko'])(
     'separates host observations, reports and unknowns in %s without probing',
     async (locale) => {
@@ -395,7 +462,18 @@ describe('External agents in the connection list', () => {
       agents = [agent(), codex];
       return agents[0] as ExternalAgentView;
     });
-    fixture.automation = { externalAgents: async () => ({ agents, presets }), checkExternalAgent };
+    const discoverExternalAgentCatalog = vi.fn(async () => {
+      agents[0] = agent(
+        {},
+        { auth: 'accepted', catalog: { ...reported, state: 'reported', failure: null } },
+      );
+      return agents[0];
+    });
+    fixture.automation = {
+      externalAgents: async () => ({ agents, presets }),
+      checkExternalAgent,
+      discoverExternalAgentCatalog,
+    };
     await show();
     const line = row('Claude Code ACP');
     expect(coloredWords(line)).toEqual(['Not installed=var(--destructive)']);
@@ -412,10 +490,10 @@ describe('External agents in the connection list', () => {
     expect(checkExternalAgent).toHaveBeenCalledWith('agent_claude');
     const ready = row('Claude Code ACP');
     expect(visibleText(ready)).toContain(
-      'Installed · Sign-in not observed · Models not asked · Check passed',
+      'Installed · Session accepted · 2 models reported · Check passed',
     );
     expect(coloredWords(ready)).toEqual([]);
-    expect(control('Ask for models: Claude Code ACP')).toBeDefined();
+    expect(discoverExternalAgentCatalog).toHaveBeenCalledExactlyOnceWith('agent_claude');
   });
 
   it('keeps the models an agent reported after a failed request, names their source once, and asks again', async () => {
@@ -443,6 +521,10 @@ describe('External agents in the connection list', () => {
     expect(control('Check install', details ?? document.body)).toBeDefined();
     const pro = details?.querySelector('[data-model="gemini-3-pro"]');
     expect(pro?.textContent).toContain('Default');
+    const toggle = pro?.querySelector('[aria-expanded]');
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+    await click(toggle);
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true');
     expect(pro?.textContent).toMatch(/Confirmed on a Corral run · /);
     expect(pro?.textContent).toContain('Thinking · Low, High');
     const flash = details?.querySelector('[data-model="gemini-3-flash"]');
@@ -592,12 +674,23 @@ describe('Add provider', () => {
       agents.push(installed);
       return installed;
     });
-    const checkExternalAgent = vi.fn();
+    const checkExternalAgent = vi.fn(async () => {
+      agents[0] = agent({ ...agents[0], probeState: 'ready' });
+      return agents[0];
+    });
+    const discoverExternalAgentCatalog = vi.fn(async () => {
+      agents[0] = agent(
+        { ...agents[0] },
+        { auth: 'accepted', catalog: { ...reported, state: 'reported', failure: null } },
+      );
+      return agents[0];
+    });
     fixture.automation = {
       externalAgents: async () => ({ agents, presets }),
       externalAgentRegistry,
       installExternalAgent,
       checkExternalAgent,
+      discoverExternalAgentCatalog,
     };
     await show();
     await click(control('Add provider'));
@@ -621,8 +714,10 @@ describe('Add provider', () => {
       id: 'fixture-agent',
       version: '2.4.1',
     });
-    expect(checkExternalAgent).not.toHaveBeenCalled();
+    expect(checkExternalAgent).toHaveBeenCalledExactlyOnceWith('agent_fixture');
+    expect(discoverExternalAgentCatalog).toHaveBeenCalledExactlyOnceWith('agent_fixture');
     expect(visibleText(document.querySelector('[role="dialog"] h2'))).toBe('Fixture Agent');
+    expect(visibleText(document.querySelector('[role="dialog"]'))).toContain('Gemini 3 Pro');
   });
 
   it.each([
@@ -653,7 +748,13 @@ describe('Add provider', () => {
       agents[0] = agent();
       return agents[0];
     });
-    const discoverExternalAgentCatalog = vi.fn(async () => agents[0] as ExternalAgentView);
+    const discoverExternalAgentCatalog = vi.fn(async () => {
+      agents[0] = agent(
+        {},
+        { auth: 'accepted', catalog: { ...reported, state: 'reported', failure: null } },
+      );
+      return agents[0];
+    });
     fixture.automation = {
       externalAgents: async () => ({ agents, presets }),
       registerExternalAgent,
@@ -702,12 +803,13 @@ describe('Add provider', () => {
     const found = document.querySelector<HTMLElement>('[role="dialog"] [data-external-agent]');
     expect(observedPairs(found)).toEqual([
       'Install: Installed',
-      'Sign-in: Sign-in not observed',
-      'Models: Models not asked',
+      'Sign-in: Session accepted',
+      'Models: 2 models reported',
       'Run: Check passed',
     ]);
-    expect(discoverExternalAgentCatalog).not.toHaveBeenCalled();
-    await click(control('Ask for models', found ?? document.body));
-    expect(discoverExternalAgentCatalog).toHaveBeenCalledWith('agent_claude');
+    expect(discoverExternalAgentCatalog).toHaveBeenCalledExactlyOnceWith('agent_claude');
+    await click(control('Refresh models', found ?? document.body));
+    expect(discoverExternalAgentCatalog).toHaveBeenCalledTimes(2);
+    expect(discoverExternalAgentCatalog).toHaveBeenLastCalledWith('agent_claude');
   });
 });

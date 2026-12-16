@@ -17,7 +17,9 @@ import { readCheckQueue } from '../background-checks/queue-read.ts';
 import { checkClaims } from '../evidence/claims.ts';
 import { meetingCriteriaSource } from '../meeting-handoffs.ts';
 import { criteriaMatrix, reviewInputs } from '../proof-brief/assemble.ts';
+import { reviewGuidePaths } from '../proof-brief/review-guide-content.ts';
 import { readWatchedPullRequest } from '../pull-requests/watch.ts';
+import { git } from './git.ts';
 import { treeEnv } from './integration-files.ts';
 import {
   boundCheckTarget,
@@ -123,7 +125,20 @@ export class ResultBundles {
     if (!sides) throw new ResultRefusal('REVISION_CONFLICT', 'snapshot_missing');
     return { before: sides[0], after: sides[1] };
   }
-  private sessionReview(sessionId: string, runId: string): SessionResultReview | null {
+  private async guideFiles(sessionId: string) {
+    const copy = this.files.copyOf(sessionId);
+    if (!copy) return null;
+    const head = copy.pinnedHeadTree ?? (await this.files.treeAsItStands(sessionId, 'linux-bwrap'));
+    if (!head) return null;
+    if (head === copy.baseTree)
+      return !copy.pinnedHeadTree && copy.reviewedTree && copy.reviewedTree !== head ? 0 : null;
+    return (await reviewGuidePaths(copy.worktree, copy.baseTree, head, git)).length;
+  }
+  private async sessionReview(
+    sessionId: string,
+    runId: string,
+    source: RunResultBundle['source'],
+  ): Promise<SessionResultReview | null> {
     const latest = this.db
       .prepare<[string], { id: string }>(`
       SELECT id FROM runs WHERE session_id=? AND NOT coalesce(json_extract(snapshot_json,'$.aside'),0)
@@ -147,6 +162,10 @@ export class ResultBundles {
     `)
       .get(sessionId);
     return {
+      guideFiles:
+        source === 'worktree' || source === 'pr_review'
+          ? await this.guideFiles(sessionId).catch(() => null)
+          : null,
       check: check ?? null,
       integration: integration ?? null,
       pullRequest: readWatchedPullRequest(this.db, sessionId),
@@ -424,7 +443,7 @@ export class ResultBundles {
       integrations,
       proposals,
       recipeStopReason: recipe?.success ? recipe.data : null,
-      sessionReview: this.sessionReview(sessionId, runId),
+      sessionReview: await this.sessionReview(sessionId, runId, source),
       advice,
       observation: evidence.levels,
       retention: evidence.retention,

@@ -2,9 +2,10 @@ import type { NeedsYouItem, RunCompletionFact, RunNotificationMode } from '@corr
 import { redactPortableText } from '@corral/core';
 
 export type NotificationTarget = Pick<NeedsYouItem, 'kind' | 'sessionId' | 'runId' | 'terminalId'>;
-export type CompletionTarget = Pick<RunCompletionFact, 'sessionId' | 'runId'> & {
-  kind: 'completion';
-};
+export type CompletionTarget = { sessionId: string; kind: 'completion' } & (
+  | { runId: string }
+  | { runId: null; roundId: string }
+);
 export type DesktopNotificationTarget = NotificationTarget | CompletionTarget;
 
 const key = (item: NotificationTarget) =>
@@ -139,14 +140,14 @@ export async function presentRunCompletion(
   const target: CompletionTarget = {
     kind: 'completion',
     sessionId: fact.sessionId,
-    runId: fact.runId,
+    ...(fact.runId === null ? { runId: null, roundId: fact.roundId } : { runId: fact.runId }),
   };
   const title = surface.labels[fact.outcome];
   if (surface.native) {
     await surface.native(title, body, target);
     return;
   }
-  const note = new Notification(title, { body, silent: true, tag: fact.runId });
+  const note = new Notification(title, { body, silent: true, tag: fact.runId ?? fact.roundId });
   note.onclick = () => {
     note.close();
     surface.open(target);

@@ -310,7 +310,8 @@ type StepStatus = 'complete' | 'active' | 'pending';
 interface ThinkingStepProps {
   icon?: IconName;
   showIcon?: boolean;
-  label: string;
+  compact?: boolean;
+  label: ReactNode;
   description?: string;
   status?: StepStatus;
   delay?: number;
@@ -342,6 +343,7 @@ function useStepHeight() {
 function ThinkingStep({
   icon = 'dot',
   showIcon = true,
+  compact = false,
   label,
   description,
   status = 'complete',
@@ -384,10 +386,10 @@ function ThinkingStep({
         animate={{ opacity: 1 }}
         transition={{ ...tween.slow, delay }}
       >
-        <div className={cn('flex gap-2.5 px-2 py-1.5', shape.item)}>
+        <div className={cn('flex gap-2.5 px-2', compact ? 'py-0.5' : 'py-1.5', shape.item)}>
           {/* Icon column with connector line */}
           <div className="flex flex-col items-center shrink-0 w-[14px]">
-            <div className="pt-0.5">
+            <div className={compact ? 'pt-1' : 'pt-0.5'}>
               {showIcon ? (
                 <Icon
                   size={sizeClasses.variant === 'compact' ? 12 : 14}
@@ -400,17 +402,21 @@ function ThinkingStep({
                 </div>
               )}
             </div>
-            {!isLast && <div className="flex-1 w-px bg-border/60 mt-1" />}
+            {!isLast && !compact && <div className="flex-1 w-px bg-border/60 mt-1" />}
           </div>
 
-          <div className="flex-1 flex flex-col gap-1 min-w-0">
-            <span
-              className={cn(sizeClasses.type.body, 'text-foreground', isActive && 'shimmer-text')}
-              style={{ fontVariationSettings: fontWeights.semibold }}
-            >
-              {label}
-              {isActive && '…'}
-            </span>
+          <div className={cn('flex-1 flex flex-col min-w-0', !compact && 'gap-1')}>
+            {typeof label === 'string' ? (
+              <span
+                className={cn(sizeClasses.type.body, 'text-foreground', isActive && 'shimmer-text')}
+                style={{ fontVariationSettings: fontWeights.semibold }}
+              >
+                {label}
+                {isActive && '…'}
+              </span>
+            ) : (
+              label
+            )}
             {description && (
               <span className={cn(sizeClasses.type.body, 'text-muted-foreground')}>
                 {description}

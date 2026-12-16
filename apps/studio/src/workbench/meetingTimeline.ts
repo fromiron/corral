@@ -37,6 +37,7 @@ interface LimitLine {
   order: number;
   chain: boolean;
   budget?: NonNullable<Round['budgetLimit']>;
+  collaboration?: Round;
 }
 
 export function limitLines(view: MeetingView) {
@@ -64,6 +65,7 @@ export function limitLines(view: MeetingView) {
       current.id = `${round.roundId}:budget-limit`;
       current.order = Math.max(current.order, last + 0.75);
       current.budget = budget;
+      if (round.collaboration) current.collaboration = round;
     }
   }
   return lines;
@@ -76,9 +78,8 @@ export interface StopLine {
 }
 
 /**
- * One line per stop, after everything there was when it came. A stop stops every message still
- * answering at once (their stop times a moment apart): a stopped round made before an earlier
- * stopped round's stop was stopped by that same stop, and one made after it by a later stop.
+ * A collaboration stops only its own stages. Ordinary replies stop together,
+ * including earlier messages that were still waiting when the stop arrived.
  */
 export function stopLines(view: MeetingView): StopLine[] {
   const stopped = view.rounds
@@ -86,9 +87,16 @@ export function stopLines(view: MeetingView): StopLine[] {
     .filter((item): item is { round: Round; index: number; at: string } => item.at !== null)
     .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.index - b.index));
   const stops: { at: string; first: { round: Round; index: number } }[] = [];
+  const stoppedQuestions = new Set<string>();
   for (const item of stopped) {
+    if (item.round.collaboration) {
+      const root = item.round.basedOnRoundId ?? item.round.roundId;
+      if (!stoppedQuestions.has(root)) stops.push({ at: item.at, first: item });
+      stoppedQuestions.add(root);
+      continue;
+    }
     const last = stops.at(-1);
-    if (last && item.round.createdAt <= last.at) {
+    if (last && !last.first.round.collaboration && item.round.createdAt <= last.at) {
       if (item.index < last.first.index) last.first = item;
     } else stops.push({ at: item.at, first: item });
   }

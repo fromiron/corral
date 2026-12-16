@@ -10,7 +10,7 @@ import {
   MeetingView,
   SECRETARY_ID,
 } from '@corral/contracts';
-import { FakeClock, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
+import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { describe, expect, it, vi } from 'vitest';
@@ -1586,6 +1586,20 @@ describe('meeting messages', () => {
     });
   });
 
+  it('keeps folderless ACP participants able to consult read-only sources without granting access to project tools', () => {
+    const config = {
+      ...CONFIG,
+      participants: CONFIG.participants.map((p) =>
+        p.participantId === 'builder' ? { ...p, externalAgent: { agentId: 'external_one' } } : p,
+      ),
+    };
+    const role = meetingAnswerDefinition(config, 'builder', 'round_x', 'brief', false, [], true)
+      .roles[0]!;
+    expect(role.allowedWorkTools).toEqual(['write_artifact']);
+    expect(role.prompt).toContain('Do not inspect local files');
+    expect(role.prompt).not.toContain('Do not use tools');
+  });
+
   it('a meeting origin cannot lift limits from a Run with tools or from another session', async () => {
     const f = await fixture();
     const definition = meetingAnswerDefinition(CONFIG, 'builder', 'round_x', 'brief');
@@ -2298,6 +2312,633 @@ describe('meeting mention chain limit', () => {
   });
 });
 
+describe('one collaborative answer', () => {
+  const request = {
+    kind: 'message',
+    mode: 'mock',
+    commandId: 'collaborate',
+    collaboration: 'verify',
+    text: 'Ship now?',
+    attachments: [createTextAttachment('log.txt', 'text/plain', 'Build passed. Tests pending.')],
+  } as const;
+  const send = (f: Awaited<ReturnType<typeof fixture>>) =>
+    f.meetings.send(f.sessionId, { ...request, attachments: [...request.attachments] });
+
+  it('waits for both batches, filters repeated reviews and checks quoted evidence before display', async () => {
+    const f = await fixture({
+      selectParticipants: async () => ['tester'],
+      reply: (input) => {
+        if (input.role.name === 'Secretary')
+          return JSON.stringify({
+            conclusion: 'Wait for tests.',
+            evidence: [
+              { source: 'log.txt', quote: 'Build passed.' },
+              { source: 'log.txt', quote: 'All tests passed.' },
+            ],
+            dissent: Array.from({ length: 2 }, () => ({
+              issue: 'Timing',
+              positions: [
+                {
+                  stance: 'Ship today',
+                  sources: [{ roundId: 'round_1', participantId: 'builder', quote: 'Ship today' }],
+                },
+                {
+                  stance: 'Wait',
+                  sources: [{ roundId: 'round_1', participantId: 'architect', quote: 'Wait.' }],
+                },
+              ],
+            })),
+            unverified: ['Test outcome'],
+          });
+        if (input.role.prompt.includes('NO_CHANGE'))
+          return input.role.name === 'Tester' ? 'NO_CHANGE' : 'Missing regression coverage.';
+        return input.role.name === 'Builder' ? 'Ship today' : 'Wait. @Builder';
+      },
+    });
+    expect(await send(f)).toMatchObject({ ok: true });
+    await f.meetings.idle(f.sessionId);
+    const view = MeetingView.parse(await viewOf(f));
+    expect(view.rounds.map((r) => r.kind)).toEqual(['all', 'review', 'synthesis']);
+    expect(view.minutes).toEqual([]);
+    expect(f.seen).toHaveLength(7);
+    expect(new Set(f.seen.slice(0, 3).map(brief)).size).toBe(1);
+    expect(brief(f.seen[0])).not.toContain('Ship today');
+    for (const reviewer of f.seen.slice(3, 6)) {
+      expect(brief(reviewer)).toContain('Ship today');
+      expect(brief(reviewer)).toContain('Wait. @Builder');
+      expect(brief(reviewer)).not.toContain('Missing regression coverage.');
+    }
+    const synthesis = brief(f.seen.at(-1));
+    expect(synthesis.match(/Missing regression coverage/g)).toHaveLength(1);
+    expect(synthesis).not.toContain('NO_CHANGE');
+    expect(view.rounds[2]?.answers).toMatchObject([
+      {
+        text: 'Wait for tests.',
+        verification: {
+          evidence: [{ source: 'log.txt', quote: 'Build passed.' }],
+          dissent: [
+            {
+              issue: 'Timing',
+              positions: [
+                {
+                  stance: 'Ship today',
+                  sources: [{ roundId: 'round_1', participantId: 'builder', quote: 'Ship today' }],
+                },
+                {
+                  stance: 'Wait',
+                  sources: [{ roundId: 'round_1', participantId: 'architect', quote: 'Wait.' }],
+                },
+              ],
+            },
+          ],
+          unverified: ['Test outcome', 'All tests passed.'],
+        },
+      },
+    ]);
+    expect(await send(f)).toMatchObject({ ok: true });
+    expect(await f.send(request.commandId, request.text)).toMatchObject({ error: 'conflict' });
+    expect(f.seen).toHaveLength(7);
+  });
+
+  it('keeps the real caveat but not a reviewer’s unsupported claim that another participant omitted it', async () => {
+    const original = '행사일과 현재 시각이 없어 지금 신청이 가능한지는 확인할 수 없습니다.';
+    const missed = '두 답변 모두 마감 여부를 다루지 않았습니다.';
+    const addition = '18명이 언제 기준인지 알 수 없습니다.';
+    const reviewer = { roundId: 'round_2', participantId: 'builder' };
+    const f = await fixture({
+      reply: (input) => {
+        if (input.role.name === 'Secretary')
+          return JSON.stringify({
+            conclusion: '문서 기준으로 6석이 남습니다.',
+            evidence: [],
+            dissent: [
+              {
+                issue: '마감 누락',
+                positions: [
+                  { stance: missed, sources: [{ ...reviewer, quote: missed }] },
+                  {
+                    stance: '접수 가능',
+                    sources: [
+                      { roundId: 'round_1', participantId: 'architect', quote: '현재도 신청 가능' },
+                    ],
+                  },
+                ],
+              },
+              {
+                issue: '마감 누락',
+                positions: [
+                  { stance: missed, sources: [{ ...reviewer, quote: missed }] },
+                  { stance: '반대', sources: [{ ...reviewer, quote: addition }] },
+                ],
+              },
+              'Other people missed it',
+            ],
+            unverified: [
+              {
+                text: '신청 마감 시점',
+                sources: [{ roundId: 'round_1', participantId: 'architect', quote: original }],
+              },
+              {
+                text: addition,
+                sources: [
+                  { ...reviewer, quote: addition },
+                  { ...reviewer, quote: 'not found' },
+                ],
+              },
+            ],
+          });
+        if (input.role.prompt.includes('NO_CHANGE'))
+          return input.role.name === 'Builder' ? missed + ' ' + addition : 'NO_CHANGE';
+        return input.role.name === 'Architect' ? original : '6석이 남습니다.';
+      },
+    });
+    await send(f);
+    await f.meetings.idle(f.sessionId);
+    const answer = MeetingView.parse(await viewOf(f)).rounds[2]!.answers[0]!;
+    expect(answer).toMatchObject({
+      status: 'answered',
+      verification: {
+        dissent: [],
+        incomplete: true,
+        unverified: [
+          { text: '신청 마감 시점', sources: [{ participantId: 'architect', quote: original }] },
+          { text: addition, sources: [{ ...reviewer, quote: addition }] },
+        ],
+      },
+    });
+    expect(JSON.stringify(answer)).not.toContain(missed);
+    expect(brief(f.seen.at(-1))).toContain(missed);
+  });
+
+  it('retains opposing primary sources, normalizes their quotes and rejects unrelated rounds, silence and malformed sources', async () => {
+    const first = { roundId: 'round_1', participantId: 'architect', quote: '배포 가능' };
+    const other = { roundId: 'round_2', participantId: 'builder', quote: '테스트가 필요합니다.' };
+    const f = await fixture({
+      reply: (input) => {
+        if (input.role.name === 'Secretary')
+          return JSON.stringify({
+            conclusion: '현 상태에서 배포는 보류합니다.',
+            evidence: [],
+            dissent: [
+              {
+                issue: '지금 배포할 수 있나',
+                positions: [
+                  {
+                    stance: '가능',
+                    sources: [first, first, { ...first, roundId: 'round_previous' }, null],
+                  },
+                  {
+                    stance: '보류',
+                    sources: [
+                      other,
+                      { ...other, participantId: 'tester', quote: 'NO_CHANGE' },
+                      { ...other, participantId: 'secretary' },
+                    ],
+                  },
+                ],
+              },
+            ],
+            unverified: [],
+          });
+        if (input.role.prompt.includes('NO_CHANGE'))
+          return input.role.name === 'Builder' ? other.quote : 'NO_CHANGE';
+        return input.role.name === 'Architect' ? '배포   가능'.normalize('NFD') : '추가 확인 중';
+      },
+    });
+    await send(f);
+    await f.meetings.idle(f.sessionId);
+    const restored = await f.service().view(f.sessionId);
+    const result = MeetingView.parse(restored).rounds[2]!.answers[0]!;
+    expect(result.verification?.dissent).toEqual([
+      {
+        issue: '지금 배포할 수 있나',
+        positions: [
+          { stance: '가능', sources: [first] },
+          { stance: '보류', sources: [other] },
+        ],
+      },
+    ]);
+    expect(brief(f.seen.at(-1))).toContain('participantId=builder');
+    const shared = brief(f.seen.at(-1))
+      .split('\n')
+      .find((line) => line.includes('추가 확인 중'));
+    expect(shared).toContain('participantId=builder');
+    expect(shared).toContain('participantId=tester');
+    await f.send('after', 'Why?', ['architect']);
+    await f.meetings.idle(f.sessionId);
+    expect(brief(f.seen.at(-1))).toContain('지금 배포할 수 있나');
+    expect(brief(f.seen.at(-1))).not.toContain('테스트가 필요합니다.');
+  });
+
+  it('reads existing plain-text reports without inventing sources even after restarting', async () => {
+    const f = await fixture({
+      reply: (input) =>
+        input.role.name === 'Secretary'
+          ? JSON.stringify({
+              conclusion: 'Earlier answer',
+              evidence: [],
+              dissent: ['Existing difference'],
+              unverified: ['Existing gap'],
+            })
+          : 'Draft',
+    });
+    await send(f);
+    await f.meetings.idle(f.sessionId);
+    const session = (await f.repository.getSession(f.sessionId))!;
+    const legacy = JSON.parse(JSON.stringify(session.meeting));
+    delete legacy.rounds[2].reportVersion;
+    delete legacy.rounds[2].completion;
+    expect(
+      await f.repository.updateSession(f.sessionId, {
+        meeting: legacy,
+        expectedRevision: session.revision,
+      }),
+    ).toMatchObject({ ok: true });
+    const restored = await f.service().view(f.sessionId);
+    expect(MeetingView.parse(restored).rounds[2]?.answers[0]).toMatchObject({
+      status: 'answered',
+      text: 'Earlier answer',
+      verification: { dissent: ['Existing difference'], unverified: ['Existing gap'] },
+    });
+  });
+
+  it('seals early review replies, then restores both measured times without restarting the clock', async () => {
+    const gate = new Gate();
+    const f = await fixture({
+      onStart: (input) =>
+        input.role.name === 'Builder' && input.role.prompt.includes('NO_CHANGE')
+          ? gate.wait()
+          : undefined,
+    });
+    let seenStart: string | undefined;
+    try {
+      await send(f);
+      await vi.waitFor(async () =>
+        expect((await viewOf(f)).rounds[1]?.answers[0]?.status).toBe('answered'),
+      );
+      const answering = (await viewOf(f)).rounds[1]!.answers;
+      expect(answering[0]?.text).toBeNull();
+      expect(answering[0]?.endedAt).toEqual(expect.any(String));
+      seenStart = answering[1]?.startedAt;
+      expect(seenStart).toEqual(expect.any(String));
+      f.clock.advance(75000);
+    } finally {
+      gate.open();
+      await f.meetings.idle(f.sessionId);
+    }
+    const review = MeetingView.parse(await f.service().view(f.sessionId)).rounds[1]!;
+    expect(review.answers[0]?.text).toContain('Architect answers');
+    expect(review.answers[1]?.startedAt).toBe(seenStart);
+    expect(Date.parse(review.answers[1]!.endedAt!) - Date.parse(seenStart!)).toBe(75000);
+  });
+
+  it('distinguishes a completed review without additions from a claim, including Korean replies', async () => {
+    const f = await fixture({
+      reply: (input) => {
+        if (input.role.name === 'Secretary')
+          return JSON.stringify({
+            conclusion: '원래 정원을 적용합니다.',
+            evidence: [],
+            dissent: [],
+            unverified: [
+              {
+                text: '의견이 없어서 승인 여부 미확인',
+                sources: [{ roundId: 'round_2', participantId: 'builder', quote: '변경 없음' }],
+              },
+            ],
+          });
+        if (!input.role.prompt.includes('NO_CHANGE')) return '최대 정원은 24명입니다.';
+        if (input.role.name === 'Architect') return 'NO_CHANGE';
+        if (input.role.name === 'Builder') return '변경 없음';
+        return '변경 없음. 단, 신청 마감일은 확인해야 합니다.';
+      },
+    });
+    await send(f);
+    await f.meetings.idle(f.sessionId);
+    const view = await viewOf(f);
+    expect(view.rounds[1]?.answers[1]?.text).toBe('변경 없음');
+    const synthesis = brief(f.seen.at(-1));
+    expect(synthesis.match(/review completed without additions/g)).toHaveLength(2);
+    expect(synthesis).toContain('변경 없음. 단, 신청 마감일은 확인해야 합니다.');
+    expect(view.rounds[2]?.answers[0]).toMatchObject({
+      status: 'answered',
+      verification: { unverified: [], incomplete: true },
+    });
+  });
+
+  it('keeps collaborative analysis and review read-only even when a passage is known', async () => {
+    const f = await fixture();
+    await send(f);
+    await f.meetings.idle(f.sessionId);
+    const view = await viewOf(f);
+    for (const round of view.rounds.slice(0, 2)) {
+      const answer = round.answers[0]!;
+      expect(answer.text).toContain('Architect answers');
+      expect(
+        await f.meetings.board(f.sessionId, {
+          commandId: `pin-${round.kind}`,
+          expectedRevision: view.revision,
+          action: {
+            kind: 'pin_passage',
+            source: { roundId: round.roundId, participantId: answer.participantId },
+            text: 'Architect answers',
+          },
+        }),
+      ).toMatchObject({ ok: false, error: 'invalid' });
+    }
+  });
+
+  it('keeps ordinary synthesis separate from minutes and verification', async () => {
+    const f = await fixture();
+    await f.meetings.send(f.sessionId, {
+      ...request,
+      attachments: [],
+      collaboration: 'synthesize',
+    });
+    await f.meetings.idle(f.sessionId);
+    const view = await viewOf(f);
+    expect(view.rounds.at(-1)?.answers).toMatchObject([{ text: 'Secretary answers' }]);
+    expect(view.rounds.at(-1)?.answers[0]).not.toHaveProperty('verification');
+    expect(view.minutes).toEqual([]);
+  });
+
+  it.each(['analysis', 'review'])(
+    'posts a follow-up during %s without replacing or changing the question',
+    async (stage) => {
+      const gate = new Gate();
+      const f = await fixture({
+        onStart: (input) =>
+          input.role.prompt.includes('NO_CHANGE') === (stage === 'review') &&
+          input.role.name !== 'Secretary'
+            ? gate.wait()
+            : undefined,
+      });
+      const ask = () =>
+        f.meetings.send(f.sessionId, { ...request, attachments: [], collaboration: 'synthesize' });
+      try {
+        await ask();
+        await vi.waitFor(() => expect(gate.waiting).toBe(3));
+        await f.send('later', 'Follow-up only', ['builder']);
+        await f.send('later', 'Follow-up only', ['builder']);
+        const view = await viewOf(f);
+        expect(view.rounds.at(-1)).toMatchObject({
+          message: 'Follow-up only',
+          answers: [{ status: 'waiting' }],
+        });
+        expect(view.rounds[2]?.answers).toMatchObject([{ status: 'waiting' }]);
+      } finally {
+        gate.open();
+        await f.meetings.idle(f.sessionId);
+      }
+      expect(f.seen.map((i) => i.role.name).slice(6)).toEqual(['Secretary', 'Builder']);
+      for (const input of f.seen.slice(0, 7)) expect(brief(input)).not.toContain('Follow-up only');
+      expect(brief(f.seen.at(-1))).toContain('Secretary answers');
+      expect(brief(f.seen.at(-1))).toContain('Follow-up only');
+    },
+  );
+
+  it('keeps two collaborative questions in order even when the first has no usable analyses', async () => {
+    const gate = new Gate();
+    const f = await fixture({
+      onStart: async (input) => {
+        if (!brief(input).includes('Second question')) {
+          await gate.wait();
+          throw new Error('offline');
+        }
+      },
+    });
+    try {
+      await send(f);
+      await vi.waitFor(() => expect(gate.waiting).toBe(3));
+      await f.meetings.send(f.sessionId, {
+        ...request,
+        commandId: 'another',
+        text: 'Second question',
+        attachments: [],
+        collaboration: 'synthesize',
+      });
+      expect((await viewOf(f)).rounds[3]?.answers.map((a) => a.status)).toEqual([
+        'waiting',
+        'waiting',
+        'waiting',
+      ]);
+    } finally {
+      gate.open();
+      await f.meetings.idle(f.sessionId);
+    }
+    const view = await viewOf(f);
+    expect(view.rounds[2]?.answers[0]?.status).toBe('not_started');
+    expect(view.rounds.at(-1)?.answers[0]?.text).toBe('Secretary answers');
+    expect(f.seen).toHaveLength(10);
+  });
+
+  it('ignores a late synthesis after stop and runs the separate waiting question', async () => {
+    const gate = new Gate();
+    const f = await fixture({
+      onStart: (input) => (input.role.name === 'Secretary' ? gate.wait() : undefined),
+    });
+    const dispatch = f.transport.sendCommand.bind(f.transport);
+    f.transport.sendCommand = async (command) => {
+      if (command.type === 'cancel') {
+        gate.open();
+        await vi.waitFor(() =>
+          expect(f.store.getRun(command.runId)?.projection.status).toBe('succeeded'),
+        );
+      }
+      return dispatch(command);
+    };
+    try {
+      await f.meetings.send(f.sessionId, {
+        ...request,
+        attachments: [],
+        collaboration: 'synthesize',
+      });
+      await vi.waitFor(() => expect(gate.waiting).toBe(1));
+      await f.send('later', 'After stopping', ['architect']);
+      await f.meetings.stop(f.sessionId, (await viewOf(f)).rounds[2]!.roundId);
+    } finally {
+      gate.open();
+      await f.meetings.idle(f.sessionId);
+    }
+    const view = await viewOf(f);
+    expect(view.rounds[2]?.answers[0]).toMatchObject({ status: 'stopped', text: null });
+    expect(view.rounds[3]?.answers[0]?.status).toBe('answered');
+    expect(brief(f.seen.at(-1))).not.toContain('Secretary answers');
+    expect(brief(f.seen.at(-1))).toContain('After stopping');
+    expect(view.rounds[1]?.answers.every((a) => a.status === 'answered')).toBe(true);
+  });
+
+  it.each([
+    ['missing sections', { conclusion: 'No checks' }],
+    [
+      'no readable section',
+      { conclusion: 'No checks', evidence: null, dissent: {}, unverified: 'none' },
+    ],
+  ])('rejects a verification report with %s', async (_reason, report) => {
+    const f = await fixture({
+      reply: (input) => (input.role.name === 'Secretary' ? JSON.stringify(report) : 'Draft'),
+    });
+    await send(f);
+    await f.meetings.idle(f.sessionId);
+    expect((await viewOf(f)).rounds.at(-1)).toMatchObject({
+      completion: { outcome: 'failed' },
+      answers: [{ status: 'failed', text: null }],
+    });
+  });
+
+  it('keeps readable parts of a report, crediting the exact formatted passage only', async () => {
+    const original = '정원은 **18명**입니다.';
+    const source = { roundId: 'round_1', participantId: 'architect', quote: original };
+    const f = await fixture({
+      reply: (input) =>
+        input.role.name === 'Secretary'
+          ? JSON.stringify({
+              conclusion: '확인이 필요합니다.',
+              evidence: {},
+              dissent: [],
+              unverified: [
+                { text: '현재 인원', sources: [{ ...source, quote: '정원은 18명입니다.' }] },
+                { text: '정원 변경 여부', sources: [source] },
+              ],
+            })
+          : original,
+    });
+    await send(f);
+    await f.meetings.idle(f.sessionId);
+    expect((await viewOf(f)).rounds.at(-1)?.answers[0]).toMatchObject({
+      status: 'answered',
+      verification: {
+        incomplete: true,
+        unverified: [{ text: '정원 변경 여부', sources: [source] }],
+      },
+    });
+  });
+
+  it('records one failed question if the coordinator refuses to start the secretary', async () => {
+    const f = await fixture();
+    const start = f.transport.startRun.bind(f.transport);
+    f.transport.startRun = (input) =>
+      start(
+        'meeting' in input && input.meeting?.participantId === SECRETARY_ID
+          ? { ...input, sessionId: 'session_other' }
+          : input,
+      );
+    const posted = await send(f);
+    await f.meetings.idle(f.sessionId);
+    const view = await viewOf(f);
+    expect(view.rounds[0]?.answers.every((a) => a.status === 'answered')).toBe(true);
+    expect(view.rounds[1]?.answers.every((a) => a.status === 'answered')).toBe(true);
+    expect(view.rounds[2]).toMatchObject({
+      active: false,
+      answers: [{ status: 'refused', runId: null }],
+      completion: { outcome: 'failed', runId: null },
+    });
+    expect(await send(f)).toEqual(posted);
+    expect((await viewOf(f)).rounds).toEqual(view.rounds);
+  });
+
+  it('does not show malformed reports as verified or pass raw reports into later questions', async () => {
+    const f = await fixture({
+      reply: (input) => (input.role.name === 'Secretary' ? '{invalid report}' : 'Draft only'),
+    });
+    await send(f);
+    await f.meetings.idle(f.sessionId);
+    expect((await viewOf(f)).rounds.at(-1)?.answers[0]).toMatchObject({
+      status: 'failed',
+      text: null,
+    });
+    await f.send('next', 'Anything else?', ['tester']);
+    await f.meetings.idle(f.sessionId);
+    expect(brief(f.seen.at(-1))).not.toMatch(/invalid report|Draft only/);
+  });
+
+  it('does not commission a review or a conclusion when every analysis fails', async () => {
+    const f = await fixture({
+      onStart: () => {
+        throw new Error('offline');
+      },
+    });
+    await send(f);
+    await f.meetings.idle(f.sessionId);
+    expect(f.seen).toHaveLength(3);
+    const result = (await viewOf(f)).rounds.at(-1);
+    expect(result?.active).toBe(false);
+    expect(result?.answers[0]?.status).toBe('not_started');
+  });
+
+  it('stops a review by the original question ID even after analysis completes', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const f = await fixture({
+      onStart: (input) => (input.role.prompt.includes('NO_CHANGE') ? held : undefined),
+    });
+    try {
+      await send(f);
+      await vi.waitFor(() => expect(f.seen).toHaveLength(6));
+      await f.meetings.stop(f.sessionId, (await viewOf(f)).rounds[0]!.roundId);
+    } finally {
+      release();
+      await f.meetings.idle(f.sessionId);
+    }
+    expect(f.seen).toHaveLength(6);
+    expect((await viewOf(f)).rounds.at(-1)?.answers[0]?.status).toBe('stopped');
+  });
+
+  it('does not let stopped reviews delay an independent blind question during a later reply', async () => {
+    const team = new Gate();
+    const ordinary = new Gate();
+    const f = await fixture({
+      onStart: (input) =>
+        input.role.prompt.includes('Analyze independently') ? team.wait() : ordinary.wait(),
+    });
+    try {
+      await send(f);
+      await vi.waitFor(() => expect(team.waiting).toBe(3));
+      await f.send('later', 'Ongoing ordinary answer', ['tester']);
+      await f.meetings.stop(f.sessionId, (await viewOf(f)).rounds[0]!.roundId);
+      team.open();
+      await vi.waitFor(() => expect(ordinary.waiting).toBe(1));
+      await f.meetings.send(f.sessionId, {
+        kind: 'message',
+        mode: 'mock',
+        commandId: 'blind',
+        blind: true,
+        text: 'An independent question',
+      });
+      const rounds = (await viewOf(f)).rounds;
+      expect(rounds[3]?.answers[0]?.status).toBe('running');
+      expect(rounds.at(-1)?.answers.map((a) => a.status)).toEqual([
+        'running',
+        'running',
+        'running',
+      ]);
+    } finally {
+      team.open();
+      ordinary.open();
+      await f.meetings.idle(f.sessionId);
+    }
+  });
+
+  it('stopping analysis stops queued reviews and synthesis too', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const f = await fixture({ onStart: () => held });
+    try {
+      expect(await send(f)).toMatchObject({ ok: true });
+      await f.meetings.stop(f.sessionId, (await viewOf(f)).rounds[0]!.roundId);
+    } finally {
+      release();
+      await f.meetings.idle(f.sessionId);
+    }
+    expect(f.seen).toHaveLength(3);
+    expect((await viewOf(f)).rounds.every((round) => !round.active)).toBe(true);
+  });
+});
+
 it('broadcasts a blind message on one shared snapshot with selection disabled', async () => {
   const f = await fixture();
   expect(
@@ -2648,10 +3289,12 @@ describe('secretary live notes', () => {
     });
     const blind = (commandId: string, text: string) =>
       f.meetings.send(f.sessionId, { kind: 'message', commandId, mode: 'live', blind: true, text });
+    await f.send('open', 'Ordinary opening', ['architect']);
+    await f.meetings.idle(f.sessionId);
     await blind('blind1', 'Independent assessment');
     await vi.waitFor(async () =>
       expect(
-        (await viewOf(f)).rounds[0]!.answers.filter((a) => a.status === 'answered'),
+        (await viewOf(f)).rounds[1]!.answers.filter((a) => a.status === 'answered'),
       ).toHaveLength(2),
     );
     await blind('blind2', 'A second question');
@@ -2659,11 +3302,35 @@ describe('secretary live notes', () => {
     await f.meetings.idle(f.sessionId);
     await f.send('s3', 'Now openly?', ['architect']);
     await f.meetings.idle(f.sessionId);
-    const resumed = brief(f.seen.at(-1));
+    for (const input of f.seen.slice(1, -1)) expect(input.resumeContext).toBeUndefined();
+    const final = f.seen.at(-1);
+    expect(JSON.stringify(final?.resumeContext)).toContain('Ordinary opening');
+    expect(JSON.stringify(final?.resumeContext)).not.toContain('Independent assessment');
+    const resumed = brief(final);
+    expect(resumed).not.toContain('Ordinary opening');
+    expect(resumed).toContain('Independent assessment');
     expect(resumed).toContain('Messages posted since your last reply:');
-    expect(resumed).toContain('[roundId=round_1] Builder [participantId=builder]');
-    expect(resumed).toContain('[roundId=round_1] Tester [participantId=tester]');
     expect(resumed).toContain('[roundId=round_2] Builder [participantId=builder]');
+    expect(resumed).toContain('[roundId=round_2] Tester [participantId=tester]');
+    expect(resumed).toContain('[roundId=round_3] Builder [participantId=builder]');
+  });
+  it('starts an ordinary reply from the public record when only blind replies preceded it', async () => {
+    const f = await fixture({ persistent: true });
+    await f.meetings.send(f.sessionId, {
+      kind: 'message',
+      commandId: 'first_blind',
+      mode: 'live',
+      blind: true,
+      text: 'First assessment',
+    });
+    await f.meetings.idle(f.sessionId);
+    await f.send('ordinary', 'Compare the replies', ['architect']);
+    await f.meetings.idle(f.sessionId);
+    const final = f.seen.at(-1);
+    expect(final?.resumeContext).toBeUndefined();
+    expect(brief(final)).toContain('Conversation so far:');
+    expect(brief(final)).toContain('[roundId=round_1] Architect [participantId=architect]');
+    expect(brief(final)).toContain('[roundId=round_1] Tester [participantId=tester]');
   });
 
   it('adds a link or a decision point made only of lines the board already holds', async () => {

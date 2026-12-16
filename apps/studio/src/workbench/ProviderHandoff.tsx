@@ -12,10 +12,12 @@ export function ProviderHandoff({
   runId,
   record,
   onNavigate,
+  compact = false,
 }: {
   runId: string;
   record: ProviderHandoffMetadata;
   onNavigate?: () => void;
+  compact?: boolean;
 }) {
   const t = useTranslations('ProviderHandoff');
   const provenance = useTranslations('Provenance');
@@ -50,6 +52,14 @@ export function ProviderHandoff({
     ? imported(`source.${record.sourceCli}`)
     : modelName(record.sourceProviderId, record.sourceLabel);
   const target = modelName(record.targetProviderId, record.targetLabel);
+  if (compact) {
+    const route = t('route', { source, target });
+    return (
+      <p className="truncate text-caption text-muted-foreground" title={route}>
+        {t('title')} · {route}
+      </p>
+    );
+  }
   const follow = (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
     onNavigate?.();

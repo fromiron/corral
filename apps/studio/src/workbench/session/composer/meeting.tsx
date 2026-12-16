@@ -28,7 +28,16 @@ import {
   Textarea,
   Tooltip,
 } from '@corral/react/components';
-import { EyeOff, FileText, History, ImageIcon, ListChecks, Plus, X } from '@corral/react/icons';
+import {
+  EyeOff,
+  FileText,
+  History,
+  ImageIcon,
+  ListChecks,
+  MessagesSquare,
+  Plus,
+  X,
+} from '@corral/react/icons';
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../../services.tsx';
@@ -80,6 +89,7 @@ export interface MeetingComposerProps {
   view: MeetingView;
   mode: 'mock' | 'live';
   error: string;
+  onReadStage?: ((roundId: string) => void) | undefined;
   /** Stops the replies running and waiting; absent while nothing runs. */
   onStop?: (() => Promise<unknown> | undefined) | undefined;
   send(request: MeetingRoundRequest): Promise<MeetingResult | null>;
@@ -131,6 +141,7 @@ export function MeetingSend({
   view,
   mode,
   error,
+  onReadStage,
   onStop,
   send,
   onSent,
@@ -146,7 +157,10 @@ export function MeetingSend({
   const serverMode = useServices().mode === 'server';
   const { sendKey } = usePreferences();
   const compact = useSyncExternalStore(onCompactChange, compactNow, () => false);
-  const [blind, setBlind] = useState(false);
+  const [method, setMethod] = useState<'chat' | 'blind' | 'synthesize' | 'verify'>('chat');
+  const blind = method === 'blind';
+  const collaboration = method === 'synthesize' || method === 'verify' ? method : null;
+  const broadcast = method !== 'chat';
   const everyone = view.config.participants.map((participant) => participant.participantId);
   const recipientsId = useId();
   const [restored] = useState(() => readComposerDraft(view.sessionId));
@@ -237,11 +251,20 @@ export function MeetingSend({
     const result = await dispatch({
       kind: 'message',
       text: trimmed,
-      ...(blind ? { blind: true } : recipients === 'auto' ? {} : { mentions: [...recipients] }),
+      ...(collaboration
+        ? { collaboration }
+        : blind
+          ? { blind: true }
+          : recipients === 'auto'
+            ? {}
+            : { mentions: [...recipients] }),
       ...(attachments.length ? { attachments } : {}),
       ...(images.length ? { images } : {}),
     });
-    if (result?.ok) clearSentComposerDraft(view.sessionId, submittedRevision);
+    if (result?.ok) {
+      if (collaboration) setMethod('chat');
+      clearSentComposerDraft(view.sessionId, submittedRevision);
+    }
   };
   const latestMinutes = view.minutes?.at(-1);
   const latestSecretary = view.rounds
@@ -300,11 +323,11 @@ export function MeetingSend({
       <div className="pb-1.5">
         <RecipientChips
           id={recipientsId}
-          value={blind ? everyone : recipients}
+          value={broadcast ? everyone : recipients}
           people={recipientsOf(view.config, t('secretary'))}
           alone={SECRETARY_ID}
-          disabled={sending || blind}
-          {...(blind ? { reason: tb('blindLocked') } : {})}
+          disabled={sending || broadcast}
+          {...(broadcast ? { reason: tb(blind ? 'blindLocked' : 'collaborationLocked') } : {})}
           onChange={setRecipients}
           onPointerPress={() => input.current?.focus()}
           trailing={<MeetingParticipants view={view} />}
@@ -327,6 +350,7 @@ export function MeetingSend({
         activity={
           <MeetingActivity
             view={view}
+            onReadStage={onReadStage}
             name={(id) => nameOf(view.config, id, t('secretary'))}
             // Stop stands in one place: in the bar only while Send's place is Send.
             onStop={sendPlaceStop(sendStop, text) ? undefined : stop}
@@ -350,6 +374,22 @@ export function MeetingSend({
         stop={sendStop}
         notices={
           <>
+            {collaboration ? (
+              <div className="flex flex-wrap items-center gap-2 px-2 py-1 text-caption">
+                <span className="min-w-0 flex-1 basis-48 text-muted-foreground">
+                  {tb('collaborationHint', { count: everyone.length * 2 + 1 })}
+                </span>
+                <Button
+                  variant="ghost"
+                  active={method === 'verify'}
+                  aria-pressed={method === 'verify'}
+                  disabled={sending}
+                  onClick={() => setMethod(method === 'verify' ? 'synthesize' : 'verify')}
+                >
+                  {tb('verifyAnswer')}
+                </Button>
+              </div>
+            ) : null}
             {summaryFailed ? (
               <Banner role="alert" status="error" contrast="high">
                 <BannerTitle>{t('summaryFailed')}</BannerTitle>
@@ -428,6 +468,19 @@ export function MeetingSend({
         // the key hint stays right beside Send. Narrow, it is an icon with its name.
         settings={
           <>
+            <Tooltip content={tb('collaborationHint', { count: everyone.length * 2 + 1 })}>
+              <Button
+                variant="ghost"
+                size={compact ? 'icon' : 'default'}
+                active={Boolean(collaboration)}
+                aria-pressed={Boolean(collaboration)}
+                {...(compact ? { 'aria-label': tb('collaborate') } : {})}
+                disabled={sending}
+                onClick={() => setMethod(collaboration ? 'chat' : 'synthesize')}
+              >
+                {compact ? <MessagesSquare aria-hidden /> : tb('collaborate')}
+              </Button>
+            </Tooltip>
             <Tooltip content={tb('blindHint')}>
               <Button
                 variant="ghost"
@@ -436,7 +489,7 @@ export function MeetingSend({
                 aria-pressed={blind}
                 {...(compact ? { 'aria-label': tb('blindRound') } : {})}
                 disabled={sending}
-                onClick={() => setBlind(!blind)}
+                onClick={() => setMethod(blind ? 'chat' : 'blind')}
               >
                 {compact ? <EyeOff aria-hidden /> : tb('blindRound')}
               </Button>

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
-import { expect, type Harness, test } from '../server/harness.ts';
+import { expect, type Harness, loadTools, test } from '../server/harness.ts';
 import {
   askBeforeTools,
   closePanel,
@@ -195,6 +195,7 @@ test('the tray takes an approval and a question at the end and folds them once a
   let afterCommand = '';
   let afterAnswer = '';
   corral.fake?.setResponses([
+    loadTools('ask_user'),
     async () => {
       asked.reach();
       await asked.opened;
@@ -398,6 +399,7 @@ test('a question docks once while reading earlier entries; unfolding it keeps th
   test.setTimeout(150_000);
   const asked = hold();
   corral.fake?.setResponses([
+    loadTools('ask_user'),
     async () => {
       asked.reach();
       await asked.opened;
@@ -523,6 +525,7 @@ test('a question arriving at the followed end, or there on load, brings no notic
   test.setTimeout(150_000);
   const asked = hold();
   corral.fake?.setResponses([
+    loadTools('ask_user'),
     async () => {
       asked.reach();
       await asked.opened;
@@ -584,7 +587,7 @@ test('coming back to a conversation whose question is in view brings no notice a
   corral,
 }) => {
   test.setTimeout(150_000);
-  corral.fake?.setResponses([question(), fauxAssistantMessage('Done.')]);
+  corral.fake?.setResponses([loadTools('ask_user'), question(), fauxAssistantMessage('Done.')]);
   const { cleanup } = await conversationWithWorkingCopy(page, corral);
   try {
     await requestBox(page).fill('Ask me how to report it.');

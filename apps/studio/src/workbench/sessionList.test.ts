@@ -63,6 +63,19 @@ it('takes the state of a run a view on screen follows over the list’s, and its
   );
 });
 
+it('shows the collaboration while a later reviewer is done and uses the report outcome over the raw run', () => {
+  const runs = [run('m', 'running', '1'), run('m', 'succeeded', '2')];
+  const summary = { ...session('m'), meeting: true, hasContent: true, queued: false, started: [] };
+  const before = { ...summary, collaborationStatus: 'running' as const };
+  expect(sessionPresences([before], runs).get('m')?.kind).toBe('working');
+  const after = { ...summary, collaborationStatus: 'failed' as const };
+  const last = run('m', 'succeeded', '3');
+  expect(
+    sessionLiveStates([after], [last], new Map([[last.runId, runPresence(last, [], [])]])).get('m')
+      ?.presence.kind,
+  ).toBe('failed');
+});
+
 it('lists a session that contains only an imported transcript as ready', () => {
   const date = '2026-12-07T00:00:00.000Z';
   const imported: WorkSession = {

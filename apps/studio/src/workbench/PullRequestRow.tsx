@@ -261,7 +261,7 @@ const settleRefresh = (key: string, operationId: string) => {
 const finallyRefused = (cause: unknown) =>
   conflictCode(cause) === 'REVISION_CONFLICT' && failureText(cause) === FINAL_REFRESH_REFUSAL;
 
-function useFetchLatest(sessionId: string, onChanged: () => void) {
+export function useFetchLatest(sessionId: string, onChanged: () => void) {
   const t = useTranslations('PullRequests');
   const { automation, workspaceId } = useServices();
   const [fetching, setFetching] = useState(false);
@@ -297,6 +297,7 @@ export function PullRequestRow({
   view,
   review,
   onSync,
+  latest,
   onChanged,
 }: {
   sessionId: string;
@@ -304,6 +305,7 @@ export function PullRequestRow({
   view: PullRequestView | null;
   review?: ReviewPrOrigin | null | undefined;
   onSync(): void;
+  latest: ReturnType<typeof useFetchLatest>;
   onChanged(): void;
 }) {
   const t = useTranslations('PullRequests');
@@ -312,7 +314,6 @@ export function PullRequestRow({
   const dialog = usePullRequestDialog(sessionId, onChanged);
   const [pushing, setPushing] = useState(false);
   const [pushOperation, setPushOperation] = useState(() => newId('git'));
-  const latest = useFetchLatest(sessionId, onChanged);
   if (!view || view.kind === 'hidden' || !workspaces) return null;
   const own = !review;
 

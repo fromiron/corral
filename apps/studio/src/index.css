@@ -24,55 +24,6 @@
   padding: 0 20px;
   border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
 }
-.session-tab-label {
-  display: inline-grid;
-  min-width: 0;
-}
-.session-tab-label::before,
-.session-tab-label::after {
-  content: attr(data-label);
-  grid-area: 1 / 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  visibility: hidden;
-  pointer-events: none;
-  user-select: none;
-}
-.session-tab-label::before {
-  font-variation-settings:
-    "wght" 400,
-    "opsz" 14;
-}
-.session-tab-label::after {
-  font-variation-settings:
-    "wght" 550,
-    "opsz" 18;
-}
-[data-session-tab] > span[aria-hidden] {
-  display: none;
-}
-@supports (animation-timeline: scroll()) {
-  .session-tab-strip.scroll-fade-x {
-    --session-end-fade: calc(1 - var(--sf-end));
-    mask-image: linear-gradient(
-      to right,
-      rgb(0 0 0 / var(--sf-start)),
-      black var(--scroll-fade-size)
-    );
-  }
-  .session-tab-strip.scroll-fade-x [data-tab-trailing]::before {
-    content: "";
-    position: absolute;
-    inset-block: 0;
-    right: 100%;
-    width: var(--scroll-fade-size);
-    background: linear-gradient(to right, transparent, var(--surface-2));
-    opacity: var(--session-end-fade);
-    pointer-events: none;
-  }
-}
 .app-outlet {
   flex: 1;
   min-height: 0;

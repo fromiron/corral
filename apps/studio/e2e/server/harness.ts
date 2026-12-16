@@ -3,7 +3,12 @@ import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { type CorralServer, type ServerOptions, startCorralServer } from '@corral/server';
-import { FAKE_PROFILES, fakeOpenAI } from '@corral/server/testing';
+import {
+  FAKE_PROFILES,
+  fakeOpenAI,
+  fauxAssistantMessage,
+  fauxToolCall,
+} from '@corral/server/testing';
 import { ScriptedAgentAdapter, type ScriptedAgentOptions } from '@corral/testkit';
 import { type CompatibleEndpoint, startCompatibleEndpoint } from '@corral/testkit/endpoint';
 import { test as base, expect, type Page } from '@playwright/test';
@@ -45,6 +50,10 @@ export interface Harness {
   fake: Fake | null;
   /** A keyless OpenAI-compatible endpoint on 127.0.0.1, when the test asked for one. */
   endpoint: CompatibleEndpoint | null;
+}
+
+export function loadTools(...names: string[]) {
+  return fauxAssistantMessage([fauxToolCall('load_tools', { names })], { stopReason: 'toolUse' });
 }
 
 type Fake = ReturnType<typeof fakeOpenAI>;

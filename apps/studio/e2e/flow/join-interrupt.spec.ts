@@ -1,6 +1,6 @@
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
-import { expect, test } from '../server/harness.ts';
+import { expect, loadTools, test } from '../server/harness.ts';
 import { newConversation, requestBox } from '../workbench.ts';
 import { waitForStill } from './probe.ts';
 import {
@@ -101,6 +101,7 @@ for (const variant of VARIANTS)
       });
     const reply = 'Reading the store one file at a time.';
     corral.fake?.setResponses([
+      loadTools('update_plan'),
       // (1) The first request is held, so a join sent now waits for the next one.
       async (context) => {
         requests.push(JSON.stringify(context.messages));

@@ -26,10 +26,11 @@ interface Request {
   drawing: Promise<Drawing>;
 }
 
+let drawingNumber = 0;
 const request = (render: DiagramRenderer, definition: string, id: string, key: string) => ({
   key,
   drawing: Promise.resolve()
-    .then(() => render(definition, currentDiagramConfig(), id))
+    .then(() => render(definition, currentDiagramConfig(), `${id}-${++drawingNumber}`))
     .then(
       (svg): Drawing => ({ svg }),
       (): Drawing => ({ failed: true }),
@@ -77,7 +78,14 @@ function DrawnDiagram({
   return (
     <div
       className="relative mx-auto"
-      style={prepared.width ? { maxWidth: prepared.width } : undefined}
+      style={
+        prepared.width
+          ? {
+              width: `calc(${prepared.width}px * var(--diagram-scale, 1))`,
+              maxWidth: 'var(--diagram-fit, 100%)',
+            }
+          : undefined
+      }
     >
       <div ref={attach} className="[&>svg]:block [&>svg]:h-auto [&>svg]:w-full" />
       {boxes?.map((box) => (
@@ -147,10 +155,11 @@ function DiagramFiles({
       </p>
       <ul aria-labelledby={headingId} className="flex flex-wrap gap-1">
         {files.map((file) => (
-          <li key={`${file.path}:${file.line ?? ''}`}>
+          <li key={`${file.path}:${file.line ?? ''}`} className="min-w-0 max-w-full">
             <Button
               variant="ghost"
               size="compact"
+              className="h-auto max-w-full whitespace-normal py-1 text-left [overflow-wrap:anywhere]"
               leadingIcon={FileCode}
               onClick={() => onOpenFile(file.path, file.line)}
             >
@@ -197,7 +206,10 @@ function DiagramBody({
         // biome-ignore lint/a11y/noNoninteractiveTabindex: the diagram scrolls and must be reachable by keyboard
         tabIndex={0}
         className="overflow-auto rounded-lg bg-card p-2"
-        style={{ height: plan.height }}
+        style={{
+          height: plan.height,
+          minHeight: `calc(${plan.height}px * var(--diagram-scale, 1))`,
+        }}
       >
         <Suspense fallback={null}>
           <DiagramDrawing

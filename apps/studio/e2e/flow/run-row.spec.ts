@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
 import { templateForWorkspace } from '../../src/demo/templates.ts';
-import { expect, test } from '../server/harness.ts';
+import { expect, loadTools, test } from '../server/harness.ts';
 import { newConversation, requestBox, runGoing } from '../workbench.ts';
 import { createProbe, type ShiftResult, waitForStill } from './probe.ts';
 
@@ -153,6 +153,7 @@ test('the run row holds its lines from the first words to the end', async ({ pag
     return run ? corral.server.coordinator.getSnapshot(run.runId).projection.status : null;
   };
   corral.fake?.setResponses([
+    loadTools('update_plan'),
     async () => {
       first.reach();
       await first.opened;
@@ -413,6 +414,7 @@ test('a run that fails after its words holds its head and its body’s top edge'
     return run ? corral.server.coordinator.getSnapshot(run.runId).projection.status : null;
   };
   corral.fake?.setResponses([
+    loadTools('update_plan'),
     async () => {
       const run = runs()[0];
       if (!run) throw new Error('missing run');

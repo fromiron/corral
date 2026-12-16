@@ -277,6 +277,43 @@ describe('role-selected skills at the Coordinator boundary', () => {
     expect(resolve).not.toHaveBeenCalled();
   });
 
+  it('checks a selection against both the role and the pinned harness before recording it', async () => {
+    const effective = snapshot(['first']);
+    effective.allowedTools = ['read', 'read_file', 'write_file', 'ask_user'];
+    const s = setup({ resolve: () => effective }, { models: fixtureModel() });
+    const definition = writer(['first']);
+    const [role] = definition.roles;
+    if (!role) throw new Error('missing role');
+    role.answer = 'final_reply';
+    role.allowedWorkTools = ['read_file', 'list_files'];
+    role.allowedCollaborationTools = ['ask_user'];
+    expect(s.start(definition, { mode: 'live' }).receipt.error).toBeUndefined();
+    const { host, input } = await s.execution();
+    try {
+      await host.reportHarness?.({
+        ok: true,
+        snapshotHash: effective.snapshotHash,
+        diagnostics: [],
+        tools: [readTool, { ...readTool, name: 'load_tools', exposure: 'model-only' }],
+      });
+      const select = (...names: string[]) =>
+        host.invokeTool({ name: 'load_tools', args: { names } });
+      for (const name of ['write_file', 'list_files', 'submit_result']) {
+        expect(await select('read', name)).toMatchObject({
+          ok: false,
+          error: { code: 'CAPABILITY_DENIED' },
+        });
+      }
+      expect(await select('read')).toMatchObject({ ok: true, result: { loaded: ['read'] } });
+      const granted = s.store
+        .readEvents(input.runId, 0)
+        .flatMap((event) => (event.type === 'tool.authorized' ? [event.payload.target.tool] : []));
+      expect(granted).toEqual(['load_tools']);
+    } finally {
+      s.stop.open();
+    }
+  });
+
   it('cannot silently discard an observer’s selected skills or activate the SDK for it', () => {
     const definition = writer();
     definition.roles.push({

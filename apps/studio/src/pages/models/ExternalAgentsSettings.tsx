@@ -13,40 +13,37 @@ import {
   AccordionTrigger,
   Badge,
   Button,
+  Collapse,
   type Connection,
+  Input,
   Provenance,
-  providerMark,
   Textarea,
 } from '@corral/react/components';
-import { type FormEvent, type ReactNode, useState } from 'react';
+import { ChevronRight } from '@corral/react/icons';
+import { type FormEvent, type ReactNode, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { failureText, useExternalAgents } from '../../workbench/automation.ts';
-import { externalCatalogModels, useObservedWords } from '../../workbench/externalModelOptions.ts';
+import {
+  agentMark,
+  allObserved,
+  externalCatalogModels,
+  registryForMissingPreset,
+  registryId,
+  useObservedWords,
+} from '../../workbench/externalModelOptions.ts';
 import { useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 import { SettingsTaskPending } from '../../workbench/settingsTasks.ts';
 import { readExternalAgentsAgain } from '../../workbench/workspaceEvents.ts';
 import { SettingsFormDialog } from '../settings/SettingsPage.tsx';
 import { AgentConfigurationDialog } from './AgentConfigurationDialog.tsx';
+import { MODEL_FILTER_THRESHOLD } from './modelConnections.ts';
 
-const REGISTRY_ID = {
-  'agy-acp': 'antigravity-acp',
-  'codex-acp': 'codex-acp',
-  'claude-code-acp': 'claude-acp',
-  custom: '',
-} as const;
-const PROVIDERS = new Map([
-  ['antigravity-acp', 'google'],
-  ['codex-acp', 'openai'],
-  ['claude-acp', 'anthropic'],
-]);
+export { agentMark, allObserved };
+
 const OBSERVED = ['binary', 'auth', 'catalog', 'runnable'] as const;
 
 export type AgentPreset = ExternalAgent['preset'];
-type AgentSource = Pick<ExternalAgentView, 'preset' | 'installation'>;
-const registryId = ({ preset, installation }: AgentSource) =>
-  installation?.id ?? REGISTRY_ID[preset];
-export const agentMark = (agent: AgentSource) => providerMark(PROVIDERS.get(registryId(agent)));
 type InstallFromRegistry = (query?: string) => void;
 
 export const argvOf = (text: string) =>
@@ -54,12 +51,6 @@ export const argvOf = (text: string) =>
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean);
-
-export const allObserved = ({ observed }: ExternalAgentView) =>
-  observed.binary === 'found' &&
-  (observed.auth === 'accepted' || observed.auth === 'not_required') &&
-  observed.catalog.state === 'reported' &&
-  observed.runnable === 'ready';
 
 const asksForModels = ({ observed }: ExternalAgentView) =>
   observed.catalog.state === 'not_queried' || observed.catalog.state === 'failed';
@@ -91,7 +82,7 @@ export interface AgentConnections {
 }
 
 export function useExternalAgentConnections(
-  onInstallFromRegistry?: InstallFromRegistry,
+  onInstallFromRegistry: InstallFromRegistry,
 ): AgentConnections | null {
   const t = useTranslations('ExternalAgents');
   const tc = useTranslations('Connections');
@@ -132,7 +123,13 @@ export function useExternalAgentConnections(
     }
   };
   const check = (agentId: string) =>
-    act(agentId, 'check', () => automation.checkExternalAgent(agentId));
+    act(agentId, 'check', async () => {
+      const checked = await automation.checkExternalAgent(agentId);
+      if (checked.probeState !== 'ready') return;
+      setBusy((all) => new Map(all).set(agentId, 'discover'));
+      readExternalAgentsAgain();
+      await automation.discoverExternalAgentCatalog(agentId);
+    });
   const discover = (agentId: string) =>
     void act(agentId, 'discover', () => automation.discoverExternalAgentCatalog(agentId));
   const signIn = (agentId: string) =>
@@ -142,8 +139,36 @@ export function useExternalAgentConnections(
       if (url) window.open(url, '_blank', 'noopener,noreferrer');
     });
   const registryAvailable = mode === 'server';
-  const rows: Connection[] = list.agents.map((agent) => {
+  const details = (agent: ExternalAgentView, nested = false) => (
+    <AgentDetails
+      nested={nested}
+      agent={agent}
+      work={busy.get(agent.agentId)}
+      error={errors[agent.agentId] ?? null}
+      onInstallFromRegistry={registryAvailable && !nested ? onInstallFromRegistry : undefined}
+      onCheck={() => void check(agent.agentId)}
+      onDiscover={() => discover(agent.agentId)}
+      signInPage={signInPages[agent.agentId] ?? null}
+      onSignIn={() => signIn(agent.agentId)}
+      onEdit={() => setEditing({ agent, kind: 'command' })}
+      onConfigure={() => setEditing({ agent, kind: 'configure' })}
+      onRemove={() =>
+        void act(agent.agentId, 'remove', () => automation.removeExternalAgent(agent.agentId))
+      }
+    />
+  );
+  const presets = new Map<string, ExternalAgentView[]>();
+  const standalone = list.agents.filter((agent) => {
+    const parent = registryForMissingPreset(agent, list.agents);
+    if (!parent) return true;
+    const entries = presets.get(parent.agentId) ?? [];
+    entries.push(agent);
+    presets.set(parent.agentId, entries);
+    return false;
+  });
+  const rows: Connection[] = standalone.map((agent) => {
     const said = words(agent);
+    const grouped = presets.get(agent.agentId);
     const work = busy.get(agent.agentId);
     const working = work !== undefined;
     const next =
@@ -191,21 +216,19 @@ export function useExternalAgentConnections(
           }
         : null,
       details: (
-        <AgentDetails
-          agent={agent}
-          work={work}
-          error={errors[agent.agentId] ?? null}
-          onInstallFromRegistry={registryAvailable ? onInstallFromRegistry : undefined}
-          onCheck={() => void check(agent.agentId)}
-          onDiscover={() => discover(agent.agentId)}
-          signInPage={signInPages[agent.agentId] ?? null}
-          onSignIn={() => signIn(agent.agentId)}
-          onEdit={() => setEditing({ agent, kind: 'command' })}
-          onConfigure={() => setEditing({ agent, kind: 'configure' })}
-          onRemove={() =>
-            void act(agent.agentId, 'remove', () => automation.removeExternalAgent(agent.agentId))
-          }
-        />
+        <>
+          {details(agent)}
+          {grouped && (
+            <Accordion className="w-full min-w-0">
+              {grouped.map((preset) => (
+                <AccordionItem key={preset.agentId} value={preset.agentId}>
+                  <AccordionTrigger>{t('pathSettings', { name: preset.name })}</AccordionTrigger>
+                  <AccordionContent>{details(preset, true)}</AccordionContent>
+                </AccordionItem>
+              ))}
+            </Accordion>
+          )}
+        </>
       ),
     };
   });
@@ -219,7 +242,8 @@ export function useExternalAgentConnections(
     discover,
     register: async (input) => {
       const agent = await runTask(() => automation.registerExternalAgent(input));
-      await check(agent.agentId);
+      readExternalAgentsAgain();
+      void check(agent.agentId);
       return agent;
     },
     ...(registryAvailable
@@ -232,6 +256,7 @@ export function useExternalAgentConnections(
                 `install:${input.id}:${input.version}`,
               );
               readExternalAgentsAgain();
+              void check(agent.agentId);
               return agent;
             },
           },
@@ -289,6 +314,13 @@ export function AgentObservations({ agent }: { agent: ExternalAgentView }) {
 export function AgentCatalog({ agent, work }: { agent: ExternalAgentView; work?: AgentWork }) {
   const t = useTranslations('ExternalAgents');
   const catalog = agent.observed.catalog;
+  const prefix = useId();
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const search = catalog.models.length > MODEL_FILTER_THRESHOLD ? query.trim().toLowerCase() : '';
+  const shown = catalog.models.filter((model) =>
+    `${model.name} ${model.modelId}`.toLowerCase().includes(search),
+  );
   const customModels = externalCatalogModels(agent).filter((model) => model.userConfigured);
   const confirmed = (modelId: string, configId: string | null, value: string) =>
     catalog.confirmed.find(
@@ -341,51 +373,91 @@ export function AgentCatalog({ agent, work }: { agent: ExternalAgentView; work?:
               }}
             />
           </div>
-          <ul aria-label={t('models')} className="m-0 grid list-none gap-1.5 p-0">
-            {catalog.models.map((model) => {
+          {catalog.models.length > MODEL_FILTER_THRESHOLD && (
+            <Input
+              type="search"
+              aria-label={t('filterModels')}
+              placeholder={t('filterModels')}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          )}
+          {!shown.length && (
+            <p role="status" className="m-0 text-caption text-muted-foreground">
+              {t('noMatch')}
+            </p>
+          )}
+          <ul
+            aria-label={t('models')}
+            className="m-0 grid max-h-[min(21rem,42dvh)] min-w-0 list-none overflow-y-auto overscroll-contain p-0"
+          >
+            {shown.map((model, index) => {
               const ran = confirmed(model.modelId, catalog.modelConfigId, model.modelId);
+              const open = expanded === model.modelId;
+              const id = `${prefix}-options-${index}`;
               return (
-                <li key={model.modelId} className="grid min-w-0 gap-0.5" data-model={model.modelId}>
-                  <span className="flex min-w-0 flex-wrap items-center gap-2">
-                    <span className="truncate text-body text-foreground">{model.name}</span>
-                    {model.name !== model.modelId ? (
-                      <code className="truncate text-caption text-muted-foreground">
-                        {model.modelId}
-                      </code>
-                    ) : null}
-                    {model.modelId === catalog.defaultModelId ? (
+                <li key={model.modelId} className="min-w-0" data-model={model.modelId}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="compact"
+                    className="w-full min-w-0 justify-start gap-2"
+                    aria-expanded={open}
+                    aria-controls={id}
+                    onClick={() => setExpanded(open ? null : model.modelId)}
+                  >
+                    <ChevronRight
+                      aria-hidden
+                      className={`size-3.5 shrink-0 transition-transform motion-reduce:transition-none ${open ? 'rotate-90' : ''}`}
+                    />
+                    <span className="truncate text-body text-foreground" title={model.name}>
+                      {model.name}
+                    </span>
+                    {model.modelId === catalog.defaultModelId && (
                       <Badge color="gray">{t('defaultModel')}</Badge>
-                    ) : null}
-                    {ran ? <Provenance provenance={{ kind: 'run_confirmed', at: ran.at }} /> : null}
-                  </span>
+                    )}
+                    {ran && (
+                      <span className="ml-auto truncate text-caption text-muted-foreground">
+                        {t('confirmedShort')}
+                      </span>
+                    )}
+                  </Button>
                   {incomplete(model.modelId) ? (
                     <span className="text-caption text-warning">{t('optionsIncomplete')}</span>
                   ) : null}
-                  {model.options === null ? (
-                    <span className="text-caption text-warning">{t('optionsUnread')}</span>
-                  ) : (
-                    model.options.map((option) => {
-                      const chosen = catalog.confirmed.filter(
-                        (seen) => seen.modelId === model.modelId && seen.configId === option.id,
-                      );
-                      return (
-                        <span
-                          key={option.id}
-                          className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground"
-                        >
-                          <span>
-                            {option.name} · {option.choices.map((choice) => choice.name).join(', ')}
-                          </span>
-                          {chosen.map((seen) => (
-                            <span key={seen.value} className="inline-flex items-center gap-1.5">
-                              <span className="text-foreground">{seen.value}</span>
-                              <Provenance provenance={{ kind: 'run_confirmed', at: seen.at }} />
-                            </span>
-                          ))}
-                        </span>
-                      );
-                    })
+                  {model.options === null && (
+                    <span className="pl-7 text-caption text-warning">{t('optionsUnread')}</span>
                   )}
+                  <Collapse open={open} id={id}>
+                    <div className="grid min-w-0 gap-1.5 pb-2 pl-7 pr-2 text-caption">
+                      <code className="break-all text-muted-foreground">{model.modelId}</code>
+                      {ran ? (
+                        <Provenance provenance={{ kind: 'run_confirmed', at: ran.at }} />
+                      ) : null}
+                      {model.options?.map((option) => {
+                        const chosen = catalog.confirmed.filter(
+                          (seen) => seen.modelId === model.modelId && seen.configId === option.id,
+                        );
+                        return (
+                          <span
+                            key={option.id}
+                            className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground"
+                          >
+                            <span>
+                              {option.name} ·{' '}
+                              {option.choices.map((choice) => choice.name).join(', ')}
+                            </span>
+                            {chosen.map((seen) => (
+                              <span key={seen.value} className="inline-flex items-center gap-1.5">
+                                <span className="text-foreground">{seen.value}</span>
+                                <Provenance provenance={{ kind: 'run_confirmed', at: seen.at }} />
+                              </span>
+                            ))}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </Collapse>
                 </li>
               );
             })}
@@ -439,17 +511,30 @@ function AgentBoundary() {
   );
 }
 
+type ExistingConnection = { name: string; open: () => void } | undefined;
 function MissingAdapter({
+  alternative,
   agent,
   onInstallFromRegistry,
   busy,
 }: {
   agent: ExternalAgentView;
+  alternative?: ExistingConnection;
   onInstallFromRegistry?: InstallFromRegistry;
   busy: boolean;
 }) {
   const t = useTranslations('ExternalAgents');
-  if (agent.observed.binary !== 'missing' || !onInstallFromRegistry) return null;
+  if (agent.observed.binary !== 'missing') return null;
+  if (alternative)
+    return (
+      <div className="grid justify-items-start gap-2">
+        <p className="m-0 text-caption">{t('installedAlternative', { name: alternative.name })}</p>
+        <Button variant="secondary" size="compact" disabled={busy} onClick={alternative.open}>
+          {t('openAgent', { name: alternative.name })}
+        </Button>
+      </div>
+    );
+  if (!onInstallFromRegistry) return null;
   const query = registryId(agent);
   return (
     <div className="grid justify-items-start gap-2">
@@ -470,6 +555,7 @@ function MissingAdapter({
 
 function AgentDetails({
   agent,
+  nested,
   work,
   error,
   onCheck,
@@ -485,6 +571,7 @@ function AgentDetails({
   work: AgentWork | undefined;
   error: string | null;
   onCheck: () => void;
+  nested: boolean;
   onInstallFromRegistry?: InstallFromRegistry;
   onDiscover: () => void;
   signInPage: string | null;
@@ -504,14 +591,14 @@ function AgentDetails({
       aria-busy={busy || undefined}
       data-external-agent={agent.agentId}
     >
-      <AgentBoundary />
+      {nested ? <AgentObservations agent={agent} /> : <AgentBoundary />}
       <p className="m-0 flex min-w-0 flex-wrap items-baseline gap-x-2 text-caption">
         {agent.installation ? (
           <span>{t('registryInstalled', { version: agent.installation.version })}</span>
         ) : (
           <code className="break-all">{agent.command.join(' ')}</code>
         )}
-        {agent.detectedVersion ? (
+        {agent.detectedVersion && agent.detectedVersion !== agent.installation?.version ? (
           <span className="font-mono text-muted-foreground">{agent.detectedVersion}</span>
         ) : null}
         {protocol ? <span className="text-muted-foreground">{protocol}</span> : null}
@@ -536,7 +623,12 @@ function AgentDetails({
         </p>
       ) : null}
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-t border-border pt-2.5">
-        <Button variant="tertiary" size="compact" disabled={busy} onClick={onDiscover}>
+        <Button
+          variant="tertiary"
+          size="compact"
+          disabled={busy || agent.observed.binary === 'missing'}
+          onClick={onDiscover}
+        >
           {agent.observed.catalog.state === 'not_queried' ? t('discover') : t('discoverAgain')}
         </Button>
         <Button variant="tertiary" size="compact" disabled={busy} onClick={onCheck}>
@@ -586,6 +678,7 @@ function AgentDetails({
 }
 
 export function AgentRegisterFace({
+  alternative,
   preset,
   presets,
   onRegister,
@@ -593,6 +686,7 @@ export function AgentRegisterFace({
   back,
 }: {
   preset: AgentPreset;
+  alternative?: ExistingConnection;
   presets: ExternalAgentList['presets'];
   onRegister: (input: RegisterExternalAgent) => Promise<void>;
   onTyped: (typed: boolean) => void;
@@ -629,6 +723,16 @@ export function AgentRegisterFace({
       <p className="m-0 text-caption text-muted-foreground">
         {t('hostPolicy')} {t('scope')}
       </p>
+      {alternative && (
+        <Button
+          type="button"
+          variant="secondary"
+          className="justify-self-start"
+          onClick={alternative.open}
+        >
+          {t('openAgent', { name: alternative.name })}
+        </Button>
+      )}
       {chosen ? null : (
         <label className="flex flex-col gap-1">
           {t('command')}
@@ -666,6 +770,7 @@ export function AgentRegisterFace({
 
 export function AgentFoundFace({
   agent,
+  alternative,
   work,
   error,
   onCheck,
@@ -678,6 +783,7 @@ export function AgentFoundFace({
   work: AgentWork | undefined;
   error: string | null;
   onCheck: () => void;
+  alternative?: ExistingConnection;
   onInstallFromRegistry?: InstallFromRegistry;
   onDiscover: () => void;
   onDone: () => void;
@@ -690,6 +796,7 @@ export function AgentFoundFace({
         <>
           <AgentObservations agent={agent} />
           <MissingAdapter
+            alternative={alternative}
             agent={agent}
             onInstallFromRegistry={onInstallFromRegistry}
             busy={work !== undefined}
@@ -708,7 +815,8 @@ export function AgentFoundFace({
         </p>
       ) : null}
       <div className="flex items-center justify-end gap-2">
-        {agent?.installation && agent.probeState === 'not_checked' ? (
+        {(agent?.installation && agent.probeState === 'not_checked') ||
+        agent?.observed.binary === 'missing' ? (
           <Button
             variant="tertiary"
             loading={work === 'check'}
@@ -722,7 +830,7 @@ export function AgentFoundFace({
           <Button
             variant="tertiary"
             loading={work === 'discover'}
-            disabled={work !== undefined}
+            disabled={work !== undefined || agent.observed.binary === 'missing'}
             onClick={onDiscover}
           >
             {agent.observed.catalog.state === 'not_queried' ? t('discover') : t('discoverAgain')}

@@ -952,7 +952,7 @@ export function ChatView({
           floating
             ? // The bottom edge of the conversation, over its scrolling area and inside the view,
               // on the page's own floor; the scrollbar beside it stays uncovered.
-              'absolute bottom-0 left-0 right-(--timeline-gutter) z-10 bg-(--chat-floor) pt-2 sm:has-[[data-panel-link]]:pt-0.5'
+              'absolute bottom-0 left-0 right-(--timeline-gutter) z-10 bg-(--chat-floor) pt-2 sm:has-[[data-panel-link]]:pt-0.5 sm:has-[[data-slot=recipient-chips]]:pt-1'
             : // The home and the expanded records place the composer in the flow.
               `relative ${centered ? 'mb-auto pt-6' : 'mt-auto pt-2'}`,
         )}

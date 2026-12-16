@@ -84,6 +84,9 @@ export type CollaborationTool = z.infer<typeof CollaborationTool>;
 export const OutputContract = z.enum(['text', 'notes', 'draft', 'review']);
 export type OutputContract = z.infer<typeof OutputContract>;
 
+export const ROLE_RULES =
+  'Use only the task and inputs you were given, keep exact artifact versions and evidence references, and submit with submit_result. Do not hide tool failures or missing evidence.';
+
 /**
  * Where a team's copy of a role came from: a project's saved agent at one revision, or a
  * built-in role preset. Kept for display and for the task field's rule only; a run never
@@ -137,6 +140,7 @@ export const AgentRole = z.strictObject({
   modelProfile: Identifier,
   reasoning: ReasoningPolicy.optional(),
   allowedWorkTools: z.array(WorkTool).max(WorkTool.options.length),
+  webSourcesOnly: z.literal(true).optional(),
   imageProfile: Identifier.optional(),
   editingMode: z.enum(['pi', 'hashline', 'model']).optional(),
   allowedCollaborationTools: z.array(CollaborationTool).max(9),

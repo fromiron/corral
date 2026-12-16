@@ -113,6 +113,7 @@ import {
   LspProposalSummary,
   LspQuery,
   LspReport,
+  type MarkBriefRead,
   type OpenBranchDraft,
   PiEditInput,
   PiWriteInput,
@@ -204,6 +205,7 @@ import {
 import { DirectCheckpointStore, type DirectCommandChanges } from './direct-checkpoints.ts';
 import { FileEditProposals } from './file-edit-proposals.ts';
 import { checkGitEnvironment, GitError, git, gitText } from './git.ts';
+import { assertGitLoginCommand, gitCommandLine } from './git-login.ts';
 import {
   applyHashline,
   HashlineError,
@@ -269,6 +271,7 @@ import {
   GitWriteError,
   type GitWriteRun,
   githubPushRepository,
+  gitLoginEnvironment,
   gitWriteFailure,
   indexLocked,
   lockFailure,
@@ -343,7 +346,27 @@ export type ChangeScope =
   | { kind: 'branch'; baseRef: string };
 export type { FileBrowseScope } from '@corral/contracts';
 
+function commandAction(program: string, words: string[]) {
+  const prefix = words.slice(0, 3).join(' ');
+  const verbs =
+    program === 'git'
+      ? /^(?:status|log|branch|diff|show|add|commit|push|pull|fetch|ls-remote|rev-parse|switch|worktree|remote|config)\b(?= |$)/
+      : program === 'gh'
+        ? /^(?:pr (?:list|view|create|checks|status)|repo view|auth status)\b(?= |$)/
+        : ['pnpm', 'npm', 'yarn', 'bun'].includes(program)
+          ? /^(?:(?:run |exec )?(?:test|build|lint|format|typecheck|vitest(?: run)?|biome(?: check| format)?|tsc|install|dev))(?= |$)/
+          : null;
+  return verbs?.exec(prefix)?.[0];
+}
+
+interface ManagedWrite {
+  hash: string | null;
+  runId: string;
+  at: string;
+}
+
 export interface FileChange {
+  commandWindow?: true;
   path: string;
   status: 'added' | 'modified' | 'deleted' | 'type_changed';
   additions: number | null;
@@ -514,6 +537,63 @@ export function safeFolder(input: string): string {
 /** Refuses a path whose existing components include a symbolic link. */
 /** Paths considered by one `@` search; larger folders say they were cut. */
 const SEARCH_CAP = 50_000;
+
+const LIST_LIMIT = 500;
+const FOLDER_VISIT_LIMIT = 2000;
+
+function listingPage<T extends string | { path: string }>(entries: T[], folder: string) {
+  if (entries.length <= LIST_LIMIT) return entries;
+  const rounds: T[][] = [];
+  const counts = new Map<string, number>();
+  const start = folder ? folder.length + 1 : 0;
+  for (const entry of entries) {
+    const path = typeof entry === 'string' ? entry : entry.path;
+    const slash = path.indexOf('/', start);
+    let round = 0;
+    if (slash >= 0) {
+      const child = path.slice(start, slash);
+      round = (counts.get(child) ?? 0) + 1;
+      if (round > LIST_LIMIT) continue;
+      counts.set(child, round);
+    }
+    const row = rounds[round];
+    if (row) row.push(entry);
+    else rounds[round] = [entry];
+  }
+  return rounds.flat().slice(0, LIST_LIMIT);
+}
+
+function fileSearchResult(
+  files: { path: string }[],
+  page: { path: string }[],
+  truncated: boolean,
+  query: string,
+) {
+  if (files.length || !page.length) return { files, truncated };
+  const samplePaths: string[] = [];
+  const terms = new Set(query.toLowerCase().match(/[\p{L}\p{N}]+/gu));
+  const relevant = (path: string) =>
+    path
+      .toLowerCase()
+      .split(/[^\p{L}\p{N}]+/u)
+      .some((part) => terms.has(part));
+  const ranked = page.map(({ path }) => ({ path, score: Number(relevant(path)) }));
+  for (const { path } of ranked.sort((a, b) => b.score - a.score)) {
+    if (path.length > 500) continue;
+    try {
+      samplePaths.push(safeRelative(path));
+    } catch {
+      continue;
+    }
+    if (samplePaths.length === 8) break;
+  }
+  return {
+    files,
+    truncated,
+    samplePaths,
+    hint: 'No literal content match. Quotes count. Try a shorter query or inspect a relevant sample path.',
+  };
+}
 
 async function assertPlainPath(root: string, rel: string): Promise<'file' | 'missing' | 'other'> {
   const parts = rel.split('/');
@@ -4433,16 +4513,34 @@ export class WorkspaceService implements FileTools {
   }
 
   /** Marks what is there now as reviewed: the "since last review" scope starts here. */
-  async markReviewed(sessionId: string) {
+  async markReviewed(sessionId: string, expected?: MarkBriefRead) {
     const row = this.worktree(sessionId);
     if (!row) throw new WorkspaceError('TARGET_NOT_FOUND', 'this session has no working copy');
-    const tree = await this.lease(row.worktree_path, () => this.snapshotTree(row.worktree_path));
-    await this.pin(row.worktree_path, `refs/corral/${sessionId}/reviewed`, tree);
-    this.db
-      .prepare(
-        'UPDATE session_worktrees SET reviewed_tree = ?, reviewed_at = ? WHERE session_id = ?',
+    return this.lease(row.worktree_path, async () => {
+      const tree = await this.snapshotTree(row.worktree_path);
+      const current = this.worktree(sessionId);
+      if (
+        !current ||
+        current.copy_generation !== row.copy_generation ||
+        (expected &&
+          (current.pinned_head_tree ||
+            current.copy_generation !== expected.copyGeneration ||
+            current.base_tree !== expected.baseTree ||
+            tree !== expected.headTree ||
+            current.reviewed_tree !== expected.readTree ||
+            this.hasUnsafeWorktreeOwner(sessionId)))
       )
-      .run(tree, this.clock.nowIso(), sessionId);
+        throw new WorkspaceError(
+          'REVISION_CONFLICT',
+          'The working copy changed. Read the brief again.',
+        );
+      await this.pin(row.worktree_path, `refs/corral/${sessionId}/reviewed`, tree);
+      this.db
+        .prepare(
+          'UPDATE session_worktrees SET reviewed_tree = ?, reviewed_at = ? WHERE session_id = ? AND copy_generation = ?',
+        )
+        .run(tree, this.clock.nowIso(), sessionId, current.copy_generation);
+    });
   }
 
   // ── comparing ───────────────────────────────────────────────────────────────
@@ -5064,6 +5162,7 @@ export class WorkspaceService implements FileTools {
       directory,
       from,
       to,
+      { commandWindows: !direct && scope.kind !== 'review' },
     );
     const files = await (direct ? listed.catch(() => null) : listed);
     if (!files) return { scope, from: null, to: null, unavailable: 'snapshot_missing', files: [] };
@@ -5080,7 +5179,10 @@ export class WorkspaceService implements FileTools {
     const runs = await this.groupByRun(directory, from, to, files, timeline);
     const unconfirmed = this.unconfirmedRuns(sessionId);
     for (const file of files)
-      if (file.runs?.some((runId) => unconfirmed.has(runId))) file.provenance = 'unknown';
+      if (file.runs?.some((runId) => unconfirmed.has(runId))) {
+        file.provenance = 'unknown';
+        delete file.commandWindow;
+      }
     return {
       scope,
       from,
@@ -5098,7 +5200,12 @@ export class WorkspaceService implements FileTools {
     directory: string,
     from: string,
     to: string,
-    options: { ignoreWhitespace?: boolean; path?: string; maxBuffer?: number } = {},
+    options: {
+      ignoreWhitespace?: boolean;
+      path?: string;
+      maxBuffer?: number;
+      commandWindows?: boolean;
+    } = {},
   ) {
     const env = {
       GIT_NO_LAZY_FETCH: '1',
@@ -5166,8 +5273,9 @@ export class WorkspaceService implements FileTools {
       });
     }
     for (const file of files) {
-      if (!managed?.has(file.path)) continue;
-      const expected = managed.get(file.path);
+      const write = managed?.get(file.path);
+      if (!write) continue;
+      const expected = write.hash;
       let actual: string | null = null;
       if (file.afterBlob) {
         // Corral writes at most 1 MiB, so a larger result cannot be its write.
@@ -5186,7 +5294,76 @@ export class WorkspaceService implements FileTools {
       const unknown = this.unconfirmedAuthors(sessionId, runId);
       for (const file of files) if (unknown(file.path)) file.provenance = 'unknown';
     }
+    if (options.commandWindows && managed && sessionId) {
+      const mixed = files.filter(
+        (file) => file.provenance === 'mixed' && file.afterBlob && managed.get(file.path)?.hash,
+      );
+      if (mixed.length) await this.markCommandWindows(directory, sessionId, mixed, managed, env);
+    }
     return files;
+  }
+
+  private async markCommandWindows(
+    directory: string,
+    sessionId: string,
+    mixed: FileChange[],
+    managed: Map<string, ManagedWrite>,
+    env: Record<string, string>,
+  ) {
+    const commands = this.db
+      .prepare<[string], { runId: string; at: string; before: string; after: string }>(`
+      SELECT c.run_id runId, c.created_at at, c.before_tree AS "before", c.after_tree AS "after"
+      FROM command_operations c JOIN session_worktrees w ON w.session_id=c.session_id
+      WHERE c.session_id=? AND c.state='completed' AND c.before_tree<>c.after_tree
+        AND json_extract(c.plan_json,'$.mode')='foreground'
+        AND json_extract(c.plan_json,'$.workspaceRef.kind')='session_paddock'
+        AND json_extract(c.plan_json,'$.copyGeneration')=w.copy_generation
+      ORDER BY c.created_at DESC,c.rowid DESC`)
+      .all(sessionId);
+    const remaining = new Map(mixed.map((file) => [file.path, file]));
+    for (const command of commands) {
+      if (!remaining.size) break;
+      const eligible = (write: ManagedWrite | undefined) =>
+        write?.runId === command.runId && write.at <= command.at;
+      if (!Array.from(remaining.keys()).some((path) => eligible(managed.get(path)))) continue;
+      const raw = await git(
+        directory,
+        [
+          'diff-tree',
+          '-r',
+          '-z',
+          '--raw',
+          '--no-renames',
+          '--no-abbrev',
+          command.before,
+          command.after,
+        ],
+        { env },
+      ).then(
+        (r) => r.stdout.toString('utf8').split('\0'),
+        () => [],
+      );
+      for (let i = 0; i + 1 < raw.length; i += 2) {
+        const header = raw[i];
+        const path = raw[i + 1];
+        if (!header || !path) continue;
+        const file = remaining.get(path);
+        if (!file) continue;
+        const write = managed.get(file.path);
+        if (!eligible(write)) continue;
+        remaining.delete(file.path);
+        const [, , before, after] = header.split(' ');
+        if (!before || before === after || after !== file.afterBlob) continue;
+        const hash = await git(directory, ['cat-file', 'blob', before], {
+          env,
+          maxBuffer: MAX_TEXT + 1,
+        }).then(
+          (r) => sha256(r.stdout),
+          () => null,
+        );
+        if (hash && hash === write?.hash) file.commandWindow = true;
+      }
+    }
   }
 
   private unconfirmedAuthors(sessionId: string, runId: string | null) {
@@ -5217,11 +5394,11 @@ export class WorkspaceService implements FileTools {
   }
 
   /** Each path Corral changed, with the content hash its last applied operation left (null: none). */
-  private managedPaths(sessionId: string, runId: string | null): Map<string, string | null> {
+  private managedPaths(sessionId: string, runId: string | null): Map<string, ManagedWrite> {
     // edits made in a removed Ultra candidate's own copy never count for the session copy.
     const rows = this.db
       .prepare(
-        `SELECT f.kind, f.path, f.to_path, f.after_hash FROM file_operations f
+        `SELECT f.kind, f.path, f.to_path, f.after_hash, f.run_id, f.updated_at FROM file_operations f
            LEFT JOIN candidate_executions c ON c.run_id=f.run_id AND c.execution_id=f.execution_id
            WHERE f.session_id=? AND f.workspace_ref_json IS NULL AND f.state='applied' AND (? IS NULL OR f.run_id=?)
              AND c.execution_id IS NULL
@@ -5232,13 +5409,14 @@ export class WorkspaceService implements FileTools {
       path: string;
       to_path: string | null;
       after_hash: string | null;
+      run_id: string;
+      updated_at: string;
     }[];
-    const left = new Map<string, string | null>();
+    const left = new Map<string, ManagedWrite>();
     for (const row of rows) {
-      if (row.kind === 'move') {
-        left.set(row.path, null);
-        if (row.to_path) left.set(row.to_path, row.after_hash);
-      } else left.set(row.path, row.kind === 'delete' ? null : row.after_hash);
+      const write = { at: row.updated_at, runId: row.run_id, hash: row.after_hash };
+      left.set(row.path, row.kind === 'write' ? write : { ...write, hash: null });
+      if (row.kind === 'move' && row.to_path) left.set(row.to_path, write);
     }
     return left;
   }
@@ -6658,7 +6836,7 @@ export class WorkspaceService implements FileTools {
     await verifyRoot();
     let listed: Awaited<ReturnType<WorkspaceService['list']>>;
     try {
-      listed = await this.list(root, '', isGit, signal);
+      listed = await this.list(root, '', isGit, 'browse', signal);
     } catch {
       checkTarget();
       throw new WorkspaceError('TARGET_NOT_FOUND', 'the search folder could not be read');
@@ -8521,6 +8699,7 @@ export class WorkspaceService implements FileTools {
       arm &&
       (input.request.mode === 'service' ||
         input.request.requiredSecretEnvVars ||
+        input.request.gitArgs ||
         !this.isolatedChecksAvailable())
     )
       throw new ToolRefusal(
@@ -8618,7 +8797,33 @@ export class WorkspaceService implements FileTools {
   private async commandPlanAt(input: CommandExecution) {
     const { row, sessionId, binding, shared, folderKey } = this.commandContext(input);
     const request = RunCommandArgs.parse(input.request);
+    if (request.gitArgs) {
+      if (
+        input.externalTerminal ||
+        request.shellId ||
+        request.mode === 'service' ||
+        request.requiredSecretEnvVars ||
+        request.renewSecretEnvVars
+      )
+        throw new ToolRefusal(
+          'CAPABILITY_DENIED',
+          'A Git login requires one direct foreground command without secrets',
+        );
+      assertGitLoginCommand(request.command, request.gitArgs);
+    }
     if (request.requiredSecretEnvVars) {
+      if (
+        request.requiredSecretEnvVars.some((name) =>
+          ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN'].includes(
+            name,
+          ),
+        ) &&
+        /(?:^|[\s;&|/\\])(?:git|gh)(?:\.exe)?(?:\s|$)/i.test(request.command)
+      )
+        throw new ToolRefusal(
+          'CAPABILITY_DENIED',
+          'Use the existing login with command "git" or "gh" and gitArgs, one command per approval. Do not request a token.',
+        );
       const allowed = this.projectTools.latest(binding.project_id)?.allowedSecretEnvVars;
       if (allowed && request.requiredSecretEnvVars.some((slot) => !allowed.includes(slot)))
         throw new ToolRefusal('CAPABILITY_DENIED', 'Secret slot is not allowed by this project');
@@ -8631,17 +8836,25 @@ export class WorkspaceService implements FileTools {
       throw new ToolRefusal('CAPABILITY_DENIED', 'command directory is outside the working copy');
     const info = await stat(root);
     const terminal = input.externalTerminal;
-    const environment = commandEnvironment('[command-home]');
-    const shell = terminal
+    const environment = request.gitArgs
+      ? gitLoginEnvironment()
+      : commandEnvironment('[command-home]');
+    const shell = request.gitArgs
       ? {
           shellId: 'direct' as const,
-          executable: await executablePath(terminal.command, directory, {
-            ...environment,
-            ...terminal.env,
-          }),
-          args: terminal.args,
+          executable: await executablePath(request.command, directory, environment),
+          args: request.gitArgs,
         }
-      : await resolveShellCommand(request.command, request.shellId);
+      : terminal
+        ? {
+            shellId: 'direct' as const,
+            executable: await executablePath(terminal.command, directory, {
+              ...environment,
+              ...terminal.env,
+            }),
+            args: terminal.args,
+          }
+        : await resolveShellCommand(request.command, request.shellId);
     const hash = (value: unknown) => sha256(Buffer.from(canonicalJson(value)));
     const operationId = `command_${hash({
       runId: input.runId,
@@ -8668,7 +8881,13 @@ export class WorkspaceService implements FileTools {
       worktreeId: `worktree_${sessionId}`,
       rootIdentity: hash({ root, dev: info.dev, ino: info.ino, birthtimeMs: info.birthtimeMs }),
       shellId: shell.shellId,
-      ...(terminal ? {} : { command: request.command }),
+      ...(terminal
+        ? {}
+        : {
+            command: request.gitArgs
+              ? gitCommandLine(request.command, request.gitArgs)
+              : request.command,
+          }),
       executable: shell.executable,
       argv: shell.args,
       cwd,
@@ -8717,6 +8936,7 @@ export class WorkspaceService implements FileTools {
     const executableHash = sha256(await readFile(shell.executable));
     return {
       command: confined ?? shell,
+      loginEnvironment: request.gitArgs ? (environment as Record<string, string>) : undefined,
       plan: CommandPlan.parse({
         ...plan,
         workspaceKind: folderKey ? 'project_folder' : 'worktree',
@@ -8922,7 +9142,7 @@ export class WorkspaceService implements FileTools {
       });
       if (canonicalJson(current.plan) !== canonicalJson(plan))
         throw new ToolRefusal('REVISION_CONFLICT', 'command target or launch identity changed');
-      return current.command;
+      return current;
     };
     const requestHash = sha256(
       Buffer.from(canonicalJson(registration ? { input, registration } : input)),
@@ -8955,7 +9175,7 @@ export class WorkspaceService implements FileTools {
     const completion = this.lease(row.worktree_path, async () => {
       if (folderKey) this.assertFolderFree(folderKey);
       const beforeTree = plan.tree ?? (await this.commandTree(row.worktree_path, gitSnapshot));
-      const command = await validatePlan();
+      const { command, loginEnvironment } = await validatePlan();
       if (
         registration &&
         (canonicalJson(registration) !==
@@ -8970,6 +9190,7 @@ export class WorkspaceService implements FileTools {
         const mode = JSON.parse(run.snapshot_json).permissionMode;
         if (
           approvedFingerprint !== null ||
+          loginEnvironment ||
           !(mode === 'auto' || (registration && mode === 'accept_checks'))
         )
           throw new ToolRefusal('CAPABILITY_DENIED', 'command requires exact launch approval');
@@ -9067,6 +9288,7 @@ export class WorkspaceService implements FileTools {
                 ...(plan.shellId !== 'direct' ? { shellId: plan.shellId } : {}),
               },
               timeoutMs: plan.timeoutMs,
+              ...(loginEnvironment ? { ownEnvironment: true, environment: loginEnvironment } : {}),
               ...(terminal
                 ? {
                     ...(!arm ? { environment: terminal.env } : {}),
@@ -9330,16 +9552,20 @@ export class WorkspaceService implements FileTools {
           effectId?: string;
           directChanges?: unknown[];
         };
-        const plan = JSON.parse(row.plan_json) as { command?: string; executable: string };
+        const plan = JSON.parse(row.plan_json) as CommandPlan;
         const report = row.report_json ? (JSON.parse(row.report_json) as CommandReport) : null;
-        const word = plan.command
-          ?.trim()
-          .split(/\s+/)
-          .find((token) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(token));
+        const words = plan.command?.trim().split(/\s+/) ?? [];
+        const start = words.findIndex((token) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(token));
+        const program = basename(words[start] ?? plan.executable);
+        const action =
+          !plan.requiredSecretEnvVars && start !== -1
+            ? commandAction(program, words.slice(start + 1))
+            : undefined;
         const done = row.state !== 'running' && row.state !== 'uncertain';
         return {
           operationId: row.id,
-          program: basename(word ?? plan.executable),
+          program,
+          ...(action ? { action } : {}),
           exitCode: report?.exitCode ?? null,
           durationMs: done ? Date.parse(row.updated_at) - Date.parse(row.created_at) : null,
           changedFiles: Array.isArray(owner.directChanges)
@@ -10879,7 +11105,8 @@ export class WorkspaceService implements FileTools {
       const files = listing.filter((file) => !path || file.path.startsWith(`${path}/`));
       const needle = typeof input.args.query === 'string' ? input.args.query.toLowerCase() : '';
       const found: { path: string; bytes: number }[] = [];
-      for (const file of files.slice(0, 500)) {
+      const page = listingPage(files, path);
+      for (const file of page) {
         if (needle) {
           if (cancellation.aborted)
             throw new ToolRefusal('TARGET_TERMINAL', 'the task was cancelled');
@@ -10892,7 +11119,7 @@ export class WorkspaceService implements FileTools {
         found.push({ path: file.path, bytes: file.bytes });
       }
       authorizeDispatch?.();
-      return { files: found, truncated: files.length > 500 };
+      return fileSearchResult(found, page, files.length > LIST_LIMIT, needle);
     }
     const file = listing.find((file) => file.path === path);
     if (!file) throw new ToolRefusal('TARGET_NOT_FOUND', 'file not present in the run snapshot');
@@ -11968,6 +12195,7 @@ export class WorkspaceService implements FileTools {
           root,
           typeof input.args.path === 'string' ? safeFolder(input.args.path) : '',
           folder.isGit,
+          'tool',
         ).catch((error: unknown) => {
           if (error instanceof WorkspaceError && error.code === 'TARGET_NOT_FOUND')
             throw new ToolRefusal('TARGET_NOT_FOUND', 'the folder is unavailable');
@@ -11999,7 +12227,7 @@ export class WorkspaceService implements FileTools {
           }
         }
         authorizeDispatch?.();
-        return { files, truncated: listed.truncated };
+        return fileSearchResult(files, listed.files, listed.truncated, query);
       }
       case 'read':
       case 'read_file': {
@@ -12117,7 +12345,13 @@ export class WorkspaceService implements FileTools {
       reads.set(path, hash);
   }
 
-  private async list(root: string, folder: string, isGit = true, signal?: AbortSignal) {
+  private async list(
+    root: string,
+    folder: string,
+    isGit: boolean,
+    purpose: 'browse' | 'tool' = 'browse',
+    signal?: AbortSignal,
+  ) {
     const rel = folder ? safeRelative(folder) : '';
     if (rel) {
       await assertPlainPath(root, rel);
@@ -12125,7 +12359,9 @@ export class WorkspaceService implements FileTools {
         throw new WorkspaceError('TARGET_NOT_FOUND', 'the folder is unavailable');
     }
     // Git's ignore rules keep dependencies and generated output out of the picker.
-    const walk = isGit ? null : await this.folderPaths(root, rel);
+    const walk = isGit
+      ? null
+      : await this.folderPaths(root, rel, purpose === 'tool' ? FOLDER_VISIT_LIMIT : LIST_LIMIT);
     const out =
       walk?.paths ??
       (
@@ -12147,7 +12383,9 @@ export class WorkspaceService implements FileTools {
         .split('\0')
         .filter(Boolean);
     const files: { path: string; bytes: number }[] = [];
-    for (const path of [...new Set(out)].slice(0, 500)) {
+    const paths = [...new Set(out)];
+    const page = purpose === 'tool' ? listingPage(paths, rel) : paths.slice(0, LIST_LIMIT);
+    for (const path of page) {
       if (signal?.aborted) throw new ToolRefusal('TARGET_TERMINAL', 'file search was cancelled');
       try {
         safeRelative(path);
@@ -12158,19 +12396,19 @@ export class WorkspaceService implements FileTools {
         // Listed by git but already gone: not a file now.
       }
     }
-    return { files, truncated: !!walk?.truncated || out.length > 500 };
+    return { files, truncated: !!walk?.truncated || out.length > LIST_LIMIT };
   }
 
   /** Non-Git folders have the same bounded picker and never follow directory symlinks. */
-  private async folderPaths(root: string, folder: string) {
+  private async folderPaths(root: string, folder: string, limit = LIST_LIMIT) {
     const pending = [folder];
     const paths: string[] = [];
     let visited = 0;
-    while (pending.length && paths.length <= 500 && visited < 2000) {
+    while (pending.length && paths.length <= limit && visited < FOLDER_VISIT_LIMIT) {
       const rel = pending.shift() as string;
       const dir = await opendir(join(root, rel));
       for await (const entry of dir) {
-        if (++visited >= 2000) break;
+        if (++visited >= FOLDER_VISIT_LIMIT) break;
         const path = rel ? `${rel}/${entry.name}` : entry.name;
         try {
           safeRelative(path);
@@ -12179,10 +12417,13 @@ export class WorkspaceService implements FileTools {
         }
         if (entry.isDirectory()) pending.push(path);
         if (entry.isFile()) paths.push(path);
-        if (paths.length > 500) break;
+        if (paths.length > limit) break;
       }
     }
-    return { paths, truncated: pending.length > 0 || visited >= 2000 || paths.length > 500 };
+    return {
+      paths,
+      truncated: pending.length > 0 || visited >= FOLDER_VISIT_LIMIT || paths.length > limit,
+    };
   }
 
   /**
@@ -12408,6 +12649,8 @@ export class WorkspaceService implements FileTools {
 
   /** The session's working copy and the folder it came from, for the review service. */
   copyOf(sessionId: string): {
+    createdBranch: string | null;
+    baseCommit: string;
     worktree: string;
     root: string;
     baseTree: string;
@@ -12415,6 +12658,7 @@ export class WorkspaceService implements FileTools {
     comparisonBaseCommit: string | null;
     reviewPrOrigin: ReviewPrOrigin | null;
     reviewedAt: string | null;
+    reviewedTree: string | null;
     copyGeneration: number;
   } | null {
     const row = this.availableWorktree(sessionId) as
@@ -12434,12 +12678,15 @@ export class WorkspaceService implements FileTools {
       : null;
     return {
       worktree: row.worktree_path,
+      createdBranch: row.created_branch,
+      baseCommit: row.base_commit,
       root: binding.root_path,
       baseTree: row.base_tree,
       pinnedHeadTree: row.pinned_head_tree,
       comparisonBaseCommit: row.comparison_base_commit,
       reviewPrOrigin: reviewOrigin ? JSON.parse(reviewOrigin) : null,
       reviewedAt: row.reviewed_at ?? null,
+      reviewedTree: row.reviewed_tree,
       copyGeneration: row.copy_generation,
     };
   }

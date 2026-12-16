@@ -6,6 +6,7 @@ import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { shortHash } from './automation.ts';
 import { GitAuthorField, useGitAuthor } from './GitAuthorField.tsx';
+import { GitBranchPicker } from './GitBranchPicker.tsx';
 import { PushDefaultDialog } from './PushDefaultDialog.tsx';
 import { isDefaultShip, shipPaths, useShipAuthor, useShipChanges } from './shipData.ts';
 
@@ -52,7 +53,11 @@ export function ShipReceipts({
 export function ShipChanges({ sessionId, view }: { sessionId: string; view: PullRequestView }) {
   const { workspaceId } = useServices();
   return (
-    <ShipForm key={JSON.stringify([workspaceId, sessionId])} sessionId={sessionId} view={view} />
+    <ShipForm
+      key={JSON.stringify([workspaceId, sessionId, view.branch])}
+      sessionId={sessionId}
+      view={view}
+    />
   );
 }
 
@@ -74,6 +79,7 @@ function ShipForm({ sessionId, view }: { sessionId: string; view: PullRequestVie
     flow.refresh,
   );
   const [message, setMessage] = useState('');
+  const [base, setBase] = useState('');
   const [hooks, setHooks] = useState(true);
   const p = flow.progress.value;
   const group = flow.group;
@@ -152,10 +158,30 @@ function ShipForm({ sessionId, view }: { sessionId: string; view: PullRequestVie
                 ))}
               </ul>
             </div>
+            {!skip && status.head.branch ? (
+              <GitBranchPicker
+                scope={{ kind: 'session', id: sessionId }}
+                value={base}
+                onChange={setBase}
+                disabled={flow.busy}
+                pr={{
+                  id: 'ship-pr-base',
+                  head: status.head.branch,
+                  defaultBranch:
+                    view.kind === 'none'
+                      ? view.base
+                      : (status.pushRemotes?.find((r) => r.remote === 'origin')?.defaultBranch ??
+                        null),
+                  options: view.kind === 'none' ? (view.baseOptions ?? []) : [],
+                }}
+              />
+            ) : null}
             <Button
               size="compact"
-              disabled={flow.busy || author.blocked}
-              onClick={() => void flow.begin(status, message, author.provided, hooks)}
+              disabled={flow.busy || author.blocked || (!skip && !base)}
+              onClick={() =>
+                void flow.begin(status, message, author.provided, hooks, skip ? undefined : base)
+              }
             >
               {t(skip ? 'commitPush' : 'commitPushPr')}
             </Button>
@@ -171,6 +197,11 @@ function ShipForm({ sessionId, view }: { sessionId: string; view: PullRequestVie
             {t('selectFiles')}
           </Button>
         ) : null
+      ) : null}
+      {group && !group.skip && group.base && unresolved ? (
+        <span className="break-all font-mono text-caption">
+          {group.base} ← {group.branch}
+        </span>
       ) : null}
       {group && p ? <ShipReceipts value={p} skip={group.skip} link={group.link} /> : null}
       {unresolved && !flow.asking && !flow.busy && !pendingRead ? (

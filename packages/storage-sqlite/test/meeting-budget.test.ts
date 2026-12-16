@@ -39,6 +39,20 @@ async function workspace() {
 const budgets = (db: Db, maxCalls = 3, maxConcurrent = 2) =>
   new MeetingBudgets(new SqliteMeetingBudgetStore(db), { maxCalls, maxConcurrent });
 
+it('keeps long meetings running by default while still limiting concurrent work', async () => {
+  const { db, connect, sessionId } = await workspace();
+  const a = new MeetingBudgets(new SqliteMeetingBudgetStore(db));
+  const owner = { sessionId, roundId: 'long', participantId: 'reader' };
+  for (let i = 0; i < 24; i++) {
+    expect(a.prepare(owner, String(i))).toBe(true);
+    a.finish(String(i));
+  }
+  const b = new MeetingBudgets(new SqliteMeetingBudgetStore(connect()));
+  for (let i = 0; i < 6; i++) expect(b.prepare(owner, String(i))).toBe(true);
+  expect(b.prepare(owner, 'extra')).toBe(false);
+  expect(a.stops(sessionId).get('long')?.limit).toEqual({ kind: 'concurrent', limit: 6 });
+});
+
 it('pins policy and outstanding reservations across connections, duplicates and late completions', async () => {
   const { db, connect, sessionId } = await workspace();
   const a = budgets(db);

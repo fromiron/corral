@@ -28,7 +28,7 @@ const ReadInput = z.union([
 ]);
 const SearchInput = z.strictObject({
   query: z.string().trim().min(1).max(500),
-  provider: z.enum(['corpus', 'brave']).default('corpus'),
+  provider: z.enum(['corpus', 'web']).default('corpus'),
   limit: z.int().min(1).max(10).default(5),
 });
 interface InputRow {
@@ -41,10 +41,14 @@ interface InputRow {
 }
 export interface LiveSearch {
   enabled: true;
-  /** Server memory only. Never copied into workspace config, logs or events. */
-  apiKey(): string | undefined;
+  search(request: {
+    query: string;
+    limit: number;
+    signal: AbortSignal;
+    dispatch: () => void;
+  }): Promise<unknown>;
   /** Total external searches allowed during this server session, including failed attempts. */
-  maxRequests: number;
+  maxRequests?: number;
 }
 export interface InputOptions {
   network?: Network;
@@ -70,14 +74,12 @@ export class InputRegistry {
     this.network = options.network ?? systemNetwork;
     this.liveSearch = options.liveSearch;
     this.clock = options.clock ?? { nowIso: () => new Date().toISOString() };
-    if (
-      this.liveSearch &&
-      (!Number.isInteger(this.liveSearch.maxRequests) ||
-        this.liveSearch.maxRequests < 1 ||
-        this.liveSearch.maxRequests > 100)
-    ) {
-      throw new InputError('live search request limit must be 1..100');
-    }
+    const limit = this.liveSearch?.maxRequests;
+    if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1))
+      throw new InputError('live search request limit must be a positive integer');
+  }
+  get webSearchEnabled() {
+    return this.liveSearch?.enabled === true;
   }
   list() {
     return (
@@ -124,19 +126,20 @@ export class InputRegistry {
     });
     return { sourceId, title: url.hostname };
   }
-  private insert(row: InputRow, rawBytes = 0) {
+  private insert(row: InputRow, webDocument = false) {
     if (this.db.prepare('SELECT id FROM imported_inputs WHERE id = ?').get(row.id)) return;
     this.db.transaction(() => {
-      const usage = this.db
-        .prepare(
-          'SELECT count(*) AS count, coalesce(sum(length(CAST(text AS BLOB))), 0) + (SELECT coalesce(sum(length(raw_body)), 0) FROM web_source_evidence) AS bytes FROM imported_inputs',
-        )
-        .get() as { count: number; bytes: number };
-      if (
-        usage.count >= 1000 ||
-        usage.bytes + Buffer.byteLength(row.text) + rawBytes > 32 * MAX_INPUT_BYTES
-      )
-        throw new InputError('workspace input capacity reached');
+      if (row.kind === 'document' && !webDocument) {
+        const usage = this.db
+          .prepare(
+            `SELECT count(*) AS count, coalesce(sum(length(CAST(text AS BLOB))), 0) AS bytes
+             FROM imported_inputs WHERE kind = 'document'
+             AND NOT EXISTS (SELECT 1 FROM web_source_evidence WHERE document_id = imported_inputs.id)`,
+          )
+          .get() as { count: number; bytes: number };
+        if (usage.count >= 1000 || usage.bytes + Buffer.byteLength(row.text) > 32 * MAX_INPUT_BYTES)
+          throw new InputError('workspace input capacity reached');
+      }
       this.db
         .prepare(
           'INSERT INTO imported_inputs(id, kind, title, mime_type, text, url) VALUES (?, ?, ?, ?, ?, ?)',
@@ -221,7 +224,7 @@ export class InputRegistry {
           text: document.text,
           url: null,
         },
-        loaded.rawBody.length,
+        true,
       );
       this.db
         .prepare(
@@ -255,85 +258,89 @@ export class InputRegistry {
     signal.throwIfAborted();
     if (provider === 'corpus') {
       const terms = [...new Set(query.toLocaleLowerCase().split(/\s+/))];
-      const rows = this.db
-        .prepare("SELECT * FROM imported_inputs WHERE kind = 'document' ORDER BY id")
-        .all() as InputRow[];
-      const scored = [];
-      for (const row of rows) {
+      const next = this.db.prepare(
+        "SELECT id, title, text FROM imported_inputs WHERE kind = 'document' AND id > ? ORDER BY id LIMIT 1",
+      );
+      const scored: { documentId: string; title: string; snippet: string; score: number }[] = [];
+      let cursor = '';
+      while (true) {
+        const row = next.get(cursor) as Pick<InputRow, 'id' | 'title' | 'text'> | undefined;
+        if (!row) break;
+        cursor = row.id;
         const text = `${row.title}\n${row.text}`.toLocaleLowerCase();
-        scored.push({ row, score: terms.filter((term) => text.includes(term)).length });
+        const score = terms.filter((term) => text.includes(term)).length;
+        if (score > 0 && (scored.length < limit || score > scored.at(-1)!.score)) {
+          scored.push({
+            documentId: row.id,
+            title: row.title,
+            snippet: row.text.slice(0, 500),
+            score,
+          });
+          scored.sort((a, b) => b.score - a.score);
+          if (scored.length > limit) scored.pop();
+        }
         // Let control requests and cancellation run between bounded document scans.
         await setImmediate(undefined, { signal });
       }
-      const results = scored
-        .filter((item) => item.score > 0)
-        .sort((a, b) => b.score - a.score || a.row.id.localeCompare(b.row.id))
-        .slice(0, limit)
-        .map(({ row }) => ({
-          documentId: row.id,
-          title: row.title,
-          snippet: row.text.slice(0, 500),
-        }));
+      const results = scored.map(({ documentId, title, snippet }) => ({
+        documentId,
+        title,
+        snippet,
+      }));
       signal.throwIfAborted();
       authorizeDispatch?.();
       return { provider, results };
     }
-    const credentials = () => {
-      const config = this.liveSearch;
-      if (mode !== 'live' || !config?.enabled)
-        throw new InputError('Brave search requires explicit live search opt-in');
-      const key = config.apiKey();
-      if (!key) throw new InputError('Brave search is not configured');
-      if (this.searched >= config.maxRequests)
-        throw new InputError('live search request limit reached');
-      return key;
-    };
-    const headers = { accept: 'application/json', 'x-subscription-token': credentials() };
-    const url = new URL('https://api.search.brave.com/res/v1/web/search');
-    url.searchParams.set('q', query);
-    url.searchParams.set('count', String(limit));
-    const response = await readHttps(url.href, {
-      network: this.dispatchNetwork(() => {
-        headers['x-subscription-token'] = credentials();
-        authorizeDispatch?.();
-        this.searched++;
-      }),
+    const config = this.liveSearch;
+    if (mode !== 'live' || !config?.enabled)
+      throw new InputError('web search requires explicit live search opt-in');
+    let dispatched = false;
+    const raw = await config.search({
+      query,
+      limit,
       signal,
-      json: true,
-      headers,
+      dispatch: () => {
+        signal.throwIfAborted();
+        if (dispatched) throw new InputError('duplicate search dispatch');
+        if (config.maxRequests !== undefined && this.searched >= config.maxRequests)
+          throw new ToolExecutionError(
+            'input_refused',
+            'RESOURCE_CAPACITY',
+            'The configured search limit was reached. Use existing sources and do not search again.',
+          );
+        authorizeDispatch?.();
+        dispatched = true;
+        if (config.maxRequests !== undefined) this.searched++;
+      },
     });
-    let json: unknown;
-    try {
-      json = JSON.parse(response.text);
-    } catch {
-      throw new InputError('invalid search response');
-    }
+    signal.throwIfAborted();
     const parsed = z
-      .object({
-        web: z
-          .object({
-            results: z
-              .array(
-                z.object({
-                  title: z.string().max(500),
-                  url: z.string().max(4096),
-                  description: z.string().max(10_000).optional(),
-                }),
-              )
-              .max(20),
-          })
-          .optional(),
-      })
-      .safeParse(json);
-    if (!parsed.success) throw new InputError('invalid search response');
+      .array(
+        z.object({
+          title: z.string(),
+          url: z.string().max(4096),
+          description: z.string().optional(),
+        }),
+      )
+      .max(100)
+      .safeParse(raw);
+    if (!dispatched || !parsed.success) throw new InputError('invalid search response');
     const results = [];
-    for (const item of (parsed.data.web?.results ?? []).slice(0, limit)) {
+    const seen = new Set<string>();
+    for (const item of parsed.data.slice(0, limit)) {
       signal.throwIfAborted();
       try {
         const source = await this.importSource({ url: item.url }, signal);
+        if (seen.has(source.sourceId)) continue;
+        seen.add(source.sourceId);
+        const url = new URL(item.url);
+        const page = url.searchParams.get('page');
         results.push({
-          ...source,
-          title: item.title,
+          sourceId: source.sourceId,
+          host: source.title,
+          path: url.pathname.slice(0, 160),
+          ...(page && /^[1-9]\d{0,4}$/.test(page) ? { page: Number(page) } : {}),
+          title: item.title.slice(0, 240),
           snippet: item.description?.slice(0, 500) ?? '',
         });
       } catch (error) {
@@ -347,6 +354,7 @@ export class InputRegistry {
       name: 'search' | 'read_document';
       args: Record<string, unknown>;
       mode: 'mock' | 'live';
+      webOffset?: number;
     },
     cancellation: { readonly aborted: boolean; onCancel(fn: () => void): () => void },
     authorizeDispatch?: () => void,
@@ -363,9 +371,23 @@ export class InputRegistry {
       signal.throwIfAborted();
     };
     try {
-      return input.name === 'search'
-        ? await this.search(input.args, input.mode, signal, dispatch)
-        : await this.read(input.args, input.mode, signal, dispatch);
+      if (input.name === 'search')
+        return await this.search(input.args, input.mode, signal, dispatch);
+      const document = await this.read(input.args, input.mode, signal, dispatch);
+      if (input.webOffset === undefined) return document;
+      const { sourceId, documentId, title, source, text } = document;
+      if (typeof text !== 'string' || !source) throw new InputError('invalid web document');
+      const { finalUrl, trust } = WebSourceEvidence.parse(source);
+      const chars = Array.from(text);
+      const end = input.webOffset + 8192;
+      return {
+        sourceId,
+        documentId,
+        title,
+        source: { finalUrl, trust },
+        text: chars.slice(input.webOffset, end).join(''),
+        ...(end < chars.length ? { nextOffset: end } : {}),
+      };
     } catch (error) {
       if (signal.aborted)
         throw new ToolExecutionError(

@@ -64,7 +64,7 @@ test('a step and a request run again with the files from then in branch conversa
     appendFileSync(join(copyOf(started.sessionId), 'notes.md'), 'edited after the run\n');
 
     await corral.open(`/runs/${started.runId}`);
-    await page.getByRole('button', { name: 'Open trace', exact: true }).click();
+    await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
     await page.getByRole('tab', { name: 'Workflow & graph', exact: true }).click();
     await page.getByRole('tab', { name: 'Workflow', exact: true }).click();
     await expect(page.getByTestId('run-work-flow')).toBeVisible();

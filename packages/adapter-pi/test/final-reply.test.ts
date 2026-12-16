@@ -80,6 +80,65 @@ it('after a tool call, the following plain reply is the result', async () => {
   expect(final.artifacts[versionId!]?.modelCallId).toBe(Object.keys(final.modelCalls)[1]);
 });
 
+it('selects allowed tools per execution without losing the final reply or exposing other tools', async () => {
+  const views: string[][] = [];
+  const observe = (context: Context) => {
+    views.push(getCurrentTools(context.messages).map((tool) => tool.name));
+  };
+  const select = (names: string[]) => (context: Context) => {
+    observe(context);
+    return fauxAssistantMessage([fauxToolCall('load_tools', { names })], { stopReason: 'toolUse' });
+  };
+  const { transport } = liveRuntime([
+    select(['report_claims', 'run_command']),
+    select(['report_claims']),
+    select(['report_claims']),
+    (context) => {
+      observe(context);
+      return fauxAssistantMessage([fauxToolCall('report_claims', { claims: [] })], {
+        stopReason: 'toolUse',
+      });
+    },
+    (context) => {
+      observe(context);
+      return fauxAssistantMessage('First reply.');
+    },
+    (context) => {
+      observe(context);
+      return fauxAssistantMessage('Second reply.');
+    },
+  ]);
+  const def = definition();
+  const [assistant] = def.roles;
+  if (!assistant) throw new Error('Missing assistant');
+  assistant.allowedCollaborationTools = ['ask_user', 'update_plan', 'read_artifact'];
+  const run = async (commandId: string) => {
+    const { runId, receipt } = await transport.startRun({
+      schemaVersion: '0.1',
+      commandId,
+      definition: def,
+      mode: 'live',
+    });
+    if (!runId) throw new Error(JSON.stringify(receipt.error));
+    return waitForProjection(transport, runId, terminal);
+  };
+  const first = await run('select_first');
+  const second = await run('select_second');
+  const initial = ['load_tools'];
+  const loaded = ['load_tools', 'report_claims'];
+  expect(views).toEqual([initial, initial, loaded, loaded, loaded, initial]);
+  expect(first.status).toBe('succeeded');
+  expect(first.claimReportOffered).toBe(true);
+  expect(Object.values(first.toolCalls).map((tool) => [tool.name, tool.phase])).toEqual(
+    ['load_tools', 'load_tools', 'report_claims', 'write_artifact', 'submit_result'].map((name) => [
+      name,
+      'finished',
+    ]),
+  );
+  expect(second.status).toBe('succeeded');
+  expect(second.claimReportOffered).not.toBe(true);
+});
+
 it('an ordinary role still needs write_artifact and submit_result', async () => {
   const { transport } = liveRuntime([fauxAssistantMessage('Plain text only.')]);
   const final = await waitForProjection(transport, await start(transport, false), terminal);

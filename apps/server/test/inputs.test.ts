@@ -2,10 +2,58 @@ import { openDatabase } from '@corral/storage-sqlite';
 import { Gate } from '@corral/testkit';
 import { describe, expect, it, vi } from 'vitest';
 import { InputRegistry } from '../src/inputs.ts';
+import { ketchWebSearch } from '../src/ketch.ts';
 import type { Network } from '../src/safe-http.ts';
 import { extractHtml } from '../src/web-extraction.ts';
 
 describe('registered documents and explicit search', () => {
+  it('runs one bounded search with opaque arguments and only the configured search credential', async () => {
+    const controller = new AbortController();
+    const query = '--scrape -b other "a quoted search"';
+    const order: string[] = [];
+    const provider = ketchWebSearch(2, async (executable, args, options) => {
+      order.push('spawn');
+      expect(executable).toMatch(/[/\\]bin[/\\]ketch(?:\.exe)?$/);
+      expect(args).toEqual(['search', '--json', '--limit', '3', '--', query]);
+      expect(options.signal).toBe(controller.signal);
+      expect(options.maxBuffer).toBeLessThanOrEqual(2 * 1024 * 1024);
+      expect(options.env?.KETCH_BRAVE_API_KEY).toBe('test-key');
+      expect(options.env?.KETCH_BACKEND).toBe('brave');
+      expect(options.env).not.toHaveProperty('OPENAI_API_KEY');
+      expect(options.env).not.toHaveProperty('KETCH_COOKIE_FILE');
+      expect(options.shell).toBe(false);
+      return { stdout: '[{"title":"Release","url":"https://example.com/news"}]' };
+    });
+    vi.stubEnv('BRAVE_SEARCH_API_KEY', 'test-key');
+    vi.stubEnv('OPENAI_API_KEY', 'private');
+    vi.stubEnv('KETCH_COOKIE_FILE', 'private');
+    try {
+      const items = await provider.search({
+        query,
+        limit: 3,
+        signal: controller.signal,
+        dispatch: () => order.push('grant'),
+      });
+      expect(order).toEqual(['grant', 'spawn']);
+      expect(items).toMatchObject([{ title: 'Release' }]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('does not return subprocess output or the query in a provider failure', async () => {
+    const provider = ketchWebSearch(1, async () => {
+      throw Error('private query and details');
+    });
+    await expect(
+      provider.search({
+        query: 'private query',
+        limit: 1,
+        signal: new AbortController().signal,
+        dispatch: () => {},
+      }),
+    ).rejects.toThrow(/^web search failed$/);
+  });
   it('extracts untrusted HTML and preserves versioned source evidence without executing or overwriting it', async () => {
     const db = openDatabase(':memory:');
     let text =
@@ -98,6 +146,9 @@ describe('registered documents and explicit search', () => {
       });
       await expect(inputs.search({ query }, 'mock', abort.signal)).rejects.toThrow();
       expect(await cancellation).toBeLessThan(200);
+      expect(() =>
+        inputs.importDocument({ title: 'Another', mimeType: 'text/plain', text: 'x'.repeat(1024) }),
+      ).toThrow(/capacity/);
       await expect(inputs.search({ query }, 'mock')).resolves.toEqual({
         provider: 'corpus',
         results: [],
@@ -201,21 +252,17 @@ describe('registered documents and explicit search', () => {
   it('withholds document and corpus results on a failed grant and reserves each live search slot at dispatch', async () => {
     const db = openDatabase(':memory:');
     const load = new Gate();
-    const lookup = vi.fn(async () => {
-      await load.wait();
-      return [{ address: '8.8.8.8', family: 4 }];
-    });
-    const request = vi.fn<Network['request']>(async () => ({
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-      body: (async function* () {
-        yield Buffer.from('{}');
-      })(),
-      close() {},
-    }));
+    const request = vi.fn(async () => []);
     const inputs = new InputRegistry(db, {
-      network: { resolve: lookup, request },
-      liveSearch: { enabled: true, apiKey: () => 'fixture', maxRequests: 1 },
+      liveSearch: {
+        enabled: true,
+        maxRequests: 1,
+        async search({ dispatch }) {
+          await load.wait();
+          dispatch();
+          return request();
+        },
+      },
     });
     const signal = new AbortController().signal;
     const refused = vi.fn(() => {
@@ -235,7 +282,7 @@ describe('registered documents and explicit search', () => {
         'grant failed',
       );
       const search = (authorize: () => void) =>
-        inputs.search({ query: 'search', provider: 'brave' }, 'live', signal, authorize);
+        inputs.search({ query: 'search', provider: 'web' }, 'live', signal, authorize);
       const attempts = Promise.allSettled([search(refused), search(grant), search(grant)]);
       load.open();
       const results = await attempts;
@@ -249,88 +296,168 @@ describe('registered documents and explicit search', () => {
     }
   });
 
-  it('rechecks live-search authorization after address validation before spending the request', async () => {
+  it('rechecks cancellation before dispatch and ignores a late result without registering it', async () => {
     const db = openDatabase(':memory:');
-    let key: string | undefined = 'valid';
     const authorization = vi.fn();
-    const request = vi.fn<Network['request']>(async () => {
-      throw new Error('unexpected request');
-    });
+    const controller = new AbortController();
+    let late = false;
     const inputs = new InputRegistry(db, {
       network: {
-        resolve: async () => {
-          key = undefined;
-          return [{ address: '8.8.8.8', family: 4 }];
+        resolve: async () => [{ address: '8.8.8.8', family: 4 }],
+        request: async () => {
+          throw new Error('unexpected fetch');
         },
-        request,
       },
-      liveSearch: { enabled: true, apiKey: () => key, maxRequests: 1 },
+      liveSearch: {
+        enabled: true,
+        maxRequests: 1,
+        async search({ dispatch, signal }) {
+          if (!late) controller.abort();
+          dispatch();
+          if (late) signal.throwIfAborted();
+          return [{ title: 'late', url: 'https://example.org/release' }];
+        },
+      },
     });
     try {
-      await expect(
-        inputs.search(
-          { query: 'source', provider: 'brave' },
-          'live',
-          new AbortController().signal,
-          authorization,
-        ),
-      ).rejects.toThrow(/not configured/);
+      const web = { query: 'release', provider: 'web' };
+      await expect(inputs.search(web, 'live', controller.signal, authorization)).rejects.toThrow(
+        /aborted/,
+      );
       expect(authorization).not.toHaveBeenCalled();
-      expect(request).not.toHaveBeenCalled();
+      late = true;
+      const stop = new AbortController();
+      const pending = inputs.search(web, 'live', stop.signal, authorization);
+      stop.abort();
+      await expect(pending).rejects.toThrow(/aborted/);
+      expect(authorization).toHaveBeenCalledOnce();
+      expect(inputs.list()).toEqual([]);
     } finally {
       db.close();
     }
   });
 
-  it('requires live mode, explicit provider/config opt-in and a finite charged-call budget', async () => {
+  it('keeps searching and saving web sources past prior session and storage limits', async () => {
+    const db = openDatabase(':memory:');
+    const page = 'Evidence '.repeat(60_000);
+    let requests = 0;
+    const inputs = new InputRegistry(db, {
+      network: {
+        resolve: async () => [{ address: '8.8.8.8', family: 4 }],
+        request: async () => ({
+          status: 200,
+          headers: { 'content-type': 'text/plain' },
+          body: (async function* () {
+            yield Buffer.from(page);
+          })(),
+          close() {},
+        }),
+      },
+      liveSearch: ketchWebSearch(undefined, async () => {
+        requests++;
+        const items = Array.from({ length: 10 }, (_, i) => ({
+          title: 'Release',
+          url: `https://source.example/${requests}/${i}`,
+        }));
+        return { stdout: JSON.stringify(items) };
+      }),
+    });
+    try {
+      let first: unknown;
+      for (let i = 0; i < 105; i++) {
+        const { results } = await inputs.search(
+          { query: 'release', provider: 'web', limit: 10 },
+          'live',
+        );
+        expect(results).toHaveLength(10);
+        if (i >= 33) continue;
+        const { sourceId } = (results as { sourceId: string }[])[0]!;
+        const { documentId } = await inputs.read({ sourceId }, 'live');
+        first ??= documentId;
+      }
+      expect(requests).toBe(105);
+      expect((await inputs.read({ documentId: first }, 'mock')).text).toBe(page);
+      const local = inputs.importDocument({
+        title: 'Manual',
+        mimeType: 'text/plain',
+        text: 'Unique content',
+      });
+      expect(await inputs.search({ query: 'Unique' }, 'mock')).toMatchObject({
+        results: [{ documentId: local.documentId }],
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('honors an explicit search budget and only registers safe web results', async () => {
     const db = openDatabase(':memory:');
     let requests = 0;
     const network: Network = {
-      resolve: async () => [{ address: '8.8.8.8', family: 4 }],
-      request: async (url, _address, _signal, headers) => {
-        requests++;
-        expect(url.hostname).toBe('api.search.brave.com');
-        expect(headers?.['x-subscription-token']).toBe('server-secret');
-        return {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-          body: (async function* () {
-            yield Buffer.from(
-              JSON.stringify({
-                web: {
-                  results: [
-                    { title: 'Source', url: 'https://source.example/doc', description: 'Evidence' },
-                    { title: 'Local', url: 'https://127.0.0.1/secret' },
-                  ],
-                },
-              }),
-            );
-          })(),
-          close() {},
-        };
+      resolve: async (host) => {
+        if (host === 'offline.example') throw new Error('lookup failed');
+        return [{ address: host === 'internal.test' ? '127.0.0.1' : '8.8.8.8', family: 4 }];
+      },
+      request: async () => {
+        throw new Error('search must not fetch pages');
       },
     };
+    const web = { query: 'x', provider: 'web', limit: 6 };
     const disabled = new InputRegistry(db, { network });
-    await expect(disabled.search({ query: 'x', provider: 'brave' }, 'live')).rejects.toThrow(
-      /opt-in/,
-    );
+    await expect(disabled.search(web, 'live')).rejects.toThrow(/opt-in/);
     const inputs = new InputRegistry(db, {
       network,
-      liveSearch: { enabled: true, apiKey: () => 'server-secret', maxRequests: 1 },
+      liveSearch: {
+        enabled: true,
+        maxRequests: 1,
+        async search({ dispatch, query, limit }) {
+          dispatch();
+          requests++;
+          expect(query).toBe('x');
+          expect(limit).toBe(6);
+          return [
+            { title: 'Offline', url: 'https://offline.example/news' },
+            {
+              title: 'Source',
+              url: 'https://source.example/doc?page=3&tracking=ignore',
+              description: 'Evidence',
+            },
+            { title: 'Duplicate', url: 'https://source.example/doc?page=3&tracking=ignore' },
+            { title: 'Local', url: 'https://internal.test/secret' },
+            { title: 'Password', url: 'https://u:secret@example.com/' },
+            { title: 'File', url: 'file:///private' },
+          ];
+        },
+      },
     });
-    await expect(inputs.search({ query: 'x', provider: 'brave' }, 'mock')).rejects.toThrow(
-      /opt-in/,
-    );
-    await inputs.search({ query: 'x' }, 'live');
-    expect(requests).toBe(0);
-    const result = await inputs.search({ query: 'x', provider: 'brave' }, 'live');
-    expect(result).toMatchObject({
-      provider: 'brave',
-      results: [{ title: 'Source', sourceId: expect.stringMatching(/^src_/) }],
-    });
-    expect(JSON.stringify(result)).not.toMatch(/server-secret|127.0.0.1/);
-    await expect(inputs.search({ query: 'x', provider: 'brave' }, 'live')).rejects.toThrow(/limit/);
-    expect(requests).toBe(1);
-    db.close();
+    try {
+      await expect(inputs.search(web, 'mock')).rejects.toThrow(/opt-in/);
+      await expect(inputs.search({ ...web, provider: 'brave' }, 'live')).rejects.toThrow(/invalid/);
+      await expect(inputs.search({ ...web, backend: 'any' }, 'live')).rejects.toThrow(/invalid/);
+      await inputs.search({ query: 'x' }, 'live');
+      expect(requests).toBe(0);
+      const result = await inputs.search(web, 'live');
+      expect(result).toMatchObject({
+        provider: 'web',
+        results: [
+          {
+            title: 'Source',
+            host: 'source.example',
+            path: '/doc',
+            page: 3,
+            snippet: 'Evidence',
+            sourceId: expect.stringMatching(/^src_/),
+          },
+        ],
+      });
+      expect(JSON.stringify(result)).not.toMatch(
+        /secret|internal\.test|private|tracking|ignore|https:\/\//,
+      );
+      expect(inputs.list()).toHaveLength(1);
+      await expect(inputs.search(web, 'live')).rejects.toThrow(/limit/);
+      expect(requests).toBe(1);
+    } finally {
+      db.close();
+    }
   });
 });

@@ -1,4 +1,10 @@
-import { type MeetingAnswerReference, type MeetingView, SECRETARY_ID } from '@corral/contracts';
+import {
+  type CompletionRef,
+  type MeetingAnswerReference,
+  type MeetingAnswerSource,
+  type MeetingView,
+  SECRETARY_ID,
+} from '@corral/contracts';
 import type { MeetingResult, WorkSession } from '@corral/core';
 import {
   Button,
@@ -7,6 +13,7 @@ import {
   DialogContent,
   DialogTitle,
   fontWeights,
+  formatClock,
   Tooltip,
 } from '@corral/react/components';
 import { MessagesSquare, Presentation } from '@corral/react/icons';
@@ -19,6 +26,12 @@ import { ArchivedSessionNotice } from '../../workbench/ArchivedSessionNotice.tsx
 import { sessionRunMode } from '../../workbench/autoChoice.ts';
 import { ChatView, placeChatRow } from '../../workbench/ChatView.tsx';
 import { MeetingHandoffLinks } from '../../workbench/MeetingHandoff.tsx';
+import {
+  activeMeetingRound,
+  canReadStage,
+  collaborationRounds,
+  stageTimes,
+} from '../../workbench/meetingActivity.ts';
 import {
   answerOrder,
   limitLines,
@@ -48,6 +61,7 @@ import { AnchorWidget, type DecisionJump, DecisionStrip } from './board/Decision
 import { type BoardFocus, MeetingBoard } from './board/MeetingBoard.tsx';
 import { RoundNotes } from './board/RoundNotes.tsx';
 import { useBoardCommand } from './board/useBoardCommand.ts';
+import { CollaborationSources, type Reading } from './CollaborationSources.tsx';
 import { MeetingActions } from './MeetingActions.tsx';
 import { MeetingMessage } from './MeetingMessage.tsx';
 
@@ -56,7 +70,9 @@ type Answer = Round['answers'][number];
 
 const UNSETTLED = new Set(['waiting', 'running']);
 const sealed = (round: Round) =>
-  Boolean(round.blind) && round.answers.some((answer) => UNSETTLED.has(answer.status));
+  Boolean(round.blind) &&
+  round.kind !== 'synthesis' &&
+  round.answers.some((answer) => UNSETTLED.has(answer.status));
 const nextFrame = (work: () => void) => requestAnimationFrame(work);
 
 export function MeetingPage({
@@ -64,7 +80,7 @@ export function MeetingPage({
   onDisplayedAnswers,
 }: {
   session: WorkSession;
-  onDisplayedAnswers?: (runIds: string[]) => void;
+  onDisplayedAnswers?: (refs: CompletionRef[]) => void;
 }) {
   const services = useServices();
   const { meetings } = services;
@@ -76,6 +92,7 @@ export function MeetingPage({
   const refreshId = useRef(0);
   const sessionId = session.sessionId;
   const [sent, setSent] = useState(0);
+  const [reading, setReading] = useState<Reading | null>(null);
   const [boardStored, rememberBoard] = useRemembered<boolean>(
     `corral:meeting-records:v1:${sessionId}`,
     false,
@@ -130,14 +147,18 @@ export function MeetingPage({
       setView(next);
       if (next && onDisplayedAnswers) {
         onDisplayedAnswers(
-          next.rounds.flatMap((round) =>
-            sealed(round)
-              ? []
-              : round.answers.flatMap((answer) =>
-                  answer.runId && (answer.status === 'answered' || answer.status === 'failed')
-                    ? [answer.runId]
-                    : [],
-                ),
+          next.rounds.flatMap<CompletionRef>((round) =>
+            round.completion
+              ? [round.completion.runId ?? { roundId: round.basedOnRoundId! }]
+              : (round.collaboration &&
+                    (round.kind !== 'synthesis' || round.completion === null || round.stoppedAt)) ||
+                  sealed(round)
+                ? []
+                : round.answers.flatMap((answer) =>
+                    answer.runId && (answer.status === 'answered' || answer.status === 'failed')
+                      ? [answer.runId]
+                      : [],
+                  ),
           ),
         );
       }
@@ -172,8 +193,27 @@ export function MeetingPage({
       });
     });
   };
+  const readStage = (roundId: string, source?: MeetingAnswerSource) => {
+    const round = view?.rounds.find((r) => r.roundId === roundId);
+    if (!view || !round || !canReadStage(round)) return;
+    setReading({
+      roundId,
+      opener: document.activeElement,
+      pending: collaborationRounds(view, round).some((r) => r.active),
+      ...(source ? { source } : {}),
+    });
+  };
+  const showConclusion = (roundId: string) => {
+    setReading(null);
+    bringChat(`${roundId}:result`, `[data-team-result="${CSS.escape(roundId)}"]`);
+  };
   const showAnswer = (ref: MeetingAnswerReference) => {
     const round = view?.rounds.find((item) => item.roundId === ref.roundId);
+    if (round?.collaboration) {
+      if (round.kind === 'synthesis') showConclusion(round.roundId);
+      else readStage(round.roundId);
+      return;
+    }
     bringChat(
       `${ref.roundId}:${round?.blind ? 'blind' : ref.participantId}`,
       `[data-meeting-answer="${CSS.escape(`${ref.roundId}:${ref.participantId}`)}"]`,
@@ -224,7 +264,23 @@ export function MeetingPage({
       </div>
     );
   const mode = sessionRunMode(services.mode, services.live);
-  const active = view.rounds.find((round) => round.active);
+  const active = activeMeetingRound(view);
+  const activeIndex = active?.collaboration ? view.rounds.indexOf(active) : -1;
+  const readButton = (round: Round) => {
+    const group = collaborationRounds(view, round);
+    const available = group.find(canReadStage);
+    if (!available) return null;
+    const start = stageTimes(group[0]!).startedAt;
+    const end = stageTimes(group.at(-1)!).endedAt;
+    return (
+      <span className="flex flex-wrap items-center gap-2 text-caption text-muted-foreground">
+        {start && end ? tb('duration', { time: formatClock(end - start) }) : null}
+        <Button variant="ghost" onClick={() => readStage(available.roundId)}>
+          {tb('openSources')}
+        </Button>
+      </span>
+    );
+  };
   const trail = decisionTrail(view);
   const lanes = boardLanes(view).lanes;
   const anchored = trail.anchors.length > 0;
@@ -279,8 +335,22 @@ export function MeetingPage({
   const answerCard = (round: Round, answer: Answer, embedded: boolean) => (
     <AnswerCard
       answer={answer}
+      sourceLink={(source) => ({
+        name: nameOf(view.config, source.participantId, t('secretary')),
+        stage: tb(
+          view.rounds.find((item) => item.roundId === source.roundId)?.kind === 'review'
+            ? 'reviewLabel'
+            : 'analysisLabel',
+        ),
+        open: () => readStage(source.roundId, source),
+      })}
+      reading={round.kind === 'synthesis' ? readButton(round) : null}
       stopped={round.stoppedAt !== null}
-      name={nameOf(view.config, answer.participantId, t('secretary'))}
+      name={
+        round.kind === 'synthesis'
+          ? tb('jointAnswer')
+          : nameOf(view.config, answer.participantId, t('secretary'))
+      }
       anchor={`${round.roundId}:${answer.participantId}`}
       embedded={embedded}
       onOpenFile={folder.access === 'direct' || folder.access === 'copy' ? setOpenFile : undefined}
@@ -303,6 +373,57 @@ export function MeetingPage({
       const started = round.answers.flatMap((answer, n) =>
         startedAnswer(answer) ? [{ answer, order: answerOrder(round, index, answer, n) }] : [],
       );
+      if (round.kind === 'synthesis') {
+        if (round.active || round.stoppedAt) return [];
+        const group = collaborationRounds(view, round);
+        if (group.some((part) => part.budgetLimit)) return [];
+        const result = started[0];
+        const missing = group
+          .filter((part) => part.kind !== 'synthesis')
+          .flatMap((part) =>
+            part.answers
+              .filter((answer) => answer.status !== 'answered' || !answer.text?.trim())
+              .map((answer) =>
+                tb('missingStage', {
+                  stage: tb(part.kind === 'review' ? 'reviewLabel' : 'analysisLabel'),
+                  name: nameOf(view.config, answer.participantId, t('secretary')),
+                }),
+              ),
+          );
+        const failed = group.find(
+          (part) =>
+            part.kind !== 'synthesis' &&
+            part.answers.length &&
+            part.answers.every((a) => a.status === 'failed' || a.status === 'refused'),
+        );
+        return [
+          {
+            id: `${round.roundId}:result`,
+            order: roundOrder(group[0] ?? round, index) + 0.5,
+            content: (
+              <div data-team-result={round.roundId} tabIndex={-1}>
+                {result && missing.length ? (
+                  <p className="text-caption text-warning">
+                    {tb('partialReview')} {missing.join(' · ')}
+                  </p>
+                ) : null}
+                {result ? (
+                  answerCard(round, result.answer, false)
+                ) : (
+                  <div className="chat-turn text-caption text-muted-foreground">
+                    {failed
+                      ? tb('noStageReply', {
+                          stage: tb(failed.kind === 'review' ? 'reviewLabel' : 'analysisLabel'),
+                        })
+                      : tb('incomplete')}
+                    {readButton(round)}
+                  </div>
+                )}
+              </div>
+            ),
+          },
+        ];
+      }
       const hidden = sealed(round);
       const notes = hidden ? undefined : trail.rounds.get(round.roundId);
       const noted =
@@ -318,33 +439,44 @@ export function MeetingPage({
                 id: `${round.roundId}:message`,
                 order: roundOrder(round, index),
                 content: (
-                  <MeetingMessage sessionId={sessionId} round={round} config={view.config} />
+                  <MeetingMessage
+                    sessionId={sessionId}
+                    round={round}
+                    config={view.config}
+                    queuedBehindTeam={
+                      activeIndex >= 0 &&
+                      index > activeIndex &&
+                      round.answers.some((answer) => answer.status === 'waiting')
+                    }
+                  />
                 ),
               },
             ]),
-        ...(round.blind
-          ? started.length
-            ? [
-                {
-                  id: `${round.roundId}:blind`,
-                  order: Math.min(...started.map((item) => item.order)),
-                  content: (
-                    <BlindDeck
-                      answers={hidden ? round.answers : started.map((item) => item.answer)}
-                      sealed={hidden}
-                      nameOf={(id) => nameOf(view.config, id, t('secretary'))}
-                    >
-                      {(answer) => answerCard(round, answer, true)}
-                    </BlindDeck>
-                  ),
-                },
-              ]
-            : []
-          : started.map(({ answer, order }) => ({
-              id: `${round.roundId}:${answer.participantId}`,
-              order,
-              content: answerCard(round, answer, false),
-            }))),
+        ...(round.collaboration
+          ? []
+          : round.blind
+            ? started.length
+              ? [
+                  {
+                    id: `${round.roundId}:blind`,
+                    order: Math.min(...started.map((item) => item.order)),
+                    content: (
+                      <BlindDeck
+                        answers={hidden ? round.answers : started.map((item) => item.answer)}
+                        sealed={hidden}
+                        nameOf={(id) => nameOf(view.config, id, t('secretary'))}
+                      >
+                        {(answer) => answerCard(round, answer, true)}
+                      </BlindDeck>
+                    ),
+                  },
+                ]
+              : []
+            : started.map(({ answer, order }) => ({
+                id: `${round.roundId}:${answer.participantId}`,
+                order,
+                content: answerCard(round, answer, false),
+              }))),
         ...(notes && noted
           ? [
               {
@@ -373,7 +505,7 @@ export function MeetingPage({
           : []),
       ];
     }),
-    ...limitLines(view).map(({ id, order, budget, chain }) => ({
+    ...limitLines(view).map(({ id, order, budget, chain, collaboration }) => ({
       id,
       order,
       content: budget ? (
@@ -397,6 +529,7 @@ export function MeetingPage({
             <Presentation />
             {t('budgetBoard')}
           </Button>
+          {collaboration ? readButton(collaboration) : null}
         </div>
       ) : (
         <p role="status" className="mb-5 text-caption text-muted-foreground">
@@ -404,15 +537,25 @@ export function MeetingPage({
         </p>
       ),
     })),
-    ...stopLines(view).map((stop) => ({
-      id: `${stop.roundId}:stopped`,
-      order: stop.order,
-      content: (
-        <p role="status" className="mb-5 text-caption text-muted-foreground">
-          {t('roundStopped')}
-        </p>
-      ),
-    })),
+    ...stopLines(view).map((stop) => {
+      const part = view.rounds.find((r) => r.roundId === stop.roundId);
+      return {
+        id: `${stop.roundId}:stopped`,
+        order: stop.order,
+        content: (
+          <div role="status" className="mb-5 text-caption text-muted-foreground">
+            {part?.collaboration ? (
+              <>
+                {tb('heldAnswer')}
+                {readButton(part)}
+              </>
+            ) : (
+              t('roundStopped')
+            )}
+          </div>
+        ),
+      };
+    }),
   ].sort((a, b) => a.order - b.order);
   return (
     <>
@@ -512,6 +655,7 @@ export function MeetingPage({
                   view,
                   mode,
                   error: error || loadError || command.error,
+                  onReadStage: readStage,
                   onStop: active
                     ? () => act(() => meetings.stop(sessionId, active.roundId))
                     : undefined,
@@ -546,6 +690,14 @@ export function MeetingPage({
           />
         ) : null}
       </div>
+      {reading ? (
+        <CollaborationSources
+          view={view}
+          reading={reading}
+          close={() => setReading(null)}
+          showConclusion={showConclusion}
+        />
+      ) : null}
       <Dialog
         open={openFile !== null}
         onOpenChange={(open) => {

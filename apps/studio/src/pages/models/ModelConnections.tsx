@@ -40,14 +40,13 @@ import { ModelCatalogDialog } from './ModelCatalogDialog.tsx';
 import {
   type ConnectionAction,
   connectionState,
+  MODEL_FILTER_THRESHOLD,
   modelKey,
   modelReady,
   sortConnections,
 } from './modelConnections.ts';
 import { ProviderQuotaDetails } from './ProviderQuotaDetails.tsx';
 
-/** A list longer than this gets a filter inside its row. */
-const FILTER_FROM = 12;
 /** Rows drawn at first; scrolling near the end draws the next ones. */
 const PAGE = 60;
 
@@ -454,7 +453,7 @@ function ConnectionDetails({
   const [focusAt, setFocusIndex] = useState(0);
   const listRef = useRef<HTMLUListElement>(null);
   // The filter is there only for a long list and only while the row is open.
-  const filtering = list.length > FILTER_FROM;
+  const filtering = list.length > MODEL_FILTER_THRESHOLD;
   if (query && (!open || !filtering)) {
     setQuery('');
     setShown(PAGE);
@@ -503,6 +502,12 @@ function ConnectionDetails({
 
   return (
     <div className="grid gap-3" aria-busy={busy || undefined}>
+      {provider.signedIn &&
+        provider.method === 'oauth' &&
+        !provider.endpoint &&
+        (provider.providerId === 'openai' || provider.providerId === 'openai-codex') && (
+          <p className="m-0 pt-1 text-caption text-muted-foreground">{t('piSubscriptionModels')}</p>
+        )}
       {borrowed && !provider.permissionsOk ? (
         <p role="alert" className="m-0 text-caption text-warning">
           {tm('codexPermissions')}

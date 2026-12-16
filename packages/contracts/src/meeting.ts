@@ -1,13 +1,21 @@
 import { z } from 'zod';
 import { ImageAttachments, TextAttachments } from './attachments.ts';
+import { AutoModelChoice } from './auto-team.ts';
 import { ResourcePath } from './harness.ts';
 import { Identifier } from './ids.ts';
+import { ReasoningPolicy } from './reasoning.ts';
 
 // a meeting is a group chat with optional roles. Legacy reply batches keep their
 // persisted IDs for history, cancellation and replay; they are not a conversation limit.
 
 /** The participant ID that addresses the secretary in mentions and answers. */
 export const SECRETARY_ID = 'secretary';
+
+const meetingModel = {
+  modelProfile: Identifier,
+  reasoning: ReasoningPolicy.optional(),
+  externalAgent: AutoModelChoice.shape.externalAgent,
+};
 
 export const MeetingParticipant = z.strictObject({
   participantId: Identifier,
@@ -18,7 +26,7 @@ export const MeetingParticipant = z.strictObject({
   role: z.string().trim().min(1).max(40).optional(),
   /** Optional role guidance; an empty string means an ordinary chat participant. */
   prompt: z.string().trim().max(4000),
-  modelProfile: Identifier,
+  ...meetingModel,
 });
 export type MeetingParticipant = z.infer<typeof MeetingParticipant>;
 
@@ -90,10 +98,15 @@ export const MeetingConfig = z
     version: z.literal(1),
     participants: z.array(MeetingParticipant).min(2).max(6),
     secretary: z.strictObject({
-      modelProfile: Identifier,
+      ...meetingModel,
       prompt: z.string().trim().min(1).max(4000).optional(),
     }),
   })
+  .refine(
+    ({ participants, secretary }) =>
+      [...participants, secretary].every((model) => !model.externalAgent || !model.reasoning),
+    'Set ACP reasoning on the external model',
+  )
   .refine(({ participants }) => {
     const calledBy = (p: MeetingParticipant) =>
       [p.name, ...(p.aliases ?? [])].map((name) => name.toLowerCase());
@@ -130,7 +143,22 @@ export const MeetingAnswer = z.strictObject({
 });
 export type MeetingAnswer = z.infer<typeof MeetingAnswer>;
 
+const Collaboration = z.enum(['synthesize', 'verify']);
+
 const MeetingRoundFields = z.strictObject({
+  reportVersion: z.literal(2).optional(),
+  completion: z
+    .union([
+      z.strictObject({
+        runId: Identifier,
+        outcome: z.enum(['succeeded', 'failed']),
+        at: z.string(),
+      }),
+      z.strictObject({ runId: z.null(), outcome: z.literal('failed'), at: z.string() }),
+    ])
+    .nullable()
+    .optional(),
+  collaboration: Collaboration.optional(),
   blind: z.boolean().optional(),
   challengeCardId: Identifier.optional(),
   roundId: Identifier,
@@ -139,13 +167,13 @@ const MeetingRoundFields = z.strictObject({
   attachments: TextAttachments.optional(),
   images: ImageAttachments.optional(),
   /** all: no mention; mention: only the mentioned; rebuttal: answers the round before; secretary. */
-  kind: z.enum(['all', 'mention', 'rebuttal', 'secretary']),
+  kind: z.enum(['all', 'mention', 'rebuttal', 'secretary', 'review', 'synthesis']),
   /** The person's message. An action or a reply without a new message has none. */
   message: z.string().min(1).max(20000).nullable(),
   order: z.int().min(0).optional(),
   /** An agent's explicit mention; no additional human message is fabricated. */
   replyTo: z.strictObject({ roundId: Identifier, participantId: Identifier }).optional(),
-  /** Legacy reply-request lineage, retained for existing records and command replay. */
+  /** Original question for review/synthesis, or the parent of a legacy reply request. */
   basedOnRoundId: Identifier.nullable(),
   rebuttalNo: z.int().min(1).nullable(),
   participantIds: z.array(Identifier).max(6),
@@ -158,11 +186,29 @@ const MeetingRoundFields = z.strictObject({
 });
 const validRoundRecipients = (round: {
   kind: string;
+  collaboration?: string | undefined;
+  blind?: boolean | undefined;
+  basedOnRoundId: string | null;
   message: string | null;
   selection?: MeetingSelection | undefined;
   participantIds: string[];
   answers: unknown[];
 }) => {
+  if (round.kind === 'review' || round.kind === 'synthesis') {
+    if (!round.collaboration || !round.blind || !round.basedOnRoundId || round.message !== null)
+      return false;
+    return round.kind === 'review'
+      ? round.participantIds.length >= 2 && !round.participantIds.includes(SECRETARY_ID)
+      : round.participantIds.length === 1 && round.participantIds[0] === SECRETARY_ID;
+  }
+  if (round.collaboration)
+    return (
+      round.kind === 'all' &&
+      !!round.blind &&
+      round.message !== null &&
+      round.basedOnRoundId === null &&
+      round.participantIds.length >= 2
+    );
   if (round.selection?.reason === 'request_minutes')
     return (
       round.kind === 'secretary' &&
@@ -177,6 +223,15 @@ export const MeetingRound = MeetingRoundFields.refine(validRoundRecipients, {
   message: 'Only a general message with no answers may have no recipients',
 });
 export type MeetingRound = z.infer<typeof MeetingRound>;
+
+export function reviewWithoutAdditions(kind: MeetingRound['kind'], text: string): boolean {
+  return (
+    kind === 'review' &&
+    ['NO_CHANGE', '변경 없음', '추가 의견 없음'].includes(
+      text.normalize('NFC').trim().replace(/\s+/gu, ' '),
+    )
+  );
+}
 
 export const QueuedMeetingMessage = z.strictObject({
   commandId: Identifier,
@@ -432,6 +487,7 @@ export type MeetingState = z.infer<typeof MeetingState>;
 
 /** Marks a Run as one meeting answer; only the meeting service sets it. */
 export const MeetingRunOrigin = z.strictObject({
+  blind: z.literal(true).optional(),
   messageRoundId: Identifier.optional(),
   sessionId: Identifier,
   roundId: Identifier,
@@ -457,6 +513,7 @@ export const MeetingRoundRequest = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('message'),
     blind: z.boolean().optional(),
+    collaboration: Collaboration.optional(),
     commandId: Identifier,
     mode: z.enum(['mock', 'live']),
     text: z.string().trim().min(1).max(20000),
@@ -474,8 +531,34 @@ export const MeetingRoundRequest = z.discriminatedUnion('kind', [
 ]);
 export type MeetingRoundRequest = z.infer<typeof MeetingRoundRequest>;
 
+const Finding = z.string().trim().min(1).max(4000);
+export const MeetingAnswerSource = MeetingAnswerReference.extend({ quote: Finding });
+export type MeetingAnswerSource = z.infer<typeof MeetingAnswerSource>;
+export const MeetingPosition = z.strictObject({
+  stance: Finding,
+  sources: z.array(MeetingAnswerSource).min(1),
+});
+export const MeetingDifference = z.strictObject({
+  issue: Finding,
+  positions: z.array(MeetingPosition).min(2),
+});
+export const MeetingUnknown = z.strictObject({
+  text: Finding,
+  sources: z.array(MeetingAnswerSource),
+});
+export const MeetingVerification = z.strictObject({
+  evidence: z.array(z.strictObject({ source: Finding, quote: Finding })).max(20),
+  dissent: z.array(z.union([Finding, MeetingDifference])).max(20),
+  unverified: z.array(z.union([Finding, MeetingUnknown])).max(40),
+  incomplete: z.literal(true).optional(),
+});
+export type MeetingVerification = z.infer<typeof MeetingVerification>;
+
 /** One answer as the meeting shows it: the Run's state and, once finished, its text. */
 export const MeetingAnswerView = z.strictObject({
+  startedAt: z.iso.datetime().optional(),
+  endedAt: z.iso.datetime().optional(),
+  verification: MeetingVerification.optional(),
   readFiles: z.array(MeetingReadPath).optional(),
   participantId: Identifier,
   runId: Identifier.nullable(),
