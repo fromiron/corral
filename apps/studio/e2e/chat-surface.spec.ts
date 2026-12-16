@@ -55,8 +55,7 @@ test('RESULT-03 the run snapshot opens its final result beside the conversation'
   const snapshot = monitor.getByTestId('run-summary');
   await expect(snapshot).toBeVisible();
   await snapshot
-    .getByRole('table', { name: 'Results', exact: true })
-    .getByRole('rowgroup', { name: 'Final results', exact: true })
+    .getByRole('region', { name: 'Final results', exact: true })
     .getByRole('button', { name: 'draft v1', exact: true })
     .click();
 
