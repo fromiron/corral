@@ -90,6 +90,7 @@ const DRAFTS_KEPT = 200;
 
 export type OpenedSummaryOrigin = NonNullable<PrBlockInput['summaryOrigin']>;
 export interface OpenedPullRequestBody {
+  repo: string;
   sessionId: string;
   number: number;
   headSha: string;
@@ -116,6 +117,7 @@ function atStart(copy: CopyStart, branch: string, head: string) {
 }
 
 export interface PullRequestDeps {
+  canSettle?(id: string, target: PullRequestMergeTarget, verifyRemote: boolean): Promise<boolean>;
   reviewSession?(id: string): WorkSession | null;
   reviewView?(session: WorkSession, remote: boolean): Promise<PullRequestView>;
   copyOf(
@@ -160,6 +162,7 @@ export interface PullRequestDeps {
   evidenceBlock?(
     sessionId: string,
     number: number,
+    repo: string,
   ): { state: PrBodyWriteState; headSha: string } | null;
   parentOf?(sessionId: string): Promise<{
     parentSessionId: string;
@@ -428,13 +431,16 @@ export class PullRequestService {
               () => null,
             );
       const push = open.headRefOid !== local.head && common === open.headRefOid;
-      const block = this.deps.evidenceBlock?.(sessionId, open.number);
+      const { mergeTarget } = this.mergeOffer(local, open);
+      const block = this.deps.evidenceBlock?.(sessionId, open.number, local.repo);
       return {
         kind: 'open',
         branch,
         base: local.base,
         pr: summarize(open, branch),
-        ...this.mergeOffer(local, open),
+        ...(mergeTarget && (await this.deps.canSettle?.(sessionId, mergeTarget, false))
+          ? { mergeTarget }
+          : {}),
         push,
         ...(common && common !== local.head && !push ? { sync: true as const } : {}),
         ...observed(open.number),
@@ -444,6 +450,9 @@ export class PullRequestService {
     }
     const latest = latestOf(prs);
     const previous = latest ? summarize(latest, branch) : null;
+    const { deleteTarget } = latest
+      ? this.deleteOffer(sessionId, local, latest)
+      : { deleteTarget: undefined };
     const action = (await ahead()) > 0 ? await this.action(local) : null;
     if (!action && !previous) return { kind: 'hidden', reason: 'nothing_to_open', branch };
     const baseOptions =
@@ -456,7 +465,9 @@ export class PullRequestService {
       base: local.base,
       action,
       previous,
-      ...(latest ? this.deleteOffer(sessionId, local, latest) : {}),
+      ...(deleteTarget && (await this.deps.canSettle?.(sessionId, deleteTarget, false))
+        ? { deleteTarget }
+        : {}),
       ...(baseOptions.length > 1 ? { baseOptions } : {}),
       ...observed(previous?.number),
       ...lineage,
@@ -516,6 +527,66 @@ export class PullRequestService {
     };
   }
 
+  async detailOffers(
+    sessionId: string,
+    repo: string,
+    copyGeneration: number,
+    pr: RawPr,
+    gh: GhRunner,
+    clean: (text: string) => string,
+  ) {
+    const local = await this.local(sessionId);
+    if (
+      'kind' in local ||
+      elsewhere(local, repo) ||
+      local.copyGeneration !== copyGeneration ||
+      local.branch !== pr.headRefName
+    )
+      return {};
+    if (pr.state !== 'OPEN') return this.deleteOffer(sessionId, local, pr);
+    const listed = await gh([
+      'pr',
+      'list',
+      '--repo',
+      repo,
+      '--state',
+      'open',
+      '--limit',
+      String(STACK_LIMIT),
+      '--json',
+      STACK_FIELDS,
+    ]);
+    const rows: unknown = JSON.parse(listed.stdout);
+    const prs = sameRepositoryOpen(rows, repo);
+    const offer = this.mergeOffer(local, pr);
+    if (!prs || !Array.isArray(rows)) return offer;
+    const stack = resolveStack({
+      branch: local.branch,
+      defaultBranch: local.base,
+      pending: null,
+      complete: rows.length < STACK_LIMIT,
+      prs: prs.filter(
+        (item) =>
+          item.url.toLowerCase() === `https://github.com/${repo}/pull/${item.number}`.toLowerCase(),
+      ),
+    });
+    if (!stack) return offer;
+    const lineage: PullRequestLineage = {
+      parent: null,
+      stack: {
+        ...stack,
+        root: stack.root ? clean(stack.root) : null,
+        observedAt: this.deps.now(),
+        layers: stack.layers.map((layer) => ({
+          ...layer,
+          branch: clean(layer.branch),
+          session: null,
+        })),
+      },
+    };
+    return { ...offer, lineage };
+  }
+
   async settlePullRequest(
     sessionId: string,
     target: PullRequestMergeTarget,
@@ -549,6 +620,8 @@ export class PullRequestService {
     if (action === 'delete-branch') return this.deleteMergedBranch(sessionId, local, pr, target);
     const refused = mergeRefusal(pr);
     if (refused) return refused;
+    if (!(await this.deps.canSettle?.(sessionId, target, true)))
+      return prFailure('REVISION_CONFLICT', 'pr_changed');
     const result = await this.deps.gh([
       'api',
       '--method',
@@ -619,6 +692,8 @@ export class PullRequestService {
     if (!('prs' in heads)) return prFailure('PULL_REQUEST_READ_FAILED', heads.kind);
     if (!heads.complete || heads.prs.some((row) => row.number !== pr.number))
       return prFailure('CAPABILITY_DENIED', 'branch_in_use');
+    if (!(await this.deps.canSettle?.(sessionId, target, true)))
+      return prFailure('REVISION_CONFLICT', 'pr_changed');
     const query = 'mutation($input:UpdateRefsInput!){updateRefs(input:$input){clientMutationId}}';
     const ref = {
       name: `refs/heads/${local.branch}`,
@@ -1457,6 +1532,7 @@ export class PullRequestService {
       try {
         void Promise.resolve(
           this.deps.recordOpened?.({
+            repo: local.repo,
             sessionId,
             number,
             headSha: local.head,

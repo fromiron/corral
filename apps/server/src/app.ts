@@ -271,6 +271,7 @@ import { PrBlockInputs } from './pull-requests/block-inputs.ts';
 import { type PrBlockFunctions, PrBodyWriter } from './pull-requests/body.ts';
 import { registerPrBodyRoutes } from './pull-requests/body-routes.ts';
 import { readPrBodySettings, registerPrBodySettings } from './pull-requests/body-settings.ts';
+import { PullRequestDetails } from './pull-requests/detail.ts';
 import { recordedRuns } from './pull-requests/evidence.ts';
 import { type GhRunner, ghRunner, parseGitHubRemote } from './pull-requests/gh.ts';
 import { PrImagesError, PullRequestImages } from './pull-requests/images.ts';
@@ -2061,19 +2062,21 @@ async function createCorralServer(
     },
     copy: (sessionId) => files.copyOf(sessionId),
     git: gitText,
-    input: (sessionId, root, headSha, base, opened) =>
-      prBlockSource.forHead(sessionId, root, headSha, base, opened),
+    input: (sessionId, root, headSha, base, opened, mergeBase) =>
+      prBlockSource.forHead(sessionId, root, headSha, base, opened, mergeBase),
     report: async (sessionId, target, headTree, block) => {
       const projectId = (await corrals.getSession(sessionId))?.projectId;
       if (projectId) await prImages.uploadReport(projectId, target, headTree, block);
     },
   });
   const pullRequests = new PullRequestService({
+    canSettle: (id, target, verifyRemote) => prDetails.canSettle(id, target, verifyRemote),
     blockInput: (sessionId, headTree) => prBlockSource.forTree(sessionId, headTree),
     bodySettings,
-    recordOpened: ({ sessionId, number, headSha, body, summaryOrigin, input, captures }) => {
+    recordOpened: ({ sessionId, repo, number, headSha, body, summaryOrigin, input, captures }) => {
       const marker = locatePrBlock(body);
       prBodyWriter.opened(sessionId, number, {
+        repo,
         headSha,
         block: marker.kind === 'one' ? marker.block : null,
         summaryOrigin,
@@ -2081,7 +2084,7 @@ async function createCorralServer(
         captures,
       });
     },
-    evidenceBlock: (sessionId, number) => prBodyWriter.state(sessionId, number),
+    evidenceBlock: (sessionId, number, repo) => prBodyWriter.state(sessionId, number, repo),
     hasPushed: (sessionId, generation, repo, branch, head) =>
       Boolean(
         db
@@ -2222,6 +2225,17 @@ async function createCorralServer(
       const draft = answer.ok ? readDraft(answer.text) : null;
       return draft && answer.ok ? { ...draft, model: answer.modelName } : null;
     },
+  });
+  const prDetails: PullRequestDetails = new PullRequestDetails({
+    db,
+    gh,
+    now,
+    files,
+    writer: prBodyWriter,
+    service: pullRequests,
+    project: githubProject,
+    projects: () => corrals.listProjects(),
+    session: (id) => corrals.session(id),
   });
   const findOperation = db.prepare<[string], { fingerprint: string; result_json: string | null }>(
     'SELECT fingerprint, result_json FROM model_operations WHERE operation_id=?',
@@ -5452,7 +5466,9 @@ async function createCorralServer(
   );
   registerPrBodyRoutes(app, {
     watched: (sessionId) => pullRequestWatch?.bodyTarget(sessionId) ?? null,
-    insert: (sessionId, target) => prBodyWriter.insert(sessionId, target),
+    writer: prBodyWriter,
+    operations: prOperations,
+    details: prDetails,
     sessionExists: async (sessionId) => Boolean(await corrals.getSession(sessionId)),
     fail,
   });

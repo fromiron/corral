@@ -49,7 +49,7 @@ export class PullRequestOperations {
     sessionId: string,
     kind: string,
     request: { operationId: string },
-    send: () => Promise<PrCommandResult<T>>,
+    send: (recoverDigest?: string) => Promise<PrCommandResult<T>>,
   ): Promise<PrCommandResult<T>> {
     const id = request.operationId;
     const hash = createHash('sha256')
@@ -63,16 +63,27 @@ export class PullRequestOperations {
         'SELECT request_hash,result_json,state,target_json FROM workbench_operations WHERE operation_id=?',
       )
       .get(id);
+    let recoverDigest: string | undefined;
     if (old) {
       if (old.request_hash !== hash) return prFailure('REVISION_CONFLICT', 'operation_changed');
-      if (kind !== 'pr.open' || old.state !== 'failed') {
+      if (kind === 'pr.refresh' && (old.state === 'running' || old.state === 'uncertain')) {
+        const running = this.live.get(id);
+        if (running) return running as Promise<PrCommandResult<T>>;
+        const digest = JSON.parse(old.target_json).blockDigest;
+        if (typeof digest !== 'string')
+          return prFailure('REQUEST_OUTCOME_UNKNOWN', 'outcome_unknown');
+        recoverDigest = digest;
+      } else if (kind !== 'pr.open' || old.state !== 'failed') {
         if (old.result_json) return JSON.parse(old.result_json) as PrCommandResult<T>;
         return (
           (this.live.get(id) as Promise<PrCommandResult<T>> | undefined) ??
           prFailure('REQUEST_OUTCOME_UNKNOWN', 'outcome_unknown')
         );
       }
-      if (canonicalJson(JSON.parse(old.target_json)) !== canonicalJson(this.target(sessionId)))
+      if (
+        !recoverDigest &&
+        canonicalJson(JSON.parse(old.target_json)) !== canonicalJson(this.target(sessionId))
+      )
         return prFailure('REVISION_CONFLICT', 'branch_moved');
       this.db
         .prepare(
@@ -87,7 +98,7 @@ export class PullRequestOperations {
         )
         .run(id, hash, JSON.stringify(this.target(sessionId)), kind, at, at);
     }
-    const task = send()
+    const task = send(recoverDigest)
       .catch(() => prFailure('REQUEST_OUTCOME_UNKNOWN', 'outcome_unknown'))
       .then((result) => {
         const state = result.ok

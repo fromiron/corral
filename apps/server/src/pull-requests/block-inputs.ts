@@ -320,6 +320,7 @@ export class PrBlockInputs {
     headSha: string,
     base: string,
     opened: Opened | null = null,
+    verifiedMergeBase?: string,
   ): Promise<{ input: PrBlockInput | null; prPaths: string[]; headTree: string | null }> {
     const git = (args: string[]) =>
       this.deps.git(root, args).then(
@@ -329,6 +330,7 @@ export class PrBlockInputs {
     const headTree = await git(['rev-parse', '--verify', '--quiet', headSha + '^{tree}']);
     if (!SHA.test(headTree)) return { input: null, prPaths: [], headTree: null };
     const mergeBase =
+      verifiedMergeBase ||
       (await git(['merge-base', 'refs/remotes/origin/' + base, headSha])) ||
       (await git(['merge-base', 'refs/heads/' + base, headSha]));
     const names = async (from: string) =>

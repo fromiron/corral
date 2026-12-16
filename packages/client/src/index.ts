@@ -3902,6 +3902,36 @@ export class WorkspacesApi {
   ): Promise<import('@corral/contracts').PullRequestCommentWatch> {
     return this.send(`${this.s(sessionId)}/pull-request/watch`, 'PUT', input);
   }
+  private readPr<T>(sessionId: string, view: string, input: object): Promise<T> {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(input))
+      if (value !== undefined) query.set(key, String(value));
+    return this.send(`${this.s(sessionId)}/pull-request/${view}?${query}`);
+  }
+  pullRequestDetail(
+    sessionId: string,
+    input: import('@corral/contracts').PullRequestDetailQuery,
+  ): Promise<import('@corral/contracts').PullRequestDetail> {
+    return this.readPr(sessionId, 'detail', input);
+  }
+  pullRequestTimeline(
+    sessionId: string,
+    input: import('@corral/contracts').PullRequestTimelineQuery,
+  ): Promise<import('@corral/contracts').PullRequestTimeline> {
+    return this.readPr(sessionId, 'timeline', input);
+  }
+  pullRequestDiff(
+    sessionId: string,
+    input: import('@corral/contracts').PullRequestDiffQuery,
+  ): Promise<import('@corral/contracts').PullRequestDiff> {
+    return this.readPr(sessionId, 'diff', input);
+  }
+  refreshPullRequestEvidenceBlock(
+    sessionId: string,
+    input: import('@corral/contracts').RefreshPrEvidenceBlock,
+  ): Promise<import('@corral/contracts').PrEvidenceBlockResult> {
+    return this.send(`${this.s(sessionId)}/pull-request/evidence-block/refresh`, 'POST', input);
+  }
   addPullRequestEvidenceBlock?(
     sessionId: string,
     number: number,
