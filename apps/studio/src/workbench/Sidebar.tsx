@@ -11,6 +11,7 @@ import {
   Dialog,
   DialogContent,
   DialogTitle,
+  focusRingInset,
   fontWeights,
   Sidebar as KitSidebar,
   Menu,
@@ -1098,7 +1099,7 @@ export const Sidebar = memo(function Sidebar({
                 render={<button type="button" />}
                 aria-label={tw('sidebarPinned')}
                 aria-expanded={!pinsFolded}
-                className="w-full border-t border-border/50 focus-visible:ring-2 focus-visible:ring-ring"
+                className={cn('w-full cursor-pointer border-t border-border/50', focusRingInset)}
                 onClick={() => setCollapsed({ ...collapsed, [PINNED_SECTION]: !pinsFolded })}
               >
                 <Pin className="size-3.5" />

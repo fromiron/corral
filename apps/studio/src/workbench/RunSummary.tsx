@@ -414,7 +414,7 @@ function SnapshotSteps({
             {attempts.length > 1 ? (
               <details className="ml-2 text-caption">
                 <summary
-                  className={cn('cursor-pointer rounded-md py-1 text-muted-foreground', focusRing)}
+                  className={cn('cursor-pointer rounded-lg py-1 text-muted-foreground', focusRing)}
                 >
                   {t('previousAttempts', { count: attempts.length - 1 })}
                 </summary>
