@@ -9,13 +9,15 @@ import {
 import type { SessionIntent } from '@corral/core';
 import { validTextAttachments } from '@corral/core';
 import { onUnsentAnswer } from '@corral/react';
+import { useSyncExternalStore } from 'react';
 import type { SendChoice } from './composerIntent.ts';
 import type { ComposerSkill, MentionItem } from './composerMenu.ts';
 
 // A session's unsent request, kept in this browser: the text, what it is for (intent
 // and instruction target), and the exact references it carries. Older drafts were text only.
 
-const key = (sessionId: string) => `corral:session-draft:${sessionId}`;
+const draftPrefix = 'corral:session-draft:';
+const key = (sessionId: string) => draftPrefix + sessionId;
 const revisionKey = (sessionId: string) => `corral:session-draft-revision:${sessionId}`;
 const INTENTS: readonly SessionIntent[] = ['next', 'queue', 'steer', 'explain'];
 const KINDS = ['file', 'folder', 'result', 'run', 'role'];
@@ -194,6 +196,65 @@ export function readComposerDraft(sessionId: string): ComposerDraft {
   }
 }
 
+export function hasDraftContent(draft: ComposerDraft) {
+  return Boolean(
+    draft.text || draft.attachments?.length || draft.images?.length || draft.references.length,
+  );
+}
+
+const listeners = new Set<() => void>();
+let draftSessions: ReadonlySet<string> | null = null;
+
+function readDraftSessions() {
+  if (draftSessions) return draftSessions;
+  const ids = new Set<string>();
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const name = localStorage.key(i);
+      if (!name?.startsWith(draftPrefix)) continue;
+      const id = name.slice(draftPrefix.length);
+      if (hasDraftContent(readComposerDraft(id))) ids.add(id);
+    }
+  } catch {}
+  draftSessions = ids;
+  return ids;
+}
+
+function markDraft(id: string, present: boolean) {
+  if (!draftSessions || draftSessions.has(id) === present) return;
+  const next = new Set(draftSessions);
+  if (present) next.add(id);
+  else next.delete(id);
+  draftSessions = next;
+  for (const listener of listeners) listener();
+}
+
+function syncDraft(event: StorageEvent) {
+  if (event.key === null) {
+    draftSessions = null;
+    for (const listener of listeners) listener();
+  } else if (event.key.startsWith(draftPrefix)) {
+    const id = event.key.slice(draftPrefix.length);
+    markDraft(id, hasDraftContent(readComposerDraft(id)));
+  }
+}
+
+function subscribeDrafts(listener: () => void) {
+  if (!listeners.size) window.addEventListener('storage', syncDraft);
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+    if (!listeners.size) {
+      window.removeEventListener('storage', syncDraft);
+      draftSessions = null;
+    }
+  };
+}
+
+export function useDraftSessions() {
+  return useSyncExternalStore(subscribeDrafts, readDraftSessions);
+}
+
 function recordRevision(sessionId: string, value: string | null) {
   const previous = revisions.get(sessionId);
   const stored = derived.get(sessionId);
@@ -231,6 +292,7 @@ export function writeComposerDraft(
   const value = serializeComposerDraft(draft);
   try {
     if (persistDraft(sessionId, value, guard !== undefined) === 'changed') guard?.onChanged?.();
+    else markDraft(sessionId, hasDraftContent(draft));
   } catch {
     // The draft remains usable in the current page when storage is unavailable.
   }
@@ -255,6 +317,7 @@ export function storeComposerDraft(sessionId: string, draft: ComposerDraft): Sto
     return 'unavailable';
   }
   recordRevision(sessionId, value);
+  markDraft(sessionId, hasDraftContent(draft));
   return 'stored';
 }
 
@@ -334,6 +397,7 @@ export function clearSessionDraft(sessionId: string) {
   derived.delete(sessionId);
   try {
     window.localStorage.removeItem(key(sessionId));
+    markDraft(sessionId, false);
     window.localStorage.removeItem(revisionKey(sessionId));
   } catch {
     // Storage can be refused; the in-memory revision is already gone.

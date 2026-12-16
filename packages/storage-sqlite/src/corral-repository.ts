@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto';
 import {
   type CliSessionSource,
   type Clock,
   type CorralDefinition,
+  canonicalJson,
   ImportedCliHistory,
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
@@ -309,9 +311,44 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
       const refused = projectRefusal(this.project(input.projectId), input.projectId);
       if (refused && !refused.ok)
         return { ok: false, error: 'not_found', message: refused.message };
-      return this.saveSession(
+      const hash = input.operationId
+        ? createHash('sha256').update(canonicalJson(input)).digest('hex')
+        : null;
+      if (input.operationId) {
+        const prior = this.db
+          .prepare(
+            'SELECT request_hash,session_id FROM session_creation_receipts WHERE operation_id=?',
+          )
+          .get(input.operationId) as
+          | { request_hash: string; session_id: string | null }
+          | undefined;
+        if (prior) {
+          if (prior.request_hash !== hash)
+            return {
+              ok: false,
+              error: 'revision_conflict',
+              message: 'This creation key was used with different input.',
+            };
+          const session = prior.session_id ? this.session(prior.session_id) : null;
+          if (!session || session.projectId !== input.projectId)
+            return {
+              ok: false,
+              error: 'not_found',
+              message: 'The created conversation is no longer in this project.',
+            };
+          return { ok: true, session };
+        }
+      }
+      const result = this.saveSession(
         planSessionCreate(input, { now: this.clock.nowIso(), sessionId: this.newId('session') }),
       );
+      if (result.ok && input.operationId)
+        this.db
+          .prepare(
+            'INSERT INTO session_creation_receipts(operation_id,request_hash,session_id) VALUES (?,?,?)',
+          )
+          .run(input.operationId, hash, result.session.sessionId);
+      return result;
     })();
   }
 

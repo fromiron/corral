@@ -115,6 +115,7 @@ import { SessionDeletionDialog } from './SessionDeletionDialog.tsx';
 import { SidebarConversationActions } from './SidebarConversationActions.tsx';
 import { useSidebarProjects } from './SidebarProjects.tsx';
 import { archiveListScope, useSessionArchive } from './sessionArchive.ts';
+import { useDraftSessions } from './sessionDraft.ts';
 import { sessionLiveStates, sessionRunOpen, uncertainSessionTerminal } from './sessionList.ts';
 import { PINNED_SECTION, projectSessions, SIDEBAR_COLLAPSED } from './sessionOrder.ts';
 import {
@@ -420,6 +421,7 @@ const SessionMenuItems = createContext<(session: ListedSession, working: boolean
 
 const SessionRow = memo(function SessionRow({
   session,
+  draft,
   active,
   tabStop,
   nested,
@@ -436,6 +438,7 @@ const SessionRow = memo(function SessionRow({
   signalActions,
 }: {
   session: ListedSession;
+  draft: boolean;
   active: boolean;
   tabStop: boolean;
   nested: boolean;
@@ -521,6 +524,9 @@ const SessionRow = memo(function SessionRow({
               )}
             </span>
             {terminal ? `${ts('terminalNeedsAttention')} · ` : null}
+            {draft ? (
+              <span className="shrink-0 whitespace-pre text-foreground">{ts('localDraft')} · </span>
+            ) : null}
             {origin ? (
               <span className="min-w-0 truncate" title={origin}>
                 {origin}
@@ -580,10 +586,11 @@ export const Sidebar = memo(function Sidebar(props: SidebarProps) {
     useMemo(() => model.runs.map((run) => run.runId), [model.runs]),
   );
   const { open: listOpen } = useSidebar();
+  const drafts = useDraftSessions();
   // Rows read the held state (exit grace); archiving reads the live one.
   const livePresence = useMemo(
-    () => sessionLiveStates(model.sessions, model.runs, followed),
-    [model.sessions, model.runs, followed],
+    () => sessionLiveStates(model.sessions, model.runs, followed, drafts),
+    [model.sessions, model.runs, followed, drafts],
   );
   const shownPresence = useSettledPresence(livePresence);
   const activity = useMemo(() => {
@@ -1018,6 +1025,7 @@ function ProjectsPane({
       >
         <SessionRow
           session={session}
+          draft={!!livePresence.get(session.sessionId)?.draft}
           active={active}
           tabStop={item.index === sessionTabIndex}
           nested={Boolean(session.parentSessionId)}

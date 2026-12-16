@@ -134,6 +134,7 @@ function ToolLine({
                 unread: false,
                 failed: false,
                 dismissFailure: () => {},
+                retry: () => {},
                 reload: async () => {},
                 choose: () => {},
                 remembered: async () => policy ?? null,

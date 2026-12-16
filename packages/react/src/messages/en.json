@@ -374,7 +374,9 @@
     "worktree": "Worktree",
     "source": "Source folder",
     "solo": "Single agent",
-    "busy": "Opening conversation…"
+    "busy": "Opening conversation…",
+    "savingModel": "Saving the model selection…",
+    "opening": "Moving the draft to the conversation…"
   },
   "Shell": {
     "issues": "Issues",
@@ -2642,6 +2644,7 @@
     }
   },
   "Sessions": {
+    "localDraft": "Draft",
     "queueSendNow": "Send now",
     "queueDeliveryUnknown": "Delivery unknown",
     "queueSendStale": "The queue or run changed. Try again.",

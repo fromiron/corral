@@ -7,6 +7,64 @@ import {
 } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
+for (const lost of ['before', 'after', 'after-reload'] as const) {
+  test(`retries a first request lost ${lost} creation without a second conversation or automatic send`, async ({
+    page,
+    corral,
+  }) => {
+    await corral.open('/projects/default');
+    const starter = page.getByRole('textbox', { name: 'First request', exact: true });
+    const first = page.getByTestId('project-request');
+    const data = 'A request to retry manually.';
+    await starter.fill(data);
+    const sessions = async () =>
+      (await page.request.get(corral.server.url + '/api/v1/sessions?projectId=default')).json();
+    const keys: string[] = [];
+    const gate = Promise.withResolvers<void>();
+    await page.route('**/api/v1/sessions', async (route) => {
+      const request = route.request();
+      if (request.method() !== 'POST') return route.continue();
+      keys.push(request.postDataJSON().operationId);
+      if (keys.length > 1) return route.continue();
+      if (lost !== 'before') expect((await route.fetch()).status()).toBe(201);
+      await gate.promise;
+      await route.abort('connectionreset');
+    });
+    await expect(first.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
+    await starter.press('Enter');
+    try {
+      if (lost === 'after') await expect.poll(() => keys.length).toBe(1);
+      else
+        await expect(
+          first.getByRole('status').filter({ hasText: 'Opening conversation' }),
+        ).toBeVisible();
+    } finally {
+      gate.resolve();
+    }
+    await expect(first.getByRole('alert')).toContainText('try again');
+    await expect(starter).toHaveValue(data);
+    expect(await sessions()).toHaveLength(lost === 'before' ? 0 : 1);
+    expect(corral.server.coordinator.listRuns()).toHaveLength(0);
+    if (lost !== 'after') await page.reload();
+    await expect(starter).toHaveValue(data);
+    expect(corral.server.coordinator.listRuns()).toHaveLength(0);
+    expect(keys).toHaveLength(1);
+    await first.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(page).toHaveURL(/\/sessions\/session_/);
+    await expect
+      .poll(() => corral.server.coordinator.listRuns().map((r) => r.status))
+      .toEqual(['succeeded']);
+    const stored = await sessions();
+    expect(stored).toHaveLength(1);
+    expect(keys[0]).toBeTruthy();
+    expect(keys).toEqual([keys[0], keys[0]]);
+    expect(stored[0].entries).toMatchObject([{ text: data }]);
+    await page.reload();
+    await expect(requestBox(page)).toHaveValue('');
+    expect(corral.server.coordinator.listRuns()).toHaveLength(1);
+  });
+}
+
 test.describe('ordinary chat entry', () => {
   test.use({ live: true, codexLogin: true });
 

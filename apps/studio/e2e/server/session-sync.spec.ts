@@ -3,6 +3,76 @@ import { expect, test } from './harness.ts';
 
 test.use({ live: true, codexLogin: true });
 
+test('lists local text and attachment drafts without revealing contents and follows edits in another tab', async ({
+  page,
+  context,
+  corral,
+}) => {
+  await corral.open('/projects/default');
+  await newConversation(page);
+  const url = page.url();
+  const first = new URL(url).pathname.split('/').at(-1)!;
+  const privateText = 'Private unfinished draft';
+  const exposed: string[] = [];
+  context.on('request', (request) => {
+    const value = request.postData() ?? '';
+    if (value.includes(privateText) || value.includes('private-notes.txt'))
+      exposed.push(request.method());
+  });
+  await requestBox(page).fill(privateText);
+  const sidebar = page.getByTestId('app-sidebar');
+  await expect(sidebar.locator(`[data-session-row="${first}"]`)).toContainText('Draft');
+  const project = corral.server.url + '/projects/default';
+  await page.goto(project);
+  await newConversation(page);
+  const second = new URL(page.url()).pathname.split('/').at(-1)!;
+  expect(second).not.toBe(first);
+  await page
+    .locator('input[type=file][accept*=".txt"]')
+    .first()
+    .setInputFiles({
+      name: 'private-notes.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('Notes'),
+    });
+  await expect(page.getByRole('button', { name: 'Remove private-notes.txt' })).toBeVisible();
+  await page.goto(project);
+  const list = page.locator('[aria-labelledby="sessions-heading"]');
+  const row = (id: string) => list.locator(`[data-session-row="${id}"]`);
+  const peer = await context.newPage();
+  try {
+    for (const id of [first, second]) {
+      await expect(row(id)).toBeVisible();
+      await expect(row(id)).toContainText('Draft');
+      await expect(sidebar.locator(`[data-session-row="${id}"]`)).toContainText('Draft');
+    }
+    for (const scope of [list, sidebar])
+      await expect(scope).not.toContainText(/Private unfinished|private-notes/);
+    await expect(list.getByText('No run yet', { exact: true })).toBeVisible();
+    await peer.goto(corral.server.url + '/sessions/' + second);
+    await peer.getByRole('button', { name: 'Remove private-notes.txt' }).click();
+    await expect(row(second)).toBeHidden();
+    await expect(sidebar.locator(`[data-session-row="${second}"]`)).not.toContainText('Draft');
+    await expect(list.getByText('Empty conversation', { exact: true })).toBeVisible();
+    await peer.goto(url);
+    await expect(requestBox(peer)).toHaveValue(privateText);
+    await requestBox(peer).fill('');
+    await expect(row(first)).toBeHidden();
+    await requestBox(peer).fill('Now ready to send');
+    await expect(row(first)).toBeVisible();
+    await expect(row(first)).toContainText('Draft');
+    expect(exposed).toEqual([]);
+    corral.fake?.answerWith('Delivered');
+    await requestBox(peer).press('Enter');
+    await expect(peer.getByTestId('chat-timeline')).toContainText('Delivered');
+    await expect(sidebar.locator(`[data-session-row="${first}"]`)).not.toContainText('Draft');
+    await expect(row(first)).not.toContainText('Draft');
+    expect(corral.errors).toEqual([]);
+  } finally {
+    await peer.close();
+  }
+});
+
 test('sending the older draft keeps the second tab’s saved edit across reload', async ({
   page,
   context,
