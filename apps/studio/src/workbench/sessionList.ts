@@ -40,6 +40,8 @@ function presenceOf(
   terminal: boolean,
   followed?: FollowedRuns,
 ) {
+  if (session.collaborationStatus)
+    return listedRunPresence({ status: session.collaborationStatus });
   const run = latest ? (followed?.get(latest.runId) ?? listedRunPresence(latest)) : null;
   return sessionPresence(run, {
     terminalAttention: terminal,

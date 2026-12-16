@@ -15,6 +15,7 @@ export function createDemoWorkspaces(
   repository: CorralRepository,
   transport: RuntimeTransport,
   clock: Pick<Clock, 'nowIso'>,
+  activeCollaboration?: (id: string) => 'running' | 'cancelling' | undefined,
 ) {
   const as = <T>(promise: Promise<unknown>) => promise as Promise<T>;
   const projectOf = async (sessionId: string) => {
@@ -39,7 +40,12 @@ export function createDemoWorkspaces(
   const noTasks = async (): Promise<never> => {
     throw new Error('Development tasks require the local server.');
   };
-  const { sessionReads, ...signals } = demoConversationSignals(repository, transport, clock);
+  const { sessionReads, ...signals } = demoConversationSignals(
+    repository,
+    transport,
+    clock,
+    activeCollaboration,
+  );
   /** Stopped work in this browser's sessions, by the server's rules; the demo writes nothing uncertain. */
   const needsYou = async (projectId?: string) => {
     const projects = (await repository.listProjects()).filter(

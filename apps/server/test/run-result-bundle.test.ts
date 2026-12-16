@@ -568,6 +568,18 @@ it('compares only changes since a check of this run, even after later edits and 
   expect(await (await again(endpoint)).json()).toEqual(changes);
 });
 
+it('counts current guide files separately from a finished no-change run', async () => {
+  const s = await setup();
+  const first = await s.finishRun({ 'one.txt': 'one\n' });
+  const latest = await s.finishRun();
+  writeFileSync(join(s.copy, 'two.txt'), 'two\n');
+  expect(await (await s.bundle(latest)).json()).toMatchObject({
+    changes: { files: [] },
+    sessionReview: { guideFiles: 2 },
+  });
+  expect((await (await s.bundle(first)).json()).sessionReview).toBeNull();
+});
+
 it('keeps finished review evidence in the result while the approved conversation settles with no items', async () => {
   const s = await setup();
   const previous = await s.finishRun();

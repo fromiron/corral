@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { type RunEvent, WorkPlan } from '@corral/contracts';
 import { emptyProjection, type RunProjection, type RunSummary } from '@corral/core';
-import type { RunSessionStore } from '@corral/react';
+import { type RunSessionStore, runPresence } from '@corral/react';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { sessionStore } from '../../../../../packages/react/src/stories/fixtures.tsx';
 import { CenteredEmptyContext } from '../centeredEmpty.ts';
+import { SnapshotRunPresence } from '../RunSummary.tsx';
 import {
   forgetRunView,
   observeSnapshotDetail,
@@ -212,11 +213,13 @@ async function mount(
     centeredEmpty = false,
     unsent = false,
     besideRun = null,
+    snapshot,
     runNumber,
   }: {
     runNumber?: (runId: string) => number;
     /** The run whose tab the session panel shows beside the conversation. */
     besideRun?: string | null;
+    snapshot?: ReactNode;
     /** Nothing was sent: the composer stands under the centered title. */
     centeredEmpty?: boolean;
     /** Nothing was sent in this conversation, centered or not (an imported one). */
@@ -302,6 +305,7 @@ async function mount(
                     </div>
                   </div>
                 </div>
+                {snapshot}
               </PendingTrayContext.Provider>
             </CenteredEmptyContext.Provider>
           </SessionConnectionContext.Provider>
@@ -751,6 +755,31 @@ it('keeps a link and live mark but never repeats Working when the run row is vis
   );
   await view.setTimeline(null);
   expect(line()).toContain(messages.Presence.state.working);
+});
+
+it('names a past run in its snapshot only while its own row is out of view', async () => {
+  const view = await mount(model({}, { runStatus: 'succeeded' }), {
+    besideRun: 'earlier',
+    timeline: <span data-presence-label="run:earlier">Completed</span>,
+    snapshot: (
+      <aside>
+        <SnapshotRunPresence
+          runId="earlier"
+          presence={runPresence({ status: 'succeeded' }, [], [])}
+        />
+      </aside>
+    ),
+  });
+  const snapshot = view.container.querySelector('aside');
+  const mark = () => snapshot?.querySelector('[role="img"][aria-label="Completed"]');
+  expect(mark()).toBeTruthy();
+  expect(visibleText(snapshot)).toBe('');
+  await viewport.scroll(() => false);
+  expect(visibleText(snapshot)).toBe('Completed');
+  expect(mark()).toBeNull();
+  await viewport.scroll(() => true);
+  expect(mark()).toBeTruthy();
+  expect(visibleText(snapshot)).toBe('');
 });
 
 it('keeps Show all for the same plan through a question, but not for a different run', async () => {

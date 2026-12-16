@@ -484,7 +484,7 @@ it('lists routine reads directly and folds model requests while keeping each res
           onOpenChange={() => {}}
           toolTargets={
             new Map([
-              ['m2', 'm2.ts'],
+              ['m2', 'src/m2.ts'],
               ['unknown', 'other.ts'],
             ])
           }
@@ -529,6 +529,9 @@ it('lists routine reads directly and folds model requests while keeping each res
       .filter((b) => b.textContent?.includes('.ts'))
       .map((b) => b.textContent),
   ).toEqual(['m1.ts 읽음', 'm2.ts 읽음', expect.stringContaining('error.ts')]);
+  const read = visible().find((b) => b.textContent === 'm2.ts 읽음');
+  expect(read?.getAttribute('aria-label')).toContain('m2.ts 읽음 · src/m2.ts');
+  expect(read?.querySelector('[title]')?.getAttribute('title')).toBe('src/m2.ts');
   expect(visible().some((b) => b.textContent?.includes('읽기 2회'))).toBe(false);
   expect(loaded).toEqual([]);
   expect(visible().some((b) => b.textContent?.includes('other.ts'))).toBe(false);
@@ -599,7 +602,7 @@ it('opens a step’s details from its row, by pointer or keyboard, with no detai
   const row = container.querySelector('.turn-process-row');
   expect(row?.textContent).not.toContain('Tool details');
   const opener = row?.querySelector<HTMLButtonElement>('button[aria-expanded]');
-  expect(opener?.getAttribute('aria-label')).toBe('Details of Read · README.md · Done');
+  expect(opener?.getAttribute('aria-label')).toBe('Details of Read README.md · Done');
   // The chevron says it opens; the panel it controls is closed and out of the tab order.
   expect(opener?.querySelector('svg')).not.toBeNull();
   const panel = container.querySelector(

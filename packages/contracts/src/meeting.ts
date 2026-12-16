@@ -146,6 +146,18 @@ export type MeetingAnswer = z.infer<typeof MeetingAnswer>;
 const Collaboration = z.enum(['synthesize', 'verify']);
 
 const MeetingRoundFields = z.strictObject({
+  reportVersion: z.literal(2).optional(),
+  completion: z
+    .union([
+      z.strictObject({
+        runId: Identifier,
+        outcome: z.enum(['succeeded', 'failed']),
+        at: z.string(),
+      }),
+      z.strictObject({ runId: z.null(), outcome: z.literal('failed'), at: z.string() }),
+    ])
+    .nullable()
+    .optional(),
   collaboration: Collaboration.optional(),
   blind: z.boolean().optional(),
   challengeCardId: Identifier.optional(),
@@ -211,6 +223,15 @@ export const MeetingRound = MeetingRoundFields.refine(validRoundRecipients, {
   message: 'Only a general message with no answers may have no recipients',
 });
 export type MeetingRound = z.infer<typeof MeetingRound>;
+
+export function reviewWithoutAdditions(kind: MeetingRound['kind'], text: string): boolean {
+  return (
+    kind === 'review' &&
+    ['NO_CHANGE', '변경 없음', '추가 의견 없음'].includes(
+      text.normalize('NFC').trim().replace(/\s+/gu, ' '),
+    )
+  );
+}
 
 export const QueuedMeetingMessage = z.strictObject({
   commandId: Identifier,
@@ -511,14 +532,32 @@ export const MeetingRoundRequest = z.discriminatedUnion('kind', [
 export type MeetingRoundRequest = z.infer<typeof MeetingRoundRequest>;
 
 const Finding = z.string().trim().min(1).max(4000);
+export const MeetingAnswerSource = MeetingAnswerReference.extend({ quote: Finding });
+export type MeetingAnswerSource = z.infer<typeof MeetingAnswerSource>;
+export const MeetingPosition = z.strictObject({
+  stance: Finding,
+  sources: z.array(MeetingAnswerSource).min(1),
+});
+export const MeetingDifference = z.strictObject({
+  issue: Finding,
+  positions: z.array(MeetingPosition).min(2),
+});
+export const MeetingUnknown = z.strictObject({
+  text: Finding,
+  sources: z.array(MeetingAnswerSource),
+});
 export const MeetingVerification = z.strictObject({
   evidence: z.array(z.strictObject({ source: Finding, quote: Finding })).max(20),
-  dissent: z.array(Finding).max(20),
-  unverified: z.array(Finding).max(40),
+  dissent: z.array(z.union([Finding, MeetingDifference])).max(20),
+  unverified: z.array(z.union([Finding, MeetingUnknown])).max(40),
+  incomplete: z.literal(true).optional(),
 });
+export type MeetingVerification = z.infer<typeof MeetingVerification>;
 
 /** One answer as the meeting shows it: the Run's state and, once finished, its text. */
 export const MeetingAnswerView = z.strictObject({
+  startedAt: z.iso.datetime().optional(),
+  endedAt: z.iso.datetime().optional(),
   verification: MeetingVerification.optional(),
   readFiles: z.array(MeetingReadPath).optional(),
   participantId: Identifier,

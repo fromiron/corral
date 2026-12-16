@@ -171,10 +171,23 @@ describe('DiagramDiff', () => {
   });
 
   it('draws again when the theme changes', async () => {
-    const renderDiagram = drawn();
+    let finish!: (value: string) => void;
+    const pending = new Promise<string>((resolve) => {
+      finish = resolve;
+    });
+    const renderDiagram = vi.fn<DiagramRenderer>(async (_definition, _config, id) => {
+      document.getElementById(id)?.remove();
+      return document.documentElement.classList.contains('dark')
+        ? pending
+        : svgWith(['n0']).replace('<svg ', `<svg id="${id}" `);
+    });
     await show(<DiagramDiff block={block()} onOpenFile={vi.fn()} renderDiagram={renderDiagram} />);
+    const before = await screen.findByRole('img');
     await waitFor(() => expect(renderDiagram).toHaveBeenCalledTimes(1));
     await act(async () => document.documentElement.classList.add('dark'));
     await waitFor(() => expect(renderDiagram).toHaveBeenCalledTimes(2));
+    expect(before).toBeInTheDocument();
+    await act(async () => finish(svgWith(['n0', 'n1'])));
+    expect(await screen.findByRole('img')).toHaveTextContent('n1');
   });
 });

@@ -1,4 +1,4 @@
-import { type MeetingAnswerView, SECRETARY_ID } from '@corral/contracts';
+import { type MeetingAnswerSource, type MeetingAnswerView, SECRETARY_ID } from '@corral/contracts';
 import {
   AgentIdentity,
   type AgentStatus,
@@ -29,6 +29,11 @@ const ANSWER_GLYPH: Record<string, AgentStatus> = {
   stopped: 'stopped',
 };
 
+function quotePreview(quote: string) {
+  const characters = Array.from(quote);
+  return characters.length > 180 ? `${characters.slice(0, 180).join('')}…` : quote;
+}
+
 export function AnswerCard({
   answer,
   name,
@@ -38,8 +43,12 @@ export function AnswerCard({
   embedded = false,
   onOpenFile,
   onPin,
+  sourceLink,
+  reading,
 }: {
   answer: MeetingAnswerView;
+  reading?: React.ReactNode;
+  sourceLink?: (source: MeetingAnswerSource) => { name: string; stage: string; open: () => void };
   name: string;
   stopped: boolean;
   minutes?: { summary: string; onOpen(): void } | undefined;
@@ -70,17 +79,56 @@ export function AnswerCard({
   const httpStatus = /\b(?:HTTP|status)\s*:?\s*(\d{3})\b/i.exec(answer.detail ?? '')?.[1];
   const milestone = answer.status === 'answered' ? minutes : undefined;
   const report = answer.verification;
-  const sections = report
+  type Row = {
+    text: string;
+    sources?: MeetingAnswerSource[];
+    header?: boolean;
+    issue?: string;
+    literal?: boolean;
+  };
+  const sections: { label: string; lines: Row[]; empty: string }[] = report
     ? [
         {
           label: tb('confirmedEvidence'),
-          lines: report.evidence.map(({ source, quote }) => `${source} — ${quote}`),
+          lines: report.evidence.map(({ source, quote }) => ({
+            text: `${source} — ${quote}`,
+            literal: true,
+          })),
           empty: tb('noEvidence'),
         },
-        { label: tb('differences'), lines: report.dissent, empty: tb('noneReported') },
-        { label: tb('unknowns'), lines: report.unverified, empty: tb('noneReported') },
-      ]
+        {
+          label: tb('differences'),
+          lines: report.dissent.flatMap((item): Row[] =>
+            typeof item === 'string'
+              ? [{ text: item }]
+              : [
+                  { text: item.issue, header: true },
+                  ...item.positions.map((position) => ({
+                    issue: item.issue,
+                    text: position.stance,
+                    sources: position.sources,
+                  })),
+                ],
+          ),
+          empty: report.incomplete ? '' : tb('noneReported'),
+        },
+        {
+          label: tb('unknowns'),
+          lines: report.unverified.map((item) =>
+            typeof item === 'string' ? { text: item } : item,
+          ),
+          empty: report.incomplete ? '' : tb('noneReported'),
+        },
+      ].filter((section) => section.lines.length || section.empty)
     : [];
+  const copySection = (line: Row) =>
+    [
+      line.text,
+      ...(line.sources ?? []).map((source) => {
+        const link = sourceLink?.(source);
+        return link ? `${link.name} · ${link.stage} — ${source.quote}` : source.quote;
+      }),
+    ].join('\n');
   return (
     <article
       aria-label={name}
@@ -114,6 +162,7 @@ export function AnswerCard({
                   className={failed ? 'text-danger' : undefined}
                 />
               ) : null}
+              {reading}
               {detailed && answer.runId ? (
                 <Link
                   to="/runs/$runId"
@@ -159,10 +208,62 @@ export function AnswerCard({
           {sections.map(({ label, lines, empty }) => (
             <div key={label}>
               <dt className="text-caption text-muted-foreground">{label}</dt>
-              {lines.length ? lines.map((line) => <dd key={line}>{line}</dd>) : <dd>{empty}</dd>}
+              {lines.length ? (
+                lines.map((line, index) => (
+                  <dd
+                    key={JSON.stringify(line)}
+                    className={cn(
+                      'min-w-0',
+                      line.header && index > 0 ? 'mt-4' : 'mt-1',
+                      line.issue && 'ps-3',
+                    )}
+                  >
+                    <div
+                      className="min-w-0 max-w-full wrap-anywhere"
+                      style={
+                        line.header ? { fontVariationSettings: fontWeights.semibold } : undefined
+                      }
+                    >
+                      {line.literal ? line.text : <SafeMarkdown text={line.text} proseOnly />}
+                    </div>
+                    {line.sources?.length && sourceLink ? (
+                      <div className="mt-1 flex min-w-0 flex-wrap gap-1">
+                        {line.sources.map((source) => {
+                          const link = sourceLink(source);
+                          return (
+                            <Tooltip
+                              key={JSON.stringify(source)}
+                              content={quotePreview(source.quote)}
+                            >
+                              <Button
+                                variant="tertiary"
+                                className="max-w-full text-caption"
+                                aria-label={tb('sourceLabel', {
+                                  name: link.name,
+                                  stage: link.stage,
+                                })}
+                                onClick={link.open}
+                              >
+                                <span className="truncate">
+                                  {link.name} · {link.stage}
+                                </span>
+                              </Button>
+                            </Tooltip>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                  </dd>
+                ))
+              ) : (
+                <dd>{empty}</dd>
+              )}
             </div>
           ))}
         </dl>
+      ) : null}
+      {report?.incomplete ? (
+        <p className="text-caption text-warning">{tb('unmatchedSources')}</p>
       ) : null}
       {failed && answer.detail ? (
         answer.detail.startsWith('the model request failed: ') ? (
@@ -214,8 +315,10 @@ export function AnswerCard({
             text={[
               answer.text,
               ...sections.map(
-                ({ label, lines, empty }) => `${label}\n${lines.length ? lines.join('\n') : empty}`,
+                ({ label, lines, empty }) =>
+                  `${label}\n${lines.length ? lines.map(copySection).join('\n') : empty}`,
               ),
+              ...(report?.incomplete ? [tb('unmatchedSources')] : []),
             ].join('\n\n')}
           />
           {onPin ? (

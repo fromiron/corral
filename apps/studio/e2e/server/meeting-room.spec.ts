@@ -298,6 +298,274 @@ test.describe('general chat', () => {
   });
 });
 
+test.describe('a long cross-review', () => {
+  let review = new Gate();
+  test.use({
+    agentReply: {
+      beforeReply: async (_, input) => {
+        if (input.role.name === 'Builder' && input.role.prompt.includes('NO_CHANGE'))
+          await review.wait();
+      },
+      reply: simulatedReply,
+    },
+  });
+  test.beforeEach(() => {
+    review = new Gate();
+  });
+  test.afterEach(() => {
+    review.open();
+  });
+  test('preserves the draft, sealed review and separate follow-up across navigation and reload', async ({
+    page,
+    corral,
+  }) => {
+    await corral.open('/');
+    const id = await createMeeting(page, corral);
+    const url = page.url();
+    const box = page.getByRole('textbox', { name: 'Meeting message', exact: true });
+    const draft = '@Architect Check delivery dates separately';
+    const activity = page.getByTestId('activity-bar');
+    await page.getByRole('button', { name: 'Team answer', exact: true }).click();
+    await send(page, 'Evaluate the plan');
+    await expect(activity).toContainText('1 of 2 answered');
+    await expect
+      .poll(async () => {
+        const view = await meeting(page, id);
+        const answers = view.rounds[1]?.answers ?? [];
+        return Object.fromEntries(
+          answers.map((a) => [
+            view.config.participants.find((p) => p.participantId === a.participantId)?.name,
+            a.status,
+          ]),
+        );
+      })
+      .toEqual({ Architect: 'answered', Builder: 'running' });
+    const before = (await meeting(page, id)).rounds[1]!;
+    expect(before.answers).toHaveLength(2);
+    for (const answer of before.answers) {
+      expect(answer.text).toBeNull();
+      expect(answer.startedAt).toBeTruthy();
+    }
+    await box.fill(draft);
+    await page.goto(new URL('/projects/default', url).href);
+    await expect(page.getByRole('button', { name: 'New meeting', exact: true })).toBeVisible();
+    await page.goto(url);
+    await expect(box).toHaveValue(draft);
+    await page.reload();
+    await expect(box).toHaveValue(draft);
+    await expect(activity).toContainText('1 of 2 answered');
+    const after = (await meeting(page, id)).rounds[1]!;
+    expect(after.answers).toEqual(before.answers);
+    const shortcut = activity.getByRole('button', { name: 'Read independent analysis' });
+    await shortcut.press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Analysis and reviews' });
+    await expect(dialog.getByRole('tab', { name: 'Independent analysis' })).toBeFocused();
+    await expect(dialog.getByRole('tab', { name: 'Cross-review' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(shortcut).toBeFocused();
+    await activity.getByRole('button', { name: 'Activity details' }).click();
+    await expect(shortcut).toHaveCount(0);
+    await expect(activity.getByText('Cross-review', { exact: true })).toBeVisible();
+    await expect(activity).toContainText('model-b');
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(1);
+    await expect(page.getByRole('button', { name: 'Stop answering', exact: true })).toHaveCount(0);
+    await activity.getByRole('button', { name: 'View Independent analysis' }).press('Enter');
+    await expect(dialog).toContainText('preliminary responses');
+    await expect(dialog.getByRole('tab', { name: 'Cross-review' })).toHaveCount(0);
+    await expect(dialog.getByRole('tab', { name: 'Compare stages' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(box).toHaveValue(draft);
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(page.getByText('Replies after the team answer')).toBeVisible();
+    expect(corral.server.coordinator.listRuns()).toHaveLength(4);
+    review.open();
+    await expect(page.locator('[data-team-result]')).toHaveCount(1);
+    await finishReplies(page, id, 3);
+    const final = await meeting(page, id);
+    expect(final.rounds.map((r) => r.kind)).toEqual(['all', 'review', 'synthesis', 'mention']);
+    expect(final.rounds[3]?.message).toBe(draft);
+    expect(corral.server.coordinator.listRuns()).toHaveLength(6);
+    expect(corral.errors).toEqual([]);
+  });
+});
+
+test.describe('project and sidebar collaboration status', () => {
+  const reviews = new Map(['Architect', 'Builder'].map((name) => [name, new Gate()]));
+  test.use({
+    agentReply: {
+      beforeReply: async (_, input) => {
+        if (input.role.prompt.includes('NO_CHANGE')) await reviews.get(input.role.name)?.wait();
+      },
+      reply: (turn, input) =>
+        input.role.name === 'Secretary'
+          ? 'Invalid verification report'
+          : simulatedReply(turn, input),
+    },
+  });
+  test('shows work until the last reviewer finishes and reports the invalid synthesis in both lists', async ({
+    page,
+    corral,
+  }) => {
+    await corral.open('/');
+    const id = await createMeeting(page, corral);
+    const sidebar = page.getByTestId('app-sidebar').locator(`[data-session-row="${id}"]`);
+    const project = page.locator(`[data-session-row="${id}"] [data-session-kind="meeting"]`);
+    try {
+      await page.getByRole('button', { name: 'Team answer', exact: true }).click();
+      await page.getByRole('button', { name: 'Verify evidence', exact: true }).click();
+      await send(page, 'Check the plan');
+      await expect
+        .poll(async () => (await meeting(page, id)).rounds[1]?.answers.map((a) => a.status))
+        .toEqual(['running', 'running']);
+      const view = await meeting(page, id);
+      const lastId = view.rounds[1]!.participantIds[1];
+      const lastName = view.config.participants.find((p) => p.participantId === lastId)!.name;
+      reviews.get(lastName)!.open();
+      await expect(page.getByTestId('activity-bar')).toContainText('1 of 2 answered');
+      await expect
+        .poll(async () => (await meeting(page, id)).rounds[1]?.answers.map((a) => a.status))
+        .toEqual(['running', 'answered']);
+      await page.goto(`${corral.server.url}/projects/default`);
+      await expect(sidebar.locator('[data-presence="working"]')).toBeVisible();
+      await expect(
+        page.getByRole('list', { name: /In progress/ }).filter({ has: project }),
+      ).toBeVisible();
+    } finally {
+      for (const gate of reviews.values()) gate.open();
+    }
+    await expect
+      .poll(async () => (await meeting(page, id)).rounds[2]?.answers[0]?.status)
+      .toBe('failed');
+    await expect(sidebar.locator('[data-presence="failed"]')).toBeVisible();
+    await expect(project).toContainText('Failed');
+    await expect(project).toContainText('5 runs');
+    expect(corral.server.coordinator.listRuns()).toHaveLength(5);
+    expect(corral.errors).toEqual([]);
+  });
+});
+
+test.describe('reading a long analysis during synthesis', () => {
+  const combining = new Gate();
+  test.use({
+    agentReply: {
+      beforeReply: async (_, input) => {
+        if (input.role.name === 'Secretary') await combining.wait();
+      },
+      reply: (_, input) =>
+        input.role.name === 'Secretary'
+          ? 'The proposal needs a second review.'
+          : input.role.prompt.includes('NO_CHANGE')
+            ? input.role.name === 'Builder'
+              ? '변경 없음'
+              : 'NO_CHANGE'
+            : '## Capacity\n\n' + 'The room has two seats left.\n\n'.repeat(60),
+    },
+  });
+  test.afterEach(() => combining.open());
+  test('the conclusion does not move the reader or its focus', async ({ page, corral }) => {
+    await corral.open('/');
+    const id = await createMeeting(page, corral);
+    await page.getByRole('button', { name: 'Team answer', exact: true }).click();
+    await send(page, 'Assess the venue');
+    await expect
+      .poll(async () => (await meeting(page, id)).rounds[2]?.answers[0]?.status)
+      .toBe('running');
+    const activity = page.getByTestId('activity-bar');
+    await expect(activity.getByRole('button', { name: 'Read cross-review' })).toBeVisible();
+    await activity.getByRole('button', { name: 'Activity details' }).click();
+    await activity.getByRole('button', { name: 'View Independent analysis' }).press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Analysis and reviews' });
+    const panel = dialog.getByRole('tabpanel', { name: 'Independent analysis' });
+    const comparison = dialog.getByRole('tabpanel', { name: 'Compare stages' });
+    const readBuilder = dialog
+      .getByRole('tabpanel', { name: 'Cross-review' })
+      .getByRole('button', { name: 'Read Builder’s independent analysis' });
+    const tab = dialog.getByRole('tab', { name: 'Independent analysis' });
+    await expect(tab).toBeFocused();
+    await panel.hover();
+    await page.mouse.wheel(0, 600);
+    const position = () => panel.evaluate((node) => node.scrollTop);
+    await expect.poll(position).toBeGreaterThan(0);
+    const before = await position();
+    await expect(panel.getByRole('heading', { name: 'Capacity' }).first()).toBeAttached();
+    combining.open();
+    await expect(dialog).toContainText('The team conclusion is ready.');
+    await expect(tab).toBeFocused();
+    expect(await position()).toBe(before);
+    await dialog.getByRole('tab', { name: 'Cross-review' }).click();
+    await expect(dialog.getByText('Review complete · No further comment')).toHaveCount(2);
+    await readBuilder.press('Enter');
+    const author = panel.getByRole('heading', { name: 'Builder', exact: true });
+    await expect(author).toBeFocused();
+    await expect(author).toBeInViewport();
+    const cards = panel.getByRole('article');
+    const sideBySide = async () =>
+      cards.evaluateAll(([a, b]) => {
+        const left = a?.getBoundingClientRect();
+        const right = b?.getBoundingClientRect();
+        return left && right && left.right <= right.left;
+      });
+    await expect.poll(sideBySide).toBe(true);
+    await dialog.getByRole('button', { name: 'Stacked' }).press('Enter');
+    await expect.poll(sideBySide).toBe(false);
+    await dialog.getByRole('button', { name: 'One at a time' }).press('Enter');
+    await expect(cards).toHaveCount(1);
+    await expect(cards).toContainText('Builder');
+    await dialog.getByRole('tab', { name: 'Compare stages' }).click();
+    const combined = comparison.getByRole('article');
+    await expect(combined).toContainText('Review complete · No further comment');
+    await expect(combined).toContainText('The room has two seats left.');
+    await dialog.getByRole('button', { name: 'Side by side' }).click();
+    const pair = combined.getByRole('heading', { level: 4 });
+    await expect(pair).toHaveCount(2);
+    const split = () =>
+      pair.evaluateAll(
+        ([a, b]) => a && b && a.getBoundingClientRect().right <= b.getBoundingClientRect().left,
+      );
+    await expect.poll(split).toBe(true);
+    const desktop = page.viewportSize() ?? { width: 1280, height: 800 };
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect.poll(split).toBe(false);
+    const selected = dialog.getByRole('tab', { selected: true });
+    const checkTab = async (name: string) => {
+      await expect(selected).toHaveAccessibleName(name);
+      await expect(selected).toHaveText(name, { useInnerText: true });
+      await expect(selected).toBeInViewport({ ratio: 0.99 });
+    };
+    await checkTab('Compare stages');
+    for (const [direction, name] of [
+      ['ArrowLeft', 'Cross-review'],
+      ['ArrowLeft', 'Independent analysis'],
+      ['ArrowRight', 'Cross-review'],
+      ['ArrowRight', 'Compare stages'],
+    ] as const) {
+      await selected.press(direction);
+      await checkTab(name);
+    }
+    await expect(dialog.getByRole('button', { name: 'Side by side' })).toHaveCount(0);
+    await expect
+      .poll(() => dialog.evaluate((node) => node.scrollWidth <= node.clientWidth))
+      .toBe(true);
+    await expect(combined.getByRole('heading', { name: 'Builder', exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 320, height: 740 });
+    await dialog.getByRole('tab', { name: 'Cross-review' }).press('Enter');
+    await readBuilder.press('Enter');
+    await expect(author).toBeFocused();
+    await checkTab('Independent analysis');
+    await dialog.getByRole('tab', { name: 'Compare stages' }).press('Enter');
+    await checkTab('Compare stages');
+    await page.setViewportSize(desktop);
+    await expect.poll(split).toBe(true);
+    await dialog.getByRole('button', { name: 'Architect · model-b', exact: true }).click();
+    await expect(combined).toContainText('Architect');
+    await expect(combined).not.toContainText('Builder');
+    await dialog.getByRole('button', { name: 'Go to conclusion' }).press('Enter');
+    await expect(page.locator('[data-team-result]')).toBeFocused();
+    expect(corral.errors).toEqual([]);
+  });
+});
+
 test.describe('active meeting', () => {
   let replies = new Gate();
   test.use({

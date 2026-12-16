@@ -165,7 +165,7 @@ function CompactStep({
   status?: string | undefined;
   statusNode?: ReactNode;
   quiet?: boolean;
-  caption?: ReactNode;
+  caption?: { content: ReactNode; name: string } | null;
   active?: boolean;
   last: boolean;
   actions?: ReactNode;
@@ -179,12 +179,14 @@ function CompactStep({
   const id = useId();
   const [expanded, setExpanded] = useState<boolean | null>(null);
   const open = expanded === true;
-  const name = [label, target, status].filter(Boolean).join(' · ');
+  const title = active ? `${label}…` : label;
+  const action = caption?.name ?? [title, target].filter(Boolean).join(' ');
+  const name = [action, status].filter(Boolean).join(' · ');
   const header = (
     <>
       {caption ? (
         <span className="min-w-0 flex-1 truncate" title={target}>
-          {caption}
+          {caption.content}
         </span>
       ) : (
         <span className="flex min-w-0 flex-1 items-baseline gap-2">
@@ -197,13 +199,13 @@ function CompactStep({
             )}
             style={{ fontVariationSettings: quiet ? fontWeights.normal : fontWeights.semibold }}
           >
-            {label}
-            {active ? '…' : null}
+            {title}
           </span>
           {target ? (
             <span className="min-w-0 truncate" title={target}>
+              {' '}
               {target}
-              {status && !quiet ? <span className="sr-only"> · </span> : null}
+              {status && !quiet ? <span className="sr-only"> ·</span> : null}
             </span>
           ) : null}
         </span>
@@ -215,6 +217,7 @@ function CompactStep({
             icon === 'x' && 'text-danger',
           )}
         >
+          {' '}
           {statusNode ?? status}
         </span>
       ) : null}
@@ -520,13 +523,7 @@ export function TurnProcess({
   const shown = canOpen && open;
   const permission = <RunPermission events={events} className="text-caption text-foreground" />;
   const trace = onTrace ? (
-    <Button
-      size="compact"
-      variant="ghost"
-      leadingIcon={Activity}
-      onClick={onTrace}
-      className="ml-auto"
-    >
+    <Button variant="ghost" leadingIcon={Activity} onClick={onTrace} className="ml-auto">
       {panelWords('trace')}
     </Button>
   ) : null;
@@ -706,23 +703,29 @@ export function TurnProcess({
                 ? 'movePath'
                 : 'editPath'
             : null;
-      const caption =
-        quiet && !row.intent && subject ? (
-          action ? (
-            <span className="flex items-baseline gap-1">
-              {t.rich(action, {
-                file: file ?? subject,
-                path: (chunks) => (
-                  <span className="min-w-0 truncate underline decoration-dotted underline-offset-2">
-                    {chunks}
-                  </span>
-                ),
-              })}
-            </span>
-          ) : row.name === 'run_command' ? (
-            subject
-          ) : null
-        ) : null;
+      let caption = null;
+      if (quiet && !row.intent && subject) {
+        if (action && file) {
+          const text = t.markup(action, { file, path: (name) => name });
+          caption = {
+            name: target === file ? text : `${text} · ${target}`,
+            content: (
+              <span className="flex items-baseline gap-1">
+                {t.rich(action, {
+                  file,
+                  path: (chunks) => (
+                    <span className="min-w-0 truncate underline decoration-dotted underline-offset-2">
+                      {chunks}
+                    </span>
+                  ),
+                })}
+              </span>
+            ),
+          };
+        } else if (row.name === 'run_command') {
+          caption = { name: `${label} · ${subject}`, content: subject };
+        }
+      }
       const changed = onOpenCall ? (callChanges?.(row.id) ?? 0) : 0;
       return (
         <CompactStep

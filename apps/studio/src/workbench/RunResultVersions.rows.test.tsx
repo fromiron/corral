@@ -37,7 +37,7 @@ const artifact = (id: string, name: string, authorExecutionId: string, kept = tr
   }) as ArtifactVersionView;
 
 /** Two parallel helpers each made a notes-part v1 in their first attempt; one is no longer kept. */
-async function render(density?: 'default' | 'compact') {
+async function render(density?: 'default' | 'compact', bare = false) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const projection: RunProjection = {
     ...emptyProjection('run_1'),
@@ -66,7 +66,12 @@ async function render(density?: 'default' | 'compact') {
     root.render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
         <SizeScope size={density}>
-          <RunResultVersions session={session} onOpenResult={vi.fn()} onOpenArtifact={vi.fn()} />
+          <RunResultVersions
+            bare={bare}
+            session={session}
+            onOpenResult={vi.fn()}
+            onOpenArtifact={vi.fn()}
+          />
         </SizeScope>
       </IntlProvider>,
     ),
@@ -118,4 +123,15 @@ it('result rows take the interface density', async () => {
     row(container, 'v_notes').querySelector<HTMLButtonElement>('button')?.dataset.size;
   expect(name(await render('default'))).toBe('default');
   expect(name(await render('compact'))).toBe('compact');
+});
+
+it('keeps identically named snapshot versions distinguishable and only opens retained results', async () => {
+  const container = await render('compact', true);
+  expect(container.querySelector('table')).toBeNull();
+  const part = container.querySelector('[data-result-version="v_part1"]');
+  expect(part?.textContent).toBe('notes-part v1 · execution 2');
+  expect(part?.getAttribute('aria-label')).toBe(part?.textContent);
+  expect(container.textContent).toContain('execution 3');
+  expect(container.textContent).toContain(messages.RunMonitor.resultVersions.notKept);
+  expect(container.querySelectorAll('button')).toHaveLength(2);
 });

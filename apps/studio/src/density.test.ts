@@ -109,6 +109,7 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/pages/meeting/MeetingActions.tsx',
     'apps/studio/src/pages/meeting/MeetingMessage.tsx',
     'apps/studio/src/pages/meeting/AnswerCard.tsx',
+    'apps/studio/src/pages/meeting/CollaborationSources.tsx',
     'apps/studio/src/pages/meeting/BlindDeck.tsx',
     'apps/studio/src/workbench/session/composer/meeting.tsx',
     'apps/studio/src/workbench/session/composer/RecipientChips.tsx',

@@ -6,7 +6,41 @@ import { startedAnswer } from './meetingTimeline.ts';
 // The closed line says the first of: an answer running out of view, the last replies' count once
 // nothing runs. It says nothing a row on screen already says.
 
-type Answer = MeetingView['rounds'][number]['answers'][number];
+type Round = MeetingView['rounds'][number];
+type Answer = Round['answers'][number];
+
+export function activeMeetingRound(view: MeetingView) {
+  return view.rounds.find((r) => r.collaboration && r.active) ?? view.rounds.find((r) => r.active);
+}
+
+export function collaborationRounds(view: MeetingView, stage: Round) {
+  const root = stage.basedOnRoundId ?? stage.roundId;
+  return view.rounds.filter(
+    (r) => r.collaboration && (r.roundId === root || r.basedOnRoundId === root),
+  );
+}
+
+export function canReadStage(stage: Round) {
+  return Boolean(
+    stage.collaboration &&
+      stage.kind !== 'synthesis' &&
+      !stage.stoppedAt &&
+      !stage.active &&
+      stage.answers.some((a) => a.status !== 'stopped') &&
+      stage.answers.every(
+        (answer) => !['waiting', 'running', 'not_started'].includes(answer.status),
+      ),
+  );
+}
+
+export function stageTimes(round: Round) {
+  const starts = round.answers.flatMap((a) => (a.startedAt ? [Date.parse(a.startedAt)] : []));
+  const ends = round.answers.flatMap((a) => (a.endedAt ? [Date.parse(a.endedAt)] : []));
+  return {
+    ...(starts.length && (round.active || ends.length) ? { startedAt: Math.min(...starts) } : {}),
+    ...(!round.active && ends.length ? { endedAt: Math.max(...ends) } : {}),
+  };
+}
 
 /** An answer that is not a reply (as the answer rows say it). */
 const FAILED = new Set<Answer['status']>(['failed', 'refused', 'interrupted', 'not_started']);

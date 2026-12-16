@@ -402,7 +402,7 @@ for (const language of ['en', 'ko'] as const) {
       }
       if (!failure) {
         const tab = monitor.getByRole('tab', {
-          name: ko ? '워크플로우·그래프' : 'Workflow & graph',
+          name: ko ? '워크플로우' : 'Workflow & graph',
           exact: true,
         });
         const close = monitor.getByRole('button', {
@@ -417,7 +417,7 @@ for (const language of ['en', 'ko'] as const) {
         await monitor.getByRole('tab', { name: ko ? '그래프' : 'Graph', exact: true }).focus();
         await page.keyboard.press('Enter');
         await expect(monitor.locator('[data-run-workspace-view="graph"]')).toBeVisible();
-        const trace = monitor.getByRole('tab', { name: ko ? '트레이스' : 'Trace', exact: true });
+        const trace = monitor.getByRole('tab', { name: ko ? '개요' : 'Overview', exact: true });
         await trace.focus();
         await page.keyboard.press('Enter');
         await expect(trace).toHaveAttribute('aria-selected', 'true');

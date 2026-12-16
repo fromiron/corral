@@ -2,7 +2,6 @@ import type { ListedSession, ProjectSummary, RunSummary } from '@corral/core';
 
 import {
   Button,
-  cn,
   fontWeights,
   Menu,
   MenuItem,
@@ -16,14 +15,10 @@ import {
 } from '@corral/react/components';
 import { ChevronDown, Folder, MessagesSquare } from '@corral/react/icons';
 import { useNavigate } from '@tanstack/react-router';
-import type { ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
 import { projectName } from '../projects.ts';
 import { SessionMenu } from './Breadcrumbs.tsx';
 import { useTopbarLayout } from './TopbarSlot.tsx';
-
-// Grouped tabs name their own projects. Other paths mark each item and its truncating label
-// so the bar can tell what the path would take at full length (topbarTier.ts).
 
 type OutsidePage =
   | ['Shell', 'needsYou' | 'library' | 'allProjects' | 'issues' | 'pulls']
@@ -55,8 +50,6 @@ export function TopbarPath({
   runs,
   sessionId,
   parentSessionId,
-  sessionTab,
-  projectLabelOnly,
   onOpenSession,
   crumbs,
 }: {
@@ -65,22 +58,17 @@ export function TopbarPath({
   /** The open project once known, from the sidebar or the route's own data. */
   project?: ProjectSummary | undefined;
   projectId?: string | undefined;
-  projectLabelOnly?: boolean;
   pageTitle: string;
   sessions: readonly ListedSession[];
   runs: readonly RunSummary[];
   /** The open session: the path then ends in its menu. */
   sessionId?: string | undefined;
   parentSessionId?: string | null | undefined;
-  sessionTab?:
-    | ((chrome: { switcher: ReactNode; parentCrumb?: ReactNode }) => ReactNode)
-    | undefined;
   onOpenSession: (sessionId: string) => void;
   /** Where a page portals further path segments. */
   crumbs: (node: HTMLElement | null) => void;
 }) {
   const shell = useTranslations('Shell');
-  const projectText = useTranslations('Projects');
   const n = useTranslations('Navigation');
   const brief = useTranslations('ProofBrief');
   const outside = outsidePage(pathname);
@@ -89,18 +77,17 @@ export function TopbarPath({
     ? sessions.find((item) => item.sessionId === parentSessionId)
     : undefined;
   const menu =
-    (sessionId || sessionTab) && projectId ? (
+    sessionId && projectId ? (
       <SessionMenu
         sessions={sessions}
         runs={runs}
         projectId={projectId}
-        sessionId={sessionId ?? ''}
+        sessionId={sessionId}
         title={pageTitle}
         onOpen={onOpenSession}
-        inline={!!sessionTab}
       />
     ) : null;
-  const projectCrumb = sessionTab ? null : outside ? (
+  const projectCrumb = outside ? (
     <PathCrumb>
       {outside[0] === 'Shell'
         ? shell(outside[1])
@@ -108,8 +95,6 @@ export function TopbarPath({
           ? brief(outside[1])
           : n(outside[1])}
     </PathCrumb>
-  ) : projectLabelOnly ? (
-    <PathCrumb>{projectName(known, projectText('defaultName'))}</PathCrumb>
   ) : (
     <ProjectSwitcher projects={projects} projectId={projectId} />
   );
@@ -121,12 +106,10 @@ export function TopbarPath({
     <nav
       aria-label={n('location')}
       data-topbar-part="path"
-      className={cn('flex min-w-0 items-center gap-1.5 text-ui', sessionTab && 'flex-1')}
+      className="flex min-w-0 items-center gap-1.5 text-ui"
     >
       {projectCrumb}
-      {menu && sessionTab ? (
-        sessionTab({ switcher: menu, parentCrumb })
-      ) : pageTitle && !outside ? (
+      {pageTitle && !outside ? (
         <>
           {known ? (
             <span aria-hidden="true" className="text-muted-foreground">

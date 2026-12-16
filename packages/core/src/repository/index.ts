@@ -217,6 +217,7 @@ export interface SessionEntryChange {
 }
 
 export interface WorkSession {
+  collaborationStatus?: import('@corral/contracts').CollaborationStatus;
   readState?: import('@corral/contracts').SessionReadState;
   goalRevision?: number;
   goal?: import('@corral/contracts').ConversationGoalHead | null;
@@ -284,10 +285,16 @@ export type SessionNavigation = Pick<
   | 'archivedAt'
   | 'revision'
   | 'readState'
+  | 'collaborationStatus'
   | 'parentSessionId'
   | 'triage'
   | 'delegationOrigin'
-> & { meeting: boolean; hasContent: boolean; queued: boolean; started: string[] };
+> & {
+  meeting: boolean;
+  hasContent: boolean;
+  queued: boolean;
+  started: string[];
+};
 export type ListedSession = WorkSession | SessionNavigation;
 
 export interface StoredWorkSession extends WorkSession {

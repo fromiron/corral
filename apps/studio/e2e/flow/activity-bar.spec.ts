@@ -335,6 +335,10 @@ test('② a team: the bar names no role whose row is on screen, and joins from i
       .toBeGreaterThanOrEqual(3);
     await waitForStill(page);
     await noDuplicates(page, 'team');
+    const snapshot = page.locator('[data-run-snapshot-row]');
+    const workingMark = snapshot.getByRole('img', { name: 'Working', exact: true });
+    await expect(workingMark).toBeVisible();
+    await expect(snapshot).not.toContainText('Working');
     // The work log open, its role rows say what each role waits for beside its state; the
     // line does not say it again (presence.md "한 화면에 한 번").
     const head = page.locator('[data-chat-part="head"] button[aria-expanded]').last();
@@ -407,6 +411,7 @@ test('② a team: the bar names no role whose row is on screen, and joins from i
     for (const [label, { count }] of Object.entries(open))
       expect.soft(count, `${label} on screen ${count} times`).toBe(1);
     await noDuplicates(page, 'panel open, rows away');
+    await expect(workingMark).toBeVisible();
     // A working role's spinner says it works: the bar writes the word once, not once a row.
     // (The run's work flow beside the conversation has a card for each role, with its own state.)
     const working = await writtenInBar(page, 'Working');

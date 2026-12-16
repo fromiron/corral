@@ -6,7 +6,7 @@ import {
   tabStripItem,
   tabStripList,
 } from '@corral/react/components';
-import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { forgetRunView, showRunView } from './shownRunView.ts';
 
@@ -69,7 +69,17 @@ export function RunViews({
   const primary = [
     ...(groups ?? []).flatMap(({ id, label, views: ids }) => {
       const children = ids.flatMap((leaf) => views.filter((item) => item.id === leaf));
-      return children.length ? [{ id, label, children, grouped: true }] : [];
+      return children.length
+        ? [
+            {
+              id,
+              label,
+              children,
+              grouped: children.length > 1,
+              testId: children.length === 1 ? children[0]?.testId : undefined,
+            },
+          ]
+        : [];
     }),
     ...views
       .filter((item) => !assigned.has(item.id))
@@ -91,6 +101,14 @@ export function RunViews({
     setLastInGroup({ ...lastInGroup, [selectedGroup.id]: selected });
   const [visited, setVisited] = useState<Set<string>>(() => new Set());
   const viewport = useRef<HTMLDivElement>(null);
+  const snapshotScroll = useRef(0);
+  const restoreSnapshot = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return;
+    node.scrollTop = snapshotScroll.current;
+    return () => {
+      snapshotScroll.current = node.scrollTop;
+    };
+  }, []);
   const readingView = reading?.view ?? null;
   const choose = (id: string) => {
     setOwn(id);
@@ -215,6 +233,7 @@ export function RunViews({
       )}
       {cover ? (
         <div
+          ref={restoreSnapshot}
           data-run-snapshot=""
           hidden={readingView !== null}
           className="min-h-0 flex-1 overflow-auto"

@@ -6,9 +6,11 @@ import { WorkspacesApi } from '@corral/client';
 import { MIGRATIONS, openDatabase } from '@corral/storage-sqlite';
 import {
   FakeClock,
+  Gate,
   linearCorral,
   ScriptedAgentAdapter,
   SequentialIdFactory,
+  simulatedReply,
 } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
@@ -20,22 +22,28 @@ afterEach(async () => {
 const token = 'conversation-signals-fixture-0123456789';
 const secretBody = 'Private request contents /private/owner/file.md';
 
-async function fixture() {
+async function fixture(
+  custom?: ScriptedAgentAdapter,
+  meetingBudget?: { maxCalls: number; maxConcurrent: number },
+) {
   const root = mkdtempSync(join(tmpdir(), 'corral-read-notify-'));
   const clock = new FakeClock(),
     ids = new SequentialIdFactory();
-  const agents = new ScriptedAgentAdapter({
-    turns: 1,
-    collaborate: false,
-    script: async (input) => {
-      if (input.inputs.some((i) => i.text.startsWith('failure')))
-        return { outcome: 'failed', error: secretBody };
-      return null;
-    },
-  });
+  const agents =
+    custom ??
+    new ScriptedAgentAdapter({
+      turns: 1,
+      collaborate: false,
+      script: async (input) => {
+        if (input.inputs.some((i) => i.text.startsWith('failure')))
+          return { outcome: 'failed', error: secretBody };
+        return null;
+      },
+    });
   const boot = () =>
     startCorralServer({
       workspace: root,
+      ...(meetingBudget ? { meetingBudget } : {}),
       worktreeRoot: join(root, 'copies'),
       bootstrapToken: token,
       clock,
@@ -123,6 +131,7 @@ async function fixture() {
     run,
     session,
     opened,
+    clock,
     read,
     get server() {
       return server;
@@ -267,6 +276,209 @@ it('undoes a manual settle to its exact previous state and rejects undo after an
   await s.reopen();
   expect((await undo(beforeRestart.undoRevision!)).body.error.code).toBe('REVISION_CONFLICT');
   expect((await snapshot()).triage.settled).toBe(true);
+});
+
+async function newMeeting(f: Awaited<ReturnType<typeof fixture>>): Promise<string> {
+  const {
+    session: { sessionId },
+  } = await f.ok('/sessions', 'POST', {
+    projectId: 'default',
+    title: 'Meeting',
+    meeting: {
+      version: 1,
+      participants: [
+        { participantId: 'first', name: 'First', prompt: '', modelProfile: 'model-a' },
+        { participantId: 'second', name: 'Second', prompt: '', modelProfile: 'model-b' },
+      ],
+      secretary: { modelProfile: 'model-a' },
+    },
+  });
+  return sessionId;
+}
+
+it.each(['success', 'invalid report', 'failed analysis', 'stop', 'refused', 'budget'])(
+  'signals only the collaborative outcome on %s',
+  async (scenario) => {
+    const gate = new Gate();
+    const f = await fixture(
+      new ScriptedAgentAdapter({
+        turns: 1,
+        collaborate: false,
+        appendNotes: false,
+        script: async () =>
+          scenario === 'failed analysis' ? { outcome: 'failed', error: 'offline' } : null,
+        beforeReply: async (_turn, input) => {
+          if (input.role.prompt.includes('NO_CHANGE') && input.role.name === 'First')
+            await gate.wait();
+        },
+        reply: (turn, input) =>
+          scenario === 'invalid report' && input.role.name === 'Secretary'
+            ? 'unreadable'
+            : simulatedReply(turn, input),
+      }),
+      scenario === 'budget' ? { maxCalls: 2, maxConcurrent: 6 } : undefined,
+    );
+    const sessionId = await newMeeting(f);
+    await f.client().setRunNotificationMode('sound', 0);
+    const start = await f.client().runCompletions();
+    const path = '/sessions/' + sessionId + '/meeting';
+    const navigation = async () =>
+      (await f.ok('/sessions?view=navigation')).find(
+        (s: { sessionId: string }) => s.sessionId === sessionId,
+      );
+    const projectSession = async () =>
+      (await f.ok('/sessions?projectId=default')).find(
+        (s: { sessionId: string }) => s.sessionId === sessionId,
+      );
+    const read = async () => (await f.ok(path)) as import('@corral/contracts').MeetingView;
+    const question = {
+      kind: 'message',
+      commandId: 'joint',
+      mode: 'mock',
+      text: 'Plan',
+      collaboration: 'verify',
+      ...(scenario === 'refused'
+        ? {
+            images: [
+              {
+                kind: 'image_attachment',
+                imageId: 'image_elsewhere',
+                name: 'elsewhere.png',
+                mime: 'image/png',
+                bytes: 3,
+                sha256: 'b'.repeat(64),
+                width: 1,
+                height: 1,
+              },
+            ],
+          }
+        : {}),
+    };
+    const { roundId } = await f.ok(path + '/rounds', 'POST', question);
+    try {
+      if (!['failed analysis', 'refused', 'budget'].includes(scenario)) {
+        await vi.waitFor(async () =>
+          expect(
+            (await read()).rounds[1]?.answers.find((a) => a.participantId === 'second')?.status,
+          ).toBe('answered'),
+        );
+        expect((await f.read(sessionId)).unread).toBe(false);
+        expect((await f.client().runCompletions(start.cursor)).facts).toEqual([]);
+        expect((await navigation()).collaborationStatus).toBe('running');
+        expect.soft(await projectSession()).toMatchObject({ collaborationStatus: 'running' });
+        if (scenario === 'stop') await f.ok(path + '/rounds/' + roundId + '/stop', 'POST', {});
+      }
+    } finally {
+      gate.open();
+    }
+    await vi.waitFor(async () => expect((await read()).rounds.some((r) => r.active)).toBe(false));
+    const final = await f.client().runCompletions(start.cursor);
+    if (scenario === 'stop' || scenario === 'budget') {
+      if (scenario === 'budget')
+        expect((await read()).rounds[1]?.budgetLimit).toEqual({ kind: 'total', limit: 2 });
+      expect(final.facts).toEqual([]);
+      expect((await f.read(sessionId)).unread).toBe(false);
+      expect((await navigation()).collaborationStatus).toBe('cancelled');
+      expect(await projectSession()).toMatchObject({ collaborationStatus: 'cancelled' });
+      await f.reopen();
+      expect((await navigation()).collaborationStatus).toBe('cancelled');
+      return;
+    }
+    const outcome = scenario === 'success' ? 'succeeded' : 'failed';
+    expect.soft((await navigation()).collaborationStatus).toBe(outcome);
+    expect.soft(await projectSession()).toMatchObject({ collaborationStatus: outcome });
+    if (scenario === 'refused') {
+      expect(final.facts).toEqual([{ sessionId, runId: null, roundId, outcome: 'failed' }]);
+      expect(await f.read(sessionId)).toMatchObject({
+        latestRunId: null,
+        latestRoundId: roundId,
+        unread: true,
+      });
+      const ref = { roundId };
+      const marked = await f.client().markSessionOpened(sessionId, ref);
+      expect(marked).toMatchObject({ seenRunId: null, seenRoundId: roundId, unread: false });
+      expect(await f.client().markSessionUnread(sessionId, ref)).toMatchObject({ unread: true });
+      expect(
+        (await f.call('/sessions/' + sessionId + '/opened', 'POST', { throughRoundId: 'another' }))
+          .status,
+      ).toBe(404);
+      expect(
+        (await f.call('/sessions/' + sessionId + '/opened', 'POST', { throughRunId: roundId }))
+          .status,
+      ).toBe(404);
+      expect((await f.client().markSessionOpened(sessionId, ref)).unread).toBe(false);
+    } else {
+      expect(final.facts).toEqual([{ sessionId, runId: expect.any(String), outcome }]);
+      const runId = final.facts[0]!.runId;
+      expect(await f.read(sessionId)).toMatchObject({ latestRunId: runId, unread: true });
+      expect(await f.opened(sessionId, runId)).toMatchObject({ unread: false });
+    }
+    await f.reopen();
+    await f.ok(path + '/rounds', 'POST', question);
+    expect((await f.client().runCompletions(final.cursor)).facts).toEqual([]);
+    expect((await f.read(sessionId)).unread).toBe(false);
+  },
+);
+
+it('keeps a later collaborative failure unread when the last participant in the list failed first', async () => {
+  const normal = new Gate();
+  const participants = new Map([
+    ['first', new Gate()],
+    ['second', new Gate()],
+  ]);
+  const f = await fixture(
+    new ScriptedAgentAdapter({
+      turns: 1,
+      collaborate: false,
+      appendNotes: false,
+      script: async (input) => {
+        if (!input.role.prompt.includes('Analyze independently')) {
+          await normal.wait();
+          return null;
+        }
+        await participants.get(input.role.name.toLowerCase())!.wait();
+        return { outcome: 'failed', error: 'offline' };
+      },
+    }),
+  );
+  const sessionId = await newMeeting(f);
+  const path = '/sessions/' + sessionId + '/meeting';
+  const read = async () => ((await f.ok(path)) as import('@corral/contracts').MeetingView).rounds;
+  const post = async (commandId: string, extra: object) =>
+    f.ok(path + '/rounds', 'POST', {
+      kind: 'message',
+      commandId,
+      mode: 'mock',
+      text: 'Question',
+      ...extra,
+    });
+  try {
+    await f.client().setRunNotificationMode('sound', 0);
+    await post('first_msg', { mentions: ['first'] });
+    await vi.waitFor(() => expect(normal.waiting).toBe(1));
+    f.clock.advance(1000);
+    await post('joint', { collaboration: 'verify' });
+    const [last, first] = (await read())[1]!.answers;
+    participants.get(first!.participantId)!.open();
+    await vi.waitFor(async () => expect((await read())[1]?.answers[1]?.status).toBe('failed'));
+    f.clock.advance(1000);
+    normal.open();
+    await vi.waitFor(async () => expect((await read())[0]?.answers[0]?.status).toBe('answered'));
+    const id = (await read())[0]!.answers[0]!.runId;
+    expect((await f.opened(sessionId, id)).unread).toBe(false);
+    const { cursor } = await f.client().runCompletions();
+    f.clock.advance(1000);
+    participants.get(last!.participantId)!.open();
+    await vi.waitFor(async () => expect((await read()).some((r) => r.active)).toBe(false));
+    expect(await f.read(sessionId)).toMatchObject({ latestRunId: last!.runId, unread: true });
+    expect((await f.client().runCompletions(cursor)).facts).toEqual([
+      { sessionId, runId: last!.runId, outcome: 'failed' },
+    ]);
+    expect((await f.opened(sessionId, last!.runId)).unread).toBe(false);
+  } finally {
+    normal.open();
+    for (const gate of participants.values()) gate.open();
+  }
 });
 
 it('gives web and desktop one private fact per success or failure and suppresses initial, disabled and repeated notifications', async () => {

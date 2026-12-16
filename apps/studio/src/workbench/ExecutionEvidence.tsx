@@ -28,7 +28,7 @@ export function ExecutionEvidence({
   session: RunSessionStore;
   sessionId: string;
   executionId: string;
-  onOpenArtifact(artifactVersionId: string): void;
+  onOpenArtifact?(artifactVersionId: string): void;
 }) {
   const t = useTranslations('RunPage');
   const inset = useSize().variant === 'compact' ? '-ml-2' : '-ml-3';
@@ -66,7 +66,7 @@ export function ExecutionEvidence({
       check.report.owner.executionId === executionId,
   );
   const results = Object.values(artifacts ?? {}).filter(
-    (artifact) => artifact.authorExecutionId === executionId,
+    (artifact) => onOpenArtifact && artifact.authorExecutionId === executionId,
   );
   if (!runId || (!files.length && !checks.length && !results.length)) return null;
   return (
@@ -123,7 +123,7 @@ export function ExecutionEvidence({
                 <Button
                   variant="ghost"
                   className={inset}
-                  onClick={() => onOpenArtifact(artifact.artifactVersionId)}
+                  onClick={() => onOpenArtifact?.(artifact.artifactVersionId)}
                 >
                   {artifact.name} · v{artifact.version}
                 </Button>

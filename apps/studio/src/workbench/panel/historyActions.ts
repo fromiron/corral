@@ -1,4 +1,4 @@
-import { type HistoryState, type RouterHistory, useRouter } from '@tanstack/react-router';
+import { useRouter } from '@tanstack/react-router';
 import { useEffect } from 'react';
 
 // How each history entry was reached (push, replace, Back, Forward, a jump), recorded for the
@@ -43,22 +43,6 @@ export function useRecordHistoryActions() {
 /** How the entry with this key was last reached; null for the first one loaded. */
 export function historyActionOf(history: object, key: string): HistoryActionType | null {
   return recorded.get(history)?.get(key) ?? null;
-}
-
-export function sessionTabLink(sessionId: string, desktop: boolean) {
-  const state: HistoryState & { sessionTab: string } = { sessionTab: sessionId };
-  return {
-    to: '/sessions/$sessionId' as const,
-    params: { sessionId },
-    ...(desktop ? { state } : {}),
-  };
-}
-
-export function openedFromSessionTab(history: RouterHistory, sessionId: string) {
-  const state = history?.location?.state;
-  if (!state || !('sessionTab' in state) || state.sessionTab !== sessionId) return false;
-  const key = entryKey(state);
-  return key !== null && historyActionOf(history, key) === 'PUSH';
 }
 
 /** Back, Forward or a jump: the entry was travelled to, whatever it carries. */

@@ -36,6 +36,14 @@
         }
       ]
     },
+    "seenRoundId": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+    },
+    "latestRoundId": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+    },
     "unread": {
       "type": "boolean"
     }

@@ -202,15 +202,27 @@ export function notificationTarget(value: unknown): {
   kind: string;
   sessionId: string;
   runId: string | null;
+  roundId?: string;
   terminalId?: string;
 } | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  if (Object.keys(value).some((key) => !['kind', 'sessionId', 'runId', 'terminalId'].includes(key)))
+  if (
+    Object.keys(value).some(
+      (key) => !['kind', 'sessionId', 'runId', 'terminalId', 'roundId'].includes(key),
+    )
+  )
     return null;
-  const { kind, sessionId, runId, terminalId } = value as Record<string, unknown>;
+  const { kind, sessionId, runId, terminalId, roundId } = value as Record<string, unknown>;
   const identifier = (id: unknown): id is string =>
     typeof id === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(id);
   if (!identifier(sessionId) || typeof kind !== 'string') return null;
+  if (Object.hasOwn(value, 'roundId'))
+    return kind === 'completion' &&
+      runId === null &&
+      identifier(roundId) &&
+      !Object.hasOwn(value, 'terminalId')
+      ? { kind, sessionId, runId, roundId }
+      : null;
   if (kind === 'uncertain_terminal')
     return runId === null && identifier(terminalId) ? { kind, sessionId, runId, terminalId } : null;
   if (Object.hasOwn(value, 'terminalId')) return null;

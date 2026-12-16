@@ -418,9 +418,10 @@ const pinned = {
 const remoteMoved = 'The PR changed on GitHub. Fetch the latest PR commits before deciding.';
 
 it('says the PR moved on GitHub, once in the bar, when the worktree still holds the pinned head', async () => {
+  const fetchLatest = vi.fn(async () => {});
   services(
     briefView({
-      overallProvenance: stale(HEAD, HEAD),
+      overallProvenance: { ...stale(HEAD, HEAD), sourceKind: 'pr_review' },
       reviewComparison: {
         origin: pinned,
         workingTree: HEAD,
@@ -434,8 +435,14 @@ it('says the PR moved on GitHub, once in the bar, when the worktree still holds 
     }),
   );
   const review = { ...session, reviewPrOrigin: pinned } as WorkSession;
-  const { container } = await render(<ProofBriefPanel session={review} />);
+  const { container } = await render(
+    <ProofBriefPanel session={review} prRefresh={{ fetching: false, fetchLatest }} />,
+  );
   await settle();
+  const guide = container.querySelector('[data-testid="brief-review-guide"]');
+  expect(button(guide, 'Generate review guide')).toBeUndefined();
+  await click(button(guide, 'Fetch latest PR commits'));
+  expect(fetchLatest).toHaveBeenCalledOnce();
   expect(textOf(bar(container)?.querySelector('[data-testid="brief-stale-warning"]'))).toBe(
     remoteMoved,
   );
@@ -447,7 +454,7 @@ it('says the PR moved on GitHub, once in the bar, when the worktree still holds 
 it('keeps the recorded-and-current sentence when the worktree differs from the pinned head', async () => {
   services(
     briefView({
-      overallProvenance: stale(OLDER, HEAD),
+      overallProvenance: { ...stale(OLDER, HEAD), sourceKind: 'pr_review' },
       reviewComparison: { origin: pinned, workingTree: OLDER, remote: null },
     }),
   );
@@ -458,4 +465,25 @@ it('keeps the recorded-and-current sentence when the worktree differs from the p
     `Stale evidence. Recorded on ${OLDER.slice(0, 7)}; the target is now ${HEAD.slice(0, 7)}`,
   );
   expect(textOf(container)).not.toContain(remoteMoved);
+  const guide = container.querySelector('[data-testid="brief-review-guide"]');
+  expect(button(guide, 'Generate review guide')).toBeUndefined();
+  expect(guide?.querySelector('a')?.getAttribute('href')).toContain('scope=session');
+});
+
+it('does not ask to fetch the PR for an old check if the comparison has not moved', async () => {
+  services(
+    briefView({
+      overallProvenance: stale(OLDER, HEAD),
+      reviewComparison: { origin: pinned, workingTree: HEAD, remote: null },
+    }),
+  );
+  const { container } = await render(
+    <ProofBriefPanel session={{ ...session, reviewPrOrigin: pinned }} />,
+  );
+  await settle();
+  expect(textOf(container)).not.toContain(remoteMoved);
+  expect(textOf(bar(container)?.querySelector('[data-testid="brief-stale-warning"]'))).toContain(
+    'Stale evidence',
+  );
+  expect(button(container, 'Generate review guide')).toBeDefined();
 });

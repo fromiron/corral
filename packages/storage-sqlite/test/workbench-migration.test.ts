@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { VerificationReport } from '@corral/contracts';
 import Database from 'better-sqlite3';
 import { expect, it } from 'vitest';
-import { MIGRATIONS, openDatabase, recordSessionTriageActivity } from '../src/index.ts';
+import { MIGRATIONS, migrate, openDatabase, recordSessionTriageActivity } from '../src/index.ts';
 
 it('upgrades legacy copy ownership without losing uncertain reservations or its rollback backup', () => {
   const directory = mkdtempSync(join(tmpdir(), 'corral-workbench-migration-'));
@@ -229,5 +229,42 @@ it('drops the output expiry from stored check reports, whose output is kept', ()
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it('preserves the stored guide across upgrade and keeps independent languages and ranges', () => {
+  const db = new Database(':memory:');
+  try {
+    const prior = MIGRATIONS.findIndex((step) => step.name === '0102_acp_meeting_sessions') + 1;
+    for (const step of MIGRATIONS.slice(0, prior)) {
+      db.exec(step.sql);
+      step.data?.(db);
+    }
+    db.pragma(`user_version = ${prior}`);
+    db.exec(`
+      INSERT INTO work_sessions
+        (id, project_id, corral_id, title, objective, pinned, revision, created_at, updated_at, entries_json)
+        VALUES ('session_one', 'default', NULL, 'Example', '', 0, 1, 'x', 'x', '[]');
+      INSERT INTO proof_review_guides(session_id, guide_json)
+        VALUES ('session_one', '{"guideId":"old"}');
+    `);
+    migrate(db);
+    const save = db.prepare(
+      "INSERT INTO proof_review_guides(session_id, scope_kind, locale, guide_json) VALUES ('session_one',?,?,?)",
+    );
+    save.run('session', 'ko', '{"guideId":"ko"}');
+    save.run('since_read', 'en', '{"guideId":"delta"}');
+    expect(
+      db
+        .prepare(
+          "SELECT guide_json FROM proof_review_guides WHERE session_id='session_one' AND scope_kind='session' AND locale='en'",
+        )
+        .pluck()
+        .get(),
+    ).toBe('{"guideId":"old"}');
+    db.exec("DELETE FROM work_sessions WHERE id='session_one'");
+    expect(db.prepare('SELECT count(*) FROM proof_review_guides').pluck().get()).toBe(0);
+  } finally {
+    db.close();
   }
 });

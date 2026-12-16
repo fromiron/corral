@@ -108,34 +108,6 @@ function crumbWidth(crumb: HTMLElement, room: PathRoom) {
   return limit > 0 ? Math.min(chrome + text, limit) : chrome + text;
 }
 
-function tabsWidth(node: HTMLElement, room: PathRoom) {
-  const active = node.querySelector<HTMLElement>('[data-crumb="current"]');
-  const nav = node.querySelector<HTMLElement>('nav');
-  const full = (nav?.scrollWidth ?? node.offsetWidth) + 32;
-  const minimum = active ? crumbWidth(active, room) + 120 : 180;
-  return Math.min(full, minimum);
-}
-
-function singleTabWidth(node: HTMLElement, room: PathRoom) {
-  const nav = node.querySelector<HTMLElement>('nav');
-  const group = node.querySelector<HTMLElement>('[data-project-group], [data-tab-recent]');
-  const trailing = node.querySelector<HTMLElement>('[data-tab-trailing]');
-  const current = node.querySelector<HTMLElement>('[data-crumb="current"]');
-  if (!nav || !current || !group || !trailing) return node.offsetWidth;
-  const style = getComputedStyle(nav);
-  const spacing =
-    Number.parseFloat(style.paddingLeft) +
-    Number.parseFloat(style.paddingRight) +
-    Number.parseFloat(style.columnGap);
-  return (
-    group.offsetWidth -
-    current.offsetWidth +
-    crumbWidth(current, room) +
-    trailing.offsetWidth +
-    spacing
-  );
-}
-
 function rowWidth(items: readonly number[], gap: number) {
   return items.reduce((total, width) => total + width, 0) + gap * Math.max(0, items.length - 1);
 }
@@ -166,18 +138,11 @@ export function measureTopbar(bar: HTMLElement, layout: TopbarLayout): number {
     );
   }
   const widths = boxes(bar).map((child) => {
-    if (child.hasAttribute('data-topbar-tabs')) return tabsWidth(child, layout.path);
     if (child.dataset.topbarPart !== 'path') return child.offsetWidth;
     const pathGap = Number.parseFloat(getComputedStyle(child).columnGap) || 0;
     return rowWidth(
       boxes(child).map((item) =>
-        item.hasAttribute('data-topbar-tabs')
-          ? tabsWidth(item, layout.path)
-          : item.hasAttribute('data-topbar-single-tab')
-            ? singleTabWidth(item, layout.path)
-            : item.dataset.crumb
-              ? crumbWidth(item, layout.path)
-              : item.offsetWidth,
+        item.dataset.crumb ? crumbWidth(item, layout.path) : item.offsetWidth,
       ),
       pathGap,
     );

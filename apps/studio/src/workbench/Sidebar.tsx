@@ -11,6 +11,7 @@ import {
   Dialog,
   DialogContent,
   DialogTitle,
+  focusRingInset,
   fontWeights,
   Sidebar as KitSidebar,
   Menu,
@@ -109,7 +110,7 @@ import { SidebarConversationActions } from './SidebarConversationActions.tsx';
 import { useSidebarProjects } from './SidebarProjects.tsx';
 import { archiveListScope, useSessionArchive } from './sessionArchive.ts';
 import { sessionLiveStates, sessionRunOpen, uncertainSessionTerminal } from './sessionList.ts';
-import { projectSessions, SIDEBAR_COLLAPSED } from './sessionOrder.ts';
+import { PINNED_SECTION, projectSessions, SIDEBAR_COLLAPSED } from './sessionOrder.ts';
 import {
   useRunNotifications,
   useSessionSettleReceipts,
@@ -150,7 +151,17 @@ export function useCorralSidebar() {
       const row = rows.get(session.sessionId);
       if (!row || row.revision !== session.revision) return session;
       const readState = replaceEqualDeep(session.readState, row.readState);
-      return readState === session.readState ? session : { ...session, readState };
+      if (
+        readState === session.readState &&
+        row.collaborationStatus === session.collaborationStatus
+      )
+        return session;
+      const { collaborationStatus: _previous, ...rest } = session;
+      return {
+        ...rest,
+        readState,
+        ...(row.collaborationStatus ? { collaborationStatus: row.collaborationStatus } : {}),
+      };
     });
     return updated.some((session, index) => session !== sessions[index]) ? updated : sessions;
   }, [sessions, generation, summary]);
@@ -324,6 +335,7 @@ export function sidebarRowHeights(compact: boolean) {
     ? { project: 28, session: 36, empty: 24 }
     : { project: 32, session: 44, empty: 28 };
 }
+const PROJECTS_HEADER_HEIGHT = 40;
 const SESSION_ROW = { default: 'h-11', compact: 'h-9' } as const;
 const UNDO_GUTTER = { '--row-gutter': '6rem', '--row-gutter-hover': '6rem' } as CSSProperties;
 
@@ -352,6 +364,7 @@ const SessionRow = memo(function SessionRow({
   tabStop,
   nested,
   age,
+  origin,
   presence,
   working,
   waiting,
@@ -367,6 +380,7 @@ const SessionRow = memo(function SessionRow({
   tabStop: boolean;
   nested: boolean;
   age: string;
+  origin: string | undefined;
   presence: Presence | undefined;
   working: boolean;
   waiting: boolean;
@@ -425,7 +439,11 @@ const SessionRow = memo(function SessionRow({
           </span>
           <span
             data-session-line="state"
-            className={cn(size.type.caption, 'truncate text-muted-foreground')}
+            className={cn(
+              size.type.caption,
+              'truncate text-muted-foreground',
+              origin && 'flex items-center',
+            )}
           >
             {/* The state is the kit mark and its name, never words: the
                                     body says it (docs/specs/features/presence.md). The slot
@@ -443,12 +461,16 @@ const SessionRow = memo(function SessionRow({
               )}
             </span>
             {terminal ? `${ts('terminalNeedsAttention')} · ` : null}
-            {age}
+            {origin ? (
+              <span className="min-w-0 truncate" title={origin}>
+                {origin}
+              </span>
+            ) : null}
+            {origin ? <span className="shrink-0 whitespace-pre">{` · ${age}`}</span> : age}
           </span>
           {!seen ? <span className="sr-only">{ts('unread')}</span> : null}
           {retained ? <span className="sr-only">{ts('settledStatus')}</span> : null}
         </span>
-        {session.pinned ? <Pin size={12} className="mt-1 shrink-0 text-muted-foreground" /> : null}
       </SidebarMenuSubButton>
       {signalActions(session, working)}
       <Menu open={menuOpen} onOpenChange={(open) => setOpenMenu(open ? session.sessionId : null)}>
@@ -546,9 +568,11 @@ export const Sidebar = memo(function Sidebar({
     [model.sessions, receipts],
   );
   const activeSessionId = sessionIdInPath(path);
-  const rows = useMemo(() => {
+  const pinsFolded = collapsed?.[PINNED_SECTION] === true;
+  const { rows, hasPins } = useMemo(() => {
     const result: (
       | { kind: 'project'; project: ProjectSummary }
+      | { kind: 'heading' }
       | { kind: 'session'; session: ListedSession; depth: number }
       | { kind: 'empty'; id: string; settled: number }
     )[] = [];
@@ -556,29 +580,36 @@ export const Sidebar = memo(function Sidebar({
     for (const session of currentSessions)
       if (session.triage?.settled)
         settled.set(session.projectId, (settled.get(session.projectId) ?? 0) + 1);
-    for (const { project, sessions } of projectSessions(
+    const { pinned, folders } = projectSessions(
       model.projects,
       currentSessions,
       (s) =>
         receipts?.get(s.sessionId)?.undoRevision === s.revision || activeSessionId === s.sessionId,
-    )) {
+    );
+    if (pinned.length) {
+      if (!pinsFolded)
+        for (const { session, depth } of pinned) result.push({ kind: 'session', session, depth });
+      result.push({ kind: 'heading' });
+    }
+    for (const { project, sessions, hasPins } of folders) {
       result.push({ kind: 'project', project });
       if (collapsed?.[project.projectId] === true) continue;
       for (const { session, depth } of sessions) result.push({ kind: 'session', session, depth });
-      if (!sessions.length)
+      if (!sessions.length && !hasPins)
         result.push({
           kind: 'empty',
           id: project.projectId,
           settled: settled.get(project.projectId) ?? 0,
         });
     }
-    return result;
-  }, [model.projects, currentSessions, collapsed, receipts, activeSessionId]);
+    return { rows: result, hasPins: pinned.length > 0 };
+  }, [model.projects, currentSessions, collapsed, receipts, activeSessionId, pinsFolded]);
   const virtual = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scroll.current,
     estimateSize: (index) => {
       const row = rows[index];
+      if (row?.kind === 'heading') return PROJECTS_HEADER_HEIGHT;
       if (row?.kind === 'project') return projectHeight ?? heights.project;
       return heights[row?.kind ?? 'session'];
     },
@@ -591,7 +622,9 @@ export const Sidebar = memo(function Sidebar({
           ? row.session.sessionId
           : row?.kind === 'project'
             ? row.project.projectId
-            : `empty:${index}`;
+            : row?.kind === 'heading'
+              ? 'projects:heading'
+              : `empty:${index}`;
       },
       [rows],
     ),
@@ -675,7 +708,10 @@ export const Sidebar = memo(function Sidebar({
           last: index,
         });
       const group = groups.at(-1);
-      if (!group) continue;
+      if (!group || row.kind === 'heading') {
+        offset += row.kind === 'heading' ? PROJECTS_HEADER_HEIGHT : heights.session;
+        continue;
+      }
       const measured = useMeasured ? measurements[index] : undefined;
       const size = measured?.size ?? heights[row.kind];
       if (row.kind === 'project') {
@@ -822,6 +858,73 @@ export const Sidebar = memo(function Sidebar({
   const word = 'shrink-0 whitespace-nowrap text-muted-foreground';
   const newShortcut = shortcutLabel('session.new');
   const conversationProject = path === '/compare' ? settingsNavigation.projectId : model.current;
+  const projectsById = useMemo(
+    () => new Map(model.projects.map((project) => [project.projectId, project])),
+    [model.projects],
+  );
+  const projectsHeader = (
+    <>
+      <SidebarGroupLabel>{tw('sidebarProjects')}</SidebarGroupLabel>
+      <Tooltip escapeThrough content={shell('newProject')}>
+        <SidebarGroupAction
+          aria-label={shell('newProject')}
+          render={<Link to="/projects" hash="new-project" />}
+        >
+          <Plus />
+        </SidebarGroupAction>
+      </Tooltip>
+    </>
+  );
+  const renderSession = (
+    item: (typeof virtualItems)[number],
+    row: Extract<(typeof rows)[number], { kind: 'session' }>,
+    position: CSSProperties,
+  ) => {
+    const session = row.session;
+    const active = item.index === activeIndex;
+    const live = livePresence.get(session.sessionId)?.presence;
+    const presence = shownPresence.get(session.sessionId) ?? live;
+    const working = Boolean(live && sessionRunOpen(live));
+    const terminal = uncertainSessionTerminal(session.sessionId, model.terminalAttention);
+    const retained = receipts?.get(session.sessionId)?.undoRevision === session.revision;
+    return (
+      <SidebarMenuSubItem
+        key={item.key}
+        data-sidebar-index={item.index}
+        data-session-row={session.sessionId}
+        data-session-group={presence ? sessionGroupOf(presence, Boolean(terminal)) : undefined}
+        data-session-kind={session.meeting ? 'meeting' : 'session'}
+        style={position}
+        onKeyDownCapture={(event) =>
+          returnFocusOnClose(event, openMenu === session.sessionId, '[data-session-menu]', () =>
+            setOpenMenu(null),
+          )
+        }
+      >
+        <SessionRow
+          session={session}
+          active={active}
+          tabStop={item.index === sessionTabIndex}
+          nested={Boolean(session.parentSessionId)}
+          age={ago(session.updatedAt)}
+          origin={
+            session.pinned
+              ? projectName(projectsById.get(session.projectId), tp('defaultName'))
+              : undefined
+          }
+          presence={presence}
+          working={working}
+          waiting={model.waiting.includes(session.sessionId)}
+          terminal={terminal}
+          retained={retained}
+          menuOpen={openMenu === session.sessionId}
+          contextOpen={contextOpen && contextSession?.sessionId === session.sessionId}
+          setOpenMenu={setOpenMenu}
+          signalActions={signalActions}
+        />
+      </SidebarMenuSubItem>
+    );
+  };
   const newConversation = (
     <SidebarMenuButton
       icon={SquarePen}
@@ -991,15 +1094,21 @@ export const Sidebar = memo(function Sidebar({
             </SidebarMenu>
           </SidebarGroup>
           <SidebarGroup {...projectActions.drop}>
-            <SidebarGroupLabel>{tw('sidebarProjects')}</SidebarGroupLabel>
-            <Tooltip escapeThrough content={shell('newProject')}>
-              <SidebarGroupAction
-                aria-label={shell('newProject')}
-                render={<Link to="/projects" hash="new-project" />}
+            {hasPins ? (
+              <SidebarGroupLabel
+                render={<button type="button" />}
+                aria-label={tw('sidebarPinned')}
+                aria-expanded={!pinsFolded}
+                className={cn('w-full cursor-pointer border-t border-border/50', focusRingInset)}
+                onClick={() => setCollapsed({ ...collapsed, [PINNED_SECTION]: !pinsFolded })}
               >
-                <Plus />
-              </SidebarGroupAction>
-            </Tooltip>
+                <Pin className="size-3.5" />
+                {tw('sidebarPinned')}
+                <ChevronDown className={cn('ml-auto size-3.5', pinsFolded && '-rotate-90')} />
+              </SidebarGroupLabel>
+            ) : (
+              projectsHeader
+            )}
             {/* Whole-list navigation must include rows the virtualizer has not mounted. */}
             <ContextMenu open={contextOpen} onOpenChange={setContextOpen}>
               <ContextMenuTrigger
@@ -1056,7 +1165,8 @@ export const Sidebar = memo(function Sidebar({
                   if (event.key === 'Home') index = 0;
                   if (event.key === 'End') index = rows.length - 1;
                   const step = event.key === 'ArrowUp' || event.key === 'End' ? -1 : 1;
-                  while (rows[index]?.kind === 'empty') index += step;
+                  while (rows[index]?.kind === 'empty' || rows[index]?.kind === 'heading')
+                    index += step;
                   if (!rows[index]) return;
                   event.preventDefault();
                   event.stopPropagation();
@@ -1068,6 +1178,32 @@ export const Sidebar = memo(function Sidebar({
                   );
                 }}
               >
+                {hasPins &&
+                  virtualItems.map((item) => {
+                    const row = rows[item.index];
+                    const position: CSSProperties = {
+                      position: 'absolute',
+                      top: item.start - scrollMargin,
+                      left: 0,
+                      right: 0,
+                      height: item.size,
+                    };
+                    if (row?.kind === 'heading')
+                      return (
+                        <li
+                          key={item.key}
+                          style={position}
+                          className="border-t border-border/50 pt-2 [&_[data-sidebar=group-action]]:right-1.5"
+                        >
+                          {projectsHeader}
+                        </li>
+                      );
+                    if (row?.kind !== 'session' || !row.session.pinned) return null;
+                    return renderSession(item, row, {
+                      ...position,
+                      left: `calc(var(--spacing) * ${row.depth * 3})`,
+                    });
+                  })}
                 {[...visibleGroups].map(([group, items]) => {
                   const project = group.project;
                   const name = projectName(project, tp('defaultName'));
@@ -1147,7 +1283,7 @@ export const Sidebar = memo(function Sidebar({
                       >
                         {items.map((item) => {
                           const row = rows[item.index];
-                          if (!row || row.kind === 'project') return null;
+                          if (!row || row.kind === 'project' || row.kind === 'heading') return null;
                           const position = {
                             position: 'absolute' as const,
                             top: item.start - scrollMargin - group.start - group.projectSize,
@@ -1184,56 +1320,7 @@ export const Sidebar = memo(function Sidebar({
                                 )}
                               </li>
                             );
-                          const session = row.session;
-                          const active = item.index === activeIndex;
-                          const live = livePresence.get(session.sessionId)?.presence;
-                          const presence = shownPresence.get(session.sessionId) ?? live;
-                          const working = Boolean(live && sessionRunOpen(live));
-                          const terminal = uncertainSessionTerminal(
-                            session.sessionId,
-                            model.terminalAttention,
-                          );
-                          const retained =
-                            receipts?.get(session.sessionId)?.undoRevision === session.revision;
-                          return (
-                            <SidebarMenuSubItem
-                              key={item.key}
-                              data-sidebar-index={item.index}
-                              data-session-row={session.sessionId}
-                              data-session-group={
-                                presence ? sessionGroupOf(presence, Boolean(terminal)) : undefined
-                              }
-                              data-session-kind={session.meeting ? 'meeting' : 'session'}
-                              style={position}
-                              onKeyDownCapture={(event) =>
-                                returnFocusOnClose(
-                                  event,
-                                  openMenu === session.sessionId,
-                                  '[data-session-menu]',
-                                  () => setOpenMenu(null),
-                                )
-                              }
-                            >
-                              <SessionRow
-                                session={session}
-                                active={active}
-                                tabStop={item.index === sessionTabIndex}
-                                nested={row.depth > 0}
-                                age={ago(session.updatedAt)}
-                                presence={presence}
-                                working={working}
-                                waiting={model.waiting.includes(session.sessionId)}
-                                terminal={terminal}
-                                retained={retained}
-                                menuOpen={openMenu === session.sessionId}
-                                contextOpen={
-                                  contextOpen && contextSession?.sessionId === session.sessionId
-                                }
-                                setOpenMenu={setOpenMenu}
-                                signalActions={signalActions}
-                              />
-                            </SidebarMenuSubItem>
-                          );
+                          return renderSession(item, row, position);
                         })}
                       </SidebarMenuSub>
                     </SidebarMenuItem>

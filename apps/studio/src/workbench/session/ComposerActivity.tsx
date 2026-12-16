@@ -16,6 +16,7 @@ import { useTranslations } from 'use-intl';
 import { useSessionMissing } from '../../sessionConnection.ts';
 import { CenteredEmptyContext } from '../centeredEmpty.ts';
 import type { SteerTarget } from '../composerIntent.ts';
+import { useChatRunLabelRef } from '../shownRunView.ts';
 import {
   ActivityAnnouncements,
   ActivityContext,
@@ -490,9 +491,21 @@ export function ComposerActivity({
     (stop ? { glyph: 'running' as const, tone: 'neutral' as const, text: t('bar') } : null);
   const visible = !!(notice || shownLine || model?.runId);
   const matched = !response || response.runId === ownActive?.runId;
+  const barLine: ActivityBarLine | null =
+    notice && matched
+      ? {
+          glyph: said?.glyph ?? 'failed',
+          tone: 'warning',
+          warning: true,
+          ...(said?.state ? { state: said.state } : {}),
+          text: notice,
+          ...(said?.action ? { action: said.action } : {}),
+        }
+      : shownLine;
+  const barRef = useChatRunLabelRef(anchor, input.visible, barLine?.state?.target);
   return (
     <div
-      ref={anchor}
+      ref={barRef}
       data-testid="activity-bar"
       data-run={run ? run.presence.kind : 'none'}
       data-live={run?.live ? '' : undefined}
@@ -506,18 +519,7 @@ export function ComposerActivity({
       }
     >
       <ActivityBar
-        line={
-          notice && matched
-            ? {
-                glyph: said?.glyph ?? 'failed',
-                tone: 'warning',
-                warning: true,
-                ...(said?.state ? { state: said.state } : {}),
-                text: notice,
-                ...(said?.action ? { action: said.action } : {}),
-              }
-            : shownLine
-        }
+        line={barLine}
         keepLine={!runNumber && !centeredEmpty && !unsent}
         leading={
           shownId && number && onViewRun ? (

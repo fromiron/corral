@@ -103,6 +103,7 @@ import {
   sessionLiveStates,
   uncertainSessionTerminal,
 } from '../../workbench/sessionList.ts';
+import { useProjectMeetings } from '../../workbench/useConversationSignals.ts';
 import { useModelProfiles } from '../../workbench/useModels.ts';
 import { useSessionAge } from '../../workbench/useSessionAge.ts';
 import { useSettledPresence } from '../../workbench/useSettledPresence.ts';
@@ -1120,8 +1121,8 @@ const START_COLLAPSED: readonly SessionGroupId[] = ['cancelled', 'empty', 'settl
 function SessionList({
   projectId,
   folder,
-  sessions,
-  runs,
+  sessions: loadedSessions,
+  runs: loadedRuns,
   inbox,
   showArchived,
   onShowArchived,
@@ -1136,6 +1137,7 @@ function SessionList({
   onShowArchived: (shown: boolean) => void;
   startSlot: ((box: HTMLElement | null) => void) | null;
 }) {
+  const { sessions, runs } = useProjectMeetings(loadedSessions, loadedRuns);
   const t = useTranslations('Sessions');
   const replay = useTranslations('ReplayArchive');
   const tp = useTranslations('Projects');

@@ -263,12 +263,6 @@ export async function createStudioServices(): Promise<StudioServices> {
     // a saved Corral lends its roles to the conversation lead.
     corral: (corralId) => repository.get(corralId),
   });
-  const { workspaces, sessionReads } = createDemoWorkspaces(
-    workspace,
-    repository,
-    transport,
-    systemClock,
-  );
   const meetings = new MeetingService({
     random: Math.random,
     repository,
@@ -276,6 +270,13 @@ export async function createStudioServices(): Promise<StudioServices> {
     clock: systemClock,
     newRoundId: () => `round_${crypto.randomUUID().replaceAll('-', '').slice(0, 16)}`,
   });
+  const { workspaces, sessionReads } = createDemoWorkspaces(
+    workspace,
+    repository,
+    transport,
+    systemClock,
+    (id) => meetings.collaborationStatus(id),
+  );
   const meetingDecisions = new MeetingDecisionsService({
     repository,
     clock: systemClock,

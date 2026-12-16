@@ -259,14 +259,16 @@ function conversationLinks(container: HTMLElement) {
   return [...container.querySelectorAll<HTMLAnchorElement>('a[href^="/sessions/"]')];
 }
 
-it('keeps 500 conversations virtualized under their project and puts pinned conversations first', async () => {
+it('virtualizes 500 conversations with pins above projects', async () => {
   const container = await mount();
   const links = conversationLinks(container);
   expect(links.length).toBeGreaterThan(0);
   expect(links.length).toBeLessThan(30);
   expect(links[0]?.getAttribute('href')).toBe('/sessions/session_123');
   expect(links[1]?.getAttribute('href')).toBe('/sessions/session_0');
-  const submenu = links[0]?.closest('[data-sidebar="menu-sub"]');
+  expect(links[0]?.textContent).toContain('Alpha ·');
+  expect(links[0]?.closest('[data-sidebar="menu-sub"]')).toBeNull();
+  const submenu = links[1]?.closest('[data-sidebar="menu-sub"]');
   expect(submenu?.tagName).toBe('UL');
   expect(
     submenu
@@ -274,6 +276,27 @@ it('keeps 500 conversations virtualized under their project and puts pinned conv
       ?.querySelector('a[href="/projects/alpha"]')
       ?.getAttribute('href'),
   ).toBe('/projects/alpha');
+});
+
+it('folds pins independently and returns the last pin to its folder', async () => {
+  const items = [sessions[123]!, { ...sessions[499]!, pinned: true }];
+  const container = await mount({ sessions: items });
+  const toggle = container.querySelector<HTMLButtonElement>('button[aria-label="Pinned"]');
+  expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+  expect(conversationLinks(container).map((link) => link.getAttribute('href'))).toEqual([
+    '/sessions/session_123',
+    '/sessions/session_499',
+  ]);
+  expect(conversationLinks(container)[1]?.textContent).toContain('Beta ·');
+  expect(container.textContent).not.toContain(messages.Workbench.noSessions);
+  await act(async () => toggle?.click());
+  expect(conversationLinks(container)).toHaveLength(0);
+  expect(container.querySelectorAll('a[data-project-row]')).toHaveLength(2);
+  await redraw({ sessions: items.map((item) => ({ ...item, pinned: false })) });
+  expect(container.querySelector('button[aria-label="Pinned"]')).toBeNull();
+  expect(container.querySelectorAll('[data-sidebar="menu-sub"] [data-session-row]')).toHaveLength(
+    2,
+  );
 });
 
 it('moves End to an unmounted conversation in the last project and Home back to the first', async () => {
@@ -297,7 +320,7 @@ it('moves End to an unmounted conversation in the last project and Home back to 
     );
   });
   await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
-  expect(document.activeElement?.getAttribute('href')).toBe('/projects/alpha');
+  expect(document.activeElement?.getAttribute('href')).toBe('/sessions/session_123');
 });
 
 it('keeps list navigation away from conversation actions and opens their menu with ArrowDown', async () => {
@@ -442,9 +465,10 @@ it('opens the palette in session search from the read-only field, carrying the t
 });
 
 it('marks a meeting with its own icon and keeps the active row menu visible', async () => {
-  fixture.pathname = '/sessions/session_0';
+  fixture.pathname = '/sessions/session_1';
   const meeting = {
     ...(sessions[1] as WorkSession),
+    pinned: true,
     meeting: { config: { version: 1, participants: [], secretary: { modelProfile: 'm' } } },
   } as unknown as WorkSession;
   const container = await mount({
@@ -453,9 +477,11 @@ it('marks a meeting with its own icon and keeps the active row menu visible', as
   const icon = (id: string) =>
     container.querySelector(`a[href="/sessions/${id}"] svg`)?.getAttribute('class') ?? '';
   expect(icon('session_1')).not.toBe(icon('session_0'));
+  expect(conversationLinks(container)[0]?.getAttribute('href')).toBe('/sessions/session_1');
+  expect(conversationLinks(container)[0]?.textContent).toContain('Alpha ·');
   const action = (title: string) =>
     container.querySelector(`button[aria-label="Actions for ${title}"]`);
-  expect(action('Conversation 0')?.hasAttribute('data-show-on-hover')).toBe(false);
+  expect(action('Conversation 1')?.hasAttribute('data-show-on-hover')).toBe(false);
   expect(action('Pinned conversation')?.hasAttribute('data-show-on-hover')).toBe(true);
 });
 
@@ -844,15 +870,19 @@ it.each([
     expect(item?.style.height).toBe(`${heights.session}px`);
     // The row is drawn at the height the list positions it by.
     expect(row?.className).toContain(density === 'compact' ? 'h-9' : 'h-11');
-    const rows = [...container.querySelectorAll<HTMLElement>('[data-sidebar="menu-sub-item"]')];
+    const rows = [
+      ...container.querySelectorAll<HTMLElement>(
+        '[data-sidebar="menu-sub"] [data-sidebar="menu-sub-item"]',
+      ),
+    ];
     const tops = rows.map((entry) => Number.parseFloat(entry.style.top));
     expect(tops.slice(1).map((top, index) => top - (tops[index] ?? 0))).toEqual(
       rows.slice(1).map(() => heights.session),
     );
-    // The list's whole height: three projects, 500 sessions, one empty project's line.
+    // The list's whole height: a section header, three projects, 500 sessions, one empty project's line.
     const list = container.querySelector<HTMLElement>('[data-sidebar-index]')?.parentElement;
     expect(list?.style.height).toBe(
-      `${3 * heights.project + 500 * heights.session + heights.empty}px`,
+      `${40 + 3 * heights.project + 500 * heights.session + heights.empty}px`,
     );
   },
 );
@@ -988,7 +1018,7 @@ describe('session row presence', () => {
       ...run(sessionId, status, first),
       runId,
     });
-    const readSessions = sessions.map((row, index) => ({
+    const readSessions = sessions.slice(0, 6).map((row, index) => ({
       ...row,
       readState: {
         openedAt: index < 3 ? first : null,
@@ -1038,6 +1068,7 @@ describe('session row presence', () => {
   it('keeps every row the same height and structure whatever its state', async () => {
     const states = ['running', 'awaiting_user', 'succeeded', 'failed', 'paused'] as const;
     const container = await mount({
+      sessions: sessions.slice(0, 6),
       runs: states.map((status, index) => run(`session_${index}`, status, first)),
       terminalAttention: [attention('uncertain_terminal', 'session_5')],
     });

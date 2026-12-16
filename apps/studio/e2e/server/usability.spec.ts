@@ -5,6 +5,7 @@ import { approvalResearchTeam } from '../../src/demo/testing/approval-team.ts';
 import {
   activityBar,
   closePanel,
+  maximizePanel,
   newConversationFromSidebar,
   openActivity,
   openConversationDetails,
@@ -12,9 +13,11 @@ import {
   openPanelTab,
   panelContent,
   requestBox,
+  restorePanel,
   runControls,
   selectPanelTab,
   selectSessionTeam,
+  showResults,
   teamFromTemplate,
 } from '../workbench.ts';
 import { expect, type Harness, test } from './harness.ts';
@@ -260,13 +263,14 @@ test.describe('long multi-agent output', () => {
     await expect(panel).toContainText('Partial results');
     await expect(panel.getByText('No results yet.')).toHaveCount(0);
     const partial = panel.getByRole('button', { name: /^Partial results / });
+    const artifacts = Object.values(projection.artifacts);
     // Each partial result the session lists is named `{name} vN · Run #1 · {step} · execution N`.
     const listed = (
       await partial.evaluateAll((buttons) =>
         buttons.map((button) => button.getAttribute('aria-label') ?? ''),
       )
     ).map((label) => {
-      const artifact = Object.values(projection.artifacts).find(
+      const artifact = artifacts.find(
         (item) =>
           label.startsWith(`Partial results ${item.name} v${item.version} · `) &&
           label.endsWith(
@@ -286,12 +290,11 @@ test.describe('long multi-agent output', () => {
     await expect(partialReader.getByTestId('result-body')).toBeVisible();
     await partialReader.getByRole('button', { name: 'Back to work', exact: true }).click();
     await expect(partialReader).toBeHidden();
-    const versions = monitor
-      .getByTestId('run-summary')
-      .getByRole('table', { name: 'Results', exact: true });
+    await maximizePanel(page);
+    const versions = (await showResults(page)).getByRole('table', { name: 'Results', exact: true });
     await expect(versions).toBeVisible();
     const definition = corral.server.coordinator.getRunSnapshot(runId)?.definition;
-    for (const artifact of Object.values(projection.artifacts)) {
+    for (const artifact of artifacts) {
       const execution = projection.executions[artifact.authorExecutionId];
       const row = versions.locator(`[data-result-version="${artifact.artifactVersionId}"]`);
       await expect(row).toContainText(artifact.name);
@@ -301,11 +304,24 @@ test.describe('long multi-agent output', () => {
       );
       await expect(row).toContainText(`Attempt ${execution?.attemptNo}`);
     }
-    // Every partial result the session listed opens from there.
+    await restorePanel(page);
+    const partials = monitor
+      .getByTestId('run-summary')
+      .getByRole('region', { name: 'Partial results', exact: true });
+    // Every partial result the session listed also opens beside the conversation.
     for (const artifact of listed) {
-      const open = versions
-        .locator(`[data-result-version="${artifact.artifactVersionId}"]`)
-        .getByRole('button', { name: `${artifact.name} v${artifact.version}`, exact: true });
+      const version = `${artifact.name} v${artifact.version}`;
+      const duplicate = artifacts.some(
+        (other) =>
+          other !== artifact && other.name === artifact.name && other.version === artifact.version,
+      );
+      const author = projection.executionOrder.indexOf(artifact.authorExecutionId) + 1;
+      const open = partials
+        .getByRole('button', {
+          name: duplicate ? `${version} · execution ${author}` : version,
+          exact: true,
+        })
+        .and(partials.locator(`[data-result-version="${artifact.artifactVersionId}"]`));
       await expect(open).toHaveCount(1);
       await open.click();
       await expect
@@ -321,7 +337,7 @@ test.describe('long multi-agent output', () => {
         .getByTestId('artifact-viewer')
         .getByRole('button', { name: 'Close', exact: true })
         .click();
-      await expect(versions).toBeVisible();
+      await expect(partials).toBeVisible();
     }
 
     // A failed reload must not claim that completed work has no artifacts.
@@ -440,7 +456,7 @@ test('UX-015-07 approvals name exact versions and keep review inside the session
   ).toHaveCount(0);
   await observer
     .getByTestId('run-summary')
-    .getByRole('table', { name: 'Results', exact: true })
+    .getByRole('region', { name: 'Work in between', exact: true })
     .getByRole('button', { name: 'review v2', exact: true })
     .click();
   await expect(

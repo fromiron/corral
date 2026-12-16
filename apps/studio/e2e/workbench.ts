@@ -144,7 +144,7 @@ export async function newConversationFromSidebar(page: Page) {
   await expect(page).toHaveURL(/\/sessions\/session_/);
 }
 
-/** The grouped strip leaves project navigation to the sidebar. Other paths have a picker. */
+/** Use the path picker when available and the sidebar on pages without one. */
 export async function openProject(page: Page, name?: string) {
   const switcher = page
     .getByRole('navigation', { name: 'Current location', exact: true })

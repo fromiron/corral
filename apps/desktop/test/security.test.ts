@@ -223,10 +223,16 @@ it('refuses finished-result identities as native notification targets', async ()
   ).toBeNull();
 });
 
-it('accepts only session and Run identities for completion notification clicks', () => {
+it('accepts only a session and exactly one Run or refused meeting question for completion clicks', () => {
   const target = { kind: 'completion', sessionId: 'session_1', runId: 'run_2' };
   expect(notificationTarget(target)).toEqual(target);
+  const refused = { ...target, runId: null, roundId: 'round_1' };
+  expect(notificationTarget(refused)).toEqual(refused);
   for (const value of [
+    { ...refused, kind: 'decision' },
+    { ...refused, terminalId: 'other' },
+    { ...refused, roundId: '/private/folder' },
+    { ...target, roundId: 'round_1' },
     { ...target, runId: null },
     { ...target, body: 'private' },
     { ...target, terminalId: 'terminal' },

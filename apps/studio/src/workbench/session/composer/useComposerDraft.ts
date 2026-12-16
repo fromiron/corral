@@ -8,7 +8,6 @@ import {
 } from '@corral/contracts';
 import type { CorralSummary, RunSummary, SessionEntry, WorkSession } from '@corral/core';
 import { validTextAttachments } from '@corral/core';
-import { useRouter } from '@tanstack/react-router';
 import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../../services.tsx';
@@ -26,7 +25,6 @@ import {
   mergeComposerCapture,
 } from '../../context/bridge.ts';
 import type { FileReference } from '../../FilePanel.tsx';
-import { openedFromSessionTab } from '../../panel/historyActions.ts';
 import { EDIT_REQUEST } from '../../RefusalHelp.tsx';
 import {
   CARRY_ANSWER,
@@ -78,8 +76,6 @@ export function useComposerDraft({
 }) {
   const services = useServices();
   const { repository, transport } = services;
-  const router = useRouter();
-  const [resumeEditing] = useState(() => openedFromSessionTab(router.history, session.sessionId));
   const [text, setText] = useState(restored.text);
   const [skill, setSkill] = useState(restored.skill);
   const [attachments, setAttachmentsState] = useState<TextAttachment[]>(restored.attachments ?? []);
@@ -338,14 +334,13 @@ export function useComposerDraft({
       session.sessionId,
       input.current,
       () => draftRevision.current,
-      resumeEditing,
     );
     window.addEventListener(COMPOSER_DRAFT_SENT, sent);
     return () => {
       remember();
       window.removeEventListener(COMPOSER_DRAFT_SENT, sent);
     };
-  }, [session.sessionId, input, resumeEditing]);
+  }, [session.sessionId, input]);
 
   // References restored from a draft are checked once: a result version, run or role that is
   // gone is marked, never swapped for another with the same name.

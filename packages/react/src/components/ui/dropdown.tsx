@@ -385,6 +385,7 @@ type LitBy = 'open' | 'pointer' | 'keyboard';
 interface DropdownContentProps {
   children: ReactNode;
   className?: string;
+  'aria-label'?: string;
   /** Index of the checked item. Drives the animated selected background and
    *  the radio-group value announced to assistive tech. */
   checkedIndex?: number;
@@ -405,6 +406,7 @@ const DropdownContent = forwardRef<HTMLDivElement, DropdownContentProps>(
     {
       className,
       children,
+      'aria-label': ariaLabel,
       checkedIndex,
       checkedIndices,
       side = 'bottom',
@@ -602,6 +604,7 @@ const DropdownContent = forwardRef<HTMLDivElement, DropdownContentProps>(
               <DropdownSearchHostContext.Provider value={searchHost}>
                 <Menu.Popup
                   data-slot="menu-popup"
+                  aria-label={ariaLabel}
                   finalFocus={finalFocus}
                   render={<Elevated offset={2} shadowLevel={3} ref={ref} />}
                   // Skip events from an open submenu: they bubble here through

@@ -290,6 +290,68 @@ describe('SQLite database', () => {
     db.close();
   });
 
+  it('upgrades read boundaries across old syntheses, invalid reports and intermediate replies', async () => {
+    const file = tempFile();
+    const step = MIGRATIONS.findIndex((m) => m.name === '0104_conversation_completions');
+    expect(step).toBeGreaterThan(0);
+    const old = trackDatabase(new Database(file));
+    for (const migration of MIGRATIONS.slice(0, step)) {
+      old.exec(migration.sql);
+      migration.data?.(old);
+    }
+    old.pragma(`user_version = ${step}`);
+    const created = await repository(old).createSession({ projectId: 'default', title: 'Review' });
+    if (!created.ok) throw new Error(created.error);
+    const id = created.session.sessionId;
+    const at = '2026-01-02T00:00:00.000Z';
+    const stage = (root: string) => ({ kind: 'synthesis', basedOnRoundId: root });
+    old.prepare('UPDATE work_sessions SET meeting_json=? WHERE id=?').run(
+      JSON.stringify({
+        rounds: [
+          { ...stage('old'), answers: [{ runId: 'summary' }] },
+          { ...stage('verified'), completion: { runId: 'invalid', outcome: 'failed', at } },
+          { ...stage('pending'), completion: null },
+        ],
+      }),
+      id,
+    );
+    function finish(run: string, snapshot: unknown) {
+      old
+        .prepare(`INSERT INTO runs(id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,session_id)
+        VALUES (?,'team','hash',?,'succeeded',1,'{}',?,?)`)
+        .run(run, JSON.stringify(snapshot), at, id);
+      return old
+        .prepare(
+          `INSERT INTO run_events(run_id,seq,event_id,type,event_json) VALUES (?,1,?,'run.state_changed',?)`,
+        )
+        .run(run, 'event_' + run, JSON.stringify({ recordedAt: at, payload: { to: 'succeeded' } }))
+        .lastInsertRowid;
+    }
+    const reply = (run: string, messageRoundId: string) =>
+      finish(run, { meeting: { blind: true, messageRoundId } });
+    finish('blind', { meeting: { blind: true } });
+    finish('side', { aside: true });
+    reply('analysis', 'old');
+    reply('summary', 'old');
+    const confirmed = reply('invalid', 'verified');
+    const intermediate = reply('draft', 'pending');
+    old
+      .prepare('INSERT INTO session_visits(session_id,opened_at,through_event) VALUES(?,?,?)')
+      .run(id, at, intermediate);
+    old.close();
+    const db = openDatabase(file);
+    expect(
+      db.prepare('SELECT run_id,outcome FROM conversation_completions ORDER BY position').all(),
+    ).toEqual([
+      { run_id: 'blind', outcome: 'succeeded' },
+      { run_id: 'summary', outcome: 'succeeded' },
+      { run_id: 'invalid', outcome: 'failed' },
+    ]);
+    expect(
+      db.prepare('SELECT through_event FROM session_visits WHERE session_id=?').pluck().get(id),
+    ).toBe(confirmed);
+  });
+
   it('reapplies the conversation goal step with a saved goal and its round history', async () => {
     const file = tempFile();
     const db = openDatabase(file);

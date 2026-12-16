@@ -3326,11 +3326,22 @@ export class WorkspacesApi {
   releaseInteractiveCanvas(id: string): Promise<void> {
     return this.send(`/interactive-canvases/${encodeURIComponent(id)}`, 'DELETE');
   }
-  proofBrief(sessionId: string): Promise<import('@corral/contracts').ProofBriefView> {
-    return this.send(`/sessions/${encodeURIComponent(sessionId)}/proof-brief`);
+  proofBrief(
+    sessionId: string,
+    locale?: import('@corral/contracts').ReviewGuideLocale,
+  ): Promise<import('@corral/contracts').ProofBriefView> {
+    const query = locale ? `?locale=${locale}` : '';
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/proof-brief${query}`);
   }
-  generateReviewGuide(sessionId: string): Promise<import('@corral/contracts').ReviewGuideView> {
-    return this.send(`/sessions/${encodeURIComponent(sessionId)}/proof-brief/review-guide`, 'POST');
+  generateReviewGuide(
+    sessionId: string,
+    input?: import('@corral/contracts').ReviewGuideRequest,
+  ): Promise<import('@corral/contracts').ReviewGuideView> {
+    return this.send(
+      `/sessions/${encodeURIComponent(sessionId)}/proof-brief/review-guide`,
+      'POST',
+      input,
+    );
   }
   reviewGuideFile(
     sessionId: string,
@@ -3961,15 +3972,25 @@ export class WorkspacesApi {
   }
   markSessionOpened(
     sessionId: string,
-    throughRunId: string | null,
+    through: import('@corral/contracts').CompletionRef | null,
   ): Promise<import('@corral/contracts').SessionReadState> {
-    return this.send(`/sessions/${encodeURIComponent(sessionId)}/opened`, 'POST', { throughRunId });
+    return this.send(
+      `/sessions/${encodeURIComponent(sessionId)}/opened`,
+      'POST',
+      through && typeof through === 'object'
+        ? { throughRoundId: through.roundId }
+        : { throughRunId: through },
+    );
   }
   markSessionUnread(
     sessionId: string,
-    throughRunId: string,
+    through: import('@corral/contracts').CompletionRef,
   ): Promise<import('@corral/contracts').SessionReadState> {
-    return this.send(`/sessions/${encodeURIComponent(sessionId)}/unread`, 'POST', { throughRunId });
+    return this.send(
+      `/sessions/${encodeURIComponent(sessionId)}/unread`,
+      'POST',
+      typeof through === 'object' ? { throughRoundId: through.roundId } : { throughRunId: through },
+    );
   }
   undoSessionSettle(
     sessionId: string,
@@ -4167,8 +4188,11 @@ export class WorkspacesApi {
       { hash },
     );
   }
-  markReviewed(sessionId: string): Promise<null> {
-    return this.send(`/sessions/${encodeURIComponent(sessionId)}/reviewed`, 'POST');
+  markReviewed(
+    sessionId: string,
+    expected?: import('@corral/contracts').MarkBriefRead,
+  ): Promise<null> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/reviewed`, 'POST', expected);
   }
   verifications(sessionId: string): Promise<VerificationResultView[]> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/verifications`);
