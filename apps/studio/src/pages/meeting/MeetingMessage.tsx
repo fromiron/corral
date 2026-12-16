@@ -11,12 +11,15 @@ export function MeetingMessage({
   sessionId,
   round,
   config,
+  queuedBehindTeam,
 }: {
   sessionId: string;
   round: RoundView;
   config: MeetingConfig;
+  queuedBehindTeam?: boolean;
 }) {
   const t = useTranslations('Meetings');
+  const tb = useTranslations('MeetingBoard');
   const format = useFormatter();
   const created = new Date(round.createdAt);
   const dated = !Number.isNaN(created.getTime());
@@ -45,7 +48,20 @@ export function MeetingMessage({
         from="user"
         layout={false}
         metaProps={{ 'data-chat-part': 'meta', className: 'w-max max-w-[125%]' }}
-        status={<MeetingRoundStatus round={round} config={config} />}
+        status={
+          <span className="flex min-w-0 items-center gap-2">
+            {queuedBehindTeam ? (
+              <span
+                role="status"
+                className="truncate text-muted-foreground"
+                title={tb('afterCollaboration')}
+              >
+                {tb('afterCollaboration')}
+              </span>
+            ) : null}
+            <MeetingRoundStatus round={round} config={config} />
+          </span>
+        }
         time={time}
         actions={round.message ? <CopyTextButton text={round.message} /> : undefined}
       >

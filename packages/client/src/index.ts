@@ -3971,15 +3971,25 @@ export class WorkspacesApi {
   }
   markSessionOpened(
     sessionId: string,
-    throughRunId: string | null,
+    through: import('@corral/contracts').CompletionRef | null,
   ): Promise<import('@corral/contracts').SessionReadState> {
-    return this.send(`/sessions/${encodeURIComponent(sessionId)}/opened`, 'POST', { throughRunId });
+    return this.send(
+      `/sessions/${encodeURIComponent(sessionId)}/opened`,
+      'POST',
+      through && typeof through === 'object'
+        ? { throughRoundId: through.roundId }
+        : { throughRunId: through },
+    );
   }
   markSessionUnread(
     sessionId: string,
-    throughRunId: string,
+    through: import('@corral/contracts').CompletionRef,
   ): Promise<import('@corral/contracts').SessionReadState> {
-    return this.send(`/sessions/${encodeURIComponent(sessionId)}/unread`, 'POST', { throughRunId });
+    return this.send(
+      `/sessions/${encodeURIComponent(sessionId)}/unread`,
+      'POST',
+      typeof through === 'object' ? { throughRoundId: through.roundId } : { throughRunId: through },
+    );
   }
   undoSessionSettle(
     sessionId: string,

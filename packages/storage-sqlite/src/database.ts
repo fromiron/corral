@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3';
 import { CANDIDATE_MIGRATION } from './candidate-migration.ts';
 import { COMMAND_MIGRATION } from './command-migration.ts';
+import { CONVERSATION_COMPLETIONS_MIGRATION } from './conversation-completions-migration.ts';
 import { CORRAL_OPERATION_MIGRATION } from './corral-operation-migration.ts';
 import { EXECUTION_REVIEW_MIGRATION } from './execution-review-migration.ts';
 import { MEDIA_ARTIFACT_MIGRATION } from './media-migration.ts';
@@ -1572,6 +1573,7 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
     DROP TABLE proof_review_guides;
     ALTER TABLE scoped_review_guides RENAME TO proof_review_guides;`,
   },
+  CONVERSATION_COMPLETIONS_MIGRATION,
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

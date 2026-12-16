@@ -1,5 +1,9 @@
 import type { TextAttachment, TextRange } from '@corral/contracts';
-import { TERMINAL_RUN_STATUSES, type TextAttachmentProvenance } from '@corral/contracts';
+import {
+  latestCompletion,
+  TERMINAL_RUN_STATUSES,
+  type TextAttachmentProvenance,
+} from '@corral/contracts';
 import type { RunSummary, WorkSession } from '@corral/core';
 import { stopFromCommand } from '@corral/react';
 import {
@@ -261,15 +265,15 @@ export function SessionPage() {
   const { workspaces, repository } = useServices();
   const markRead = useConversationVisit(workspaces, session.sessionId);
   const noteAnswers = useMeetingAnswersRead(repository, session.sessionId, markRead);
-  const latestCompletion = session.readState?.latestRunId ?? null;
+  const completion = useMemo(() => latestCompletion(session.readState), [session.readState]);
   useEffect(() => {
-    markRead(latestCompletion);
+    markRead(completion);
     const previousTitle = document.title;
     document.title = `${session.title} · Corral Studio`;
     return () => {
       document.title = previousTitle;
     };
-  }, [session.title, latestCompletion, markRead]);
+  }, [session.title, completion, markRead]);
   return session.meeting ? (
     <MeetingPage key={session.sessionId} session={session} onDisplayedAnswers={noteAnswers} />
   ) : (

@@ -150,6 +150,16 @@ it('presents success and failure with the conversation title, a silent OS alert 
     await presentRunCompletion(failure, 'sound', surface);
     expect(events).toHaveLength(1);
     expect(play).toHaveBeenCalledTimes(3);
+    await presentRunCompletion({ ...failure, runId: null, roundId: 'question' }, 'notifications', {
+      ...surface,
+      native,
+    });
+    expect(native).toHaveBeenLastCalledWith('Run failed', 'Design review', {
+      kind: 'completion',
+      sessionId: 'session_one',
+      runId: null,
+      roundId: 'question',
+    });
   } finally {
     vi.unstubAllGlobals();
   }

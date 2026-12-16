@@ -8,7 +8,7 @@ import type {
 /** User-facing fixtures; diagnostic echoes remain the scripted adapter's test default. */
 export function simulatedReply(_turn: number, input: AgentStartInput): string {
   if (input.role.id === 'participant' && input.role.name === 'Secretary') {
-    if (input.role.prompt.includes('Synthesize one concise answer')) {
+    if (input.role.prompt.includes('Synthesize one answer')) {
       const conclusion = 'Simulation: no model was called. This is not a verified answer.';
       return input.role.prompt.includes('"unverified"')
         ? JSON.stringify({ conclusion, evidence: [], dissent: [], unverified: ['All claims'] })

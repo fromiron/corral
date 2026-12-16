@@ -18,6 +18,7 @@ import {
   type MeetingState,
   type MeetingView,
   QueuedMeetingMessage,
+  reviewWithoutAdditions,
   SECRETARY_ID,
   TERMINAL_RUN_STATUSES,
   WEB_RESEARCH_TOOLS,
@@ -44,6 +45,7 @@ import {
   collaborationPrompt,
   collaborationStages,
   contributionKey,
+  verificationContext,
 } from './meeting-collaboration.ts';
 import { recordMeetingMinutes, SECRETARY_MINUTES_INSTRUCTIONS } from './meeting-decisions.ts';
 import { formatMeetingEvidence } from './meeting-evidence.ts';
@@ -341,12 +343,18 @@ export class MeetingService {
   /** One serial conversation driver per session; reading history never creates one. */
   private readonly watchers = new Map<string, Promise<void>>();
   private readonly answering = new Set<string>();
+  private readonly collaborations = new Map<string, 'running' | 'cancelling'>();
+
   private readonly notes = new Map<string, Promise<void>>();
   private readonly noting = new Map<string, { roundId: string; stop: Cancellable }>();
   private readonly reading = new Map<string, string>();
 
   constructor(deps: MeetingServiceDeps) {
     this.deps = deps;
+  }
+
+  collaborationStatus(sessionId: string) {
+    return this.collaborations.get(sessionId);
   }
 
   create(input: { projectId: string; title: string; config: MeetingConfig }) {
@@ -371,11 +379,19 @@ export class MeetingService {
     session = await this.deps.repository.getSession(sessionId);
     if (!session?.meeting) return null;
     const stops = this.deps.meetingBudgets?.stops(sessionId);
+    const cache = new Map<MeetingAnswer, Promise<MeetingAnswerView>>();
     const rounds = await Promise.all(
       session.meeting.rounds.map((round, _, all) =>
-        this.roundView(sessionId, round, stops?.get(messageRoundId(all, round)), all),
+        this.roundView(sessionId, round, stops?.get(messageRoundId(all, round)), all, cache),
       ),
     );
+    for (const round of rounds) {
+      if (round.collaboration && round.active)
+        round.answers = round.answers.map(({ verification, readFiles, ...answer }) => ({
+          ...answer,
+          text: null,
+        }));
+    }
     return {
       sessionId,
       revision: session.revision,
@@ -428,7 +444,7 @@ export class MeetingService {
       if (action.kind === 'pin_passage') {
         const round = meeting.rounds.find((r) => r.roundId === action.source.roundId);
         const answer = round?.answers.find((a) => a.participantId === action.source.participantId);
-        if (round && answer && answer.participantId !== SECRETARY_ID) {
+        if (round && !round.collaboration && answer && answer.participantId !== SECRETARY_ID) {
           const view = await this.answerView(sessionId, round, answer);
           if (view.status === 'answered') quote = view.text;
         }
@@ -606,12 +622,14 @@ export class MeetingService {
           round.collaboration &&
           messageRoundId(session.meeting.rounds, item) ===
             messageRoundId(session.meeting.rounds, round);
+        if (round.collaboration ? !sameQuestion : item.collaboration) continue;
         if (
-          item.roundId === roundId ||
+          (!round.collaboration && item.roundId === roundId) ||
           ((current || sameQuestion) && (await this.roundView(sessionId, item)).active)
         )
           active.push(item);
       }
+      if (!active.length) return { ok: true, outcome: 'updated', roundId };
       const { meeting } = session;
       const saved = await this.save(
         session,
@@ -624,6 +642,8 @@ export class MeetingService {
         { ok: true, outcome: 'updated', roundId },
       );
       if (!saved.ok) return saved;
+      if (round.collaboration && active.some((item) => item.answers.some((a) => a.runId)))
+        this.collaborations.set(sessionId, 'cancelling');
       const noting = this.noting.get(sessionId);
       if (active.some((item) => item.roundId === noting?.roundId)) noting?.stop.cancel();
       for (const item of active) await this.cancelAnswers(item.roundId, item.answers);
@@ -745,14 +765,13 @@ export class MeetingService {
     round: MeetingRound,
     answer: MeetingAnswer,
   ): Promise<MeetingAnswerView> {
-    const base: Pick<MeetingAnswerView, 'participantId' | 'runId' | 'order' | 'detail' | 'usage'> =
-      {
-        participantId: answer.participantId,
-        runId: answer.runId,
-        ...(answer.order === undefined ? {} : { order: answer.order }),
-        detail: answer.detail,
-        usage: null,
-      };
+    const base: Omit<MeetingAnswerView, 'text' | 'status'> = {
+      participantId: answer.participantId,
+      runId: answer.runId,
+      ...(answer.order === undefined ? {} : { order: answer.order }),
+      detail: answer.detail,
+      usage: null,
+    };
     if (answer.state !== 'started' || !answer.runId)
       return {
         ...base,
@@ -780,6 +799,8 @@ export class MeetingService {
         text: null,
       };
     }
+    if (projection.startedAt) base.startedAt = projection.startedAt;
+    if (projection.endedAt) base.endedAt = projection.endedAt;
     const usage = usageTotals(projection);
     base.usage = {
       modelCalls: usage.requests,
@@ -788,6 +809,7 @@ export class MeetingService {
     };
     if (!TERMINAL_RUN_STATUSES.has(projection.status))
       return { ...base, status: 'running', text: null };
+    if (round.collaboration && round.stoppedAt) return { ...base, status: 'stopped', text: null };
     if (projection.status === 'succeeded') {
       const texts = await Promise.all(
         (projection.output?.artifactVersionIds ?? []).map((id) =>
@@ -832,17 +854,34 @@ export class MeetingService {
     round: MeetingRound,
     stop?: MeetingBudgetStop,
     rounds: MeetingRound[] = [],
+    cache?: Map<MeetingAnswer, Promise<MeetingAnswerView>>,
   ): Promise<RoundView> {
     const answers = await Promise.all(
       round.answers.map(async (answer) => {
-        const view = await this.answerView(sessionId, round, answer);
+        const pending = cache?.get(answer) ?? this.answerView(sessionId, round, answer);
+        cache?.set(answer, pending);
+        const view = await pending;
         if (
           round.kind === 'synthesis' &&
           round.collaboration === 'verify' &&
           view.status === 'answered'
         ) {
           const root = rounds.find((item) => item.roundId === round.basedOnRoundId);
-          if (root) return checkedSynthesis(view, root);
+          if (root) {
+            const stages =
+              round.reportVersion === 2
+                ? await Promise.all(
+                    rounds
+                      .filter(
+                        (item) =>
+                          item === root ||
+                          (item.kind === 'review' && item.basedOnRoundId === root.roundId),
+                      )
+                      .map((stage) => this.roundView(sessionId, stage, undefined, [], cache)),
+                  )
+                : undefined;
+            return checkedSynthesis(view, root, stages);
+          }
         }
         if (stop && answer.state === 'queued')
           return { ...view, status: 'stopped' as const, detail: null };
@@ -862,7 +901,14 @@ export class MeetingService {
               answers.every((a) => !['waiting', 'running', 'not_started'].includes(a.status)),
           }
         : {}),
-      active: answers.some((answer) => answer.status === 'running' || answer.status === 'waiting'),
+      active:
+        answers.some((answer) => answer.status === 'running' || answer.status === 'waiting') ||
+        (round.kind === 'synthesis' &&
+          round.completion === null &&
+          !round.stoppedAt &&
+          !stop &&
+          this.answering.has(`${sessionId}/${round.roundId}`) &&
+          round.answers.some((a) => a.state === 'started' && !a.followed)),
     };
   }
 
@@ -874,25 +920,24 @@ export class MeetingService {
     const messages: { order: number; text: string; runId?: string }[] = [];
     const lastOrdinary = new Map<string, MeetingAnswer>();
     let sealedFrom = Number.POSITIVE_INFINITY;
-    const contributions = new Set<string>();
+    const contributions = new Map<string, { text: string }>();
     let hasAnalysis = false;
     let hasReview = false;
+    const questionIndex = round.collaboration
+      ? meeting.rounds.findIndex((item) => item.roundId === (round.basedOnRoundId ?? round.roundId))
+      : -1;
     for (const [index, past] of meeting.rounds.entries()) {
       const inQuestion =
         round.collaboration &&
         round.basedOnRoundId &&
         (past.roundId === round.basedOnRoundId || past.basedOnRoundId === round.basedOnRoundId);
+      if (questionIndex >= 0 && index > questionIndex && !inQuestion) continue;
       if (past.message !== null)
         messages.push({
           order: roundOrder(past, index),
           text: `Message ${index + 1} [roundId=${past.roundId}] — Person: ${past.message}\n${formatMeetingEvidence(past.attachments)}${past.images?.length ? `\nAttached images: ${JSON.stringify(past.images.map((image) => image.name))}` : ''}`,
         });
-      if (
-        past.collaboration &&
-        past.kind !== 'synthesis' &&
-        !inQuestion &&
-        round.kind !== 'secretary'
-      )
+      if (past.collaboration && (past.stoppedAt || (past.kind !== 'synthesis' && !inQuestion)))
         continue;
       const view = await this.roundView(session.sessionId, past, undefined, meeting.rounds);
       if (sealedBlindRound(view)) {
@@ -904,30 +949,44 @@ export class MeetingService {
       }
       for (const [n, answer] of view.answers.entries()) {
         if (answer.status === 'waiting' || answer.status === 'running') continue;
-        if (past.collaboration && answer.status === 'answered' && past.kind !== 'synthesis') {
-          const key = contributionKey(answer.text ?? '');
-          if (!key) continue;
-          if (inQuestion && past.kind === 'all') hasAnalysis = true;
-          if (inQuestion && past.kind === 'review') hasReview = true;
-          if (past.kind === 'review' && key === 'NO_CHANGE') continue;
-          if (inQuestion && contributions.has(key)) continue;
-          contributions.add(key);
-        }
         if (!answer.runId && !inQuestion) continue;
         const phase = past.kind === 'all' ? 'analysis' : past.kind;
         const label = past.collaboration ? `[${phase}] ` : '';
-        const body = answer.status === 'answered' ? answer.text : `(no answer: ${answer.status})`;
-        const report = answer.verification ? `\n${JSON.stringify(answer.verification)}` : '';
+        const author = `${label}[roundId=${past.roundId}] ${nameOf(config, answer.participantId)} [participantId=${answer.participantId}]`;
+        let body = answer.status === 'answered' ? answer.text : `(no answer: ${answer.status})`;
+        let contribution: string | undefined;
+        if (inQuestion && answer.status === 'answered' && past.kind !== 'synthesis') {
+          const key = contributionKey(answer.text ?? '');
+          if (!key) continue;
+          if (past.kind === 'all') hasAnalysis = true;
+          if (past.kind === 'review') hasReview = true;
+          if (reviewWithoutAdditions(past.kind, key)) {
+            body = '(review completed without additions, no position asserted)';
+          } else {
+            const repeated = contributions.get(key);
+            if (repeated) {
+              repeated.text = `${author} · ${repeated.text}`;
+              continue;
+            }
+            contribution = key;
+          }
+        }
+        const report = answer.verification ? `\n${verificationContext(answer.verification)}` : '';
         if (!past.blind && past.mode === 'live') {
           if (answer.status === 'answered' && !past.stoppedAt)
             lastOrdinary.set(answer.participantId, past.answers[n]!);
           else lastOrdinary.delete(answer.participantId);
         }
-        messages.push({
-          order: answerOrder(past, index, past.answers[n]!, n),
+        const posted = {
+          order:
+            past.kind === 'synthesis'
+              ? roundOrder(past, index) + 0.5
+              : answerOrder(past, index, past.answers[n]!, n),
           ...(answer.runId ? { runId: answer.runId } : {}),
-          text: `${label}[roundId=${past.roundId}] ${nameOf(config, answer.participantId)} [participantId=${answer.participantId}]: ${body}${report}`,
-        });
+          text: `${author}: ${body}${report}`,
+        };
+        messages.push(posted);
+        if (contribution) contributions.set(contribution, posted);
       }
     }
     if (round.kind === 'review' && !hasAnalysis) return null;
@@ -1099,10 +1158,10 @@ export class MeetingService {
         rounds: [
           ...meeting.rounds.map((past) => ({
             ...past,
-            // New human input supersedes unstarted replies; a tag moves its recipients next.
-            answers: past.answers.filter(
-              (answer) => answer.state !== 'queued' || Boolean(spec.replyTo),
-            ),
+            answers:
+              past.collaboration || spec.replyTo
+                ? past.answers
+                : past.answers.filter((answer) => answer.state !== 'queued'),
           })),
           round,
           ...stages,
@@ -1115,12 +1174,22 @@ export class MeetingService {
     for (const item of [round, ...stages])
       this.answering.add(`${session.sessionId}/${item.roundId}`);
     const watching = this.watchers.has(session.sessionId);
-    if (!watching || round.blind) {
+    const stops = this.deps.meetingBudgets?.stops(session.sessionId);
+    const collaborating = meeting.rounds.some(
+      (item) =>
+        item.collaboration &&
+        !item.stoppedAt &&
+        !stops?.has(messageRoundId(meeting.rounds, item)) &&
+        this.answering.has(`${session.sessionId}/${item.roundId}`) &&
+        item.answers.some((a) => a.state === 'queued' || (a.state === 'started' && !a.followed)),
+    );
+    if (!watching || (round.blind && !collaborating)) {
       const first = await this.startNext(
         session.sessionId,
         round.blind ? round.roundId : undefined,
       ).catch(() => err('storage_unavailable', 'The conversation could not be prepared.'));
       if (!first.ok) {
+        if (!watching) this.collaborations.delete(session.sessionId);
         for (const item of [round, ...stages])
           this.answering.delete(`${session.sessionId}/${item.roundId}`);
         return first;
@@ -1150,32 +1219,28 @@ export class MeetingService {
       }
     const stops = this.deps.meetingBudgets?.stops(sessionId);
     const rounds = session.meeting.rounds;
-    const round = [...rounds]
-      .reverse()
-      .find(
-        (item) =>
-          (!immediateRoundId || item.roundId === immediateRoundId) &&
-          !item.stoppedAt &&
-          this.answering.has(`${sessionId}/${item.roundId}`) &&
-          item.answers.some((answer) => answer.state === 'queued') &&
-          !(
-            item.kind === 'synthesis' &&
-            rounds.some(
-              (other) =>
-                other.kind === 'review' &&
-                other.basedOnRoundId === item.basedOnRoundId &&
-                other.answers.some((answer) => answer.state === 'queued'),
-            )
-          ) &&
-          !stops?.has(messageRoundId(rounds, item)),
-      );
+    const candidates = rounds.filter(
+      (item) =>
+        (!immediateRoundId || item.roundId === immediateRoundId) &&
+        !item.stoppedAt &&
+        this.answering.has(`${sessionId}/${item.roundId}`) &&
+        item.answers.some((answer) => answer.state === 'queued') &&
+        !stops?.has(messageRoundId(rounds, item)),
+    );
+    const round = candidates.find((item) => item.collaboration) ?? candidates.at(-1);
     if (!round) return { ok: true, speaker: null };
     const roundId = round.roundId;
     const pending = round.answers.filter((answer) => answer.state === 'queued');
     if (!round.mode) return err('invalid', 'The reply has no saved execution mode.');
     // All independent replies see the same posted-message snapshot, even if an earlier model finishes quickly.
     const brief = await this.brief(session, round);
-    if (!brief) return { ok: true, speaker: null };
+    if (!brief) {
+      const skipped = await this.skipRemaining(session, round);
+      if (!skipped.ok) return skipped;
+      return this.startNext(sessionId);
+    }
+    if (round.collaboration) this.collaborations.set(sessionId, 'running');
+    else this.collaborations.delete(sessionId);
     const images =
       round.kind === 'review'
         ? rounds.find((item) => item.roundId === round.basedOnRoundId)?.images
@@ -1284,6 +1349,41 @@ export class MeetingService {
     return { ok: true, speaker: started[0] ? { round, answer: started[0] } : null };
   }
 
+  private async skipRemaining(session: WorkSession, round: MeetingRound) {
+    const meeting = session.meeting!;
+    const prior = meeting.rounds.find((item) =>
+      round.kind === 'review'
+        ? item.roundId === round.basedOnRoundId
+        : item.kind === 'review' && item.basedOnRoundId === round.basedOnRoundId,
+    );
+    const answers = prior ? (await this.roundView(session.sessionId, prior)).answers : [];
+    const failed = answers
+      .filter((answer) => answer.status === 'failed' && answer.runId)
+      .sort((a, b) => (b.endedAt ?? '').localeCompare(a.endedAt ?? ''))[0];
+    const completion =
+      failed || (answers.length && answers.every((a) => a.status === 'refused'))
+        ? { runId: failed?.runId ?? null, outcome: 'failed' as const, at: this.deps.clock.nowIso() }
+        : null;
+    return this.save(
+      session,
+      {
+        ...meeting,
+        rounds: meeting.rounds.map((item) =>
+          item.collaboration && item.basedOnRoundId === round.basedOnRoundId
+            ? {
+                ...item,
+                ...(item.kind === 'synthesis' ? { completion } : {}),
+                answers: item.answers.map((answer) =>
+                  answer.state === 'queued' ? { ...answer, state: 'not_started' } : answer,
+                ),
+              }
+            : item,
+        ),
+      },
+      { ok: true, outcome: 'updated', roundId: round.roundId },
+    );
+  }
+
   private async recordAnswer(
     sessionId: string,
     roundId: string,
@@ -1293,6 +1393,21 @@ export class MeetingService {
     for (let attempt = 0; attempt < 5; attempt++) {
       const session = await this.deps.repository.getSession(sessionId);
       if (!session?.meeting) return err('not_found', 'The meeting no longer exists.');
+      const { rounds } = session.meeting;
+      const stage = rounds.find((item) => item.roundId === roundId);
+      let completion: MeetingRound['completion'];
+      if (
+        stage?.kind === 'synthesis' &&
+        answer.followed &&
+        !stage.stoppedAt &&
+        !this.deps.meetingBudgets?.stops(sessionId).has(messageRoundId(rounds, stage))
+      ) {
+        const result = (await this.roundView(sessionId, stage, undefined, rounds)).answers[0];
+        if (result?.status === 'answered' && answer.runId)
+          completion = { runId: answer.runId, outcome: 'succeeded', at: this.deps.clock.nowIso() };
+        else if (result?.status === 'failed' || result?.status === 'refused')
+          completion = { runId: answer.runId, outcome: 'failed', at: this.deps.clock.nowIso() };
+      }
       const saved = await this.save(
         session,
         {
@@ -1301,6 +1416,7 @@ export class MeetingService {
             round.roundId === roundId
               ? {
                   ...round,
+                  ...(completion ? { completion } : {}),
                   answers: round.answers.map((current) =>
                     current.participantId === answer.participantId ? answer : current,
                   ),
@@ -1403,6 +1519,7 @@ export class MeetingService {
   private watch(sessionId: string, first: Speaker | null) {
     const retire = () => {
       this.watchers.delete(sessionId);
+      this.collaborations.delete(sessionId);
       for (const key of this.answering)
         if (key.startsWith(`${sessionId}/`)) this.answering.delete(key);
     };

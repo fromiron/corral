@@ -1,4 +1,5 @@
 import type { WorkspacesApi } from '@corral/client';
+import { latestCompletion } from '@corral/contracts';
 import type { ListedSession } from '@corral/core';
 import { MenuItem, SidebarMenuAction, Tooltip } from '@corral/react/components';
 import { CircleCheck } from '@corral/react/icons';
@@ -73,16 +74,16 @@ export function SidebarConversationActions({
     );
   }
   const state = session.readState;
-  const runId = state?.latestRunId;
+  const completion = latestCompletion(state);
   const mark = async () => {
-    if (!runId) return;
-    if (state?.unread) await api.markSessionOpened(session.sessionId, runId);
-    else await api.markSessionUnread(session.sessionId, runId);
+    if (!completion) return;
+    if (state?.unread) await api.markSessionOpened(session.sessionId, completion);
+    else await api.markSessionUnread(session.sessionId, completion);
     projectsChanged();
   };
   return (
     <>
-      {runId && (state?.unread || !working) ? (
+      {completion && (state?.unread || !working) ? (
         <MenuItem disabled={busy} onClick={() => void action(mark)}>
           {t(state?.unread ? 'markRead' : 'markUnread')}
         </MenuItem>

@@ -83,6 +83,7 @@ import { outsidePage, TopbarPath } from '../../workbench/TopbarPath.tsx';
 import { TopbarBar, TopbarFit, TopbarSlotContext } from '../../workbench/TopbarSlot.tsx';
 import { appliedAppearance, applyAppearance } from '../../workbench/themes/appearance.ts';
 import { personalThemes } from '../../workbench/themes/storage.ts';
+import { SessionListUpdates } from '../../workbench/useConversationSignals.ts';
 import { useRemembered } from '../Workbench.tsx';
 
 const UsageDialog = lazy(() => import('../usage/UsagePage.tsx'));
@@ -570,7 +571,9 @@ function RootFrame() {
                 ) : null}
                 <div className="app-outlet">
                   <DelegationNavigation.Provider value={delegationLinks}>
-                    <Outlet />
+                    <SessionListUpdates.Provider value={sidebar}>
+                      <Outlet />
+                    </SessionListUpdates.Provider>
                   </DelegationNavigation.Provider>
                   {!overlay ? <SettingsLeavePrompt /> : null}
                 </div>

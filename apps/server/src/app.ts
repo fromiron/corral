@@ -1986,7 +1986,7 @@ async function createCorralServer(
   const pullRequestData = join(workspace.root, '.corral', 'pull-requests');
   mkdirSync(pullRequestData, { recursive: true, mode: 0o700 });
   let pullRequestWatch: PullRequestWatcher | null = null;
-  const signals = new ConversationSignals(db, clock);
+  const signals = new ConversationSignals(db, clock, (id) => meetings.collaborationStatus(id));
   const sessionTriage = new SessionTriage(
     db,
     clock,
@@ -4731,16 +4731,20 @@ async function createCorralServer(
     const body = parse(OpenedSession, request, reply);
     if (!body) return reply;
     return (
-      signals.open(request.params.sessionId, body.throughRunId) ??
-      fail(reply, 'TARGET_NOT_FOUND', 'Conversation or completed Run not found.')
+      signals.open(
+        request.params.sessionId,
+        'throughRoundId' in body ? { roundId: body.throughRoundId } : body.throughRunId,
+      ) ?? fail(reply, 'TARGET_NOT_FOUND', 'Conversation or completion not found.')
     );
   });
   app.post<SessionParams>('/api/v1/sessions/:sessionId/unread', (request, reply) => {
     const body = parse(MarkSessionUnread, request, reply);
     if (!body) return reply;
     return (
-      signals.markUnread(request.params.sessionId, body.throughRunId) ??
-      fail(reply, 'TARGET_NOT_FOUND', 'Conversation or completed Run not found.')
+      signals.markUnread(
+        request.params.sessionId,
+        'throughRoundId' in body ? { roundId: body.throughRoundId } : body.throughRunId,
+      ) ?? fail(reply, 'TARGET_NOT_FOUND', 'Conversation or completion not found.')
     );
   });
   app.post<SessionParams>('/api/v1/sessions/:sessionId/triage/undo', (request, reply) => {
@@ -4858,10 +4862,14 @@ async function createCorralServer(
           title: redactCredentialsAndPaths(session.title, []),
         }));
       await sessionTriage.refreshList(projectId);
-      const reads = new Map(signals.rows(projectId).map((row) => [row.sessionId, row.readState]));
+      const reads = new Map(
+        signals
+          .rows(projectId)
+          .map(({ sessionId, revision: _revision, ...signals }) => [sessionId, signals]),
+      );
       return (await corrals.listSessions(projectId)).map((session) => ({
         ...session,
-        readState: reads.get(session.sessionId),
+        ...reads.get(session.sessionId),
       }));
     },
   );
@@ -4980,9 +4988,11 @@ async function createCorralServer(
       const session = await corrals.getSession(request.params.sessionId);
       if (!session) return fail(reply, 'TARGET_NOT_FOUND', 'no such session');
       const offers = coordinator.queueSteeringOffers(session);
+      const state = signals.rows(null, session.sessionId)[0];
       return {
         ...session,
-        readState: signals.rows(null, session.sessionId)[0]?.readState,
+        readState: state?.readState,
+        ...(state?.collaborationStatus ? { collaborationStatus: state.collaborationStatus } : {}),
         ...coordinator.goals!.view(session.sessionId),
         ...(offers ? { queueSteeringOffers: offers } : {}),
       };

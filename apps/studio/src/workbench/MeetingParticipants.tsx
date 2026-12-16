@@ -13,15 +13,13 @@ import { Users } from '@corral/react/icons';
 import { useTranslations } from 'use-intl';
 import { useModelProfiles } from './useModels.ts';
 
-/**
- * Who is in the meeting, behind one button: each by name, short role and model. Whether one
- * answers, waits or failed is said by the answer rows and the activity bar, not here
- * (workbench.md, the meeting).
- */
-export function MeetingParticipants({ view }: { view: MeetingView }) {
-  const t = useTranslations('Meetings');
+export function useMeetingModelLabel() {
   const profiles = useModelProfiles();
-  const model = ({ modelProfile: profileId, externalAgent }: AutoModelChoice, name: string) => {
+  return (
+    { modelProfile: profileId, externalAgent }: AutoModelChoice,
+    name: string,
+    short = false,
+  ) => {
     if (externalAgent) {
       const label = externalAgent.config?.model.value;
       return ['ACP', label === name ? null : label, externalAgent.config?.reasoning?.value]
@@ -30,8 +28,20 @@ export function MeetingParticipants({ view }: { view: MeetingView }) {
     }
     const profile = profiles?.find((item) => item.profileId === profileId);
     const label = profile?.label ?? profileId;
-    return name === label || (profile && name === modelNameAlone(profile)) ? null : label;
+    const model = profile && modelNameAlone(profile);
+    if (name === label || name === model) return null;
+    return short ? (model ?? label) : label;
   };
+}
+
+/**
+ * Who is in the meeting, behind one button: each by name, short role and model. Whether one
+ * answers, waits or failed is said by the answer rows and the activity bar, not here
+ * (workbench.md, the meeting).
+ */
+export function MeetingParticipants({ view }: { view: MeetingView }) {
+  const t = useTranslations('Meetings');
+  const model = useMeetingModelLabel();
   const people = [
     ...view.config.participants.map((participant) => ({
       id: participant.participantId,

@@ -89,6 +89,7 @@ export interface MeetingComposerProps {
   view: MeetingView;
   mode: 'mock' | 'live';
   error: string;
+  onReadStage?: ((roundId: string) => void) | undefined;
   /** Stops the replies running and waiting; absent while nothing runs. */
   onStop?: (() => Promise<unknown> | undefined) | undefined;
   send(request: MeetingRoundRequest): Promise<MeetingResult | null>;
@@ -140,6 +141,7 @@ export function MeetingSend({
   view,
   mode,
   error,
+  onReadStage,
   onStop,
   send,
   onSent,
@@ -348,6 +350,7 @@ export function MeetingSend({
         activity={
           <MeetingActivity
             view={view}
+            onReadStage={onReadStage}
             name={(id) => nameOf(view.config, id, t('secretary'))}
             // Stop stands in one place: in the bar only while Send's place is Send.
             onStop={sendPlaceStop(sendStop, text) ? undefined : stop}

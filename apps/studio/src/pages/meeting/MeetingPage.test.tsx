@@ -60,7 +60,6 @@ vi.mock('../../workbench/session/OriginalDocumentTab.tsx', () => ({
 }));
 vi.mock('@corral/react/components', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@corral/react/components')>()),
-  SafeMarkdown: ({ text }: any) => <p>{text}</p>,
   FailureNotice: ({ message }: any) => <p data-testid="provider-failure">{message}</p>,
   CopyTextButton: ({ text }: any) => (
     <button type="button" aria-label="copyMessage" data-copy={text} />
@@ -2350,6 +2349,323 @@ it('shows one conclusion and the three verification sections, not a transcript o
     expect(content).toContain(text);
   expect(content).not.toContain('p1 says yes');
   expect(content).toContain('partialReview');
+});
+
+function collaborationView(complete: boolean) {
+  const startedAt = '2026-10-15T00:00:00.000Z';
+  const endedAt = '2026-10-15T00:00:07.600Z';
+  const base = {
+    ...firstRound(),
+    collaboration: 'verify' as const,
+    blind: true,
+    answers: [
+      {
+        ...answer('p1', 'answered'),
+        text: '### Delivery\n\nThe **deadline** is unknown.\n\n| Stage | Time |\n| --- | --- |\n| Review | 2 days |',
+        startedAt,
+        endedAt,
+      },
+      { ...answer('p2', 'answered'), text: 'Six seats remain.', startedAt, endedAt },
+    ],
+  };
+  const source = { roundId: base.roundId, participantId: 'p1', quote: '**deadline** is unknown' };
+  const review = {
+    ...base,
+    roundId: 'review',
+    kind: 'review' as const,
+    message: null,
+    basedOnRoundId: base.roundId,
+    active: !complete,
+    answers: [
+      {
+        ...answer('p1', 'answered'),
+        text: complete ? '변경 없음' : 'Private until all are done',
+        startedAt,
+        endedAt,
+      },
+      {
+        ...answer('p2', complete ? 'answered' : 'running'),
+        startedAt,
+        text: complete ? 'NO_CHANGE' : null,
+      },
+    ],
+  };
+  const result = {
+    ...answer('secretary', 'answered'),
+    text: 'Latest conclusion',
+    verification: {
+      evidence: [],
+      dissent: [
+        {
+          issue: '**Open?**',
+          positions: [
+            { stance: 'Check *first*', sources: [source] },
+            {
+              stance: 'Enough space',
+              sources: [{ roundId: base.roundId, participantId: 'p2', quote: 'Six seats' }],
+            },
+          ],
+        },
+      ],
+      unverified: [{ text: 'Application **deadline**', sources: [source] }],
+      incomplete: true as const,
+    },
+  };
+  return view({
+    rounds: [
+      base,
+      review,
+      {
+        ...base,
+        roundId: 'result',
+        kind: 'synthesis',
+        participantIds: ['secretary'],
+        message: null,
+        basedOnRoundId: base.roundId,
+        active: !complete,
+        answers: complete
+          ? [result]
+          : [{ ...answer('secretary', 'running'), runId: null, status: 'waiting' }],
+      },
+    ],
+  });
+}
+
+it('opens a cited passage in the public answer and keeps the other position and caveats', async () => {
+  const f = await mount(collaborationView(true));
+  const text = timeline()?.textContent;
+  for (const line of [
+    'Latest conclusion',
+    'Open?',
+    'Check first',
+    'Enough space',
+    'Application deadline',
+    'unmatchedSources',
+  ])
+    expect(text).toContain(line);
+  expect(text).not.toContain('The **deadline**');
+  expect(
+    [...document.querySelectorAll('dd strong, dd em')].map((item) => item.textContent),
+  ).toEqual(['Open?', 'first', 'deadline']);
+  const citation = must(
+    [...document.querySelectorAll<HTMLButtonElement>('dd button')].find((button) =>
+      button.textContent?.includes('Architect'),
+    ),
+    'source of the first position',
+  );
+  await act(async () => citation.click());
+  const dialog = must(document.querySelector('[role=dialog]'), 'source reader');
+  expect(f.button('oneReader')?.getAttribute('aria-pressed')).toBe('true');
+  expect(dialog.querySelectorAll('article')).toHaveLength(1);
+  expect(dialog.querySelector('h3')?.textContent).toBe('Architect');
+  expect(dialog.querySelector('.typeset h3')?.textContent).toBe('Delivery');
+  expect(dialog.querySelector('table')?.textContent).toContain('2 days');
+  expect(dialog.querySelector('strong mark')?.textContent).toBe('deadline');
+  expect([...dialog.querySelectorAll('mark')].map((item) => item.textContent).join('')).toBe(
+    'deadline is unknown',
+  );
+  expect(dialog.textContent).not.toContain('**deadline**');
+  const raw = must(f.button('rawSource'), 'show exact markdown');
+  await act(async () => raw.click());
+  expect(dialog.querySelector('mark')?.textContent).toBe('**deadline** is unknown');
+  expect(dialog.textContent).toContain('The **deadline** is unknown.');
+  await act(async () => must(f.button('formattedSource'), 'return to formatted view').click());
+  expect(dialog.querySelector('[data-pin-passage]')).toBeNull();
+  const review = must(
+    [...dialog.querySelectorAll<HTMLButtonElement>('[role=tab]')].find((button) =>
+      button.textContent?.includes('reviewLabel'),
+    ),
+    'review tab',
+  );
+  await act(async () => review.click());
+  expect(dialog.textContent?.match(/noAddition/g)).toHaveLength(1);
+  await act(async () => must(f.button('allReaders'), 'read together').click());
+  expect(dialog.textContent?.match(/noAddition/g)).toHaveLength(2);
+  expect(dialog.textContent).not.toContain('NO_CHANGE');
+  const jump = must(
+    dialog.querySelector<HTMLButtonElement>('button[aria-label="readAnalysisBy"]'),
+    'read the original analysis',
+  );
+  await act(async () => jump.click());
+  await vi.waitFor(() => expect(document.activeElement?.textContent).toBe('Architect'));
+  expect(dialog.textContent).toContain('The deadline is unknown.');
+});
+
+it('pairs each participant’s analysis and review across ordering and model reuse, keeping the selected reader', async () => {
+  const session = collaborationView(true);
+  session.config = {
+    ...session.config,
+    participants: session.config.participants.map((p) => ({ ...p, modelProfile: 'model-a' })),
+  };
+  session.rounds[1]!.answers.reverse();
+  session.rounds[1]!.answers[0]!.text = 'The limit is lower.';
+  const f = await mount(session);
+  const click = async (name: string) => act(async () => must(f.button(name), name).click());
+  await click('openSources');
+  const dialog = must(document.querySelector('[role=dialog]'), 'reader');
+  const articles = () =>
+    [...dialog.querySelectorAll('[role="tabpanel"]:not([hidden]) article')].map(
+      (article) => article.textContent,
+    );
+  const stage = async (label: string) => {
+    const tab = must(
+      [...dialog.querySelectorAll<HTMLButtonElement>('[role=tab]')].find((b) =>
+        b.textContent?.includes(label),
+      ),
+      label,
+    );
+    await act(async () => tab.click());
+    await vi.waitFor(() => expect(tab.getAttribute('aria-selected')).toBe('true'));
+  };
+  expect(articles()).toHaveLength(2);
+  expect(articles().every((text) => text?.includes('model-a'))).toBe(true);
+  await stage('compareStages');
+  await vi.waitFor(() => expect(articles()[0]).toContain('noAddition'));
+  expect(articles()[0]).toContain('The deadline is unknown.');
+  expect(articles()[1]).toContain('Six seats remain.');
+  expect(articles()[1]).toContain('The limit is lower.');
+  await click('oneReader');
+  await click('Builder · model-a');
+  await click('stackSources');
+  expect(articles()).toHaveLength(1);
+  expect(articles()[0]).toContain('The limit is lower.');
+  expect(articles()[0]).toContain('Six seats remain.');
+  await stage('reviewLabel');
+  expect(articles()[0]).not.toContain('Six seats remain.');
+  expect(articles()[0]).toContain('The limit is lower.');
+  await click('allReaders');
+  expect(articles()).toHaveLength(2);
+  await click('oneReader');
+  expect(articles()[0]).toContain('The limit is lower.');
+});
+
+it('reads only the finished stage while waiting and stays open when the result arrives', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const f = await mount(collaborationView(false));
+  const bar = must(f.container.querySelector('[data-activity-bar]'), 'activity bar');
+  expect(bar.textContent).toContain('reviewStage');
+  expect(bar.textContent).toContain('stageProgress');
+  expect(bar.textContent).toContain('readAnalysis');
+  await act(async () => bar.querySelector<HTMLButtonElement>('[data-activity-toggle]')?.click());
+  expect(bar.textContent).toContain('0:07');
+  expect(bar.textContent).not.toContain('readAnalysis');
+  expect(bar.textContent).toContain('reviewLabel');
+  expect(bar.querySelector('[data-activity-role="review/p2"]')?.textContent).toContain('model-b');
+  const openers = bar.querySelectorAll<HTMLButtonElement>('[data-activity-role] button');
+  expect(openers).toHaveLength(1);
+  await act(async () => openers[0]!.click());
+  const dialog = must(document.querySelector('[role=dialog]'), 'intermediate reader');
+  expect(dialog.textContent).toContain('draftWarning');
+  expect(dialog.textContent).not.toContain('compareStages');
+  expect(dialog.textContent).toContain('Six seats remain');
+  expect(document.body.textContent).not.toContain('Private until all are done');
+  f.meetings.view.mockResolvedValueOnce(collaborationView(true));
+  await act(async () => vi.advanceTimersByTimeAsync(1050));
+  expect(dialog.isConnected).toBe(true);
+  expect(dialog.textContent).toContain('goToConclusion');
+  expect(dialog.textContent).toContain('Six seats remain');
+  await act(async () => must(f.button('goToConclusion'), 'jump to conclusion').click());
+  await vi.waitFor(() =>
+    expect(document.activeElement?.getAttribute('data-team-result')).toBe('result'),
+  );
+  expect(chatRows.placed).toContain('result:result');
+});
+
+it('shows one budget notice with the finished analysis, excluding an unstarted review', async () => {
+  const session = collaborationView(false);
+  for (const round of session.rounds.slice(1)) {
+    round.active = false;
+    round.answers = round.answers.map((a) => ({
+      ...a,
+      text: null,
+      status: 'stopped',
+      runId: null,
+    }));
+  }
+  session.rounds[1]!.budgetLimit = { kind: 'total', limit: 2 };
+  const f = await mount(session);
+  expect(timeline()?.textContent).toContain('callLimit');
+  expect(timeline()?.textContent).not.toContain('incomplete');
+  expect(
+    timeline()?.querySelector('[data-chat-item="review:budget-limit"]')?.textContent,
+  ).toContain('openSources');
+  await act(async () => must(f.button('openSources'), 'completed analysis').click());
+  const reader = must(document.querySelector('[role=dialog]'), 'reader');
+  expect(reader.textContent).toContain('Six seats remain.');
+  expect(reader.textContent).not.toContain('reviewLabel');
+});
+
+it('keeps a separate stop and readable analysis for each queued collaboration', async () => {
+  const stopped = (root: string, at: string) =>
+    collaborationView(false).rounds.map((round, index) => ({
+      ...round,
+      roundId: index ? `${root}-${round.kind}` : root,
+      basedOnRoundId: index ? root : null,
+      createdAt: '2026-10-15T00:00:00Z',
+      stoppedAt: index ? at : null,
+      active: false,
+      answers: index
+        ? round.answers.map((reply) => ({ ...reply, status: 'stopped' as const, text: null }))
+        : round.answers,
+    }));
+  await mount(
+    view({
+      rounds: [
+        ...stopped('first', '2026-10-15T00:00:12Z'),
+        ...stopped('second', '2026-10-15T00:00:25Z'),
+      ],
+    }),
+  );
+  const text = timeline()?.textContent;
+  expect(text?.match(/heldAnswer/g)).toHaveLength(2);
+  expect(text?.match(/openSources/g)).toHaveLength(2);
+});
+
+it('targets the collaboration shown on the bar when an earlier ordinary reply is still running', async () => {
+  const current = collaborationView(false);
+  const analysis = current.rounds[0]!;
+  analysis.active = true;
+  analysis.answers = [answer('p1', 'running'), answer('p2', 'running')];
+  current.rounds[1]!.answers = analysis.answers.map((a) => ({
+    ...a,
+    status: 'waiting',
+    runId: null,
+  }));
+  current.rounds.unshift({
+    ...firstRound(),
+    roundId: 'ordinary',
+    active: true,
+    answers: [{ ...answer('p1', 'running'), runId: 'other' }],
+  });
+  current.rounds.push({
+    ...firstRound(),
+    roundId: 'later',
+    message: 'Later message',
+    active: true,
+    answers: [{ ...answer('p2', 'running'), status: 'waiting', runId: null }],
+  });
+  const f = await mount(current);
+  expect(f.container.querySelector('[data-activity-bar]')?.textContent).toContain('analysisStage');
+  expect(timeline()?.textContent).toContain('afterCollaboration');
+  await act(async () => must(f.button('stopRound'), 'Stop').click());
+  expect(f.meetings.stop).toHaveBeenCalledExactlyOnceWith('session_1', analysis.roundId);
+});
+
+it('keeps a follow-up visible and explains that it waits for this collaboration', async () => {
+  const current = collaborationView(false);
+  current.rounds.push({
+    ...firstRound(),
+    roundId: 'later',
+    message: 'Later message',
+    active: true,
+    answers: [{ ...answer('p2', 'running'), status: 'waiting', runId: null }],
+  });
+  await mount(current);
+  expect(timeline()?.textContent).toContain('Later message');
+  expect(
+    timeline()?.querySelector('[data-chat-item="later:message"] [data-chat-part="meta"]')
+      ?.textContent,
+  ).toContain('afterCollaboration');
 });
 
 it('a blind round goes to every participant: the chips lock, saying why, and the send is marked blind', async () => {

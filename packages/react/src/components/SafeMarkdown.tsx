@@ -8,7 +8,7 @@ import {
   useMemo,
   useState,
 } from 'react';
-import Markdown, { type Components, defaultUrlTransform } from 'react-markdown';
+import Markdown, { type Components, defaultUrlTransform, type ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useTranslations } from 'use-intl';
 import { type AnswerPart, answerParts } from '../artifacts/answer.ts';
@@ -156,6 +156,49 @@ const AnswerBlocks = lazy(() =>
   import('../artifacts/AnswerBlocks.tsx').then((module) => ({ default: module.AnswerBlocks })),
 );
 
+type SourceRange = { start: number; end: number };
+type MarkdownElement = NonNullable<ExtraProps['node']>;
+type Content = MarkdownElement['children'][number];
+
+function highlightPassage(source: string, range: SourceRange) {
+  function highlight(node: Content, parent?: MarkdownElement): Content[] {
+    if (node.type === 'element' && node.tagName !== 'pre') {
+      node.children = node.children.flatMap((child) => highlight(child, node));
+    }
+    if (node.type !== 'text') return [node];
+    const position = node.position ?? (parent?.tagName === 'code' ? parent.position : undefined);
+    const start = position?.start.offset;
+    const end = position?.end.offset;
+    if (start === undefined || end === undefined || start >= range.end || end <= range.start)
+      return [node];
+    const raw = source.slice(start, end);
+    const offset = raw.indexOf(node.value);
+    if (offset < 0 && (range.start > start || range.end < end)) return [node];
+    const at = start + Math.max(0, offset);
+    const from = Math.max(range.start - at, 0);
+    const to = Math.min(range.end - at, node.value.length);
+    if (from >= to) return [node];
+    const result: Content[] = [];
+    if (from) result.push({ type: 'text', value: node.value.slice(0, from) });
+    result.push({
+      type: 'element',
+      tagName: 'mark',
+      properties: {
+        tabIndex: -1,
+        className: 'bg-selected text-foreground underline decoration-2 underline-offset-4'.split(
+          ' ',
+        ),
+      },
+      children: [{ type: 'text', value: node.value.slice(from, to) }],
+    });
+    if (to < node.value.length) result.push({ type: 'text', value: node.value.slice(to) });
+    return result;
+  }
+  return () => (root: Pick<MarkdownElement, 'children'>) => {
+    root.children = root.children.flatMap((child) => highlight(child));
+  };
+}
+
 /**
  * `reader` is the Results view's larger type; `compact` fits side panels; `chat` is a
  * conversation answer: the kit's chat text size in the foreground color, with reading leading.
@@ -163,9 +206,13 @@ const AnswerBlocks = lazy(() =>
 export function SafeMarkdown({
   text,
   size = 'compact',
+  highlight,
+  proseOnly = false,
 }: {
   text: string;
   size?: 'compact' | 'reader' | 'chat';
+  highlight?: SourceRange | undefined;
+  proseOnly?: boolean;
 }) {
   const t = useTranslations('Markdown');
   const reader = size === 'reader';
@@ -173,7 +220,10 @@ export function SafeMarkdown({
   // anew each time the reply renders, and a passage chosen in it would be lost.
   const components = useMemo(() => markdownComponents(t), [t]);
   const host = useContext(AnswerHostContext);
-  const parts = useMemo(() => answerParts(text), [text]);
+  const parts = useMemo(
+    () => (proseOnly || highlight ? null : answerParts(text)),
+    [text, proseOnly, highlight],
+  );
   if (/^\s*(?:<!doctype\s+html\b|<html\b)/i.test(text)) {
     return (
       <div className="typeset typeset-compact min-w-0 max-w-full">
@@ -187,11 +237,18 @@ export function SafeMarkdown({
     <div
       className={`corral-markdown typeset min-w-0 max-w-full wrap-anywhere ${reader ? '[--typeset-body:var(--text-reader)] [--typeset-body-leading:var(--text-reader--line-height)]' : size === 'chat' ? 'text-foreground [--typeset-body:var(--text-chat)] [--typeset-body-leading:var(--text-chat--line-height)]' : 'typeset-compact'}`}
     >
-      <Markdown skipHtml remarkPlugins={[remarkGfm]} urlTransform={safeUrl} components={components}>
+      <Markdown
+        skipHtml
+        remarkPlugins={[remarkGfm]}
+        rehypePlugins={highlight ? [highlightPassage(source, highlight)] : []}
+        urlTransform={safeUrl}
+        components={components}
+      >
         {source}
       </Markdown>
     </div>
   );
+  if (!parts) return prose(text);
   const [only] = parts;
   if (parts.length === 1 && only?.kind === 'markdown') return prose(only.text);
   const part = (item: AnswerPart) => {

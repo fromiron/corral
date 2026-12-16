@@ -1607,7 +1607,6 @@ function RunWorkspace({
                   {snapshot && onOpenTrace && (panel === 'call' || panel === 'selection') ? (
                     <Button
                       variant="tertiary"
-                      size="compact"
                       onClick={() => {
                         setView(panel === 'call' ? 'waterfall' : 'summary');
                         onOpenTrace();

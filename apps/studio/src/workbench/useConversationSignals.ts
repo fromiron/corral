@@ -5,8 +5,16 @@ import type {
   RunNotificationSettings,
   UndoneSettle,
 } from '@corral/contracts';
-import type { CorralRepository } from '@corral/core';
-import { useCallback, useMemo, useRef, useSyncExternalStore } from 'react';
+import { type CompletionRef, completionKey, latestCompletion } from '@corral/contracts';
+import type { CorralRepository, ListedSession, RunSummary, WorkSession } from '@corral/core';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+} from 'react';
 import { projectsChanged, useProjectsVersion } from '../projects.ts';
 import { useServices } from '../services.tsx';
 import { watchRefresh } from './refresh.ts';
@@ -19,6 +27,43 @@ type NotifyApi = Pick<
   WorkspacesApi,
   'runNotificationSettings' | 'setRunNotificationMode' | 'runCompletions'
 >;
+
+export const SessionListUpdates = createContext<{
+  sessions: ListedSession[];
+  runs: RunSummary[];
+} | null>(null);
+
+export function useProjectMeetings(sessions: WorkSession[], runs: RunSummary[]) {
+  const live = useContext(SessionListUpdates);
+  return useMemo(() => {
+    if (!live || !sessions.some((s) => s.meeting)) return { sessions, runs };
+    const latest = new Map(live.sessions.map((s) => [s.sessionId, s]));
+    const tracked = new Set<string>();
+    const rows = sessions.map((session) => {
+      const current = session.meeting && latest.get(session.sessionId);
+      if (
+        !current ||
+        current.revision < session.revision ||
+        !(current.collaborationStatus || session.collaborationStatus)
+      )
+        return session;
+      tracked.add(session.sessionId);
+      const { collaborationStatus: _previous, ...rest } = session;
+      return {
+        ...rest,
+        updatedAt: current.updatedAt,
+        ...(current.collaborationStatus
+          ? { collaborationStatus: current.collaborationStatus }
+          : {}),
+      };
+    });
+    if (!tracked.size) return { sessions, runs };
+    const updated = new Map(runs.map((run) => [run.runId, run]));
+    for (const run of live.runs)
+      if (run.sessionId && tracked.has(run.sessionId)) updated.set(run.runId, run);
+    return { sessions: rows, runs: [...updated.values()] };
+  }, [live, sessions, runs]);
+}
 
 export function useSessionSidebar(projectId?: string, revision: number | string = 0) {
   const { workspaces } = useServices();
@@ -51,17 +96,18 @@ export function useConversationVisit(api: VisitApi | null, sessionId: string) {
   const visible = useSyncExternalStore(onViewingChange, viewing, () => false);
   const visit = useMemo(() => {
     const sent = new Set<string | null>();
-    return (runId: string | null) => {
-      if (!api || sent.has(runId) || (runId === null && sent.size)) return;
-      sent.add(runId);
-      void api.markSessionOpened(sessionId, runId).then(sessionOpened, () => {
-        sent.delete(runId);
+    return (ref: CompletionRef | null) => {
+      const key = ref === null ? null : completionKey(ref);
+      if (!api || sent.has(key) || (ref === null && sent.size)) return;
+      sent.add(key);
+      void api.markSessionOpened(sessionId, ref).then(sessionOpened, () => {
+        sent.delete(key);
       });
     };
   }, [api, sessionId]);
   return useCallback(
-    (runId: string | null) => {
-      if (visible && viewing()) visit(runId);
+    (ref: CompletionRef | null) => {
+      if (visible && viewing()) visit(ref);
     },
     [visible, visit],
   );
@@ -70,19 +116,19 @@ export function useConversationVisit(api: VisitApi | null, sessionId: string) {
 export function useMeetingAnswersRead(
   repository: Pick<CorralRepository, 'getSession'>,
   sessionId: string,
-  markRead: (runId: string) => void,
+  markRead: (ref: CompletionRef) => void,
 ) {
   return useMemo(() => {
     const shown = new Set<string>();
-    return (runIds: string[]) => {
-      const fresh = runIds.filter((id) => !shown.has(id));
+    return (refs: CompletionRef[]) => {
+      const fresh = refs.filter((ref) => !shown.has(completionKey(ref)));
       if (!fresh.length) return;
-      for (const id of fresh) shown.add(id);
+      for (const ref of fresh) shown.add(completionKey(ref));
       if (fresh.length === 1) return markRead(fresh[0]!);
       const markEach = () => fresh.forEach(markRead);
       void repository.getSession(sessionId).then((session) => {
-        const latest = session?.readState?.latestRunId;
-        if (latest && shown.has(latest)) markRead(latest);
+        const latest = latestCompletion(session?.readState);
+        if (latest && shown.has(completionKey(latest))) markRead(latest);
         else markEach();
       }, markEach);
     };

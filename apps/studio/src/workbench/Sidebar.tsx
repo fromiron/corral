@@ -150,7 +150,17 @@ export function useCorralSidebar() {
       const row = rows.get(session.sessionId);
       if (!row || row.revision !== session.revision) return session;
       const readState = replaceEqualDeep(session.readState, row.readState);
-      return readState === session.readState ? session : { ...session, readState };
+      if (
+        readState === session.readState &&
+        row.collaborationStatus === session.collaborationStatus
+      )
+        return session;
+      const { collaborationStatus: _previous, ...rest } = session;
+      return {
+        ...rest,
+        readState,
+        ...(row.collaborationStatus ? { collaborationStatus: row.collaborationStatus } : {}),
+      };
     });
     return updated.some((session, index) => session !== sessions[index]) ? updated : sessions;
   }, [sessions, generation, summary]);
