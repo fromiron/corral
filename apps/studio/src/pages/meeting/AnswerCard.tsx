@@ -69,6 +69,18 @@ export function AnswerCard({
   const failed = FAILED_ANSWER.has(answer.status);
   const httpStatus = /\b(?:HTTP|status)\s*:?\s*(\d{3})\b/i.exec(answer.detail ?? '')?.[1];
   const milestone = answer.status === 'answered' ? minutes : undefined;
+  const report = answer.verification;
+  const sections = report
+    ? [
+        {
+          label: tb('confirmedEvidence'),
+          lines: report.evidence.map(({ source, quote }) => `${source} — ${quote}`),
+          empty: tb('noEvidence'),
+        },
+        { label: tb('differences'), lines: report.dissent, empty: tb('noneReported') },
+        { label: tb('unknowns'), lines: report.unverified, empty: tb('noneReported') },
+      ]
+    : [];
   return (
     <article
       aria-label={name}
@@ -142,6 +154,16 @@ export function AnswerCard({
       ) : answer.status === 'running' && answer.runId && answer.participantId !== SECRETARY_ID ? (
         <StreamingAnswer runId={answer.runId} />
       ) : null}
+      {sections.length ? (
+        <dl className="grid gap-2 border-l border-border ps-3 text-body">
+          {sections.map(({ label, lines, empty }) => (
+            <div key={label}>
+              <dt className="text-caption text-muted-foreground">{label}</dt>
+              {lines.length ? lines.map((line) => <dd key={line}>{line}</dd>) : <dd>{empty}</dd>}
+            </div>
+          ))}
+        </dl>
+      ) : null}
       {failed && answer.detail ? (
         answer.detail.startsWith('the model request failed: ') ? (
           <FailureNotice message={answer.detail} />
@@ -188,7 +210,14 @@ export function AnswerCard({
       ) : null}
       {answer.text && !milestone ? (
         <TurnActions>
-          <CopyTextButton text={answer.text} />
+          <CopyTextButton
+            text={[
+              answer.text,
+              ...sections.map(
+                ({ label, lines, empty }) => `${label}\n${lines.length ? lines.join('\n') : empty}`,
+              ),
+            ].join('\n\n')}
+          />
           {onPin ? (
             <Tooltip content={tb('pin')}>
               <Button

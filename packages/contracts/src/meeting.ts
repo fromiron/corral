@@ -143,7 +143,10 @@ export const MeetingAnswer = z.strictObject({
 });
 export type MeetingAnswer = z.infer<typeof MeetingAnswer>;
 
+const Collaboration = z.enum(['synthesize', 'verify']);
+
 const MeetingRoundFields = z.strictObject({
+  collaboration: Collaboration.optional(),
   blind: z.boolean().optional(),
   challengeCardId: Identifier.optional(),
   roundId: Identifier,
@@ -152,13 +155,13 @@ const MeetingRoundFields = z.strictObject({
   attachments: TextAttachments.optional(),
   images: ImageAttachments.optional(),
   /** all: no mention; mention: only the mentioned; rebuttal: answers the round before; secretary. */
-  kind: z.enum(['all', 'mention', 'rebuttal', 'secretary']),
+  kind: z.enum(['all', 'mention', 'rebuttal', 'secretary', 'review', 'synthesis']),
   /** The person's message. An action or a reply without a new message has none. */
   message: z.string().min(1).max(20000).nullable(),
   order: z.int().min(0).optional(),
   /** An agent's explicit mention; no additional human message is fabricated. */
   replyTo: z.strictObject({ roundId: Identifier, participantId: Identifier }).optional(),
-  /** Legacy reply-request lineage, retained for existing records and command replay. */
+  /** Original question for review/synthesis, or the parent of a legacy reply request. */
   basedOnRoundId: Identifier.nullable(),
   rebuttalNo: z.int().min(1).nullable(),
   participantIds: z.array(Identifier).max(6),
@@ -171,11 +174,29 @@ const MeetingRoundFields = z.strictObject({
 });
 const validRoundRecipients = (round: {
   kind: string;
+  collaboration?: string | undefined;
+  blind?: boolean | undefined;
+  basedOnRoundId: string | null;
   message: string | null;
   selection?: MeetingSelection | undefined;
   participantIds: string[];
   answers: unknown[];
 }) => {
+  if (round.kind === 'review' || round.kind === 'synthesis') {
+    if (!round.collaboration || !round.blind || !round.basedOnRoundId || round.message !== null)
+      return false;
+    return round.kind === 'review'
+      ? round.participantIds.length >= 2 && !round.participantIds.includes(SECRETARY_ID)
+      : round.participantIds.length === 1 && round.participantIds[0] === SECRETARY_ID;
+  }
+  if (round.collaboration)
+    return (
+      round.kind === 'all' &&
+      !!round.blind &&
+      round.message !== null &&
+      round.basedOnRoundId === null &&
+      round.participantIds.length >= 2
+    );
   if (round.selection?.reason === 'request_minutes')
     return (
       round.kind === 'secretary' &&
@@ -471,6 +492,7 @@ export const MeetingRoundRequest = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('message'),
     blind: z.boolean().optional(),
+    collaboration: Collaboration.optional(),
     commandId: Identifier,
     mode: z.enum(['mock', 'live']),
     text: z.string().trim().min(1).max(20000),
@@ -488,8 +510,16 @@ export const MeetingRoundRequest = z.discriminatedUnion('kind', [
 ]);
 export type MeetingRoundRequest = z.infer<typeof MeetingRoundRequest>;
 
+const Finding = z.string().trim().min(1).max(4000);
+export const MeetingVerification = z.strictObject({
+  evidence: z.array(z.strictObject({ source: Finding, quote: Finding })).max(20),
+  dissent: z.array(Finding).max(20),
+  unverified: z.array(Finding).max(40),
+});
+
 /** One answer as the meeting shows it: the Run's state and, once finished, its text. */
 export const MeetingAnswerView = z.strictObject({
+  verification: MeetingVerification.optional(),
   readFiles: z.array(MeetingReadPath).optional(),
   participantId: Identifier,
   runId: Identifier.nullable(),

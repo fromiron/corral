@@ -49,6 +49,13 @@
 - 공개된 묶음은 자리가 넉넉하면 답을 나란히 놓는다: 답이 둘이나 넷이면 두 열, 그 밖에는 세 열. 나란히 놓인 묶음은 대화 열보다 넓어질 수 있다. 자리가 모자라면 위아래로 쌓는다. 머리의 **나란히**와 **세로**가 이를 바꾸며, 고른 쪽은 이 브라우저에 남는다.
 - 묶음 안의 답변은 복사, 발언 고정, 읽은 파일, 실패 사유를 다른 답변과 같이 가진다.
 
+### 협업 답변
+
+- 사람이 **협업 답변**을 켜면 이번 질문에 한해 모든 일반 참가자가 독립적으로 분석하고, 분석이 끝난 뒤 서로의 답을 검토한다. 검토가 끝나면 비서가 종합 답변 하나를 쓴다. 보내기 전에 참가자마다 두 번, 비서 한 번의 실행이 예정되어 있음을 알린다. 전송에 성공하면 일반 대화로 돌아간다.
+- 같은 단계의 다른 답은 볼 수 없다. 같은 기여가 반복되거나 검토자가 `NO_CHANGE`로 답하면 종합할 의견을 늘리지 않는다. 대화와 다음 일반 질문에는 중간 답을 나열하지 않는다. 협업은 멘션 연쇄, 실시간 정리나 회의록 작성을 시작하지 않는다.
+- 세 단계는 원래 질문의 호출 한도와 중단을 공유한다. 분석이나 검토가 모두 실패하면 다음 단계를 실행하지 않는다. 일부만 답했으면 종합 답변에 누락을 알린다. 실패, 침묵과 반복은 동의나 사실의 근거가 아니다.
+- **근거 검증**을 함께 켜면 결론에 확인된 근거, 의견 차이, 미확인 사항을 붙인다. 질문에 첨부한 텍스트 파일 중 이름이 일치하는 파일이 하나이고 인용이 그 원문에 그대로 있을 때만 확인된 근거로 표시한다. 이는 인용의 일치만 확인한다. 일치하지 않는 인용은 미확인 사항에 넣고, 보고서를 해석할 수 없으면 해당 답변을 실패로 표시한다.
+
 ### 대화 속 결정 카드
 
 - 실시간 정리가 응답 묶음에서 찾은 결정 지점은 그 묶음의 답 바로 아래, 대화 안에 선다. 회의록이 낸 결정 지점은 비서가 회의록을 올린 자리 아래에 선다.
@@ -117,6 +124,7 @@
 - 회의록 요청 버튼은 `POST /sessions/:id/meeting/rounds`에 `{kind: "request_minutes", commandId, mode}`만 보낸다. 기록은 `kind: "secretary"`, `message: null`, `selection: {strategy: "explicit", reason: "request_minutes"}`다. 같은 명령과 모드를 다시 보내도 한 번만 실행한다. 직접 보낸 메시지나 다른 모드로 같은 ID를 재사용할 수 없다. 비서의 실행 권한과 메시지별 예산은 그대로 적용한다.
 
 - 블라인드 메시지는 기존 메시지 요청에 `blind: true`를 지정한다. 라운드의 `synthesisReady`가 true이면 비서를 호출할 수 있는 시점이다. 회의록 요청은 자동으로 시작하지 않는다.
+- 협업 답변은 메시지에 `collaboration: "synthesize"` 또는 근거 검증을 위한 `"verify"`를 지정한다. `blind: true`나 개별 수신자와 함께 지정할 수 없다. 첫 `all` 라운드에 이어 `review`와 `synthesis`가 `basedOnRoundId`로 원래 질문을 가리킨다. 후속 단계에 사람의 발언을 만들지 않는다.
 - 보드 변경은 `POST /api/v1/sessions/:sessionId/meeting/board`로 `{ commandId, expectedRevision, action }`을 보낸다. 같은 명령의 재전송은 원래 revision을 쓴다. 반론 요청은 보드 변경과 대상 라운드를 한 번에 저장한다. `meetingBoardDraft(candidate.content, board)`가 채택·기각한 줄과 그 메타데이터를 합성한다. 사람은 이 초안을 편집하고 기존 결정 채택 API로 제출한다.
 - `action.kind`는 `pin_passage`, `group_alternatives`, `ungroup_alternatives`, `choose_alternative`, `challenge_card`, `set_card_disposition`, `clear_card_disposition`, `set_anchor`, `set_live_notes`다. `choose_alternative`는 `{ groupId, cardId, field }`로 묶음의 처분을 한 번에 바꾸고, `clear_card_disposition`은 `{ cardIds }`의 처분을 지운다. `set_anchor`는 `{ targetId, anchored }`로 대안 묶음이나 카드 하나의 핵심 결정 고정을 정하며, 보드에 없는 대상은 거절한다. `set_live_notes`는 `{ paused }`로 실시간 정리를 끄고 켠다.
 - 회의록 문서의 쟁점·주장·합의·이견·미확인 사실은 선택적인 `title`을 가질 수 있고, `decisionPoints`는 `{ title, topic?, importance?, options: { title?, text, sources }[] }`다. 제목이 없는 기존 기록은 본문만으로 읽는다. 보드의 대안 묶음은 비서가 제안한 것에 `proposedBy: "secretary"`를 가진다.

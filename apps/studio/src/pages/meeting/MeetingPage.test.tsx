@@ -2303,6 +2303,55 @@ it('a link to a board card opens the whiteboard and focuses that card', async ()
   expect(document.activeElement?.getAttribute('data-board-card')).toBe('card_ship');
 });
 
+it('opts into verification for one collaborative question and resets on success', async () => {
+  const f = await mount(view());
+  const collaborate = must(f.button('collaborate'), 'collaboration toggle');
+  await act(async () => collaborate.click());
+  const verify = must(f.button('verifyAnswer'), 'verification toggle');
+  expect(verify.getAttribute('aria-pressed')).toBe('false');
+  await act(async () => verify.click());
+  await f.type('Ship it?');
+  await act(async () => f.button('send')?.click());
+  expect(f.meetings.send.mock.calls[0]?.[1]).toMatchObject({ collaboration: 'verify' });
+  expect(collaborate.getAttribute('aria-pressed')).toBe('false');
+  expect(f.button('verifyAnswer')).toBeFalsy();
+});
+
+it('shows one conclusion and the three verification sections, not a transcript of repeated replies', async () => {
+  const base = { ...firstRound(), collaboration: 'verify' as const, blind: true };
+  const summary = {
+    ...answer('secretary', 'answered'),
+    text: 'Wait for tests.',
+    verification: {
+      evidence: [{ source: 'log.txt', quote: 'Build passed.' }],
+      dissent: ['Ship today'],
+      unverified: ['Test outcome'],
+    },
+  };
+  await mount(
+    view({
+      rounds: [
+        base,
+        { ...base, roundId: 'r2', kind: 'review', basedOnRoundId: base.roundId, message: null },
+        {
+          ...base,
+          participantIds: ['secretary'],
+          roundId: 'r3',
+          kind: 'synthesis',
+          basedOnRoundId: base.roundId,
+          message: null,
+          answers: [summary],
+        },
+      ],
+    }),
+  );
+  const content = timeline()?.textContent;
+  for (const text of ['Wait for tests.', 'log.txt', 'Build passed.', 'Ship today', 'Test outcome'])
+    expect(content).toContain(text);
+  expect(content).not.toContain('p1 says yes');
+  expect(content).toContain('partialReview');
+});
+
 it('a blind round goes to every participant: the chips lock, saying why, and the send is marked blind', async () => {
   const f = await mount(view());
   await f.chooseRecipient('Builder');
