@@ -54,8 +54,8 @@ describe('previous and next conversation follow the sidebar as it shows', () => 
 
   it('walks the project groups top to bottom, a sub-session under its parent, settled ones left out', () => {
     expect(sidebarSessionOrder(projects, all, {})).toEqual([
-      'other',
       'pinned',
+      'other',
       'new',
       'old',
       'child',
@@ -64,7 +64,32 @@ describe('previous and next conversation follow the sidebar as it shows', () => 
   });
 
   it('skips the conversations of a collapsed project', () => {
-    expect(sidebarSessionOrder(projects, all, { p1: true })).toEqual(['other', 'third']);
+    expect(sidebarSessionOrder(projects, all, { p1: true })).toEqual(['pinned', 'other', 'third']);
+  });
+
+  it('moves a pinned child above projects and restores its family position on unpin', () => {
+    const child = { ...session('pin-child', 'p1', '2026-12-01', true), parentSessionId: 'old' };
+    const items = [...sessions, child];
+    expect(sidebarSessionOrder(projects, items, {})).toEqual([
+      'pin-child',
+      'pinned',
+      'other',
+      'new',
+      'old',
+    ]);
+    expect(sessionJumpTarget(items, 'p1', 1)?.sessionId).toBe('pin-child');
+    expect(sidebarSessionOrder(projects, items, { ':pinned': true })).toEqual([
+      'other',
+      'new',
+      'old',
+    ]);
+    expect(sidebarSessionOrder(projects, [...sessions, { ...child, pinned: false }], {})).toEqual([
+      'pinned',
+      'other',
+      'old',
+      'pin-child',
+      'new',
+    ]);
   });
 
   it('steps one row and goes round at the ends', () => {

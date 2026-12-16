@@ -193,35 +193,3 @@ it('leaves the parent out of the path when the parent is not listed', async () =
   expect(container.querySelector('nav [data-crumb="parent"]')).toBeNull();
   expect(container.querySelector('nav [data-crumb="current"]')).not.toBeNull();
 });
-
-it.each(TOPBAR_TIERS.map((tier, index) => [tier, index] as const))(
-  'starts the sub-session path with its tab strip at the %s tier',
-  async (_tier, index) => {
-    fixture.tier = index;
-    const container = await render({
-      pathname: '/sessions/child',
-      projectId: 'alpha',
-      sessionId: 'child',
-      parentSessionId: 'parent',
-      sessions: [parent, child],
-      pageTitle: child.title,
-      sessionTab: ({ switcher, parentCrumb }) => (
-        <nav aria-label="Session tabs">
-          {parentCrumb}
-          {switcher}
-        </nav>
-      ),
-    });
-    const project = container.querySelector<HTMLButtonElement>('button[data-crumb="project"]');
-    const strip = container.querySelector('nav[aria-label="Session tabs"]');
-    expect(project).toBeNull();
-    expect(container.querySelector('nav')?.firstElementChild).toBe(strip);
-    expect(strip?.querySelector('[data-crumb="parent"]')?.getAttribute('aria-label')).toBe(
-      'Open parent conversation: Rework the sign-in flow',
-    );
-    const picker = strip?.querySelector('button[aria-label="Switch conversation"]');
-    expect(picker?.getAttribute('aria-haspopup')).toBe('menu');
-    if (topbarLayout(index).project === 'name') expect(picker?.textContent).toBe('Conversation');
-    else expect(picker?.querySelector('svg')).not.toBeNull();
-  },
-);

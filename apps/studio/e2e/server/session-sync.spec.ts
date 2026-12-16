@@ -38,9 +38,7 @@ test('an idle second tab discovers a remote request and answer without replacing
       'The background request finished.',
     );
     await expect(firstSidebarSession).toHaveAttribute('href', originalPath);
-    await expect(
-      page.getByRole('navigation', { name: 'Session tabs' }).getByRole('link'),
-    ).toHaveAttribute('href', otherPath);
+    await expect(page.getByRole('navigation', { name: 'Session tabs' })).toHaveCount(0);
     await expect(
       page
         .getByRole('navigation', { name: 'Workspace navigation' })

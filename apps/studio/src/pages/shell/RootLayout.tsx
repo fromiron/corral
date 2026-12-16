@@ -72,7 +72,6 @@ import {
 import { useRecordHistoryActions } from '../../workbench/panel/historyActions.ts';
 import { changePreferences, usePreferences } from '../../workbench/preferences.ts';
 import { useSessionJump, useSessionStep } from '../../workbench/SessionJump.tsx';
-import { SessionTabs, useSessionTabs } from '../../workbench/SessionTabs.tsx';
 import { SettingsDialog } from '../../workbench/SettingsDialog.tsx';
 import {
   SettingsLeavePrompt,
@@ -84,6 +83,7 @@ import { outsidePage, TopbarPath } from '../../workbench/TopbarPath.tsx';
 import { TopbarBar, TopbarFit, TopbarSlotContext } from '../../workbench/TopbarSlot.tsx';
 import { appliedAppearance, applyAppearance } from '../../workbench/themes/appearance.ts';
 import { personalThemes } from '../../workbench/themes/storage.ts';
+import { useRemembered } from '../Workbench.tsx';
 
 const UsageDialog = lazy(() => import('../usage/UsagePage.tsx'));
 
@@ -117,7 +117,7 @@ function RootFrame() {
   // How each history entry was reached, for the session frame (workbench/panel/historyActions.ts).
   useRecordHistoryActions();
   const settingsOwner = useRef(crypto.randomUUID()).current;
-  const { repository, workspaces, mode } = useServices();
+  const { repository, workspaces, mode, workspaceId, persistent } = useServices();
   const [sessionMissing, setSessionMissing] = useState(false);
   useEffect(() => {
     const expired = () => setSessionMissing(true);
@@ -376,28 +376,28 @@ function RootFrame() {
     (sessionId: string) => void navigate({ to: '/sessions/$sessionId', params: { sessionId } }),
     [navigate],
   );
-  const conversations = useSessionTabs(
-    sidebar.projects,
-    sidebar.sessions,
-    sidebar.current,
-    data?.session && !data.session.archivedAt && data.session.sessionId === openSessionId
+  const scope = `${mode}:${workspaceId ?? (persistent ? 'local' : 'demo')}`;
+  const [lastSession, rememberSession] = useRemembered<string | null>(
+    `corral:last-session:${scope}:${sidebar.current}`,
+    null,
+  );
+  const activeSession =
+    data?.session &&
+    !data.session.archivedAt &&
+    data.session.projectId === sidebar.current &&
+    data.session.sessionId === openSessionId
       ? openSessionId
-      : undefined,
-  );
-  const homeProjectId = match?.routeId === '/projects/$projectId' ? projectId : undefined;
-  const inlineProjectTabs = Boolean(
-    !narrow &&
-      projectId &&
-      (homeProjectId
-        ? conversations.bar.tabs.some((tab) => tab.projectId === homeProjectId)
-        : pageTitle &&
-          conversations.bar.tabs.some((tab) => tab.sessionId === conversations.bar.activeId)),
-  );
-  const desktopSideTabs = !narrow && !inlineProjectTabs && conversations.bar.tabs.length > 0;
-  const navigation = useMemo(
-    () => ({ ...sidebar, recent: conversations.recent }),
-    [sidebar, conversations.recent],
-  );
+      : undefined;
+  useEffect(() => {
+    if (activeSession && activeSession !== lastSession) rememberSession(activeSession);
+  }, [activeSession, lastSession, rememberSession]);
+  const recent =
+    activeSession ??
+    sidebar.sessions.find(
+      (item) =>
+        item.sessionId === lastSession && item.projectId === sidebar.current && !item.archivedAt,
+    )?.sessionId;
+  const navigation = useMemo(() => ({ ...sidebar, recent }), [sidebar, recent]);
   useEffect(() => {
     const queries = [matchMedia(drawerQuery), matchMedia(wideDesktopQuery)];
     const update = () => {
@@ -536,7 +536,6 @@ function RootFrame() {
                     projects={sidebar.projects}
                     projectId={projectId}
                     project={project}
-                    projectLabelOnly={desktopSideTabs && Boolean(homeProjectId)}
                     pageTitle={pageTitle}
                     sessions={sidebar.sessions}
                     runs={sidebar.runs}
@@ -544,36 +543,9 @@ function RootFrame() {
                       openSessionId && data?.session ? decodeURIComponent(openSessionId) : undefined
                     }
                     parentSessionId={data?.session?.parentSessionId}
-                    sessionTab={
-                      inlineProjectTabs
-                        ? ({ switcher, parentCrumb }) => (
-                            <SessionTabs
-                              {...conversations.bar}
-                              desktop
-                              projectId={homeProjectId}
-                              inline={{
-                                title: pageTitle,
-                                switcher,
-                                parentCrumb,
-                              }}
-                            />
-                          )
-                        : undefined
-                    }
                     onOpenSession={openSession}
                     crumbs={setCrumbsSlot}
                   />
-                  {desktopSideTabs ? (
-                    <>
-                      <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-border/60" />
-                      <SessionTabs
-                        {...conversations.bar}
-                        desktop
-                        inlineBar
-                        projectId={homeProjectId}
-                      />
-                    </>
-                  ) : null}
                   <div
                     ref={setSlot}
                     data-topbar-part="actions"
@@ -590,8 +562,6 @@ function RootFrame() {
                     </Button>
                   </Tooltip>
                 </TopbarBar>
-                {narrow ? <SessionTabs {...conversations.bar} desktop={false} /> : null}
-                {conversations.alert}
                 <SettingsOperationStatus />
                 {sessionMissing ? (
                   <Banner status="warning" size="compact">

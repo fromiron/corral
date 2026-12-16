@@ -376,20 +376,6 @@
     "solo": "단일 에이전트",
     "busy": "대화 여는 중…"
   },
-  "SessionTabs": {
-    "recent": "최근 대화: {title}, {project}",
-    "pin": "{title}, {project} 고정",
-    "unpin": "{title}, {project} 고정 해제",
-    "failed": "‘{title}’의 고정을 변경하지 못했습니다. {reason}",
-    "dismiss": "알림 닫기",
-    "all": "열린 대화",
-    "label": "최근 대화 탭",
-    "tab": "{title}, {project}",
-    "close": "{title}, {project} 탭 닫기",
-    "collapseGroup": "{project} 그룹 접기 ({count})",
-    "expandGroup": "{project} 그룹 펼치기 ({count})",
-    "keys": "화살표로 이동하고 Enter로 엽니다. Delete로 고정하지 않은 탭을 닫습니다."
-  },
   "Shell": {
     "issues": "이슈",
     "pulls": "풀 리퀘스트",
@@ -3382,6 +3368,7 @@
     "serverOnly": "파일 작업·변경·검사에는 로컬 서버가 필요합니다.",
     "runNumber": "실행 #{number}",
     "sessionChangeCount": "대화 변경 · 파일 {count}개",
+    "sidebarPinned": "고정됨",
     "sidebarProjects": "프로젝트",
     "sidebarResizeHint": "드래그하거나 방향키로 너비 조절",
     "sidebarCollapseHint": "클릭하여 접기"

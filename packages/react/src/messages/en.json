@@ -376,20 +376,6 @@
     "solo": "Single agent",
     "busy": "Opening conversation…"
   },
-  "SessionTabs": {
-    "recent": "Recent conversation: {title}, {project}",
-    "pin": "Pin {title}, {project}",
-    "unpin": "Unpin {title}, {project}",
-    "failed": "Could not change the pin for “{title}”. {reason}",
-    "dismiss": "Dismiss notice",
-    "all": "Open conversations",
-    "label": "Session tabs",
-    "tab": "{title}, {project}",
-    "close": "Close {title}, {project}",
-    "collapseGroup": "Collapse {project} ({count})",
-    "expandGroup": "Expand {project} ({count})",
-    "keys": "Use Left and Right to move, Enter to open, or Delete to close an unpinned tab."
-  },
   "Shell": {
     "issues": "Issues",
     "pulls": "Pull requests",
@@ -3382,6 +3368,7 @@
     "serverOnly": "File work, changes and checks need the local server.",
     "runNumber": "Run #{number}",
     "sessionChangeCount": "Conversation changes · {count, plural, one {# file} other {# files}}",
+    "sidebarPinned": "Pinned",
     "sidebarProjects": "Projects",
     "sidebarResizeHint": "Drag or use arrow keys to resize",
     "sidebarCollapseHint": "Click to collapse"

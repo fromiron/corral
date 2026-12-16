@@ -87,15 +87,14 @@ test('a long conversation restores the request anchor without mounting the whole
   expect(corral.errors).toEqual([]);
 });
 
-test('a pinned tab restores the Changes panel and the recent tab can close from Library', async ({
+test('sidebar restores the Changes panel and Chats returns from Library without tabs', async ({
   page,
   corral,
 }) => {
   await corral.open('/');
   await newConversation(page);
-  const tabs = page.getByRole('navigation', { name: 'Session tabs' });
-  await tabs.getByRole('button', { name: /^Pin / }).click();
-  await expect(tabs.getByRole('button', { name: /^Unpin / })).toBeVisible();
+  const first = new URL(page.url()).pathname;
+  const sidebar = page.getByTestId('app-sidebar');
   await page
     .getByRole('button', {
       name: 'The agent cannot read or change files. Set up a worktree.',
@@ -111,29 +110,27 @@ test('a pinned tab restores the Changes panel and the recent tab can close from 
         await fetch('/api/v1/sessions', {
           method: 'POST',
           headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
-          body: JSON.stringify({ projectId: 'default', title: 'Second tab' }),
+          body: JSON.stringify({ projectId: 'default', title: 'Second conversation' }),
         })
       ).json()
     ).session.sessionId as string;
   });
   await page.goto(`${corral.server.url}/sessions/${other}`);
-  await expect(tabs.getByRole('link')).toHaveCount(2);
-  await tabs.getByRole('link').first().click();
+  await sidebar.locator(`a[href="${first}"]`).click();
   await expect(page).toHaveURL(selectedUrl);
   await expect(panelTabNamed(page, 'Changes')).toHaveAttribute('aria-selected', 'true');
-  await expect(tabs.getByRole('link')).toHaveCount(1);
-  await page.getByTestId('app-sidebar').locator(`[data-session-row="${other}"] a`).click();
-  await expect(tabs.getByRole('link')).toHaveCount(2);
+  await sidebar.locator(`a[href="/sessions/${other}"]`).click();
+  await expect(page).toHaveURL(`${corral.server.url}/sessions/${other}?compose=true`);
   await page
     .getByRole('navigation', { name: 'Workspace navigation' })
     .getByRole('link', { name: 'Library' })
     .click();
   await expect(page).toHaveURL(/\/library\/teams$/);
-  await tabs.getByRole('button', { name: 'Close Second tab, My project', exact: true }).click();
-  await expect(tabs.getByRole('link')).toHaveCount(1);
-  await expect(page).toHaveURL(/\/library\/teams$/);
-  await expect(
-    page.getByTestId('app-sidebar').locator(`[data-session-row="${other}"]`),
-  ).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Session tabs' })).toHaveCount(0);
+  await page
+    .getByRole('navigation', { name: 'Workspace navigation' })
+    .getByRole('link', { name: 'Chats', exact: true })
+    .click();
+  await expect(page).toHaveURL(`${corral.server.url}/sessions/${other}?compose=true`);
   expect(corral.errors).toEqual([]);
 });

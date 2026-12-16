@@ -260,19 +260,11 @@ export function trackDraftSelection(
   sessionId: string,
   box: HTMLTextAreaElement | null,
   version: () => number,
-  resumeEditing: boolean,
 ) {
   const current = revisions.get(sessionId);
   if (box && current?.selection && current.revision === version()) {
     const { start, end, direction } = current.selection;
     box.setSelectionRange(start, end, direction);
-    const { activeElement, body } = box.ownerDocument;
-    if (
-      resumeEditing &&
-      (activeElement === body || activeElement?.getAttribute('data-session-tab') === sessionId)
-    ) {
-      box.focus({ preventScroll: true });
-    }
   }
   return () => {
     const held = revisions.get(sessionId);
