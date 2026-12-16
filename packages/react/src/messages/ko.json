@@ -1638,7 +1638,7 @@
         "missed": "이번 실행에서는 일어나지 않음"
       },
       "steps": {
-        "start": "실행 버튼으로 실행을 시작하세요.",
+        "start": "‘{mockTest}’을 눌러 실행을 시작하세요.",
         "delegate": "Research가 두 부분을 Research Helper에게 맡깁니다. 실행 단위 목록에서 그 아래에 보입니다.",
         "ask": "Writer가 Source Responder에게 질문하고 답을 받습니다.",
         "revise": "Reviewer가 수정을 요청해서 Writer가 2회차를 돕니다.",
@@ -2630,6 +2630,8 @@
       "saved": "저장",
       "actions": "작업"
     },
+    "createdWithoutFolder": "프로젝트 생성 완료 · 폴더 연결 실패",
+    "keptOnClose": "지금 닫아도 프로젝트는 목록에 남습니다.",
     "linkAgain": "폴더 연결",
     "openWithoutFolder": "폴더 없이 프로젝트 열기",
     "folderRefused": {

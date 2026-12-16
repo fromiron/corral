@@ -38,6 +38,7 @@ export function DemoGuide({
   onSteer: (executionId: string) => void;
 }) {
   const t = useTranslations('Demo.guide');
+  const editor = useTranslations('TeamEditor');
   const projection = useStore(session, (s) =>
     s.definition?.id === corralId ? s.projection : null,
   );
@@ -85,7 +86,7 @@ export function DemoGuide({
               </span>
               <span className="flex flex-col gap-1">
                 <span className={TONE[step.state]} style={weight(step.state)}>
-                  {t(`steps.${step.id}`)}
+                  {t(`steps.${step.id}`, { mockTest: editor('mockTest') })}
                 </span>
                 <span className="text-muted-foreground">{t(`state.${step.state}`)}</span>
                 {step.id === 'steer' &&

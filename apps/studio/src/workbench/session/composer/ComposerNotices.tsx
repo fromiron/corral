@@ -5,6 +5,7 @@ import { X } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import type { RefObject } from 'react';
 import { useTranslations } from 'use-intl';
+import { rememberDemoOrigin } from '../../../demo/navigation.ts';
 import { NoteChips } from '../../browser/NoteChips.tsx';
 import { isNote, noteImages } from '../../browser/noteChips.ts';
 import type { Blocked, SendChoice } from '../../composerIntent.ts';
@@ -44,7 +45,21 @@ function ConnectModels({
         <Button ref={connectRef} render={<Link {...navigation.link('models')} />}>
           {tc('models.connect')}
         </Button>
-        <Button variant="tertiary" render={<a href="/demo" />}>
+        <Button
+          variant="tertiary"
+          render={<a href="/demo" />}
+          onClick={(event) => {
+            if (
+              !event.defaultPrevented &&
+              event.button === 0 &&
+              !event.metaKey &&
+              !event.ctrlKey &&
+              !event.shiftKey &&
+              !event.altKey
+            )
+              rememberDemoOrigin();
+          }}
+        >
           {t('tryDemo')}
         </Button>
       </BannerActions>

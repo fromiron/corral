@@ -1638,7 +1638,7 @@
         "missed": "Didn't happen in this run"
       },
       "steps": {
-        "start": "Start the run with Run.",
+        "start": "Select “{mockTest}” to start the run.",
         "delegate": "Research hands two parts to Research Helpers. They appear under it in Executions.",
         "ask": "The Writer asks the Source Responder a question and gets an answer.",
         "revise": "The Reviewer asks for a revision, so the Writer runs a second round.",
@@ -2630,6 +2630,8 @@
       "saved": "Saved",
       "actions": "Actions"
     },
+    "createdWithoutFolder": "Project created · Folder not linked",
+    "keptOnClose": "The project will stay in the list if you close this dialog.",
     "linkAgain": "Link folder",
     "openWithoutFolder": "Open the project without a folder",
     "folderRefused": {

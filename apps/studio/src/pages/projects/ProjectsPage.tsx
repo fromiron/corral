@@ -4,6 +4,7 @@ import {
   Button,
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogPanel,
@@ -60,6 +61,7 @@ export function ProjectsPage() {
   const [clone, setClone] = useState<GitCloneDraft>(NO_CLONE);
   const [createError, setCreateError] = useState<string | null>(null);
   const [made, setMade] = useState<{ projectId: string; refusal: string | null } | null>(null);
+  const dialogTitle = t(made ? 'createdWithoutFolder' : 'new');
   const folderRefusal = useFolderRefusal();
   const chooseFolder = (value: string) => {
     setFolder(value);
@@ -281,9 +283,10 @@ export function ProjectsPage() {
           initialFocus={() => nameField.current?.querySelector('input') ?? true}
           finalFocus={trigger}
         >
-          <form id="new-project" onSubmit={create} aria-label={t('new')}>
-            <DialogHeader>
-              <DialogTitle>{t('new')}</DialogTitle>
+          <form id="new-project" onSubmit={create} aria-label={dialogTitle}>
+            <DialogHeader aria-live="polite" aria-atomic="true">
+              <DialogTitle>{dialogTitle}</DialogTitle>
+              {made ? <DialogDescription>{t('keptOnClose')}</DialogDescription> : null}
             </DialogHeader>
             <DialogPanel>
               <div className="flex flex-col gap-3">

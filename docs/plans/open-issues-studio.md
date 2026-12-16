@@ -10,7 +10,7 @@
 | 4 | 첫 요청 중복 #466, 초안 탐색 #469 | [작업대](../specs/workbench.md), [API](../specs/api-contract.md) | 완료. 생성 응답 유실과 재시도, 탭 간 초안과 첨부 표시 확인. SQLite 마이그레이션과 API 계약 검사, DeepSeek 실제 재시도 1건 통과 |
 | 5 | 세션 검토와 근거 #460 #467, 연결 PR #474 #471, 작업 위치 #475 | [상세](../specs/chat-widgets-contract.md), [패널](../specs/features/session-panel.md) | 완료. 현재 버전의 사용자 결정과 에이전트 판정 분리. 한영 부분 실패와 재시도, PR 지연 조회, 일반·감소 모션의 두 폭, 워크트리 전후를 Chromium에서 확인 |
 | 6 | 실시간 Trace 초점 #464, 경계 라벨 #465 | [실행 기록](../specs/features/execution-monitor.md) | 완료. 호출과 작업 구간 초점 복귀, 역할과 눈금 배치. 관련 테스트 41건, Chromium 한영 320·390·1440px와 150% 확대, DeepSeek·Cursor ACP Grok 4.7 실제 실행 뒤 표시 확인 |
-| 7 | 데모 복귀 #468, 폴더 연결 부분 실패 #473 | [데모](../specs/features/demo-release.md), [작업대](../specs/workbench.md) | 대기 |
+| 7 | 데모 복귀 #468, 폴더 연결 부분 실패 #473 | [데모](../specs/features/demo-release.md), [작업대](../specs/workbench.md) | 완료. 데모의 실제 버튼명과 대화 복원, 프로젝트 생성·폴더 연결 결과 분리. 단위 136건과 한영 390px 복귀·재시도·닫기·새로고침 등 브라우저 5건 통과 |
 | 8 | 통합 검증과 최종 범위 확인 | [테스트 운영](../guides/testing.md) | 대기 |
 
-다음 단계는 데모에서 원래 대화로 돌아가는 경로와 프로젝트 생성 뒤 폴더 연결 실패 안내다.
+다음 단계는 통합 검사, 전체 확장 및 흐름 장면 검증, 열린 이슈 범위 확인이다.

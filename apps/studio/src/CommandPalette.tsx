@@ -46,6 +46,7 @@ import {
 } from './commandRegistry.ts';
 import { rankCommands } from './commands.ts';
 import { newConversationTarget } from './compareEntry.ts';
+import { rememberDemoOrigin } from './demo/navigation.ts';
 import { desktop } from './desktop.tsx';
 import { currentProject, libraryProject, projectName } from './projects.ts';
 import { useServices } from './services.tsx';
@@ -682,6 +683,7 @@ export function Palette({
         title: t('goDemo'),
         group: t('groups.go'),
         run: () => {
+          if (services.mode === 'server') rememberDemoOrigin();
           window.location.assign('/demo');
         },
       },

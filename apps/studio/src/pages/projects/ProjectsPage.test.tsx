@@ -107,8 +107,7 @@ async function show(hash = '') {
 }
 
 /** The new-project form, wherever its dialog is portaled. */
-const form = () =>
-  document.querySelector<HTMLFormElement>(`form[aria-label="${messages.Projects.new}"]`);
+const form = () => document.querySelector<HTMLFormElement>('form#new-project');
 const nameField = () =>
   [...(form()?.querySelectorAll<HTMLInputElement>('input') ?? [])].find(
     (input) => document.querySelector(`label[for="${input.id}"]`)?.textContent === 'Name',
@@ -166,6 +165,7 @@ it('New project opens a dialog holding the form, its name focused', async () => 
   await act(async () => button(container, messages.Projects.new).click());
   await settle();
   expect(form()).not.toBeNull();
+  expect(form()?.getAttribute('aria-label')).toBe(messages.Projects.new);
   expect(document.activeElement).toBe(nameField());
 });
 
@@ -241,6 +241,30 @@ it('leaves the dialog closed when the projects page opens without the hash', asy
   expect(form()).toBeNull();
 });
 
+it('a creation failure leaves editable fields and does not offer to open a nonexistent project', async () => {
+  const bind = vi.fn();
+  fixture.services = {
+    ...fixture.services,
+    mode: 'server',
+    workspaces: { bind },
+    repository: { createProject: async () => ({ ok: false, message: 'Storage unavailable' }) },
+  };
+  await show('new-project');
+  const inputs = [...(form()?.querySelectorAll<HTMLInputElement>('input') ?? [])];
+  await type(inputs[0] as HTMLInputElement, 'Client A');
+  await type(inputs[2] as HTMLInputElement, '/work/client-a');
+  await act(async () => form()?.requestSubmit());
+  await settle();
+  expect(form()?.querySelector('[role="alert"]')?.textContent).toContain('Storage unavailable');
+  expect(form()?.getAttribute('aria-label')).toBe(messages.Projects.new);
+  expect(form()?.textContent).not.toContain(messages.Projects.openWithoutFolder);
+  expect(nameField()?.value).toBe('Client A');
+  expect(nameField()?.disabled).toBe(false);
+  expect(inputs[2]?.value).toBe('/work/client-a');
+  expect(bind).not.toHaveBeenCalled();
+  expect(fixture.navigate).not.toHaveBeenCalled();
+});
+
 it('a refused folder link keeps the dialog open with the cause, and linking again makes no second project', async () => {
   const bind = vi
     .fn()
@@ -258,12 +282,19 @@ it('a refused folder link keeps the dialog open with the cause, and linking agai
   await settle();
   expect(form()).not.toBeNull();
   expect(form()?.textContent).toContain(messages.Projects.folderRefused.TARGET_NOT_FOUND);
+  expect(form()?.getAttribute('aria-label')).toBe('Project created · Folder not linked');
+  expect(form()?.textContent).toContain(
+    'The project will stay in the list if you close this dialog.',
+  );
   expect(fixture.navigate).not.toHaveBeenCalled();
   const footer = form() as HTMLFormElement;
   expect(button(footer, messages.Projects.openWithoutFolder)).toBeDefined();
   const folderInput = [...footer.querySelectorAll<HTMLInputElement>('input')][2];
   await type(folderInput as HTMLInputElement, '/work/client-a');
   expect(form()?.textContent).not.toContain(messages.Projects.folderRefused.TARGET_NOT_FOUND);
+  expect(form()?.textContent).toContain(
+    'The project will stay in the list if you close this dialog.',
+  );
   await act(async () => button(footer, messages.Projects.linkAgain).click());
   await settle();
   const repository = fixture.services.repository as Record<string, ReturnType<typeof vi.fn>>;
