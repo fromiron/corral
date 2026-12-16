@@ -29,6 +29,8 @@ const FOCUS_FALLBACKS = [
   '[data-testid="chat-composer"] textarea',
   '[role="tab"][aria-selected="true"]',
   '.app-sidebar-trigger',
+  '[data-focus-region="sidebar"] a[aria-current="page"]',
+  '.app-topbar-search',
 ];
 
 /** Where focus goes when what opened settings is gone: the first of these that can be seen. */
@@ -114,7 +116,7 @@ export function SettingsDialog({ section, inbox }: { section: SettingsSection; i
                 false);
         }}
         finalFocus={() =>
-          trigger?.isConnected && trigger.getClientRects().length
+          trigger?.isConnected && trigger !== document.body && trigger.getClientRects().length
             ? trigger
             : (fallbackFocus() ?? false)
         }

@@ -15,12 +15,13 @@ import { expect, test } from './harness.ts';
 
 test('a run stays in the project it started in when its Crew moves', async ({ page, corral }) => {
   await corral.open('/projects');
+  await expect(page.getByRole('banner').getByTestId('sidebar-connection')).toHaveText('Simulated');
+  await expect(page.getByRole('separator', { name: 'Sidebar width' })).toHaveCount(0);
   await page.getByRole('button', { name: 'New project', exact: true }).click();
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Client A');
   await page.getByRole('button', { name: 'Create project' }).click();
   await expect(page).toHaveURL(/\/projects\/project_[a-z0-9]+$/);
   const projectPath = new URL(page.url()).pathname;
-  const projectId = projectPath.split('/').at(-1) ?? '';
 
   // Teams are kept per project in the library (library.md).
   await openLibraryTeams(page, 'Client A');
@@ -59,6 +60,6 @@ test('a run stays in the project it started in when its Crew moves', async ({ pa
   await expect(page.getByRole('navigation', { name: 'Current location' })).toContainText(
     'Client A',
   );
-  void projectId;
+  await expect(page.getByRole('banner').getByTestId('sidebar-connection')).toHaveText('Simulated');
   expect(corral.errors).toEqual([]);
 });

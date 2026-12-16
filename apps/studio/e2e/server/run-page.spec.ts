@@ -10,7 +10,7 @@ import {
   confirmStop,
   lastRunSucceeded,
   maximizePanel,
-  newConversationFromSidebar,
+  newConversationFromShortcut,
   openLibraryTeams,
   openPanelTab,
   openResult,
@@ -1567,7 +1567,7 @@ test.describe('cancel recovery', () => {
       buffer: Buffer.from(JSON.stringify(crew)),
     });
     await expect(page).toHaveURL(/\/edit$/);
-    await newConversationFromSidebar(page);
+    await newConversationFromShortcut(page);
     await selectSessionTeam(page, crew.name);
     // The Crew runs as its own flow of two steps, so `/stop` asks first.
     const use = page

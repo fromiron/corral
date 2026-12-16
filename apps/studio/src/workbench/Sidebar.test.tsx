@@ -10,7 +10,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { currentProject, setCurrentProject } from '../projects.ts';
 import { shortcutLabel } from '../shortcuts.ts';
+import { useConnectionState } from './ConnectionIndicator.tsx';
 import { Sidebar, SidebarDrawer, sidebarRowHeights } from './Sidebar.tsx';
+import { showsProjectSidebar } from './TopbarPath.tsx';
 import { forgetSharedPresenceHolds } from './useSettledPresence.ts';
 
 const fixture = vi.hoisted(() => ({
@@ -227,6 +229,19 @@ afterEach(async () => {
   forgetSharedPresenceHolds();
 });
 
+function TestSidebar({ model, drawer }: { model: Model; drawer?: boolean }) {
+  const connection = useConnectionState();
+  return drawer ? (
+    <SidebarDrawer model={model} connection={connection} open onOpenChange={() => {}} />
+  ) : (
+    <Sidebar
+      model={model}
+      connection={connection}
+      showProjects={showsProjectSidebar(fixture.pathname.split('?')[0] ?? '')}
+    />
+  );
+}
+
 async function mount(overrides: Partial<Model> = {}, density: 'default' | 'compact' = 'default') {
   const container = document.createElement('div');
   document.body.append(container);
@@ -240,7 +255,7 @@ async function mount(overrides: Partial<Model> = {}, density: 'default' | 'compa
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
         <DesignKitProvider size={density}>
           <SidebarProvider persist={false} shortcut={null} mobileBreakpoint={0}>
-            <Sidebar model={{ ...model, ...next }} />
+            <TestSidebar model={{ ...model, ...next }} />
           </SidebarProvider>
         </DesignKitProvider>
       </IntlProvider>,
@@ -755,19 +770,27 @@ it('shows no state word or mark for a live server with a model', async () => {
 
 // The logo is the symbol and the wordmark drawn as vectors in the text color; the name stays as
 // text for screen readers and is not read twice.
-it('selects only the rail symbol on All projects and keeps the wordmark in the header', async () => {
+it('keeps only the rail on All projects and restores the wordmark with the project pane', async () => {
   fixture.pathname = '/projects';
   fixture.services = { repository: {}, mode: 'server', live: true };
   fixture.profiles = [{ available: true }];
   const container = await mount();
-  const header = container.querySelector<HTMLElement>('[data-sidebar="header"]');
+  expect(container.querySelector('[data-sidebar="header"]')).toBeNull();
+  expect(container.querySelector('[data-session-row]')).toBeNull();
   const overview = container.querySelector('nav a[href="/projects"]');
+  expect(overview?.closest('nav')?.getAttribute('data-focus-region')).toBe('sidebar');
   const symbol = overview?.querySelector('svg[data-brand="symbol"]');
-  const wordmark = header?.querySelector('svg[data-brand="wordmark"]');
-  expect(header?.querySelector('[data-brand="symbol"]')).toBeNull();
   expect(overview?.getAttribute('aria-current')).toBe('page');
   expect(overview?.closest('nav')?.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
   expect(symbol?.getAttribute('fill')).toBe('currentColor');
+  fixture.pathname = '/sessions/session_0';
+  await redraw({});
+  expect(container.querySelectorAll('[data-focus-region="sidebar"]')).toHaveLength(1);
+  expect(overview?.closest('nav')?.hasAttribute('data-focus-region')).toBe(false);
+  expect(container.querySelector('[data-session-row="session_0"]')).not.toBeNull();
+  const header = container.querySelector<HTMLElement>('[data-sidebar="header"]');
+  const wordmark = header?.querySelector('svg[data-brand="wordmark"]');
+  expect(header?.querySelector('[data-brand="symbol"]')).toBeNull();
   expect(wordmark?.getAttribute('fill')).toBe('currentColor');
   for (const mark of [symbol, wordmark])
     expect(mark?.closest('[aria-hidden="true"]')).not.toBeNull();
@@ -777,6 +800,53 @@ it('selects only the rail symbol on All projects and keeps the wordmark in the h
   expect(visibleText(menu)).toBe('Corral');
   // The letter tile the symbol replaced is gone.
   expect(header?.querySelector('.bg-foreground')).toBeNull();
+});
+
+it('does not announce a missing model before profiles load', async () => {
+  fixture.services = { repository: {}, mode: 'server', live: true };
+  fixture.profiles = null;
+  const container = await mount();
+  expect(container.querySelector('[data-testid="sidebar-connection"]')).toBeNull();
+  expect(container.querySelector('[aria-label*="No model"]')).toBeNull();
+});
+
+it('marks Chats for running and unread conversations even in folded projects, excluding the open one', async () => {
+  fixture.pathname = '/inbox';
+  fixture.collapsed = { beta: true };
+  const first = sessions[0];
+  const last = sessions[499];
+  if (!first || !last) throw new Error('Missing conversations');
+  const background = {
+    ...last,
+    triage: { settled: true, reason: 'manual', settledAt: createdAt } as const,
+    collaborationStatus: 'running' as const,
+  };
+  const unread = {
+    ...first,
+    readState: { unread: true, openedAt: null, seenRunId: null, latestRunId: 'last' },
+  };
+  const container = await mount({ sessions: [background, unread], inbox: 2 });
+  const chats = container.querySelector('nav a[aria-label="Chats"]');
+  const mark = () => chats?.querySelector('[data-activity]');
+  expect(chats?.getAttribute('aria-description')).toBe('Running and unread conversations');
+  expect(mark()?.getAttribute('data-activity')).toBe('live');
+  expect(mark()?.getAttribute('aria-hidden')).toBe('true');
+  expect(chats?.querySelector('[data-count]')).toBeNull();
+  expect(container.querySelector('nav [data-count]')?.textContent).toBe('2');
+  fixture.pathname = '/sessions/session_0/review';
+  await redraw({ sessions: [background, unread] });
+  expect(chats?.getAttribute('aria-description')).toBe('Conversations running');
+  expect(mark()?.getAttribute('data-activity')).toBe('live');
+  fixture.pathname = '/sessions/session_499';
+  await redraw({ sessions: [background, unread] });
+  expect(chats?.getAttribute('aria-description')).toBe('Unread conversations');
+  expect(mark()?.getAttribute('data-activity')).toBe('static');
+  await redraw({
+    sessions: [background, first],
+    runs: [run('session_0', 'awaiting_user', createdAt)],
+  });
+  expect(chats?.hasAttribute('aria-description')).toBe(false);
+  expect(mark()).toBeNull();
 });
 
 it('without a model, the header word is the one control that opens model settings', async () => {
@@ -970,9 +1040,12 @@ describe('session row presence', () => {
     expect(group(container)).toBe('running');
     await advance(499);
     expect(group(container)).toBe('running');
+    const chats = container.querySelector('nav a[aria-label="Chats"]');
+    expect(chats?.getAttribute('aria-description')).toBe('Conversations running');
     await advance(1);
     expect(group(container)).toBe('completed');
     expect(label(container)).toEqual([messages.Presence.state.succeeded]);
+    expect(chats?.hasAttribute('aria-description')).toBe(false);
     const holds = timers.mock.calls.filter(([, delay]) => (delay ?? 0) > 0 && (delay ?? 0) <= 2000);
     expect(holds).toHaveLength(1);
     timers.mockRestore();
@@ -1621,7 +1694,7 @@ it('names the narrow drawer as the navigation region, not as the command that op
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
         <DesignKitProvider>
           <SidebarProvider persist={false} shortcut={null} mobileBreakpoint={0}>
-            <SidebarDrawer model={model} open onOpenChange={() => {}} />
+            <TestSidebar model={model} drawer />
           </SidebarProvider>
         </DesignKitProvider>
       </IntlProvider>,

@@ -43,7 +43,11 @@ const control = (root: Element, seen: Seen) =>
 function landing(region: FocusRegion, root: HTMLElement, seen: Seen): HTMLElement | null {
   switch (region) {
     case 'sidebar':
-      return first(root, '[data-session-row] a[tabindex="0"]', seen) ?? control(root, seen);
+      return (
+        first(root, '[data-session-row] a[tabindex="0"]', seen) ??
+        first(root, 'a[aria-current="page"]', seen) ??
+        control(root, seen)
+      );
     case 'conversation': {
       const turns = [...root.querySelectorAll<HTMLElement>('[data-chat-item]')];
       if (!turns.length) return null;
@@ -58,8 +62,10 @@ function landing(region: FocusRegion, root: HTMLElement, seen: Seen): HTMLElemen
     case 'panel':
     case 'dock':
       return first(root, '[role="tab"][aria-selected="true"]', seen) ?? control(root, seen);
-    case 'page':
-      return control(root, seen);
+    case 'page': {
+      const main = first(root, 'main', seen);
+      return (main && control(main, seen)) ?? control(root, seen);
+    }
   }
 }
 

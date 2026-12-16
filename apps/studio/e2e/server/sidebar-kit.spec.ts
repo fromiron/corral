@@ -29,7 +29,7 @@ test('source sidebar rail persists keyboard and pointer width changes and click 
   corral,
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  await corral.open('/projects');
+  await corral.open('/projects/default');
   const rail = page.getByRole('separator', { name: 'Sidebar width', exact: true });
   await expect(rail).toHaveAttribute('aria-valuenow', '220');
   const connection = page.getByTestId('app-sidebar').getByTestId('sidebar-connection');
@@ -271,7 +271,7 @@ test('500 conversations retain source project hierarchy and offscreen keyboard n
   page,
   corral,
 }) => {
-  await corral.open('/projects');
+  await corral.open('/projects/default');
   // Like workbench-measure.spec.ts, seed only the generated test workspace in one
   // transaction. The real API's write-rate limit stays enabled for normal clients.
   const createdAt = '2026-11-01T00:00:00.000Z';
@@ -357,5 +357,101 @@ test('500 conversations retain source project hierarchy and offscreen keyboard n
   await page.getByRole('menuitem', { name: 'Unpin', exact: true }).click();
   await expect(toggle).toHaveCount(0);
   await expect(conversations.first()).toContainText('Conversation 0');
+  expect(corral.errors).toEqual([]);
+});
+
+test('focused pages keep only the rail, preserve desktop preferences and return focus', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/projects/default');
+  const nav = page.getByRole('navigation', { name: 'Workspace navigation' });
+  const rail = page.getByRole('separator', { name: 'Sidebar width' });
+  await rail.press('ArrowRight');
+  await expect.poll(() => savedSidebar(page)).toEqual({ open: true, width: 236 });
+  await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+  await expect(page).toHaveURL(/\/sessions\/session_/);
+  const session = new URL(page.url()).pathname;
+  const inbox = nav.getByRole('link', { name: 'Needs you', exact: true });
+  await inbox.click();
+  await expect(inbox).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('[data-sidebar="header"], .app-sidebar-trigger')).toHaveCount(0);
+  await expect(page.getByTestId('sidebar-connection')).toHaveCount(1);
+  await expect(page.getByRole('banner').getByTestId('sidebar-connection')).toHaveText('Simulated');
+  expect((await page.getByRole('banner').boundingBox())?.x).toBeLessThanOrEqual(52);
+  const search = page
+    .getByRole('banner')
+    .getByRole('button', { name: 'Commands and global search' });
+  await search.press('Control+b');
+  await expect.poll(() => savedSidebar(page)).toEqual({ open: true, width: 236 });
+  await search.press('F6');
+  await expect(inbox).toBeFocused();
+  await inbox.blur();
+  await page.keyboard.press('Control+k');
+  const palette = page.getByRole('dialog', { name: 'Command palette' });
+  await expect(palette).toBeVisible();
+  await expect(palette.getByRole('option', { name: /the sidebar/i })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(search).toBeFocused();
+  await search.blur();
+  await page.keyboard.press('Control+,');
+  await expect(page.getByRole('dialog', { name: 'Settings', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(inbox).toBeFocused();
+  await nav.getByRole('link', { name: 'Chats', exact: true }).click();
+  await expect.poll(() => new URL(page.url()).pathname).toBe(session);
+  await expect(rail).toHaveAttribute('aria-valuenow', '236');
+  await expect(page.getByTestId('app-sidebar').getByTestId('sidebar-connection')).toHaveText(
+    'Simulated',
+  );
+  await expect(page.getByTestId('sidebar-connection')).toHaveCount(1);
+  expect(corral.errors).toEqual([]);
+});
+
+test('drawer controls and Escape preserve both desktop preferences', async ({ page, corral }) => {
+  await corral.open('/projects/default');
+  const rail = page.getByRole('separator', { name: 'Sidebar width' });
+  await rail.press('ArrowRight');
+  await rail.click();
+  const saved = { open: false, width: 236 };
+  await expect.poll(() => savedSidebar(page)).toEqual(saved);
+  const connection = page.getByTestId('sidebar-connection');
+  await expect(page.getByRole('banner').getByTestId('sidebar-connection')).toHaveText('Simulated');
+  await expect(connection).toHaveCount(1);
+  await page.getByRole('link', { name: 'All projects', exact: true }).click();
+  await expect(page).toHaveURL(/\/projects$/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const trigger = page.getByRole('button', { name: 'Show the sidebar' });
+  const drawer = page.getByRole('dialog', { name: 'Navigation' });
+  await trigger.click();
+  await expect(drawer.getByTestId('sidebar-connection')).toHaveText('Simulated');
+  await expect(connection).toHaveCount(1);
+  await expect(drawer.getByRole('link', { name: 'Chats', exact: true })).toBeVisible();
+  expect(await savedSidebar(page)).toEqual(saved);
+  await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
+  await expect(connection).toHaveCount(1);
+  await trigger.press('Control+b');
+  await drawer.getByRole('button', { name: 'Hide the sidebar' }).click();
+  await expect(trigger).toBeFocused();
+  expect(await savedSidebar(page)).toEqual(saved);
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await page.getByRole('link', { name: 'Chats', exact: true }).click();
+  await expect(page).toHaveURL(/\/projects\/default$/);
+  await expect(trigger).toBeVisible();
+  expect(await savedSidebar(page)).toEqual(saved);
+  await trigger.press('Control+b');
+  const expanded = { open: true, width: 236 };
+  await expect.poll(() => savedSidebar(page)).toEqual(expanded);
+  await page.setViewportSize({ width: 1023, height: 800 });
+  await trigger.click();
+  await drawer.getByRole('button', { name: 'Hide the sidebar' }).click();
+  await expect(trigger).toBeFocused();
+  expect(await savedSidebar(page)).toEqual(expanded);
+  await trigger.press('Control+b');
+  await expect(drawer).toBeVisible();
+  await page.keyboard.press('Control+b');
+  await expect(trigger).toBeFocused();
+  expect(await savedSidebar(page)).toEqual(expanded);
   expect(corral.errors).toEqual([]);
 });

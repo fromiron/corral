@@ -49,6 +49,7 @@ import { SESSION_MISSING, ServerUnreachable } from '../../sessionConnection.ts';
 import { useShortcutBindings } from '../../shortcutBindings.ts';
 import { shortcutLabel } from '../../shortcuts.ts';
 import type { WorkspaceTemplateId } from '../../templates.ts';
+import { ConnectionIndicator, useConnectionState } from '../../workbench/ConnectionIndicator.tsx';
 import { documentStore } from '../../workbench/documents/store.ts';
 import {
   hasUnsavedEditorCopy,
@@ -79,7 +80,7 @@ import {
   SettingsOperationStatus,
 } from '../../workbench/SettingsLifecycle.tsx';
 import { Sidebar, SidebarDrawer, useCorralSidebar } from '../../workbench/Sidebar.tsx';
-import { outsidePage, TopbarPath } from '../../workbench/TopbarPath.tsx';
+import { outsidePage, showsProjectSidebar, TopbarPath } from '../../workbench/TopbarPath.tsx';
 import { TopbarBar, TopbarFit, TopbarSlotContext } from '../../workbench/TopbarSlot.tsx';
 import { appliedAppearance, applyAppearance } from '../../workbench/themes/appearance.ts';
 import { personalThemes } from '../../workbench/themes/storage.ts';
@@ -348,27 +349,36 @@ function RootFrame() {
       (selectedRun ? tn('runDetails') : ''));
   const [sidebarLayout, setSidebarLayout] = useState(readSidebarLayout);
   const narrow = sidebarLayout === 'drawer';
+  const eligible = showsProjectSidebar(location.pathname);
+  const canToggle = narrow || eligible;
+  const desktopPaneOpen = !narrow && eligible && prefs.sidebarOpen;
+  const showTopbarConnection = narrow ? !mobileOpen : !desktopPaneOpen;
+  const connection = useConnectionState();
+  const toggleSidebar = () => {
+    if (narrow) setMobileOpen((open) => !open);
+    else if (eligible) setSidebarOpen(!prefs.sidebarOpen);
+  };
   const sidebarWidth = prefs.sidebarWidth ?? (sidebarLayout === 'compact' ? 220 : 256);
   const shape = useShape();
   useRegisterCommands('sidebar', [
     { id: 'view:usage', title: usage('heading'), group: commands('groups.view'), run: showUsage },
-    {
-      id: 'view:sidebar',
-      title: (narrow ? mobileOpen : prefs.sidebarOpen)
-        ? commands('hideSidebar')
-        : commands('showSidebar'),
-      group: commands('groups.view'),
-      shortcutId: 'view.sidebar',
-      shortcut: shortcutLabel('view.sidebar'),
-      run: () => {
-        if (narrow) {
-          changePreferences({ sidebarOpen: true });
-          setMobileOpen((open) => !open);
-        } else changePreferences({ sidebarOpen: !prefs.sidebarOpen });
-      },
-    },
+    ...(canToggle
+      ? [
+          {
+            id: 'view:sidebar',
+            title: (narrow ? mobileOpen : prefs.sidebarOpen)
+              ? commands('hideSidebar')
+              : commands('showSidebar'),
+            group: commands('groups.view'),
+            shortcutId: 'view.sidebar' as const,
+            shortcut: shortcutLabel('view.sidebar'),
+            run: toggleSidebar,
+          },
+        ]
+      : []),
   ]);
   const sidebarTrigger = useRef<HTMLButtonElement>(null);
+  const topbarSearch = useRef<HTMLButtonElement>(null);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const [crumbsSlot, setCrumbsSlot] = useState<HTMLElement | null>(null);
   const topbarSlots = useMemo(() => ({ actions: slot, crumbs: crumbsSlot }), [slot, crumbsSlot]);
@@ -450,9 +460,6 @@ function RootFrame() {
       stop();
     };
   }, [theme, palette]);
-  useEffect(() => {
-    if (!prefs.sidebarOpen) setMobileOpen(false);
-  }, [prefs.sidebarOpen]);
   const railProps = useMemo<SidebarRailProps>(
     () => ({
       role: 'separator',
@@ -478,7 +485,7 @@ function RootFrame() {
           <TopbarFit>
             <SidebarProvider
               className="app-shell min-h-0"
-              data-sidebar-open={prefs.sidebarOpen}
+              data-sidebar-open={desktopPaneOpen}
               persist={false}
               shortcut={null}
               mobileBreakpoint={0}
@@ -492,12 +499,18 @@ function RootFrame() {
               {narrow ? (
                 <SidebarDrawer
                   model={navigation}
+                  connection={connection}
                   open={mobileOpen}
                   onOpenChange={setMobileOpen}
                   finalFocus={() => (handedOff.current ? false : sidebarTrigger.current)}
                 />
               ) : (
-                <Sidebar model={navigation} railProps={railProps} />
+                <Sidebar
+                  model={navigation}
+                  railProps={railProps}
+                  showProjects={eligible}
+                  connection={desktopPaneOpen ? connection : null}
+                />
               )}
               {/* The kit's SidebarInset recipe, on a div: each page renders its own <main>. Beside
                   the inset sidebar the work sits one surface up; a narrow drawer leaves the floor. */}
@@ -517,21 +530,20 @@ function RootFrame() {
                 <TopbarBar className="app-topbar" onDoubleClick={onTopbarDoubleClick}>
                   {/* The outline's one h1: a list page's own title stands in for it (index.css). */}
                   <h1 className="app-name sr-only">{t('title')}</h1>
-                  <Tooltip content={tw('expandSidebar')} shortcut={shortcutLabel('view.sidebar')}>
-                    <Button
-                      ref={sidebarTrigger}
-                      variant="ghost"
-                      size="icon-compact"
-                      aria-label={tw('expandSidebar')}
-                      className="app-sidebar-trigger"
-                      onClick={() => {
-                        changePreferences({ sidebarOpen: true });
-                        setMobileOpen((v) => !v);
-                      }}
-                    >
-                      <PanelLeft />
-                    </Button>
-                  </Tooltip>
+                  {canToggle && (
+                    <Tooltip content={tw('expandSidebar')} shortcut={shortcutLabel('view.sidebar')}>
+                      <Button
+                        ref={sidebarTrigger}
+                        variant="ghost"
+                        size="icon-compact"
+                        aria-label={tw('expandSidebar')}
+                        className="app-sidebar-trigger"
+                        onClick={toggleSidebar}
+                      >
+                        <PanelLeft />
+                      </Button>
+                    </Tooltip>
+                  )}
                   <TopbarPath
                     pathname={location.pathname}
                     projects={sidebar.projects}
@@ -552,10 +564,13 @@ function RootFrame() {
                     data-topbar-part="actions"
                     className="app-topbar-actions ml-auto flex shrink-0 items-center gap-1"
                   />
+                  {showTopbarConnection && <ConnectionIndicator state={connection} />}
                   <Tooltip content={tp('button')} shortcut={shortcutLabel('palette')}>
                     <Button
                       variant="ghost"
                       size="icon-compact"
+                      ref={topbarSearch}
+                      className="app-topbar-search"
                       aria-label={tp('button')}
                       onClick={() => window.dispatchEvent(new Event('corral:open-palette'))}
                     >
@@ -583,7 +598,7 @@ function RootFrame() {
                 sessions={sidebar.sessions}
                 projects={sidebar.projects}
                 projectId={projectId}
-                fallbackFocus={sidebarTrigger}
+                fallbackFocus={narrow ? sidebarTrigger : topbarSearch}
               />
               <NewMeetingHost />
               {usageOpen ? (

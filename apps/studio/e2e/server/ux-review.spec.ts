@@ -2,7 +2,7 @@ import { linearCorral } from '@corral/testkit';
 import type { Page } from '@playwright/test';
 import {
   lastRunSucceeded,
-  newConversationFromSidebar,
+  newConversationFromShortcut,
   openLibraryTeams,
   requestBox,
   selectSessionTeam,
@@ -21,7 +21,7 @@ async function session(page: Page, corral: Harness) {
     buffer: Buffer.from(JSON.stringify(linearCorral(['writer']))),
   });
   await expect(page).toHaveURL(/\/edit$/);
-  await newConversationFromSidebar(page);
+  await newConversationFromShortcut(page);
   await expect(page).toHaveURL(/\/sessions\/session_/);
   // these checks run the imported team; the session conversation starts it.
   await selectSessionTeam(page, linearCorral(['writer']).name);
@@ -131,6 +131,16 @@ test.describe('live models', () => {
     await expect(page.getByTestId('app-sidebar').getByTestId('sidebar-connection')).toHaveText(
       'No model',
     );
+    await page.getByRole('button', { name: 'Hide the sidebar', exact: true }).click();
+    const connect = page
+      .getByRole('banner')
+      .getByRole('button', { name: 'No model: open model settings', exact: true });
+    await expect(connect).toHaveText('No model');
+    await expect(page.getByTestId('sidebar-connection')).toHaveCount(1);
+    await connect.click();
+    await expect(page).toHaveURL(/settings=models/);
+    await page.getByRole('button', { name: 'Close settings', exact: true }).click();
+    await expect(connect).toBeFocused();
     await expect(page.getByRole('button', { name: 'Use simulated agents' })).toHaveCount(0);
     await expect(requestBox(page)).toHaveValue('Use the live model');
     // /model shows each role's model and that it needs a sign-in.

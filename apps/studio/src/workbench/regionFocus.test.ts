@@ -152,6 +152,22 @@ describe('F6 moves the focus between the regions on screen', () => {
     expect(focused()).toBe('nav');
   });
 
+  it('cycles between the main control and the selected rail link, falling back to the first link', () => {
+    const $ = screen(`
+      <nav data-focus-region="sidebar"><a id="projects" href="/projects">All projects</a>
+        <a id="inbox" href="/inbox" aria-current="page">Needs you</a></nav>
+      <div data-focus-region="page"><header><button>Search</button></header>
+        <main><button id="filter">Filter</button></main></div>`);
+    $('#filter').focus();
+    cycleRegion(1, seen);
+    expect(focused()).toBe('inbox');
+    cycleRegion(-1, seen);
+    expect(focused()).toBe('filter');
+    $('#inbox').removeAttribute('aria-current');
+    cycleRegion(1, seen);
+    expect(focused()).toBe('projects');
+  });
+
   it('from nowhere, forward starts at the first region and backward at the last', () => {
     screen(SESSION);
     cycleRegion(1, seen);

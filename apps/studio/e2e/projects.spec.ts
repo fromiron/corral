@@ -3,6 +3,7 @@ import {
   chooseTeam,
   newTeam,
   openLibraryTeams,
+  openProject,
   projectTab,
   savedTeams,
   saveTemplateCopy,
@@ -15,9 +16,6 @@ import {
 
 const switcher = (page: Page) =>
   page.getByRole('banner').getByRole('button', { name: /^Switch project: / });
-/** Opens a project from the sidebar, where every active project is listed by name. */
-const openProject = (page: Page, name: string) =>
-  page.getByTestId('app-sidebar').getByRole('link', { name, exact: true }).first().click();
 
 async function newProject(page: Page, name: string) {
   await page.goto('/projects');

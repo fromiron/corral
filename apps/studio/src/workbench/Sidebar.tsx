@@ -86,6 +86,7 @@ import {
 import { useServices } from '../services.tsx';
 import { useShortcutBindings } from '../shortcutBindings.ts';
 import { shortcutLabel } from '../shortcuts.ts';
+import { ConnectionIndicator, type ConnectionState } from './ConnectionIndicator.tsx';
 import { useLiveRunPresences } from './liveRunPresence.ts';
 import { openNewMeeting } from './NewMeeting.tsx';
 import { sessionIdInPath, useSettingsNavigation } from './navigation.ts';
@@ -116,7 +117,6 @@ import {
   useSessionSettleReceipts,
   useSessionSidebar,
 } from './useConversationSignals.ts';
-import { useModelProfiles } from './useModels.ts';
 import { useSessionAge } from './useSessionAge.ts';
 import { useSettledPresence } from './useSettledPresence.ts';
 import { WorkspaceNav } from './WorkspaceNav.tsx';
@@ -503,15 +503,85 @@ const SessionRow = memo(function SessionRow({
 
 type SidebarModel = ReturnType<typeof useCorralSidebar> & { recent?: string | undefined };
 
-export const Sidebar = memo(function Sidebar({
-  model,
-  mobile = false,
-  railProps,
-}: {
+interface SidebarProps {
   model: SidebarModel;
-  mobile?: boolean;
-  railProps?: SidebarRailProps;
+  connection: ConnectionState;
+  showProjects: boolean;
+  railProps?: SidebarRailProps | undefined;
+  onClose?: () => void;
+}
+
+export const Sidebar = memo(function Sidebar(props: SidebarProps) {
+  const { model, showProjects, onClose } = props;
+  const mobile = Boolean(onClose);
+  const path = useRouterState({ select: (s) => s.location.pathname });
+  const activeSessionId = sessionIdInPath(path);
+  const followed = useLiveRunPresences(
+    useMemo(() => model.runs.map((run) => run.runId), [model.runs]),
+  );
+  const { open: listOpen } = useSidebar();
+  // Rows read the held state (exit grace); archiving reads the live one.
+  const livePresence = useMemo(
+    () => sessionLiveStates(model.sessions, model.runs, followed),
+    [model.sessions, model.runs, followed],
+  );
+  const shownPresence = useSettledPresence(livePresence);
+  const activity = useMemo(() => {
+    let running = false;
+    let unread = false;
+    for (const session of model.sessions) {
+      if (session.sessionId === activeSessionId) continue;
+      const presence = shownPresence.get(session.sessionId);
+      running ||= Boolean(presence && sessionGroupOf(presence, false) === 'running');
+      unread ||= Boolean(session.readState?.unread);
+      if (running && unread) break;
+    }
+    return { running, unread };
+  }, [model.sessions, activeSessionId, shownPresence]);
+  return (
+    <div
+      data-testid="app-sidebar"
+      className={cn('peer flex min-h-0 shrink-0', mobile ? 'h-full flex-col' : 'h-full')}
+      data-variant="inset"
+      data-side="left"
+      data-state={mobile || (showProjects && listOpen) ? 'expanded' : 'collapsed'}
+    >
+      <WorkspaceNav
+        projectId={model.current}
+        sessionId={model.recent}
+        path={path}
+        waiting={model.inbox}
+        mobile={mobile}
+        focusRegion={!showProjects}
+        activity={activity}
+      />
+      {showProjects && (
+        <ProjectsPane
+          {...props}
+          path={path}
+          livePresence={livePresence}
+          shownPresence={shownPresence}
+        />
+      )}
+    </div>
+  );
+});
+
+function ProjectsPane({
+  model,
+  connection,
+  railProps,
+  onClose,
+  path,
+  livePresence,
+  shownPresence,
+}: SidebarProps & {
+  path: string;
+  livePresence: ReturnType<typeof sessionLiveStates>;
+  shownPresence: ReturnType<typeof useSettledPresence>;
 }) {
+  const mobile = Boolean(onClose);
+  const { open: listOpen } = useSidebar();
   useShortcutBindings();
   const t = useTranslations('Desktop');
   const tw = useTranslations('Workbench');
@@ -521,13 +591,10 @@ export const Sidebar = memo(function Sidebar({
   const studio = useTranslations('Studio');
   const failureText = useFailureText();
   const ago = useSessionAge();
-  const profiles = useModelProfiles();
-  const connected = Boolean(profiles?.some((p) => p.available));
-  const { repository, mode, live, sessionDeletion, leaveDemo, workspaces } = useServices();
+  const { repository, sessionDeletion, workspaces } = useServices();
   const receipts = useSessionSettleReceipts(workspaces);
   const router = useRouter();
   const navigate = useNavigate();
-  const path = useRouterState({ select: (s) => s.location.pathname });
   const settingsNavigation = useSettingsNavigation();
   const [editing, setEditing] = useState<ListedSession | null>(null);
   const [deleting, setDeleting] = useState<ListedSession | null>(null);
@@ -547,16 +614,6 @@ export const Sidebar = memo(function Sidebar({
   const compact = size.variant === 'compact';
   const heights = useMemo(() => sidebarRowHeights(compact), [compact]);
   const [projectHeight, setProjectHeight] = useState<number | undefined>(undefined);
-  const followed = useLiveRunPresences(
-    useMemo(() => model.runs.map((run) => run.runId), [model.runs]),
-  );
-  const { open: listOpen } = useSidebar();
-  // Rows read the held state (exit grace); archiving reads the live one.
-  const livePresence = useMemo(
-    () => sessionLiveStates(model.sessions, model.runs, followed),
-    [model.sessions, model.runs, followed],
-  );
-  const shownPresence = useSettledPresence(livePresence);
   const currentSessions = useMemo(
     () =>
       model.sessions.map((session) => {
@@ -847,28 +904,13 @@ export const Sidebar = memo(function Sidebar({
         contextRow.session)
       : null;
 
-  // One reading of whether requests reach a real model, said once: the header's word, which
-  // only no model, the demo and simulation have; a normal connection shows none. The full form
-  // is only the Corral menu's accessible name.
-  const noModel = mode === 'server' && live && !connected;
-  const connection =
-    mode !== 'server'
+  const stateLabel =
+    connection === 'demo' || connection === 'leaveDemo'
       ? studio('demoShort')
-      : !live
+      : connection === 'simulated'
         ? studio('serverShort')
-        : connected
-          ? shell('connected')
-          : shell('noModel');
-  const connectionWord =
-    mode !== 'server'
-      ? shell('stateDemo')
-      : !live
-        ? shell('stateSimulated')
-        : connected
-          ? null
-          : shell('stateNoModel');
-  // The word always shows whole: the name before it is what gives way in a narrow sidebar.
-  const word = 'shrink-0 whitespace-nowrap text-muted-foreground';
+        : connection && shell(connection);
+  const actionable = connection === 'noModel' || connection === 'leaveDemo';
   const newShortcut = shortcutLabel('session.new');
   const conversationProject = path === '/compare' ? settingsNavigation.projectId : model.current;
   const projectsById = useMemo(
@@ -976,21 +1018,15 @@ export const Sidebar = memo(function Sidebar({
                     <CorralWordmark className="h-3.5 w-auto max-w-full" />
                   </span>
                   <span className="sr-only">Corral</span>
-                  {noModel || leaveDemo || !connectionWord ? null : (
-                    <span
-                      data-testid="sidebar-connection"
-                      className={word}
-                      style={{ fontVariationSettings: fontWeights.normal }}
-                    >
-                      {connectionWord}
-                    </span>
-                  )}
+                  {!actionable && <ConnectionIndicator state={connection} />}
                 </span>
               }
               tile={mobile ? <CorralSymbol className="block h-5 w-auto text-foreground" /> : null}
               labels={{
                 menu: shell('workspace'),
-                switchWorkspace: shell('workspaceMenuState', { state: connection }),
+                switchWorkspace: stateLabel
+                  ? shell('workspaceMenuState', { state: stateLabel })
+                  : 'Corral',
                 toggleSidebar: tw('expandSidebar'),
               }}
               menu={
@@ -1009,34 +1045,7 @@ export const Sidebar = memo(function Sidebar({
               }
             />
           </div>
-          {noModel ? (
-            // Without a model the word is the way to connect one: beside the menu, not in it.
-            <Button
-              data-testid="sidebar-connection"
-              variant="ghost"
-              size="compact"
-              aria-label={shell('openModelSettings')}
-              className="shrink-0 px-1.5"
-              onClick={() => void navigate(settingsNavigation.link('models'))}
-            >
-              <span className={word} style={{ fontVariationSettings: fontWeights.normal }}>
-                {connectionWord}
-              </span>
-            </Button>
-          ) : leaveDemo ? (
-            <Button
-              data-testid="sidebar-connection"
-              variant="ghost"
-              size="compact"
-              aria-label={shell('leaveDemo')}
-              className="shrink-0 px-1.5"
-              onClick={leaveDemo}
-            >
-              <span className={word} style={{ fontVariationSettings: fontWeights.normal }}>
-                {connectionWord}
-              </span>
-            </Button>
-          ) : null}
+          {actionable && <ConnectionIndicator state={connection} />}
           <Tooltip
             escapeThrough
             content={tw('collapseSidebar')}
@@ -1046,7 +1055,7 @@ export const Sidebar = memo(function Sidebar({
               variant="ghost"
               size="icon-compact"
               aria-label={tw('collapseSidebar')}
-              onClick={() => changePreferences({ sidebarOpen: false })}
+              onClick={onClose ?? (() => changePreferences({ sidebarOpen: false }))}
             >
               <PanelLeft />
             </Button>
@@ -1395,33 +1404,18 @@ export const Sidebar = memo(function Sidebar({
       ) : null}
     </KitSidebar>
   );
-  return (
-    <div
-      data-testid="app-sidebar"
-      className={cn('peer flex min-h-0 shrink-0', mobile ? 'h-full flex-col' : 'h-full')}
-      data-variant="inset"
-      data-side="left"
-      data-state={mobile || listOpen ? 'expanded' : 'collapsed'}
-    >
-      <WorkspaceNav
-        projectId={model.current}
-        sessionId={model.recent}
-        path={path}
-        waiting={model.inbox}
-        mobile={mobile}
-      />
-      <SessionMenuItems.Provider value={sessionItems}>{projectsPane}</SessionMenuItems.Provider>
-    </div>
-  );
-});
+  return <SessionMenuItems.Provider value={sessionItems}>{projectsPane}</SessionMenuItems.Provider>;
+}
 
 export function SidebarDrawer({
   model,
+  connection,
   open,
   onOpenChange,
   finalFocus,
 }: {
   model: SidebarModel;
+  connection: ConnectionState;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   finalFocus?: ComponentProps<typeof DialogContent>['finalFocus'];
@@ -1436,7 +1430,12 @@ export function SidebarDrawer({
         finalFocus={finalFocus}
       >
         <DialogTitle className="sr-only">{shell('title')}</DialogTitle>
-        <Sidebar model={model} mobile />
+        <Sidebar
+          model={model}
+          connection={open ? connection : null}
+          showProjects
+          onClose={() => onOpenChange(false)}
+        />
       </DialogContent>
     </Dialog>
   );

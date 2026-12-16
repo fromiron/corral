@@ -150,7 +150,10 @@ export function CommandLayer({
   }, []);
   const restoreFocus = useCallback(() => {
     const target = returnTo.current;
-    queueMicrotask(() => (target?.isConnected ? target : fallbackFocus?.current)?.focus());
+    queueMicrotask(() => {
+      const opener = target?.isConnected && target !== document.body && !target.closest('[inert]');
+      (opener ? target : fallbackFocus?.current)?.focus();
+    });
   }, [fallbackFocus]);
   const close = useCallback(() => {
     setPalette(null);

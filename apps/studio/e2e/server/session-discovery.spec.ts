@@ -2,6 +2,7 @@ import {
   globalSearchButton,
   newConversation,
   openConversationDetails,
+  openProject,
   openSessionSearch,
   openSettings,
   requestBox,
@@ -234,6 +235,16 @@ test.describe('sidebar triage outside a project', () => {
       await expect(page.getByText('Settled · your choice', { exact: true })).toBeVisible();
       await sidebar.locator('a[href="/inbox"]').click();
       await expect(page).toHaveURL(/\/inbox$/);
+      const chats = sidebar.getByRole('link', { name: 'Chats', exact: true });
+      await expect(chats).toHaveAttribute('aria-description', 'Conversations running');
+      await expect(chats.locator('[data-activity="live"]')).toBeVisible();
+      await expect(chats.locator('[data-count]')).toHaveCount(0);
+      await chats.hover();
+      await expect(
+        page.getByRole('tooltip', { name: 'Chats · Conversations running', exact: true }),
+      ).toBeVisible();
+      await openProject(page, 'My project');
+      await expect(sidebar.getByRole('link', { name: 'My project', exact: true })).toBeVisible();
       await expect(row).toHaveCount(0);
 
       first.resolve();
