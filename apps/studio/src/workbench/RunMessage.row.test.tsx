@@ -1879,9 +1879,8 @@ it('a tool row shows its kept output where it is, two clicks from the closed log
   await act(async () => fixture.store?.setState({ loadArtifact: load }));
   await act(async () => toggle(f.container)?.click());
   expect(load).not.toHaveBeenCalled();
-  const step = f.container.querySelector<HTMLButtonElement>(
-    `button[aria-label^="${messages.Turn.stepDetails.replace('{step}', messages.Turn.tool.write_file)}"]`,
-  );
+  const [step] = rowButtons(f.container, /^Edited notes\.md$/);
+  expect(step?.getAttribute('aria-label')).toBe('Details of Edited notes.md · Done');
   expect(step?.getAttribute('aria-expanded')).toBe('false');
   await act(async () => step?.click());
   expect(load.mock.calls).toEqual([['result_edit_notes']]);
