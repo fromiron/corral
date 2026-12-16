@@ -7,6 +7,7 @@ import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { ConversationGrantsDialog } from './ConversationGrants.tsx';
+import { permissionServer } from './conversationPermission.testing.ts';
 import {
   type ConversationPermission,
   useConversationPermission,
@@ -48,37 +49,6 @@ async function mount(node: React.ReactNode) {
   );
 }
 
-function setting() {
-  const server = {
-    stored: null as PermissionMode | null,
-    revision: 1,
-    hold: null as Gate | null,
-    refuse: false,
-  };
-  vi.stubGlobal('fetch', async (path: string, init: RequestInit = {}) => {
-    if (path === '/api/v1/session') return Response.json({ csrfToken: 'test' });
-    if (init.method === 'POST') {
-      await server.hold?.wait();
-      if (server.refuse)
-        return Response.json(
-          { error: { code: 'REVISION_CONFLICT', message: 'revision changed' } },
-          { status: 409 },
-        );
-      server.stored = JSON.parse(String(init.body)).permissionMode;
-      server.revision++;
-    }
-    return Response.json({
-      permissionMode: server.stored,
-      revision: server.revision,
-      default: { mode: 'auto', source: 'project' },
-      effective: server.stored
-        ? { mode: server.stored, source: 'conversation' }
-        : { mode: 'auto', source: 'project' },
-    });
-  });
-  return server;
-}
-
 async function conversation() {
   let now!: ConversationPermission;
   function Read() {
@@ -90,7 +60,7 @@ async function conversation() {
 }
 
 it('shows a choice at once, and a send waits for its save and gets what the server stored', async () => {
-  const server = setting();
+  const server = permissionServer();
   const now = await conversation();
   expect(now()).toMatchObject({ mode: 'auto', chosen: false });
   server.hold = new Gate();
@@ -121,7 +91,7 @@ it('shows a choice at once, and a send waits for its save and gets what the serv
 });
 
 it('a refused save goes back to what the server holds and says it failed', async () => {
-  const server = setting();
+  const server = permissionServer();
   const now = await conversation();
   server.stored = 'accept_edits';
   server.revision++;

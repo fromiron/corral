@@ -64,6 +64,44 @@ test('the conversation keeps the permission chosen in the composer, starts with 
   await expect(picker(page)).toContainText('Auto');
 });
 
+test('Send waits for the selected permission to reach the server and starts only once', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/');
+  await newConversation(page);
+  await expect(picker(page)).toContainText('Auto');
+  const saving = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route('**/api/v1/sessions/*/permission-mode*', async (route) => {
+    if (route.request().method() === 'POST') {
+      saving.resolve();
+      await release.promise;
+    }
+    await route.continue();
+  });
+  try {
+    await requestBox(page).fill('Wait for the permission change.');
+    await choose(page, 'Ask');
+    await expect(page.getByText('Applying permissions…')).toBeVisible();
+    await saving.promise;
+    await requestBox(page).press('Enter');
+    await expect(page.getByText('Waiting for permissions before sending…')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
+    await requestBox(page).press('Enter');
+    expect(corral.server.coordinator.listRuns()).toHaveLength(0);
+  } finally {
+    release.resolve();
+  }
+  await expect(requestBox(page)).toHaveValue('');
+  const runs = corral.server.coordinator.listRuns();
+  expect(runs).toHaveLength(1);
+  expect(corral.server.coordinator.getRunSnapshot(runs[0]!.runId)).toMatchObject({
+    permissionMode: 'ask',
+    permissionModeSource: 'conversation',
+  });
+});
+
 test('the editor starts the saved revision with its selected permission mode', async ({
   page,
   corral,

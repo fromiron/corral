@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createStore } from 'zustand/vanilla';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { setCommands } from '../../commandRegistry.ts';
+import { permissionServer } from '../conversationPermission.testing.ts';
 import { changePreferences } from '../preferences.ts';
 import { memoryPromptStash } from '../promptStash.testing.ts';
 import { Composer } from './Composer.tsx';
@@ -113,6 +114,7 @@ async function mount({
   home?: boolean;
 } = {}) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  permissionServer();
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: false,
     media: query,

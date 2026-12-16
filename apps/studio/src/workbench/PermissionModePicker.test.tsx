@@ -142,6 +142,7 @@ function permission(given: Partial<ConversationPermission> = {}): ConversationPe
     saving: false,
     unread: false,
     failed: false,
+    retry: vi.fn(),
     dismissFailure: vi.fn(),
     reload: vi.fn(async () => {}),
     choose: vi.fn(),

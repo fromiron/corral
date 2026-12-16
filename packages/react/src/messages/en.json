@@ -3742,6 +3742,9 @@
       "unread": "Could not read the permissions.",
       "grants": "Allowed in this conversation",
       "saveFailed": "Could not save the permissions",
+      "saving": "Applying permissions…",
+      "waiting": "Waiting for permissions before sending…",
+      "cancelSend": "Cancel send",
       "source": {
         "request": "This request",
         "conversation": "This conversation",

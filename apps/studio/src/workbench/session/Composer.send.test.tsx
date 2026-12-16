@@ -10,7 +10,7 @@ import type {
 import type { RunProjection, RunSummary, SessionEntry, WorkSession } from '@corral/core';
 import { createTextAttachment, emptyProjection, queuedSessionCommandId } from '@corral/core';
 import type { AnswerAsRequest } from '@corral/react/components';
-import { linearCorral } from '@corral/testkit';
+import { Gate, linearCorral } from '@corral/testkit';
 import { act, createRef, type ReactNode, type Ref } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -19,6 +19,7 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { runShortcut, setCommands } from '../../commandRegistry.ts';
 import { appendComposerAttachment, beginAttachmentCapture } from '../context/bridge.ts';
+import { permissionServer } from '../conversationPermission.testing.ts';
 import { changePreferences } from '../preferences.ts';
 import { memoryPromptStash } from '../promptStash.testing.ts';
 import { editRequest } from '../RefusalHelp.tsx';
@@ -205,17 +206,7 @@ async function mount({
   onGoalShown?: () => void;
 } = {}) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('fetch', async (path: string) => {
-    if (!String(path).includes('/permission-mode')) throw new TypeError('fetch failed');
-    return Response.json({
-      permissionMode: permission,
-      revision: 1,
-      default: { mode: 'auto', source: 'builtin' },
-      effective: permission
-        ? { mode: permission, source: 'conversation' }
-        : { mode: 'auto', source: 'builtin' },
-    });
-  });
+  const permissions = permissionServer(permission);
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: false,
     media: query,
@@ -386,6 +377,7 @@ async function mount({
   const targetButton = () =>
     container.querySelector<HTMLButtonElement>('[data-slot="composer-target"]');
   return {
+    permissions,
     answerRef,
     container,
     store,
@@ -1067,7 +1059,102 @@ describe('the conversation’s permission mode', () => {
     expect(f.startAuto.mock.calls[0]?.[0]).not.toHaveProperty('permissionMode');
   });
 
-  it('says a refused save until the next request is sent', async () => {
+  const words = messages.Composer.permissionMode;
+  it('requires a successful read before starting with unknown permissions', async () => {
+    const f = await mount({ active: null });
+    f.permissions.unread = true;
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await f.type('Only with known permissions');
+    await f.press();
+    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.container.textContent).toContain(words.unread);
+    f.permissions.unread = false;
+    const reload = [...f.container.querySelectorAll('button')].find(
+      (b) => b.textContent === words.reload,
+    );
+    await act(async () => reload?.click());
+    expect(f.startAuto).not.toHaveBeenCalled();
+    await f.press();
+    expect(f.startAuto).toHaveBeenCalledOnce();
+  });
+
+  async function pendingPermission(active: RunSummary | null = null) {
+    const f = await mount({ active, executions: {}, permission: 'ask' });
+    const gate = new Gate();
+    f.permissions.hold = gate;
+    const chip = f.container.querySelector<HTMLElement>(`[aria-label="${words.chipLabel}"]`)!;
+    await act(async () => {
+      chip.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      chip.click();
+    });
+    await act(async () => (await pickerOption(words.accept_edits)).click());
+    await f.type('Use this setting');
+    const finish = async (outcome: 'ok' | 'refused' | 'mismatch') => {
+      f.permissions.refuse = outcome === 'refused';
+      f.permissions.mismatch = outcome === 'mismatch';
+      await act(async () => gate.open());
+    };
+    const click = async (label: string) =>
+      act(async () => {
+        const button = [...f.container.querySelectorAll('button')].find(
+          (b) => b.textContent === label,
+        );
+        expect(button, label).toBeDefined();
+        button?.click();
+      });
+    return { ...f, finish, click, chip };
+  }
+
+  it('holds one next request for the confirmed permissions and announces the wait', async () => {
+    const f = await pendingPermission(running);
+    expect(f.container.textContent).toContain('Applying permissions');
+    await f.press({ altKey: true });
+    await f.press({ altKey: true });
+    expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
+    expect(f.container.textContent).toContain('Waiting for permissions');
+    await f.finish('ok');
+    expect(f.repository.addSessionEntry).toHaveBeenCalledOnce();
+    expect(lastEntry(f.repository)).toMatchObject({
+      text: 'Use this setting',
+      permissionMode: 'accept_edits',
+    });
+  });
+
+  it.each(['refused', 'mismatch'] as const)(
+    'holds the draft after a %s response and retries only the permission change',
+    async (result) => {
+      const f = await pendingPermission();
+      await f.press();
+      expect(f.startAuto).not.toHaveBeenCalled();
+      await f.finish(result);
+      expect(f.startAuto).not.toHaveBeenCalled();
+      expect(f.box().value).toBe('Use this setting');
+      expect(f.container.textContent).toContain(words.saveFailed);
+      await f.finish('ok');
+      await f.click(messages.Sessions.retry);
+      expect(f.chip.textContent).toContain(words.accept_edits);
+      expect(f.startAuto).not.toHaveBeenCalled();
+      await f.press();
+      expect(f.startAuto).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each(['edit', 'cancel'])(
+    'does not send after %s while permissions are pending',
+    async (action) => {
+      const f = await pendingPermission();
+      await f.press();
+      if (action === 'cancel') await f.click('Cancel send');
+      else await f.type('Later edit');
+      await f.finish('ok');
+      expect(f.startAuto).not.toHaveBeenCalled();
+      expect(f.box().value).toBe(action === 'cancel' ? 'Use this setting' : 'Later edit');
+    },
+  );
+
+  it('preserves the draft until the refused choice is explicitly cancelled', async () => {
     const f = await mount({ active: null, executions: {}, permission: 'ask' });
     const read = fetch;
     vi.stubGlobal('fetch', async (path: string, init?: RequestInit) =>
@@ -1095,6 +1182,13 @@ describe('the conversation’s permission mode', () => {
       timeout: 10_000,
     });
     await f.type('Fix the login bug');
+    await f.press();
+    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.box().value).toBe('Fix the login bug');
+    const cancel = [...f.container.querySelectorAll('button')].find(
+      (b) => b.textContent === messages.Sessions.cancel,
+    );
+    await act(async () => cancel?.click());
     await f.press();
     await vi.waitFor(() => expect(f.startAuto).toHaveBeenCalledOnce());
     expect(f.container.textContent).not.toContain(failure);

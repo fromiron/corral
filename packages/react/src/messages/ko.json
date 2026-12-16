@@ -3742,6 +3742,9 @@
       "unread": "권한을 읽지 못했습니다.",
       "grants": "이 대화에서 허용한 것",
       "saveFailed": "권한을 저장하지 못했습니다",
+      "saving": "권한 반영 중…",
+      "waiting": "권한을 반영한 뒤 전송합니다.",
+      "cancelSend": "전송 취소",
       "source": {
         "request": "이 요청",
         "conversation": "이 대화",
