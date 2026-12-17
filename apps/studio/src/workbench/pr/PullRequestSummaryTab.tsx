@@ -1,6 +1,6 @@
 import { type FileDocument, type PullRequestDetail, ResourcePath } from '@corral/contracts';
 import { locatePrBlock, type WorkSession } from '@corral/core';
-import { Badge, Button, SafeMarkdown } from '@corral/react/components';
+import { Badge, Button, fontWeights, SafeMarkdown } from '@corral/react/components';
 import { type ReactNode, useCallback, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
@@ -101,7 +101,7 @@ export function PullRequestSummaryTab(props: ProseProps & { onBrief: () => void 
           <span className="text-muted-foreground">{t('reviewers')}</span>
           {reviewers.map(({ name, state }) => (
             <span key={name} className="inline-flex max-w-full flex-wrap items-baseline gap-x-1">
-              <span className="font-medium">{name}</span>
+              <span style={{ fontVariationSettings: fontWeights.semibold }}>{name}</span>
               <span className="text-muted-foreground">
                 <ReviewState state={state} />
               </span>
