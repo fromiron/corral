@@ -646,7 +646,11 @@ test('a saved comparison keeps the refused attempt and routes project actions by
   await corral.open(`/projects/${b}`);
   await corral.open(`/compare?runs=${ids.join(',')}`);
   await expect(table.getByRole('rowheader')).toHaveCount(2);
-  const sidebar = page.getByTestId('app-sidebar');
+  const showSidebar = page.getByRole('button', { name: 'Show the sidebar', exact: true });
+  await expect(showSidebar).toBeHidden();
+  await page.setViewportSize({ width: 960, height: 900 });
+  await showSidebar.click();
+  const sidebar = page.getByRole('dialog', { name: 'Navigation', exact: true });
   await sidebar.getByRole('link', { name: 'New conversation', exact: true }).click();
   await expect(page).toHaveURL(/\/sessions\/session_/);
   const session = await api<{ projectId: string }>(page, new URL(page.url()).pathname);
@@ -665,6 +669,7 @@ test('a saved comparison keeps the refused attempt and routes project actions by
   await expect(
     pageMain.getByRole('link', { name: 'Choose a project', exact: true }),
   ).toHaveAttribute('href', '/projects');
+  await showSidebar.click();
   await sidebar
     .getByRole('link', { name: 'Choose a project for a new conversation', exact: true })
     .click();
