@@ -1,6 +1,6 @@
 import { emptyProjection } from '@corral/core';
 import { openDatabase, SqliteCorralRepository } from '@corral/storage-sqlite';
-import { FakeClock } from '@corral/testkit';
+import { FakeClock, Gate } from '@corral/testkit';
 import { expect, it } from 'vitest';
 import { SessionTriage } from '../src/session-triage.ts';
 
@@ -252,12 +252,7 @@ it.each(['current', 'stale', 'blocked', 'newer_stale', 'newer_blocked'] as const
     try {
       const head = 'a'.repeat(40);
       const now = clock.nowIso();
-      db.prepare(`INSERT INTO workspace_bindings
-        (id,project_id,root_path,is_git,verify_json,created_at,updated_at)
-        VALUES ('binding','default','fixture',1,'[]',?,?)`).run(now, now);
-      db.prepare(`INSERT INTO session_worktrees
-        (session_id,binding_id,worktree_path,base_commit,base_tree,created_at)
-        VALUES (?,'binding','copy','commit','tree',?)`).run(id, now);
+      worktree(db, id, now);
       const triage = new SessionTriage(db, clock, async (target, observed) => {
         expect(target).toBe(id);
         expect(observed).toMatchObject({ head, copyGeneration: 1 });
@@ -306,6 +301,133 @@ it('prioritizes new work over approval withdrawal', async () => {
     event(1, 'approval.requested');
     await triage.refresh(id);
     expect(triage.read(id)).toMatchObject({ settled: false, resurfaced: { reason: 'approval' } });
+  } finally {
+    db.close();
+  }
+});
+
+function worktree(db: ReturnType<typeof openDatabase>, id: string, now: string) {
+  db.prepare(`INSERT INTO workspace_bindings
+        (id,project_id,root_path,is_git,verify_json,created_at,updated_at)
+        VALUES ('binding','default','fixture',1,'[]',?,?)`).run(now, now);
+  db.prepare(`INSERT INTO session_worktrees
+        (session_id,binding_id,worktree_path,base_commit,base_tree,created_at)
+        VALUES (?,'binding','copy','commit','tree',?)`).run(id, now);
+}
+
+it('keeps a pin made during delayed merge verification when the head is still current', async () => {
+  const { db, clock, repo, session } = await fixture();
+  const id = session.sessionId;
+  try {
+    db.exec("UPDATE runs SET status='succeeded'");
+    worktree(db, id, clock.nowIso());
+    const gate = new Gate();
+    const triage = new SessionTriage(db, clock, async () => {
+      await gate.wait();
+      return 'current';
+    });
+    triage.observe(id, 'pr_merged', `pr:${'a'.repeat(40)}`, clock.nowIso(), 1);
+    const pending = triage.refresh(id);
+    expect(gate.waiting).toBe(1);
+    const pin = await repo.updateSession(id, { pinned: true, expectedRevision: session.revision });
+    gate.open();
+    await pending;
+    expect(pin.ok).toBe(true);
+    expect(await repo.getSession(id)).toMatchObject({
+      pinned: true,
+      revision: session.revision + 1,
+    });
+    expect(triage.read(id)?.settled).toBeFalsy();
+  } finally {
+    db.close();
+  }
+});
+
+it.each(['pr_merged', 'proof_approved', 'parent_merged'] as const)(
+  'ignores %s observed while pinned even after unpin, then accepts new evidence',
+  async (kind) => {
+    const { db, clock, repo, session } = await fixture();
+    const id = session.sessionId;
+    try {
+      db.exec("UPDATE runs SET status='succeeded'");
+      worktree(db, id, clock.nowIso());
+      const triage = new SessionTriage(db, clock, async () => 'current');
+      const observe = (key: string) => {
+        clock.advance(1000);
+        if (kind === 'proof_approved')
+          db.prepare(`INSERT INTO review_decisions
+      (id,session_id,from_tree,to_tree,decision,note,created_at)
+      VALUES (?,?,'from','to','approved','',?)`).run(key, id, clock.nowIso());
+        else triage.observe(id, kind, `source:${key.repeat(40)}`, clock.nowIso(), 1);
+      };
+      expect(
+        (await repo.updateSession(id, { pinned: true, expectedRevision: session.revision })).ok,
+      ).toBe(true);
+      observe('a');
+      await triage.refreshList();
+      expect(triage.read(id)?.settled).toBeFalsy();
+      observe('b');
+      expect(
+        (await repo.updateSession(id, { pinned: false, expectedRevision: session.revision + 1 }))
+          .ok,
+      ).toBe(true);
+      await triage.refreshList();
+      expect(triage.read(id)?.settled).toBeFalsy();
+      observe('c');
+      await triage.refreshList();
+      expect(triage.read(id)).toMatchObject({ settled: true, reason: kind });
+    } finally {
+      db.close();
+    }
+  },
+);
+
+it('atomically unpins on manual settle and restores pin, provenance and every watermark on undo', async () => {
+  const { db, clock, repo, triage, id } = await appliedReview();
+  try {
+    const before = (await repo.getSession(id))!;
+    clock.advance(1000);
+    const pin = await repo.updateSession(id, { pinned: true, expectedRevision: before.revision });
+    const active = {
+      ...before.triage,
+      settled: false,
+      resurfaced: { reason: 'manual', at: clock.nowIso() },
+    };
+    expect(pin).toMatchObject({
+      ok: true,
+      session: { triage: active, updatedAt: before.updatedAt, revision: before.revision + 1 },
+    });
+    const snapshot = () =>
+      db
+        .prepare(
+          `SELECT pinned,triage_json,triage_watermark,triage_activity_watermark,triage_evidence_at FROM work_sessions WHERE id=?`,
+        )
+        .get(id);
+    const original = snapshot();
+    expect(original).toMatchObject({ pinned: 1, triage_evidence_at: before.triage!.settledAt });
+    clock.advance(1000);
+    db.prepare(
+      "INSERT INTO session_triage_activity (session_id, sequence, recorded_at, reason) VALUES (?,1,?,'failure')",
+    ).run(id, clock.nowIso());
+    db.prepare(
+      "INSERT INTO review_decisions (id,session_id,from_tree,to_tree,decision,note,created_at) VALUES ('new',?,'from','to','approved','',?)",
+    ).run(id, clock.nowIso());
+    const revision = before.revision + 2;
+    expect(triage.set(id, true, revision - 1)).toMatchObject({ ok: true, undoRevision: revision });
+    expect(await repo.getSession(id)).toMatchObject({
+      pinned: false,
+      revision,
+      triage: { settled: true, reason: 'manual' },
+    });
+    expect(snapshot()).toMatchObject({
+      triage_watermark: clock.nowIso(),
+      triage_activity_watermark: 1,
+      triage_evidence_at: clock.nowIso(),
+    });
+    expect(triage.undo(id, revision - 1)).toMatchObject({ error: 'REVISION_CONFLICT' });
+    expect(triage.undo(id, revision)).toEqual({ ok: true, revision: revision + 1, triage: active });
+    expect(snapshot()).toEqual(original);
+    expect(triage.undo(id, revision)).toMatchObject({ error: 'REVISION_CONFLICT' });
   } finally {
     db.close();
   }

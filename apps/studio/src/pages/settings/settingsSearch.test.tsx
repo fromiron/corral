@@ -24,6 +24,8 @@ async function enterText(field: HTMLInputElement | null, value: string) {
 }
 
 it.each([
+  ['ko', 'in-app-notifications'],
+  ['en', 'in-app-notifications'],
   ['ko', 'density'],
   ['en', 'density'],
   ['ko', 'run-completion-alerts'],
@@ -39,7 +41,11 @@ it.each([
       const shown = locale === 'ko' ? koMessages : enMessages;
       const other = locale === 'ko' ? enMessages : koMessages;
       const label = (m: typeof enMessages) =>
-        row === 'density' ? m.Preferences.density : m.RunNotifications.title;
+        row === 'density'
+          ? m.Preferences.density
+          : row === 'in-app-notifications'
+            ? m.InAppNotifications.title
+            : m.RunNotifications.title;
       const input = () =>
         document.querySelector<HTMLInputElement>('[data-settings-dialog] input[type="search"]');
       await vi.waitFor(() => expect(input()).toBeInstanceOf(HTMLInputElement));
@@ -48,12 +54,27 @@ it.each([
         ...document.querySelectorAll<HTMLButtonElement>('[data-settings-dialog] button'),
       ].find((b) => b.getAttribute('aria-label')?.startsWith(`${label(shown)} (`));
       assert(result, label(shown));
-      await act(async () => result.click());
+      await act(async () => {
+        result.focus();
+        result.click();
+      });
       await vi.waitFor(() =>
         expect(document.activeElement?.getAttribute('data-settings-match')).toBe(row),
       );
       expect(shell.router.state.location.search.settings).toBe('general');
       expect(document.activeElement?.textContent).toContain(label(shown));
+      if (row === 'in-app-notifications') {
+        const requestPermission = vi.fn();
+        vi.stubGlobal('Notification', { permission: 'default', requestPermission });
+        const toggle = document.activeElement?.querySelector<HTMLElement>('[role="switch"]');
+        assert(toggle);
+        expect(toggle.getAttribute('aria-checked')).toBe('true');
+        for (const checked of ['false', 'true']) {
+          await act(async () => toggle.click());
+          expect(toggle.getAttribute('aria-checked')).toBe(checked);
+        }
+        expect(requestPermission).not.toHaveBeenCalled();
+      }
     } finally {
       await shell.unmount();
     }

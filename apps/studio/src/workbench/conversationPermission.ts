@@ -21,21 +21,22 @@ export function useConversationPermission(
         : { kind: 'conversation', sessionId },
   );
   const [pending, setPending] = useState<{ mode: PermissionMode | null } | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<typeof pending>(null);
   const inflight = useRef<Promise<PermissionMode | null | undefined> | null>(null);
   const { save, value } = setting;
   const choose = (mode: PermissionMode | null) => {
     setPending({ mode });
-    setFailed(false);
+    setFailure(null);
+    const expected = mode ?? value?.default.mode;
     const saved = (inflight.current ?? Promise.resolve())
       .then(() => save(mode))
-      .then(
-        (view) => view.permissionMode,
-        () => {
-          setFailed(true);
-          return undefined;
-        },
-      )
+      .catch(() => null)
+      .then((view) => {
+        if (inflight.current !== saved) return undefined;
+        if (view?.permissionMode === mode && view.effective.mode === expected) return mode;
+        setFailure({ mode });
+        return undefined;
+      })
       .finally(() => {
         if (inflight.current !== saved) return;
         inflight.current = null;
@@ -43,10 +44,7 @@ export function useConversationPermission(
       });
     inflight.current = saved;
   };
-  const remembered = async () => {
-    const saved = inflight.current ? await inflight.current : undefined;
-    return saved === undefined ? (value?.permissionMode ?? null) : saved;
-  };
+  const remembered = async () => inflight.current ?? value?.permissionMode;
   return {
     sessionId,
     effective: value?.effective ?? null,
@@ -55,8 +53,11 @@ export function useConversationPermission(
     chosen: pending ? pending.mode !== null : value ? value.permissionMode !== null : false,
     saving: pending !== null,
     unread: !value && setting.error !== null,
-    failed,
-    dismissFailure: () => setFailed(false),
+    failed: failure !== null,
+    retry: () => {
+      if (failure) choose(failure.mode);
+    },
+    dismissFailure: () => setFailure(null),
     reload: setting.reload,
     choose,
     remembered,

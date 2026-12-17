@@ -310,3 +310,51 @@ test('import guidance is contextual and import cancellation or failure preserves
   );
   expect(corral.server.coordinator.listRuns()).toHaveLength(0);
 });
+
+for (const locale of ['en', 'ko'] as const) {
+  test(`connection and search stay on the first row at narrow widths in ${locale}`, async ({
+    page,
+    corral,
+  }) => {
+    await page.addInitScript((lang) => localStorage.setItem('corral:locale', lang), locale);
+    await corral.open('/projects/default');
+    await page
+      .getByRole('button', { name: locale === 'ko' ? '새 대화' : 'New conversation', exact: true })
+      .click();
+    await expect(page).toHaveURL(/\/sessions\/session_/);
+    const bar = page.getByRole('banner');
+    const mark = bar.getByTestId('sidebar-connection');
+    const search = bar.getByRole('button', {
+      name: locale === 'ko' ? '명령과 전체 탐색' : 'Commands and global search',
+      exact: true,
+    });
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(mark).toHaveText(locale === 'ko' ? '시뮬레이션' : 'Simulated');
+      await expect(mark).toBeInViewport({ ratio: 1 });
+      await expect(search).toBeInViewport({ ratio: 1 });
+      await expect
+        .poll(() =>
+          bar.evaluate((header) => {
+            const mark = header
+              .querySelector('[data-testid="sidebar-connection"]')
+              ?.getBoundingClientRect();
+            const search = header.querySelector('.app-topbar-search')?.getBoundingClientRect();
+            const trigger = header.querySelector('.app-sidebar-trigger')?.getBoundingClientRect();
+            return (
+              mark &&
+              search &&
+              trigger &&
+              mark.right <= search.left &&
+              mark.top >= trigger.top &&
+              mark.bottom <= trigger.bottom &&
+              Math.abs(search.top - trigger.top) <= 1 &&
+              header.scrollWidth <= header.clientWidth
+            );
+          }),
+        )
+        .toBe(true);
+    }
+    expect(corral.errors).toEqual([]);
+  });
+}

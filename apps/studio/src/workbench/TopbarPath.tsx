@@ -20,6 +20,10 @@ import { projectName } from '../projects.ts';
 import { SessionMenu } from './Breadcrumbs.tsx';
 import { useTopbarLayout } from './TopbarSlot.tsx';
 
+export function showsProjectSidebar(pathname: string): boolean {
+  return /^\/projects\/[^/]+\/?$/.test(pathname) || /^\/sessions\/[^/]+(?:\/|$)/.test(pathname);
+}
+
 type OutsidePage =
   | ['Shell', 'needsYou' | 'library' | 'allProjects' | 'issues' | 'pulls']
   | ['Navigation', 'compare' | 'demo' | 'replay']

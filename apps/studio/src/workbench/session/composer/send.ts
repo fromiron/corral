@@ -355,7 +355,7 @@ export interface SendInput {
   permissionMode: PermissionMode | undefined;
   /** A separate note can retry its queue entry after losing its receipt. */
   queueCommandId?: string;
-  /** The draft revision written when this send began. */
+  /** The draft revision captured when this send began. */
   revision: number;
 }
 

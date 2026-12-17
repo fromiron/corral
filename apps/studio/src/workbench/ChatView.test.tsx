@@ -65,28 +65,28 @@ async function render(
   return container;
 }
 
-it('Overview floats over the conversation view without splitting it', async () => {
+it('keeps the conversation aside outside the scrolling timeline and before the composer', async () => {
   const plain = await render();
   const layout = (root: Element) =>
     [...(root.querySelector('[data-chat-view]')?.children ?? [])]
-      .filter((child) => child.getAttribute('data-testid') !== 'chat-overview')
+      .filter((child) => child.getAttribute('data-testid') !== 'widgets')
       .map((child) => child.getAttribute('data-testid'));
   const without = layout(plain);
   const container = await render(<div data-testid="widgets">widgets</div>);
   // The view itself is the root: no frame divides its width with a second column.
   expect(container.firstElementChild?.hasAttribute('data-chat-view')).toBe(true);
   expect(layout(container)).toEqual(without);
-  const widgets = container.querySelector('[data-testid="chat-overview"]');
+  const widgets = container.querySelector('[data-testid="widgets"]');
   expect(widgets?.parentElement?.hasAttribute('data-chat-view')).toBe(true);
-  expect(widgets?.querySelector('[data-testid="widgets"]')).not.toBeNull();
+  expect(widgets?.nextElementSibling?.getAttribute('data-testid')).toBe('chat-composer');
   // Outside the scrolling timeline, so the widgets stay put while the conversation scrolls.
   expect(widgets?.closest('[data-testid="chat-timeline"]')).toBeNull();
   expect(widgets?.closest('[data-testid="chat-composer"]')).toBeNull();
 });
 
-it('a conversation without Overview has no widgets', async () => {
+it('a conversation without an aside has no widgets', async () => {
   const container = await render();
-  expect(container.querySelector('[data-testid="chat-overview"]')).toBeNull();
+  expect(container.querySelector('[data-testid="widgets"]')).toBeNull();
 });
 
 it('keeps explicitly opened Overview available at every conversation width', () => {
@@ -95,17 +95,7 @@ it('keeps explicitly opened Overview available at every conversation width', () 
     css.match(
       new RegExp(`(?:^|\\n)${selector.replace(/[.[\]()]/g, '\\$&')}\\s*\\{([^}]*)\\}`),
     )?.[1] ?? '';
-  // The view measures itself; the widgets float over it, sized to the margin beside the
-  // centered conversation, and are hidden by default (and while empty).
   expect(rule('[data-chat-view]')).toMatch(/container:\s*chat-view \/ inline-size/);
-  const widgets = rule('.chat-overview');
-  expect(widgets).toMatch(/position:\s*absolute/);
-  expect(widgets).toMatch(/display:\s*none/);
-  expect(widgets).toMatch(/100cqw - var\(--chat-content-max-width\)\) \/ 2/);
-  expect(css).toMatch(
-    /@container chat-view \(min-width: 75rem\)\s*\{\s*\.chat-overview:not\(:empty\)\s*\{\s*display:\s*flex;/,
-  );
-  // The actual session no longer mounts floating widgets; its explicit entry remains available.
   expect(rule('.session-widget-access')).toMatch(/display:\s*flex/);
 });
 

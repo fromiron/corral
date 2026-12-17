@@ -32,6 +32,7 @@ export function SidebarConversationActions({
     api,
     session.sessionId,
     session.revision,
+    session.pinned,
   );
   const action = async (operation: () => Promise<unknown>, focus = false) => {
     if (busy) return;

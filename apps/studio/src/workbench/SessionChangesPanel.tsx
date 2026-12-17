@@ -36,6 +36,7 @@ import { readWorkspaceAgain, WORKSPACE_CHANGED } from './workspaceEvents.ts';
 export type ChangesView = 'brief' | 'review' | 'git' | 'checkpoints' | 'checks';
 
 interface CopyState {
+  copyGeneration?: number | undefined;
   /** `unknown` until the first read; `none` when the session has no working copy. */
   state: 'unknown' | 'none' | 'ready' | 'failed';
   failure?: Failed;
@@ -124,6 +125,7 @@ function useCopy(
       const head = status.value;
       return {
         state: 'ready',
+        copyGeneration: copy.copyGeneration,
         branch:
           head?.target.kind === 'session' && head.target.copyGeneration === copy.copyGeneration
             ? head.head.branch
@@ -160,6 +162,7 @@ function useCopy(
   return read?.sessionId === sessionId
     ? {
         state: read.state,
+        copyGeneration: read.copyGeneration,
         ...(read.failure === undefined ? {} : { failure: read.failure }),
         branch: read.branch,
         merge: read.merge,
@@ -435,6 +438,7 @@ export function SessionChangesPanel({
         sessionId={session.sessionId}
         archived={Boolean(session.archivedAt)}
         view={copy.pr}
+        copyGeneration={copy.copyGeneration}
         review={session.reviewPrOrigin}
         onSync={() => {
           setRevealBranch((count) => count + 1);
@@ -479,7 +483,7 @@ export function SessionChangesPanel({
         </div>
       ) : null}
       <TabPanel value="brief" keepMounted className="min-h-0 flex-1 overflow-auto">
-        {visited.has('brief') && ready ? (
+        {visible && visited.has('brief') && ready ? (
           <ProofBriefPanel
             key={session.sessionId}
             session={session}

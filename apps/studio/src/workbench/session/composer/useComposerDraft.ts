@@ -289,16 +289,16 @@ export function useComposerDraft({
     return () => window.removeEventListener(COMPOSER_ATTACH, attach);
   }, [services.workspaceId, session.projectId, session.sessionId, input]);
   const lastInputDraft = useRef<typeof inputDraft | null>(null);
-  const stashConflict = useRef<(() => void) | null>(null);
+  const nextWrite = useRef<{ onChanged: (() => void) | null } | undefined>(undefined);
   useEffect(() => {
-    const onConflict = stashConflict.current;
-    stashConflict.current = null;
+    const guard = nextWrite.current;
+    nextWrite.current = undefined;
     const sameInput = lastInputDraft.current === inputDraft;
     lastInputDraft.current = inputDraft;
     draftRevision.current = writeComposerDraft(
       session.sessionId,
       composerDraft,
-      onConflict || sameInput ? { onChanged: onConflict } : undefined,
+      guard ?? (sameInput ? { onChanged: null } : undefined),
     );
   }, [session.sessionId, composerDraft, inputDraft]);
   useEffect(() => {
@@ -313,6 +313,7 @@ export function useComposerDraft({
       ).detail;
       if (detail.sessionId !== session.sessionId || detail.revision !== draftRevision.current)
         return;
+      nextWrite.current = { onChanged: null };
       setPicked([]);
       if (!detail.preserveAttachments) {
         attachmentsRef.current = [];
@@ -413,13 +414,6 @@ export function useComposerDraft({
     };
   }, [input]);
 
-  /** Writes the draft as it is sent; its revision tells the sent draft apart from a newer one. */
-  const submit = () => {
-    const revision = writeComposerDraft(session.sessionId, composerDraft);
-    draftRevision.current = revision;
-    return revision;
-  };
-
   /**
    * What every way back into the box brings with the text (features/composer-flow.md "대기
    * 요청과 넘겨받기"): its text attachments, images, and its references as chips
@@ -514,7 +508,7 @@ export function useComposerDraft({
     restore,
     applyRestored,
     guardStashWrite: (onConflict: () => void) => {
-      stashConflict.current = onConflict;
+      nextWrite.current = { onChanged: onConflict };
     },
     currentDraft,
     references,
@@ -546,7 +540,7 @@ export function useComposerDraft({
     picked,
     setPicked,
     missing,
-    submit,
+    revision: () => draftRevision.current,
   };
 }
 

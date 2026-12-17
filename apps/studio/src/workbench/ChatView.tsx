@@ -239,10 +239,6 @@ export function ChatView({
   expandedHeader?: boolean;
   /** Increases when the person sends. Following the end starts again. */
   sent?: number;
-  /**
-   * Widgets that float in the margin right of the conversation and stay put while it scrolls
-   *; index.css hides them when the margin cannot hold them.
-   */
   aside?: ReactNode;
   centerEmpty?: boolean;
 }) {
@@ -540,7 +536,10 @@ export function ChatView({
     let height = -1;
     let gutter = -1;
     const fit = () => {
-      const nextHeight = floating ? face.getBoundingClientRect().height : 0;
+      const composerHeight = face.getBoundingClientRect().height;
+      const nextHeight = floating ? composerHeight : 0;
+      if (!floating) root.style.setProperty('--inline-composer-h', `${composerHeight}px`);
+      else root.style.removeProperty('--inline-composer-h');
       const nextGutter = floating ? box.offsetWidth - box.clientWidth : 0;
       if (nextGutter !== gutter) {
         gutter = nextGutter;
@@ -943,6 +942,7 @@ export function ChatView({
           {tray}
         </div>
       </section>
+      {aside}
       <div
         ref={surface}
         data-testid="chat-composer"
@@ -990,11 +990,6 @@ export function ChatView({
           </div>
         </div>
       </div>
-      {aside === undefined ? null : (
-        <aside data-testid="chat-overview" className="chat-overview">
-          {aside}
-        </aside>
-      )}
     </div>
   );
 }

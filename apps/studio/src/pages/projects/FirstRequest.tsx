@@ -16,7 +16,13 @@ import {
   autoReasoningUnsupported,
   sessionRunMode,
 } from '../../workbench/autoChoice.ts';
-import { beginFirstSend, firstDraftKey, transferFirstDraft } from '../../workbench/firstRequest.ts';
+import {
+  beginFirstSend,
+  firstCreation,
+  firstDraftKey,
+  forgetFirstCreation,
+  transferFirstDraft,
+} from '../../workbench/firstRequest.ts';
 import { usePreferences } from '../../workbench/preferences.ts';
 import { ComposerCard } from '../../workbench/session/composer/ComposerCard.tsx';
 import { parseComposerDraft, serializeComposerDraft } from '../../workbench/sessionDraft.ts';
@@ -50,7 +56,9 @@ export function FirstRequest({
   const [selected, choose] = useState<AutoModelChoice | null>(null);
   const [picking, pick] = useState(false);
   const [reading, read] = useState(false);
-  const [busy, working] = useState(false);
+  const [stage, working] = useState<'busy' | 'savingModel' | 'opening' | null>(null);
+  const busy = stage !== null;
+  const creation = useRef<ReturnType<typeof firstCreation> | null>(null);
   const [failure, fail] = useState<string | null>(null);
   const sending = useRef(false);
   const present = useRef(false);
@@ -117,27 +125,29 @@ export function FirstRequest({
       router.state.location.href === origin &&
       !router.state.location.search.settings;
     sending.current = true;
-    working(true);
+    working('busy');
     fail(null);
     let cancel: (() => void) | undefined;
     try {
-      const result = await repository.createSession({
-        projectId,
-        title: ts('new'),
-        autoTitle: true,
-        corralId: null,
-      });
-      if (!result.ok) throw new Error();
+      creation.current ??= firstCreation(services, projectId, ts('new'));
+      const request = creation.current;
+      const result = await repository.createSession(request);
+      const forget = () => {
+        forgetFirstCreation(services, projectId, request.operationId);
+        creation.current = null;
+      };
+      if (!result.ok) {
+        if (result.error !== 'storage_unavailable') forget();
+        throw new Error();
+      }
       let session = result.session;
-      if (!transferFirstDraft(services, session, draft)) {
-        if (current()) fail(t('storage'));
+      if (session.revision !== 1 || session.entries.length || session.projectId !== projectId) {
+        forget();
+        if (current()) fail(t('hold'));
         return;
       }
-      if (!current()) {
-        projectsChanged();
-        return;
-      }
-      if (selected) {
+      if (selected && current()) {
+        working('savingModel');
         const saved = await repository.updateSession(session.sessionId, {
           auto: selected,
           expectedRevision: session.revision,
@@ -145,10 +155,16 @@ export function FirstRequest({
         if (!saved.ok) throw new Error();
         session = saved.session;
       }
+      if (!transferFirstDraft(services, session, draft)) {
+        if (current()) fail(t('storage'));
+        return;
+      }
+      forget();
       if (!current()) {
         projectsChanged();
         return;
       }
+      working('opening');
       if (deliver && !command)
         cancel = beginFirstSend(router, session, {
           model: choice,
@@ -174,7 +190,7 @@ export function FirstRequest({
       if (current()) fail(t('failed'));
     } finally {
       sending.current = false;
-      if (present.current) working(false);
+      if (present.current) working(null);
     }
   };
   const problem =
@@ -278,6 +294,11 @@ export function FirstRequest({
           }
         />
       </fieldset>
+      {stage ? (
+        <p role="status" className="text-center text-caption text-muted-foreground">
+          {t(stage)}
+        </p>
+      ) : null}
       {problem ? (
         <div role="alert" className="text-center text-body text-destructive">
           {problem}

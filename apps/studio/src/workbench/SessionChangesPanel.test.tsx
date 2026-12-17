@@ -154,7 +154,10 @@ async function mount(
     await act(async () => root.unmount());
     container.remove();
   });
+  let hide: () => void = () => {};
   function Fixture() {
+    const [visible, setVisible] = useState(true);
+    hide = () => setVisible(false);
     const [search, setSearch] = useState<ReviewSearch | undefined>(initial.review);
     const [requested, setRequested] = useState<ChangesView | undefined>(initial.requested);
     address = (view) => {
@@ -164,6 +167,7 @@ async function mount(
     return (
       <SessionChangesPanel
         session={{ sessionId: 'session', projectId: 'project' } as WorkSession}
+        visible={visible}
         reviewSearch={search}
         requestedView={requested}
         onReviewChange={(next) => {
@@ -200,7 +204,7 @@ async function mount(
     await act(async () => address?.(view));
     for (let i = 0; i < 3; i++) await act(async () => {});
   };
-  return { container, tabs, tab, choose, selected, views, ask };
+  return { container, tabs, tab, choose, selected, views, ask, hide: () => hide() };
 }
 
 /** The kit draws each label twice: a hidden bold sizer and the visible text. */
@@ -450,4 +454,11 @@ it('shows the working copy setup once, whichever sub-view is open, while there i
     await view.choose(tab);
     expect(setups()).toBe(2);
   }
+});
+
+it('does not mount a second Brief reader while Changes is behind a PR', async () => {
+  const view = await mount();
+  expect(view.container.querySelector('[data-testid="proof-brief-panel"]')).not.toBeNull();
+  await act(async () => view.hide());
+  expect(view.container.querySelector('[data-testid="proof-brief-panel"]')).toBeNull();
 });

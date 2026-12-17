@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
-import { MeetingService } from '@corral/core';
+import { MeetingService, type RunSummary } from '@corral/core';
 import { FakeClock } from '@corral/testkit';
 import { act } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { demoConversationSignals } from '../../demo/conversation-signals.ts';
+import { readDraft } from '../../workbench/sessionDraft.ts';
 import {
   createShellWorld,
   type MountedShell,
@@ -244,4 +246,207 @@ it('keeps an explicitly unread open demo conversation unread until re-entry, and
   await expect(api.undoSessionSettle(id, result.undoRevision!)).rejects.toMatchObject({
     code: 'REVISION_CONFLICT',
   });
+});
+
+it('demo restores the previous pin and triage once and refuses stale updates and undo', async () => {
+  const { services, sessionId: id, projectId } = await createShellWorld();
+  const { repository } = services;
+  const api = services.workspaces!;
+  const revision = (await repository.getSession(id))!.revision;
+  const first = await api.settleSession(id, { settled: true, expectedRevision: revision });
+  expect(
+    (await repository.updateSession(id, { pinned: true, expectedRevision: revision })).ok,
+  ).toBe(false);
+  expect((await repository.getSession(id))?.triage?.settled).toBe(true);
+  const pin = await repository.updateSession(id, {
+    pinned: true,
+    expectedRevision: first.undoRevision!,
+  });
+  const active = {
+    settled: false,
+    reason: 'manual',
+    settledAt: first.settledAt,
+    resurfaced: { reason: 'manual' },
+  };
+  expect(pin).toMatchObject({ ok: true, session: { pinned: true, triage: active } });
+  expect(await repository.listSessions(projectId)).toMatchObject([
+    { pinned: true, triage: active },
+  ]);
+  const token = await api.settleSession(id, { settled: true, expectedRevision: revision + 2 });
+  expect(await repository.getSession(id)).toMatchObject({
+    revision: revision + 3,
+    pinned: false,
+    triage: { settled: true },
+  });
+  await api.undoSessionSettle(id, token.undoRevision!);
+  expect(await repository.getSession(id)).toMatchObject({
+    revision: revision + 4,
+    pinned: true,
+    triage: active,
+  });
+  await expect(api.undoSessionSettle(id, token.undoRevision!)).rejects.toMatchObject({
+    code: 'REVISION_CONFLICT',
+  });
+  const again = await api.settleSession(id, { settled: true, expectedRevision: revision + 4 });
+  await repository.updateSession(id, { title: 'Renamed', expectedRevision: again.undoRevision! });
+  await expect(api.undoSessionSettle(id, again.undoRevision!)).rejects.toMatchObject({
+    code: 'REVISION_CONFLICT',
+  });
+});
+
+it('keeps composer focus, F6 and unread state through a toast, then opens the next completion in-app with the draft intact', async () => {
+  const world = await createShellWorld({ holds: () => false });
+  const here = await world.createConversation('Current');
+  const shell = await open(world, `/sessions/${here}`);
+  const composer = document.querySelector<HTMLTextAreaElement>('[data-composer-input]')!;
+  const toast = () =>
+    document.querySelector<HTMLElement>('[role="group"][data-type="success"]:not([hidden])');
+  const complete = async () => {
+    await act(async () => {
+      const id = await world.startRun();
+      await world.runReaches(id, ['succeeded']);
+      window.dispatchEvent(new Event('online'));
+    });
+    await until(() => !!toast(), 2200);
+    expect(toast()?.textContent).toContain('Run finished');
+    expect(toast()?.textContent).not.toContain('Request');
+  };
+  await act(async () => {
+    composer.focus();
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(
+      composer,
+      'Unsent draft',
+    );
+    composer.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await complete();
+  expect(document.activeElement).toBe(composer);
+  expect((await seen(world))?.unread).toBe(true);
+  const reachedWindow = vi.fn();
+  window.addEventListener('keydown', reachedWindow);
+  cleanups.push(() => window.removeEventListener('keydown', reachedWindow));
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    return this.closest('[data-focus-region="sidebar"],[data-focus-region="composer"]')
+      ? new DOMRect(0, 0, 100, 30)
+      : new DOMRect();
+  });
+  const press = async (shiftKey: boolean) => {
+    await act(async () => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'F6', shiftKey, bubbles: true, cancelable: true }),
+      );
+    });
+  };
+  await press(false);
+  expect(document.activeElement?.closest('[data-focus-region="sidebar"]')).toBeTruthy();
+  await press(true);
+  expect(document.activeElement).toBe(composer);
+  const close = toast()!.querySelector<HTMLElement>('[aria-label="Close notification"]')!;
+  await act(async () => close.focus());
+  await press(false);
+  expect(document.activeElement?.closest('[data-focus-region="sidebar"]')).toBeTruthy();
+  expect(reachedWindow).not.toHaveBeenCalled();
+  await press(true);
+  await act(async () => close.click());
+  expect(toast()).toBeNull();
+  expect(shell.router.state.location.pathname).toBe(`/sessions/${here}`);
+  expect((await seen(world))?.unread).toBe(true);
+  await complete();
+  await act(async () =>
+    toast()!.querySelector<HTMLElement>('[aria-label="Open conversation"]')!.click(),
+  );
+  await settle();
+  expect(shell.router.state.location.pathname).toBe(`/sessions/${world.sessionId}`);
+  expect(shell.router.state.location.state).not.toHaveProperty('corralEntry', 'outside');
+  expect(readDraft(here)).toBe('Unsent draft');
+});
+
+it('distinguishes tied demo completions from attention for the same run and skips cancelled and interrupted work', async () => {
+  const world = await createShellWorld();
+  const { sessionId, projectId, services } = world;
+  const runs: RunSummary[] = [];
+  const clock = new FakeClock();
+  const feed = demoConversationSignals(
+    services.repository,
+    { ...world.transport, listRuns: async () => runs },
+    clock,
+  );
+  const api = services.workspaces!;
+  api.runCompletions = feed.runCompletions;
+  let waiting = false;
+  api.allInbox = async () =>
+    waiting
+      ? [
+          {
+            sessionId,
+            projectId,
+            kind: 'decision',
+            sessionTitle: 'Private',
+            runId: 'shared',
+            detail: 'Private',
+          },
+        ]
+      : [];
+  const poll = async () => {
+    await act(async () => {
+      window.dispatchEvent(new Event('online'));
+    });
+    await settle();
+  };
+  const add = (runId: string, status: RunSummary['status']) =>
+    runs.unshift({
+      sessionId,
+      projectId,
+      runId,
+      status,
+      corralId: 'team',
+      startedAt: clock.nowIso(),
+    });
+  add('old', 'succeeded');
+  const shell = await open(world, '/library/teams');
+  const alerts = () =>
+    [...document.querySelectorAll('[role="group"][data-type]:not([hidden])')]
+      .map((node) => node.getAttribute('data-type'))
+      .sort();
+  expect(alerts()).toEqual([]);
+  const dialog = document.createElement('div');
+  dialog.setAttribute('role', 'dialog');
+  document.body.append(dialog);
+  try {
+    add('under-dialog', 'failed');
+    await poll();
+  } finally {
+    dialog.remove();
+  }
+  vi.mocked(document.hasFocus).mockReturnValue(false);
+  add('away', 'succeeded');
+  await poll();
+  vi.mocked(document.hasFocus).mockReturnValue(true);
+  await poll();
+  expect(alerts()).toEqual([]);
+  waiting = true;
+  add('cancel', 'cancelled');
+  add('stop', 'interrupted');
+  await poll();
+  expect(alerts()).toEqual(['attention']);
+  add('shared', 'succeeded');
+  await poll();
+  add('another', 'failed');
+  await poll();
+  await poll();
+  expect(alerts()).toEqual(['attention', 'error', 'success']);
+  const success = document.querySelector<HTMLElement>(
+    '[data-type="success"] [aria-label="Open conversation"]',
+  )!;
+  const session = await services.repository.getSession(sessionId);
+  await act(async () => {
+    await services.repository.updateSession(sessionId, {
+      archived: true,
+      expectedRevision: session!.revision,
+    });
+    success.click();
+  });
+  await settle();
+  expect(alerts()).toEqual(['attention', 'error']);
+  expect(shell.router.state.location.pathname).toBe('/library/teams');
 });

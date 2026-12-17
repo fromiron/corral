@@ -12,7 +12,16 @@ const ROOT: Record<FocusRegion, string> = {
 const ANY_ROOT = Object.values(ROOT).join(', ');
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-const OPEN_LAYER = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
+const DIALOG = 'dialog[open], [role="dialog"], [role="alertdialog"]';
+const OPEN_LAYER = `${DIALOG}, [role="menu"], [role="listbox"]`;
+
+export function blockingDialogOpen() {
+  return [...document.querySelectorAll(DIALOG)].some(
+    (element) =>
+      !element.closest('[hidden], [inert], [aria-hidden="true"]') &&
+      element.getAttribute('aria-modal') !== 'false',
+  );
+}
 const WAITING = '[data-pending-tray]';
 
 type Seen = (element: Element) => boolean;
@@ -43,7 +52,11 @@ const control = (root: Element, seen: Seen) =>
 function landing(region: FocusRegion, root: HTMLElement, seen: Seen): HTMLElement | null {
   switch (region) {
     case 'sidebar':
-      return first(root, '[data-session-row] a[tabindex="0"]', seen) ?? control(root, seen);
+      return (
+        first(root, '[data-session-row] a[tabindex="0"]', seen) ??
+        first(root, 'a[aria-current="page"]', seen) ??
+        control(root, seen)
+      );
     case 'conversation': {
       const turns = [...root.querySelectorAll<HTMLElement>('[data-chat-item]')];
       if (!turns.length) return null;
@@ -58,8 +71,10 @@ function landing(region: FocusRegion, root: HTMLElement, seen: Seen): HTMLElemen
     case 'panel':
     case 'dock':
       return first(root, '[role="tab"][aria-selected="true"]', seen) ?? control(root, seen);
-    case 'page':
-      return control(root, seen);
+    case 'page': {
+      const main = first(root, 'main', seen);
+      return (main && control(main, seen)) ?? control(root, seen);
+    }
   }
 }
 
@@ -126,7 +141,11 @@ export function holdRegion(region: FocusRegion, arrived: () => boolean, frames =
 export function cycleRegion(step: 1 | -1, seen: Seen = onScreen): boolean {
   if ([...document.querySelectorAll(OPEN_LAYER)].some(seen)) return false;
   const all = stops(seen);
-  const at = all.findIndex((stop) => stop.root.contains(document.activeElement));
+  const at = all.findIndex(
+    (stop) =>
+      stop.root.contains(document.activeElement) ||
+      (stop.region === 'conversation' && regionOf(document.activeElement) === 'conversation'),
+  );
   const next =
     at < 0 ? (step > 0 ? all[0] : all.at(-1)) : all[(at + step + all.length) % all.length];
   if (!next || next === all[at]) return false;

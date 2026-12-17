@@ -6,6 +6,7 @@ import {
   parsePreferences,
   preferences,
   sendKeyRole,
+  syncSharedPreferences,
 } from './preferences.ts';
 
 describe('DW-02 workbench preferences', () => {
@@ -21,6 +22,7 @@ describe('DW-02 workbench preferences', () => {
       sendKey: 'enter',
       followUp: 'join',
       notify: false,
+      inAppNotifications: true,
       chatDensity: 'basic',
       density: 'default',
     });
@@ -44,6 +46,7 @@ describe('DW-02 workbench preferences', () => {
         sendKey: 'enter',
         followUp: 'join',
         notify: false,
+        inAppNotifications: true,
         chatDensity: 'basic',
         density: 'default',
       });
@@ -118,4 +121,25 @@ it('persists presentation density and defaults old or invalid preferences to bas
     changePreferences({ chatDensity });
     expect(parsePreferences(values.get(PREFERENCES_KEY) ?? null).chatDensity).toBe(chatDensity);
   }
+});
+
+it('keeps in-app alerts on for legacy and malformed data, persists false and syncs it across tabs', () => {
+  for (const raw of [null, '{', '{"version":1}', '{"version":1,"inAppNotifications":"false"}'])
+    expect(parsePreferences(raw)).toMatchObject({ inAppNotifications: true, notify: false });
+  let stored: string | null = null;
+  vi.stubGlobal('localStorage', {
+    getItem: () => stored,
+    setItem: (_key: string, value: string) => {
+      stored = value;
+    },
+  });
+  changePreferences({ inAppNotifications: false });
+  expect(parsePreferences(stored)).toMatchObject({
+    version: 1,
+    notify: false,
+    inAppNotifications: false,
+  });
+  preferences.setState({ inAppNotifications: true });
+  syncSharedPreferences({ key: PREFERENCES_KEY } as StorageEvent);
+  expect(preferences.getState().inAppNotifications).toBe(false);
 });

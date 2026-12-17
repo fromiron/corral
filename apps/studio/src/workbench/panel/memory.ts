@@ -10,6 +10,7 @@ import {
   BROWSER_ID,
   type PanelTab,
   pageOrigin,
+  prTab,
   relativePath,
   type TabKey,
   type ToolsView,
@@ -94,6 +95,7 @@ export function parsePanelMemory(raw: string | null | undefined): PanelMemory | 
  */
 type MemoryEntry =
   | string
+  | { repository: string; number: number }
   | {
       readonly document: string;
       readonly source: 'original' | 'copy';
@@ -108,6 +110,7 @@ type MemoryEntry =
     };
 
 function entryOf(tab: PanelTab): MemoryEntry {
+  if (tab.kind === 'pr') return { repository: tab.repository.toLowerCase(), number: tab.number };
   if (tab.kind === 'tools') return tab.view ? `tools:${tab.view}` : 'tools';
   // A preview page keeps only its lease; an ordinary page its origin and path (browser-tab.md 계약).
   if (tab.kind === 'browser')
@@ -166,6 +169,8 @@ function parseTab(entry: unknown): PanelTab | null {
   if (entry === 'files' || entry === 'changes' || entry === 'artifacts' || entry === 'plan')
     return { kind: entry };
   if (entry === 'tools') return { kind: 'tools', view: null };
+  if (entry && typeof entry === 'object' && 'repository' in entry && 'number' in entry)
+    return prTab(entry.repository, entry.number);
   if (typeof entry === 'object' && entry !== null && !Array.isArray(entry))
     return 'browser' in entry
       ? parseBrowser(entry as Record<string, unknown>)

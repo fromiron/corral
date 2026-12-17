@@ -1,10 +1,12 @@
 // The session panel's tabs (features/session-panel.md "탭", "\"+\" 목록"): what each kind is,
 // which `panel` address value means which tab, and what can be opened now. Plain data only.
+import { GitHubNumber, GitHubRepository } from '@corral/contracts';
 import { panelRunId } from '../panelRun.ts';
 import type { SessionPanel } from '../panels/registry.ts';
 
 export type TabKind =
   | 'files'
+  | 'pr'
   | 'document'
   | 'graph'
   | 'terminal'
@@ -50,6 +52,7 @@ export type PanelTab =
       /** A copy's document once its Paddock is known; restore drops it when that Paddock is gone. */
       readonly copy?: CopyIdentity | undefined;
     }
+  | { readonly kind: 'pr'; readonly repository: string; readonly number: number }
   | { readonly kind: 'graph'; readonly corralId: string }
   | { readonly kind: 'run'; readonly runId: string }
   | { readonly kind: 'terminal'; readonly terminalId: string }
@@ -75,6 +78,7 @@ export type TabKey =
   | 'plan'
   | 'tools'
   | `document:${DocumentSource}:${string}`
+  | `pr:${string}#${number}`
   | `graph:${string}`
   | `run:${string}`
   | `terminal:${string}`
@@ -85,6 +89,7 @@ export const PANEL_TAB_OF: Readonly<Record<SessionPanel, TabKind | null>> = {
   files: 'files',
   document: 'document',
   graph: 'graph',
+  pr: 'pr',
   terminal: 'terminal',
   // 작업 carries the previews until 미리보기 is a tab of its own: `preview` is its inner tab.
   tools: 'tools',
@@ -102,6 +107,8 @@ export const PANEL_TAB_OF: Readonly<Record<SessionPanel, TabKind | null>> = {
 /** What an opening way or an address asks for: a `panel` value and, for 실행, a run. */
 export interface PanelTarget {
   readonly panel: SessionPanel;
+  readonly repository?: string | undefined;
+  readonly pr?: number | undefined;
   readonly run?: string | undefined;
   /** For 터미널: the terminal; without one the target names no tab. */
   readonly terminal?: string | undefined;
@@ -123,6 +130,8 @@ export interface PanelTarget {
 export interface PanelContext {
   /** The work area holds the conversation's 560px and the panel's 360px. */
   readonly room: boolean;
+  readonly linkedPr?: { repository: string; number: number } | null | undefined;
+  readonly originRepository?: string | null | undefined;
   /** A project folder is connected to the conversation. */
   readonly folder: boolean;
   /**
@@ -180,6 +189,7 @@ export type PlusItem =
   | 'files'
   | 'terminal'
   | 'changes'
+  | 'pr'
   | 'run-history'
   | 'artifacts'
   | 'plan'
@@ -194,6 +204,8 @@ export function tabKey(tab: PanelTab): TabKey {
       return `terminal:${tab.terminalId}`;
     case 'document':
       return `document:${tab.source}:${tab.path}`;
+    case 'pr':
+      return `pr:${tab.repository.toLowerCase()}#${tab.number}`;
     case 'graph':
       return `graph:${tab.corralId}`;
     case 'browser':
@@ -227,6 +239,7 @@ export function targetTab(
     return target.file
       ? { kind: 'document', source: target.source ?? 'copy', path: target.file }
       : null;
+  if (kind === 'pr') return prTab(target.repository, target.pr);
   if (kind === 'graph') return target.corral ? { kind: 'graph', corralId: target.corral } : null;
   // A browser tab is named by its ID; a new tab or a lease's tab is the model's to resolve.
   if (kind === 'browser')
@@ -248,7 +261,7 @@ export function targetTab(
 
 /** The "+" list: only what can be opened now, in order; run items once the run list is known. */
 export function plusItems(
-  ctx: Pick<PanelContext, 'folder' | 'runIds' | 'paddock' | 'browser' | 'plan'>,
+  ctx: Pick<PanelContext, 'folder' | 'runIds' | 'paddock' | 'browser' | 'plan' | 'linkedPr'>,
 ): PlusItem[] {
   const runs = (ctx.runIds?.length ?? 0) > 0;
   return [
@@ -256,6 +269,7 @@ export function plusItems(
     // Kept while a terminal cannot be made: its row is unavailable, not gone.
     ...(ctx.paddock ? (['terminal'] as const) : []),
     ...(ctx.folder ? (['changes'] as const) : []),
+    ...(ctx.linkedPr ? (['pr'] as const) : []),
     ...(runs ? (['run-history', 'artifacts'] as const) : []),
     ...(ctx.plan ? (['plan'] as const) : []),
     ...(ctx.paddock ? (['tools'] as const) : []),
@@ -269,8 +283,10 @@ export function plusItems(
  */
 export function plusTarget(
   item: Exclude<PlusItem, 'terminal'>,
-  ctx: Pick<PanelContext, 'runIds'>,
+  ctx: Pick<PanelContext, 'runIds' | 'linkedPr'>,
 ): PanelTarget {
+  if (item === 'pr' && ctx.linkedPr)
+    return { panel: 'pr', repository: ctx.linkedPr.repository, pr: ctx.linkedPr.number };
   if (item !== 'run-history') return { panel: item };
   const newest = ctx.runIds?.at(-1);
   return newest ? { panel: 'run', run: newest } : { panel: 'run' };
@@ -302,4 +318,15 @@ export function pageAt(url: string): PageAt | null {
 export function pageOrigin(value: unknown): value is string {
   if (typeof value !== 'string' || value.length > 2048) return false;
   return pageAt(value)?.origin === value;
+}
+
+export function prTab(
+  repository: unknown,
+  number: unknown,
+): Extract<PanelTab, { kind: 'pr' }> | null {
+  const repo = GitHubRepository.safeParse(repository);
+  const id = GitHubNumber.safeParse(number);
+  return repo.success && id.success && relativePath(repo.data)
+    ? { kind: 'pr', repository: repo.data.toLowerCase(), number: id.data }
+    : null;
 }

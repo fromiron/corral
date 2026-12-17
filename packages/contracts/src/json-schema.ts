@@ -39,6 +39,18 @@ import {
   VisualScenarioConfig,
 } from './proof-brief.ts';
 import {
+  PrBodySync,
+  PrComparisonIdentity,
+  PrEvidenceBlockResult,
+  PullRequestDetail,
+  PullRequestDetailQuery,
+  PullRequestDiff,
+  PullRequestDiffQuery,
+  PullRequestTimeline,
+  PullRequestTimelineQuery,
+  RefreshPrEvidenceBlock,
+} from './pull-request-detail.ts';
+import {
   CreatePrReviewSessionRequest,
   ProjectPullRequestFilter,
   ProjectPullRequestItem,
@@ -70,6 +82,52 @@ import { GitWriteCommand, RewrittenPush } from './user-git.ts';
 import { ChecksRollup, RunVerdictSummary } from './verdict.ts';
 
 const SOURCES = {
+  'pull-request-diff.schema.json': [
+    PullRequestDiff,
+    'urn:corral:pull-request-diff:1',
+    'PullRequestDiff',
+  ],
+  'pull-request-timeline.schema.json': [
+    PullRequestTimeline,
+    'urn:corral:pull-request-timeline:1',
+    'PullRequestTimeline',
+  ],
+  'pull-request-detail.schema.json': [
+    PullRequestDetail,
+    'urn:corral:pull-request-detail:1',
+    'PullRequestDetail',
+  ],
+  'pr-evidence-block-result.schema.json': [
+    PrEvidenceBlockResult,
+    'urn:corral:pr-evidence-block-result:1',
+    'PrEvidenceBlockResult',
+  ],
+  'refresh-pr-evidence-block.schema.json': [
+    RefreshPrEvidenceBlock,
+    'urn:corral:refresh-pr-evidence-block:1',
+    'RefreshPrEvidenceBlock',
+  ],
+  'pr-body-sync.schema.json': [PrBodySync, 'urn:corral:pr-body-sync:1', 'PrBodySync'],
+  'pr-comparison-identity.schema.json': [
+    PrComparisonIdentity,
+    'urn:corral:pr-comparison-identity:1',
+    'PrComparisonIdentity',
+  ],
+  'pull-request-diff-query.schema.json': [
+    PullRequestDiffQuery,
+    'urn:corral:pull-request-diff-query:1',
+    'PullRequestDiffQuery',
+  ],
+  'pull-request-timeline-query.schema.json': [
+    PullRequestTimelineQuery,
+    'urn:corral:pull-request-timeline-query:1',
+    'PullRequestTimelineQuery',
+  ],
+  'pull-request-detail-query.schema.json': [
+    PullRequestDetailQuery,
+    'urn:corral:pull-request-detail-query:1',
+    'PullRequestDetailQuery',
+  ],
   'code-graph-query.schema.json': [
     CodeGraphQuery,
     'urn:corral:code-graph-query:1',

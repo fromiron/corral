@@ -442,6 +442,7 @@ const ENTRY_MAX = REQUEST_TEXT_MAX;
 const ENTRIES_MAX = 1_000;
 
 export interface NewSession {
+  operationId?: string;
   projectId: string;
   title: string;
   autoTitle?: boolean;
@@ -582,6 +583,15 @@ export function planSessionUpdate(
       ...(change.corralId !== undefined ? { corralId: change.corralId } : {}),
       ...(change.auto !== undefined ? { auto: auto?.data ?? null } : {}),
       ...(change.pinned !== undefined ? { pinned: change.pinned } : {}),
+      ...(change.pinned && current.triage?.settled
+        ? {
+            triage: {
+              ...current.triage,
+              settled: false,
+              resurfaced: { reason: 'manual' as const, at: now },
+            },
+          }
+        : {}),
       ...(change.autoStart !== undefined ? { autoStart: change.autoStart } : {}),
       ...(change.advisor !== undefined
         ? { advisor: change.advisor ? SessionAdvisor.parse(change.advisor) : null }

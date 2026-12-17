@@ -1393,3 +1393,36 @@ describe('trace: a run tab over the conversation (트레이스)', () => {
     expect(result.address).toEqual({ panel: 'run', run: 'run_1' });
   });
 });
+
+it('restores normalized PR identities only on their original repository and opens direct links in a drawer', async () => {
+  const { parsePanelMemory, serializePanelMemory } = await import('./memory.ts');
+  const { nextSearch } = await import('./address.ts');
+  const search = {
+    panel: 'pr',
+    repository: 'Example/Repo',
+    pr: 7,
+    prView: 'code',
+    prFile: 'README.md',
+  } as const;
+  const narrowRepo = narrow({ originRepository: 'example/repo' });
+  const result = reducePanel(EMPTY_PANEL, enter(search, null, 'address'), narrowRepo);
+  expect(result.state.selected).toBe('pr:example/repo#7');
+  expect(result.state.presentation).toBe('drawer');
+  expect(nextSearch(search, result)).toEqual({ ...search, repository: 'example/repo' });
+  const stored = serializePanelMemory(rememberedPanel(result.state));
+  expect(stored).not.toContain('README.md');
+  const memory = parsePanelMemory(stored);
+  expect(memory?.tabs).toEqual([{ kind: 'pr', repository: 'example/repo', number: 7 }]);
+  expect(
+    reducePanel(EMPTY_PANEL, enter(search, memory, 'history'), narrowRepo).state.presentation,
+  ).toBe('withdrawn');
+  expect(
+    reducePanel(EMPTY_PANEL, enter({}, memory, 'address'), narrowRepo).state.presentation,
+  ).toBe('withdrawn');
+  const changed = ctx({ originRepository: 'example/other' });
+  expect(reducePanel(EMPTY_PANEL, enter(search, memory, 'address'), changed).state.tabs).toEqual(
+    [],
+  );
+  expect(reducePanel(result.state, context, changed).address).toEqual({ compose: true });
+  expect(parsePanelMemory(stored.replace('"number":7', '"number":-2'))?.tabs).toEqual([]);
+});

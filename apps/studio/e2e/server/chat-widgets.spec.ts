@@ -63,7 +63,9 @@ async function send(page: Page, text: string) {
 
 /** Overview is explicitly opened from the same trigger at every conversation width. */
 async function openOverview(page: Page) {
-  await expect(page.getByTestId('chat-overview')).toHaveCount(0);
+  await expect(page.getByTestId('chat-timeline').getByTestId('session-summary-card')).toHaveCount(
+    0,
+  );
   const access = page.getByTestId('session-summary-trigger');
   const popup = page.getByTestId('session-summary-popup');
   await expect(access).toBeVisible();
@@ -546,4 +548,37 @@ test('a finished checklist does not finish its run, and the plan stays one line 
     completePlan.release();
     completeRun.release();
   }
+});
+
+test('session details use only the free margin and return focus on resize and Escape', async ({
+  page,
+  corral,
+}) => {
+  await page.setViewportSize({ width: 1800, height: 850 });
+  await session(page, corral);
+  const trigger = page.getByRole('button', { name: 'Session details', exact: true });
+  const inline = page.getByRole('complementary', { name: 'Session details' });
+  const popup = page.getByRole('dialog', { name: 'Session details' });
+  await expect(inline).toBeVisible();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  const input = requestBox(page);
+  const before = await input.boundingBox();
+  await trigger.click();
+  await expect(inline).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  expect(await input.boundingBox()).toEqual(before);
+  await trigger.click();
+  const folder = inline.getByRole('link', { name: 'No folder' });
+  await page.getByTestId('chat-timeline').focus();
+  await page.keyboard.press('Tab');
+  await expect(folder).toBeFocused();
+  await page.setViewportSize({ width: 1200, height: 850 });
+  await expect(inline).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await expect(popup).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(popup).toBeHidden();
+  await expect(trigger).toBeFocused();
+  expect(corral.errors).toEqual([]);
 });

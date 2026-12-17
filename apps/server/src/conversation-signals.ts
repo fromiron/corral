@@ -229,20 +229,27 @@ export class ConversationSignals {
     })();
   }
 
-  completions(after?: CompletionBoundary): RunCompletionPage {
+  completions(after?: CompletionBoundary, inApp = false): RunCompletionPage {
     return this.db.transaction(() => {
       const { mode, since } = this.db
         .prepare<[], { mode: RunNotificationMode; since: string | null }>(
           'SELECT notification_mode AS mode,notification_after AS since FROM personal_permission_setting WHERE id=1',
         )
         .get()!;
-      const start = laterCompletionBoundary(
+      const osStart = laterCompletionBoundary(
         after ?? emptyCompletionBoundary,
         since ? decodeCompletionCursor(since)! : emptyCompletionBoundary,
       );
-      const end = laterCompletionBoundary(start, this.latest());
-      const cursor = encodeCompletionCursor(end);
-      if (mode === 'off' || after === undefined || !end.at) return { mode, cursor, facts: [] };
+      const facts: RunCompletionFact[] = [];
+      const inAppFacts: RunCompletionFact[] = [];
+      const page = (latest: CompletionBoundary): RunCompletionPage => ({
+        mode,
+        cursor: encodeCompletionCursor(laterCompletionBoundary(osStart, latest)),
+        facts,
+        ...(inApp ? { inAppFacts } : {}),
+      });
+      if (after === undefined || (mode === 'off' && !inApp)) return page(this.latest());
+      const start = inApp ? after : osStart;
       const rows = this.db
         .prepare<
           [string],
@@ -259,13 +266,22 @@ export class ConversationSignals {
         ${fromCompletions} WHERE e.at>=? ORDER BY e.at,e.position`)
         .all(start.at ?? '');
       const known = new Set(start.ids);
-      const facts: RunCompletionFact[] = [];
+      const osKnown = new Set(osStart.ids);
+      const latest: CompletionBoundary = { at: rows.at(-1)?.at ?? null, ids: [] };
       for (const { at, id, sessionId, runId, roundId, outcome } of rows) {
+        if (at === latest.at) latest.ids.push(id);
         if (at === start.at && known.has(id)) continue;
-        if (runId) facts.push({ sessionId, runId, outcome });
-        else if (roundId) facts.push({ sessionId, runId: null, roundId, outcome: 'failed' });
+        let fact: RunCompletionFact;
+        if (runId) fact = { sessionId, runId, outcome };
+        else if (roundId) fact = { sessionId, runId: null, roundId, outcome: 'failed' };
+        else continue;
+        if (inApp) inAppFacts.push(fact);
+        if (mode === 'off' || at < (osStart.at ?? '') || (at === osStart.at && osKnown.has(id)))
+          continue;
+        facts.push(fact);
       }
-      return { mode, cursor, facts };
+      latest.ids.sort();
+      return page(latest);
     })();
   }
 }

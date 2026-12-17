@@ -1,5 +1,5 @@
-import type { CompareReturnEnvelope } from '@corral/contracts';
-import { BROWSER_ID, relativePath } from '../panel/tabs.ts';
+import { type CompareReturnEnvelope, ResourcePath } from '@corral/contracts';
+import { BROWSER_ID, prTab, relativePath } from '../panel/tabs.ts';
 import { comparisonReturn } from '../traceInspection.ts';
 import { type PanelDescriptor, SESSION_PANELS, type SessionPanel } from './registry.ts';
 
@@ -18,6 +18,7 @@ export interface RunDetailSearch {
    */
   respond?: true | undefined;
 }
+export type PrView = 'brief' | 'summary' | 'timeline' | 'code';
 export interface SessionSearch extends RunDetailSearch, ReviewSearch {
   review?: true | undefined;
   brief?: true | undefined;
@@ -26,6 +27,10 @@ export interface SessionSearch extends RunDetailSearch, ReviewSearch {
   delegationTask?: string | undefined;
   compose?: true | undefined;
   panel?: SessionPanel | undefined;
+  repository?: string | undefined;
+  pr?: number | undefined;
+  prView?: PrView | undefined;
+  prFile?: string | undefined;
   run?: string | undefined;
   terminal?: string | undefined;
   /** With `panel=document`: the file is in the project's source folder, not the Paddock. */
@@ -71,6 +76,23 @@ export function validateSessionSearch(search: Record<string, unknown>): SessionS
   if (atSeq !== undefined) out.atSeq = atSeq;
   if (SESSION_PANELS.includes(search.panel as SessionPanel))
     out.panel = search.panel as SessionPanel;
+  if (out.panel === 'pr') {
+    const tab = prTab(search.repository, sequence(search.pr));
+    if (!tab) delete out.panel;
+    else {
+      out.repository = tab.repository;
+      out.pr = tab.number;
+      const view = search.prView;
+      if (view === 'brief' || view === 'summary' || view === 'timeline' || view === 'code')
+        out.prView = view;
+      if (
+        view === 'code' &&
+        relativePath(search.prFile) &&
+        ResourcePath.safeParse(search.prFile).success
+      )
+        out.prFile = search.prFile;
+    }
+  }
   if (out.panel === 'terminal' && text(search.terminal)) out.terminal = text(search.terminal);
   if (out.panel === 'document' && relativePath(search.file)) {
     out.file = search.file;
@@ -229,6 +251,7 @@ export function sessionPanelDescriptor(
     panel === 'preview' ||
     panel === 'document' ||
     panel === 'graph' ||
+    panel === 'pr' ||
     panel === 'browser' ||
     panel === 'plan'
   )

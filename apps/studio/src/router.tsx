@@ -9,6 +9,7 @@ import {
 } from '@tanstack/react-router';
 import { lazy, Suspense } from 'react';
 import { compareSearch, loadCompareEntry } from './compareEntry.ts';
+import { takeDemoReturn } from './demo/navigation.ts';
 import { type DemoTemplateId, demoTemplate } from './demo/templates.ts';
 import { InboxPage, validateInboxSearch } from './pages/inbox/InboxPage.tsx';
 import { LibraryPage, validateLibrarySearch } from './pages/library/LibraryPage.tsx';
@@ -215,11 +216,13 @@ export const sessionRoute = createRoute({
   path: '/sessions/$sessionId',
   validateSearch: validateSessionSearch,
   loader: async ({ context, params }) => {
+    const fromDemo = context.services.mode === 'server' && takeDemoReturn() === params.sessionId;
     const [session, projects, corrals] = await Promise.all([
       context.services.repository.getSession(params.sessionId),
       context.services.repository.listProjects(),
       context.services.repository.list(),
     ]);
+    if (!session && fromDemo) throw redirect({ to: '/', replace: true });
     if (!session) throw notFound();
     return {
       session,

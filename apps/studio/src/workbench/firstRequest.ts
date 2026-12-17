@@ -6,6 +6,7 @@ import { useEffect } from 'react';
 import type { StudioServices } from '../services.tsx';
 import {
   type ComposerDraft,
+  hasComposerDraftHistory,
   parseComposerDraft,
   readComposerDraft,
   serializeComposerDraft,
@@ -16,6 +17,50 @@ import type { FolderState } from './WorkFolderNotice.tsx';
 
 export const firstDraftKey = (services: StudioServices, projectId: string) =>
   `corral:first-request:v1:${services.workspaceId ?? services.mode}:${projectId}`;
+
+const creationKey = (services: StudioServices, projectId: string) =>
+  firstDraftKey(services, projectId) + ':creation';
+type FirstCreation = { operationId: string; title: string };
+
+export function pendingFirstCreation(
+  services: StudioServices,
+  projectId: string,
+): FirstCreation | null {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(creationKey(services, projectId)) ?? 'null');
+    if (
+      typeof value?.operationId === 'string' &&
+      /^first_[a-f\d-]{36}$/.test(value.operationId) &&
+      typeof value.title === 'string'
+    )
+      return { operationId: value.operationId, title: value.title };
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function firstCreation(services: StudioServices, projectId: string, title: string) {
+  const pending = pendingFirstCreation(services, projectId) ?? {
+    operationId: `first_${crypto.randomUUID()}`,
+    title,
+  };
+  try {
+    sessionStorage.setItem(creationKey(services, projectId), JSON.stringify(pending));
+  } catch {}
+  return { projectId, autoTitle: true, corralId: null, ...pending };
+}
+
+export function forgetFirstCreation(
+  services: StudioServices,
+  projectId: string,
+  operationId: string,
+) {
+  if (pendingFirstCreation(services, projectId)?.operationId !== operationId) return;
+  try {
+    sessionStorage.removeItem(creationKey(services, projectId));
+  } catch {}
+}
 
 export function readFirstDraft(services: StudioServices, projectId: string) {
   try {
@@ -36,6 +81,11 @@ export function transferFirstDraft(
   draft: ComposerDraft,
 ) {
   const snapshot = serializeComposerDraft(draft);
+  if (
+    hasComposerDraftHistory(session.sessionId) &&
+    serializeComposerDraft(readComposerDraft(session.sessionId)) !== snapshot
+  )
+    return false;
   writeComposerDraft(session.sessionId, draft);
   if (serializeComposerDraft(readComposerDraft(session.sessionId)) !== snapshot) return false;
   try {

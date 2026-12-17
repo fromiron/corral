@@ -29,12 +29,17 @@ import { stubViewport } from './viewport.testing.ts';
 // roles, the Todo, the context and the run controls.
 
 const fixture = vi.hoisted(() => ({
+  pullRequestPassive: vi.fn(async () => ({ kind: 'gh_missing', branch: 'feature/test' })),
   model: null as ChatWidgetModel | null,
   store: null as RunSessionStore | null,
 }));
 vi.mock('../widgets/useChatWidgets.tsx', () => ({ useChatWidget: () => fixture.model }));
 vi.mock('../../services.tsx', () => ({
-  useServices: () => ({ runFor: () => fixture.store, retainRun: () => () => {} }),
+  useServices: () => ({
+    workspaces: { pullRequestPassive: fixture.pullRequestPassive },
+    runFor: () => fixture.store,
+    retainRun: () => () => {},
+  }),
 }));
 vi.mock('@tanstack/react-router', () => ({
   Link: ({
@@ -2221,4 +2226,12 @@ it('lists no advisor row for a run that has ended', async () => {
   const view = await mount(model());
   expect(view.bar()?.querySelector('[data-activity-role]')).toBeNull();
   expect(visibleText(view.bar())).not.toContain('Reviewer');
+});
+
+it('leaves branch and PR reads to session details while keeping Overview', async () => {
+  fixture.pullRequestPassive.mockClear();
+  const view = await mount(model());
+  expect(view.line()?.querySelector('[data-testid="session-summary-trigger"]')).not.toBeNull();
+  expect(view.line()?.textContent).not.toContain('feature/test');
+  expect(fixture.pullRequestPassive).not.toHaveBeenCalled();
 });

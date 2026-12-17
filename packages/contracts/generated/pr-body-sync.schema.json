@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": [
+        "no_markers",
+        "stale",
+        "synced",
+        "pending_input",
+        "section_removed",
+        "body_write_denied",
+        "edited_listener",
+        "cap_reached",
+        "sections_disabled",
+        "no_room",
+        "read_failed"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1
+    },
+    "action": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "attach",
+            "refresh"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "status",
+    "reason",
+    "action"
+  ],
+  "additionalProperties": false,
+  "$id": "urn:corral:pr-body-sync:1",
+  "title": "PrBodySync"
+}

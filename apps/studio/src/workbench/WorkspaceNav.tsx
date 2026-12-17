@@ -1,4 +1,4 @@
-import { Button, CorralSymbol, cn, fontWeights, Tooltip } from '@corral/react/components';
+import { Button, CorralSymbol, cn, fontWeights, LiveDot, Tooltip } from '@corral/react/components';
 import {
   Activity,
   BookOpen,
@@ -15,6 +15,11 @@ import { useTranslations } from 'use-intl';
 import { CHOSEN_BUTTON_ROW } from './chosenRow.ts';
 import { useSettingsNavigation } from './navigation.ts';
 
+interface ConversationActivity {
+  running: boolean;
+  unread: boolean;
+}
+
 function Destination({
   iconsOnly,
   icon: Icon,
@@ -24,6 +29,7 @@ function Destination({
   onClick,
   count,
   description,
+  activity,
 }: {
   iconsOnly: boolean;
   icon: LucideIcon | ReactElement;
@@ -32,12 +38,14 @@ function Destination({
   link?: ReactElement;
   onClick?: () => void;
   count?: number;
-  description?: string;
+  description?: string | undefined;
+  activity?: ConversationActivity;
 }) {
   const button = (
     <Button
       variant="ghost"
       render={link}
+      aria-label={title}
       aria-current={selected ? 'page' : undefined}
       aria-description={description}
       onClick={onClick}
@@ -60,6 +68,15 @@ function Destination({
       >
         {title}
       </span>
+      {activity && (activity.running || activity.unread) && (
+        <span
+          aria-hidden="true"
+          data-activity={activity.running ? 'live' : 'static'}
+          className="absolute left-1/2 top-1.5 ml-1.5 flex"
+        >
+          <LiveDot live={activity.running} />
+        </span>
+      )}
       {count ? (
         <span
           data-count={count}
@@ -90,12 +107,16 @@ export function WorkspaceNav({
   path,
   waiting,
   mobile,
+  focusRegion,
+  activity,
 }: {
   projectId: string;
   sessionId?: string;
   path: string;
   waiting: number;
   mobile: boolean;
+  focusRegion: boolean;
+  activity: ConversationActivity;
 }) {
   const iconsOnly = !mobile;
   const shell = useTranslations('Shell');
@@ -106,6 +127,7 @@ export function WorkspaceNav({
   return (
     <nav
       aria-label={shell('navigation')}
+      data-focus-region={focusRegion ? 'sidebar' : undefined}
       className={cn(
         'gap-1 overflow-y-auto',
         mobile
@@ -129,6 +151,14 @@ export function WorkspaceNav({
         iconsOnly={iconsOnly}
         title={shell('chats')}
         icon={MessagesSquare}
+        activity={activity}
+        description={
+          activity.running
+            ? shell(activity.unread ? 'chatsRunningUnread' : 'chatsRunning')
+            : activity.unread
+              ? shell('chatsUnread')
+              : undefined
+        }
         selected={path.startsWith('/sessions/') || path.startsWith('/projects/')}
         link={
           sessionId ? (

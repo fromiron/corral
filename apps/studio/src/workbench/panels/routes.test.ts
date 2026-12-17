@@ -362,3 +362,32 @@ it('reads a document’s file and source and a team graph’s team only with the
   expect(sessionPanelDescriptor('project', 'session', 'document')).toBeNull();
   expect(sessionPanelDescriptor('project', 'session', 'graph')).toBeNull();
 });
+
+it('requires a repository and positive PR, and isolates PR views from ReviewSearch', () => {
+  const target = { panel: 'pr', repository: 'org/repo', pr: 7 };
+  const code = { ...target, prView: 'code', prFile: 'src/index.ts' };
+  expect(
+    validateSessionSearch({
+      ...code,
+      repository: 'Org/Repo',
+      pr: '7',
+      scope: 'session',
+      file: 'other',
+      review: true,
+    }),
+  ).toEqual(code);
+  expect(validateSessionSearch({ ...code, prView: 'invalid' })).toEqual(target);
+  expect(validateSessionSearch({ ...code, prFile: '../outside' })).toEqual({
+    ...target,
+    prView: 'code',
+  });
+  for (const patch of [
+    { repository: undefined },
+    { repository: '../repo' },
+    { pr: 0 },
+    { pr: 1.5 },
+    { pr: undefined },
+  ])
+    expect(validateSessionSearch({ ...code, ...patch })).toEqual({});
+  expect(validateSessionSearch({ ...code, panel: 'changes' })).toEqual({ panel: 'changes' });
+});

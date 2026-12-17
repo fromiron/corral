@@ -1574,6 +1574,39 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
     ALTER TABLE scoped_review_guides RENAME TO proof_review_guides;`,
   },
   CONVERSATION_COMPLETIONS_MIGRATION,
+  {
+    name: '0105_repository_body_writes',
+    sql: `CREATE TABLE repository_body_writes (
+      session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+      repository TEXT NOT NULL COLLATE NOCASE,
+      number INTEGER NOT NULL,
+      head_sha TEXT NOT NULL,
+      edits_at_head INTEGER NOT NULL DEFAULT 0 CHECK (edits_at_head >= 0),
+      block_hash TEXT,
+      input_hash TEXT,
+      opened_json TEXT CHECK (opened_json IS NULL OR json_valid(opened_json)),
+      state TEXT NOT NULL CHECK (state IN
+        ('pending','written','no_markers','section_removed','body_write_denied','edited_listener')),
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (session_id, repository, number)
+    ) STRICT;
+    INSERT INTO repository_body_writes
+      SELECT b.session_id, coalesce(lower(w.repository), ''), b.number, b.head_sha,
+        b.edits_at_head, b.block_hash, b.input_hash, b.opened_json, b.state, b.updated_at
+      FROM pull_request_body_writes b LEFT JOIN pull_request_watches w
+        ON w.session_id=b.session_id AND w.number=b.number AND w.head_sha=b.head_sha
+        AND lower(w.url)='https://github.com/' || lower(w.repository) || '/pull/' || b.number;
+    DROP TABLE pull_request_body_writes;
+    ALTER TABLE repository_body_writes RENAME TO pull_request_body_writes;`,
+  },
+  {
+    name: '0106_session_creation_receipts',
+    sql: `CREATE TABLE IF NOT EXISTS session_creation_receipts (
+      operation_id TEXT PRIMARY KEY,
+      request_hash TEXT NOT NULL,
+      session_id TEXT UNIQUE REFERENCES work_sessions(id) ON DELETE SET NULL
+    ) STRICT;`,
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

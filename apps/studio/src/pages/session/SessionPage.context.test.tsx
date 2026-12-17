@@ -19,6 +19,7 @@ import {
   appendComposerAttachment,
   beginAttachmentCapture,
 } from '../../workbench/context/bridge.ts';
+import { permissionServer } from '../../workbench/conversationPermission.testing.ts';
 import { memoryPromptStash } from '../../workbench/promptStash.testing.ts';
 import { readComposerDraft, writeComposerDraft } from '../../workbench/sessionDraft.ts';
 import { Composer } from './SessionPage.tsx';
@@ -167,6 +168,7 @@ async function mount(
   }: { home?: boolean; corrals?: CorralSummary[]; session?: Partial<WorkSession> } = {},
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  permissionServer();
   const animations = Object.getOwnPropertyDescriptor(Element.prototype, 'getAnimations');
   Object.defineProperty(Element.prototype, 'getAnimations', {
     configurable: true,

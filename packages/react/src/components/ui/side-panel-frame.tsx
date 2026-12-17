@@ -403,7 +403,7 @@ export const SidePanelFrame = forwardRef<HTMLDivElement, SidePanelFrameProps>(
                 opacity: shown || leaving ? undefined : 0,
               }}
               className={cn(
-                'flex min-h-0 min-w-0 flex-col bg-background outline-none',
+                'flex min-h-0 min-w-0 flex-col bg-background outline-none motion-reduce:transition-none motion-reduce:**:transition-none',
                 presentation === 'beside' && 'relative shrink-0',
                 overlay && 'absolute inset-y-0 right-0 z-30 shadow-surface-4',
                 // The drawer's edge is its first pixel, where the splitter's line falls beside.

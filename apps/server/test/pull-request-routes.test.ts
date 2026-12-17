@@ -49,12 +49,28 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
   let open: unknown[] = [];
   const ghReads: string[][] = [];
   const gh = async (args: string[]): Promise<GhResult> => {
+    if (args[1] === 'user') return { code: 0, stdout: 'viewer' };
     if (args[0] === 'api') ghReads.push(args);
     if (args[0] === 'api' && args.at(-1) === '.sha' && remoteHead)
       return { code: 0, stdout: remoteHead };
     if (args[1] === 'list') return { code: 0, stdout: JSON.stringify(open) };
     if (args[1] === 'view')
-      return { code: 0, stdout: JSON.stringify({ body: submittedBody, headRefOid: pushedHead }) };
+      return {
+        code: 0,
+        stdout: JSON.stringify({
+          ...(open[0] as object),
+          body: submittedBody,
+          headRefOid: pushedHead,
+          baseRefOid: git(original, 'rev-parse', 'HEAD'),
+          author: { login: 'dev' },
+          labels: [],
+          reviewRequests: [],
+          latestReviews: [],
+          changedFiles: 1,
+          additions: 1,
+          deletions: 0,
+        }),
+      };
     if (args[1] === 'edit') {
       bodyEdits++;
       submittedBody = readFileSync(args[args.indexOf('--body-file') + 1] ?? '', 'utf8');

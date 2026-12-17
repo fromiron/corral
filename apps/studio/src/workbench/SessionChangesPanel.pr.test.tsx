@@ -1580,3 +1580,16 @@ it('rereads the displayed PR when a watch change is refused for a replaced PR', 
   expect(currentWatch(f.row())?.getAttribute('aria-checked')).toBe('false');
   expect(setPullRequestWatch.mock.calls).toEqual([['s1', { number: 12, enabled: true }]]);
 });
+
+it('opens the numbered PR in the session panel without replacing the GitHub link', async () => {
+  const f = await render(open);
+  await act(async () => f.button('PullRequests.number(12)')?.click());
+  expect(fixture.navigate).toHaveBeenCalledWith({
+    to: '/sessions/$sessionId',
+    params: { sessionId: 's1' },
+    search: { panel: 'pr', repository: 'acme/widgets', pr: 12 },
+  });
+  expect(f.row()?.querySelector('a[target="_blank"]')?.getAttribute('href')).toBe(
+    'https://github.com/acme/widgets/pull/12',
+  );
+});

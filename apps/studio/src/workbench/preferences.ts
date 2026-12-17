@@ -19,6 +19,7 @@ export interface Preferences {
   followUp: 'join' | 'queue';
   /** Desktop app: a system notification when something needs the person (off by default). */
   notify: boolean;
+  inAppNotifications: boolean;
   chatDensity: ChatDensity;
   density: InterfaceDensity;
 }
@@ -33,6 +34,7 @@ const defaults: Preferences = {
   sendKey: 'enter',
   followUp: 'join',
   notify: false,
+  inAppNotifications: true,
   chatDensity: 'basic',
   density: 'default',
 };
@@ -53,6 +55,7 @@ export function parsePreferences(raw: string | null): Preferences {
       sendKey: value.sendKey === 'mod-enter' ? 'mod-enter' : 'enter',
       followUp: value.followUp === 'queue' ? 'queue' : 'join',
       notify: value.notify === true,
+      inAppNotifications: value.inAppNotifications !== false,
       chatDensity:
         value.chatDensity === 'results' || value.chatDensity === 'detailed'
           ? value.chatDensity
@@ -73,12 +76,22 @@ function read(): Preferences {
 }
 
 export const preferences = createStore<Preferences>(() => read());
-export function syncSendPreferences(event: StorageEvent) {
+let notificationGeneration = 0;
+preferences.subscribe((next, previous) => {
+  if (next.inAppNotifications !== previous.inAppNotifications) notificationGeneration++;
+});
+export const inAppGeneration = () => notificationGeneration;
+
+export function syncSharedPreferences(event: StorageEvent) {
   if (event.key !== PREFERENCES_KEY && event.key !== null) return;
-  const { sendKey, followUp } = read();
+  const { sendKey, followUp, inAppNotifications } = read();
   const current = preferences.getState();
-  if (current.sendKey !== sendKey || current.followUp !== followUp)
-    preferences.setState({ sendKey, followUp });
+  if (
+    current.sendKey !== sendKey ||
+    current.followUp !== followUp ||
+    current.inAppNotifications !== inAppNotifications
+  )
+    preferences.setState({ sendKey, followUp, inAppNotifications });
 }
 export const usePreferences = () => useStore(preferences);
 

@@ -1,23 +1,45 @@
 # Corral CLI
 
-The `corral` command checks and runs Corral definitions and starts a local server without the desktop app. It runs from a source checkout only: it is not published to npm, and the npm package named `corral` is an unrelated project.
+The `corral` command starts Studio, runs a request or a Crew, and reads saved runs and checks. The [desktop app](../../apps/desktop/README.md) includes the CLI. Choose **Settings → About → Add to PATH**, open a new terminal and run `corral --help`. If another program owns that name, Corral reports the conflict. The npm package named `corral` is an unrelated project.
 
-From the repository root, after `pnpm install` (see [Build from source](../../README.md#build-from-source)):
+## Try it from source
+
+Follow [Build from source](../../README.md#build-from-source) to install the dependencies. From the repository root, use `pnpm corral` in place of `corral`.
 
 ```sh
 pnpm corral --help
 pnpm corral validate examples/research-team.corral.json
+pnpm corral exec examples/eval/single-agent.corral.json --demo --json
 ```
 
-| Command | What it does |
-|---|---|
-| `dev [--demo]` | Starts the local server and Studio and prints the link to open. The default port is 4317 (`--port`) |
-| `validate <file>` | Compiles a definition and prints `Corral is valid.` or its diagnostic codes. Runs nothing |
-| `run <file> [--input <brief>] [--watch] [--demo]` | Starts a run on a local server and follows it. With `--watch`, type `approve <id>` or `reject <id>` to answer a pending approval |
-| `exec <file\|auto> [--input <brief>] [--answers <file>] [--json] [--demo]` | Runs a definition once without Studio. A run that needs a person to approve is cancelled |
-| `inspect <run-id>`, `inspect --archive <file>` | Prints a stored run, or an exported archive, as JSON |
-| `export <run-id> [--redact \| --private]` | Prints a run as a JSON archive that `inspect --archive` reads |
-| `local-ai install\|status [--data-dir <dir>]` | Installs the local AI bundle, or reports whether it is installed |
-| `eval <suite.json> [--demo] [--out <file>]` | Runs a comparison suite; see [comparison experiments](../../docs/guides/evaluation.md) |
+`validate` checks the definition without running it. The last command runs one simulated request. For model-backed commands, `--demo` selects simulated agents. Without it, a run can call [connected models](../../docs/guides/models.md) and incur charges.
 
-`--demo` uses simulated agents and calls no model. Without it, runs use the models connected as described in [Model connections](../../docs/guides/models.md). `--workspace <dir>` picks the project folder (default: the current directory); runs are stored in its `.corral/` folder.
+## Choose a workspace and request
+
+Commands that use a workspace default to the current directory. Pass `--workspace <dir>` to select another one. Run history lives in that workspace’s `.corral/` folder.
+
+Use `--text <brief>` for inline text or `--input <file>` to read a request from a file. A saved Crew can use its own brief. `exec auto` requires a request and accepts `--model-profile <id>` and `--effort <level>`.
+
+| Command | What it does |
+| --- | --- |
+| `dev [--demo]` | Starts Studio and its local server. Open the printed link and keep it private. The default port is 4317. |
+| `validate <file>` | Checks a definition and lists diagnostic codes if it is invalid. |
+| `run <file> [--watch] [--demo]` | Runs a Crew on a local server. In an interactive terminal with `--watch`, enter `approve <id>` or `reject <id>` for a pending approval. |
+| `exec <file\|auto> [--answers <file>] [--json] [--demo]` | Runs once using Studio in the same workspace when available. See [Waiting for input](#waiting-for-input). |
+| `inspect <run-id>` or `inspect --archive <file>` | Prints a saved run or reads an exported JSON archive. |
+| `export <run-id> [--redact \| --private] [--out <file>]` | Writes a redacted archive by default. `--private` can include transcript content. `--out` requires a new file. |
+| `proof <run-id> --db <path> [--json]` | Reads the recorded public Brief from a Corral database. |
+| `config inspect <dir> [--json]` | Inspects shared project configuration and reports its hash. |
+| `verify <dir> --list` | Lists registered checks and their commands. Review them before using `verify <dir> --check <id> --trust-hash <hash>`, which runs the selected command in that directory. |
+| `eval list <dir>` | Lists saved regression cases. |
+| `eval <suite.json> [--demo] [--out <file>]` | Runs a [comparison suite](../../docs/guides/evaluation.md) independently of Studio. |
+| `local-ai install\|status [--data-dir <dir>]` | Installs the local AI bundle or reports its status. |
+
+## Waiting for input
+
+`corral exec` looks for Studio in the selected workspace. You can also specify that workspace’s loopback server with `--studio <bootstrap-link>`. Treat this link as a credential.
+
+An `exec` command exits with code 0 on success, 1 on failure or 3 when the run needs a person.
+
+- **Connected to Studio.** Open the run URL that the command prints and answer in Studio to continue the same run.
+- **Standalone.** A pending approval cancels the run. An unanswered question returns `needs_input`. Start Studio for the same workspace before trying again.

@@ -39,6 +39,7 @@ function presenceOf(
   latest: RunSummary | undefined,
   terminal: boolean,
   followed?: FollowedRuns,
+  draft = false,
 ) {
   if (session.collaborationStatus)
     return listedRunPresence({ status: session.collaborationStatus });
@@ -46,14 +47,15 @@ function presenceOf(
   return sessionPresence(run, {
     terminalAttention: terminal,
     hasContent:
-      'hasContent' in session
+      draft ||
+      ('hasContent' in session
         ? session.hasContent
         : Boolean(
             session.entries.length ||
               session.objective ||
               session.meeting ||
               session.imported?.messageCount,
-          ),
+          )),
   });
 }
 
@@ -64,12 +66,19 @@ function presenceOf(
 export function sessionPresences(
   sessions: readonly ListedSession[],
   runs: readonly RunSummary[],
+  drafts?: ReadonlySet<string>,
 ): Map<string, Presence> {
-  return new Map([...sessionLiveStates(sessions, runs)].map(([id, live]) => [id, live.presence]));
+  return new Map(
+    [...sessionLiveStates(sessions, runs, undefined, drafts)].map(([id, live]) => [
+      id,
+      live.presence,
+    ]),
+  );
 }
 
 /** A session's live state and the run it is of (none without a run). */
 export interface LivePresence {
+  draft?: boolean;
   presence: Presence;
   runId: string | null;
   unheld?: boolean;
@@ -90,16 +99,19 @@ export function sessionLiveStates(
   sessions: readonly ListedSession[],
   runs: readonly RunSummary[],
   followed?: FollowedRuns,
+  drafts?: ReadonlySet<string>,
 ): Map<string, LivePresence> {
   const latest = latestRunsBySession(runs);
   const listed = new Set(runs.map((run) => run.runId));
   return new Map(
     sessions.map((session) => {
       const run = latest.get(session.sessionId);
+      const draft = !!drafts?.has(session.sessionId);
       return [
         session.sessionId,
         {
-          presence: presenceOf(session, run, false, followed),
+          presence: presenceOf(session, run, false, followed, draft),
+          draft,
           runId: run?.runId ?? null,
           unheld: Boolean(run && followed?.has(run.runId) && !startsNext(session, listed)),
         },
@@ -168,6 +180,7 @@ const RESPONSE_KINDS: readonly InboxKind[] = INBOX_GROUPS[0].kinds;
 export type AttentionReason = 'uncertain_terminal' | 'awaiting_user' | 'paused' | 'uncertain_write';
 
 export interface SessionGroupRow {
+  draft: boolean;
   session: WorkSession;
   /** Why a row of the attention group is there, each once; else empty. */
   attention: AttentionReason[];
@@ -200,8 +213,9 @@ export function sessionGroups(
   runs: RunSummary[],
   attention: readonly SessionAttention[],
   shown?: ReadonlyMap<string, Presence>,
+  drafts?: ReadonlySet<string>,
 ): { id: SessionGroupId; rows: SessionGroupRow[]; count: number }[] {
-  const live = sessionPresences(sessions, runs);
+  const live = sessionPresences(sessions, runs, drafts);
   const kinds = new Map<string, Set<InboxKind>>();
   for (const item of attention) {
     const seen = kinds.get(item.sessionId) ?? new Set<InboxKind>();
@@ -247,6 +261,7 @@ export function sessionGroups(
     const built = build(root);
     const row = ({ node, mine, children }: Built): SessionGroupRow => ({
       session: node.session,
+      draft: !!drafts?.has(node.session.sessionId),
       attention: mine.attention,
       state:
         mine.id === 'attention' ||

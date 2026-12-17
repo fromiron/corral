@@ -8,6 +8,7 @@ import type {
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
+import { changePreferences } from './preferences.ts';
 import { useRunNotifications, useSessionSettle } from './useConversationSignals.ts';
 
 it('delivers each new completion once after the initial read and exposes the current mode after a stale settings save', async () => {
@@ -101,6 +102,67 @@ it('keeps undo with its conversation across a row remount and drops a stale or a
     });
     expect(model.undoRevision).toBeNull();
   } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it('merges both feeds once per session and run or round, with an independent baseline after re-enabling toasts', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const root = createRoot(document.createElement('div'));
+  const delivered = vi.fn();
+  const run = { sessionId: 'one', runId: 'same', outcome: 'succeeded' } as const;
+  const other = { ...run, sessionId: 'two' };
+  const round = { sessionId: 'one', runId: null, roundId: 'same', outcome: 'failed' } as const;
+  const page = {
+    mode: 'sound' as const,
+    cursor: 'initial',
+    facts: [] as RunCompletionFact[],
+    inAppFacts: [] as RunCompletionFact[],
+  };
+  const api = {
+    runNotificationSettings: async () => ({ mode: page.mode, revision: 1 }),
+    setRunNotificationMode: vi.fn(),
+    runCompletions: vi.fn(async (_after?: string, _options?: { inApp?: boolean }) => ({ ...page })),
+  };
+  let model!: ReturnType<typeof useRunNotifications>;
+  function Observer() {
+    model = useRunNotifications(api, delivered);
+    useRunNotifications(api);
+    return null;
+  }
+  const refresh = () => act(async () => model.refresh());
+  try {
+    await act(async () => root.render(<Observer />));
+    expect(api.runCompletions.mock.calls).toEqual([[undefined, { inApp: true }]]);
+    Object.assign(page, {
+      cursor: 'same-time',
+      facts: [run, other],
+      inAppFacts: [run, run, round],
+    });
+    await refresh();
+    await refresh();
+    expect(delivered.mock.calls).toEqual([
+      [run, { mode: 'sound', inApp: true }],
+      [other, { mode: 'sound', inApp: false }],
+      [round, { mode: 'off', inApp: true }],
+    ]);
+    delivered.mockClear();
+    changePreferences({ inAppNotifications: false });
+    const skipped = { ...run, runId: 'between' };
+    Object.assign(page, { cursor: 'next', facts: [skipped], inAppFacts: [skipped] });
+    changePreferences({ inAppNotifications: true });
+    api.runCompletions.mockRejectedValueOnce(new Error('offline'));
+    await refresh();
+    await refresh();
+    expect(api.runCompletions).toHaveBeenLastCalledWith('same-time', { inApp: true });
+    expect(delivered.mock.calls).toEqual([[skipped, { mode: 'sound', inApp: false }]]);
+    const fresh = { ...run, runId: 'fresh' };
+    Object.assign(page, { mode: 'off', cursor: 'last', facts: [], inAppFacts: [fresh] });
+    await refresh();
+    expect(delivered).toHaveBeenLastCalledWith(fresh, { mode: 'off', inApp: true });
+  } finally {
+    changePreferences({ inAppNotifications: true });
     await act(async () => root.unmount());
     vi.unstubAllGlobals();
   }

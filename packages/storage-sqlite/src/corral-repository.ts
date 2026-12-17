@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto';
 import {
   type CliSessionSource,
   type Clock,
   type CorralDefinition,
+  canonicalJson,
   ImportedCliHistory,
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
@@ -64,6 +66,10 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
     this.newCorralId = options.newCorralId;
     this.newProjectId =
       options.newProjectId ?? (() => `project_${globalThis.crypto.randomUUID().slice(0, 8)}`);
+    db.prepare(`UPDATE work_sessions
+      SET triage_json=json_set(triage_json, '$.settled', json('false'),
+        '$.resurfaced', json_object('reason','manual','at',?)), revision=revision+1
+      WHERE pinned=1 AND json_extract(triage_json,'$.settled')=1`).run(this.clock.nowIso());
     const tables = new Set(
       db
         .prepare<[], string>(
@@ -305,9 +311,44 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
       const refused = projectRefusal(this.project(input.projectId), input.projectId);
       if (refused && !refused.ok)
         return { ok: false, error: 'not_found', message: refused.message };
-      return this.saveSession(
+      const hash = input.operationId
+        ? createHash('sha256').update(canonicalJson(input)).digest('hex')
+        : null;
+      if (input.operationId) {
+        const prior = this.db
+          .prepare(
+            'SELECT request_hash,session_id FROM session_creation_receipts WHERE operation_id=?',
+          )
+          .get(input.operationId) as
+          | { request_hash: string; session_id: string | null }
+          | undefined;
+        if (prior) {
+          if (prior.request_hash !== hash)
+            return {
+              ok: false,
+              error: 'revision_conflict',
+              message: 'This creation key was used with different input.',
+            };
+          const session = prior.session_id ? this.session(prior.session_id) : null;
+          if (!session || session.projectId !== input.projectId)
+            return {
+              ok: false,
+              error: 'not_found',
+              message: 'The created conversation is no longer in this project.',
+            };
+          return { ok: true, session };
+        }
+      }
+      const result = this.saveSession(
         planSessionCreate(input, { now: this.clock.nowIso(), sessionId: this.newId('session') }),
       );
+      if (result.ok && input.operationId)
+        this.db
+          .prepare(
+            'INSERT INTO session_creation_receipts(operation_id,request_hash,session_id) VALUES (?,?,?)',
+          )
+          .run(input.operationId, hash, result.session.sessionId);
+      return result;
     })();
   }
 
@@ -419,6 +460,18 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
           error: 'revision_conflict',
           message: 'An active review session already exists for this PR',
         };
+      if (change.pinned && previous?.triage?.settled)
+        this.db
+          .prepare('UPDATE work_sessions SET triage_json=? WHERE id=?')
+          .run(JSON.stringify(result.session.triage), sessionId);
+      if (change.pinned === false && previous?.pinned)
+        this.db
+          .prepare(`UPDATE work_sessions SET triage_evidence_at=nullif(max(
+          coalesce(triage_evidence_at,''),
+          coalesce((SELECT max(observed_at) FROM session_triage_observations WHERE session_id=@id),''),
+          coalesce((SELECT max(created_at) FROM review_decisions WHERE session_id=@id AND decision='approved'),'')
+        ),'') WHERE id=@id`)
+          .run({ id: sessionId });
       return this.saveSession(result);
     })();
   }

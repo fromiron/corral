@@ -3,7 +3,7 @@ import { expect, type Locator, type Page, test } from '@playwright/test';
 import en from '../../../packages/react/src/messages/en.json' with { type: 'json' };
 import {
   importTeam,
-  newConversationFromSidebar,
+  newConversationFromShortcut,
   openActivity,
   openConversationDetails,
   openSettings,
@@ -216,7 +216,7 @@ test('no screen explains one term in two places', async ({ page }) => {
   await expect(page.getByRole('tab').first()).toBeVisible();
   expect(await icons(page)).toEqual({});
 
-  await newConversationFromSidebar(page);
+  await newConversationFromShortcut(page);
   await expect(page.locator('[data-slot="composer-advisor"]')).toBeVisible();
   expect(await icons(page)).toEqual({});
 

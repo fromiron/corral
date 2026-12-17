@@ -209,12 +209,12 @@ async function chooseCompact(container: HTMLElement) {
     input?.setSelectionRange(1, 1);
     input?.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  const option = [...document.querySelectorAll('[role="option"]')].find((node) =>
+  const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((node) =>
     node.textContent?.includes('/compact'),
   );
   expect(option, document.body.textContent ?? '').toBeDefined();
   await act(async () => {
-    option?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    option?.click();
   });
 }
 

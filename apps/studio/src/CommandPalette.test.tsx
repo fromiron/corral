@@ -42,7 +42,13 @@ const services = vi.hoisted(() => {
       })),
       createPrReviewSession: vi.fn(
         async (_projectId: string, _input: { commandId: string; number: number }) =>
-          ({ session: { sessionId: 'review' }, created: false }) as unknown,
+          ({
+            session: {
+              sessionId: 'review',
+              reviewPrOrigin: { repository: 'acme/widgets', number: 128 },
+            },
+            created: false,
+          }) as unknown,
       ),
     },
   });
@@ -95,7 +101,7 @@ beforeEach(() => {
   }));
   services.server.automation.createPrReviewSession.mockReset();
   services.server.automation.createPrReviewSession.mockImplementation(async () => ({
-    session: { sessionId: 'review' },
+    session: { sessionId: 'review', reviewPrOrigin: { repository: 'acme/widgets', number: 128 } },
     created: false,
   }));
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -584,7 +590,7 @@ it('offers one PR review row for #N in a project, reading nothing until it runs,
   expect(fixture.navigate).toHaveBeenCalledWith({
     to: '/sessions/$sessionId',
     params: { sessionId: 'review' },
-    search: { panel: 'changes', brief: true },
+    search: { panel: 'pr', repository: 'acme/widgets', pr: 128, prView: 'brief' },
   });
   expect(onClose).toHaveBeenCalled();
 });

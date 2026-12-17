@@ -184,14 +184,21 @@ export function MeetingSend({
     [text, recipients, attachments, images],
   );
   const draftRevision = useRef(0);
+  const clearingSent = useRef(false);
   const input = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
-    draftRevision.current = writeComposerDraft(view.sessionId, draft);
+    draftRevision.current = writeComposerDraft(
+      view.sessionId,
+      draft,
+      clearingSent.current ? { onChanged: null } : undefined,
+    );
+    clearingSent.current = false;
   }, [view.sessionId, draft]);
   useEffect(() => {
     const sent = (event: Event) => {
       const detail = (event as CustomEvent<{ sessionId: string; revision: number }>).detail;
       if (detail.sessionId !== view.sessionId || detail.revision !== draftRevision.current) return;
+      clearingSent.current = true;
       setText('');
       setRecipients('auto');
       setAttachments([]);
@@ -247,7 +254,7 @@ export function MeetingSend({
   const submit = async () => {
     const trimmed = text.trim();
     if (!trimmed) return;
-    const submittedRevision = writeComposerDraft(view.sessionId, draft);
+    const submittedRevision = draftRevision.current;
     const result = await dispatch({
       kind: 'message',
       text: trimmed,

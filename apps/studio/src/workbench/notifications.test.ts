@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import type { NeedsYouItem } from '@corral/contracts';
 import { expect, it, vi } from 'vitest';
 import {
@@ -179,4 +180,104 @@ it('uses the project name if the title is missing or a local path, and never use
   }
   expect(completionBody({ ...session, title: 'Design review' }, 'Design')).toBe('Design review');
   expect(completionBody({ ...session, title: '' }, 'project_a')).toBeNull();
+  expect(completionBody({ ...session, title: 'run_a' }, 'Design', decision)).toBe('Design');
+  expect(
+    completionBody({ ...session, title: 'round_a' }, 'project_a', {
+      kind: 'completion',
+      sessionId: session.sessionId,
+      runId: null,
+      roundId: 'round_a',
+    }),
+  ).toBeNull();
+});
+
+it('shows only safe background completions in the foreground, independently of OS sounds', async () => {
+  const add = vi.fn(),
+    native = vi.fn(async () => true),
+    play = vi.fn();
+  let path = '/sessions/session_a';
+  const surface = {
+    labels: { succeeded: 'Done', failed: 'Failed' },
+    name: async () => '',
+    focused: () => true,
+    play,
+    native,
+    open: vi.fn(),
+    toast: { add, pathname: () => path, activate: vi.fn(), actionLabel: 'Open conversation' },
+  };
+  const fact = { sessionId: 'session_a', runId: 'run_a', outcome: 'succeeded' } as const;
+  for (path of [
+    '/sessions/session_a',
+    '/sessions/session_a/review',
+    '/sessions/session_a/more/nested',
+  ])
+    await presentRunCompletion(fact, 'off', surface);
+  expect(add).not.toHaveBeenCalled();
+  for (path of ['/inbox', '/issues', '/library/teams', '/sessions/session_ab'])
+    await presentRunCompletion(fact, 'off', surface);
+  expect(add).toHaveBeenCalledTimes(4);
+  expect(add.mock.calls[0]![0]).toMatchObject({ type: 'success', title: 'Done' });
+  expect(add.mock.calls[0]![0].description).toBeUndefined();
+  expect(play).not.toHaveBeenCalled();
+  await presentRunCompletion(
+    { ...fact, runId: null, roundId: 'round_a', outcome: 'failed' },
+    'notifications-and-sound',
+    surface,
+  );
+  expect(add).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'error', title: 'Failed' }));
+  expect(native).not.toHaveBeenCalled();
+  expect(play.mock.calls).toEqual([['failed']]);
+});
+
+it('rechecks the destination, focus, dialog, preference and workspace after resolving a name without changing channels', async () => {
+  const { changePreferences } = await import('./preferences.ts');
+  const fact = { sessionId: 'session_a', runId: 'run_a', outcome: 'succeeded' } as const;
+  const add = vi.fn(),
+    native = vi.fn(async () => true);
+  const dialog = document.createElement('div');
+  dialog.setAttribute('role', 'alertdialog');
+  const state = { path: '/issues', focused: true, current: true };
+  const surface = {
+    labels: { succeeded: 'Done', failed: 'Failed' },
+    name: async () => 'Safe',
+    focused: () => state.focused,
+    current: () => state.current,
+    play: vi.fn(),
+    native,
+    open: vi.fn(),
+    toast: { add, pathname: () => state.path, activate: vi.fn(), actionLabel: 'Open conversation' },
+  };
+  try {
+    for (const change of [
+      () => {
+        state.path = '/sessions/session_a/review';
+      },
+      () => {
+        state.focused = false;
+      },
+      () => {
+        state.current = false;
+      },
+      () => document.body.append(dialog),
+      () => changePreferences({ inAppNotifications: false }),
+    ]) {
+      const pending = presentRunCompletion(fact, 'notifications', surface);
+      change();
+      await pending;
+      dialog.remove();
+      Object.assign(state, { path: '/issues', focused: true, current: true });
+    }
+    changePreferences({ inAppNotifications: true });
+    state.focused = false;
+    const background = presentRunCompletion(fact, 'notifications', surface);
+    state.focused = true;
+    await background;
+    expect(native).not.toHaveBeenCalled();
+    expect(add).not.toHaveBeenCalled();
+    await presentRunCompletion(fact, 'notifications', surface);
+    expect(add).toHaveBeenCalledOnce();
+  } finally {
+    dialog.remove();
+    changePreferences({ inAppNotifications: true });
+  }
 });

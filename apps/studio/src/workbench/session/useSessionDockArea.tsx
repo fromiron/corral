@@ -89,11 +89,12 @@ function useMainFloor(main: HTMLElement | null) {
       // end where it starts.
       const messages =
         view?.hasAttribute('data-empty-centered') && view.contains(composer)
-          ? [...view.children].reduce(
-              (left, child) =>
-                child === timeline ? left : left - child.getBoundingClientRect().height,
-              view.getBoundingClientRect().height,
-            )
+          ? [...view.children].reduce((left, child) => {
+              if (child === timeline) return left;
+              const { position } = window.getComputedStyle(child);
+              if (position === 'absolute' || position === 'fixed') return left;
+              return left - child.getBoundingClientRect().height;
+            }, view.getBoundingClientRect().height)
           : composer.getBoundingClientRect().top - timeline.getBoundingClientRect().top;
       if (messages <= 0) return;
       setFloor(Math.round(MESSAGES_MIN_HEIGHT + (box.height - messages)));

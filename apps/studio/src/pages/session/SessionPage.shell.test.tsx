@@ -3322,3 +3322,90 @@ it.each([
     expect(document.activeElement).not.toBe(toggleButton());
   },
 );
+
+it('does not claim the linked folder has no worktree before a successful worktree read', async () => {
+  const world = await createShellWorld({ server: true, folder: true });
+  const pending = Promise.withResolvers<null>();
+  Object.assign(world.services.workspaces!, {
+    binding: async () => ({ path: '/sample/repository', isGit: true, missing: false }),
+    worktree: () => pending.promise,
+  });
+  await open(world, `/sessions/${world.sessionId}`, NARROW);
+  await press(buttons('Session details')[0]);
+  const details = () => document.querySelector('[data-session-details]')?.textContent;
+  expect(details()).toContain('repository');
+  expect(details()).not.toContain(messages.SessionDetails.direct);
+  await act(async () => pending.reject(new Error('offline')));
+  await settle();
+  expect(details()).toContain(messages.SessionDetails.failed);
+  expect(details()).not.toContain(messages.SessionDetails.direct);
+});
+
+it('opens a linked PR from session details, focuses its outer tab and restores the trigger after drawer dismissal', async () => {
+  const world = await createShellWorld({ server: true });
+  Object.assign(world.services, {
+    automation: { prImages: async () => ({ originRepository: 'acme/widgets' }) },
+  });
+  Object.assign(world.services.workspaces!, {
+    pullRequestPassive: async () => ({
+      kind: 'open',
+      branch: 'feature',
+      base: 'main',
+      head: 'c'.repeat(40),
+      observedAt: new Date().toISOString(),
+      pr: {
+        number: 12,
+        title: 'Fix the login check',
+        state: 'open',
+        url: 'https://github.com/acme/widgets/pull/12',
+        headSha: 'c'.repeat(40),
+      },
+    }),
+  });
+  const shell = await open(world, `/sessions/${world.sessionId}`, NARROW);
+  const trigger = () => buttons('Session details')[0];
+  await press(trigger());
+  const pr = () =>
+    [...document.querySelectorAll<HTMLButtonElement>('[data-session-details] button')].find((b) =>
+      b.textContent?.includes('Fix the login check'),
+    );
+  await until(() => !!pr());
+  await press(pr());
+  expect(search(shell)).toMatchObject({ panel: 'pr', repository: 'acme/widgets', pr: 12 });
+  expect(selectedName()).toContain('#12');
+  expect(document.activeElement).toBe(selectedTab());
+  await press(trigger());
+  await key(document.activeElement!, { key: 'Escape' });
+  expect(presentation()).toBe('drawer');
+  expect(document.activeElement).toBe(trigger());
+  expect(trigger()?.getAttribute('aria-expanded')).toBe('false');
+  expect(document.querySelector('[data-session-details]')).toBeNull();
+  await act(async () => selectedTab()?.focus());
+  expect(document.activeElement).toBe(selectedTab());
+  const dismissed = await key(document.activeElement!, { key: 'Escape' });
+  expect(dismissed.defaultPrevented).toBe(true);
+  await until(() => presentation() === 'closed');
+  expect(presentation()).toBe('closed');
+  expect(document.activeElement).toBe(trigger());
+});
+
+it('restores the current details trigger when an inline action has lost its place to the panel', async () => {
+  const original = HTMLElement.prototype.getBoundingClientRect;
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.parentElement?.hasAttribute('data-chat-view') &&
+      this.classList.contains('pointer-events-none')
+      ? new DOMRect(0, 0, 1400, 680)
+      : original.call(this);
+  });
+  const world = await createShellWorld({ folder: true });
+  await open(world, `/sessions/${world.sessionId}`);
+  const inline = document.querySelector('aside[aria-label="Session details"]');
+  await press(buttons('Open Changes', inline)[0]);
+  expect(selectedTab()).toBeTruthy();
+  expect(document.activeElement).toBe(selectedTab());
+  await key(document.activeElement!, TOGGLE_KEY);
+  await until(() => presentation() === 'closed');
+  expect(document.activeElement).toBe(buttons('Session details')[0]);
+});

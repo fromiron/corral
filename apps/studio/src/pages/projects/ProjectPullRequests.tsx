@@ -116,7 +116,12 @@ export function ProjectPullRequests({ projectId }: { projectId: string }) {
           ) : observation ? (
             <ul className="flex flex-col sm:grid sm:grid-cols-[auto_minmax(0,1fr)_auto_auto_auto_auto] sm:gap-x-3">
               {observation.items.map((item) => (
-                <PullRequestListRow key={item.number} projectId={projectId} item={item} />
+                <PullRequestListRow
+                  repository={observation.repository}
+                  key={item.number}
+                  projectId={projectId}
+                  item={item}
+                />
               ))}
             </ul>
           ) : null}
@@ -128,10 +133,12 @@ export function ProjectPullRequests({ projectId }: { projectId: string }) {
 
 function PullRequestListRow({
   projectId,
+  repository,
   item,
 }: {
   projectId: string;
   item: ProjectPullRequestItem;
+  repository: string;
 }) {
   const t = useTranslations('PullRequests');
   const tl = useTranslations('PullRequests.list');
@@ -146,7 +153,7 @@ function PullRequestListRow({
     if (!automation) return;
     setOpening({ failure: null });
     try {
-      await openPrReview(automation, navigate, projectId, item.number);
+      await openPrReview(automation, navigate, projectId, item.number, undefined, repository);
     } catch (failure) {
       setOpening({ failure: prReviewFailure(failure, item.number, palette, failureText) });
     }
@@ -255,6 +262,7 @@ function PullRequestListRow({
           <Link
             to="/sessions/$sessionId"
             params={{ sessionId: item.linkedSession.sessionId }}
+            search={{ panel: 'pr', repository: repository.toLowerCase(), pr: item.number }}
             data-row-target=""
             aria-label={tl('openSession', { title: item.linkedSession.title })}
             className={cn(rowLayout, INTERACTIVE_ROW)}

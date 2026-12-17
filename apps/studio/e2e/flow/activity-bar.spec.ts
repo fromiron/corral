@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
 import en from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import ko from '../../../../packages/react/src/messages/ko.json' with { type: 'json' };
 import { templateForWorkspace } from '../../src/demo/templates.ts';
 import { expect, type Harness, loadTools, test } from '../server/harness.ts';
 import {
@@ -302,6 +303,59 @@ async function teamSession(page: Page, corral: Harness) {
   );
   await corral.open(`/sessions/${sessionId}`);
   return sessionId;
+}
+
+for (const [locale, labels] of [
+  ['en', en.Composer],
+  ['ko', ko.Composer],
+] as const) {
+  test(`names each send destination in the visible order in ${locale}`, async ({
+    page,
+    corral,
+  }) => {
+    const children = hold();
+    corral.fake?.setResponses(teamResponses(children.opened) as never);
+    try {
+      await page.addInitScript((lang) => localStorage.setItem('corral:locale', lang), locale);
+      await teamSession(page, corral);
+      const input = page.locator('[data-composer-input]:visible');
+      const send = page.getByRole('button', { name: labels.sendAs.new, exact: true });
+      const target = page.locator('button[data-slot="composer-target"]');
+      const change = page.locator('[data-slot="composer-send-menu"]');
+      await input.fill('Find why login is slow and fix it.');
+      await expect(send).toBeEnabled();
+      await expect(change).toHaveCount(0);
+      await send.click();
+      await expect(target).toBeVisible({ timeout: 30000 });
+      await target.click();
+      await page.getByRole('menuitemradio', { checked: false }).first().click();
+      await input.fill('Keep this draft');
+      await expect(change).toHaveAccessibleDescription(
+        new RegExp('Alt\\+Shift\\+↵ ' + labels.keyHint.join),
+      );
+      for (const kind of ['join', 'interrupt', 'queue'] as const) {
+        await change.click();
+        await page.getByRole('menuitemradio', { name: new RegExp(labels.sendAs[kind]) }).click();
+        await expect(send).toHaveAccessibleName(labels.sendAs.new);
+        if (kind === 'queue') {
+          await expect(target).toHaveCount(0);
+          await expect(page.locator('[data-slot="composer-route"]')).toContainText(
+            labels.queueDestination,
+          );
+          await expect(send).toHaveAttribute('aria-description', labels.sendAs.queue);
+        } else {
+          await expect(target).toContainText(labels.sendAs[kind] + ' · ');
+          const visible = (await target.innerText()).trim();
+          await expect(target).toHaveAccessibleName(visible);
+          await expect(send).toHaveAttribute('aria-description', visible);
+        }
+      }
+      await expect(input).toHaveValue('Keep this draft');
+      expect(corral.errors).toEqual([]);
+    } finally {
+      children.open();
+    }
+  });
 }
 
 test('② a team: the bar names no role whose row is on screen, and joins from its panel', async ({

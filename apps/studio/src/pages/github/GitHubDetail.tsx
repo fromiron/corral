@@ -126,7 +126,12 @@ function ItemDialog({
           await navigate({
             to: '/sessions/$sessionId',
             params: { sessionId: session.sessionId },
-            search: { panel: 'changes', brief: true },
+            search: {
+              panel: 'pr',
+              repository: source.repository.toLowerCase(),
+              pr: item.number,
+              prView: 'brief',
+            },
           });
         projectsChanged();
         return;

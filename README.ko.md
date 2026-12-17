@@ -6,91 +6,100 @@
 
 <p align="center"><strong>Run free. See everything.</strong></p>
 
-<p align="center">AI 코딩 에이전트를 위한 로컬 우선 Glass-box 개발 환경(ADE).</p>
+<p align="center">AI 코딩 에이전트를 위한 Glass-box 개발 환경입니다.</p>
 
 <p align="center"><strong>Observe · Compare · Verify</strong></p>
 
 <p align="center">
   <a href="#내려받기">내려받기</a> ·
   <a href="docs/guides/quickstart.md">빠른 시작(영문)</a> ·
+  <a href="#소스에서-빌드">소스에서 빌드</a> ·
   <a href="#문서">문서</a> ·
   <a href="README.md">English</a>
 </p>
 
-Corral은 AI 코딩 에이전트를 위한 로컬 우선 개발 환경입니다. 모델이 명확한 작업 경계 안에서 자율적으로 일하도록 맡기고, 실제 실행과 코드 변경, 사용량 및 검사·관측 근거를 확인할 수 있습니다. 여러 모델의 결과를 비교하고, 필요한 경우 외부 에이전트나 팀을 함께 활용하세요.
+에이전트가 버그를 고쳤다고 하면 답변 옆에서 바로 코드 차이를 열어 보세요. 어떤 버전이 검사를 통과했고 그 뒤에 무엇이 바뀌었는지 확인할 수 있습니다. Corral은 한 대화에 Git 워크트리와 검토 기록을 함께 둡니다. 다른 방법도 시도해 보고 싶다면 별도의 워크트리에서 실행한 뒤 결과를 비교하세요.
 
-**실행을 관측하고, 결과를 비교하며, 근거를 검증합니다.**
-
-![Studio에서 결제 오류를 수정하는 모의 대화와 브리프. 파일 두 개가 바뀌었고 검사는 Base에서 실행하지 않았으며 Head에서 통과했습니다.](docs/assets/readme/workbench-brief.ko.png)
+![결제 오류를 수정하는 Studio 모의 실행. 파일 두 개가 바뀌었고 결제 오류 검사는 Head에서 통과했습니다. Base에서는 실행하지 않았습니다.](docs/assets/readme/workbench-brief.ko.png)
 
 > [!WARNING]
-> **알파(Alpha).** 이 문서는 개발 브랜치를 기준으로 합니다. 버전마다 기능과 저장 형식이 달라질 수 있습니다. 내려받을 버전의 지원 범위와 설치 방법은 [Releases](https://github.com/fromiron/corral/releases)에서 확인하세요.
+> **알파 버전입니다.** 이 문서는 현재 브랜치의 소스 기준입니다. 버전마다 기능과 저장 형식이 달라질 수 있습니다. 설치할 버전의 파일과 안내는 [Releases](https://github.com/fromiron/corral/releases)에서 확인하세요.
 
-## Corral을 쓰는 이유
+## 시작하기
 
-| | 확인할 수 있는 것 |
-| --- | --- |
-| **관측** | 기록된 모델 요청, 컨텍스트 구성, 도구, 진행 상황, 사용량과 권한 결정을 살펴봅니다. 실측값과 추정값, 관측하지 못한 항목을 구분합니다. |
-| **비교** | 같은 요청을 다른 모델이나 팀에 보내거나, 보존된 시점에서 새 실행을 시작합니다. 원래 실행을 그대로 두고 답변, 설정, 코드 변경, 검사와 사용량을 나란히 비교합니다. |
-| **검증** | 실제로 검사한 Git 트리를 확인하고, 등록한 시나리오의 브라우저 캡처를 전후로 비교합니다. 완료 기준이 어느 결정에서 나왔는지도 추적할 수 있습니다. |
+- **모델 없이 둘러볼 때**는 [데스크톱 앱](#내려받기)을 설치하고 빈 프로젝트에서 **녹화 샘플 둘러보기**를 선택하세요. 직접 실행해 보려면 모델이 연결되지 않은 대화에서 **시뮬레이션 데모 체험**을 연 뒤 **모의 시험**을 누르세요. 데모를 마치면 원래 대화로 돌아와 초안을 이어 쓸 수 있습니다.
+- **실제 모델을 쓸 때**는 **설정 → 모델 → 연결 → 공급자 추가**를 여세요. 지원하는 구독, API 키, OpenAI 호환 엔드포인트나 외부 에이전트를 연결할 수 있습니다. 로컬 모델과 Hive의 DeepSeek 설정은 [모델 연결](docs/guides/models.ko.md)을 참고하세요.
 
-## 요청 하나로 시작하기
+### 요청 보내기
 
-1. 모델을 연결하고 **새 대화**를 엽니다. 회의나 [크루](#용어), 별도 흐름을 준비할 필요가 없습니다.
-2. 코드를 바꾸려면 Git 프로젝트를 연결하고 워크트리를 선택한 뒤 권한을 확인합니다.
-3. “같은 결제 오류는 한 번만 표시하고, 다른 오류는 발생한 순서대로 보여 주세요. 회귀 테스트도 추가해 주세요.”처럼 요청을 보냅니다. 대화에서 진행 상황을 확인합니다.
-4. **변경**에서 코드 차이와 검사 결과, **브리프**를 확인합니다. 다른 접근이 필요하면 실행 결과를 비교합니다.
-5. 원본 폴더에 반영할지, 풀 리퀘스트로 공유할지 결정합니다.
+**새 대화**에서 모델을 고르세요. 간단한 질문이라면 폴더나 팀을 준비할 필요가 없습니다. 코드를 고칠 때는 [빠른 시작(영문)](docs/guides/quickstart.md)을 따라 하거나, 결제 화면이 있는 프로젝트에서 다음과 같이 요청해 보세요.
 
-워크트리는 Git 작업 사본을 분리합니다. 운영체제 수준의 샌드박스 기능은 제공하지 않습니다. 단계별 안내는 [빠른 시작(영문)](docs/guides/quickstart.md)을 참고하세요.
+> 결제에 실패하면 같은 오류가 두 번 뜹니다. 중복만 없애고 다른 오류는 처음 나타난 순서대로 보여 주세요. 회귀 테스트도 추가해 주세요.
 
-## 모델에 작업 맡기기
+1. **설정 → 프로젝트 → 폴더 및 도구**에서 원본 폴더를 연결하세요. 프로젝트에서 공유하는 스킬, 검사와 준비 명령은 내용을 읽고 신뢰 여부를 결정하세요.
+2. **다음 요청의 실행 위치**에서 **워크트리**를 선택하면 Git 작업 사본을 따로 만듭니다. 기본값은 커밋에 저장된 파일입니다. 로컬 편집까지 가져오려면 **원본 HEAD + 미커밋 변경**을 선택하세요. **원본 폴더**에서 실행하면 Corral의 파일 도구는 읽기만 할 수 있지만 명령은 원본을 바꿀 수 있습니다.
+3. **권한**을 확인하고 보내세요. 권한을 막 바꿨다면 Corral은 저장이 확인된 뒤 워크트리를 준비하고 새 실행을 시작합니다. 저장에 실패하면 초안을 유지합니다. 권한 저장을 다시 시도한 뒤 직접 보내세요.
 
-지원하는 구독이나 API 키, 호환 엔드포인트를 선택하세요. Corral이 관리하는 실행에서는 스킬 명세를 중복해서 보내지 않고, 같은 파일을 같은 범위로 읽은 결과가 일치하면 이전 사본을 원문 참조로 바꿀 수 있습니다. 컨텍스트 상세에서 비교 가능한 요청 사이의 입력 변화를 보고, 사용량에서 보고된 토큰과 캐시 입력, 비용 추정치를 구분할 수 있습니다. 장기 설계 원칙은 [제품 비전](VISION.md)에 정리했습니다.
+대화 목록의 **초안** 표시로 이 기기에서 쓰던 대화를 찾을 수 있습니다. 여러 프로젝트에서 자주 쓰는 대화를 고정해 두세요. 답변이나 승인을 기다리는 작업은 **확인 필요**에 모입니다. Studio를 쓰는 동안 다른 대화에서 실행이 성공하거나 실패한 경우, 또는 응답이 필요할 때 [앱 내 알림](docs/specs/features/in-app-notifications.md)을 눌러 해당 대화로 이동할 수 있습니다.
 
-## 에이전트를 실행하는 두 가지 방법
+## 실행 살펴보기
 
-| | 기본 실행 | 외부 에이전트 |
+대화 옆에 편집기, 터미널, 브라우저를 열어 두세요. **트레이스**에서 역할별 작업과 도구 호출을 시간순으로 보고, 호출을 선택해 기록된 입력과 결과, 변경 파일을 확인합니다. **실행 제어**를 지원하는 작업에는 지시를 추가하거나 일시정지·재개·중지를 요청할 수 있습니다. 답변이 오는 중에 새 메시지를 썼다면 **합류**, **끼어들기**, **다음 요청** 중 하나를 골라 반영 시점을 정하세요.
+
+### 여러 방법 비교하기
+
+보내기 전에 **모델 비교**에서 모델을 둘 이상 고르면 같은 요청을 모델마다 별도 대화로 보냅니다. Git 프로젝트에서는 같은 시점에서 출발해 서로 다른 워크트리에서 작업합니다. 답변, 설정, 코드 차이, 검사 결과와 보고된 사용량을 나란히 볼 수 있습니다. 이전 실행끼리 비교하거나 기록이 남아 있는 단계에서 새 실행을 시작할 수도 있습니다.
+
+### 결과 검토하기
+
+**변경 → 브리프**를 여세요. 위 예시에서 **결제 오류** 검사는 현재 파일(**Head**)에서 통과했습니다. 시작 시점(**Base**)에는 **실행 안 됨**으로 표시됩니다. 수정 전에도 같은 테스트로 버그를 잡을 수 있었는지 알아보려면 시작 버전에서도 실행해 보세요.
+
+- **검토**에서 코드와 회귀 테스트를 읽고 **검사**에서 등록한 검사의 출력을 확인하세요. 파일이 바뀌면 이전 버전에 대한 검사를 다시 실행하세요. 시각 비교 시나리오를 등록했다면 두 버전의 브라우저 캡처도 비교할 수 있습니다.
+- **세션 상세**는 에이전트의 검토 결과, 검사 상태와 사용자의 결정을 구분해 보여 줍니다. 승인은 검토한 버전에 적용됩니다.
+- 변경을 원본 폴더로 가져오려면 반영 계획을 확인하세요. 풀 리퀘스트로 공유하려면 **변경 → Git**에서 워크트리 브랜치에 커밋하고 푸시하세요. 풀 리퀘스트를 열 때 **병합 대상** 브랜치를 고르고 본문과 첨부할 근거를 확인하세요.
+
+### GitHub에서 일 시작하기
+
+GitHub CLI(`gh`)로 로그인하면 **이슈**와 **풀 리퀘스트**에서 연결된 여러 github.com 저장소를 검색하고 조건을 저장할 수 있습니다. 항목을 고르고 **대화 시작**을 누르면 해당 자료를 첨부한 초안이 열립니다. 보내는 시점은 직접 정합니다.
+
+**세션 상세**에서 연결된 PR을 여세요. **브리프**에서 비교 근거를, **요약**에서 본문과 리뷰어를, **타임라인**에서 논의를, **코드**에서 파일별 변경을 볼 수 있습니다. Corral은 기준과 대상 양쪽의 파일 상태가 일치할 때만 로컬 근거를 PR에 연결합니다. PR에 바이너리가 섞여 있어도 내용이 온전한 텍스트 파일은 검토할 수 있습니다.
+
+## 여러 에이전트와 일하기
+
+**새 회의**에서 **블라인드 라운드**로 각자 독립적인 답을 받으세요. 화이트보드에서 제안과 이견을 비교한 뒤 결정을 채택합니다. 채택한 기준을 대화에 초안으로 넘기거나 바로 실행할 수 있습니다.
+
+역할을 다시 쓰려면 **크루**로 저장하세요. Corral이 관리하는 역할마다 스킬과 MCP 도구를 고를 수 있습니다. 어시스턴트가 필요한 역할을 그때그때 부릅니다. 순서를 직접 정하려면 **흐름**을 고르고 그래프 편집기에서 작업과 검토 단계를 끌어다 연결하세요.
+
+**어드바이저**는 작업을 지켜보고 조언합니다. 검토를 통과해야 제출할 수 있게 하려면 **제출 전 필수 검토**를 따로 설정하세요.
+
+![팀 구성에서 결제 오류 수정 크루의 요청과 완료 기준 세 가지, 반복 검토 단계를 확인하는 화면](docs/assets/readme/team-composition.ko.png)
+
+## 기록이 남는 곳과 확인 가능한 범위
+
+데스크톱 앱은 로컬 서버를 실행하고 대화와 실행 이력을 SQLite에 저장합니다. 보내지 않은 초안은 이 기기의 브라우저 저장소에 남습니다. 연결한 모델에는 요청과 그 요청에 포함한 맥락을 보냅니다. 여기에는 파일 내용과 도구 출력이 들어갈 수 있습니다. 실제 모델 호출에는 비용이 발생할 수 있습니다.
+
+| | Corral이 관리하는 실행 | 외부 에이전트 |
 | --- | --- | --- |
-| 런타임 | Corral이 관리하는 [Pi](https://github.com/earendil-works/pi) | 대화 전체나 팀 역할 하나에 선택하는 Agent Client Protocol(ACP) |
-| 모델과 도구 | 지원하는 공급자, 스킬, 확장과 관리형 도구 | 에이전트 자체 연결, 도구와 설정 |
-| 관측 | 기록된 요청, 컨텍스트와 도구 이벤트 | 에이전트가 보고한 활동과 호스트가 스냅숏으로 확인한 파일 변경 |
-| 권한 | Corral의 도구 및 요청 정책 | 에이전트 자체 정책을 따르며, 지원하는 권한 요청은 Corral이 처리 |
+| 실행 | Corral이 [Pi](https://github.com/earendil-works/pi)를 통해 모델을 호출하고 도구, 스킬, 확장을 관리합니다. | Cursor, Codex ACP, Claude Code ACP 같은 에이전트가 [Agent Client Protocol(ACP)](docs/specs/features/acp-adapter.md)을 통해 대화 전체나 크루의 역할 하나를 맡습니다. |
+| 기록 | 기록된 요청 사이에 모델에 보낸 맥락이 어떻게 바뀌었는지 비교합니다. 도구 호출, 권한 결정, 보고된 토큰 수, 캐시된 입력과 예상 비용도 확인합니다. | 에이전트가 보고한 활동과 Corral이 스냅숏으로 확인한 파일 변경을 구별합니다. 내부 모델 요청과 전체 맥락은 볼 수 없습니다. |
+| 권한 | Corral이 관리하는 도구에 선택한 정책을 적용합니다. | 에이전트가 자체 정책을 따릅니다. Corral은 에이전트가 보낸 권한 요청 중 지원하는 요청을 처리합니다. |
 
-Codex ACP, Claude Code ACP, Antigravity 등은 호스트에서 실행됩니다. Corral은 별도 샌드박스를 추가하지 않습니다. 에이전트 자체 정책에 따라 파일을 쓰거나 워크트리 밖의 경로에 접근할 수 있습니다. Corral은 내부 모델 요청과 전체 컨텍스트를 볼 수 없습니다. [모델 연결](docs/guides/models.ko.md)과 [ACP 명세](docs/specs/features/acp-adapter.md)를 참고하세요.
+Git 워크트리는 작업 사본을 분리합니다. 운영체제 수준의 샌드박스는 제공하지 않습니다. 외부 에이전트는 사용자 계정으로 실행되며 Corral에 묻지 않고 워크트리 밖의 파일에도 접근할 수 있습니다.
 
-## 개발 작업대
-
-- **프로젝트와 GitHub** — 고정한 대화를 오가며 쓰던 초안으로 돌아오거나 여러 프로젝트의 이슈와 풀 리퀘스트에서 일을 이어 갑니다.
-- **개발 도구** — 대화 옆에서 편집기, 터미널, 브라우저와 코드 차이를 확인합니다. 역할별로 MCP 도구를 고르고, 프로젝트 공유 설정에 담긴 스킬과 검사는 내용을 검토한 뒤 신뢰 여부를 결정합니다.
-- **실행 제어와 실행 기록** — 지원하는 실행에 지시를 보내고 일시정지·재개·중지합니다. 보존된 시점에서 새 실행을 시작하거나 리플레이로 기록된 이벤트를 오프라인에서 다시 봅니다. 리플레이는 에이전트를 다시 실행하지 않습니다.
-
-### 회의와 팀
-
-독립적인 의견이 필요하면 여러 모델에 블라인드 라운드로 묻고, 화이트보드에서 답변을 비교한 뒤 결정을 채택합니다. 선택한 기준을 크루에 넘기거나 단계를 끌어다 연결해 흐름을 편집할 수 있습니다. 어드바이저에게 조언을 구할 수 있습니다. 검토 통과를 제출 조건으로 삼으려면 **제출 전 필수 검토**를 따로 설정합니다.
-
-![설계와 구현, 검증 단계를 선택해 구성한 팀 화면](docs/assets/readme/team-composition.ko.png)
-
-## 근거 · 검사 기록 읽기
-
-위 예시에서 결제 오류 검사는 Head에서 통과했습니다. Base에서는 실행하지 않았으므로 변경 전에 실패했는지는 이 기록만으로 알 수 없습니다. 파일을 다시 바꾸면 앞선 통과 기록은 이전 트리에만 해당합니다.
-
-**변경**의 **브리프**는 호스트의 관측, 에이전트의 요약, 낡은 기록과 누락된 근거를 구분합니다. 검토 지적을 완료 기준에 연결하고, 회의에서 넘긴 기준은 원래 카드까지 따라갈 수 있습니다. 풀 리퀘스트의 근거도 Corral이 확인할 수 있는 트리에 따라 달라집니다. 모델의 비공개 추론이나 셸 명령 안에서 읽은 파일 하나하나까지 볼 수 있는 것은 아닙니다.
+**리플레이 내보내기**로 기록한 이벤트를 오프라인에서 다시 살펴볼 수 있습니다. 리플레이는 에이전트를 다시 실행하지 않습니다. 공개용 파일에서는 사용자 메시지, 요청 본문, 인증 정보와 로컬 경로를 제외합니다. 공유하기 전에 파일 내용을 확인하세요.
 
 ## 용어
 
-- **크루**(Crew)는 역할과 흐름을 저장해 다시 쓰는 팀입니다. 흐름 안에서 여러 노드를 묶은 그룹과 구분합니다.
-- **브리프**(Brief)는 변경에서 완료 기준, 검사, 시각 비교와 출처를 모아 보는 화면입니다. 요구사항을 충족했는지는 사용자가 판단합니다.
-- **실행 제어**(Run controls)로 실행에 지시를 보내거나 지원하는 작업을 일시정지·재개·취소·재시작합니다.
-- **어드바이저**(Advisor)는 다른 역할의 작업을 지켜보고 조언합니다.
-- **워크트리**(Worktree)는 별도로 만든 Git 작업 사본입니다.
-- **하네스**(Harness)는 한 역할이 쓸 도구, 스킬과 확장을 묶은 것입니다.
+- **실행**(Run)은 한 요청을 수행한 단위입니다. 한 대화에서 여러 번 실행할 수 있습니다.
+- **브리프**(Brief)는 완료 기준, 검사, 시각 비교와 각각의 출처를 모아 보여 줍니다.
+- **크루**(Crew)는 역할과 흐름을 저장해 다시 쓰는 팀입니다.
+- **하네스**(Harness)는 한 역할이 쓸 수 있는 도구, 스킬과 확장을 정합니다.
 
 [용어 사전](docs/specs/glossary.md)에서 더 알아볼 수 있습니다.
 
 ## 내려받기
 
-[Releases](https://github.com/fromiron/corral/releases)에서 버전별 제공 파일을 확인하고, 내려받은 파일을 공개된 `SHA256SUMS.txt`와 대조하세요.
+데스크톱 앱에는 로컬 런타임이 들어 있습니다. 워크트리를 쓰려면 Git을, 풀 리퀘스트를 다루려면 GitHub CLI(`gh`)를 별도로 설치하세요. [Releases](https://github.com/fromiron/corral/releases)에서 버전별 제공 파일을 확인하고, 내려받은 파일을 공개된 `SHA256SUMS.txt`와 대조하세요.
 
 | 시스템 | 파일 | 비고 |
 | --- | --- | --- |
@@ -98,6 +107,8 @@ Codex ACP, Claude Code ACP, Antigravity 등은 호스트에서 실행됩니다. 
 | Windows x64 | `Corral-<version>-x64-portable.exe` | 실행할 때마다 압축을 풉니다 |
 | Linux x64 | `Corral-<version>-x86_64.AppImage` | 파일 하나로 실행합니다 |
 | macOS Apple Silicon | `Corral-<version>-arm64.dmg` 또는 `Corral-<version>-arm64.zip` | 서명과 공증 여부는 릴리스 노트를 확인하세요 |
+
+앱에 포함된 [CLI](packages/cli/README.md)를 사용하려면 **설정 → 앱 정보 → PATH에 추가**를 선택하세요. 새 터미널을 열고 `corral --help`를 실행해 보세요.
 
 Windows와 Linux 빌드는 서명하지 않습니다. macOS에서는 Developer ID 서명과 공증이 없으면 Gatekeeper가 실행을 막을 수 있습니다. 운영체제 경고가 뜨면 진행하기 전에 파일과 배포자를 확인하세요.
 
@@ -110,60 +121,58 @@ chmod +x Corral-*-x86_64.AppImage
 
 AppImage에는 FUSE 2(`libfuse2`, Ubuntu 24.04에서는 `libfuse2t64`)가 필요합니다. 없으면 `./Corral-*-x86_64.AppImage --appimage-extract-and-run`으로 실행하세요. [Desktop 안내](apps/desktop/README.md)와 [출시 절차](docs/guides/release.md)를 참고하세요.
 
-## 처음 쓸 때
-
-데스크톱 패키지에는 로컬 런타임이 들어 있습니다. **설정 → 모델 → 연결 → 공급자 추가**를 엽니다. 워크트리를 쓰려면 Git을 따로 설치하고, 풀 리퀘스트를 열려면 GitHub CLI(`gh`)로 로그인합니다. 모델이 없으면 빈 프로젝트에서 **녹화 샘플 둘러보기**로 미리 기록한 실행을 확인하세요.
-
 ## 알려진 한계
 
-- 알파 버전 사이에 저장 형식이 달라질 수 있습니다. 기본 릴리스에는 업데이트 피드가 없습니다. 새 버전과 CI 밖의 Apple Silicon Mac에서 macOS arm64 빌드를 검증했는지는 Releases에서 확인하세요.
-- 인증, 모델과 한도 지원은 공급자와 에이전트 버전에 따라 다릅니다. ACP v2는 미리보기입니다. 외부 에이전트는 Corral에 권한을 묻지 않고 동작할 수 있습니다.
-- 컨텍스트와 근거에는 누락이 있을 수 있습니다. 미보고 사용량은 알 수 없으며 구독 비용 추정치는 실제 청구액과 다를 수 있습니다.
-- 풀 리퀘스트는 `gh`로 github.com 저장소에서만 엽니다. 생성된 인터랙티브 미리보기는 데스크톱의 격리 창에서만 실행합니다.
-- 명세 대부분과 테스트·출시·평가 안내는 한국어로 작성되어 있습니다.
+- 기본 배포 패키지는 수동으로 업데이트합니다. 서명 정보와 CI 밖의 Apple Silicon 기기에서 검증했는지는 Releases에서 확인하세요.
+- 인증, 사용 가능한 모델과 한도 표시는 공급자와 에이전트에 따라 다릅니다. ACP v2는 미리보기입니다.
+- 비공개 추론이나 셸 명령이 읽은 파일 하나하나까지 확인하기는 어렵습니다. 보고되지 않은 사용량은 알 수 없으며 비용 추정치는 청구액과 다를 수 있습니다.
+- Corral에서 여는 PR은 같은 github.com 저장소의 브랜치가 대상입니다. 포크에서 온 PR은 GitHub에서 확인하세요. 생성된 인터랙티브 캔버스는 데스크톱의 격리 창에서만 실행합니다.
 
 ## 소스에서 빌드
 
-[Node 26.14.0](.node-version) 이상의 26.x와 [pnpm 12.26.0](package.json)을 사용합니다. Linux에서 `node-pty`를 빌드하려면 Python 3, `make`, C++ 컴파일러가 필요합니다. 데스크톱 패키징에는 Rust 도구(`cargo`)도 필요합니다.
+[Node 26.14.0](.node-version) 이상의 26.x와 [pnpm 12.26.0](package.json)을 사용합니다. Linux에서 `node-pty`를 빌드하려면 Python 3, `make`, C++ 컴파일러가 필요합니다. [데스크톱 패키징](apps/desktop/README.md)에는 Rust와 Cargo도 필요합니다.
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm dev          # 브라우저 Studio와 모의 에이전트
-pnpm dev --live   # Studio와 로컬 서버, 연결된 모델 사용
-pnpm serve        # 프로덕션 Studio와 로컬 서버
-pnpm storybook    # 컴포넌트 개발
-pnpm corral export <run-id> --workspace <dir> --out run.json
+pnpm dev
 ```
 
-`pnpm dev`와 `/demo`는 모의 에이전트를 사용합니다. 실제 모델을 호출하면 비용이 발생할 수 있습니다.
+터미널에 표시되는 링크를 여세요. `pnpm dev`는 모의 에이전트로 Studio를 실행합니다. 연결한 모델을 쓰려면 데모를 종료하고 아래 명령 중 하나를 실행하세요.
+
+| 명령 | 용도 |
+| --- | --- |
+| `pnpm dev --live` | 로컬 서버에 연결해 화면을 편집하면서 변경 사항을 바로 확인합니다. |
+| `pnpm serve` | Studio를 빌드하고 로컬 서버에서 빌드한 화면을 제공합니다. |
+
+UI 컴포넌트를 개발할 때는 `pnpm storybook`을 실행하세요. 소스에서 크루를 검증하고 실행하거나 결과를 조회하는 명령은 `pnpm corral --help`에서 확인할 수 있습니다.
 
 ### 검증
 
 ```sh
 pnpm contracts:check
-pnpm deps:check
 pnpm lint
 pnpm typecheck
-pnpm test
+pnpm test --maxWorkers=2
+pnpm test:dev
 pnpm build
 pnpm test:e2e
-pnpm release:gate
 ```
 
-검사별 실행 시점은 [테스트 운영](docs/guides/testing.md)과 [출시 절차](docs/guides/release.md)를 따릅니다. 일반 CI에서는 유료 모델이나 검색을 호출하지 않습니다.
+의존성이 바뀌면 `pnpm deps:check`를 실행하세요. 전체 출시 검사인 `pnpm release:gate`에는 확장 브라우저 검사, 성능 테스트와 의존성 목록 생성도 포함됩니다. 일반 CI와 출시 검사에서는 유료 모델이나 검색을 호출하지 않습니다. 준비 사항과 별도의 실제 모델 검증은 [테스트 운영](docs/guides/testing.md)과 [출시 절차](docs/guides/release.md)를 참고하세요.
 
 ## 문서
 
-Corral은 명세 우선으로 개발합니다. 현재 제품 동작의 정본은 [명세](docs/specs/README.md)입니다.
+현재 제품의 동작은 [명세](docs/specs/README.md)를 기준으로 합니다. 명세는 대부분 한국어로 작성되어 있습니다.
 
 | 주제 | 문서 |
 | --- | --- |
-| 방향과 범위 | [제품 비전](VISION.md) · [제품](docs/specs/product.md) · [헌장](docs/specs/constitution.md) |
-| 작업대 | [작업대](docs/specs/workbench.md) · [실행 비교](docs/specs/features/compare.md) · [회의](docs/specs/features/meeting-whiteboard-plan.md) |
-| 근거 · 검사 기록 | [브리프](docs/specs/features/proof-brief.md) · [풀 리퀘스트](docs/specs/features/pull-requests.md) |
-| 실행 | [구조](docs/specs/architecture.md) · [실행과 안전](docs/specs/execution-and-safety.md) · [실행 제어](docs/specs/features/reins.md) |
-| 모델과 확장 | [모델 연결](docs/guides/models.ko.md) · [하네스](docs/specs/harness-contract.md) · [ACP](docs/specs/features/acp-adapter.md) |
-| 기여 | [CONTRIBUTING.md](CONTRIBUTING.md) · [AGENTS.md](AGENTS.md) · [테스트 운영](docs/guides/testing.md) |
+| 시작하기 | [빠른 시작(영문)](docs/guides/quickstart.md) · [모델 연결](docs/guides/models.ko.md) · [데스크톱](apps/desktop/README.md) |
+| 제품 | [비전](VISION.md) · [범위](docs/specs/product.md) · [헌장](docs/specs/constitution.md) |
+| 작업대 | [작업대](docs/specs/workbench.md) · [세션 패널](docs/specs/features/session-panel.md) · [실행 제어](docs/specs/features/reins.md) |
+| 협업 | [회의](docs/specs/features/meeting-whiteboard-plan.md) · [실행 비교](docs/specs/features/compare.md) · [어드바이저](docs/specs/features/advisor.md) |
+| 검토 | [브리프](docs/specs/features/proof-brief.md) · [GitHub 작업](docs/specs/features/github-work.md) · [풀 리퀘스트](docs/specs/features/pull-requests.md) |
+| 실행 | [구조](docs/specs/architecture.md) · [실행과 안전](docs/specs/execution-and-safety.md) · [하네스](docs/specs/harness-contract.md) · [ACP](docs/specs/features/acp-adapter.md) |
+| 기여 | [CONTRIBUTING.md](CONTRIBUTING.md) · [AGENTS.md](AGENTS.md) · [테스트 운영](docs/guides/testing.md) · [출시 절차](docs/guides/release.md) |
 
 ## 저장소 구조
 
@@ -173,7 +182,7 @@ Corral은 명세 우선으로 개발합니다. 현재 제품 동작의 정본은
 | `apps/desktop` | Electron 셸과 로컬 런타임 패키징 |
 | `apps/server`, `packages/client` | 로컬 서비스, REST/SSE와 클라이언트 |
 | `packages/core`, `packages/contracts`, `packages/runner-langgraph` | Coordinator, 그래프 컴파일, 계약과 흐름 실행 |
-| `packages/storage-sqlite`, `packages/adapter-pi`, `packages/adapter-acp`, `packages/pi-runtime-port`, `packages/local-intelligence` | 저장소, 실행 어댑터, 공통 런타임 로직과 선택형 로컬 임베딩 |
+| `packages/storage-sqlite`, `packages/adapter-pi`, `packages/adapter-acp`, `packages/pi-runtime-port`, `packages/local-intelligence`, `packages/code-intelligence` | 저장소, 실행 어댑터, 공통 런타임 로직, 선택형 로컬 임베딩과 코드 분석 |
 | `packages/cli`, `packages/testkit`, `tools/release`, `tests/live` | CLI, 테스트 도구와 출시 검사 |
 
 ## 라이선스

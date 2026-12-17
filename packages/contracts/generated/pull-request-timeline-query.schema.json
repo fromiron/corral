@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "expectedRepository": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]{1,100}\\/[A-Za-z0-9_.-]{1,100}$"
+    },
+    "number": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100000000
+    },
+    "expectedViewer": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "expectedBaseSha": {
+      "type": "string",
+      "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+    },
+    "expectedHeadSha": {
+      "type": "string",
+      "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+    },
+    "cursor": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    }
+  },
+  "required": [
+    "expectedRepository",
+    "number",
+    "expectedViewer",
+    "expectedBaseSha",
+    "expectedHeadSha"
+  ],
+  "additionalProperties": false,
+  "$id": "urn:corral:pull-request-timeline-query:1",
+  "title": "PullRequestTimelineQuery"
+}

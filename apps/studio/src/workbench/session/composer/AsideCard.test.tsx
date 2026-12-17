@@ -92,7 +92,12 @@ async function mountAside() {
       mode: 'live',
       runNumber: (runId) => (runId === 'run-through' ? 5 : null),
     });
-    return <AsideCard aside={aside} modelLabel="Model A" inputRef={input} onCite={() => true} />;
+    return (
+      <>
+        <textarea ref={input} aria-label="main" />
+        <AsideCard aside={aside} modelLabel="Model A" inputRef={input} onCite={() => true} />
+      </>
+    );
   }
   const container = document.createElement('div');
   document.body.append(container);
@@ -108,6 +113,112 @@ async function mountAside() {
   };
 }
 
+it.each([
+  { key: 'Enter', keyCode: 229 },
+  { key: 'Escape', isComposing: true },
+  { key: 'Enter', repeat: true },
+  { key: 'Escape', repeat: true },
+  { key: 'Enter', composition: true },
+  { key: 'Escape', composition: true },
+])('keeps the question and focus through IME and repeated keys %o', async (init) => {
+  const view = await mountAside();
+  try {
+    await act(async () => view.aside().setState({ phase: 'asking', draft: '질문' }));
+    const field = view.container.querySelector<HTMLTextAreaElement>('[aria-label="question"]')!;
+    expect(document.activeElement).toBe(field);
+    await act(async () => {
+      if ('composition' in init)
+        field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+      field.dispatchEvent(
+        new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }),
+      );
+      if ('composition' in init)
+        field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    });
+    expect(transport.startExplain).not.toHaveBeenCalled();
+    expect(view.aside().state).toEqual({ phase: 'asking', draft: '질문' });
+    expect(document.activeElement).toBe(field);
+    await act(async () => {
+      field.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(view.aside().state).toBeNull();
+    expect(document.activeElement).toBe(view.container.querySelector('[aria-label="main"]'));
+  } finally {
+    await view.dispose();
+  }
+});
+
+it.each(['Enter', 'Escape'])(
+  'ignores the %s key that Chromium replays after Hangul composition ends',
+  async (key) => {
+    const view = await mountAside();
+    try {
+      await act(async () => view.aside().setState({ phase: 'asking', draft: '질문' }));
+      const field = view.container.querySelector<HTMLTextAreaElement>('[aria-label="question"]')!;
+      await act(async () => {
+        field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+        const ime = new KeyboardEvent('keydown', {
+          key: 'Process',
+          code: key,
+          keyCode: 229,
+          isComposing: true,
+          bubbles: true,
+        });
+        const replay = new KeyboardEvent('keydown', {
+          key,
+          code: key,
+          bubbles: true,
+          cancelable: true,
+        });
+        for (const event of [ime, replay])
+          Object.defineProperty(event, 'timeStamp', { value: 100 });
+        field.dispatchEvent(ime);
+        field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+        field.dispatchEvent(replay);
+        expect(replay.defaultPrevented).toBe(true);
+      });
+      expect(transport.startExplain).not.toHaveBeenCalled();
+      expect(view.aside().state).toEqual({ phase: 'asking', draft: '질문' });
+      await act(async () => {
+        field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+      expect(view.aside().state).toBeNull();
+    } finally {
+      await view.dispose();
+    }
+  },
+);
+
+it('submits once on Enter and returns focus only after closing succeeds', async () => {
+  transport.startExplain.mockResolvedValue({ runId: 'run-a' });
+  transport.getSnapshot.mockResolvedValue(running('run-a'));
+  transport.subscribe.mockImplementation(() => () => {});
+  const view = await mountAside();
+  try {
+    await act(async () => view.aside().setState({ phase: 'asking', draft: '질문' }));
+    const field = view.container.querySelector<HTMLTextAreaElement>('[aria-label="question"]')!;
+    await act(async () => {
+      field.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(transport.startExplain).toHaveBeenCalledTimes(1);
+    const close = view.container.querySelector<HTMLButtonElement>('[aria-label="close"]')!;
+    fixture.refuseCancel = true;
+    close.focus();
+    await act(async () => close.click());
+    expect(document.activeElement).toBe(close);
+    expect(view.aside().state).not.toBeNull();
+    fixture.refuseCancel = false;
+    await act(async () => close.click());
+    expect(view.aside().state).toBeNull();
+    expect(document.activeElement).toBe(view.container.querySelector('[aria-label="main"]'));
+  } finally {
+    await view.dispose();
+  }
+});
 function running(runId: string) {
   const projection = emptyProjection(runId);
   projection.status = 'running';

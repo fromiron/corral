@@ -23,7 +23,7 @@ import {
   type UserGitTarget,
   type WorktreeCleanupReceipt,
 } from '@corral/contracts';
-import { type Db, openDatabase } from '@corral/storage-sqlite';
+import { type Db, openDatabase, SqliteCorralRepository } from '@corral/storage-sqlite';
 import { FakeClock, Gate, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import * as userGit from '../src/files/user-git.ts';
@@ -1245,6 +1245,7 @@ it('merges the observed head and leaves branch deletion, which needs this copyâ€
     {
       clock: new FakeClock(),
       gh: async (args) => {
+        if (args[1] === 'user') return { code: 0, stdout: 'viewer' };
         if (args[1] === 'list' && args.includes('--base'))
           return { code: 0, stdout: JSON.stringify(children ? [{ number: 19 }] : []) };
         if (args[1] === 'list' || (args[1] === 'view' && args[0] === 'pr')) {
@@ -1463,6 +1464,7 @@ it('offers a merge with no checks and without this copyâ€™s push, and none while
     {
       clock: new FakeClock(),
       gh: async (args) => {
+        if (args[1] === 'user') return { code: 0, stdout: 'viewer' };
         if (args[1] === 'list') return { code: 0, stdout: JSON.stringify([pr()]) };
         if (args[1] === 'view' && args[0] === 'pr')
           return { code: 0, stdout: JSON.stringify(pr()) };
@@ -2072,6 +2074,30 @@ it('worktree cleanup defaults off, uses the settings revision and sweeps inactiv
   expect(existsSync(copy.path)).toBe(false);
   expect((await s.repository.getSession(copy.sessionId))?.title).toBe('Git A');
 }, 60000);
+
+it('worktree cleanup keeps a legacy pinned copy after repository startup', async () => {
+  const clock = new FakeClock();
+  const s = await fixture({ clock });
+  const copy = s.copies[0]!;
+  const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+  try {
+    db.prepare('UPDATE work_sessions SET pinned=1,triage_json=? WHERE id=?').run(
+      JSON.stringify({ settled: true, reason: 'manual', settledAt: clock.nowIso() }),
+      copy.sessionId,
+    );
+    const restarted = new SqliteCorralRepository(db, { clock, newCorralId: () => 'fixture' });
+    expect(await restarted.getSession(copy.sessionId)).toMatchObject({
+      pinned: true,
+      triage: { settled: false, reason: 'manual' },
+    });
+  } finally {
+    db.close();
+  }
+  clock.advance(3 * day);
+  await cleanupRules(s, { worktreeSettledAfterDays: 2 });
+  await cleanupReceipt(s, copy.sessionId, { outcome: 'kept', reasons: [{ kind: 'not_settled' }] });
+  expect(existsSync(copy.path)).toBe(true);
+});
 
 it.each(['settled', 'unchanged'] as const)(
   'worktree cleanup removes a %s copy and keeps its conversation and Git evidence',
