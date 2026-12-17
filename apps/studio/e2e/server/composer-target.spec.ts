@@ -8,6 +8,7 @@ import {
   closePanel,
   closeSettings,
   maximizePanel,
+  newConversation,
   openFolderSettings,
   openPanelTab,
   openSettings,
@@ -186,7 +187,7 @@ test.describe('command selection', () => {
     corral,
   }) => {
     await corral.open('/');
-    await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+    await newConversation(page);
     const box = page.locator('[data-composer-input]:visible');
     for (const [locale, command, reason] of [
       ['en', '/pause', 'Only a running request can be paused.'],
