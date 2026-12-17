@@ -374,6 +374,9 @@ export function ComposerInput({
               id={listId}
               role="listbox"
               aria-label={kind === 'slash' ? t('commands') : t('references')}
+              onMouseUp={(event) => {
+                if (event.button === 1) event.preventDefault();
+              }}
               style={placement}
               className="dropdown-glass z-[130] overflow-auto rounded-xl p-1 shadow-popup"
             >

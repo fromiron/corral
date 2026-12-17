@@ -155,6 +155,9 @@ test.describe('command selection', () => {
       }
     });
     await box.fill('/pin');
+    // With a primary selection, Linux can paste into the focused box on middle release.
+    await box.press('ControlOrMeta+a');
+    await box.press('End');
     const row = page.getByRole('option').filter({ hasText: '/pin' }).first();
     for (const button of ['right', 'middle', 'left'] as const) {
       await row.hover();
