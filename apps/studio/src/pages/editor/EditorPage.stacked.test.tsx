@@ -1257,6 +1257,41 @@ describe('test run validation and recovery in the editor', () => {
     expect(testRun().textContent).toContain('0 requests · nobody asked');
   });
 
+  it('settles the preparation panel before Pause run appears and respects a later reopen', async () => {
+    const reading = Promise.withResolvers<void>();
+    await mount('route', 1280, (repo, record) => {
+      const editor = edit(record, repo, linear('Draft'));
+      const { definition } = editor.getState().draft;
+      return {
+        transport: {
+          startRun: async () => ({ runId: 'run_one' }),
+          subscribe: () => () => {},
+          getRunDefinition: () => reading.promise.then(() => definition),
+        },
+      };
+    });
+    await prepareRun();
+    const setup = named(testRun(), 'Edit request').closest('details');
+    assert(setup?.open);
+    await click(named(document, 'Mock test'));
+    expect(shown(named(testRun(), 'Pause run'))).toBe(true);
+    expect(setup.open).toBe(false);
+
+    await act(async () => {
+      const toggled = new Promise((resolve) => {
+        setup.addEventListener('toggle', resolve, { once: true });
+      });
+      const summary = setup.querySelector('summary');
+      assert(summary);
+      summary.click();
+      await toggled;
+    });
+    expect(setup.open).toBe(true);
+    await act(async () => reading.resolve());
+    expect(named(testRun(), 'Start mock test')).toBeDefined();
+    expect(setup.open).toBe(true);
+  });
+
   it('starts the draft once in mock mode despite the saved live choice, and only restarts a terminal run', async () => {
     const sessions = new Map<string, RunSessionStore>();
     const startRun = vi.fn().mockResolvedValue({ runId: 'run_one' });

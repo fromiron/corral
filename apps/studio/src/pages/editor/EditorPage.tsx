@@ -1146,10 +1146,10 @@ function RunSide({
   const prices = useModelPrices();
   // the next run's starting point, until it starts or the person clears it.
   const [startFrom, setStartFrom] = useState<StartFromChoice | null>(initialStartFrom);
-  const [setupOpen, setSetupOpen] = useState(true);
+  const [setup, setSetup] = useState({ runId, open: true });
   const chooseStartFrom = (value: StartFromChoice) => {
     setStartFrom(value);
-    setSetupOpen(true);
+    setSetup({ runId, open: true });
   };
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-3">
@@ -1172,8 +1172,8 @@ function RunSide({
       </div>
       {guide?.(session, setChosen)}
       <details
-        open={setupOpen}
-        onToggle={(event) => setSetupOpen(event.currentTarget.open)}
+        open={setup.open && (runId === null || setup.runId === runId)}
+        onToggle={(event) => setSetup({ runId, open: event.currentTarget.open })}
         className="fill-group p-3"
       >
         <summary
@@ -1242,7 +1242,6 @@ function RunSide({
         roleOverrides={roleOverrides}
         breakpoints={breakpoints.filter((id) => definition.nodes.some((node) => node.id === id))}
         onStarted={() => {
-          setSetupOpen(false);
           setChosen(null);
           setSelection(null);
           setRoleOverrides({});
