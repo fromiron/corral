@@ -156,8 +156,14 @@ export function ComposerInput({
   const [attempt, setAttempt] = useState(0);
   const [offGitHub, setOffGitHub] = useState<ComposerSources | null>(null);
   const composition = useCompositionKeys();
-  const found: Trigger | null =
-    !menus || !focused || dismissed === value ? null : triggerAt(value, caret);
+  const suggest = menus && focused && dismissed !== value;
+  const slash = suggest ? /^\/\S+/.exec(value)?.[0] : undefined;
+  const name = slash && caret <= slash.length ? slash.slice(1).toLowerCase() : null;
+  const exact = name ? commands.find((c) => c.slash === name) : null;
+  const blocked = exact?.disabled ? exact : null;
+  const found: Trigger | null = suggest
+    ? triggerAt(value, blocked && slash ? slash.length : caret)
+    : null;
   const trigger =
     found?.kind === 'github_number' && (!onPin || (sources && offGitHub === sources))
       ? null
@@ -206,9 +212,6 @@ export function ComposerInput({
   const mentions = current?.mentions;
   const skillOnly = kind === 'slash' && (query ?? '').toLowerCase().startsWith('skill:');
 
-  const exact =
-    kind === 'slash' && query ? commands.find((c) => c.slash === query.toLowerCase()) : null;
-  const blocked = exact?.disabled ? exact : null;
   const available = blocked
     ? [blocked]
     : skillOnly

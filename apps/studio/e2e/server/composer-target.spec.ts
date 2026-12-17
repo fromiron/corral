@@ -205,6 +205,17 @@ test.describe('command selection', () => {
         await expect(page).toHaveURL(url);
         await expect(disabled).toBeVisible();
       }
+      await box.press('Home');
+      await box.press('ArrowRight');
+      await expect(disabled).toContainText(reason);
+      await box.press('Tab');
+      await expect(box).toHaveValue(command);
+      await box.press('ControlOrMeta+a');
+      await expect(disabled).toContainText(reason);
+      await box.press('Enter');
+      await expect(box).toHaveValue(command);
+      await expect(box).toBeFocused();
+      await expect(page).toHaveURL(url);
     }
     expect(corral.server.coordinator.listRuns()).toHaveLength(0);
     expect(corral.errors).toEqual([]);
