@@ -22,7 +22,7 @@ For a question that needs no files, go straight to [sending the request](#4-send
 
 1. Open **Settings → Project → Folders & tools**. Select the project, choose its source folder (**Choose folder…** on desktop or enter the path in the browser) and choose **Link folder**.
 2. Back in the conversation, choose **Worktree** under **Where the next request runs**. Sending the request creates the worktree. To create it first, open **Changes → Set up a worktree** and choose **Make a worktree from** the displayed commit.
-3. Check the starting commit. The worktree excludes uncommitted edits in the source folder. It requires Git and a Git repository. Choosing **Source folder** instead lets the run work directly in the linked folder, including a non-Git folder. In that mode, managed file tools only read files, but commands can change the source folder. Neither option is an OS sandbox.
+3. Check the starting commit. A worktree requires a Git repository and leaves out uncommitted edits by default. To bring those edits along, choose **Source HEAD + uncommitted changes** when available. **Source folder** lets the run work directly in the linked folder, including a non-Git folder. In that mode, managed file tools only read files, but commands can change the source folder. Neither option is an OS sandbox.
 
 If the repository has a `.corral/` folder, **Folders & tools → Shared config** lets you inspect its Crews, skills, checks and scenarios. Choose **Review and trust**, read the definitions and commands, then choose **Trust this version** only if you trust them. This runs nothing. A changed configuration needs a new review.
 
@@ -50,9 +50,17 @@ Choose **Copy link to Brief** from the **Changes** menu for a narrow view. To co
 
 Review the plan before applying worktree changes to the source folder. To share a branch instead, use **Changes → Git** to commit in the worktree and push the branch. For a github.com repository, sign in with GitHub CLI (`gh`) and open a pull request from **Changes**.
 
-Review the draft before submitting. The [pull request settings](../specs/features/pull-requests.md#pr에-싣는-것) control the evidence sections, including `## Testing` and `## Proof Brief`. Work handed off from a meeting can also include `## Decision`. Corral refuses to open the pull request if the remote head has moved.
+Choose the target branch under **Base** and review the draft before submitting. The [pull request settings](../specs/features/pull-requests.md#pr에-싣는-것) control the evidence sections, including `## Testing` and `## Proof Brief`. Work handed off from a meeting can also include `## Decision`. Corral refuses to open the pull request if the remote head has moved.
 
 Capture uploads are off by default. Under **Settings → Project → Pull requests → Captures in pull requests**, choose a dedicated branch in the same repository or another GitHub repository. Check the pairs, destination and visibility in the dialog. Clear the attachment checkbox to open the pull request without uploading images.
+
+### Review a linked pull request
+
+Open **Session details** and choose the PR number. In **Code**, select a file to see its diff. In this simulated PR, `logo.png` accounts for the binary warning. Both text files are still reviewable. **Add comment** saves a local review note on the matching author worktree.
+
+![The PR Code view shows the checkout fix and Add comment below a file list that includes a binary image.](../assets/quickstart/pr-code.png)
+
+Returning to a saved file link restores the selection even when the file is on a later page. If the file is missing, choose **Back to changed files** to review the current list.
 
 ## Optional meetings and Crews
 
