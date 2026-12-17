@@ -103,9 +103,7 @@ export function PullRequestPanelHeader({
         <code className="min-w-0">
           {pr.baseRefName} ← {pr.headRefName}
         </code>
-        <span>
-          {t('files', { count: detail.changedFiles, total: format.number(detail.changedFiles) })}
-        </span>
+        <span>{t('files', { count: detail.changedFiles })}</span>
         <span className="text-success">+{format.number(detail.additions)}</span>
         <span className="text-destructive">−{format.number(detail.deletions)}</span>
       </div>

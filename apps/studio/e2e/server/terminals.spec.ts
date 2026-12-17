@@ -80,13 +80,12 @@ async function endByClosing(page: Page, name: string) {
 async function makeTerminalFromDock(page: Page) {
   const row = bottomDock(page).getByRole('button', { name: 'Terminal', exact: true });
   await expect(row).toBeVisible();
+  const listed = (await row.getAttribute('aria-haspopup')) !== null;
   await row.click();
-  const shells = page.getByRole('menu', { name: 'Terminal', exact: true });
-  const listed = await shells
-    .waitFor({ state: 'visible', timeout: 1000 })
-    .then(() => true)
-    .catch(() => false);
-  if (listed) await shells.getByRole('menuitem').first().click();
+  if (listed) {
+    const shells = page.getByRole('menu', { name: 'New terminal with another shell', exact: true });
+    await shells.getByRole('menuitem').first().click();
+  }
 }
 
 /** Closes the bottom dock with its button. */
@@ -518,5 +517,12 @@ test('the bottom dock opens at its 240px under an empty conversation, whose cent
   const box = await dock.boundingBox();
   expect(Math.round(box?.height ?? 0)).toBe(240);
   // The composer stays whole above it.
+  await expect(requestBox(page)).toBeInViewport();
+  await page.setViewportSize({ width: 1280, height: 360 });
+  await expect(dock).toBeHidden();
+  await expect(dockToggle(page)).toHaveAttribute('aria-pressed', 'true');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(dock).toBeVisible();
+  await expect(dock).toHaveCSS('height', '240px');
   await expect(requestBox(page)).toBeInViewport();
 });

@@ -14,9 +14,7 @@ export function PullRequestPatchView({ diff }: { diff: PullRequestDiff }) {
   const { file } = diff;
   return (
     <section className="min-w-0 space-y-2 rounded-xl border border-border bg-surface-3 p-3 text-caption">
-      {diff.truncated || file?.incomplete ? (
-        <TruncationNotice reason={file?.reason?.trim() || diff.reason} />
-      ) : null}
+      {file?.incomplete ? <TruncationNotice reason={file.reason} /> : null}
       {file?.binary ? (
         t('binary')
       ) : file?.patch ? (

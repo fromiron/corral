@@ -373,6 +373,7 @@ export const TabsClosable = forwardRef<TabsClosableHandle, TabsClosableProps>(
           const tab = tabElement(id);
           if (!tab) return false;
           tab.focus({ preventScroll: true });
+          if (tab.ownerDocument.activeElement !== tab) return false;
           reveal(tab);
           resyncFocus();
           return true;

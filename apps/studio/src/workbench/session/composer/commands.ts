@@ -228,7 +228,6 @@ export function composerCommands({
   openTeam: () => void;
   openModels: () => void;
 }): AppCommand[] {
-  const why = (allowedHere: boolean) => (allowedHere ? undefined : tc('notNow'));
   return [
     // Each picks its send for the next send only (features/composer-flow.md "전송").
     ...(
@@ -246,7 +245,9 @@ export function composerCommands({
         icon,
         keywords: [tc(`keyHint.${value}`)],
         disabled: !available[value],
-        ...(available[value] ? {} : { hint: tc('notNow') }),
+        ...(available[value]
+          ? {}
+          : { hint: tc(value === 'interrupt' ? 'needsInterruptTarget' : 'needsJoinTarget') }),
         run: () => {
           chooseIntent(value);
           focus();
@@ -260,7 +261,7 @@ export function composerCommands({
       slash: 'pause',
       icon: Pause,
       disabled: ownActive?.status !== 'running',
-      hint: why(ownActive?.status === 'running'),
+      hint: ownActive?.status === 'running' ? undefined : tc('needsRunning'),
       run: () => run('pause'),
     },
     {
@@ -270,7 +271,7 @@ export function composerCommands({
       slash: 'resume',
       icon: Play,
       disabled: ownActive?.status !== 'paused',
-      hint: why(ownActive?.status === 'paused'),
+      hint: ownActive?.status === 'paused' ? undefined : tc('needsPaused'),
       run: () => run('resume'),
     },
     {
@@ -293,7 +294,7 @@ export function composerCommands({
       shortcutId: 'run.stop',
       shortcut: shortcutLabel('run.stop'),
       disabled: !ownActive,
-      hint: why(Boolean(ownActive)),
+      hint: ownActive ? undefined : tc('needsActive'),
       run: requestStop,
     },
     {

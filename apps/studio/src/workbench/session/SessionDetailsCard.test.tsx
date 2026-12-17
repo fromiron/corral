@@ -82,7 +82,11 @@ const open: PullRequestView = {
 async function render(
   view: PullRequestView,
   extra: Record<string, unknown> = {},
-  { mode = 'copy', childCount = 1 }: { mode?: 'copy' | 'direct'; childCount?: number } = {},
+  {
+    mode = 'copy',
+    childCount = 1,
+    waiting = false,
+  }: { mode?: 'copy' | 'direct'; childCount?: number; waiting?: boolean } = {},
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', () => ({
@@ -101,7 +105,7 @@ async function render(
     container.remove();
   });
   const onOpen = vi.fn();
-  const draw = async (width: number) => {
+  const draw = async (width: number, sessionId = 's1') => {
     await act(async () =>
       root.render(
         <TopbarSlotContext.Provider value={{ actions: container, crumbs: null }}>
@@ -120,7 +124,8 @@ async function render(
             }}
           >
             <SessionDetailsCard
-              sessionId="s1"
+              sessionId={sessionId}
+              waiting={waiting}
               projectId="p1"
               folder="widgets"
               mode={mode}
@@ -522,6 +527,123 @@ it('shows the workspace, latest evidence, Git, and children only, then routes Br
   });
 });
 
+const reviewed = {
+  baseTree: 'b'.repeat(40),
+  headTree: PR_HEAD,
+  overallProvenance: { kind: 'agent_summary' },
+  latestVerdict: 'pass',
+  checksCompare: { rows: [] },
+  visualCompare: { pairs: [{}] },
+};
+const accepted = { from: reviewed.baseTree, to: PR_HEAD, decision: 'approved', stale: false };
+
+it.each([
+  ['awaiting a response', [], 'waiting'],
+  [
+    'changes requested',
+    [{ ...accepted, decision: 'changes_requested' }, accepted],
+    'changesRequested',
+  ],
+  ['approved', [accepted], 'approved'],
+  ['an earlier generation', [{ ...accepted, stale: true }], 'earlierDecision'],
+  ['a different head', [{ ...accepted, to: 'a'.repeat(40) }], 'earlierDecision'],
+  ['a different base', [{ ...accepted, from: PR_HEAD }], 'earlierDecision'],
+] as const)(
+  'separates an agent pass from a user decision on %s',
+  async (_, decisions, expected) => {
+    const f = await render(
+      open,
+      {
+        proofBrief: async () => reviewed,
+        decisions: async () => decisions,
+        verifications: async () => [],
+      },
+      { waiting: !decisions.length },
+    );
+    await f.reveal();
+    const text = f.card()!.textContent;
+    expect(text).toContain('SessionDetails.pass');
+    expect(text).toContain('SessionDetails.' + expected);
+    if (expected !== 'approved') expect(text).not.toContain('SessionDetails.approved');
+  },
+);
+
+it('keeps the brief during a failed checks read and retries just the checks', async () => {
+  const proofBrief = vi.fn(async () => reviewed);
+  const verifications = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue([]);
+  const f = await render(open, { proofBrief, verifications, decisions: async () => [accepted] });
+  await f.reveal();
+  expect(f.card()?.textContent).toContain('SessionDetails.checksFailed');
+  expect(f.card()?.textContent).toContain('SessionDetails.captured');
+  expect(f.card()?.textContent).toContain('SessionDetails.approved');
+  expect(f.card()?.textContent).not.toMatch(/briefFailed|unobserved|checks\(/);
+  await act(async () => f.button('PullRequests.retry')?.click());
+  await settle();
+  expect(f.card()?.textContent).toContain('SessionDetails.checks(0,0,0)');
+  expect(f.card()?.textContent).not.toContain('SessionDetails.checksFailed');
+  expect(proofBrief).toHaveBeenCalledTimes(1);
+});
+
+it('shows live checks while the brief is pending or unavailable without confirming an approval', async () => {
+  const brief = Promise.withResolvers<unknown>();
+  const f = await render(open, {
+    proofBrief: () => brief.promise,
+    verifications: async () => [
+      { state: 'running', commandId: 'a' },
+      { state: 'running', commandId: 'b', stale: true },
+    ],
+    decisions: async () => [accepted],
+  });
+  await f.reveal();
+  expect(f.card()?.textContent).toContain('SessionDetails.running(1)');
+  await act(async () => brief.reject(new Error('brief unavailable')));
+  expect(f.card()?.textContent).toContain('SessionDetails.briefFailed');
+  expect(f.card()?.textContent).toContain('SessionDetails.running(1)');
+  expect(f.card()?.textContent).not.toMatch(/unobserved|approved|earlierDecision|checksFailed/);
+});
+
+it('distinguishes unavailable reads from a successful brief without evidence', async () => {
+  const offline = async () => {
+    throw new Error('offline');
+  };
+  const f = await render(open, { proofBrief: offline, verifications: offline, decisions: offline });
+  await f.reveal();
+  for (const key of ['briefFailed', 'checksFailed', 'decisionsFailed'])
+    expect(f.card()?.textContent).toContain('SessionDetails.' + key);
+  expect(f.card()?.textContent).not.toContain('SessionDetails.unobserved');
+  await f.reveal();
+  const empty = await render(open, {
+    proofBrief: async () => ({
+      ...reviewed,
+      latestVerdict: null,
+      overallProvenance: { kind: 'unavailable' },
+      visualCompare: { pairs: [] },
+    }),
+    verifications: async () => [],
+    decisions: async () => [],
+  });
+  await empty.reveal();
+  expect(empty.card()?.textContent).toContain('SessionDetails.unobserved');
+  expect(empty.card()?.textContent).not.toMatch(/Failed|waiting|approved|earlierDecision/);
+});
+
+it('never reuses an approval while a replacement decision read is pending or failed', async () => {
+  const next = Promise.withResolvers<unknown>();
+  const decisions = vi.fn().mockResolvedValueOnce([accepted]).mockReturnValue(next.promise);
+  const f = await render(open, {
+    proofBrief: async () => reviewed,
+    verifications: async () => [],
+    decisions,
+  });
+  await f.reveal();
+  expect(f.card()?.textContent).toContain('SessionDetails.approved');
+  await act(async () => window.dispatchEvent(new Event(WORKSPACE_CHANGED)));
+  expect(f.card()?.textContent).not.toContain('SessionDetails.approved');
+  await act(async () => next.reject(new Error('offline')));
+  expect(f.card()?.textContent).toContain('SessionDetails.decisionsFailed');
+  expect(f.card()?.textContent).not.toContain('SessionDetails.approved');
+});
+
 it('routes unlinked evidence to Changes Brief and branch switching to Git', async () => {
   const f = await render(unopened);
   await f.reveal();
@@ -537,6 +659,64 @@ it('routes unlinked evidence to Changes Brief and branch switching to Git', asyn
       ?.dispatchEvent(new MouseEvent('click', { bubbles: true })),
   );
   expect(f.onOpen).toHaveBeenLastCalledWith({ panel: 'git' });
+});
+
+const chooseBrief = (f: Awaited<ReturnType<typeof render>>) =>
+  act(async () => f.card()!.querySelector<HTMLButtonElement>('[data-details-brief]')!.click());
+
+it.each([open, unopened])(
+  'waits for an outstanding $kind PR lookup and routes once',
+  async (view) => {
+    const request = Promise.withResolvers<PullRequestView>();
+    const f = await render(view, { pullRequestPassive: () => request.promise });
+    await f.reveal();
+    await chooseBrief(f);
+    expect(f.onOpen).not.toHaveBeenCalled();
+    expect(f.card()?.textContent).toContain('SessionDetails.checkingPr');
+    await chooseBrief(f);
+    await act(async () => request.resolve(view));
+    expect(f.onOpen).toHaveBeenCalledTimes(1);
+    expect(f.onOpen).toHaveBeenCalledWith(
+      view.kind === 'open'
+        ? { panel: 'pr', repository: 'acme/widgets', pr: 12, prView: 'brief' }
+        : { panel: 'changes', brief: true },
+    );
+  },
+);
+
+it('offers to retry a failed lookup without guessing where the brief belongs', async () => {
+  const request = Promise.withResolvers<PullRequestView>();
+  const pullRequestPassive = vi.fn().mockReturnValueOnce(request.promise).mockResolvedValue(open);
+  const f = await render(open, { pullRequestPassive });
+  await f.reveal();
+  await chooseBrief(f);
+  await act(async () => request.reject(new Error('offline')));
+  expect(f.onOpen).not.toHaveBeenCalled();
+  expect(f.card()?.textContent).toContain('SessionDetails.retryBrief');
+  await act(async () => f.button('SessionDetails.retryBrief')?.click());
+  await settle();
+  expect(f.onOpen).toHaveBeenCalledWith({
+    panel: 'pr',
+    repository: 'acme/widgets',
+    pr: 12,
+    prView: 'brief',
+  });
+});
+
+it.each(['dismiss', 'navigate'])('cancels the requested brief on %s', async (action) => {
+  const request = Promise.withResolvers<PullRequestView>();
+  const f = await render(open, {
+    pullRequestPassive: (id: string) => (id === 's1' ? request.promise : Promise.resolve(unopened)),
+  });
+  await f.reveal();
+  await chooseBrief(f);
+  if (action === 'dismiss') {
+    await f.reveal();
+    await f.reveal();
+  } else await f.draw(1200, 's2');
+  await act(async () => request.resolve(open));
+  await settle();
+  expect(f.onOpen).not.toHaveBeenCalled();
 });
 
 it('returns focus to the single trigger when an inline row disappears or the popup closes', async () => {

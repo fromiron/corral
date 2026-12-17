@@ -1599,6 +1599,14 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
     DROP TABLE pull_request_body_writes;
     ALTER TABLE repository_body_writes RENAME TO pull_request_body_writes;`,
   },
+  {
+    name: '0106_session_creation_receipts',
+    sql: `CREATE TABLE IF NOT EXISTS session_creation_receipts (
+      operation_id TEXT PRIMARY KEY,
+      request_hash TEXT NOT NULL,
+      session_id TEXT UNIQUE REFERENCES work_sessions(id) ON DELETE SET NULL
+    ) STRICT;`,
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

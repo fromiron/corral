@@ -286,6 +286,15 @@ async function withCommands(sendKey: 'enter' | 'mod-enter', initial: string) {
       run: takes,
     },
     { id: 'compact', title: 'Compact', group: 'Run', slash: 'compact', run: compact },
+    {
+      id: 'paused',
+      title: 'Pause',
+      group: 'Run',
+      slash: 'pause',
+      disabled: true,
+      hint: 'No active run',
+      run: takes,
+    },
   ];
   let text = initial;
   function Harness() {
@@ -329,6 +338,49 @@ async function withCommands(sendKey: 'enter' | 'mod-enter', initial: string) {
   };
   return { input, onSend, takes, compact, press, dispose, text: () => text };
 }
+
+it.each(['Enter', 'Tab'])(
+  'keeps an exact unavailable command on %s instead of selecting an unrelated row',
+  async (key) => {
+    const view = await withCommands('enter', '/pause');
+    try {
+      await view.press({ key });
+      expect(view.text()).toBe('/pause');
+      expect(view.onSend).not.toHaveBeenCalled();
+      expect(view.takes).not.toHaveBeenCalled();
+      expect(view.compact).not.toHaveBeenCalled();
+      const active = document.getElementById(
+        view.input.current?.getAttribute('aria-activedescendant') ?? '',
+      );
+      expect(active?.getAttribute('aria-disabled')).toBe('true');
+      expect(active?.textContent).toContain('/pause');
+      expect(active?.textContent).toContain('No active run');
+    } finally {
+      await view.dispose();
+    }
+  },
+);
+
+it('keeps the draft on press and executes a completed primary click once', async () => {
+  const view = await withCommands('enter', '/comp');
+  try {
+    const option = document.querySelector<HTMLElement>('[role="option"]')!;
+    for (const button of [2, 1, 0]) {
+      await act(async () => {
+        option.dispatchEvent(
+          new MouseEvent('mousedown', { button, bubbles: true, cancelable: true }),
+        );
+      });
+      expect(view.text()).toBe('/comp');
+      expect(view.compact).not.toHaveBeenCalled();
+    }
+    await act(async () => option.click());
+    expect(view.text()).toBe('');
+    expect(view.compact).toHaveBeenCalledTimes(1);
+  } finally {
+    await view.dispose();
+  }
+});
 
 it('leads each `/` row with its command’s own icon, and a command without one with the command mark, never `/`', async () => {
   const view = await withCommands('enter', '/');

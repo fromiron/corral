@@ -18,6 +18,7 @@ import { type RefObject, useCallback, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../../services.tsx';
 import { passageOf, ReplyBody } from '../../ReplySelection.tsx';
+import { useCompositionKeys } from '../../useCompositionKeys.ts';
 import { runCommand } from './commands.ts';
 import { newCommandId } from './send.ts';
 
@@ -259,7 +260,7 @@ export function useAside({
       putState({ phase: 'asking', draft: current.question });
     });
   };
-  const close = async () => {
+  const close = async (onClosed?: () => void) => {
     const epoch = releaseEpoch.current;
     const inFlight = active.current ? cancelling.current.get(active.current) : undefined;
     if (inFlight && !(await inFlight)) return;
@@ -270,6 +271,7 @@ export function useAside({
       if (epoch !== releaseEpoch.current) return;
       attempt.current += 1;
       putState(null);
+      onClosed?.();
     });
   };
   const open = async (question?: string) => {
@@ -310,9 +312,16 @@ export function AsideCard({
 }) {
   const t = useTranslations('Aside');
   const [citeFailed, setCiteFailed] = useState(false);
+  const composition = useCompositionKeys();
   const focusOnOpen = useCallback((node: HTMLTextAreaElement | null) => node?.focus(), []);
   const { state } = aside;
   if (!state) return null;
+  const close = () => {
+    const origin = document.activeElement;
+    void aside.close(() => {
+      if (document.activeElement === origin) inputRef.current?.focus();
+    });
+  };
   const cite = () => {
     if (state.phase !== 'answered') return;
     const passage = passageOf(window.getSelection());
@@ -362,12 +371,7 @@ export function AsideCard({
               </span>
             </p>
           </div>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={t('close')}
-            onClick={() => void aside.close()}
-          >
+          <Button variant="ghost" size="icon" aria-label={t('close')} onClick={close}>
             <X />
           </Button>
         </header>
@@ -387,12 +391,17 @@ export function AsideCard({
               maxLength={12_000}
               rows={2}
               onChange={(event) => aside.setState({ phase: 'asking', draft: event.target.value })}
+              onFocus={composition.end}
+              onCompositionStart={composition.start}
+              onCompositionEnd={composition.end}
               onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                  event.preventDefault();
-                  event.currentTarget.form?.requestSubmit();
-                }
-                if (event.key === 'Escape') void aside.close();
+                if (composition.owns(event)) return;
+                if (event.key !== 'Escape' && (event.key !== 'Enter' || event.shiftKey)) return;
+                event.preventDefault();
+                event.stopPropagation();
+                if (event.repeat) return;
+                if (event.key === 'Escape') close();
+                else event.currentTarget.form?.requestSubmit();
               }}
             />
             <div className="flex justify-end">

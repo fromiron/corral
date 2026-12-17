@@ -39,6 +39,7 @@ import {
 import { AdviceSeenProvider, createRunCommandRecovery, type RunSessionStore } from '@corral/react';
 import { createContext, type ReactNode, useContext } from 'react';
 import { createDemoAutomation } from './demo/automation-client.ts';
+import { demoExit } from './demo/navigation.ts';
 import { createDemoWorkspaces, type WorkspacesClient } from './demo/workspaces-client.ts';
 import { demoStartAuto } from './demoAutoContext.ts';
 import type {} from './desktop.tsx';
@@ -284,7 +285,7 @@ export async function createStudioServices(): Promise<StudioServices> {
   });
   return {
     mode: 'browser',
-    ...(servedByLocalServer() ? { leaveDemo: () => window.location.assign('/') } : {}),
+    ...(servedByLocalServer() ? { leaveDemo: demoExit() } : {}),
     terminals: null,
     sessionDeletion: null,
     persistent,

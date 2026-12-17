@@ -99,6 +99,80 @@ test('file setup remains reachable after a request without a working copy', asyn
 
 test.describe('no connected models', () => {
   test.use({ live: true, codexLogin: false });
+  for (const locale of ['en', 'ko'] as const) {
+    test(`the narrow ${locale} demo names its start button and returns to the draft once`, async ({
+      page,
+      corral,
+    }) => {
+      const ko = locale === 'ko';
+      await corral.open(ko ? '/projects' : '/projects/default');
+      if (ko) {
+        await page.getByRole('button', { name: 'New project', exact: true }).click();
+        await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Demo return');
+        await page.getByRole('button', { name: 'Create project' }).click();
+        await expect(page).toHaveURL(/\/projects\/project_[a-z0-9]+$/);
+      }
+      const home = page.url();
+      await newConversation(page);
+      if (ko) {
+        await page.evaluate(() => localStorage.setItem('corral:locale', 'ko'));
+        await page.reload();
+      }
+      await page.setViewportSize({ width: 390, height: 844 });
+      const box = page.getByTestId('chat-composer').locator('textarea');
+      const draft = ko ? '데모 이후 이어서 쓸 초안' : 'Finish this draft after the demo';
+      await box.fill(draft);
+      const conversation = page.url();
+      await page
+        .getByRole('link', {
+          name: ko ? '시뮬레이션 데모 체험' : 'Try the simulation demo',
+        })
+        .click();
+      await expect(page).toHaveURL(corral.server.url + '/demo');
+      const mock = ko ? '모의 시험' : 'Mock test';
+      const start = page.getByRole('button', { name: mock, exact: true });
+      const step = page.locator('[data-step="start"]');
+      await expect(step).toHaveAttribute('data-state', 'current');
+      await expect(step).toContainText(mock);
+      await expect(start).toBeInViewport();
+      await start.click();
+      await expect(step).toHaveAttribute('data-state', 'done');
+      const leave = page.getByRole('button', {
+        name: ko ? '데모: 작업공간으로 돌아가기' : 'Demo: back to the workspace',
+      });
+      await leave.click();
+      await expect(page).toHaveURL(conversation);
+      await expect(box).toHaveValue(draft);
+      expect(corral.server.coordinator.listRuns()).toHaveLength(0);
+      await page.goto(corral.server.url + '/demo');
+      await leave.click();
+      await expect(page).toHaveURL(home);
+      expect(corral.errors).toEqual([]);
+    });
+  }
+
+  test('leaving the demo returns home when the original conversation is gone', async ({
+    page,
+    corral,
+  }) => {
+    await corral.open('/projects/default');
+    await newConversation(page);
+    const api = corral.server.url + '/api/v1';
+    const session = api + new URL(page.url()).pathname;
+    await page.getByRole('link', { name: 'Try the simulation demo' }).click();
+    await expect(page).toHaveURL(corral.server.url + '/demo');
+    const { csrfToken } = await (await page.request.get(api + '/session')).json();
+    const { revision } = await (await page.request.get(session + '/deletion')).json();
+    const deleted = await page.request.delete(session, {
+      headers: { origin: corral.server.url, 'x-corral-csrf': csrfToken },
+      data: { expectedRevision: revision },
+    });
+    expect(deleted.status()).toBe(204);
+    await page.getByRole('button', { name: 'Demo: back to the workspace' }).click();
+    await expect(page).toHaveURL(corral.server.url + '/projects/default');
+    await expect(page.getByRole('textbox', { name: 'First request' })).toBeVisible();
+  });
+
   test('keeps the draft and offers connection and a separate demo', async ({ page, corral }) => {
     await corral.open('/');
     await newConversation(page);

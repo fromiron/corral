@@ -206,7 +206,7 @@ export function TargetChip({
       <MenuTrigger
         data-slot="composer-target"
         disabled={disabled}
-        aria-label={tc('targetLabel', { name })}
+        aria-label={label}
         className="flex min-w-0 items-center rounded-lg px-1 h-7 hover:bg-hover"
       >
         {text}

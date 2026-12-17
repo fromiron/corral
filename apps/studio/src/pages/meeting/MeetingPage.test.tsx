@@ -495,6 +495,18 @@ it('interleaved human messages and agent mentions display in their posted order'
   ).toEqual(['round_1:message', 'round_1:p1', 'mention:p1', 'round_1:p2']);
 });
 
+it('sending from a stale meeting tab leaves the newer draft available after reopening', async () => {
+  const f = await mount(view());
+  await f.type('First');
+  localStorage.setItem('corral:session-draft-revision:session_1', 'other');
+  localStorage.setItem('corral:session-draft:session_1', 'Second');
+  await act(async () => f.button('send')?.click());
+  expect(f.box.value).toBe('');
+  await f.hide();
+  await f.show();
+  expect(f.container.querySelector('textarea')?.value).toBe('Second');
+});
+
 it('typing while a send receipt is pending preserves the next draft', async () => {
   const f = await mount(view());
   let finish!: (result: any) => void;

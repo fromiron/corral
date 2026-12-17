@@ -29,6 +29,11 @@ const waits = {
   paused: 'waitPaused',
 } as const;
 
+const timeLabel = (percent: number) => ({
+  left: `${percent}%`,
+  translate: `${-percent}%`,
+});
+
 function useWidePlot() {
   const [width, setWidth] = useState(0);
   const ref = useCallback((node: HTMLDivElement | null) => {
@@ -96,17 +101,20 @@ export function TraceWaterfall({
       ? windowMs / LIVE_EDGE
       : Math.max(1, following ? Math.max(6000, horizon / LIVE_EDGE) : horizon / 0.98),
   };
-  const percentNow = `${tracePercent(horizon, frame)}%`;
-  const controls = useCallback(
+  const percentNow = tracePercent(horizon, frame);
+  const restoreFocus = useCallback(
     (node: HTMLButtonElement | null) => {
       if (!node) return;
       return () => {
         const doc = node.ownerDocument;
         if (doc.activeElement !== node) return;
+        const role = node
+          .closest('[data-trace-step]')
+          ?.querySelector<HTMLButtonElement>('.trace-role-label');
         const heading = doc.getElementById(headingId);
         queueMicrotask(() => {
-          if (!node.isConnected && heading?.isConnected && doc.activeElement === doc.body)
-            heading.focus({ preventScroll: true });
+          if (node.isConnected || !heading?.isConnected || doc.activeElement !== doc.body) return;
+          (role?.isConnected ? role : heading).focus({ preventScroll: true });
         });
       };
     },
@@ -135,7 +143,10 @@ export function TraceWaterfall({
     }
     return map;
   }, [timing, trace.steps, nameOf]);
-  const tick = TICKS.find((i) => frame.extent / i <= (wide ? 6 : 4)) ?? Math.ceil(frame.extent / 4);
+  const tickWidth = horizon >= 3_600_000 ? 76 : 48;
+  const tickCount = Math.max(1, Math.min(wide ? 6 : 4, Math.floor((plotWidth - 32) / tickWidth)));
+  const tick =
+    TICKS.find((i) => frame.extent / i <= tickCount) ?? Math.ceil(frame.extent / tickCount);
   const relativeStep = windowMs <= 6500 ? 1000 : windowMs <= 11000 ? 2000 : 5000;
   const ticks = camera
     ? Array.from({ length: Math.floor(windowMs / relativeStep) }, (_, i) => (i + 1) * relativeStep)
@@ -186,7 +197,7 @@ export function TraceWaterfall({
               variant="ghost"
               size="icon-compact"
               aria-pressed={overview}
-              ref={controls}
+              ref={restoreFocus}
               aria-label={t(overview ? 'followLive' : 'showOverview')}
               title={t(overview ? 'followLive' : 'showOverview')}
               onClick={() => setOverview((v) => !v)}
@@ -199,7 +210,7 @@ export function TraceWaterfall({
               variant="ghost"
               size="icon-compact"
               data-trace-motion-control=""
-              ref={controls}
+              ref={restoreFocus}
               aria-label={t(pausedAt === null ? 'motionPause' : 'motionResume')}
               title={t(pausedAt === null ? 'motionPause' : 'motionResume')}
               onClick={() => setPausedAt(pausedAt === null ? now : null)}
@@ -215,7 +226,7 @@ export function TraceWaterfall({
             <span
               key={label}
               className="trace-time-tick"
-              style={{ left: `${tracePercent(at, frame)}%` }}
+              style={timeLabel(tracePercent(at, frame))}
             >
               {label}
             </span>
@@ -225,7 +236,7 @@ export function TraceWaterfall({
               data-trace-now={moving ? '' : undefined}
               data-trace-cursor={moving ? 'now' : pausedAt !== null ? 'paused' : 'record'}
               className="trace-now-label"
-              style={{ left: percentNow }}
+              style={timeLabel(percentNow)}
             >
               {t(moving ? 'now' : pausedAt !== null ? 'motionPaused' : 'latestEvent')}
             </span>
@@ -290,13 +301,13 @@ export function TraceWaterfall({
                   <button
                     type="button"
                     className={cn('trace-role-label', focusRing)}
-                    style={{ left: `clamp(0%, ${roleStart}%, max(0px, 100% - 10rem))` }}
+                    style={{ '--trace-role-at': `${roleStart}cqi` } as CSSProperties}
                     onClick={() => onSelectExecution(step.executionId)}
                     aria-pressed={selected}
                     title={description}
                   >
                     <span className="trace-role-sign" aria-hidden="true" />
-                    <span className="truncate">{agent}</span>
+                    <span className="min-w-0">{agent}</span>
                     {step.label ? (
                       <span aria-hidden="true" className="trace-mobile-task">
                         {step.label}
@@ -331,6 +342,7 @@ export function TraceWaterfall({
                       return (
                         <button
                           key={s.startMs}
+                          ref={restoreFocus}
                           type="button"
                           data-trace-span=""
                           data-trace-active={active && s === liveSpan ? '' : undefined}
@@ -367,6 +379,7 @@ export function TraceWaterfall({
                       return (
                         <button
                           key={callPieceKey(piece)}
+                          ref={restoreFocus}
                           data-call-kind={call.kind}
                           className={cn('trace-call-block', focusRing)}
                           type="button"
@@ -427,7 +440,11 @@ export function TraceWaterfall({
             />
           ) : null}
           {following ? (
-            <span aria-hidden="true" className="trace-now-rule" style={{ left: percentNow }} />
+            <span
+              aria-hidden="true"
+              className="trace-now-rule"
+              style={{ left: `${percentNow}%` }}
+            />
           ) : null}
         </div>
       </div>

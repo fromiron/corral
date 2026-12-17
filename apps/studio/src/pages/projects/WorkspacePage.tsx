@@ -71,7 +71,13 @@ import { createFromTemplate, useTemplateText, WORKSPACE_TEMPLATES } from '../../
 import { CriteriaField } from '../../workbench/CriteriaField.tsx';
 import { rememberCrewMode } from '../../workbench/crewSelection.ts';
 import { rememberEditorView } from '../../workbench/editorView.ts';
-import { readFirstDraft, transferFirstDraft } from '../../workbench/firstRequest.ts';
+import {
+  firstCreation,
+  forgetFirstCreation,
+  pendingFirstCreation,
+  readFirstDraft,
+  transferFirstDraft,
+} from '../../workbench/firstRequest.ts';
 import { NewMeetingDialog } from '../../workbench/NewMeeting.tsx';
 import { sessionIdInPath, useSettingsNavigation, workHref } from '../../workbench/navigation.ts';
 import {
@@ -90,7 +96,7 @@ import { SessionTriageStatus } from '../../workbench/SessionTriageStatus.tsx';
 import { SharedConfigEcho } from '../../workbench/SharedConfigEcho.tsx';
 import { archiveListScope, useSessionArchive } from '../../workbench/sessionArchive.ts';
 import { readCriteria } from '../../workbench/sessionCriteria.ts';
-import { writeDraft } from '../../workbench/sessionDraft.ts';
+import { useDraftSessions, writeDraft } from '../../workbench/sessionDraft.ts';
 import {
   type AttentionReason,
   latestSessionRun,
@@ -716,18 +722,30 @@ function NewConversation({
         teamId = made.corralId;
         rememberEditorView(teamId, 'composition');
       }
-      const result = await repository.createSession({
-        projectId,
-        title: title.trim() || (objective.trim() ? '' : t('new')),
-        autoTitle: !title.trim() && !objective.trim(),
-        objective,
-        ...(sentCriteria.length ? { criteria: sentCriteria } : {}),
-        corralId: teamId && teamId !== AUTO_TEAM ? teamId : null,
-      });
+      const firstInput = quick ? firstCreation(services, projectId, t('new')) : null;
+      const result = await repository.createSession(
+        firstInput ?? {
+          projectId,
+          title: title.trim() || (objective.trim() ? '' : t('new')),
+          autoTitle: !title.trim() && !objective.trim(),
+          objective,
+          ...(sentCriteria.length ? { criteria: sentCriteria } : {}),
+          corralId: teamId && teamId !== AUTO_TEAM ? teamId : null,
+        },
+      );
       if (!result.ok) return setError(result.message);
       if (teamId === AUTO_TEAM) rememberCrewMode(result.session.sessionId, 'auto');
-      if (quick) {
+      if (quick && firstInput) {
+        if (
+          result.session.revision !== 1 ||
+          result.session.entries.length ||
+          result.session.projectId !== projectId
+        ) {
+          forgetFirstCreation(services, projectId, firstInput.operationId);
+          return setError(first('hold'));
+        }
         if (!transferFirstDraft(services, result.session, quick)) return setError(first('storage'));
+        forgetFirstCreation(services, projectId, firstInput.operationId);
       } else writeDraft(result.session.sessionId, objective);
       projectsChanged();
       // A completed background creation must not dismiss the person's settings or retarget work.
@@ -1143,7 +1161,8 @@ function SessionList({
   const tp = useTranslations('Projects');
   const tf = useTranslations('Workspace.folder');
   const navigation = useSettingsNavigation();
-  const { mode, live, models, workspaces, sessionDeletion } = useServices();
+  const services = useServices();
+  const { mode, live, models, workspaces, sessionDeletion } = services;
   const profiles = useModelProfiles();
   const needsModel =
     mode === 'server' &&
@@ -1186,7 +1205,11 @@ function SessionList({
   const archivedCount = sessions.filter((x) => x.archivedAt).length;
   const none = sessions.length === archivedCount && !showArchived;
   // A row stays in its group through the exit grace, held to the same end as its sidebar row.
-  const livePresence = useMemo(() => sessionLiveStates(sessions, runs), [sessions, runs]);
+  const drafts = useDraftSessions();
+  const livePresence = useMemo(
+    () => sessionLiveStates(sessions, runs, undefined, drafts),
+    [sessions, runs, drafts],
+  );
   const shownPresence = useSettledPresence(livePresence);
   const { archiving, setArchived, refusedSessionId } = useSessionArchive(setError, (id) =>
     archiveListScope(path, livePresence.get(id)),
@@ -1203,6 +1226,7 @@ function SessionList({
     runs,
     inbox.items,
     shownPresence,
+    drafts,
   );
   // Rows keep room for the pin when any is shown, so pinned or not their meta ends together.
   const pinned = (row: SessionGroupRow): boolean => row.session.pinned || row.children.some(pinned);
@@ -1215,6 +1239,19 @@ function SessionList({
         : inbox.evidenceFailed
           ? 'evidenceLoadFailed'
           : null;
+  const starter =
+    startSlot &&
+    (none || (pendingFirstCreation(services, projectId) && readFirstDraft(services, projectId))) ? (
+      <FirstRequest
+        key={projectId}
+        projectId={projectId}
+        profiles={profiles}
+        focus={none && !navigation.overlay}
+        binding={
+          folder.state === 'ready' ? folder.binding : folder.state === 'none' ? null : undefined
+        }
+      />
+    ) : null;
   const entryActions = (
     <>
       {needsModel && startSlot ? (
@@ -1283,6 +1320,7 @@ function SessionList({
           {error ?? `${archiveRefusal?.title}: ${t('archiveActive')}`}
         </p>
       ) : null}
+      {!none ? starter : null}
       {none ? (
         <EmptyState
           className={
@@ -1303,19 +1341,7 @@ function SessionList({
           action={
             startSlot ? (
               <>
-                <FirstRequest
-                  key={projectId}
-                  projectId={projectId}
-                  profiles={profiles}
-                  focus={!navigation.overlay}
-                  binding={
-                    folder.state === 'ready'
-                      ? folder.binding
-                      : folder.state === 'none'
-                        ? null
-                        : undefined
-                  }
-                />
+                {starter}
                 <div className="flex max-w-full flex-wrap items-center justify-center gap-2">
                   <div ref={startSlot} className="contents" />
                   {entryActions}
@@ -1542,8 +1568,11 @@ function SessionRow({
           {/* Narrow: the facts and time take a second line under the title. */}
           <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:justify-between sm:gap-3">
             <span className="flex min-w-0 flex-col">
-              <span className={cn('min-w-0 truncate text-foreground', size.type.body)}>
-                {x.title}
+              <span
+                className={cn('flex min-w-0 items-center gap-1.5 text-foreground', size.type.body)}
+              >
+                <span className="truncate">{x.title}</span>
+                {row.draft ? <Badge className="shrink-0">{t('localDraft')}</Badge> : null}
               </span>
               {x.imported ? (
                 <span className="mt-0.5 flex flex-wrap items-center gap-1 text-caption text-muted-foreground">

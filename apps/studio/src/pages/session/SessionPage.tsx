@@ -233,35 +233,49 @@ function useCurrentCopy(sessionId: string) {
   const { workspaces, mode } = useServices();
   const [read, setRead] = useState<{
     sessionId: string;
-    copy: CopyIdentity | null;
+    copy: CopyIdentity | null | undefined;
+    failed: boolean;
   } | null>(null);
   useEffect(() => {
     if (!workspaces || mode !== 'server') return;
-    let live = true;
-    const ask = () =>
+    let latest = 0;
+    const ask = () => {
+      const request = ++latest;
       void workspaces.worktree(sessionId).then(
         (copy) => {
-          if (!live) return;
+          if (request !== latest) return;
           setRead({
             sessionId,
+            failed: false,
             copy:
               copy && !copy.missing && !copy.removedAt
                 ? { bindingId: copy.bindingId, generation: copy.copyGeneration }
                 : null,
           });
         },
-        () => {},
+        () => {
+          if (request !== latest) return;
+          setRead((previous) => ({
+            sessionId,
+            failed: true,
+            copy: previous?.sessionId === sessionId ? previous.copy : undefined,
+          }));
+        },
       );
+    };
     ask();
     window.addEventListener(WORKSPACE_CHANGED, ask);
     return () => {
-      live = false;
+      latest++;
       window.removeEventListener(WORKSPACE_CHANGED, ask);
     };
   }, [workspaces, mode, sessionId]);
-  return read?.sessionId === sessionId
-    ? { known: true as const, copy: read.copy }
-    : { known: false as const, copy: null };
+  const current = read?.sessionId === sessionId ? read : null;
+  return {
+    known: current?.copy !== undefined,
+    copy: current?.copy ?? null,
+    failed: current?.failed ?? false,
+  };
 }
 
 export function SessionPage() {
@@ -367,6 +381,14 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
   sessionNow.current = session.sessionId;
   // The conversation's Paddock as read since entering it: a 문서 tab belongs to it alone.
   const copyNow = useCurrentCopy(session.sessionId);
+  const workspaceMode = () => {
+    if (copyNow.failed) return 'failed';
+    if (copyNow.copy) return 'copy';
+    if (folderFailed || binding?.missing) return 'failed';
+    if (binding === undefined) return 'loading';
+    if (!binding) return 'none';
+    return services.mode === 'server' && !copyNow.known ? 'loading' : 'direct';
+  };
   const currentCopy = useRef(copyNow);
   currentCopy.current = copyNow;
   // The buffer each 문서 tab shows, once its file was read (its close asks the buffer).
@@ -732,8 +754,13 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
           .getElementById(tabsClosableIds(PANEL_ID_PREFIX, next.selected).panel)
           ?.contains(document.activeElement)
       : false;
-    if (next.selected && panelOnScreen(next.presentation) && !inside)
-      strip.current?.focusTab(next.selected);
+    if (
+      next.selected &&
+      panelOnScreen(next.presentation) &&
+      !inside &&
+      !strip.current?.focusTab(next.selected)
+    )
+      side.current?.focus({ preventScroll: true });
   };
   // A way that names a place inside a tab (the terminal, the commit message) waits for that
   // place to appear; one wait at a time, gone with a new request, the conversation or the page.
@@ -922,7 +949,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     const target = focusNext.current;
     focusNext.current = null;
     if (target === 'tab' && state.selected && onScreen) {
-      strip.current?.focusTab(state.selected);
+      if (!strip.current?.focusTab(state.selected)) side.current?.focus({ preventScroll: true });
       return;
     }
     if (target && target !== 'tab' && 'removed' in target) {
@@ -1709,17 +1736,8 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                                     sessionId={session.sessionId}
                                     projectId={session.projectId}
                                     folder={binding?.path.split(/[\\/]/).filter(Boolean).at(-1)}
-                                    mode={
-                                      copyNow.copy
-                                        ? 'copy'
-                                        : folderFailed
-                                          ? 'failed'
-                                          : binding === undefined
-                                            ? 'loading'
-                                            : binding && !binding.missing
-                                              ? 'direct'
-                                              : 'none'
-                                    }
+                                    mode={workspaceMode()}
+                                    waiting={active?.status === 'awaiting_user'}
                                     origin={session.reviewPrOrigin}
                                     workArea={workArea}
                                     panelOpen={onScreen}

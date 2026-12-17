@@ -511,6 +511,7 @@ const EntryState = z.enum(['started', 'queued', 'sent', 'refused', 'undelivered'
 // Bounded here; the session rules (20 lines of 1 to 200 characters) answer with their reason.
 const CriteriaBody = z.array(z.string().max(2_000)).max(100).optional();
 const CreateSession = z.strictObject({
+  operationId: Identifier.optional(),
   projectId: Identifier,
   title: z.string(),
   autoTitle: z.boolean().optional(),

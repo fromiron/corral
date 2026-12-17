@@ -113,6 +113,24 @@ describe('sessionGroups', () => {
   const ids = (groups: ReturnType<typeof sessionGroups>) =>
     groups.map((group) => [group.id, group.rows.map((row) => row.session.sessionId)]);
 
+  it('keeps unsent drafts out of the empty group without overriding an actual run', () => {
+    const sessions = [listed('draft'), listed('empty'), listed('working')];
+    const drafts = new Set(['draft', 'working']);
+    const runs = [run('working', 'running', '1')];
+    const states = sessionLiveStates(sessions, runs, undefined, drafts);
+    expect(states.get('draft')?.presence.kind).toBe('ready');
+    expect(states.get('empty')?.presence.kind).toBe('empty');
+    expect(states.get('working')?.presence.kind).toBe('working');
+    const groups = sessionGroups(sessions, runs, [], undefined, drafts);
+    expect(groups.find((g) => g.id === 'empty')?.rows.map((r) => r.session.sessionId)).toEqual([
+      'empty',
+    ]);
+    expect(groups.find((g) => g.id === 'ready')?.rows[0]).toMatchObject({
+      draft: true,
+      empty: false,
+    });
+  });
+
   // A waits for the person, B failed, C runs, D has only a purpose, E finished.
   const sessions = [
     listed('A'),

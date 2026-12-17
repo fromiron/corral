@@ -442,6 +442,7 @@ const ENTRY_MAX = REQUEST_TEXT_MAX;
 const ENTRIES_MAX = 1_000;
 
 export interface NewSession {
+  operationId?: string;
   projectId: string;
   title: string;
   autoTitle?: boolean;

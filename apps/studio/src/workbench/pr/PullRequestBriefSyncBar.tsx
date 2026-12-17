@@ -1,7 +1,7 @@
 import { ApiError } from '@corral/client';
 import { canonicalJson, type PullRequestDetail } from '@corral/contracts';
 import { locatePrBlock, type WorkSession } from '@corral/core';
-import { Button } from '@corral/react/components';
+import { Button, fontWeights } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { useId, useState } from 'react';
 import { useLocale, useTranslations } from 'use-intl';
@@ -79,7 +79,7 @@ export function PullRequestBriefSyncBar({
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border bg-surface-3 px-3 py-1.5 text-caption">
       <div className="min-w-0 flex-1 basis-40 break-keep">
-        <span className="font-medium">
+        <span style={{ fontVariationSettings: fontWeights.semibold }}>
           {t('body')} · {t(sync.status === 'stale' ? 'outdated' : sync.status)}
         </span>{' '}
         <span className="text-muted-foreground">

@@ -397,6 +397,9 @@ function SessionComposer({
     plannedWorktree: Boolean(worktreeChosen),
     simulated: services.mode === 'browser',
   });
+  const waitingPermission = useRef<symbol | null>(null);
+  const needsPermission = (intent: SessionIntent) => intent === 'next' || intent === 'queue';
+  const permissionBlocked = permission.failed || permission.mode === null;
   const grants = useGrantList(session.sessionId);
   const [grantsOpen, setGrantsOpen] = useState(false);
   const grantsFrom = useRef<HTMLElement | null>(null);
@@ -561,16 +564,31 @@ function SessionComposer({
       if (body && (now.autoBlocked || now.notReady.length)) connectModel.current?.focus();
       return;
     }
+    const revision = draft.revision();
+    const requiresPermission = !goalControl && needsPermission(how.intent);
+    if (requiresPermission && (permissionBlocked || waitingPermission.current)) return;
+    const wait = requiresPermission && permission.saving ? Symbol() : null;
+    if (wait) {
+      waitingPermission.current = wait;
+      setBusy(true);
+    }
+    const remembered = requiresPermission ? await permission.remembered() : null;
+    if (!mounted.current || currentSession.current !== session.sessionId) return;
+    if (wait) {
+      if (waitingPermission.current !== wait) return;
+      waitingPermission.current = null;
+      setBusy(false);
+      if (revision !== draft.revision()) return;
+    }
+    if (remembered === undefined) return;
     // Whether the advisor rides along is not known: the session is read first, or nothing goes.
     if (!goalControl && advisorUnknown && !(await recheckAdvisor())) {
       if (mounted.current) setError(tc('advisor.unconfirmedSend'));
       return;
     }
     onSent?.();
-    permission.dismissFailure();
     lastPick.current = how.kind === 'new' ? pick : how.kind;
     setLowered(false);
-    const revision = draft.submit();
     if (!goalControl && (readOnly || admits(how.intent))) {
       setBusy(true);
       const ready = readOnly ? await admission.dropCopy() : await admission.admit();
@@ -579,8 +597,6 @@ function SessionComposer({
       if (!ready) return;
       if (readOnly) setWorkPlace('direct');
     }
-    const remembered = await permission.remembered();
-    if (!mounted.current) return;
     const outcome = await sendRequest(
       {
         ...startDeps,
@@ -637,6 +653,7 @@ function SessionComposer({
       admission.busy ||
       permission.unread ||
       permission.saving ||
+      permission.failed ||
       folder.failed ||
       folder.access === 'copy' ||
       (folder.git && workPlace !== 'worktree') ||
@@ -1261,10 +1278,7 @@ function SessionComposer({
     onAutoChange: (value: AutoModelChoice) => void updateAuto(value),
     permission,
     grantCount: grants.grants?.length ?? 0,
-    onPermissionOpen: () => {
-      permission.dismissFailure();
-      grants.load();
-    },
+    onPermissionOpen: grants.load,
     ...(services.mode === 'browser'
       ? {}
       : {
@@ -1312,7 +1326,7 @@ function SessionComposer({
           profiles={profiles}
           preferred={autoChoice.modelProfile}
           permissionMode={permission.chosen ? (permission.mode ?? undefined) : undefined}
-          disabled={attachBusy}
+          disabled={attachBusy || permission.saving || permissionBlocked}
         />
       ) : null}
     </>
@@ -1349,6 +1363,7 @@ function SessionComposer({
     ),
     sendDisabled:
       busy ||
+      (needsPermission(keyIntent) && permissionBlocked && !valueCommand(text, slashCommands)) ||
       pinning > 0 ||
       !text.trim() ||
       ((joinTargetChanged || selectionUnavailable || unavailable) &&
@@ -1425,6 +1440,51 @@ function SessionComposer({
       }}
       notices={
         <>
+          {permission.saving ? (
+            <div className="flex flex-wrap items-center gap-2 text-caption text-muted-foreground">
+              <span role="status">
+                {tc(waitingPermission.current ? 'permissionMode.waiting' : 'permissionMode.saving')}
+              </span>
+              {waitingPermission.current ? (
+                <Button
+                  variant="tertiary"
+                  onClick={() => {
+                    waitingPermission.current = null;
+                    setBusy(false);
+                    input.current?.focus();
+                  }}
+                >
+                  {tc('permissionMode.cancelSend')}
+                </Button>
+              ) : null}
+            </div>
+          ) : permission.failed || (permission.unread && needsPermission(keyIntent)) ? (
+            <div className="flex flex-wrap items-center gap-2 text-caption">
+              <span role="alert" className="text-destructive">
+                {tc(permission.failed ? 'permissionMode.saveFailed' : 'permissionMode.unread')}
+              </span>
+              {permission.unread ? (
+                <Button variant="tertiary" onClick={() => void permission.reload()}>
+                  {tc('permissionMode.reload')}
+                </Button>
+              ) : (
+                <Button variant="tertiary" onClick={permission.retry}>
+                  {t('retry')}
+                </Button>
+              )}
+              {permission.failed ? (
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    permission.dismissFailure();
+                    input.current?.focus();
+                  }}
+                >
+                  {t('cancel')}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
           {queuedOptions ? (
             <fieldset
               id={queueOptionsId}
@@ -1628,7 +1688,7 @@ function SessionComposer({
           />
         </>
       }
-      pending={admission.busy}
+      pending={admission.busy || waitingPermission.current !== null}
     />
   );
   return (
@@ -1649,11 +1709,7 @@ function SessionComposer({
         runs={runs}
         liveUnavailable={liveUnavailable}
         reasoningBlocked={reasoningBlocked}
-        error={
-          permission.failed
-            ? [error, tc('permissionMode.saveFailed')].filter(Boolean).join(' · ')
-            : error
-        }
+        error={error}
         notice={notice}
       />
       {lowered ? (
