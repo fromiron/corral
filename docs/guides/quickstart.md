@@ -21,7 +21,7 @@ For a question that needs no files, go straight to [sending the request](#4-send
 ## 3. Link the folder and choose a worktree
 
 1. Open **Settings → Project → Folders & tools**. Select the project, choose its source folder (**Choose folder…** on desktop or enter the path in the browser) and choose **Link folder**.
-2. Back in the conversation, choose **Worktree** under **Where the run works**. Sending the request creates the worktree. To create it first, open **Changes → Set up a worktree** and choose **Make a worktree from** the displayed commit.
+2. Back in the conversation, choose **Worktree** under **Where the next request runs**. Sending the request creates the worktree. To create it first, open **Changes → Set up a worktree** and choose **Make a worktree from** the displayed commit.
 3. Check the starting commit. The worktree excludes uncommitted edits in the source folder. It requires Git and a Git repository. Choosing **Source folder** instead lets the run work directly in the linked folder, including a non-Git folder. In that mode, managed file tools only read files, but commands can change the source folder. Neither option is an OS sandbox.
 
 If the repository has a `.corral/` folder, **Folders & tools → Shared config** lets you inspect its Crews, skills, checks and scenarios. Choose **Review and trust**, read the definitions and commands, then choose **Trust this version** only if you trust them. This runs nothing. A changed configuration needs a new review.

@@ -9,6 +9,7 @@ import {
   createFakeBrowserBridge,
   type FakeBrowserBridge,
 } from '../../workbench/browser/fakeBrowserBridge.ts';
+import { permissionServer } from '../../workbench/conversationPermission.testing.ts';
 import { panelMemoryKey, serializePanelMemory } from '../../workbench/panel/memory.ts';
 import type { PanelTab, TabKey } from '../../workbench/panel/tabs.ts';
 import { readComposerDraft, writeComposerDraft } from '../../workbench/sessionDraft.ts';
@@ -762,6 +763,7 @@ it('담는 중에 덧뷰가 기다리기를 멈춘다 → 올리던 스크린샷
 });
 
 it('담는 사이에 입력창에서 보낸다 → 그 주석은 더해지지 않고 "주석을 담지 못했습니다"로 답한다 (반례)', async () => {
+  permissionServer();
   const bridge = createFakeBrowserBridge();
   const { at, made: sent } = await livePage(bridge, 'b_one', host);
   const release = sent.hold();
@@ -987,6 +989,7 @@ it('미리보기 페이지의 주석을 담는다 → preview provenance로 anno
 });
 
 it('입력창에서 보내면 모은 주석과 그 스크린샷이 그 요청과 함께 가고, 번호 표시가 모두 사라지며 주석 모드는 켜진 채다', async () => {
+  permissionServer();
   const bridge = createFakeBrowserBridge();
   const { made: sent } = await livePage(bridge, 'b_one', host);
   await modeOn(bridge);
