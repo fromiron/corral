@@ -6,89 +6,100 @@
 
 <p align="center"><strong>Run free. See everything.</strong></p>
 
-<p align="center">A local-first glass-box development environment for AI coding agents.</p>
+<p align="center">A glass-box development environment for AI coding agents.</p>
 
 <p align="center"><strong>Observe · Compare · Verify</strong></p>
 
 <p align="center">
   <a href="#download">Download</a> ·
   <a href="docs/guides/quickstart.md">Quickstart</a> ·
+  <a href="#build-from-source">Build from source</a> ·
   <a href="#documentation">Documentation</a> ·
   <a href="README.ko.md">한국어</a>
 </p>
 
-Start with one model and a request. Corral brings the conversation, Git worktree, run comparison and review into one agentic development environment (ADE). Let the agent work within the boundaries you choose, then inspect the actual changes and checks before deciding what to keep.
+When an agent says a bug is fixed, you can open the diff next to its answer, check which version passed the tests and see what changed since. Corral keeps the conversation, Git worktree and review together. You can try a second approach in a separate worktree before choosing what to keep.
 
-![A simulated checkout fix in Studio. The Brief shows two changed files, a check that passed on Head and no run on Base.](docs/assets/readme/workbench-brief.en.png)
+![A simulated checkout fix in Studio. Two files changed. The Checkout check passed on Head and was never run on Base.](docs/assets/readme/workbench-brief.en.png)
 
 > [!WARNING]
-> **Alpha.** This README describes the development branch. Features and stored data formats may change between versions. Check [Releases](https://github.com/fromiron/corral/releases) for the capabilities and installation notes of your build.
+> **Alpha.** This guide covers the source in this branch. Features and storage formats can change. Check [Releases](https://github.com/fromiron/corral/releases) for the packages and installation notes for your version.
 
-## Why Corral?
+## Try Corral
 
-| | What you can see |
-| --- | --- |
-| **Observe** | Inspect recorded model requests, context, tools, progress, usage and permission decisions. See which values were measured, estimated or unavailable. |
-| **Compare** | Send the same request to different models or teams, or fork from a retained state. Compare answers, settings, diffs, checks and usage alongside the original run. |
-| **Verify** | Find the Git tree a check actually covered, compare browser captures for configured scenarios and trace completion criteria to the decisions that defined them. |
+- **Without a model.** [Download the desktop app](#download) and choose **Explore a recorded sample** in an empty project. For a hands-on demo, choose **Try the simulation demo** in a conversation without a model, then **Mock test**. Return to the conversation to pick up your draft.
+- **With a model.** Go to **Settings → Models → Connections → Add provider**. Use a supported subscription, an API key, an OpenAI-compatible endpoint or an external agent. [Model connections](docs/guides/models.md) covers setup, including local endpoints and DeepSeek on Hive.
 
-## Start with a request
+### Send a request
 
-1. Connect a model and open **New conversation**. You can start without a meeting, [Crew](#terms) or custom flow.
-2. For code changes, link a Git project, choose a worktree and review the permissions.
-3. Send a request such as “Show each payment error once, keep distinct errors in order and add a regression test.” Follow progress in the conversation.
-4. Open **Changes** to inspect the diff, checks and **Brief**. Compare another run if you need a second approach.
-5. Decide whether to apply the changes to the source folder or share them in a pull request.
+Open **New conversation** and pick a model. A question can start without a folder or a team. For a code change, follow the [Quickstart](docs/guides/quickstart.md) or try this in a project with a checkout form.
 
-A worktree keeps Git working copies separate. It provides no operating-system sandbox. The [Quickstart](docs/guides/quickstart.md) walks through the process.
+> A failed payment shows the same error twice. Remove duplicates, keep distinct errors in order, and add a regression test.
 
-## Built for capable models
+1. Link the project folder in **Settings → Project → Folders & tools**. Review any shared skills, checks and setup commands before trusting them.
+2. In **Where the next request runs**, choose **Worktree** for a separate Git working copy. It starts from a commit by default. Select **Source HEAD + uncommitted changes** to include eligible local edits. With **Source folder**, managed file tools can only read, but commands can change the original files.
+3. Check **Permissions** and send. If you just changed permissions, Corral waits for confirmation before preparing the worktree or starting a new run. If saving fails, the draft stays put. Retry the setting, then send again.
 
-Choose a supported subscription, API key or compatible endpoint. Corral's managed runtime avoids duplicate skill declarations and can replace identical file reads with references to retained sources. The context view shows changes between comparable requests. Usage separates reported tokens, cached input and cost estimates. See [Vision](VISION.md) for the longer-term design principles.
+The conversation list marks unsent drafts on this device. Pin conversations across projects, or open **Needs you** to find requests waiting for a decision. While you work in Studio, [in-app notifications](docs/specs/features/in-app-notifications.md) can take you to another conversation when a run succeeds, fails or needs your input.
 
-## Two ways to run agents
+## Follow the work
+
+Keep an editor, a terminal or a browser beside the conversation. Open **Trace** to follow roles and tool calls on a timeline. Select a call to inspect the recorded inputs, results and file changes. For supported runs, use **Run controls** to steer, pause, resume or stop work. While an answer is in progress, choose **Join**, **Interrupt** or **Next request** to control when a message takes effect.
+
+### Compare approaches
+
+Before sending, choose **Compare models** and select two or more models. Each gets the same request in its own conversation. In a Git project, each starts in a separate worktree from the same starting point. Compare the answers, settings, diffs, checks and reported usage side by side. You can also compare existing runs or fork from a retained step.
+
+### Check the result
+
+Open **Changes → Brief**. In the example above, **Checkout** passed on the current files (**Head**). **Base** says **Not run**. To find out whether the test would have caught the original bug, run it on the starting version too.
+
+- **Review** the code and regression test. **Checks** shows the output from registered checks. If the files change, rerun stale checks. For a configured visual scenario, compare browser captures of both versions.
+- **Session details** separates the agent’s verdict, the check results and your decision. An approval applies to the version you reviewed.
+- Review the plan to apply the changes to your source folder, or commit and push the worktree branch from **Changes → Git**. When opening a pull request, choose the **Base** branch and review the proposed description and evidence.
+
+### Work from GitHub
+
+With GitHub CLI (`gh`) signed in, open **Issues** or **Pull requests** to search across linked github.com repositories and save filters. **Start conversation** attaches the selected item to a draft. You choose when to send it.
+
+Open a linked PR from **Session details**. **Brief** shows evidence for the comparison, **Summary** shows the description and reviewers, **Timeline** follows the discussion, and **Code** opens file diffs. Corral checks both the base and head trees before attributing local evidence to a PR. You can still review a complete text file when the same PR includes a binary file.
+
+## Bring in more agents
+
+In a **New meeting**, use **Blind round** to collect independent answers. Compare proposals and dissent on the whiteboard, adopt a decision and hand its criteria to a conversation as a draft or start work immediately.
+
+Save a **Crew** to reuse roles. Choose the skills and MCP tools each managed role can use. The assistant can call roles as needed. To set the order yourself, choose **Flow** and drag and drop steps in the graph editor to connect work and review loops.
+
+An **Advisor** can suggest changes as the team works. Turn on **Required review** if the work must pass review before submission.
+
+![A checkout Crew with a request, three completion criteria and a review loop in Team composition.](docs/assets/readme/team-composition.en.png)
+
+## What Corral can see
+
+The desktop app runs a local server and stores conversation and run history in SQLite. Unsent drafts stay in browser storage on the device. A connected model receives the request and the context supplied to it, which can include files and tool output. Live calls can incur charges.
 
 | | Native execution | External agents |
 | --- | --- | --- |
-| Runtime | [Pi](https://github.com/earendil-works/pi), managed by Corral | Agent Client Protocol (ACP), optional for a whole conversation or one team role |
-| Models and tools | Supported providers, skills, extensions and managed tools | The agent's own connections, tools and settings |
-| Observation | Recorded requests, context and tool events | Agent-reported activity and file changes observed by the host from snapshots |
-| Permissions | Corral's tool and request policies | The agent's policies, with Corral handling supported permission requests |
+| Runtime | Corral runs the model through [Pi](https://github.com/earendil-works/pi) and manages tools, skills and extensions. | Agents such as Cursor, Codex ACP and Claude Code ACP can handle a conversation or a Crew role through the [Agent Client Protocol (ACP)](docs/specs/features/acp-adapter.md). |
+| Records | Compare the context sent in successive recorded requests. Inspect tool calls, permission decisions, reported tokens, cached input and cost estimates. | Distinguish agent-reported activity from file changes Corral observes through snapshots. Internal model requests and full context are unavailable. |
+| Permissions | Corral applies the selected policies to managed tools. | The agent uses its own policies. Corral handles supported permission requests the agent sends. |
 
-ACP agents such as Codex ACP, Claude Code ACP and Antigravity run on the host. Corral adds no sandbox. Depending on their own policies, agents may write files and access paths outside the worktree. Corral cannot see their internal model requests or full context. See [Model connections](docs/guides/models.md) and the [ACP specification](docs/specs/features/acp-adapter.md).
+A Git worktree separates working copies without providing an OS sandbox. External agents run under your account and may access files outside the worktree without asking Corral.
 
-## A workbench for real development
-
-- **Projects and GitHub.** Switch between pinned conversations, return to a draft, or pick up work from an issue or pull request across projects.
-- **Developer tools.** Keep the editor, terminal, browser and diffs beside the conversation. Choose MCP tools for your roles and review shared project settings before trusting their skills and checks.
-- **Run controls and history.** Steer, pause, resume or stop supported runs. Fork from a retained state or inspect recorded events offline with Replay. Replay does not rerun the agent.
-
-### Meetings and teams
-
-When you need independent opinions, ask several models in a blind round, compare their answers on the whiteboard and adopt a decision. Hand selected criteria to a Crew or edit its flow by dragging and connecting steps. An Advisor can watch work and offer suggestions. Set up **Required review** separately to require a pass before submission.
-
-![Optional Team composition showing design, implementation and verification steps](docs/assets/readme/team-composition.en.png)
-
-## What did the checks cover?
-
-In the example above, the checkout check passed on Head. Nobody ran it on Base, so the record alone cannot establish that it failed before the change. If the files change again, the earlier pass belongs to the earlier tree.
-
-The **Brief** in **Changes** separates host observations, agent summaries, stale records and missing evidence. It links review findings to completion criteria and, when applicable, the original meeting cards. Pull request evidence depends on the trees Corral can confirm. Private model reasoning and individual reads inside shell commands can remain outside its view.
+Use **Export replay** to inspect recorded events offline without running the agent again. The public replay omits user messages, request bodies, credentials and local paths. Review it before sharing.
 
 ## Terms
 
-- **Crew** is a reusable team with saved roles and a flow. A group of nodes in the flow is a separate concept.
-- **Brief** collects criteria, checks, visual comparisons and their sources in Changes. You decide whether the result meets the requirements.
-- **Run controls** let you steer a run or pause, resume, cancel or restart supported work.
-- **Advisor** watches another role’s work and offers suggestions.
-- **Worktree** is a separate Git working copy.
-- **Harness** brings together a role's tools, skills and extensions.
+- **Run** is one execution of a request. A conversation can contain many runs.
+- **Brief** brings together completion criteria, checks, visual comparisons and their sources.
+- **Crew** is a reusable team with saved roles and a flow.
+- **Harness** defines the tools, skills and extensions available to a role.
 
 See the [Glossary](docs/specs/glossary.md).
 
 ## Download
 
-Choose a package from [Releases](https://github.com/fromiron/corral/releases). Check the release notes for availability and verify the file against the published `SHA256SUMS.txt`.
+The desktop app includes a local runtime. Install Git separately for worktrees and GitHub CLI (`gh`) for pull requests. Choose a package from [Releases](https://github.com/fromiron/corral/releases). Check the release notes for availability and verify the file against the published `SHA256SUMS.txt`.
 
 | System | Package | Notes |
 | --- | --- | --- |
@@ -96,6 +107,8 @@ Choose a package from [Releases](https://github.com/fromiron/corral/releases). C
 | Windows x64 | `Corral-<version>-x64-portable.exe` | Extracts on each launch |
 | Linux x64 | `Corral-<version>-x86_64.AppImage` | Single executable |
 | macOS Apple Silicon | `Corral-<version>-arm64.dmg` or `Corral-<version>-arm64.zip` | Check signing and notarization in the release notes |
+
+To use the bundled [CLI](packages/cli/README.md), choose **Settings → About → Add to PATH**. Open a new terminal and run `corral --help`.
 
 Windows and Linux builds are unsigned. Gatekeeper may block macOS packages without Developer ID signing and notarization. Verify the package and publisher before proceeding past any OS warning.
 
@@ -108,60 +121,58 @@ chmod +x Corral-*-x86_64.AppImage
 
 AppImages need FUSE 2 (`libfuse2`, or `libfuse2t64` on Ubuntu 24.04). Without it, run `./Corral-*-x86_64.AppImage --appimage-extract-and-run`. See the [Desktop guide](apps/desktop/README.md) and [Release guide](docs/guides/release.md).
 
-## First steps
-
-The desktop package includes the local runtime. Open **Settings → Models → Connections → Add provider**. Install Git separately for worktrees and sign in with GitHub CLI (`gh`) for pull requests. Without a model, choose **Explore a recorded sample** in an empty project to inspect a scripted run.
-
 ## Known limits
 
-- Alpha data formats can change. Releases have no update feed by default. Check Releases for updates and for any validation of macOS arm64 on Apple Silicon outside CI.
-- Providers and agent versions determine authentication, model and quota support. ACP v2 is a preview. An external agent can act without sending Corral a permission request.
-- Context and evidence can be incomplete. Missing usage is unknown. A subscription cost estimate is not a bill.
-- Opening pull requests requires `gh` and a github.com repository. Generated interactive previews run only in the isolated desktop window.
-- Most specifications and the testing, release and evaluation guides are written in Korean.
+- Standard packages use manual updates. Check Releases for signing details and for validation on Apple Silicon hardware outside CI.
+- Providers and agents determine authentication, model availability and quota reporting. ACP v2 is a preview.
+- Private reasoning and individual file reads inside shell commands can be out of view. Missing usage is unknown, and cost estimates may differ from your bill.
+- Corral opens PRs from branches in the same github.com repository. Forks can be inspected on GitHub. Generated interactive canvases run only in an isolated desktop window.
 
 ## Build from source
 
-Use [Node 26.14.0](.node-version) or a later 26.x and [pnpm 12.26.0](package.json). On Linux, building `node-pty` requires Python 3, `make` and a C++ compiler. Desktop packaging also requires a Rust toolchain (`cargo`).
+Use [Node 26.14.0](.node-version) or a later 26.x and [pnpm 12.26.0](package.json). On Linux, building `node-pty` requires Python 3, `make` and a C++ compiler. [Desktop packaging](apps/desktop/README.md) also requires Rust and Cargo.
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm dev          # Browser Studio with simulated agents
-pnpm dev --live   # Studio with a local server and connected models
-pnpm serve        # Production Studio and local server
-pnpm storybook    # Component development
-pnpm corral export <run-id> --workspace <dir> --out run.json
+pnpm dev
 ```
 
-`pnpm dev` and `/demo` use simulated agents. Live requests may incur charges.
+Open the link printed in the terminal. `pnpm dev` runs Studio with simulated agents. To use a connected model, stop the demo and choose one of the following commands.
+
+| Command | Purpose |
+| --- | --- |
+| `pnpm dev --live` | Develop Studio with a local server and hot reload. |
+| `pnpm serve` | Build Studio and serve it from the local server. |
+
+Run `pnpm storybook` to work on UI components. From this checkout, `pnpm corral --help` lists commands to validate, run or inspect a Crew.
 
 ### Checks
 
 ```sh
 pnpm contracts:check
-pnpm deps:check
 pnpm lint
 pnpm typecheck
-pnpm test
+pnpm test --maxWorkers=2
+pnpm test:dev
 pnpm build
 pnpm test:e2e
-pnpm release:gate
 ```
 
-See [Testing](docs/guides/testing.md) and [Release](docs/guides/release.md) for when to run each check. Ordinary CI makes no paid model or search calls.
+Run `pnpm deps:check` when dependencies change. The full `pnpm release:gate` includes extended browser checks, performance tests and a dependency inventory. Ordinary CI and the release gate make no paid model or search calls. See [Testing](docs/guides/testing.md) and [Release](docs/guides/release.md) for prerequisites and separate live checks.
 
 ## Documentation
 
-Corral is developed spec-first. The [specifications](docs/specs/README.md) are the source of truth for current behavior.
+The [specifications](docs/specs/README.md) define current behavior. Most are in Korean.
 
 | Topic | Documentation |
 | --- | --- |
-| Direction and scope | [Vision](VISION.md) · [Product](docs/specs/product.md) · [Constitution](docs/specs/constitution.md) |
-| Workbench | [Workbench](docs/specs/workbench.md) · [Run comparison](docs/specs/features/compare.md) · [Meetings](docs/specs/features/meeting-whiteboard-plan.md) |
-| Evidence | [Proof Brief](docs/specs/features/proof-brief.md) · [Pull requests](docs/specs/features/pull-requests.md) |
-| Execution | [Architecture](docs/specs/architecture.md) · [Execution and safety](docs/specs/execution-and-safety.md) · [Run controls](docs/specs/features/reins.md) |
-| Models and extensions | [Model connections](docs/guides/models.md) · [Harness](docs/specs/harness-contract.md) · [ACP](docs/specs/features/acp-adapter.md) |
-| Contributing | [CONTRIBUTING.md](CONTRIBUTING.md) · [AGENTS.md](AGENTS.md) · [Testing](docs/guides/testing.md) |
+| Getting started | [Quickstart](docs/guides/quickstart.md) · [Model connections](docs/guides/models.md) · [Desktop](apps/desktop/README.md) |
+| Product | [Vision](VISION.md) · [Scope](docs/specs/product.md) · [Constitution](docs/specs/constitution.md) |
+| Workbench | [Workbench](docs/specs/workbench.md) · [Session panel](docs/specs/features/session-panel.md) · [Run controls](docs/specs/features/reins.md) |
+| Collaboration | [Meetings](docs/specs/features/meeting-whiteboard-plan.md) · [Run comparison](docs/specs/features/compare.md) · [Advisor](docs/specs/features/advisor.md) |
+| Review | [Brief](docs/specs/features/proof-brief.md) · [GitHub work](docs/specs/features/github-work.md) · [Pull requests](docs/specs/features/pull-requests.md) |
+| Execution | [Architecture](docs/specs/architecture.md) · [Execution and safety](docs/specs/execution-and-safety.md) · [Harness](docs/specs/harness-contract.md) · [ACP](docs/specs/features/acp-adapter.md) |
+| Contributing | [CONTRIBUTING.md](CONTRIBUTING.md) · [AGENTS.md](AGENTS.md) · [Testing](docs/guides/testing.md) · [Release](docs/guides/release.md) |
 
 ## Repository layout
 
@@ -171,7 +182,7 @@ Corral is developed spec-first. The [specifications](docs/specs/README.md) are t
 | `apps/desktop` | Electron shell and packaged local runtime |
 | `apps/server`, `packages/client` | Local service, REST/SSE and client |
 | `packages/core`, `packages/contracts`, `packages/runner-langgraph` | Coordinator, graph compilation, contracts and flow execution |
-| `packages/storage-sqlite`, `packages/adapter-pi`, `packages/adapter-acp`, `packages/pi-runtime-port`, `packages/local-intelligence` | Storage, execution adapters, shared runtime logic and optional local embeddings |
+| `packages/storage-sqlite`, `packages/adapter-pi`, `packages/adapter-acp`, `packages/pi-runtime-port`, `packages/local-intelligence`, `packages/code-intelligence` | Storage, execution adapters, shared runtime logic, optional local embeddings and code analysis |
 | `packages/cli`, `packages/testkit`, `tools/release`, `tests/live` | CLI, testing and release tooling |
 
 ## License
