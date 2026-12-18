@@ -284,6 +284,7 @@ export async function recordEntry(deps: RecordDeps, entry: SessionEntryInput) {
 /** Why the last request did not start; the text stays in the box to send again. */
 export interface Refusal {
   message: string;
+  reason?: CommandError['reason'];
   code?: string | undefined;
   owner?: CommandError['owner'];
   network?: boolean;
@@ -339,14 +340,12 @@ export interface SendOutcome {
 /** A refused request keeps its text, intent and references so it can be fixed and resent. */
 async function refused(
   deps: SendDeps,
-  message: string,
-  code?: string,
-  owner?: CommandError['owner'],
+  { message, code, owner, reason }: Refusal,
   recorded = false,
 ) {
   // A refusal is final for that command; the next attempt is a new command.
   clearPending(deps.commands);
-  deps.setRefusal({ message, code, owner, ...(recorded ? { recorded } : {}) });
+  deps.setRefusal({ message, code, reason, owner, ...(recorded ? { recorded } : {}) });
   await deps.invalidate();
   deps.onChange();
 }
@@ -494,9 +493,7 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
       if (!runId) {
         await refused(
           deps,
-          detail ?? deps.messages.failed(''),
-          code,
-          commandError?.owner,
+          commandError ?? { message: detail ?? deps.messages.failed(''), code },
           Boolean(detail),
         );
         return outcome;
@@ -560,13 +557,7 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
         commandId,
       });
       if (receipt.error) {
-        await refused(
-          deps,
-          receipt.error.message,
-          receipt.error.code,
-          receipt.error.owner,
-          Boolean(receipt.error.message),
-        );
+        await refused(deps, receipt.error, Boolean(receipt.error.message));
         return outcome;
       }
       // An interrupt the target cannot take is lowered to the next request by the runtime
@@ -599,7 +590,7 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
       return await sent();
     }
     if (goal && failure instanceof ApiError && failure.status >= 400 && failure.status < 500) {
-      await refused(deps, failure.message, failure.code, failure.owner);
+      await refused(deps, failure);
       return outcome;
     }
     if (
@@ -607,7 +598,7 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
       failure.owner &&
       ['RUN_ALREADY_ACTIVE', 'RESOURCE_CAPACITY'].includes(failure.code)
     ) {
-      await refused(deps, failure.message, failure.code, failure.owner);
+      await refused(deps, failure);
       return outcome;
     }
     // The answer was lost: the request may or may not have arrived. The text stays, and a

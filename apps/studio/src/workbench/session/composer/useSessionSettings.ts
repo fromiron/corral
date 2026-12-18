@@ -121,8 +121,8 @@ export function useSessionSettings({
     }
   };
 
-  const updateAdvisor = async (next: SessionAdvisor | null) => {
-    await holding(async () => {
+  const updateAdvisor = (next: SessionAdvisor | null) =>
+    holding(async () => {
       setAdvisorProblem(null);
       const result = await repository
         .updateSession(session.sessionId, {
@@ -130,7 +130,7 @@ export function useSessionSettings({
           expectedRevision: Math.max(saved.revision, confirmedAdvisor?.revision ?? 0),
         })
         .catch(() => null);
-      if (!mounted.current) return;
+      if (!mounted.current) return false;
       // The REST client answers a dropped connection or a server failure with
       // storage_unavailable: whether the save landed is not known either way.
       if (result === null || (!result.ok && result.error === 'storage_unavailable'))
@@ -144,8 +144,8 @@ export function useSessionSettings({
         await router.invalidate();
       } else if (result.error === 'revision_conflict') await settle(tc('advisor.conflict'));
       else setAdvisorProblem(tc('advisor.failed', { message: result.message }));
+      return result?.ok === true;
     });
-  };
 
   /** Reads the session again while the setting is unknown; whether it is known now. */
   const recheckAdvisor = () =>

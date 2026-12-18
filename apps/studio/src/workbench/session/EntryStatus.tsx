@@ -226,7 +226,7 @@ function RefusalLine({
   const message = entry.detail ?? entry.refusal?.message ?? '';
   const code = entry.refusal?.code;
   const owner: CommandError['owner'] = entry.refusal?.owner;
-  const kind = refusalKind({ code, message, owner });
+  const kind = refusalKind({ ...entry.refusal, message });
   const reason = t(kind);
   return (
     <span className="flex min-w-0 flex-nowrap items-center gap-3">
@@ -246,8 +246,8 @@ function RefusalLine({
         </PopoverPopup>
       </Popover>
       <RefusalActions
+        kind={kind}
         message={message}
-        code={code}
         owner={owner}
         sessionId={sessionId}
         quiet={LINE_BUTTON}

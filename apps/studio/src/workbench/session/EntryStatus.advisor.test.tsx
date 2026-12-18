@@ -32,8 +32,12 @@ it("a refused request's meta line opens the advisor control", async () => {
     intent: 'next',
     text: 'Find why login is slow',
     state: 'refused',
-    detail: 'Advisor model model-a: sign in to OpenAI',
-    refusal: { code: 'GRAPH_INVALID', message: 'Advisor model model-a: sign in to OpenAI' },
+    detail: 'model-a: sign in to OpenAI',
+    refusal: {
+      code: 'CAPABILITY_DENIED',
+      reason: 'advisor_model',
+      message: 'model-a: sign in to OpenAI',
+    },
     createdAt: '2026-11-14T00:00:00Z',
   } as unknown as SessionEntry;
   const container = document.createElement('div');

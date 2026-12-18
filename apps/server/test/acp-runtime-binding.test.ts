@@ -643,7 +643,11 @@ it('checks external drivers and playbook constraints before spawning any agent',
   await setAdvisor('missing-pi');
   expect(await transport.prepareRun(unused)).toMatchObject({
     ready: false,
-    problems: [{ field: 'advisor' }],
+    problems: [{ field: 'advisor', reason: 'advisor_model' }],
+  });
+  expect(await transport.startRun({ ...unused, commandId: 'unavailable_advisor' })).toMatchObject({
+    runId: null,
+    receipt: { error: { reason: 'advisor_model' } },
   });
   await setAdvisor('model-a');
   expect(await transport.prepareRun(unused)).toEqual({ ready: true, problems: [] });

@@ -1,6 +1,11 @@
 import { ApiError } from '@corral/client';
 import type { DirectiveView, SessionEntry, WorkSession } from '@corral/core';
-import { createTextAttachment, emptyProjection, queuedSessionCommandId } from '@corral/core';
+import {
+  createTextAttachment,
+  emptyProjection,
+  planSessionEntryUpdate,
+  queuedSessionCommandId,
+} from '@corral/core';
 import { describe, expect, it, vi } from 'vitest';
 import { createPendingSessionCommands } from '../../../pendingCommands.ts';
 import * as queue from './queue.ts';
@@ -221,18 +226,37 @@ it.each([true, false])(
   'checks the queued model, even when its readiness is %s and the current draft is the opposite',
   async (ready) => {
     const h = deps();
+    let saved = session;
+    h.deps.services.repository.updateSessionEntry = async (id, entryId, change) => {
+      const result = planSessionEntryUpdate(saved, id, entryId, change, session.updatedAt);
+      if (result.ok) saved = result.session;
+      return result;
+    };
     const problem = {
       field: 'model',
       code: 'CAPABILITY_DENIED',
       message: 'Reconnect the queued model.',
-    };
+    } as const;
     h.deps.services.transport.prepareRun = async (request) => ({
       ready: (request.choice.modelProfile === 'model-a') === ready,
       problems: ready ? [] : [problem],
     });
     await startQueued(h.deps, entry);
     expect(h.startRun).toHaveBeenCalledTimes(ready ? 1 : 0);
-    if (!ready) expect(h.deps.setError).toHaveBeenCalledWith(problem.message);
+    expect(saved.entries).toHaveLength(1);
+    expect(saved.entries[0]).toMatchObject({
+      entryId: entry.entryId,
+      start: entry.start,
+      ...(ready
+        ? { state: 'started', runId: 'run_new' }
+        : {
+            state: 'refused',
+            runId: null,
+            detail: problem.message,
+            refusal: { code: problem.code, message: problem.message },
+          }),
+    });
+    expect(h.deps.setError).not.toHaveBeenCalled();
     expect(h.deps.commands.pending.current).toBeNull();
   },
 );

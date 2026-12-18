@@ -1755,7 +1755,10 @@ function SessionComposer({
             saving={advisorSaving}
             disabled={busy && !advisorSaving}
             problem={advisorProblem}
-            onChange={(next) => void updateAdvisor(next)}
+            onChange={async (next) => {
+              if (await updateAdvisor(next))
+                setRefusal((current) => (current?.field === 'advisor' ? null : current));
+            }}
           />
         </>
       }

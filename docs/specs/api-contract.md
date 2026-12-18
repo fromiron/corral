@@ -44,7 +44,7 @@
 | POST /projects/:projectId/playbooks/preview | 저장 범위와 기준 판, 편집한 내용, 선택적 피드백 | 변경할 상대 경로, 지침·설정 차이와 저장할 내용. 파일을 쓰지 않는다 |
 | POST /projects/:projectId/playbooks | 명령 ID, 저장 범위, 내용과 기준 판 | 생성·편집·복원한 버전. 같은 이름으로 원본을 덮지 않는다. 같은 명령의 재전송에는 처음 결과를 반환한다 |
 | POST /projects/:projectId/playbooks/trust | 명령 ID, 검토한 파일의 범위·판·해시, 신뢰 결정 번호(`decisionRevision`)와 사용 여부 | 검토한 파일 한 건을 허용하거나 철회한다. 중복 요청으로 권한을 복구하지 않는다 |
-| POST /runs/prepare | 시작 입력 | 필요한 연결·권한·작업 사본·스킬·검사와 해결 동작. 실행을 만들거나 모델을 부르거나 파일을 쓰지 않는다 |
+| POST /runs/prepare | 시작 입력 | 필요한 연결·권한·작업 사본·스킬·검사를 확인한다. 실행을 만들거나 모델을 부르거나 파일을 쓰지 않는다. 각 문제는 입력 항목 `field`와 시작 거절과 같은 `code`, `message`, 선택적 `reason`을 갖는다. [조언 모델](features/advisor.md) 문제는 준비와 시작 모두 `reason: advisor_model`로 구별한다. |
 | POST /playbooks/suggest | `SuggestPlaybook` | [지침 편집 제안](features/harness-diff.md). 선택한 모델에 지침과 피드백만 전달하고 제안 문구를 반환한다. 동일 작업 ID로 중복 호출하지 않는다 |
 | POST /playbooks/suggest/cancel | `SuggestPlaybook` | 같은 ID와 원래 입력에 대한 [중지](llm-runtime.md#request-ownership-and-transport) |
 | GET /playbooks/stats | 저장된 출처와 ID, 버전 해시 | [사용 기록](features/run-stats.md)의 최근 요청과 최종 조건, 부분 합계 여부. 메시지와 지침은 포함하지 않는다 |

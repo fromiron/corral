@@ -560,8 +560,12 @@ it('a request refused for the advisor’s model offers the advisor control on it
     request({
       state: 'refused',
       runId: null,
-      detail: 'Advisor model model-a: sign in to OpenAI',
-      refusal: { code: 'SCHEMA_INVALID', message: 'Advisor model model-a: sign in to OpenAI' },
+      detail: 'model-a: sign in to OpenAI',
+      refusal: {
+        code: 'SCHEMA_INVALID',
+        reason: 'advisor_model',
+        message: 'model-a: sign in to OpenAI',
+      },
     }),
   );
   expect(f.status()?.textContent?.startsWith(messages.Refusal.advisor)).toBe(true);

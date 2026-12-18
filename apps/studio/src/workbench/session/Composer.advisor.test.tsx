@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import type { RunSummary, WorkSession } from '@corral/core';
-import { emptyProjection } from '@corral/core';
+import { emptyProjection, refuseWorkStart } from '@corral/core';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -714,15 +714,12 @@ const said = (f: { container: HTMLElement }) =>
 it('a refused request whose message is in the conversation is not said again under the input', async () => {
   const f = await mount({
     session: { ...baseSession, advisor: { modelProfile: 'model-a' } },
-    start: async () => ({
-      runId: null,
-      receipt: {
-        commandId: 'x',
-        accepted: false,
-        error: { code: 'GRAPH_INVALID', message: 'Advisor model model-a: sign in to OpenAI' },
-      },
-      autoRoute: null,
-    }),
+    start: async () =>
+      refuseWorkStart('x', {
+        code: 'CAPABILITY_DENIED',
+        reason: 'advisor_model',
+        message: 'model-a: sign in to OpenAI',
+      }),
   });
   await f.type('Find why login is slow');
   await f.press();

@@ -1112,7 +1112,6 @@ it('two independent composers use one queued identity and a conflicting loser ca
     receipt: {
       error: { code: 'IDEMPOTENCY_CONFLICT', message: 'Already started with another choice' },
     },
-    autoRoute: null,
   } as never);
   await second.click('Start now');
   expect(second.startRun.mock.calls[0]?.[0]).toMatchObject({

@@ -7,6 +7,7 @@ import {
 } from './attachments.ts';
 import { ConversationGoalInput } from './conversation-goal.ts';
 import { AdvisorReview, AgentConfig, ExecutionPurpose, RunInput, RunLimits } from './definition.ts';
+import { CommandError } from './errors.ts';
 import { ContentHash, ExtensionUiValue, HarnessBindingRef, PermissionMode } from './harness.ts';
 import { Identifier, SchemaVersion } from './ids.ts';
 import { MeetingRunOrigin } from './meeting.ts';
@@ -309,7 +310,9 @@ export type CreateRunRequest = z.infer<typeof CreateRunRequest>;
 
 export const RunReadiness = z.strictObject({
   ready: z.boolean(),
-  problems: z.array(z.strictObject({ code: z.string(), field: z.string(), message: z.string() })),
+  problems: z.array(
+    CommandError.pick({ code: true, message: true, reason: true }).extend({ field: z.string() }),
+  ),
 });
 export type RunReadiness = z.infer<typeof RunReadiness>;
 

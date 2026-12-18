@@ -1,6 +1,6 @@
 import { fauxAssistantMessage } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
-import { newConversation, openAllProjects, requestBox } from '../workbench.ts';
+import { newConversation, openAllProjects, requestBox, selectPlaybook } from '../workbench.ts';
 import { expect, type Harness, test } from './harness.ts';
 
 async function write(page: Page, path: string, method: string, body?: unknown) {
@@ -31,6 +31,43 @@ async function openSession(page: Page, corral: Harness) {
 }
 
 test.use({ live: true, codexLogin: true, reasoningApi: true });
+
+test('Start now shows a disconnected model on the queued request and keeps the current playbook draft', async ({
+  page,
+  corral,
+}) => {
+  const sessionId = await openSession(page, corral);
+  const { revision } = await write(page, `/sessions/${sessionId}`, 'GET');
+  await write(page, `/sessions/${sessionId}`, 'PATCH', {
+    expectedRevision: revision,
+    autoStart: false,
+  });
+  const text = 'Check the saved request';
+  await write(page, `/sessions/${sessionId}/entries`, 'POST', {
+    intent: 'queue',
+    text,
+    state: 'queued',
+    start: { mode: 'live', choice: { modelProfile: 'model-gone' } },
+  });
+  await page.reload();
+  const draft = 'A different request';
+  await requestBox(page).fill(draft);
+  await selectPlaybook(page, 'Fix a bug');
+  await page.getByRole('button', { name: 'Start now', exact: true }).click();
+  const refused = page
+    .locator('[data-chat-item]')
+    .filter({ hasText: text })
+    .getByTestId('entry-status');
+  const connect = refused.getByRole('link', { name: 'Connect a model', exact: true });
+  await expect(connect).toBeVisible();
+  await page.reload();
+  await expect(connect).toBeVisible();
+  await expect(requestBox(page)).toHaveValue(draft);
+  await expect(page.getByTestId('playbook-selection')).toContainText('Fix a bug');
+  expect(corral.server.coordinator.listRuns()).toHaveLength(0);
+  expect(corral.fake?.seen.tokens).toHaveLength(0);
+  expect(corral.errors).toEqual([]);
+});
 
 for (const stop of ['cancel', 'navigate'] as const) {
   test(`${stop} after commit reconciles and cancels the run even when its response is delayed`, async ({

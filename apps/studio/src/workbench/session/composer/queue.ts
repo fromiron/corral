@@ -13,6 +13,7 @@ import {
   PreparationError,
   type Ref,
   type StartDeps,
+  type StartOutcome,
   startNext,
   waitsForSetup,
 } from './send.ts';
@@ -82,7 +83,11 @@ export async function startQueued(deps: QueueDeps, entry: SessionEntry, resend =
       // Started now, a saved request goes with its own snapshot, as the server would start it;
       // sent again after a failed run, it is a new request with today's choices.
       resend ? undefined : entry.start,
-    );
+    ).catch((failure: unknown): StartOutcome => {
+      if (resend || !(failure instanceof PreparationError)) throw failure;
+      const { field: _field, ...error } = failure.problem;
+      return { runId: null, detail: error.message, error };
+    });
     if (!resend && commandError?.code === 'IDEMPOTENCY_CONFLICT') {
       // Another tab can have a different model/history snapshot of the same queue item.
       // Its original receipt owns the outcome, including while that start is pending.

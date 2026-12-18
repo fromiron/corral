@@ -19,7 +19,7 @@ import { resolveBuiltinPlaybook } from './playbooks.ts';
 
 type StartSignal = { readonly aborted: boolean };
 type Models = Record<string, ModelProfileSnapshot>;
-type Problem = RunReadiness['problems'][number] & { code: CommandError['code'] };
+type Problem = RunReadiness['problems'][number];
 type Preparation =
   | { ok: false; field: Problem['field']; error: CommandError }
   | { ok: true; body: StartRunRequest; models?: Models; sessionHarness?: HarnessBindingRef };
@@ -186,7 +186,12 @@ export function createWorkStarter<S extends StartSignal = StartSignal>(deps: Wor
           : advisor?.modelProfile === unavailable
             ? 'advisor'
             : 'reviewer';
-      return { ok: false, field, error: prepared.error };
+      return {
+        ok: false,
+        field,
+        error:
+          field === 'advisor' ? { ...prepared.error, reason: 'advisor_model' } : prepared.error,
+      };
     }
     const models = prepared?.models;
     const planned = context.newSession?.mode;
@@ -239,8 +244,8 @@ export function createWorkStarter<S extends StartSignal = StartSignal>(deps: Wor
     if (!result.ok) return result;
     const problem = deps.preview?.(result.body, context.newSession);
     if (!problem) return result;
-    const { field, code, message } = problem;
-    return { ok: false, field, error: { code, message } };
+    const { field, ...error } = problem;
+    return { ok: false, field, error };
   }
   return {
     preflight,
@@ -252,7 +257,14 @@ export function createWorkStarter<S extends StartSignal = StartSignal>(deps: Wor
       if (result.ok) return { ready: true, problems: [] };
       return {
         ready: false,
-        problems: [{ field: result.field, code: result.error.code, message: result.error.message }],
+        problems: [
+          {
+            field: result.field,
+            code: result.error.code,
+            message: result.error.message,
+            ...(result.error.reason ? { reason: result.error.reason } : {}),
+          },
+        ],
       };
     },
     async start(

@@ -176,7 +176,15 @@ export function ComposerNotices({
           title={t('modelNotReady', { model: blockedModel })}
         />
       ) : null}
-      {refusal?.field ? (
+      {refusal?.field === 'advisor' ? (
+        <RefusalHelp
+          sessionId={sessionId}
+          message={refusal.message}
+          code={refusal.code}
+          reason="advisor_model"
+          onAdvisor={onAdvisor}
+        />
+      ) : refusal?.field ? (
         <div className="flex flex-wrap items-center gap-1.5">
           {refusal.field === 'reviewer' || refusal.field === 'model' ? (
             <ConnectModels testId="connect-required-model" title={refusal.message} />
@@ -185,11 +193,6 @@ export function ComposerNotices({
               {refusal.message}
             </p>
           )}
-          {refusal.field === 'advisor' && onAdvisor ? (
-            <Button variant="secondary" disabled={busy} onClick={onAdvisor}>
-              {tr('chooseAdvisor')}
-            </Button>
-          ) : null}
           {prepareActions}
         </div>
       ) : refusal?.recorded ? (
@@ -203,6 +206,7 @@ export function ComposerNotices({
           message={refusal.message}
           code={refusal.code}
           owner={refusal.owner}
+          reason={refusal.reason}
           network={refusal.network}
           onRetry={onRetry}
           onAdvisor={onAdvisor}

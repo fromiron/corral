@@ -7,13 +7,11 @@ import { expect, loadTools, test } from '../server/harness.ts';
 import {
   activityBar,
   activityLine,
-  lastRunSucceeded,
   newConversation,
   openActivity,
   requestBox,
-  sendPlaceStop,
-  stopConfirmation,
 } from '../workbench.ts';
+import { holdFinalReview, sessionAdvisor } from './advisor-session.ts';
 import { countVisibleLabels, createProbe, type ShiftResult, waitForStill } from './probe.ts';
 
 // An advisor's advice in the conversation (features/advisor.md 보이는 곳; composer-flow.md "튐 없는
@@ -413,23 +411,6 @@ test('advice lines change only their words, and late advice is written into the 
   expect(corral.errors).toEqual([]);
 });
 
-/** The conversation's own advisor on the session, answering on model-b. */
-async function sessionAdvisor(page: Page, sessionId: string) {
-  await page.evaluate(async (id) => {
-    const { csrfToken } = await (await fetch('/api/v1/session')).json();
-    const session = await (await fetch(`/api/v1/sessions/${id}`)).json();
-    const response = await fetch(`/api/v1/sessions/${id}`, {
-      method: 'PATCH',
-      headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
-      body: JSON.stringify({
-        advisor: { modelProfile: 'model-b' },
-        expectedRevision: session.session?.revision ?? session.revision,
-      }),
-    });
-    if (!response.ok) throw new Error(`advisor ${response.status}`);
-  }, sessionId);
-}
-
 /** An answer far longer than the screen. */
 const LONG_ANSWER = Array.from(
   { length: 60 },
@@ -512,7 +493,7 @@ test.describe('advice a role never read', () => {
     await corral.open('/projects/default');
     await newConversation(page);
     const sessionId = new URL(page.url()).pathname.split('/').at(-1) as string;
-    await sessionAdvisor(page, sessionId);
+    await sessionAdvisor(page, sessionId, 'model-b');
     const box = requestBox(page);
     await box.fill('Find why login is slow');
     await box.press('Enter');
@@ -580,38 +561,18 @@ test.describe('advice a role never read', () => {
     expect(corral.errors).toEqual([]);
   });
 
-  test('a stop during the last review ends the review, and the run is done', async ({
+  test('a stop during the last review cancels the request and keeps the answer as a partial result', async ({
     page,
     corral,
   }) => {
     test.setTimeout(180_000);
-    const last = gate();
-    const step = async (
-      context: { messages: { role: string }[] },
-      _options: unknown,
-      _state: unknown,
-      model: { id: string },
-    ) => {
-      if (model.id !== 'gpt-test-b') return fauxAssistantMessage('The login waits on the cache.');
-      if (context.messages.at(-1)?.role === 'toolResult')
-        return fauxAssistantMessage('Nothing more.');
-      // The last review hangs until it is stopped.
-      last.reach();
-      await last.opened;
-      return fauxAssistantMessage('Nothing to add.');
-    };
-    corral.fake?.setResponses(Array.from({ length: 8 }, () => step as never));
     await page.setViewportSize({ width: 1280, height: 800 });
-    await corral.open('/projects/default');
-    await newConversation(page);
-    const sessionId = new URL(page.url()).pathname.split('/').at(-1) as string;
-    await sessionAdvisor(page, sessionId);
-    const box = requestBox(page);
-    await box.fill('Find why login is slow');
-    await box.press('Enter');
-    await last.reached;
-    await expect(activityBar(page)).toHaveAttribute('data-line', 'advisor', { timeout: 30_000 });
-    await expect(activityLine(page)).toContainText('Advisor: final review');
+    const { sessionId, stop } = await holdFinalReview(
+      page,
+      corral,
+      'Find why login is slow',
+      'The login waits on the cache.',
+    );
     // The tool line says nothing of why no role takes an instruction: Send says it.
     await expect(page.getByTestId('chat-composer')).not.toContainText('No role takes instructions');
     await waitForStill(page);
@@ -619,18 +580,22 @@ test.describe('advice a role never read', () => {
     // A conversation turn: Stop asks nothing. The panel is open as the run ends;
     // nothing is written, so Stop is Send's place.
     await openActivity(page);
-    await sendPlaceStop(page).click();
-    await expect(stopConfirmation(page)).toHaveCount(0);
-    last.open();
-    await expect(lastRunSucceeded(page)).toBeVisible({ timeout: 30_000 });
+    await stop();
+    await expect(activityBar(page)).toHaveAttribute('data-run', 'cancelled', { timeout: 30_000 });
+    await expect(activityBar(page)).not.toHaveAttribute('data-live', /.*/);
     const row = page.locator('[data-chat-item]').last();
-    await expect(row.locator('[data-chat-part="head"]')).not.toContainText(/Cancelled|Stopped/);
-    await expect(row).not.toContainText(/Partial result|Run original request again/);
+    await expect(row.locator('[data-chat-part="head"]')).toContainText('Cancelled');
+    await expect(row.getByRole('list', { name: 'Partial result' })).toContainText(
+      'The login waits on the cache.',
+    );
+    await expect(row.getByRole('button', { name: 'Run original request again' })).toBeVisible();
+    expect(corral.server.coordinator.listRuns().map((run) => run.status)).toEqual(['cancelled']);
     await expect(activityLine(page)).not.toContainText(
       /unconfirmed outcome|usage was not reported/,
     );
-    // Settled (past the sidebar's grace for an ended run): the sidebar marks it done, and the
-    // composer holds no empty band where the panel's sections were.
+    await expect(
+      page.locator(`[data-session-row="${sessionId}"]`).getByRole('img', { name: 'Cancelled' }),
+    ).toBeVisible();
     const sideMark = page.locator(
       `[data-session-row="${sessionId}"] [data-session-line="state"] svg`,
     );
@@ -645,7 +610,7 @@ test.describe('advice a role never read', () => {
       return (line?.getBoundingClientRect().top ?? 0) - (card?.getBoundingClientRect().top ?? 0);
     });
     expect(band, 'settled: nothing above the line in the composer').toBeLessThanOrEqual(1);
-    await shot(page, 'stopped-review-done-1280');
+    await shot(page, 'stopped-review-cancelled-1280');
     expect(corral.errors).toEqual([]);
   });
 });
