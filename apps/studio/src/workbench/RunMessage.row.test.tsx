@@ -1852,3 +1852,11 @@ it('a tool row shows its kept output where it is, two clicks from the closed log
   expect(row?.textContent).toContain('"bytes": 12');
   expect(row?.textContent).not.toContain('result_edit_notes');
 });
+
+it('explains the request-wide investigation limit when no new investigation starts this round', async () => {
+  const projection = running();
+  projection.lastLimit = { limitKind: 'spawns', used: 2, max: 2, runSeq: 29 };
+  const f = await show(projection);
+  expect(delegationLines(f.container)).toHaveLength(0);
+  expect(f.container.textContent).toContain('This request allows up to 2 investigations.');
+});

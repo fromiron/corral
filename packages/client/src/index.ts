@@ -214,10 +214,16 @@ import {
   type ManagedHook,
   type McpServerDraft,
   PersonalPermissionSetting,
+  type PlaybookCatalog,
+  type PlaybookFile,
+  type PlaybookLocation,
+  type PlaybookPreview,
   type PlaybookRef,
   type PlaybookSnapshot,
+  type PlaybookVersionEntry,
   type PortCandidate,
   PreviewCandidateList,
+  type PreviewPlaybook,
   ProjectPermissionSetting,
   type ProjectToolConfig,
   type ProjectToolConfigRevision,
@@ -226,16 +232,22 @@ import {
   RecoverySettings,
   type RegisteredCheck,
   type RegisteredMcpServer,
+  ReviewHistory,
+  type ReviewOnce,
   type RunCommand,
   RunEvent,
   type RunReadiness,
+  type SavePlaybook,
   SessionPermissionSetting,
   type StreamFrame,
+  type SuggestPlaybook,
   TerminalStreamMessage,
   type TextAttachment,
+  type TrustPlaybook,
   type VerificationReport,
   type WorkCommand,
   WorkRequest,
+  WorkReview,
 } from '@corral/contracts';
 import type {
   CancelStartRequest,
@@ -973,6 +985,24 @@ export class HttpSseTransport implements RuntimeTransport {
     return this.http.json('/runs');
   }
 
+  async reviewHistory(requestId: string): Promise<ReviewHistory> {
+    return ReviewHistory.parse(
+      await this.http.json(`/work-requests/${encodeURIComponent(requestId)}/reviews`),
+    );
+  }
+  async reviewOnce(
+    requestId: string,
+    input: ReviewOnce,
+    signal?: AbortSignal,
+  ): Promise<WorkReview> {
+    return WorkReview.parse(
+      await this.http.json(`/work-requests/${encodeURIComponent(requestId)}/reviews`, {
+        method: 'POST',
+        body: JSON.stringify(input),
+        ...(signal ? { signal } : {}),
+      }),
+    );
+  }
   async controlWork(command: WorkCommand): Promise<Receipt> {
     const response = await this.http.request(
       `/work-requests/${encodeURIComponent(command.requestId)}/commands`,
@@ -988,6 +1018,45 @@ export class HttpSseTransport implements RuntimeTransport {
     if (response.status === 404) return null;
     if (!response.ok) throw await apiError(response);
     return WorkRequest.parse(await response.json());
+  }
+
+  playbookCatalog(projectId: string, sessionId?: string): Promise<PlaybookCatalog> {
+    const query = new URLSearchParams({ details: '1', ...(sessionId ? { sessionId } : {}) });
+    return this.http.json(`/projects/${encodeURIComponent(projectId)}/playbooks?${query}`);
+  }
+  playbookVersions(
+    projectId: string,
+    scope: PlaybookLocation['scope'],
+    id: string,
+    sessionId?: string,
+  ): Promise<PlaybookVersionEntry[]> {
+    const query = new URLSearchParams({ scope, id, ...(sessionId ? { sessionId } : {}) });
+    return this.http.json(`/projects/${encodeURIComponent(projectId)}/playbooks/versions?${query}`);
+  }
+  suggestPlaybook(input: SuggestPlaybook, signal?: AbortSignal): Promise<{ instructions: string }> {
+    return this.http.json('/playbooks/suggest', {
+      method: 'POST',
+      body: JSON.stringify(input),
+      ...(signal ? { signal } : {}),
+    });
+  }
+  previewPlaybook(projectId: string, input: PreviewPlaybook): Promise<PlaybookPreview> {
+    return this.http.json(`/projects/${encodeURIComponent(projectId)}/playbooks/preview`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+  savePlaybook(projectId: string, input: SavePlaybook): Promise<PlaybookFile> {
+    return this.http.json(`/projects/${encodeURIComponent(projectId)}/playbooks`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+  trustPlaybook(projectId: string, input: TrustPlaybook): Promise<{ recorded: true }> {
+    return this.http.json(`/projects/${encodeURIComponent(projectId)}/playbooks/trust`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
   }
 
   listPlaybooks(projectId: string, sessionId?: string): Promise<PlaybookSnapshot[]> {

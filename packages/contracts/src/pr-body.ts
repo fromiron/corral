@@ -187,6 +187,7 @@ export const PrAttemptGroupOrigin = z.enum([
   'rerun',
   'fork',
   'goal_round',
+  'request_round',
   'restart_continuation',
 ] as const satisfies readonly AttemptGroupOrigin[]);
 export const PrClaimStatus = z.enum([

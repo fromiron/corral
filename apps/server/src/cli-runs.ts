@@ -50,6 +50,9 @@ export function startCliRun(
             {
               text: brief,
               start: request.options,
+              ...(request.options.permissionMode
+                ? { permissionMode: request.options.permissionMode }
+                : {}),
               intent: 'next',
               state: 'started',
               commandId: input.commandId,
@@ -66,5 +69,5 @@ export function startCliRun(
     prepareModels: (profiles, mode) => coordinator.prepareModels(profiles, mode),
     previousStart: (id, hash, session) => coordinator.startResult(id, hash, session),
     startRun: start,
-  }).start({ ...input, sessionId });
+  }).start({ ...input, sessionId }, { newSession: { projectId: 'default', mode: 'none' } });
 }

@@ -442,7 +442,7 @@
     "apps/studio/src/commands.ts": 8,
     "apps/studio/src/csp.ts": 2,
     "apps/studio/src/demo-protocol.ts": 1,
-    "apps/studio/src/demo.worker.ts": 7,
+    "apps/studio/src/demo.worker.ts": 6,
     "apps/studio/src/demo/script.ts": 11,
     "apps/studio/src/demo/workspace.ts": 16,
     "apps/studio/src/demo/workspaces-client.ts": 6,

@@ -98,6 +98,7 @@ async function mount(
     choice?: WorkSession['choice'];
     profiles?: ProfileInfo[] | null;
     page?: boolean;
+    getWorkRequest?: (id: string) => Promise<unknown>;
     onSessionChange?: () => void | Promise<void>;
   } = {},
 ) {
@@ -199,6 +200,7 @@ async function mount(
       sendCommand,
       listRuns,
       getSnapshot,
+      getWorkRequest: options.getWorkRequest,
     },
     workspaces: {
       feedbackText,
@@ -597,4 +599,63 @@ it('keeps draft comments unsent when the selected playbook can no longer be prep
   expect(view.recordFeedback).not.toHaveBeenCalled();
   expect(view.comments()[0]?.state).toBe('draft');
   expect(view.container.textContent).toContain('The playbook changed.');
+});
+
+it('previews the saved checks, review, approval and limit from the request behind a revision before sending', async () => {
+  fixture.catalog = messages;
+  const lookup = Promise.withResolvers<unknown>();
+  const view = await mount({
+    playbook: selected,
+    getWorkRequest: async (id) => (id === 'original' ? lookup.promise : null),
+  });
+  const latest = {
+    ...run('revision'),
+    requestId: 'original',
+    round: 2,
+    work: { phase: 'completed' as const, revision: 6, paused: false },
+  };
+  await view.render([latest]);
+  const send = [...view.container.querySelectorAll('button')].find(
+    (node) => node.textContent === messages.Review.sendReview,
+  );
+  expect(send?.disabled).toBe(true);
+  const saved = {
+    ...builtinChoices[1]!,
+    scope: 'project' as const,
+    content: {
+      ...builtinChoices[1]!.content,
+      name: 'Local checks',
+      checkIds: ['check-tax'],
+      independentReview: true,
+      userApproval: true,
+      maxContinuations: 2,
+    },
+  };
+  const options = {
+    choice: { modelProfile: 'chosen-model' },
+    playbook: selectionOf(saved),
+    reviewer: { modelProfile: 'judge-model' },
+  };
+  await act(async () => lookup.resolve({ playbook: saved, options }));
+  for (const text of ['Local checks', 'check-tax', 'judge-model', messages.Playbooks.approval, '2'])
+    expect(view.container.textContent).toContain(text);
+  await view.clickSend();
+  expect(view.startRun.mock.calls[0]?.[0]).toMatchObject({
+    ...options,
+    conversation: { throughRunId: 'revision' },
+  });
+});
+
+it('does not start another request while the finished run is waiting for result adoption', async () => {
+  const view = await mount();
+  await view.render([
+    { ...run('latest'), work: { phase: 'awaiting_approval', revision: 5, paused: false } },
+  ]);
+  const send = [...view.container.querySelectorAll('button')].find(
+    (node) => node.textContent === 'Review.sendReview',
+  );
+  expect(send?.disabled).toBe(true);
+  await act(async () => send?.click());
+  expect(view.startRun).not.toHaveBeenCalled();
+  expect(view.recordFeedback).not.toHaveBeenCalled();
 });

@@ -62,7 +62,8 @@ export function DelegationLines({
   );
   const { canOpen, focus, message } = useContext(DelegationConversation);
   const delegations = runDelegations(projection);
-  if (!delegations.length) return null;
+  const limit = projection.lastLimit?.limitKind === 'spawns' ? projection.lastLimit : null;
+  if (!delegations.length && !limit) return null;
   const leadTask = projection.executions[projection.executionOrder[0] ?? '']?.taskId;
   const shown = delegations.filter(
     (delegation, index) =>
@@ -223,6 +224,11 @@ export function DelegationLines({
           </li>
         );
       })}
+      {limit ? (
+        <li className="text-caption text-warning">
+          {t('investigationLimit', { count: limit.max })}
+        </li>
+      ) : null}
       {rest > 0 ? (
         <li data-chat-part="delegation-more" className="flex min-w-0">
           <Link

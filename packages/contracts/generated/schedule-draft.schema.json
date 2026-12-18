@@ -391,6 +391,10 @@
                         "draft"
                       ]
                     },
+                    "source": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
                     "id": {
                       "type": "string",
                       "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
@@ -435,12 +439,14 @@
                     "name": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 120
+                      "maxLength": 120,
+                      "pattern": "^[^\\0\\r\\n]*$"
                     },
                     "instructions": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 20000
+                      "maxLength": 20000,
+                      "pattern": "^[^\\0]*$"
                     },
                     "skills": {
                       "maxItems": 64,

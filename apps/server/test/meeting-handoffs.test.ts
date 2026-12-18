@@ -87,14 +87,16 @@ async function setup(path = ':memory:') {
     outcome: 'started' as const,
     roundId: 'round_1',
   }));
-  const deps = {
+  const deps: MeetingHandoffDeps = {
     clock,
     start,
     previous: (id: string) => starts.get(id) ?? null,
     activeRun,
     cancelStart,
     discuss,
-    runResult: () => ({
+    runResult: (runId) => ({
+      runId,
+      phase: 'completed',
       status: 'succeeded' as const,
       artifactVersionId: 'version_1',
       text: 'The report.',
@@ -311,6 +313,35 @@ it('reads never start a round and explicit rediscussion pins the terminal result
     }),
   );
   expect(receipt.result?.artifactVersionId).toBe('version_1');
+});
+
+it('discusses the last revision while preserving the handoff start identity', async () => {
+  const f = await setup();
+  await f.service.send(f.source.sessionId, f.request);
+  f.deps.runResult = () => ({
+    runId: 'run_2',
+    phase: 'needs_revision',
+    status: 'succeeded',
+    artifactVersionId: 'version_2',
+    text: 'Latest report.',
+  });
+  const receipt = f.service.receipt(f.source.sessionId, f.request.commandId);
+  expect(receipt).toMatchObject({
+    runId: 'run_1',
+    result: { runId: 'run_2', phase: 'needs_revision', artifactVersionId: 'version_2' },
+  });
+  await f.service.rediscuss(f.source.sessionId, f.request.commandId, {
+    commandId: 'new_round',
+    mode: 'mock',
+  });
+  expect(f.discuss).toHaveBeenCalledWith(
+    f.source.sessionId,
+    expect.objectContaining({
+      text: expect.stringMatching(
+        /Run: run_2[\s\S]*needs_revision[\s\S]*version_2[\s\S]*Latest report/,
+      ),
+    }),
+  );
 });
 
 it('explicitly launches a draft once using its pinned request and original entry', async () => {

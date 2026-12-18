@@ -17,10 +17,13 @@ import {
   sessionRunMode,
 } from '../../workbench/modelChoice.ts';
 import { useSettingsNavigation } from '../../workbench/navigation.ts';
-import { usePlaybookText } from '../../workbench/playbook.ts';
+import { PlaybookConditions } from '../../workbench/PlaybookConditions.tsx';
+import { selectedBook, usePlaybookText } from '../../workbench/playbook.ts';
 import { CommentBody } from '../../workbench/ReviewCommentForm.tsx';
+import { useReading } from '../../workbench/reading.ts';
 import { rangeChanged, sideText } from '../../workbench/reviewComments.ts';
 import { entryStart } from '../../workbench/session/composer/send.ts';
+import { pendingWork } from '../../workbench/session/WorkResponse.tsx';
 import { useModelProfiles } from '../../workbench/useModels.ts';
 
 const semibold = { fontVariationSettings: fontWeights.semibold };
@@ -169,12 +172,32 @@ export function CommentsPanel({
       : target;
   const steerTo = targets.find((x) => x.id === destination);
   const books = usePlaybookText();
+  const tb = useTranslations('Playbooks');
+  const [attempt, retryRead] = useState(0);
+  const waiting = !steering && !pending && runs.some(pendingWork);
   const throughRunId = runs.find((run) => TERMINAL_RUN_STATUSES.has(run.status))?.runId;
   const source = session.entries.find(
     (entry) => entry.intent !== 'steer' && entry.runId === (sourceRunId ?? throughRunId),
   )?.start;
-  const original = pending?.request ?? source;
+  const reviewed = runs.find((run) => run.runId === (sourceRunId ?? throughRunId));
+  const lookup =
+    !steering &&
+    !pending &&
+    !waiting &&
+    runsReady &&
+    drafts.length &&
+    reviewed &&
+    (reviewed.work || reviewed.round > 1 || reviewed.playbook)
+      ? reviewed.requestId
+      : undefined;
+  const detail = useReading(lookup ?? '', String(attempt), () =>
+    lookup ? services.transport.getWorkRequest(lookup) : Promise.resolve(null),
+  );
+  const absent = !!lookup && (detail.state !== 'ready' || !detail.value);
+  const original = pending?.request ?? detail.value?.options ?? source;
   const playbook = original ? original.playbook : session.playbook;
+  const book = detail.value?.playbook ?? (playbook && selectedBook(playbook));
+  const reviewer = original?.reviewer ?? (!original ? session.playbook?.reviewer : undefined);
   const choice = original?.choice ?? modelChoiceFor(session.choice, profiles);
   const modelName =
     choice.externalAgent?.agentId ??
@@ -183,7 +206,8 @@ export function CommentsPanel({
   const mode = sessionRunMode(services.mode, services.live);
   const modelBlocked = !pending && !active && modelNotReady(choice, profiles, mode);
   const reasoningBlocked = !pending && !active && reasoningUnsupported(choice, profiles, mode);
-  const startBlocked = modelBlocked || reasoningBlocked || (!pending && !runsReady);
+  const startBlocked =
+    waiting || absent || modelBlocked || reasoningBlocked || (!pending && !runsReady);
 
   const send = async () => {
     if (!workspaces || busy || startBlocked || (!pending && drafts.length === 0)) return;
@@ -335,10 +359,31 @@ export function CommentsPanel({
               </li>
             ))}
           </ul>
-          {!steering && runsReady ? (
-            <p className="m-0 text-caption text-muted-foreground wrap-anywhere">
-              {t('sendNext')} · {modelName} · {playbook ? books.label(playbook) : books.title(null)}
+          {waiting ? (
+            <p role="status" className="m-0 text-caption text-muted-foreground">
+              {t('waitForResult')}
             </p>
+          ) : absent ? (
+            <div role="status" className="text-caption text-muted-foreground">
+              {detail.state === 'loading' ? (
+                widgets('runLoading')
+              ) : (
+                <>
+                  {t('originalUnavailable')}{' '}
+                  <Button variant="tertiary" onClick={() => retryRead((value) => value + 1)}>
+                    {tb('retry')}
+                  </Button>
+                </>
+              )}
+            </div>
+          ) : !steering && runsReady ? (
+            <div className="text-caption text-muted-foreground wrap-anywhere">
+              {t('sendNext')} · {modelName} ·{' '}
+              {book ? books.title(book) : playbook ? books.label(playbook) : books.title(null)}
+              {book ? (
+                <PlaybookConditions book={book} reviewer={reviewer} profiles={profiles} />
+              ) : null}
+            </div>
           ) : null}
           {destinations.length > 1 ? (
             <Select

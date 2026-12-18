@@ -157,6 +157,7 @@ export function RunMessage({
   artifactMetadataVersion,
   runLine,
   endActions,
+  playbookAction,
   listedPresence,
   readSkillBody,
   changesBelow = false,
@@ -172,6 +173,7 @@ export function RunMessage({
   runLine?: ReactNode;
   /** What the person can do next when the turn did not finish: retry, restore. */
   endActions?: ReactNode;
+  playbookAction?: ReactNode;
   /**
    * The run's state as the run list has it: said to assistive tech in the state's place while
    * the record is read, as the head line says it once it is.
@@ -894,6 +896,7 @@ export function RunMessage({
                 <ResultActions
                   projection={projection}
                   result={tailResult}
+                  playbookAction={playbookAction}
                   text={textOf(tailResult)}
                   readable={
                     bodyMetadataCurrent &&
@@ -904,6 +907,7 @@ export function RunMessage({
               ) : kept !== null ? (
                 <TurnActions>
                   <CopyTextButton text={kept} />
+                  {playbookAction}
                   {sessionId &&
                   preservedTurn?.artifactVersionId &&
                   preservedTurn.answer === kept ? (
@@ -917,6 +921,8 @@ export function RunMessage({
                     />
                   ) : null}
                 </TurnActions>
+              ) : playbookAction ? (
+                <TurnActions>{playbookAction}</TurnActions>
               ) : null}
               {unread.length ? (
                 // Written into the tail's own line, after what it held: an ended row keeps its
@@ -1265,6 +1271,7 @@ function resultLink(projection: RunProjection, sessionId: string | null) {
 
 /** A result's icon actions: copy its text, open it in the results. */
 function ResultActions({
+  playbookAction,
   projection,
   result,
   text,
@@ -1272,6 +1279,7 @@ function ResultActions({
   sessionId,
 }: {
   projection: RunProjection;
+  playbookAction?: ReactNode;
   result: ResultItem;
   text: string | undefined;
   readable: boolean;
@@ -1283,6 +1291,7 @@ function ResultActions({
   return (
     <TurnActions>
       {text !== undefined ? <CopyTextButton text={text} /> : null}
+      {playbookAction}
       {sessionId &&
       TERMINAL_RUN_STATUSES.has(projection.status) &&
       projection.output?.artifactVersionIds.includes(result.artifactVersionId) ? (

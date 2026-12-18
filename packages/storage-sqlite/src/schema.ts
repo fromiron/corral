@@ -681,6 +681,34 @@ CREATE TABLE shared_config_pins (
   FOREIGN KEY(project_id,version_hash) REFERENCES shared_config_trust(project_id,version_hash) ON DELETE CASCADE
 ) STRICT;
 
+CREATE TABLE playbook_versions (
+  scope_key TEXT NOT NULL,
+  id TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  file_hash TEXT NOT NULL,
+  content_hash TEXT NOT NULL,
+  snapshot_json TEXT NOT NULL CHECK(json_valid(snapshot_json)),
+  PRIMARY KEY(scope_key,id,revision)
+) STRICT;
+
+CREATE INDEX playbook_content ON playbook_versions(scope_key,id,content_hash);
+
+CREATE TABLE playbook_trust (
+  scope_key TEXT NOT NULL,
+  id TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  PRIMARY KEY(scope_key,id),
+  FOREIGN KEY(scope_key,id,revision) REFERENCES playbook_versions(scope_key,id,revision)
+) STRICT;
+
+CREATE TABLE playbook_receipts (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  command_id TEXT NOT NULL,
+  input_hash TEXT NOT NULL,
+  result_json TEXT NOT NULL CHECK(json_valid(result_json)),
+  PRIMARY KEY(project_id,command_id)
+) STRICT;
+
 CREATE TABLE harness_proposals (
   session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
   proposal_id TEXT NOT NULL,

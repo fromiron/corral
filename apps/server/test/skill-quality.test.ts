@@ -149,6 +149,7 @@ it('a failed evidence callback cancels its owned run', async () => {
       'mock',
       {
         signal: new AbortController().signal,
+        waitForChange: () => Promise.resolve(),
         onStart(runId) {
           id = runId;
           throw new Error('evidence write failed');

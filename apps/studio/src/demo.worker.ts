@@ -1,10 +1,6 @@
 import './csp.ts';
 import { ApiError } from '@corral/client';
-import {
-  type CreateRunRequest,
-  type StartRunRequest,
-  TERMINAL_RUN_STATUSES,
-} from '@corral/contracts';
+import type { CreateRunRequest, StartRunRequest } from '@corral/contracts';
 import {
   Coordinator,
   createWorkStarter,
@@ -15,7 +11,7 @@ import {
 } from '@corral/core';
 import { ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { createDemoReply, DEMO_TURNS, demoPlansFor, publishDemoPlan } from './demo/script.ts';
-import { DemoWorkspace } from './demo/workspace.ts';
+import { DemoWorkspace, loginFix } from './demo/workspace.ts';
 import {
   DEMO_WORKSPACE_METHODS,
   type DemoMessage,
@@ -30,6 +26,11 @@ const files = new DemoWorkspace(store);
 const coordinator = new Coordinator({
   store,
   files,
+  harnesses: {
+    resolve: () => null,
+    projectChecks: (sessionId, ids) => files.projectChecks(sessionId, ids),
+  },
+  workChecks: (projection, tree) => files.workChecks(projection.runId, tree),
   clock: { nowIso: () => new Date().toISOString(), monotonicMs: () => performance.now() },
   // A namespace per page load: demo runs vanish on reload, and a session saved in this
   // browser must not mistake a new run for an old one with the same number.
@@ -43,7 +44,20 @@ const coordinator = new Coordinator({
   agents: new ScriptedAgentAdapter({
     turns: DEMO_TURNS,
     simulated: true,
-    reply: createDemoReply(),
+    reply: createDemoReply((input) => {
+      if (
+        input.purpose !== 'main' ||
+        !store.getRun(input.runId)?.snapshot.checks?.checkIds.includes('demo-login')
+      )
+        return;
+      if (input.round === 1)
+        return files.korean
+          ? '로그아웃 직후 로그인하면 이전 세션을 다시 사용합니다. 예제에서 이 동작을 재현했습니다.'
+          : 'Signing in after logout reused the previous session. I reproduced this in the example.';
+      return files.korean
+        ? '로그아웃할 때 이전 세션을 지우도록 `src/logout.ts`를 수정했습니다.'
+        : 'Cleared the previous session on logout in `src/logout.ts`.';
+    }),
     // The demo writes answers and versions read into its replies (demo/script.ts).
     appendNotes: false,
     beforeReply: () => {
@@ -51,6 +65,13 @@ const coordinator = new Coordinator({
     },
     // A multi-step request publishes a real checklist; a short reply returns null and stays plan-free.
     script: async (input, host) => {
+      if (
+        input.purpose === 'main' &&
+        input.round === 2 &&
+        store.getRun(input.runId)?.snapshot.checks?.checkIds.includes('demo-login')
+      ) {
+        await host.invokeTool({ name: 'write_file', args: loginFix });
+      }
       if (demoPlansFor(input)) {
         await publishDemoPlan(input, host, undefined, delayMs);
       }
@@ -71,25 +92,8 @@ const starter = createWorkStarter({
 const subscriptions = new Map<number, () => void>();
 const send = (message: DemoResponse) => self.postMessage(message);
 
-/** A run in a session with a working copy gets start and end snapshots, as on the server. */
 async function startRun(input: CreateRunRequest | StartRunRequest, context?: WorkStartContext) {
-  const sessionId = input.sessionId;
-  const startTree = files.runStarting(sessionId);
-  const result =
-    'main' in input ? await transport.startRun(input) : await starter.start(input, context);
-  if (result.runId && startTree && sessionId) {
-    const runId = result.runId;
-    files.runStarted(runId, sessionId, startTree);
-    const stop = transport.subscribe(runId, 0, {
-      onEvent: (event) => {
-        if (event.type === 'run.state_changed' && TERMINAL_RUN_STATUSES.has(event.payload.to)) {
-          files.runEnded(runId);
-          queueMicrotask(stop);
-        }
-      },
-    });
-  }
-  return result;
+  return 'main' in input ? transport.startRun(input) : starter.start(input, context);
 }
 
 function request(message: DemoRequest): Promise<unknown> {
@@ -128,6 +132,7 @@ function request(message: DemoRequest): Promise<unknown> {
 self.addEventListener('message', (event: MessageEvent<DemoMessage>) => {
   const message = event.data;
   if (message.type === 'configure') {
+    files.korean = message.korean;
     if (Number.isFinite(message.delayMs) && message.delayMs >= 0 && message.delayMs <= 60_000) {
       delayMs = message.delayMs;
     }

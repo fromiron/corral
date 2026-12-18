@@ -5,7 +5,7 @@ import {
   Identifier,
   ModelChoice,
   type PermissionMode,
-  type PlaybookSelection,
+  type PlaybookPreference,
   type RunReference,
 } from '@corral/contracts';
 import { sha256Hex } from '@corral/core';
@@ -74,7 +74,7 @@ export function CompareLaunch({
   prompt: string;
   references: RunReference[];
   unresolved: boolean;
-  playbook?: PlaybookSelection | undefined;
+  playbook?: PlaybookPreference | undefined;
   profiles: ProfileInfo[] | null;
   preferred: string;
   permissionMode: PermissionMode | undefined;
@@ -111,13 +111,15 @@ export function CompareLaunch({
   const recoveryKey = workspaceId
     ? `corral:compare-recovery:v2:${encodeURIComponent(workspaceId)}:${encodeURIComponent(sessionId)}`
     : undefined;
+  const { reviewer, ...book } = playbook ?? {};
   const requestFor = (selection: ComparisonSelection) => ({
     prompt,
     ...selection,
     mode: 'live' as const,
     ...(permissionMode ? { permissionMode } : {}),
     ...(references.length ? { references } : {}),
-    ...(playbook ? { playbook } : {}),
+    ...('kind' in book ? { playbook: book } : {}),
+    ...(reviewer ? { reviewer } : {}),
   });
   const digestFor = (selection: ComparisonSelection) =>
     sha256Hex(canonicalJson(requestFor(selection)));

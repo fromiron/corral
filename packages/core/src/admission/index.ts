@@ -82,6 +82,7 @@ export interface ToolGateView extends ModelGateView {
   /** Only the owning batch may exclude its open effect when rechecking the next item. */
   currentEffectId?: string;
   reservedSpawns?: number;
+  priorInvestigations?: number;
   pendingChildContinuation?: boolean;
   /** the Coordinator itself publishes a plain-text answer for this execution. */
   hostAnswer?: boolean;
@@ -814,6 +815,14 @@ const agentAllowlist: Gate<ToolGateView> = {
   },
 };
 
+export function investigationCount(projection: RunProjection) {
+  return new Set(
+    Object.values(projection.executions)
+      .filter((item) => item.parentExecutionId !== null)
+      .map((item) => item.taskId),
+  ).size;
+}
+
 /** Run-wide and installation limits on what a call may start or write. */
 const limits: Gate<ToolGateView> = {
   id: 'limits',
@@ -822,9 +831,7 @@ const limits: Gate<ToolGateView> = {
     const { input, proposal, projection: p, limits, policy } = view;
     const { args } = proposal;
     const capacity = (count: number): GateDecision => {
-      const spawned = Object.values(p.executions).filter(
-        (e) => e.parentExecutionId !== null,
-      ).length;
+      const spawned = (view.priorInvestigations ?? 0) + investigationCount(p);
       const live = Object.values(p.executions).filter(
         (e) => !TERMINAL_EXECUTION_STATUSES.has(e.status),
       ).length;

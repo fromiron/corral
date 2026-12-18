@@ -25,7 +25,7 @@
 
 ## 계약
 
-- `ScheduleDraft`는 `{title,projectId,destination?,timezone,rule,request}`이다. 대상은 `{kind:'new',target:'worktree'|'direct'}` 또는 `{kind:'existing',sessionId}`다. 생략하면 새 작업 사본이다. 요청은 `{brief,choice,mode,taskScope?,verificationScope?,references?,playbook?}`다. 권한 방식과 허용·신뢰 결정은 저장할 수 없다.
+- `ScheduleDraft`는 `{title,projectId,destination?,timezone,rule,request}`이다. 대상은 `{kind:'new',target:'worktree'|'direct'}` 또는 `{kind:'existing',sessionId}`다. 생략하면 새 작업 사본이다. 요청은 `{brief,choice,mode,taskScope?,verificationScope?,references?,playbook?,reviewer?}`다. 권한 방식과 허용·신뢰 결정은 저장할 수 없다.
 - `rule`은 `{kind:'once',at}`, `{kind:'interval',everyMs}`(최소 60,000), `{kind:'daily',time}`, `{kind:'weekly',time,weekdays}`다. 고정 시각은 IANA 시간대의 HH:MM, 일요일은 0이다. 존재하지 않는 현지 시각은 건너뛰고 반복되는 시각은 첫 번째만 쓴다. 일시정지하면 다음 시각은 null이고 재개하면 현재 시각 이후부터 계산한다.
 - 서버가 늦게 깨어나면 고정 시각은 가장 최근 예약 시각부터 10분 이내에 한 번 실행한다. 오래된 구간은 첫 시각 `dueAt`과 마지막 시각 `missedThrough`를 담은 `missed_window` 한 건으로 남긴다. 일회성이나 간격 예약은 미처리 회차를 한 번만 실행한다. 다음 간격은 실제 발화 시각부터 센다.
 - `GET /api/v1/schedules`는 `{schedules}`, `POST /api/v1/schedules`는 초안을 받아 새 예약을 반환한다. `PUT /api/v1/schedules/:id`는 `{expectedRevision,draft}`, `POST .../:id/pause`와 `POST .../:id/resume`은 `{expectedRevision}`을 받아 갱신한 예약을 반환한다. `DELETE .../:id`는 같은 판 확인 뒤 204다. 삭제한 예약의 회차 기록과 이미 시작한 Run은 보존한다.

@@ -8,8 +8,8 @@ export function sha256Hex(text: string): string {
   return bytesToHex(sha256(utf8ToBytes(text)));
 }
 
-export function playbookRef({ id, scope, hash }: PlaybookSnapshot): PlaybookRef {
-  return { id, scope, hash };
+export function playbookRef({ id, scope, hash, source }: PlaybookRef): PlaybookRef {
+  return { id, scope, hash, ...(source ? { source } : {}) };
 }
 
 export function matchesPlaybookSelection(

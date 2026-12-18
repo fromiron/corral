@@ -4,6 +4,7 @@ import {
   type GoalAssessment,
   type GoalStopReason,
   type IdFactory,
+  type ModelProfileSnapshot,
   type Receipt,
   ReviewSubmission,
   TERMINAL_RUN_STATUSES,
@@ -12,10 +13,11 @@ import {
   type WorkCommand,
   type WorkRequest,
   type WorkReview,
+  type WorkTarget,
 } from '@corral/contracts';
 import type { ConversationGoals, GoalRoundUsage } from './conversation-goal.ts';
 import { sha256Hex } from './definition-hash.ts';
-import type { RunStore } from './store/run-store.ts';
+import type { RunSnapshot, RunStore } from './store/run-store.ts';
 import { usageTotals } from './usage.ts';
 
 interface GoalResult {
@@ -35,6 +37,69 @@ interface ReviewResult {
   reason?: string;
   inputTokens?: number | null;
   outputTokens?: number | null;
+}
+
+export function reviewAttempt(
+  attemptId: string,
+  target: WorkTarget,
+  criteriaVersionId: string,
+  snapshot: RunSnapshot,
+  reviewer: ModelProfileSnapshot,
+): WorkReview {
+  const main = snapshot.main;
+  const writer = snapshot.models[main.modelProfile];
+  return {
+    attemptId,
+    target,
+    criteriaVersionId,
+    modelProfile: reviewer.profile,
+    status: 'running',
+    ...(reviewer.provider ? { provider: reviewer.provider } : {}),
+    ...(reviewer.modelId ? { modelId: reviewer.modelId } : {}),
+    ...(writer && !main.externalAgentId
+      ? {
+          sameModel:
+            writer.modelId && reviewer.modelId
+              ? writer.provider === reviewer.provider && writer.modelId === reviewer.modelId
+              : main.modelProfile === reviewer.profile,
+        }
+      : {}),
+  };
+}
+
+export function reviewRecord(
+  now: WorkRequest,
+  attempt: WorkReview,
+  result: ReviewResult,
+): WorkReview {
+  const parsed = ReviewSubmission.safeParse(result.raw);
+  const refs = new Set(result.evidenceIds);
+  const review = parsed.data;
+  const version = attempt.target;
+  const valid =
+    review &&
+    review.attemptId === attempt.attemptId &&
+    review.artifactVersionId === version.artifactVersionId &&
+    review.criteriaVersionId === attempt.criteriaVersionId &&
+    now.currentRunId === version.runId &&
+    now.target?.artifactVersionId === version.artifactVersionId &&
+    (review.verdict === 'inconclusive' || review.evidenceRefs.length > 0) &&
+    (review.verdict !== 'revise' || review.findings.length > 0) &&
+    (review.verdict !== 'pass' || !review.findings.length) &&
+    review.evidenceRefs.every((ref) => refs.has(ref)) &&
+    review.findings.every(
+      (f) =>
+        f.criterion <= (result.criteriaCount ?? 0) && f.evidenceRefs.every((ref) => refs.has(ref)),
+    );
+  const reason = result.reason ?? (valid ? null : 'invalid_review');
+  return {
+    ...attempt,
+    inputTokens: result.inputTokens ?? null,
+    outputTokens: result.outputTokens ?? null,
+    status: result.reason ? 'unavailable' : valid ? 'submitted' : 'invalid',
+    ...(reason ? { reason } : {}),
+    ...(valid ? { submission: review } : {}),
+  };
 }
 
 export interface CompletionDeps {
@@ -85,8 +150,6 @@ export class WorkCompletion {
       const criteriaVersionId = run.projection.currentCriteriaVersionId;
       const choice = work.options.reviewer ?? work.options.choice;
       const reviewer = run.snapshot.models[choice.modelProfile];
-      const main = run.snapshot.main;
-      const writer = run.snapshot.models[main.modelProfile];
       if (
         !work.target ||
         !criteriaVersionId ||
@@ -97,23 +160,13 @@ export class WorkCompletion {
         this.closeGoal(work, 'work_failed', 'review_unavailable');
         return { ...work, phase: 'unverified', reason: 'review_unavailable' };
       }
-      const attempt: WorkReview = {
-        attemptId: this.deps.ids.next('review'),
-        target: work.target,
+      const attempt = reviewAttempt(
+        this.deps.ids.next('review'),
+        work.target,
         criteriaVersionId,
-        modelProfile: choice.modelProfile,
-        status: 'running',
-        ...(reviewer.provider ? { provider: reviewer.provider } : {}),
-        ...(reviewer.modelId ? { modelId: reviewer.modelId } : {}),
-        ...(writer && !main.externalAgentId
-          ? {
-              sameModel:
-                writer.modelId && reviewer.modelId
-                  ? writer.provider === reviewer.provider && writer.modelId === reviewer.modelId
-                  : main.modelProfile === choice.modelProfile,
-            }
-          : {}),
-      };
+        run.snapshot,
+        reviewer,
+      );
       return { ...work, phase: 'reviewing', reviews: [...(work.reviews ?? []), attempt] };
     }
     return this.afterReview(work);
@@ -234,42 +287,15 @@ export class WorkCompletion {
       return this.unavailable(work, 'review_unavailable');
     const operation = this.deps.review(work, attempt);
     this.runOperation(work, operation, (now, result) => {
-      const parsed = ReviewSubmission.safeParse(result.raw);
-      const refs = new Set(result.evidenceIds);
-      const review = parsed.data;
-      const version = attempt.target;
-      const valid =
-        review &&
-        review.attemptId === attempt.attemptId &&
-        review.artifactVersionId === version.artifactVersionId &&
-        review.criteriaVersionId === attempt.criteriaVersionId &&
-        now.currentRunId === version.runId &&
-        now.target?.artifactVersionId === version.artifactVersionId &&
-        (review.verdict === 'inconclusive' || review.evidenceRefs.length > 0) &&
-        (review.verdict !== 'revise' || review.findings.length > 0) &&
-        (review.verdict !== 'pass' || !review.findings.length) &&
-        review.evidenceRefs.every((ref) => refs.has(ref)) &&
-        review.findings.every(
-          (f) =>
-            f.criterion <= (result.criteriaCount ?? 0) &&
-            f.evidenceRefs.every((ref) => refs.has(ref)),
-        );
-      const reason = result.reason ?? (valid ? null : 'invalid_review');
-      const record: WorkReview = {
-        ...attempt,
-        inputTokens: result.inputTokens ?? null,
-        outputTokens: result.outputTokens ?? null,
-        status: result.reason ? 'unavailable' : valid ? 'submitted' : 'invalid',
-        ...(reason ? { reason } : {}),
-        ...(valid ? { submission: review } : {}),
-      };
+      const record = reviewRecord(now, attempt, result);
+      const { reason, submission: review } = record;
       if (now.phase === 'stopping') {
         record.status = 'cancelled';
         record.reason = 'user';
         return { ...now, reviews: [...now.reviews!.slice(0, -1), record] };
       }
       const next = { ...now, reviews: [...now.reviews!.slice(0, -1), record] };
-      if (!valid || reason || review.verdict === 'inconclusive') {
+      if (!review || reason || review.verdict === 'inconclusive') {
         this.closeGoal(now, 'work_failed', reason ?? 'inconclusive');
         return { ...next, phase: 'unverified', reason: reason ?? 'inconclusive' };
       }
@@ -287,7 +313,22 @@ export class WorkCompletion {
   private judge(work: WorkRequest) {
     const operation = this.deps.judge?.(work);
     if (!operation) return this.unavailable(work, 'judgement_unavailable');
-    this.runOperation(work, operation, (now, { assessment, usage, cause }) => {
+    this.runOperation(work, operation, (workInProgress, { assessment, usage, cause }) => {
+      const now: WorkRequest = {
+        ...workInProgress,
+        judgements: [
+          ...(workInProgress.judgements ?? []),
+          {
+            runId: workInProgress.currentRunId,
+            verdict:
+              workInProgress.phase === 'stopping'
+                ? 'undetermined'
+                : (assessment?.verdict ?? 'undetermined'),
+            ...usage.judge,
+          },
+        ],
+      };
+      if (now.phase === 'stopping') return now;
       const unknown = !assessment || assessment.verdict === 'undetermined';
       const next: WorkRequest = unknown
         ? { ...now, phase: 'unverified', reason: cause ?? 'judgement_unavailable' }
@@ -332,7 +373,7 @@ export class WorkCompletion {
         if (now.phase === 'stopping' || !outcome.ok) {
           this.closeGoal(now, 'stopped', 'user');
           const stopped =
-            outcome.ok && work.phase === 'reviewing'
+            outcome.ok && (work.phase === 'reviewing' || work.phase === 'judging')
               ? settle(now, outcome.value)
               : this.closeReview(now, 'cancelled', 'user');
           next = { ...stopped, phase: 'cancelled' };

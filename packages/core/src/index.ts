@@ -45,7 +45,7 @@ export {
   ToolTerminationUnconfirmed,
 } from './coordinator.ts';
 export { isSecretName } from './credential-file.ts';
-export { reviewCriteriaHash, sha256Hex, specHash } from './definition-hash.ts';
+export { playbookRef, reviewCriteriaHash, sha256Hex, specHash } from './definition-hash.ts';
 export * from './directive-carry.ts';
 export * from './evaluation.ts';
 export * from './execution.ts';
@@ -124,4 +124,5 @@ export {
 export * from './transport.ts';
 export * from './usage.ts';
 export * from './usage-limit-resend.ts';
+export { reviewAttempt, reviewRecord } from './work-completion.ts';
 export * from './work-start.ts';

@@ -16,7 +16,9 @@ export type DemoReply = (
   notes: readonly string[],
 ) => string;
 
-export function createDemoReply(): DemoReply {
+export function createDemoReply(
+  example?: (input: AgentStartInput) => string | undefined,
+): DemoReply {
   // Directives already delivered to each execution stay in its later requests' context.
   const delivered = new Map<string, DeliveredDirective[]>();
   return (turn, input, permit) => {
@@ -26,7 +28,7 @@ export function createDemoReply(): DemoReply {
     // A responder answers in its one request (ScriptedAgentAdapter); others use DEMO_TURNS.
     const last = input.assignment.kind === 'question' ? 1 : DEMO_TURNS;
     const header = `> Simulated ${input.agent.name} reply, request ${turn} of ${last}. No model was called.`;
-    const body = turn < last ? progress(input) : final(input);
+    const body = turn < last ? progress(input) : (example?.(input) ?? final(input));
     return [header, instructions(directives), body].filter(Boolean).join('\n\n');
   };
 }

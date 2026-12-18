@@ -11,6 +11,8 @@ corral exec --playbook investigate --input brief.txt --json
 - `--input <file>`은 지시문 파일이고, 글을 바로 넘기려면 `--text <brief>`를 쓴다(둘 중 하나).
 - 같은 작업 공간에서 Studio가 실행 중이면 거기서 실행한다. `--studio <bootstrap-link>`로 연결할 수도 있다. 실행 중인 Studio가 없으면 독립 서버에서 실행한다.
 - `--playbook`을 생략하면 기본 대화로 실행한다. `fix-bug`, `review-changes`, `investigate` 중 하나를 주면 이번 요청에만 적용한다.
+- 저장한 방식은 `--playbook personal:my-notes` 또는 `--playbook project:check-login`처럼 범위와 ID로 지정한다. `--session`이 없으면 기본 프로젝트를 쓴다. 공유 버전은 `--session <id> --playbook repository:check-login`처럼 사용을 승인한 작업 사본의 대화를 함께 지정한다.
+- 검사나 검토 뒤에 보완이 이어지면 마지막 회차의 결과와 요청 전체의 사용량을 준다. 조건을 충족하지 못해 보완이 끝나면 종료 코드 1, 결과 채택이 필요하면 3을 반환한다.
 - `--demo`를 쓰면 모의 응답으로 동작을 확인한다. 실제 모델을 쓰려면 로컬에서 연결한 프로필을 `--model-profile`로 지정한다.
 - **사람의 결정을 대신하지 않는다(스펙 §12).** 연결된 실행은 질문이나 승인을 만나면 종료 코드 3과 해당 Run의 Studio 주소를 준다. 그 주소에서 답하면 같은 Run이 이어진다. 독립 실행은 승인에서 취소하고 질문에서 `needs_input`으로 끝난다. 같은 작업 공간의 Studio를 먼저 열고 다시 실행하면 거기서 답할 수 있다.
 - 종료 코드 0은 성공, 1은 실패 또는 실행 중 취소, 3은 사용자 확인 대기다. 실행 전에 중단하면 130을 반환한다.

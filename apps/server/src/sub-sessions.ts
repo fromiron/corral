@@ -11,6 +11,7 @@ import {
   type ModelProfileSnapshot,
   type ResolvedPermissionMode,
   type SubSessionRequest,
+  type WorkOptions,
 } from '@corral/contracts';
 import { type CorralRepository, planSessionCreate, type RunProjection } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
@@ -368,6 +369,7 @@ export function recordBranchRequest(
   commandId: string,
   text: string,
   meetingHandoff?: MeetingHandoffOrigin,
+  start?: WorkOptions,
 ) {
   return repository.addSessionEntry(sessionId, {
     intent: 'next',
@@ -375,6 +377,8 @@ export function recordBranchRequest(
     runId,
     commandId,
     text,
+    ...(start ? { start } : {}),
+    ...(start?.permissionMode ? { permissionMode: start.permissionMode } : {}),
     ...(meetingHandoff ? { meetingHandoff } : {}),
   });
 }

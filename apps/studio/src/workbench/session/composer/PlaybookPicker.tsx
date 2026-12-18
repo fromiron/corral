@@ -1,10 +1,11 @@
 import type {
   ModelChoice,
+  PlaybookFile,
   PlaybookPreference,
   PlaybookSnapshot,
   RegisteredCheck,
 } from '@corral/contracts';
-import { canonicalJson, effectiveContinuationLimit, resolveBuiltinPlaybook } from '@corral/core';
+import { canonicalJson, effectiveContinuationLimit } from '@corral/core';
 import {
   Button,
   Dialog,
@@ -19,14 +20,26 @@ import { BookOpen, Pin } from '@corral/react/icons';
 import { type RefObject, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import type { AppCommand } from '../../../commandRegistry.ts';
+import type { StudioServices } from '../../../services.tsx';
+import {
+  BookOrigin,
+  PlaybookIssues,
+  ReviewBook,
+  useBookVersion,
+  usePlaybooks,
+} from '../../PlaybookCatalog.tsx';
+import { usePlaybookEditor } from '../../PlaybookEditor.tsx';
 import { type PlaybookContext, PlaybookFields } from '../../PlaybookFields.tsx';
-import { builtinChoices, selectionOf, usePlaybookText } from '../../playbook.ts';
+import { bookKey, preferenceOf, selectionOf, usePlaybookText } from '../../playbook.ts';
 
 export type PlaybookDialog = 'pick' | 'edit' | null;
 
 type Selection = PlaybookPreference | null | undefined;
 
 export function usePlaybookPicker({
+  projectId = '',
+  sessionId,
+  transport,
   context = {},
   loadChecks,
   draft,
@@ -38,6 +51,9 @@ export function usePlaybookPicker({
   onChoose,
   error,
 }: {
+  projectId?: string;
+  sessionId?: string;
+  transport?: StudioServices['transport'];
   context?: PlaybookContext;
   loadChecks?: () => Promise<RegisteredCheck[]>;
   draft: Selection;
@@ -50,7 +66,7 @@ export function usePlaybookPicker({
   error: string | null;
 }) {
   const t = useTranslations('Playbooks');
-  const { title, label, summary } = usePlaybookText();
+
   const [dialog, setDialog] = useState<PlaybookDialog>(null);
   const [checkLoad, setChecks] = useState<{ checks?: RegisteredCheck[] | null }>({});
   const edit = () => {
@@ -64,7 +80,18 @@ export function usePlaybookPicker({
   };
   const current = draft === undefined ? pinned : draft;
   const item = current ?? pinned;
-  const snapshot = item ? resolveBuiltinPlaybook(item) : null;
+  const [review, setReview] = useState<PlaybookFile | null>(null);
+  const showFiles = item?.kind === 'saved' && item.ref.scope !== 'builtin';
+  const library = usePlaybooks(transport, projectId, sessionId, !!dialog || showFiles);
+  const { catalog } = library;
+  const { title, summary, builtinChoices } = usePlaybookText(catalog);
+  const { snapshot, loading } = useBookVersion(transport, projectId, sessionId, item, library);
+  const name = snapshot ? title(snapshot) : loading ? t('loadingLibrary') : t('unavailable');
+  const selectedFile =
+    showFiles && snapshot
+      ? catalog?.files.find((f) => bookKey(f.snapshot) === bookKey(snapshot))
+      : undefined;
+
   const skipped = Boolean(pinned && draft === null);
   const scope = skipped ? t('skipped') : draft === undefined ? t('pinned') : t('once');
   const close = () => setDialog(null);
@@ -75,7 +102,18 @@ export function usePlaybookPicker({
     close();
     returnTo.current?.focus();
   };
-  const open = () => setDialog('pick');
+  const open = () => {
+    library.refresh();
+    setDialog('pick');
+  };
+  const editor = usePlaybookEditor({
+    projectId,
+    sessionId,
+    context,
+    onApply: select,
+    refresh: library.refresh,
+  });
+
   const commands: AppCommand[] = [
     {
       id: 'composer:playbook',
@@ -108,6 +146,7 @@ export function usePlaybookPicker({
   };
   return {
     current: current ?? undefined,
+    improve: (runId: string) => editor.open({ runId }),
     edit,
     open,
     limit: effectiveContinuationLimit(
@@ -122,108 +161,204 @@ export function usePlaybookPicker({
         disabled={disabled}
         data-testid="playbook-selection"
         aria-haspopup="dialog"
-        className="mb-1 max-w-full"
+        className="mb-1 max-w-full self-start"
         onClick={edit}
       >
         {draft === undefined ? <Pin /> : <BookOpen />}
-        <span className="min-w-0 truncate">{label(item)}</span>
+        <span className="min-w-0 truncate">{name}</span>
         <span className="shrink-0 text-muted-foreground">{scope}</span>
       </Button>
     ) : null,
-    dialog: dialog ? (
-      <Dialog
-        open
-        onOpenChange={(open) => {
-          if (!open && !disabled) close();
-        }}
-      >
-        <DialogContent size="lg" finalFocus={returnTo}>
-          {dialog === 'pick' || !item ? (
-            <>
-              <DialogHeader>
-                <DialogTitle>{t('title')}</DialogTitle>
-                <DialogDescription>{t('choose')}</DialogDescription>
-              </DialogHeader>
-              <DialogPanel>
-                <ul className="m-0 grid list-none gap-1 p-0">
-                  {builtinChoices.map((book) => (
-                    <li key={book.id}>
-                      <Button
-                        variant="ghost"
-                        className="h-auto w-full justify-start whitespace-normal py-2 text-left"
-                        onClick={() => select(selectionOf(book))}
-                      >
-                        <span className="grid min-w-0 gap-1">
-                          <span>{title(book)}</span>
-                          <span className="text-caption font-normal text-muted-foreground">
-                            {summary(book)}
+    dialog:
+      editor.dialog ??
+      (review ? (
+        <ReviewBook
+          file={review}
+          projectId={projectId}
+          sessionId={sessionId}
+          refresh={library.refresh}
+          onClose={() => {
+            setReview(null);
+            open();
+          }}
+        />
+      ) : dialog ? (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open && !disabled) close();
+          }}
+        >
+          <DialogContent className="flex flex-col" size="lg" finalFocus={returnTo}>
+            {dialog === 'pick' || !item ? (
+              <>
+                <DialogHeader className="shrink-0">
+                  <DialogTitle>{t('title')}</DialogTitle>
+                  <DialogDescription>{t('choose')}</DialogDescription>
+                </DialogHeader>
+                <DialogPanel>
+                  <ul className="m-0 grid list-none gap-1 p-0">
+                    {builtinChoices.map((book) => (
+                      <li key={book.id}>
+                        <Button
+                          variant="ghost"
+                          className="h-auto w-full justify-start whitespace-normal py-2 text-left"
+                          onClick={() => select(selectionOf(book))}
+                        >
+                          <span className="grid min-w-0 gap-1">
+                            <span>{title(book)}</span>
+                            <span className="text-caption font-normal text-muted-foreground">
+                              {summary(book)}
+                            </span>
                           </span>
-                        </span>
-                      </Button>
-                    </li>
-                  ))}
-                </ul>
-              </DialogPanel>
-            </>
-          ) : (
-            <>
-              <DialogHeader>
-                <DialogTitle>{label(item)}</DialogTitle>
-                <DialogDescription>{scope}</DialogDescription>
-              </DialogHeader>
-              {snapshot && !skipped ? (
-                <PlaybookDetails
-                  key={snapshot.hash}
-                  context={{ ...context, ...checkLoad }}
-                  book={snapshot}
-                  selection={item}
-                  name={label(item)}
-                  disabled={disabled}
-                  pinned={draft === undefined}
-                  onPin={pin ? updatePin : undefined}
-                  onApply={select}
-                  error={error}
-                  onPick={open}
-                  onRemove={() => select(draft === undefined ? null : undefined)}
-                />
-              ) : (
-                <>
-                  <DialogPanel>
-                    {skipped ? t('skipHint') : t('missing')}
-                    {error ? (
-                      <p role="alert" className="text-destructive">
-                        {error}
-                      </p>
-                    ) : null}
-                  </DialogPanel>
-                  <DialogFooter>
-                    {pinned ? (
-                      <Button
-                        variant="tertiary"
-                        disabled={disabled}
-                        onClick={() => void updatePin(null)}
-                      >
-                        {t('unpin')}
-                      </Button>
-                    ) : null}
-                    <Button variant="secondary" disabled={disabled} onClick={open}>
-                      {t('change')}
-                    </Button>
+                        </Button>
+                      </li>
+                    ))}
+                    {catalog?.files.map((file) => (
+                      <li key={bookKey(file.snapshot)} className="flex items-center gap-1">
+                        <Button
+                          variant="ghost"
+                          className="h-auto min-w-0 flex-1 justify-start whitespace-normal py-2 text-left"
+                          onClick={() => {
+                            if (!file.trusted) {
+                              close();
+                              setReview(file);
+                              return;
+                            }
+                            select(preferenceOf(file.snapshot));
+                          }}
+                        >
+                          <span className="grid min-w-0 gap-1">
+                            <span className="break-words">{title(file.snapshot)}</span>
+                            <BookOrigin file={file} />
+                            <span className="line-clamp-2 text-caption font-normal text-muted-foreground">
+                              {summary(file.snapshot)}
+                            </span>
+                          </span>
+                        </Button>
+                        {file.target.scope === 'repository' && file.trusted ? (
+                          <Button
+                            variant="tertiary"
+                            size="compact"
+                            onClick={() => {
+                              close();
+                              setReview(file);
+                            }}
+                          >
+                            {t('reviewed')}
+                          </Button>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                  {library.loading && transport?.playbookCatalog ? (
+                    <span role="status" className="text-caption text-muted-foreground">
+                      {t('loadingLibrary')}
+                    </span>
+                  ) : null}
+                  <PlaybookIssues {...library} />
+                </DialogPanel>
+                {transport?.savePlaybook ? (
+                  <DialogFooter className="shrink-0 flex-wrap">
                     <Button
-                      variant="primary"
-                      disabled={disabled}
-                      onClick={() => select(skipped ? undefined : pinned ? null : undefined)}
+                      variant="secondary"
+                      onClick={() => {
+                        close();
+                        editor.open();
+                      }}
                     >
-                      {skipped ? t('restore') : t('remove')}
+                      {t('create')}
                     </Button>
                   </DialogFooter>
-                </>
-              )}
-            </>
-          )}
-        </DialogContent>
-      </Dialog>
-    ) : null,
+                ) : null}
+              </>
+            ) : (
+              <>
+                <DialogHeader className="shrink-0">
+                  <DialogTitle>{name}</DialogTitle>
+                  <DialogDescription>{scope}</DialogDescription>
+                </DialogHeader>
+                {selectedFile && !selectedFile.trusted && !skipped ? (
+                  <>
+                    <DialogPanel>
+                      <BookOrigin file={selectedFile} />
+                    </DialogPanel>
+                    <DialogFooter className="shrink-0 flex-wrap">
+                      <Button variant="secondary" onClick={() => select(pinned ? null : undefined)}>
+                        {t('remove')}
+                      </Button>
+                      <Button
+                        variant="primary"
+                        onClick={() => {
+                          close();
+                          setReview(selectedFile);
+                        }}
+                      >
+                        {t('reviewBook', { name: title(selectedFile.snapshot) })}
+                      </Button>
+                    </DialogFooter>
+                  </>
+                ) : snapshot && !skipped ? (
+                  <PlaybookDetails
+                    key={snapshot.hash}
+                    context={{ ...context, ...checkLoad }}
+                    book={snapshot}
+                    selection={item}
+                    name={name}
+                    disabled={disabled}
+                    pinned={draft === undefined}
+                    onPin={pin ? updatePin : undefined}
+                    onApply={select}
+                    error={error}
+                    onPick={open}
+                    onSave={
+                      transport?.savePlaybook
+                        ? (content, reviewer) => {
+                            close();
+                            editor.open({ book: snapshot, content, reviewer });
+                          }
+                        : undefined
+                    }
+                    onRemove={() => select(draft === undefined ? null : undefined)}
+                  />
+                ) : (
+                  <>
+                    <DialogPanel>
+                      {skipped ? t('skipHint') : t('missing')}
+                      {error ? (
+                        <p role="alert" className="text-destructive">
+                          {error}
+                        </p>
+                      ) : null}
+                    </DialogPanel>
+                    <DialogFooter className="shrink-0 flex-wrap">
+                      {pinned ? (
+                        <Button
+                          variant="tertiary"
+                          disabled={disabled}
+                          onClick={() => void updatePin(null)}
+                        >
+                          {t('unpin')}
+                        </Button>
+                      ) : null}
+                      <Button variant="secondary" disabled={disabled} onClick={open}>
+                        {t('change')}
+                      </Button>
+                      <Button
+                        variant="primary"
+                        disabled={disabled}
+                        onClick={() => select(skipped ? undefined : pinned ? null : undefined)}
+                      >
+                        {skipped ? t('restore') : t('remove')}
+                      </Button>
+                    </DialogFooter>
+                  </>
+                )}
+              </>
+            )}
+          </DialogContent>
+        </Dialog>
+      ) : null),
   };
 }
 
@@ -238,6 +373,7 @@ function PlaybookDetails({
   onApply,
   onRemove,
   onPick,
+  onSave,
   error,
 }: {
   context: PlaybookContext;
@@ -250,6 +386,7 @@ function PlaybookDetails({
   onApply: (value: PlaybookPreference) => void;
   onRemove: () => void;
   onPick: () => void;
+  onSave: ((content: PlaybookSnapshot['content'], reviewer?: ModelChoice) => void) | undefined;
   error: string | null;
 }) {
   const t = useTranslations('Playbooks');
@@ -278,6 +415,16 @@ function PlaybookDetails({
           disabled={disabled}
         />
         <div className="flex flex-wrap gap-1">
+          {onSave ? (
+            <Button
+              variant="tertiary"
+              size="compact"
+              disabled={disabled || !valid}
+              onClick={() => onSave({ ...clean, name }, model)}
+            >
+              {t(book.scope === 'builtin' ? 'saveCopy' : 'save')}
+            </Button>
+          ) : null}
           <Button variant="tertiary" size="compact" disabled={disabled} onClick={onPick}>
             {t('change')}
           </Button>
@@ -291,7 +438,7 @@ function PlaybookDetails({
           </p>
         ) : null}
       </DialogPanel>
-      <DialogFooter>
+      <DialogFooter className="shrink-0 flex-wrap">
         {onPin ? (
           <Button
             variant="secondary"

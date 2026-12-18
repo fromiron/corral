@@ -11,8 +11,7 @@ import {
   MeetingHandoffStartRequest,
   type MeetingRoundRequest,
   type Receipt,
-  type RunStatus,
-  TERMINAL_RUN_STATUSES,
+  TERMINAL_WORK_PHASES,
 } from '@corral/contracts';
 import {
   activeMeetingDecision,
@@ -49,7 +48,7 @@ export interface MeetingHandoffDeps {
   cancelStart(commandId: string, sessionId: string): Promise<void>;
   runResult(
     runId: string,
-  ): { status: RunStatus; artifactVersionId: string | null; text: string | null } | null;
+  ): (NonNullable<MeetingHandoffReceipt['result']> & { text: string | null }) | null;
   discuss(sessionId: string, request: MeetingRoundRequest): Promise<MeetingResult>;
 }
 type Stored = {
@@ -514,9 +513,9 @@ export class MeetingHandoffService {
   ): Promise<MeetingResult> {
     const receipt = this.receipt(sourceSessionId, commandId);
     const result = receipt?.runId ? this.deps.runResult(receipt.runId) : null;
-    if (!receipt?.runId || !result || !TERMINAL_RUN_STATUSES.has(result.status))
+    if (!receipt?.runId || !result || !TERMINAL_WORK_PHASES.has(result.phase))
       throw new MeetingHandoffError('Wait for a terminal work result before discussing it.', 409);
-    const text = `Discuss this work result.\nDecision: ${receipt.decisionVersionId}\nSession: ${receipt.targetSessionId}\nRun: ${receipt.runId}\nStatus: ${result.status}\nArtifact: ${result.artifactVersionId ?? '(none)'}\n\n${result.text ?? '(No final artifact was produced.)'}`;
+    const text = `Discuss this work result.\nDecision: ${receipt.decisionVersionId}\nSession: ${receipt.targetSessionId}\nRun: ${result.runId}\nStatus: ${result.status}\nRequest: ${result.phase}\nArtifact: ${result.artifactVersionId ?? '(none)'}\n\n${result.text ?? '(No final artifact was produced.)'}`;
     if (text.length > 20_000)
       throw new MeetingHandoffError('This result is too long for a meeting message.');
     return this.deps.discuss(sourceSessionId, { kind: 'message', ...request, text });
@@ -603,7 +602,12 @@ export class MeetingHandoffService {
       ...(source ? { sourceTitle: source.slice(0, 200) } : {}),
       criteria: stored.start.criteria,
       result: result
-        ? { status: result.status, artifactVersionId: result.artifactVersionId }
+        ? {
+            runId: result.runId,
+            phase: result.phase,
+            status: result.status,
+            artifactVersionId: result.artifactVersionId,
+          }
         : null,
     };
   }

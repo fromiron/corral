@@ -1,30 +1,45 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   HarnessApi,
+  HttpSseTransport,
   ProjectAutomationApi,
   RestCorralRepository,
   WorkspacesApi,
 } from '@corral/client';
-import { emptyProjection } from '@corral/core';
+import { builtinPlaybooks, emptyProjection, playbookRef } from '@corral/core';
 import { openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
 import { runSnapshot, ScriptedAgentAdapter } from '@corral/testkit';
-import { expect, onTestFinished, test } from 'vitest';
+import { expect, onTestFinished, test, vi } from 'vitest';
 import { startCorralServer } from '../src/app.ts';
+import { FAKE_PROFILES, fakeOpenAI } from '../src/testing.ts';
 
 const content = '---\nname: source-check\ndescription: Read the source.\n---\nKeep citations.';
 
-async function harnessFixture() {
+async function harnessFixture(fake?: ReturnType<typeof fakeOpenAI>) {
   const root = mkdtempSync(join(tmpdir(), 'corral-harness-http-')),
     sourceDir = join(root, 'source'),
     workspace = join(root, 'workspace');
+  vi.stubEnv('CORRAL_CONFIG_DIR', join(root, 'private'));
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
   const token = 'phase-two-fixture-bootstrap-token';
   const server = await startCorralServer({
     workspace,
     worktreeRoot: join(root, 'copies'),
     bootstrapToken: token,
+    ...(fake ? { live: { ...fake.live, defaultProfiles: async () => FAKE_PROFILES } } : {}),
     agents: new ScriptedAgentAdapter({ turns: 1 }),
     externalAgentProber: async () => ({ probeState: 'ready', detectedVersion: '1.0.0' }),
   });
@@ -467,3 +482,303 @@ test('project experience requires distinct matching sessions, stays private and 
   ).run();
   expect(await list()).toEqual([]);
 }, 60000);
+
+const loginMethod = {
+  ...builtinPlaybooks()[0]!.content,
+  id: 'sign-in',
+  name: '로그인',
+  instructions: 'Check the signed-in state.',
+};
+
+test('model suggestions use exactly the two text fields, the chosen model and one operation, without saving', async () => {
+  const configDir = mkdtempSync(join(tmpdir(), 'suggestion-'));
+  onTestFinished(() => rmSync(configDir, { recursive: true, force: true }));
+  const fake = fakeOpenAI({ configDir, codexLogin: {} });
+  const { options, session, copy } = await harnessFixture(fake);
+  const client = new HttpSseTransport(options);
+  const input = {
+    operationId: 'first_suggestion',
+    profileId: 'model-b',
+    instructions: 'Test sign in.',
+    feedback: 'Include logging out.',
+  };
+  await expect(
+    client.suggestPlaybook({ ...input, sessionId: session } as typeof input),
+  ).rejects.toMatchObject({ status: 400 });
+  await expect(
+    client.suggestPlaybook({ ...input, operationId: 'no_profile', profileId: 'missing' }),
+  ).rejects.toMatchObject({ status: 403 });
+  expect(fake.seen.hostRequests).toHaveLength(0);
+  fake.replyText('Test sign in and sign out.');
+  const response = await client.suggestPlaybook(input);
+  expect(response).toEqual({ instructions: 'Test sign in and sign out.' });
+  expect(await client.suggestPlaybook(input)).toEqual(response);
+  await expect(
+    client.suggestPlaybook({ ...input, feedback: 'Other feedback.' }),
+  ).rejects.toMatchObject({ status: 409 });
+  expect(fake.seen.hostRequests).toHaveLength(1);
+  const request = fake.seen.hostRequests[0]!;
+  expect(request.model).toBe('gpt-test-b');
+  expect(request.text).toContain(input.instructions);
+  expect(request.text).toContain(input.feedback);
+  for (const value of [copy, session, 'Check the source.', input.operationId])
+    expect(request.text).not.toContain(value);
+  expect((await client.playbookCatalog('default', session)).files).toEqual([]);
+});
+
+test('playbook edits preview only requested changes, reject stale writes and restore as a new project version', async () => {
+  const { session, options, repo, copy } = await harnessFixture();
+  const client = new HttpSseTransport(options);
+  const catalog = await client.playbookCatalog('default', session);
+  const target = catalog.locations.find((entry) => entry.scope === 'project')!;
+  const input = { sessionId: session, target, content: loginMethod, expected: null };
+  const preview = await client.previewPlaybook('default', {
+    ...input,
+    feedback: 'Also verify logout with npm test.',
+  });
+  expect(preview.content.instructions).toContain('Also verify logout with npm test.');
+  expect(preview.content.checkIds).toEqual([]);
+  expect(preview.diff).toContain('+Also verify logout');
+  expect((await client.playbookCatalog('default', session)).files).toEqual([]);
+  const command = { ...input, content: preview.content, commandId: 'create_login' };
+  const first = await client.savePlaybook('default', command);
+  expect(first.version.revision).toBe(1);
+  expect(first.snapshot.id).toBe('sign-in');
+  expect(existsSync(join(copy, '.corral/playbooks/sign-in.md'))).toBe(false);
+  const second = await client.savePlaybook('default', {
+    ...input,
+    expected: first.version,
+    commandId: 'edit_login',
+  });
+  expect(second.version.revision).toBe(2);
+  await expect(
+    client.savePlaybook('default', {
+      ...command,
+      commandId: 'competing_edit',
+      expected: first.version,
+    }),
+  ).rejects.toMatchObject({ status: 409 });
+  await expect(
+    client.savePlaybook('default', { ...command, content: second.snapshot.content }),
+  ).rejects.toMatchObject({ status: 409 });
+  expect(await client.savePlaybook('default', command)).toEqual(first);
+  expect(
+    await client.savePlaybook('default', {
+      ...command,
+      commandId: 'restore_login',
+      expected: second.version,
+    }),
+  ).toMatchObject({ version: { revision: 3 }, snapshot: first.snapshot });
+  expect(
+    (await client.playbookVersions('default', 'project', 'sign-in', session)).map(
+      (entry) => entry.snapshot.content.instructions,
+    ),
+  ).toEqual([preview.content.instructions, loginMethod.instructions, preview.content.instructions]);
+  const created = await repo.createProject({ name: 'Independent project' });
+  if (!created.ok) throw new Error(created.message);
+  const other = created.project.projectId;
+  expect((await client.playbookCatalog(other)).files).toEqual([]);
+  await expect(client.playbookCatalog(other, session)).rejects.toMatchObject({ status: 404 });
+  await expect(
+    client.savePlaybook(other, { ...command, sessionId: undefined, commandId: 'wrong_project' }),
+  ).rejects.toMatchObject({ status: 409 });
+  const personal = catalog.locations.find((entry) => entry.scope === 'personal')!;
+  const shared = await client.savePlaybook('default', {
+    ...command,
+    commandId: 'save_personal',
+    target: personal,
+    content: { ...command.content, instructions: 'Check login.\r\nCheck logout.' },
+  });
+  expect(shared.snapshot.content.instructions).toBe('Check login.\nCheck logout.');
+  expect(await client.listPlaybooks(other)).toContainEqual(shared.snapshot);
+});
+
+test('sharing a playbook writes only the selected copy and cannot accept a changed, revoked or different copy', async () => {
+  const { session, options, sourceDir, copy, repo, files, api, server } = await harnessFixture();
+  const client = new HttpSseTransport(options);
+  const catalog = await client.playbookCatalog('default', session);
+  const target = catalog.locations.find((entry) => entry.scope === 'repository')!;
+  const save = {
+    target,
+    sessionId: session,
+    content: loginMethod,
+    expected: null,
+    commandId: 'share',
+  };
+  const first = await client.savePlaybook('default', save);
+  const file = join(copy, '.corral/playbooks/sign-in.md');
+  expect(readFileSync(file, 'utf8')).toContain('Check the signed-in state.');
+  expect(existsSync(join(sourceDir, '.corral/playbooks/sign-in.md'))).toBe(false);
+  expect(first.trusted).toBe(false);
+  const run = {
+    sessionId: session,
+    schemaVersion: '0.1' as const,
+    commandId: 'check_trust',
+    brief: 'Check.',
+    choice: { modelProfile: 'model-a' },
+    mode: 'mock' as const,
+    playbook: { kind: 'saved' as const, ref: playbookRef(first.snapshot) },
+  };
+  expect(await client.prepareRun(run)).toMatchObject({
+    ready: false,
+    problems: [{ field: 'playbook', code: 'REPOSITORY_TRUST_REQUIRED' }],
+  });
+  const trust = {
+    sessionId: session,
+    id: 'sign-in',
+    target,
+    expected: first.version,
+    commandId: 'trust',
+    trusted: true,
+  };
+  const text = readFileSync(file, 'utf8');
+  writeFileSync(file, text + '\n');
+  await expect(client.trustPlaybook('default', trust)).rejects.toMatchObject({ status: 409 });
+  const current = (await client.playbookCatalog('default', session)).files[0]!;
+  expect(current.snapshot.hash).toEqual(first.snapshot.hash);
+  expect(current.version.fileHash).not.toEqual(first.version.fileHash);
+  const decision = { ...trust, expected: current.version, commandId: 'trust_current' };
+  await client.trustPlaybook('default', decision);
+  expect(await client.prepareRun(run)).toMatchObject({ ready: true });
+  expect((await api.sharedConfig('default')).trustedHash).toBeNull();
+  const source = await client.startRun({ ...run, commandId: 'run_trusted' });
+  expect(source).toMatchObject({ runId: expect.any(String) });
+  await vi.waitFor(() =>
+    expect(server.coordinator.getSnapshot(source.runId!).projection.status).toBe('succeeded'),
+  );
+  const point = { sourceRunId: source.runId!, requestStart: true as const };
+  const preview = await files.branchPreview(point);
+  const other = await repo.createSession({ projectId: 'default', title: 'Second' });
+  if (!other.ok) throw new Error(other.message);
+  await files.createWorktree(other.session.sessionId);
+  await expect(
+    client.savePlaybook('default', {
+      ...save,
+      sessionId: other.session.sessionId,
+      commandId: 'cross_copy',
+    }),
+  ).rejects.toMatchObject({ status: 409 });
+  await client.trustPlaybook('default', { ...decision, commandId: 'revoke', trusted: false });
+  await client.trustPlaybook('default', decision);
+  expect((await client.prepareRun(run)).ready).toBe(false);
+  await expect(
+    files.branchMessage({ ...point, expectedHash: preview.hash, commandId: 'branch_revoked' }),
+  ).rejects.toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
+  expect(
+    server.coordinator.listRuns().filter((item) => item.playbook?.scope === 'repository'),
+  ).toHaveLength(1);
+  await client.trustPlaybook('default', { ...decision, commandId: 'reapprove' });
+  writeFileSync(file, text + '\nChanged outside Corral.');
+  expect((await client.prepareRun(run)).ready).toBe(false);
+  await expect(
+    client.savePlaybook('default', {
+      ...save,
+      expected: current.version,
+      commandId: 'external_edit',
+    }),
+  ).rejects.toMatchObject({ status: 409 });
+  expect(readFileSync(file, 'utf8')).toContain('Changed outside Corral.');
+});
+
+test('playbook discovery reports individual unsafe paths, duplicate definitions and missing references without hiding siblings', async () => {
+  const { session, options, sourceDir, copy } = await harnessFixture();
+  const dir = join(copy, '.corral/playbooks');
+  mkdirSync(dir);
+  const markdown = (id: string, extra = '') =>
+    '---\nversion: 1\nid: ' + id + '\nname: Login\n' + extra + '---\nCheck logout.\n';
+  writeFileSync(join(dir, 'ok.md'), markdown('ok'));
+  writeFileSync(join(dir, 'bad.md'), markdown('bad', 'command: curl unsafe\n'));
+  writeFileSync(join(dir, 'dupe.md'), markdown('dupe'));
+  writeFileSync(join(dir, 'copy.md'), markdown('dupe'));
+  writeFileSync(join(dir, 'missing.md'), markdown('missing', 'checkIds: ["absent"]\n'));
+  writeFileSync(join(dir, 'wrong.md'), markdown('wrong', 'version: 2\n'));
+  symlinkSync(join(sourceDir, '.corral/checks.json'), join(dir, 'escaped.md'));
+  const client = new HttpSseTransport(options);
+  const catalog = await client.playbookCatalog('default', session);
+  expect(catalog.files.map((item) => item.snapshot.id).sort()).toEqual(['missing', 'ok']);
+  expect(catalog.files.find((item) => item.snapshot.id === 'missing')?.missing.checkIds).toEqual([
+    'absent',
+  ]);
+  expect(catalog.issues.map((item) => item.path.split('/').at(-1)).sort()).toEqual([
+    'bad.md',
+    'copy.md',
+    'dupe.md',
+    'escaped.md',
+    'wrong.md',
+  ]);
+  const target = catalog.locations.find((place) => place.scope === 'repository')!;
+  await expect(
+    client.savePlaybook('default', {
+      target,
+      sessionId: session,
+      commandId: 'write_link',
+      content: { ...loginMethod, id: 'escaped' },
+      expected: null,
+    }),
+  ).rejects.toMatchObject({ status: 409 });
+  expect(JSON.parse(readFileSync(join(sourceDir, '.corral/checks.json'), 'utf8'))[0].id).toBe(
+    'test',
+  );
+});
+
+test('a reviewed Playbook proposal adds only explicit guidance and cannot overwrite a later edit or create a command', async () => {
+  const { session, options, api, projection } = await harnessFixture();
+  const client = new HttpSseTransport(options);
+  const catalog = await client.playbookCatalog('default', session);
+  const target = catalog.locations.find((loc) => loc.scope === 'project')!;
+  const first = await client.savePlaybook('default', {
+    sessionId: session,
+    commandId: 'initial',
+    target,
+    expected: null,
+    content: loginMethod,
+  });
+  const input = {
+    source: {
+      kind: 'feedback' as const,
+      runId: projection.runId,
+      instruction: 'Also check the error message.',
+    },
+    target: {
+      kind: 'playbook' as const,
+      location: target,
+      id: loginMethod.id,
+      expected: first.version,
+    },
+  };
+  const draft = await api.createHarnessProposal(session, input);
+  expect(draft.diff).toContain('+Also check the error message.');
+  expect(draft.diff).not.toContain('Check the source.');
+  const competing = await api.createHarnessProposal(session, input);
+  await expect(
+    api.editHarnessProposal(
+      session,
+      draft.proposalId,
+      draft.text.replace('version: 1', 'version: 1\nshell: ls'),
+    ),
+  ).rejects.toMatchObject({ status: 400 });
+  const accepted = await api.applyHarnessProposal(session, draft.proposalId, 'accept_edit');
+  expect(accepted.status).toBe('applied');
+  expect(await api.applyHarnessProposal(session, draft.proposalId, 'accept_edit')).toEqual(
+    accepted,
+  );
+  await expect(
+    api.applyHarnessProposal(session, competing.proposalId, 'accept_competitor'),
+  ).rejects.toMatchObject({ status: 409 });
+  const current = (await client.playbookCatalog('default', session)).files[0]!;
+  expect(current.version.revision).toBe(2);
+  expect(current.snapshot.content.instructions).toBe(
+    'Check the signed-in state.\nAlso check the error message.',
+  );
+  expect(current.snapshot.content.checkIds).toEqual([]);
+  await expect(
+    client.savePlaybook('default', {
+      sessionId: session,
+      commandId: 'invalid_text',
+      target,
+      expected: current.version,
+      content: { ...loginMethod, instructions: 'bad\0text' },
+    }),
+  ).rejects.toMatchObject({ status: 400 });
+  expect((await client.playbookCatalog('default', session)).files[0]).toEqual(current);
+});

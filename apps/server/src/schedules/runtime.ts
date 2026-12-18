@@ -327,6 +327,14 @@ export class ScheduleRuntime {
         },
         {
           signal,
+          ...(fresh
+            ? {
+                newSession: {
+                  projectId: s.projectId,
+                  mode: target === 'worktree' ? ('copy' as const) : ('direct' as const),
+                },
+              }
+            : {}),
           sessionCriteria: existing?.criteria,
           sessionAdvisor: existing?.advisor,
         },

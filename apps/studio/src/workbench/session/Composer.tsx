@@ -143,7 +143,7 @@ import { useSessionSettings } from './composer/useSessionSettings.ts';
 import type { PanelResponse } from './PendingTray.tsx';
 import { useSettledAppearance } from './settle.ts';
 import { useCommandSending, useStopAsks } from './useActivity.ts';
-import { pendingWork, useWorkResponse } from './WorkResponse.tsx';
+import { pendingWork, type ResultActions, useWorkResponse } from './WorkResponse.tsx';
 
 const GOAL_COMMAND = 'composer:goal';
 
@@ -190,6 +190,7 @@ function SessionComposer({
   folder = UNKNOWN_FOLDER,
   onFolderAction,
   answerRef,
+  resultRef,
   response: pendingResponse = null,
   openArtifact,
 }: {
@@ -222,6 +223,7 @@ function SessionComposer({
   /** The one next step, when the notice has one: link or check the folder. */
   onFolderAction?: () => void;
   answerRef?: Ref<AnswerAsRequest>;
+  resultRef?: Ref<ResultActions>;
   response?: PanelResponse | null;
   openArtifact?: (run: string, id: string) => void;
 }) {
@@ -410,7 +412,7 @@ function SessionComposer({
       session.entries.length === 0 &&
       !hasComposerDraftHistory(session.sessionId)
     ) {
-      draft.restoreBranch(branchDraft.composer);
+      draft.restoreInputs(branchDraft.composer);
       if (branchDraft.composer.unavailableReferences?.length)
         setNotice(tc('branchInputsUnavailable'));
     }
@@ -445,7 +447,18 @@ function SessionComposer({
     mode === 'server' &&
     parseGoalCommand(text, [...draft.references, ...attachments, ...images])?.kind === 'set';
   const playbook = usePlaybookPicker({
-    context: { profiles, external: !!choice.externalAgent, hasGoal },
+    projectId: session.projectId,
+    sessionId: session.sessionId,
+    transport: services.transport,
+    context: {
+      profiles,
+      external: !!choice.externalAgent,
+      hasGoal,
+      ...(services.mode === 'browser'
+        ? { checks: [{ id: 'demo-login', name: 'demo-login' }] }
+        : {}),
+      loadSkills: services.harnesses?.entries ? () => services.harnesses!.entries() : undefined,
+    },
     ...(services.harnesses
       ? {
           loadChecks: async () =>
@@ -725,6 +738,52 @@ function SessionComposer({
     advisorUnconfirmed: tc('advisor.unconfirmedSend'),
     unconfirmed: tHarness('answerUnconfirmed'),
   });
+  useImperativeHandle(
+    resultRef,
+    (): ResultActions => ({
+      improve: playbook.improve,
+      revise: (work, feedback) => {
+        if (work.sessionId !== session.sessionId) return;
+        if (
+          busy ||
+          admission.busy ||
+          waitingOn ||
+          response ||
+          draft.attachmentsBusy ||
+          draft.imagesBusy
+        ) {
+          setNotice(tBooks('busyDraft'));
+          return;
+        }
+        if (
+          text ||
+          references.length ||
+          attachments.length ||
+          images.length ||
+          draft.skill ||
+          draft.playbook !== undefined ||
+          draft.tools
+        ) {
+          setNotice(tBooks('existingDraft'));
+          input.current?.focus();
+          return;
+        }
+        draft.restoreInputs({
+          text: tBooks('findingDraft', { feedback }),
+          references: [{ kind: 'run', runId: work.currentRunId }],
+        });
+        const { playbook: book, reviewer } = work.options;
+        draft.setPlaybook(
+          book ? { ...book, ...(reviewer ? { reviewer } : {}) } : pinned ? null : undefined,
+        );
+        chooseIntent('queue');
+        setRefusal(null);
+        setError(null);
+        setNotice(null);
+        input.current?.focus();
+      },
+    }),
+  );
   useImperativeHandle(answerRef, () => answers, [answers]);
   const collector = useNoteCollector({
     services,

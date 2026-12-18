@@ -62,7 +62,21 @@ export interface StudioServices {
     'scanCliSessions' | 'importCliSession' | 'importedHistory'
   >;
   providerHandoff?: HttpSseTransport['providerHandoff'];
-  transport: RuntimeTransport & Partial<Pick<HttpSseTransport, 'listPlaybooks'>>;
+  transport: RuntimeTransport &
+    Partial<
+      Pick<
+        HttpSseTransport,
+        | 'listPlaybooks'
+        | 'playbookCatalog'
+        | 'playbookVersions'
+        | 'previewPlaybook'
+        | 'suggestPlaybook'
+        | 'reviewHistory'
+        | 'reviewOnce'
+        | 'savePlaybook'
+        | 'trustPlaybook'
+      >
+    >;
   readHistory: (runId: string) => Promise<RunArchive>;
   runFor: (runId: string) => RunSessionStore;
   sessionFor: (sessionId: string) => RunSessionStore;

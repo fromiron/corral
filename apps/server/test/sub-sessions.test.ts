@@ -292,6 +292,7 @@ it('starts one run per chosen model, a repeated model included, and reads them b
       modelProfile: input.choices[index]?.modelProfile,
     });
   }
+  await Promise.all(sides.map((side) => ended(s, side.runId)));
   const groups = await attemptGroups(s, s.parent);
   expect(groups).toEqual([
     {
@@ -305,6 +306,9 @@ it('starts one run per chosen model, a repeated model included, and reads them b
         index,
         sessionId: side.sessionId,
         runId: side.runId,
+        requestId: s.server.coordinator.getRunSnapshot(side.runId)!.requestId,
+        roundIds: [side.runId],
+        phase: 'completed',
         modelProfile: side.modelProfile,
         status: 'started',
         error: null,
@@ -312,7 +316,6 @@ it('starts one run per chosen model, a repeated model included, and reads them b
     },
   ]);
   expect(await attemptGroups(s, sides[1]!.sessionId)).toEqual(groups);
-  await ended(s, sides[2]!.runId);
   const bundle = await s.workspaces.runResultBundle?.(sides[2]!.sessionId, sides[2]!.runId);
   expect(bundle?.group).toEqual({
     groupId: 'multi_model:compare_three',

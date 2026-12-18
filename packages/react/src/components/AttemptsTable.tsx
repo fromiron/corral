@@ -3,6 +3,8 @@ import {
   type RunResultBundle,
   type RunUsage,
   TERMINAL_RUN_STATUSES,
+  TERMINAL_WORK_PHASES,
+  type WorkPhase,
 } from '@corral/contracts';
 import { Fragment, type ReactNode, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
@@ -43,6 +45,8 @@ export interface Attempt {
   modelKey: string | null;
   modelRequestsUnobserved?: boolean;
   status: string | null;
+  phase?: WorkPhase | undefined;
+  rounds?: ReactNode;
   error: string | null;
   bundle: RunResultBundle | null;
   readFailed?: boolean;
@@ -104,6 +108,7 @@ export function AttemptsTable({
   continuationAs?: ((id: string) => ReactNode) | undefined;
 }) {
   const t = useTranslations('Attempts');
+  const work = useTranslations('WorkResult');
   const tc = useTranslations('Compare');
   const tq = useTranslations('CheckQueue');
   const tv = useTranslations('RunVerdict');
@@ -139,7 +144,9 @@ export function AttemptsTable({
   for (const [key, members] of folds) if (members.length < 2) folds.delete(key);
 
   const ended: ReadonlySet<string> = TERMINAL_RUN_STATUSES;
-  const live = (item: Attempt) => item.status !== null && !ended.has(item.status);
+  const live = (item: Attempt) =>
+    item.status !== null &&
+    (!ended.has(item.status) || (!!item.phase && !TERMINAL_WORK_PHASES.has(item.phase)));
   const number = (value: number) => format.number(value);
   const tokens = (usage: RunUsage) =>
     tokensLabel(usage, { number, atLeast: (values) => t('tokensAtLeast', values) });
@@ -180,27 +187,38 @@ export function AttemptsTable({
             {item.error ? <span className="break-words text-caption">{item.error}</span> : null}
           </span>
         );
-      if (live(item))
-        return (
-          <Badge variant="dot" color="blue">
-            {t('running')}
-          </Badge>
-        );
+      const pending = live(item);
+      const showPhase =
+        item.phase &&
+        item.phase !== 'completed' &&
+        item.phase !== 'working' &&
+        item.status !== 'interrupted';
       return (
-        <span className="flex min-w-0 flex-wrap gap-1 max-md:justify-end">
+        <div className="flex min-w-0 flex-wrap items-center gap-1 max-md:justify-end">
           <Badge
             variant="dot"
-            color={STATUS_COLOR[item.status as keyof typeof STATUS_COLOR] ?? 'gray'}
+            color={
+              pending
+                ? 'blue'
+                : showPhase
+                  ? 'amber'
+                  : (STATUS_COLOR[item.status as keyof typeof STATUS_COLOR] ?? 'gray')
+            }
           >
-            {word(item.status)}
+            {showPhase && item.phase
+              ? work(item.phase)
+              : pending
+                ? t('running')
+                : word(item.status)}
           </Badge>
+          {item.rounds}
           {item.status === 'interrupted' && item.runId ? continuationAs?.(item.runId) : null}
           {item.ownerUnconfirmed ? (
             <Badge variant="dot" color="amber">
               {t('endUnconfirmed')}
             </Badge>
           ) : null}
-        </span>
+        </div>
       );
     }
     if (!item.runId && full && column === 'files') return t('noFileDiff');

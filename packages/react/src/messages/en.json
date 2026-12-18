@@ -1119,7 +1119,9 @@
   },
   "Demo": {
     "title": "Try a playbook",
-    "simulation": "This demo uses a simulated model and an example workspace. Your files and model connections stay untouched."
+    "simulation": "This demo uses a simulated model and an example workspace. Your files and model connections stay untouched.",
+    "example": "Choose Fix a bug to try a simulated login check. It fails once, then passes after one revision. You can edit the instructions from the result.",
+    "request": "Fix sign-in after logout and verify it with the login check."
   },
   "RunCanvas": {
     "display": {
@@ -2167,7 +2169,9 @@
       "open": "Open {path}, {side} line {line}"
     },
     "decisionCorralOnly": "This decision is recorded in Corral only. No review is left on GitHub.",
-    "notReady": "Could not prepare this request."
+    "notReady": "Could not prepare this request.",
+    "waitForResult": "Send comments when the current request has finished.",
+    "originalUnavailable": "Could not load the original request. Your comments are still here."
   },
   "RunResult": {
     "readFailed": "The result could not be read.",
@@ -6326,7 +6330,8 @@
     "changes": "{count, plural, one {# change} other {# changes}}",
     "results": "{count, plural, one {# result} other {# results}}",
     "resultKind": "{count, plural, one {Result} other {Results}}",
-    "partialKind": "{count, plural, one {Partial result} other {Partial results}}"
+    "partialKind": "{count, plural, one {Partial result} other {Partial results}}",
+    "investigationLimit": "This request allows up to {count, plural, one {# investigation} other {# investigations}}."
   },
   "RunMonitor": {
     "waterfall": "Waterfall",
@@ -7409,7 +7414,9 @@
     "redraft": "Draft again from the current version",
     "same": "This is already in {target}.",
     "noWorktree": "No worktree in this conversation.",
-    "sharedTarget": "{target} comes from shared config and is read-only here. Apply to the worktree instead."
+    "sharedTarget": "{target} comes from shared config and is read-only here. Apply to the worktree instead.",
+    "playbookTarget": "Playbook · {name}",
+    "appliedPlaybook": "Saved a new version of {name}."
   },
   "Evals": {
     "title": "Regression eval",
@@ -7878,6 +7885,7 @@
       "multi_model": "Several models",
       "rerun": "Ran again",
       "fork": "Fork",
+      "request_round": "Request revisions",
       "goal_round": "Goal rounds",
       "restart_continuation": "Continued after a restart"
     },
@@ -8176,7 +8184,7 @@
     "reviewer": "Review model",
     "selectReviewer": "Choose a review model",
     "sameWriter": "Current model in a new context",
-    "reviewHint": "The reviewer receives the result and criteria in a separate context. Each review uses an extra model call.",
+    "reviewHint": "Each review uses a separate model call for the request, criteria, changes or result, and checks. For read-only work, the reviewer also sees the files you referenced with @ and the writer read, within the selected lines.",
     "reviewUnavailable": "Choose a connected model that supports read-only review.",
     "noChecks": "No checks registered for this project.",
     "checkMissing": "{id} · Unavailable",
@@ -8188,7 +8196,126 @@
     "investigationHint": "The agent can delegate up to two independent read-only tasks.",
     "limit": "Up to {count} automatic revisions",
     "makeCopy": "Prepare working copy",
-    "editSelection": "Edit playbook"
+    "editSelection": "Edit playbook",
+    "scope": {
+      "builtin": "Built-in",
+      "project": "This project only",
+      "personal": "All my projects",
+      "repository": "Share in repository",
+      "draft": "Draft"
+    },
+    "origin": {
+      "project": "Project",
+      "personal": "Personal",
+      "repository": "Repository",
+      "builtin": "Built-in",
+      "draft": "Draft"
+    },
+    "create": "New playbook",
+    "saveFromAnswer": "Save as a playbook",
+    "improve": "Improve playbook",
+    "saveCopy": "Save a copy",
+    "editBook": "Edit playbook",
+    "editNamed": "Edit {name}",
+    "editHint": "Write instructions for future requests. Your conversation and attachments stay out of the file.",
+    "copyHint": "Saving creates a copy. The built-in playbook stays available.",
+    "bookName": "Playbook name",
+    "bookPath": "File name",
+    "fileIdHint": "Start with a letter. Use English letters, numbers, underscores and hyphens.",
+    "location": "Save to",
+    "sharedHint": "Writes to this working copy only. Review the file before use. Corral won’t commit or push it.",
+    "feedback": "Add feedback to the instructions",
+    "feedbackHint": "The preview appends your words to the instructions. Select a registered check to run it.",
+    "preview": "Preview changes",
+    "save": "Save playbook",
+    "saved": "Saved {name}",
+    "back": "Back to edit",
+    "cancel": "Cancel",
+    "done": "Done",
+    "savedHint": "Use it for the next request or choose it later from Playbooks.",
+    "sharedSaved": "Saved to the working copy. Review this file to allow its use here.",
+    "raw": "View Markdown",
+    "noChanges": "This version already contains these changes.",
+    "stale": "The file changed. Your edits are kept. Review the latest version before saving.",
+    "asNew": "Save a separate copy",
+    "unavailableFile": "This file could not be opened. Check its location and try again.",
+    "failedSave": "Could not confirm the save. Retry to check the same request.",
+    "failedPreview": "Check the file name and fields, then preview again.",
+    "retry": "Try again",
+    "loadingLibrary": "Loading playbooks…",
+    "loadFailed": "Could not load saved playbooks.",
+    "reviewBook": "Review {name}",
+    "trustBook": "Use reviewed version",
+    "revokeBook": "Revoke trust",
+    "reviewScope": "This decision applies to this file and working location only. Checks and skills have separate permissions.",
+    "reviewed": "Reviewed",
+    "needsReview": "Review required",
+    "history": "Previous versions",
+    "version": "Version {n} · {hash}",
+    "restoreVersion": "Restore version {n}",
+    "versionChanged": "This result used an earlier version. Saving will create a separate copy.",
+    "inspection": "Files that need attention",
+    "issue": {
+      "invalid": "Invalid fields or instructions",
+      "mismatch": "File name and ID differ",
+      "unsafe": "Cannot read this path safely",
+      "limit": "Too many files",
+      "duplicate": "Duplicate ID"
+    },
+    "missingRefs": "Missing checks or skills · {names}",
+    "skillsSelect": "Add skill",
+    "skillsSearch": "Find a skill",
+    "skillsMissing": "Could not load installed skills.",
+    "emptySkills": "No matching skills",
+    "removeSkill": "Remove {name}",
+    "edited": "Edited",
+    "on": "On",
+    "off": "Off",
+    "modelDevice": "The review model is kept on this device and omitted from the file.",
+    "search": "Search playbooks",
+    "noResults": "No matching playbooks",
+    "edit": "Edit",
+    "usage": "Usage history",
+    "chooseVersion": "Playbook version",
+    "requests": "{n, plural, one {# request} other {# requests}} · latest 20",
+    "roundCount": "{n, plural, one {# round} other {# rounds}}",
+    "checkCount": "{n, plural, one {# required check} other {# required checks}}",
+    "noCheckSelected": "Checks not configured",
+    "checksPassed": "Checks passed {n}/{total}",
+    "historyFailed": "Could not load usage history.",
+    "loadingHistory": "Loading usage…",
+    "emptyHistory": "No completed live requests for this version.",
+    "unknownTokens": "Output tokens unreported",
+    "tokens": "{n, number} output tokens",
+    "partialTokens": "{n, number} output tokens · partial reporting",
+    "decision": {
+      "adopt": "Result adopted",
+      "reject": "Result rejected",
+      "unconfirmed": "Adoption unconfirmed"
+    },
+    "judgement": {
+      "met": "Goal met",
+      "unmet": "Goal unmet",
+      "undetermined": "Goal unconfirmed"
+    },
+    "demoInstructions": "Try your changes on the next simulated request. The original playbook stays the same.",
+    "tryInstructions": "Try instructions",
+    "suggestModel": "Suggestion model",
+    "suggestOnly": "Only the instructions and feedback will be sent to {model}. One model call may incur a charge.",
+    "suggest": "Suggest wording",
+    "suggestStop": "Stop suggestion",
+    "suggestFailed": "Couldn’t get a suggestion. You can still edit the instructions.",
+    "suggestUnknown": "The response is unconfirmed. Check it without sending a new request.",
+    "suggestRecover": "Check for suggestion",
+    "useSuggestion": "Use suggestion",
+    "discardSuggestion": "Keep original",
+    "suggestOriginal": "Current instructions",
+    "suggestNew": "Suggested instructions",
+    "suggestDraft": "Using this suggestion only updates this draft.",
+    "existingDraft": "Send or clear this draft before addressing findings.",
+    "busyDraft": "Finish the current request before addressing findings.",
+    "findingDraft": "Check the following feedback on the linked run and address the issues that apply.\n\n{feedback}",
+    "registeredChecks": "Required checks"
   },
   "WorkResult": {
     "conditions": "Completion conditions",
@@ -8266,6 +8393,16 @@
       "result_unavailable": "The result could not be provided for review.",
       "snapshot_missing": "There is no saved copy of the files to verify."
     },
-    "late": "This review arrived after the stop request. It did not change the result."
+    "late": "This review arrived after the stop request. It did not change the result.",
+    "revise": "Address findings",
+    "once": "Review once",
+    "scope": "This sends the original request and criteria, changes or result, and verified checks to the selected model. With no changes, it includes the selected parts of @ files read during the run. The call may cost money and leaves the verdict unchanged.",
+    "noResult": "The original result is unavailable for review.",
+    "startReview": "Start review",
+    "endReview": "Stop review",
+    "checkReview": "Check for review",
+    "oneTimeLost": "The response was lost. Check the outcome without starting another review.",
+    "reviewFailure": "Couldn’t start the review. Check the selected model and reopen the result.",
+    "reviewAgain": "Review again"
   }
 }

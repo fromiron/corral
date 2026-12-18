@@ -151,6 +151,7 @@ import {
   type AdmissionGates,
   type AdmissionObserver,
   type GateDecision,
+  investigationCount,
   type ModelGateView,
   notifyObservers,
   type ObserverContext,
@@ -634,6 +635,7 @@ export interface CoordinatorDeps {
   goalStore?: GoalStore;
   queueSteering?: QueueSteeringStore;
   permissionDefaults?(sessionId?: string, plannedWorktree?: boolean): PermissionDefaults;
+  repositoryPlaybookError?(sessionId: string | undefined, ref: PlaybookRef): CommandError | null;
   comparisonPermission?(sessionId: string, commandId: string): ResolvedPermissionMode | undefined;
   externalContinuationTarget?: ExternalContinuationTarget;
   importedHistory?(sessionId: string): ImportedCliHistory | null;
@@ -832,6 +834,7 @@ interface LiveRun {
   /** Open questions and how to wake their askers. */
   questions: Map<string, OpenQuestion>;
   itemBatches: Map<string, ItemBatch>;
+  priorInvestigations: number;
   interruptedChildWaits: Map<string, Set<string>>;
   /** Executions whose cancel the Coordinator asked for: they settle as cancelled. */
   cancelRequested: Set<string>;
@@ -1131,6 +1134,7 @@ export class Coordinator {
   private readonly recall: CoordinatorDeps['recall'];
   private readonly files: FileTools | undefined;
   private readonly permissionDefaults: CoordinatorDeps['permissionDefaults'];
+  private readonly repositoryPlaybookError: CoordinatorDeps['repositoryPlaybookError'];
   private readonly comparisonPermission: CoordinatorDeps['comparisonPermission'];
   private readonly workspaceRoots: CoordinatorDeps['workspaceRoots'];
   private readonly images: CoordinatorDeps['images'];
@@ -1204,6 +1208,7 @@ export class Coordinator {
     this.recall = deps.recall;
     this.files = deps.files;
     this.permissionDefaults = deps.permissionDefaults;
+    this.repositoryPlaybookError = deps.repositoryPlaybookError;
     this.comparisonPermission = deps.comparisonPermission;
     this.workspaceRoots = deps.workspaceRoots;
     this.images = deps.images;
@@ -1825,8 +1830,8 @@ export class Coordinator {
     };
   }
   private prepareMessageBranch(raw: MessageBranchPoint) {
-    const point = MessageBranchPoint.parse(raw),
-      source = this.store.getRun(point.sourceRunId);
+    const point = MessageBranchPoint.parse(raw);
+    let source = this.store.getRun(point.sourceRunId);
     if (point.requestStart) {
       if (!source) throw new ToolRefusal('TARGET_NOT_FOUND', 'source request unavailable');
       if (!source.sessionId || source.snapshot.meeting)
@@ -1834,7 +1839,28 @@ export class Coordinator {
           'CAPABILITY_DENIED',
           'a request runs again from the conversation it was sent in',
         );
-      this.requireSettledBranchSource(source, source.sessionId);
+      const work = this.store.getWorkRequest(source.snapshot.requestId);
+      if (work && !TERMINAL_WORK_PHASES.has(work.phase))
+        throw new ToolRefusal('RUN_ALREADY_ACTIVE', 'Wait for the request to finish.', {
+          kind: 'run',
+          id: work.currentRunId,
+          sessionId: source.sessionId,
+          state: 'active',
+        });
+      const sessionId = source.sessionId;
+      for (const id of work?.runIds ?? [source.runId]) {
+        const round = this.store.getRun(id);
+        if (!round) throw new ToolRefusal('TARGET_NOT_FOUND', 'A request round is unavailable.');
+        this.requireSettledBranchSource(round, sessionId);
+        if (id === work?.runIds[0]) source = round;
+      }
+      if (source.snapshot.playbook?.scope === 'repository') {
+        const error = this.repositoryPlaybookError?.(
+          sessionId,
+          playbookRef(source.snapshot.playbook),
+        );
+        if (error) throw new ToolRefusal(error.code, error.message);
+      }
       const repeated = this.repeatInputs(source);
       const began = this.conversationOf(source);
       if (began && 'error' in began) throw new ToolRefusal(began.error.code, began.error.message);
@@ -2442,6 +2468,10 @@ export class Coordinator {
         code: 'REVISION_CONFLICT',
         message: 'The prepared playbook does not match the selected version.',
       });
+    if (playbook?.scope === 'repository') {
+      const error = this.repositoryPlaybookError?.(request.sessionId, playbookRef(playbook));
+      if (error) return refuse(error);
+    }
     if (
       options.mode !== request.mode ||
       options.choice.modelProfile !== main.modelProfile ||
@@ -3044,9 +3074,15 @@ export class Coordinator {
       goalWork?.kind === 'set' ? goalWork.input : options.goal,
       playbook?.content,
     );
+    const priorInvestigations =
+      revisionOf && playbook?.content.parallelInvestigation
+        ? (revisionOf.work.priorInvestigations ?? 0) +
+          investigationCount(revisionOf.source.projection)
+        : 0;
     const work: WorkRequest = previousRound
       ? {
           ...previousRound,
+          ...(priorInvestigations ? { priorInvestigations } : {}),
           round,
           revision: previousRound.revision + 1,
           phase: 'working',
@@ -3203,6 +3239,7 @@ export class Coordinator {
       taskOutcomes: new Map(),
       questions: new Map(),
       itemBatches: new Map(),
+      priorInvestigations,
       interruptedChildWaits: new Map(),
       cancelRequested: new Set(),
       closingExecutions: new Set(),
@@ -5412,7 +5449,7 @@ export class Coordinator {
   }
 
   runStats(ref: PlaybookRef): RunStats {
-    return runStats(ref, this.store.listWorkRequests(), (runId) => this.store.getRun(runId));
+    return runStats(ref, this.store.listWorkRequests(ref), (runId) => this.store.getRun(runId));
   }
   closeWorkRequests() {
     this.completion.close();
@@ -8854,7 +8891,7 @@ export class Coordinator {
         descriptor,
         lease ? 'owned_worktree' : undefined,
       );
-      if (readOnly && decision.action === 'ask')
+      if (advisor && decision.action === 'ask')
         return { ...decision, action: 'deny' as const, blockedReason: 'mode_restricted' as const };
       return { ...decision, blockedReason: 'policy_denied' as const };
     };
@@ -9071,7 +9108,7 @@ export class Coordinator {
       toolCallId: string,
       proposal: ToolProposal,
     ): Promise<ToolApprovalGrant | null> => {
-      const descriptor = descriptors.get(proposal.name) ?? {
+      const descriptor = permissionDescriptor(proposal.name) ?? {
         name: proposal.name,
         source: 'corral' as const,
         schemaHash: hashOf({ name: proposal.name }),
@@ -9080,7 +9117,7 @@ export class Coordinator {
           proposal.name === 'generate_image' ? ('external' as const) : ('workspace' as const),
       };
       const plan = toolPermissionPlan(
-        harness ?? {
+        policyHarness ?? {
           snapshotHash: brokerFileTool(proposal.name)
             ? grantPolicyIdentity(null, input.agent)
             : hashOf(run.snapshot),
@@ -11033,6 +11070,7 @@ export class Coordinator {
       proposal,
       policy: this.policy,
       reservedSpawns: this.reservedItemSpawns(run),
+      priorInvestigations: run.priorInvestigations,
       pendingChildContinuation:
         this.parentQuestions(run, input).length > 0 ||
         [...(run.interruptedChildWaits.get(input.executionId) ?? [])].some(

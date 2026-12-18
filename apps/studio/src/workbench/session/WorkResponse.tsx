@@ -3,6 +3,7 @@ import {
   TERMINAL_WORK_PHASES,
   type WorkCommand,
   type WorkRequest,
+  type WorkReview,
 } from '@corral/contracts';
 import type { RunSummary } from '@corral/core';
 import { Button, Tooltip } from '@corral/react/components';
@@ -12,6 +13,11 @@ import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { useReading } from '../reading.ts';
 import type { PanelResponse } from './PendingTray.tsx';
+
+export type ResultActions = {
+  improve: (runId: string) => void;
+  revise: (work: WorkRequest, feedback: string) => void;
+};
 
 export function pendingWork(run: RunSummary) {
   return !!run.work && !TERMINAL_WORK_PHASES.has(run.work.phase);
@@ -220,10 +226,12 @@ export function WorkOutcome({
   run,
   onRun,
   onChecks,
+  onRevise,
 }: {
   run: RunSummary;
   onRun: (id: string) => void;
   onChecks: () => void;
+  onRevise: ResultActions['revise'] | undefined;
 }) {
   const t = useTranslations('WorkResult');
   const { work, failed, retry } = useCurrentWork(run);
@@ -231,6 +239,10 @@ export function WorkOutcome({
   if (!phase) return null;
   const reason = work?.reason;
   const last = work?.reviews?.at(-1);
+  const failure =
+    phase === 'needs_revision'
+      ? work?.failures?.find((item) => item.runId === run.runId)
+      : undefined;
   const important = phase === 'unverified' || phase === 'needs_revision' || phase === 'rejected';
   const review = last?.status === 'submitted' ? last.submission : undefined;
   return (
@@ -298,25 +310,55 @@ export function WorkOutcome({
               <Button variant="tertiary" size="compact" onClick={() => onRun(item.target.runId)}>
                 {t('reviewRound', { round: work.runIds.indexOf(item.target.runId) + 1 })}
               </Button>
-              {item.status === 'cancelled' && item.submission ? <span>{t('late')}</span> : null}
-              {item.submission ? (
-                <>
-                  <p className="whitespace-pre-wrap">{item.submission.summary}</p>
-                  {item.submission.findings.length ? (
-                    <p className="whitespace-pre-wrap">
-                      {item.submission.findings
-                        .map((finding) =>
-                          t('finding', { n: finding.criterion, text: finding.issue }),
-                        )
-                        .join('\n')}
-                    </p>
-                  ) : null}
-                </>
-              ) : null}
+              <ReviewFindings item={item} />
             </div>
           ))}
         </details>
       ) : null}
+      {work && failure && onRevise ? (
+        <Button
+          variant="secondary"
+          size="compact"
+          className="justify-self-start"
+          onClick={() => onRevise(work, failure.summary)}
+        >
+          {t('revise')}
+        </Button>
+      ) : null}
     </section>
+  );
+}
+
+export function ReviewFindings({
+  item,
+  onRevise,
+}: {
+  item: WorkReview;
+  onRevise?: (feedback: string) => void;
+}) {
+  const t = useTranslations('WorkResult');
+  const { submission } = item;
+  if (!submission)
+    return item.reason && t.has('reasons.' + item.reason) ? (
+      <span>{t('reasons.' + item.reason)}</span>
+    ) : null;
+  const findings = submission.findings
+    .map((f) => t('finding', { n: f.criterion, text: f.issue }))
+    .join('\n');
+  return (
+    <>
+      {item.status === 'cancelled' ? <span>{t('late')}</span> : null}
+      <p className="m-0 whitespace-pre-wrap">{submission.summary}</p>
+      {findings ? <p className="m-0 whitespace-pre-wrap">{findings}</p> : null}
+      {onRevise && submission.verdict === 'revise' && item.status === 'submitted' ? (
+        <Button
+          variant="secondary"
+          size="compact"
+          onClick={() => onRevise([submission.summary, findings].join('\n'))}
+        >
+          {t('revise')}
+        </Button>
+      ) : null}
+    </>
   );
 }

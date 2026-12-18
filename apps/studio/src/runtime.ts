@@ -40,7 +40,7 @@ export function createDemoRuntime(repository?: Pick<CorralRepository, 'getSessio
   const worker = new Worker(new URL('./demo.worker.ts', import.meta.url), { type: 'module' });
   const raw = new URLSearchParams(window.location.search).get('delay');
   const delayMs = raw === null ? 1500 : Number(raw);
-  worker.postMessage({ type: 'configure', delayMs } satisfies DemoMessage);
+
   let nextId = 0;
   let failure: Error | null = null;
   const pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
@@ -106,6 +106,11 @@ export function createDemoRuntime(repository?: Pick<CorralRepository, 'getSessio
   };
   const transport: DemoTransport = {
     async startRun(input, signal) {
+      worker.postMessage({
+        type: 'configure',
+        delayMs,
+        korean: document.documentElement.lang === 'ko',
+      } satisfies DemoMessage);
       if ('main' in input) return request('startRun', [input]);
       const context = await demoContext(repository, input.sessionId);
       signal?.throwIfAborted();

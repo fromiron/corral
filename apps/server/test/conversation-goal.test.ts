@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentHost, AgentStartInput } from '@corral/contracts';
 import { BUILTIN_PLAYBOOKS } from '@corral/contracts';
-import { SPEC_HARD_CAPS, usageTotals } from '@corral/core';
+import { executeOnce, InProcessTransport, SPEC_HARD_CAPS, usageTotals } from '@corral/core';
 import {
   FakeClock,
   Gate,
@@ -145,10 +145,11 @@ async function setup(
     'x-corral-csrf': login.headers.get('x-corral-csrf')!,
     'content-type': 'application/json',
   };
-  async function send(method: string, path: string, body?: unknown) {
+  async function send(method: string, path: string, body?: unknown, signal?: AbortSignal) {
     const r = await fetch(server.url + '/api/v1' + path, {
       method,
       headers,
+      ...(signal ? { signal } : {}),
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     return { ok: r.ok, status: r.status, body: r.status === 204 ? null : await r.json() };
@@ -358,6 +359,10 @@ it('uses the selected model in a fresh tool-less host call, records usage and st
     },
     stopReason: 'met',
   });
+  const work = s.server.coordinator.getWorkRequest(
+    s.server.coordinator.getRunSnapshot(run)!.requestId,
+  );
+  expect(work?.judgements).toEqual([{ runId: run, verdict: 'met', ...payload.usage.judge }]);
   const physical = (
     await s.send('GET', '/model-attempts?ownerId=' + payload.usage.judge.modelCallId)
   ).body.items;
@@ -923,6 +928,288 @@ const reviewChoice = {
   reviewer: { modelProfile: 'model-b' },
 };
 
+function gitFixture(files: Record<string, string>) {
+  const source = mkdtempSync(join(tmpdir(), 'review-input-'));
+  closes.push(() => rmSync(source, { recursive: true, force: true }));
+  execFileSync('git', ['init', '-q', source]);
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(source, name), text);
+  execFileSync('git', ['-C', source, 'add', '.']);
+  execFileSync('git', [
+    '-C',
+    source,
+    '-c',
+    'user.name=t',
+    '-c',
+    'user.email=t@example.invalid',
+    'commit',
+    '-qm',
+    'init',
+  ]);
+  return source;
+}
+
+it('shares only the requested lines and files actually read by the writer, frozen across reviews', async () => {
+  const files = {
+    'shown.txt': 'Visible evidence',
+    'unused.txt': 'not read',
+    'limited.txt': 'skip header\nrequested line\nprivate remainder',
+    'hidden.txt': 'not requested',
+    'partial.txt': 'partial bytes',
+  };
+  const source = gitFixture(files);
+  const packets: ReviewPacket[] = [];
+  const reads: boolean[] = [];
+  const s = await setup({
+    script: async (input, host) => {
+      for (const path of Object.keys(files).filter((name) => name !== 'unused.txt')) {
+        const result = await host.invokeTool({
+          name: 'read_file',
+          args: { path, ...(path === 'partial.txt' ? { limit: 3 } : {}) },
+        });
+        reads.push(result.ok);
+      }
+      return finalReply(input, host, 'The requested line was checked.');
+    },
+    review: (packet) => {
+      packets.push(packet);
+      return submitReview(packet);
+    },
+  });
+  const id = await s.session();
+  expect((await s.send('PUT', '/projects/default/workspace', { path: source })).ok).toBe(true);
+  const copy = await s.send('POST', '/sessions/' + id + '/worktree', {});
+  expect(copy.ok).toBe(true);
+  const dir = join(s.root, 'copies', copy.body.worktree.bindingId, id);
+  const refs = ['shown.txt', 'unused.txt', 'partial.txt', 'limited.txt'].map((path) => ({
+    kind: 'file',
+    path,
+    ...(path === 'limited.txt' ? { lines: { start: 2, end: 2 } } : {}),
+  }));
+  const start = await s.work(id, 'read_for_review', 'Check the supplied files.', {
+    ...reviewChoice,
+    permissionMode: 'auto',
+    references: refs,
+  });
+  expect(start.status).toBe(201);
+  const requestId = start.body.requestId;
+  await vi.waitFor(
+    () => expect(s.server.coordinator.getWorkRequest(requestId)?.phase).toBe('completed'),
+    wait,
+  );
+  expect(reads).toEqual([true, true, true, true]);
+  const check = (packet: ReviewPacket) => {
+    expect(packet.evidence).toContainEqual(
+      expect.objectContaining({
+        kind: 'file',
+        data: expect.objectContaining({ path: 'shown.txt', text: 'Visible evidence' }),
+      }),
+    );
+    expect(packet.evidence).toContainEqual(
+      expect.objectContaining({
+        kind: 'file',
+        data: { path: 'limited.txt', lines: { start: 2, end: 2 }, text: 'requested line' },
+      }),
+    );
+    expect(packet.evidence).toHaveLength(3);
+    for (const secret of [
+      'private remainder',
+      'skip header',
+      'not requested',
+      'not read',
+      'later replacement',
+      'private drafting instruction',
+    ])
+      expect(JSON.stringify(packet)).not.toContain(secret);
+  };
+  check(packets[0]!);
+  writeFileSync(join(dir, 'shown.txt'), 'later replacement');
+  const path = '/work-requests/' + requestId + '/reviews';
+  const {
+    body: { work, criteriaVersionId },
+  } = await s.send('GET', path);
+  const next = await s.send('POST', path, {
+    operationId: 'more',
+    profileId: 'model-a',
+    revision: work.revision,
+    target: work.target,
+    criteriaVersionId,
+  });
+  expect(next.body.status).toBe('submitted');
+  check(packets[1]!);
+});
+
+it('reviews a fixed result once per operation without reopening or changing the work', async () => {
+  const s = await setup({
+    review: (p, n) => submitReview(p, 'revise', n === 2 ? { evidenceRefs: ['unknown'] } : {}),
+  });
+  const id = await s.session();
+  const started = await s.work(id, 'just_write', 'Add an example.');
+  const requestId = started.body.requestId;
+  const read = () => s.server.coordinator.getWorkRequest(requestId)!;
+  await vi.waitFor(() => expect(read().phase).toBe('completed'));
+  const original = read();
+  const path = '/work-requests/' + requestId + '/reviews';
+  const context = await s.send('GET', path);
+  expect(context.status).toBe(200);
+  expect(context.body).toMatchObject({
+    work: original,
+    reviews: [],
+    criteriaVersionId: expect.any(String),
+  });
+  const input = {
+    operationId: 'review_once',
+    profileId: 'model-b',
+    revision: original.revision,
+    target: original.target,
+    criteriaVersionId: context.body.criteriaVersionId,
+  };
+  const post = (fields = {}) => s.send('POST', path, { ...input, ...fields });
+  expect((await post({ revision: input.revision - 1 })).status).toBe(409);
+  expect(
+    (await post({ target: { ...original.target, artifactVersionId: 'other_result' } })).status,
+  ).toBe(409);
+  expect((await post({ criteriaVersionId: 'other_criteria' })).status).toBe(409);
+  expect((await post({ operationId: 'missing_profile', profileId: 'missing' })).status).toBe(403);
+  expect(s.calls).toEqual([]);
+  const [result, replay] = await Promise.all([post(), post()]);
+  expect(result.body).toMatchObject({
+    target: original.target,
+    modelProfile: 'model-b',
+    sameModel: false,
+    status: 'submitted',
+    submission: { verdict: 'revise' },
+  });
+  expect(replay).toEqual(result);
+  expect(await post()).toEqual(result);
+  expect((await post({ profileId: 'model-a' })).status).toBe(409);
+  expect(s.calls).toHaveLength(1);
+  expect(s.calls[0]).toMatchObject({ tools: ['submit_review'], model: 'gpt-test-b' });
+  const invalid = await post({ operationId: 'different_review', profileId: 'model-a' });
+  expect(invalid.body).toMatchObject({
+    status: 'invalid',
+    reason: 'invalid_review',
+    sameModel: true,
+  });
+  expect(invalid.body.submission).toBeUndefined();
+  expect((await s.send('GET', path)).body.reviews).toEqual([result.body, invalid.body]);
+  expect(s.calls).toHaveLength(2);
+  expect(s.runs(id)).toHaveLength(1);
+  expect(read()).toEqual(original);
+});
+
+it('keeps a late one-time verdict cancelled and never launches a revision', async () => {
+  const waitReview = gate();
+  const s = await setup({
+    lateResponse: true,
+    review: async (p) => {
+      await waitReview.wait();
+      return submitReview(p, 'revise');
+    },
+  });
+  const id = await s.session();
+  const {
+    body: { requestId },
+  } = await s.work(id, 'just_write', 'Give an example.');
+  const read = () => s.server.coordinator.getWorkRequest(requestId)!;
+  await vi.waitFor(() => expect(read().phase).toBe('completed'));
+  const original = read();
+  const path = '/work-requests/' + requestId + '/reviews';
+  const context = await s.send('GET', path);
+  expect(context.status).toBe(200);
+  const input = {
+    operationId: 'stop_review',
+    profileId: 'model-a',
+    revision: original.revision,
+    target: original.target,
+    criteriaVersionId: context.body.criteriaVersionId,
+  };
+  const controller = new AbortController();
+  const pending = s.send('POST', path, input, controller.signal);
+  await vi.waitFor(() => expect(waitReview.waiting).toBe(1));
+  controller.abort();
+  await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  await s.send('GET', path);
+  waitReview.open();
+  const receipt = await s.send('POST', path, input);
+  expect(receipt.body).toMatchObject({ status: 'cancelled' });
+  expect((await s.send('GET', path)).body.reviews).toEqual([receipt.body]);
+  expect(s.calls).toHaveLength(1);
+  expect(read()).toEqual(original);
+  expect(s.runs(id)).toHaveLength(1);
+});
+
+it.each(['pass', 'revise'] as const)(
+  'headless execution follows every revision and reports the final %s verdict',
+  async (last) => {
+    const s = await setup({ review: (p, n) => submitReview(p, n === 1 ? 'revise' : last) });
+    const sessionId = await s.session();
+    const coordinator = s.server.coordinator;
+    const result = await executeOnce(
+      new InProcessTransport(coordinator),
+      { brief: 'Write an answer.', choice: { modelProfile: 'model-a' } },
+      'live',
+      {
+        signal: new AbortController().signal,
+        waitForChange: () => new Promise((resolve) => setTimeout(resolve, 10)),
+        start: async (input) =>
+          (await s.work(sessionId, input.commandId, input.brief, reviewChoice)).body,
+      },
+    );
+    const work = coordinator.getWorkRequest(result.requestId!)!;
+    expect(result).toMatchObject({
+      runId: work.currentRunId,
+      status: last === 'pass' ? 'succeeded' : 'needs_revision',
+      repairRounds: 1,
+      executions: 2,
+      needsUser: false,
+      metricsComplete: true,
+    });
+    expect(work.reviews).toHaveLength(2);
+    const runs = work.runIds.map((runId) => usageTotals(coordinator.getSnapshot(runId).projection));
+    expect(result.modelCalls).toBe(runs.reduce((n, r) => n + r.requests, 0) + 2);
+    expect(result.outputTokens).toBe(
+      runs.reduce((n, r) => n + r.outputTokens, 0) +
+        work.reviews!.reduce((n, r) => n + (r.outputTokens ?? 0), 0),
+    );
+    expect(result.output).toContain(work.currentRunId);
+  },
+);
+
+it('headless execution stops the whole request when interrupted during independent review', async () => {
+  const controller = new AbortController();
+  const pending = gate();
+  const s = await setup({
+    review: async (p) => {
+      controller.abort();
+      await pending.wait();
+      return submitReview(p, 'revise');
+    },
+  });
+  const sessionId = await s.session();
+  const coordinator = s.server.coordinator;
+  const running = executeOnce(
+    new InProcessTransport(coordinator),
+    { brief: 'Write an answer.', choice: { modelProfile: 'model-a' } },
+    'live',
+    {
+      signal: controller.signal,
+      waitForChange: () => new Promise((resolve) => setTimeout(resolve, 10)),
+      start: async (input) =>
+        (await s.work(sessionId, input.commandId, input.brief, reviewChoice)).body,
+    },
+  );
+  await vi.waitFor(() => expect(pending.waiting).toBe(1));
+  const requestId = coordinator.getRunSnapshot(s.inputs[0]!.runId)!.requestId;
+  await vi.waitFor(() => expect(coordinator.getWorkRequest(requestId)?.phase).toBe('stopping'));
+  pending.open();
+  const result = await running;
+  expect(result.status).toBe('cancelled');
+  expect(coordinator.getWorkRequest(result.requestId!)).toMatchObject({
+    round: 1,
+    phase: 'cancelled',
+  });
+});
+
 it('reviews a pinned version in a fresh context, revises once, and judges the goal only after a passing review', async () => {
   const s = await setup({
     review: (packet, n) => submitReview(packet, n === 1 ? 'revise' : 'pass'),
@@ -1048,3 +1335,249 @@ it.each([false, true])(
     expect(read().remainingContinuations).toBe(1);
   },
 );
+
+it('restarts the original input from a revision and preserves the playbook and reviewer in the new entry', async () => {
+  const s = await setup({ review: (p, n) => submitReview(p, n === 1 ? 'revise' : 'pass') });
+  const id = await s.session();
+  const launch = await s.work(id, 'begin_review', 'Describe the example.', reviewChoice);
+  const first = launch.body.runId;
+  const { coordinator } = s.server;
+  const initial = coordinator.getRunSnapshot(first)!;
+  await vi.waitFor(
+    () =>
+      expect(coordinator.getWorkRequest(initial.requestId)).toMatchObject({
+        phase: 'completed',
+        round: 2,
+      }),
+    wait,
+  );
+  const revision = coordinator.getWorkRequest(initial.requestId)!.currentRunId;
+  const point = { sourceRunId: revision, requestStart: true, contextOnly: true };
+  const preview = await s.send('POST', '/runs/branch/preview', point);
+  expect(preview.body).toMatchObject({ sourceRunId: first });
+  const command = { ...point, commandId: 'branch_original', expectedHash: preview.body.hash };
+  const { body } = await s.send('POST', '/runs/branch', command);
+  expect(body).toMatchObject({ runId: expect.any(String), sessionId: expect.any(String) });
+  const result = coordinator.getRunSnapshot(body.runId)!;
+  expect(result).toMatchObject({
+    round: 1,
+    input: initial.input,
+    playbook: initial.playbook,
+    branchedFrom: { runId: first },
+  });
+  expect(result.requestId).not.toBe(initial.requestId);
+  expect((await s.read(body.sessionId)).entries).toMatchObject([
+    { text: 'Describe the example.', start: reviewChoice },
+  ]);
+  expect((await s.send('POST', '/runs/branch', command)).body.runId).toBe(body.runId);
+  expect((await s.read(body.sessionId)).entries).toHaveLength(1);
+  await vi.waitFor(
+    () => expect(coordinator.getWorkRequest(result.requestId)?.phase).toBe('completed'),
+    wait,
+  );
+});
+
+it('keeps revisions under each comparison candidate and replays only the original starts', async () => {
+  const s = await setup({ review: (p, n) => submitReview(p, n === 1 ? 'revise' : 'pass') });
+  const parent = await s.session();
+  const launch = () =>
+    s.send('POST', `/sessions/${parent}/compare-launch`, {
+      commandId: 'compare_with_review',
+      prompt: 'Give an example.',
+      mode: 'live',
+      choices: ['model-a', 'model-b'].map((modelProfile) => ({ modelProfile })),
+      ...reviewChoice,
+    });
+  const first = await launch();
+  expect(first.body).toMatchObject({
+    sides: [{ runId: expect.any(String) }, { runId: expect.any(String) }],
+  });
+  const { coordinator } = s.server;
+  const sides = first.body.sides as { sessionId: string; runId: string }[];
+  const get = (id: string) =>
+    coordinator.getWorkRequest(coordinator.getRunSnapshot(id)!.requestId)!;
+  await vi.waitFor(
+    () => expect(sides.map((x) => get(x.runId).phase)).toEqual(['completed', 'completed']),
+    wait,
+  );
+  expect(sides.map((x) => get(x.runId).round).sort()).toEqual([1, 2]);
+  expect((await launch()).body).toEqual(first.body);
+  expect(coordinator.listRuns()).toHaveLength(3);
+  const groups = (await s.send('GET', `/sessions/${parent}/attempt-groups`)).body;
+  expect(groups).toMatchObject([
+    {
+      origin: 'multi_model',
+      members: sides.map((x) => ({
+        requestId: get(x.runId).requestId,
+        runId: x.runId,
+        roundIds: get(x.runId).runIds,
+        phase: 'completed',
+      })),
+    },
+  ]);
+  for (const { sessionId, runId } of sides) {
+    expect((await s.read(sessionId)).entries).toMatchObject([{ runId, start: reviewChoice }]);
+    const related = (await s.send('GET', `/sessions/${sessionId}/attempt-groups`)).body;
+    if (get(runId).round === 2)
+      expect(related).toContainEqual(
+        expect.objectContaining({
+          origin: 'request_round',
+          relation: 'sequence',
+          members: get(runId).runIds.map((id) => expect.objectContaining({ runId: id })),
+        }),
+      );
+  }
+});
+
+it('asks for each investigation read without granting sibling or write access', async () => {
+  const source = gitFixture({ 'left.txt': 'Left sample', 'right.txt': 'Right sample' });
+  const attempts = new Map<string, boolean[]>();
+  const reads = new Map<string, unknown>();
+  const s = await setup({
+    script: async (input, host) => {
+      if (input.purpose === 'inspect') {
+        const id = input.executionId;
+        const path = attempts.size ? 'right.txt' : 'left.txt';
+        const blocked: boolean[] = [];
+        attempts.set(id, blocked);
+        blocked.push(
+          (await host.invokeTool({ name: 'write_file', args: { path, content: 'Overwritten' } }))
+            .ok,
+        );
+        blocked.push(
+          (
+            await host.invokeTool({
+              name: 'spawn_subagents',
+              args: { tasks: [{ brief: 'Delegate again.' }] },
+            })
+          ).ok,
+        );
+        const read = await host.invokeTool({ name: 'read_file', args: { path } });
+        reads.set(id, read);
+        return finalReply(input, host, read.ok ? 'Read the sample.' : 'Read denied.');
+      }
+      const spawned = await host.invokeTool({
+        name: 'spawn_subagents',
+        args: { tasks: [{ brief: 'Inspect left.' }, { brief: 'Inspect right.' }] },
+      });
+      if (spawned.ok)
+        await host.invokeTool({ name: 'await_tasks', args: { taskIds: spawned.result.taskIds } });
+      return finalReply(input, host, 'Investigation closed.');
+    },
+  });
+  const id = await s.session();
+  expect((await s.send('PUT', '/projects/default/workspace', { path: source })).ok).toBe(true);
+  expect((await s.send('POST', '/sessions/' + id + '/worktree', {})).ok).toBe(true);
+  const launch = await s.work(id, 'read_once', 'Compare.', {
+    playbook: { kind: 'draft', content: { ...BUILTIN_PLAYBOOKS[2]!, parallelInvestigation: true } },
+    permissionMode: 'accept_checks',
+  });
+  expect(launch.status).toBe(201);
+  const { runId, requestId } = launch.body;
+  const c = s.server.coordinator;
+  const projection = () => c.getSnapshot(runId).projection;
+  const answers = new Map<string, string>();
+  const work = () => c.getWorkRequest(requestId)!;
+  while (work().phase !== 'completed') {
+    const pending = () => {
+      const p = projection();
+      return Object.values(p.approvals)
+        .filter((a) => a.status === 'pending' && a.tool)
+        .map((a) => ({
+          approval: a,
+          name: p.toolCalls[a.tool!.toolCallId]!.name,
+          owner: p.executions[a.tool!.executionId]!,
+        }));
+    };
+    await vi.waitFor(() => {
+      const cards = pending();
+      if (cards.some((card) => card.owner.purpose === 'main') || work().phase === 'completed')
+        return;
+      expect(cards.length).toBeGreaterThan(0);
+      expect(cards.length + answers.size).toBe(2);
+    }, wait);
+    const cards = pending();
+    const card = cards.find((item) => item.owner.purpose === 'main') ?? cards[0];
+    if (!card) break;
+    const { approval, owner, name } = card;
+    let decision = 'approve';
+    if (owner.purpose === 'inspect') {
+      expect(name).toBe('read_file');
+      if (!answers.size) expect(reads.size).toBe(0);
+      else decision = 'reject';
+      answers.set(owner.executionId, decision);
+    } else expect(['spawn_subagents', 'await_tasks']).toContain(name);
+    const result = await s.send('POST', '/runs/' + runId + '/commands', {
+      schemaVersion: '0.1',
+      runId,
+      type: 'resolve_approval',
+      commandId: 'decide_' + approval.approvalId,
+      expectedControlRevision: projection().controlRevision,
+      payload: {
+        approvalId: approval.approvalId,
+        decision,
+        subjectVersionId: approval.subjectVersionIds[0],
+        scope: 'once',
+      },
+    });
+    expect(result.ok).toBe(true);
+  }
+  await vi.waitFor(() => expect(work().phase).toBe('completed'), wait);
+  expect([...attempts.values()]).toEqual([
+    [false, false],
+    [false, false],
+  ]);
+  expect([...answers.values()]).toEqual(['approve', 'reject']);
+  for (const [id, answer] of answers) {
+    const read = reads.get(id);
+    if (answer === 'approve')
+      expect(read).toMatchObject({
+        ok: true,
+        result: { text: expect.stringMatching(/^(Right|Left) sample$/) },
+      });
+    else expect(read).toMatchObject({ ok: false, error: { code: 'CAPABILITY_DENIED' } });
+  }
+});
+
+it('counts investigations across the whole request, including one that failed in an earlier round', async () => {
+  const results: unknown[] = [];
+  const orders: string[] = [];
+  const s = await setup({
+    review: (p, n) => submitReview(p, n === 1 ? 'revise' : 'pass'),
+    script: async (input, host) => {
+      if (input.purpose === 'inspect') {
+        orders.push(input.runId);
+        if (orders.length === 1) return { outcome: 'failed', error: 'Index unavailable' };
+        return finalReply(input, host, 'A read-only finding.');
+      }
+      const tasks = results.length
+        ? [{ brief: 'Avoid a third call.' }]
+        : [{ brief: 'Check the index.' }, { brief: 'Compare the files.' }];
+      const spawned = await host.invokeTool({ name: 'spawn_subagents', args: { tasks } });
+      results.push(spawned);
+      if (spawned.ok)
+        await host.invokeTool({ name: 'await_tasks', args: { taskIds: spawned.result.taskIds } });
+      return finalReply(input, host, 'Conclusion from available evidence.');
+    },
+  });
+  const id = await s.session();
+  const launch = await s.work(id, 'limited_investigations', 'Compare the facts.', {
+    ...reviewChoice,
+    playbook: {
+      kind: 'draft',
+      content: { ...reviewChoice.playbook.content, parallelInvestigation: true },
+    },
+  });
+  const first = launch.body.runId;
+  const { coordinator } = s.server;
+  const initial = coordinator.getRunSnapshot(first)!;
+  const work = () => coordinator.getWorkRequest(initial.requestId)!;
+  await vi.waitFor(() => expect(work()).toMatchObject({ phase: 'completed', round: 2 }), wait);
+  expect(results).toMatchObject([{ ok: true }, { ok: false, error: { code: 'LIMIT_REACHED' } }]);
+  expect(orders).toEqual([first, first]);
+  expect(coordinator.getSnapshot(work().currentRunId).projection.lastLimit).toMatchObject({
+    limitKind: 'spawns',
+    used: 2,
+    max: 2,
+  });
+});

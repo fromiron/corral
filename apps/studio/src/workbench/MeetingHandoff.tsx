@@ -4,8 +4,7 @@ import {
   MeetingHandoffRequest,
   type MeetingView,
   type ModelChoice,
-  RunStatus,
-  TERMINAL_RUN_STATUSES,
+  TERMINAL_WORK_PHASES,
 } from '@corral/contracts';
 import {
   activeMeetingDecision,
@@ -37,8 +36,9 @@ import {
   sessionRunMode,
 } from './modelChoice.ts';
 import { PermissionModePicker } from './PermissionModePicker.tsx';
+import { usePlaybookSelect } from './PlaybookSelect.tsx';
 import { PlanOptionsPanel, type PlanState } from './plan/PlanOptionsPanel.tsx';
-import { builtinChoices, selectionOf, usePlaybookText } from './playbook.ts';
+import { usePlaybookText } from './playbook.ts';
 import { watchRefresh } from './refresh.ts';
 import { reveal } from './reviewNavigation.ts';
 import { readComposerDraft, serializeComposerDraft } from './sessionDraft.ts';
@@ -136,10 +136,14 @@ export function MeetingHandoff({
   const [scenarios, setScenarios] = useState<{ id: string; name: string }[]>([]);
   const criteria = useMemo(() => meetingDecisionCriteria(decision), [decision]);
   const planForced = Boolean(planCriteriaLimit(criteria.map((c) => c.text)));
-  const books = usePlaybookText();
-  const tb = useTranslations('Playbooks');
-  const [selected, setSelected] = useState(pending?.execution.playbook);
-  const playbook = selected ? resolveBuiltinPlaybook(selected) : null;
+  const books = usePlaybookSelect({
+    projectId: session.projectId,
+    sessionId: target === 'new' ? undefined : target,
+    active: !!api && open,
+    initial: pending?.execution,
+    profiles,
+    disabled: busy || !!pending,
+  });
   const planned = planShown || planForced;
   // Opened from its button, the form comes into view with focus on its first field. A handoff
   // reopened from a saved command takes no focus.
@@ -235,7 +239,7 @@ export function MeetingHandoff({
       action,
       execution: {
         choice,
-        ...(selected ? { playbook: selected } : {}),
+        ...books.execution,
         ...(outrider ? { advisor: outrider } : {}),
       },
       ...(plan ? { planOptions: plan.options } : {}),
@@ -300,6 +304,7 @@ export function MeetingHandoff({
     !loaded ||
     (target === 'new' && !title.trim()) ||
     modelBlocked ||
+    (books.unavailable && !pending) ||
     (plan !== null && !plan.launchable);
   const footer = (plan: PlanState | null) => (
     <>
@@ -384,25 +389,7 @@ export function MeetingHandoff({
                 />
               </label>
             ) : null}
-            <div className="flex flex-col gap-1">
-              <span>{tb('title')}</span>
-              <Select
-                label={tb('title')}
-                value={playbook?.id ?? 'none'}
-                disabled={busy || !!pending}
-                onValueChange={(id) => {
-                  const chosen = builtinChoices.find((book) => book.id === id);
-                  setSelected(chosen ? selectionOf(chosen) : undefined);
-                }}
-                options={[
-                  { value: 'none', label: tb('none') },
-                  ...builtinChoices.map((book) => ({ value: book.id, label: books.title(book) })),
-                ]}
-              />
-              {playbook ? (
-                <p className="text-caption text-muted-foreground">{books.summary(playbook)}</p>
-              ) : null}
-            </div>
+            {books.control}
             <AutoModelMenu
               value={choice}
               profiles={menuProfiles}
@@ -505,6 +492,7 @@ export function MeetingHandoffLinks({
   const t = useTranslations('MeetingsHandoff');
   const failureText = useFailureText();
   const status = usePresenceWord();
+  const phase = useTranslations('WorkResult');
   const [receipts, setReceipts] = useState<MeetingHandoffReceipt[]>([]);
   const [error, setError] = useState('');
   const [readError, setReadError] = useState('');
@@ -632,15 +620,21 @@ export function MeetingHandoffLinks({
               </Link>
             )}
             {receipt.runId && !receipt.targetDeleted ? (
-              <Link to="/runs/$runId" params={{ runId: receipt.runId }} className="underline">
+              <Link
+                to="/runs/$runId"
+                params={{ runId: receipt.result?.runId ?? receipt.runId }}
+                className="underline"
+              >
                 {t('runLink')}
-                {receipt.result ? ` · ${status(receipt.result.status)}` : ''}
+                {receipt.result
+                  ? ` · ${receipt.result.phase === 'working' ? status(receipt.result.status) : phase(receipt.result.phase)}`
+                  : ''}
               </Link>
             ) : null}
             {receipt.runId && !receipt.targetDeleted && receipt.result?.artifactVersionId ? (
               <Link
                 to="/runs/$runId"
-                params={{ runId: receipt.runId }}
+                params={{ runId: receipt.result.runId }}
                 search={{ view: 'results', result: receipt.result.artifactVersionId }}
                 className="underline"
               >
@@ -666,9 +660,7 @@ export function MeetingHandoffLinks({
           !receipt.targetDeleted &&
           receipt.sourceSessionId === sessionId &&
           receipt.result &&
-          TERMINAL_RUN_STATUSES.has(
-            RunStatus.safeParse(receipt.result.status).data ?? 'created',
-          ) ? (
+          TERMINAL_WORK_PHASES.has(receipt.result.phase) ? (
             <div>
               <Button
                 variant="tertiary"
@@ -683,9 +675,7 @@ export function MeetingHandoffLinks({
           !receipt.targetDeleted &&
           (['starting', 'uncertain'].includes(receipt.state) ||
             (receipt.state === 'started' &&
-              !TERMINAL_RUN_STATUSES.has(
-                RunStatus.safeParse(receipt.result?.status).data ?? 'created',
-              ))) ? (
+              (!receipt.result || !TERMINAL_WORK_PHASES.has(receipt.result.phase)))) ? (
             <div>
               <Button
                 variant="ghost"
@@ -708,7 +698,7 @@ export function MeetingHandoffLinks({
                       const book =
                         selected.kind === 'saved' ? selected.ref : resolveBuiltinPlaybook(selected);
                       return book
-                        ? [book.scope, book.id, book.hash].join(' · ')
+                        ? [book.scope, book.source, book.id, book.hash].filter(Boolean).join(' · ')
                         : books.label(selected);
                     })(),
                   ]

@@ -1,16 +1,24 @@
 import {
+  type GoalAssessment,
   type PlaybookRef,
+  type ReviewSubmission,
   TERMINAL_RUN_STATUSES,
   TERMINAL_WORK_PHASES,
   type WorkRequest,
 } from '@corral/contracts';
+import { playbookRef } from './definition-hash.ts';
 import type { StoredRun } from './store/run-store.ts';
-import { usageTotals } from './usage.ts';
+import { usageOutsideModelCalls, usageTotals } from './usage.ts';
 
 export const RUN_STATS_LIMIT = 20;
 
 export interface RunStatsRun {
   requestId: string;
+  sessionId?: string;
+  checks?: { total: number; passed: number };
+  review?: ReviewSubmission['verdict'] | 'unverified';
+  goal?: GoalAssessment['verdict'];
+  approval?: 'adopt' | 'reject' | 'unconfirmed';
   runId: string;
   rounds: number;
   status: WorkRequest['phase'];
@@ -34,7 +42,7 @@ export function runStats(
   limit = RUN_STATS_LIMIT,
 ): RunStats {
   const stats: RunStats = {
-    ref: { scope: ref.scope, id: ref.id, hash: ref.hash },
+    ref: playbookRef(ref),
     runs: [],
     totalOutputTokens: null,
     partial: false,
@@ -42,7 +50,10 @@ export function runStats(
   if (ref.scope === 'draft') return stats;
   const seen = new Set<string>();
   const matches = (tag: PlaybookRef | undefined) =>
-    tag?.scope === ref.scope && tag.id === ref.id && tag.hash === ref.hash;
+    tag?.scope === ref.scope &&
+    tag.source === ref.source &&
+    tag.id === ref.id &&
+    tag.hash === ref.hash;
   const candidates = requests
     .flatMap((request) => {
       if (
@@ -84,12 +95,37 @@ export function runStats(
       if (usage.unknown || usage.inFlight) partial = true;
       const observed =
         Object.values(run.projection.modelCalls).some((c) => c.usage?.outputTokens != null) ||
-        Object.values(run.projection.usage).some(
+        usageOutsideModelCalls(run.projection).some(
           (record) => record.kind !== 'image' && record.outputTokens !== null,
         );
       if (observed) outputTokens = (outputTokens ?? 0) + usage.outputTokens;
     }
+    for (const extra of [...(request.reviews ?? []), ...(request.judgements ?? [])]) {
+      if (extra.outputTokens == null) partial = true;
+      else outputTokens = (outputTokens ?? 0) + extra.outputTokens;
+    }
+    const content = request.playbook?.content;
+    const checks = [...new Set(content?.checkIds)];
+    const passed = checks.filter(
+      (id) =>
+        request.checks?.findLast((check) => check.runId === last.runId && check.commandId === id)
+          ?.verdict === 'pass',
+    ).length;
+    const review = request.reviews?.findLast((item) => item.target.runId === last.runId);
+    const judgement = request.judgements?.findLast((item) => item.runId === last.runId);
     stats.runs.push({
+      ...(request.sessionId ? { sessionId: request.sessionId } : {}),
+      ...(checks.length ? { checks: { total: checks.length, passed } } : {}),
+      ...(content?.independentReview
+        ? {
+            review:
+              review?.status === 'submitted' && review.submission
+                ? review.submission.verdict
+                : ('unverified' as const),
+          }
+        : {}),
+      ...(judgement || request.options.goal ? { goal: judgement?.verdict ?? 'undetermined' } : {}),
+      ...(content?.userApproval ? { approval: request.approval?.decision ?? 'unconfirmed' } : {}),
       requestId: request.requestId,
       runId: last.runId,
       rounds: rounds.length,

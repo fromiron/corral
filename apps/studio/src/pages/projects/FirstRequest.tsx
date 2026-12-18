@@ -93,6 +93,18 @@ export function FirstRequest({
   const tooLong = text.length > REQUEST_TEXT_MAX;
   const disabled = busy || reading;
   const playbook = usePlaybookPicker({
+    projectId,
+    transport: services.transport,
+    context: {
+      profiles,
+      external: !!choice.externalAgent,
+      loadSkills: services.harnesses?.entries ? () => services.harnesses!.entries() : undefined,
+    },
+    ...(services.harnesses
+      ? {
+          loadChecks: async () => (await services.harnesses?.projectTools(projectId))?.checks ?? [],
+        }
+      : {}),
     draft: draft.playbook,
     pinned: null,
     disabled,

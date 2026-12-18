@@ -85,6 +85,37 @@ describe('the demo result of a run', () => {
     return { demo, write, end, original };
   }
 
+  it('keeps the first simulated failure in its own result after a later edit', async () => {
+    const { demo, write, end } = finishedRun();
+    const check = {
+      runId: 'run_1',
+      commandId: 'demo-login',
+      executionId: 'verification',
+      attemptNo: 1,
+      effectId: 'effect',
+      selection: demo.projectChecks('session_1', ['demo-login']),
+    };
+    const plan = await demo.planCheck(check);
+    const result = await demo.runCheck(check, plan, null, cancellation);
+    end();
+    await write('src/logout.ts', 'edited');
+    expect(demo.verifications('session_1')[0]?.stale).toBe(true);
+    const bundle = demo.runResultBundle('session_1', 'run_1');
+    expect(bundle.checks).toMatchObject([
+      {
+        verificationId: result.verificationId,
+        verdict: 'fail',
+        matchesFinalTree: true,
+        tree: plan.tree,
+      },
+    ]);
+    expect(bundle.verdict?.checks).toMatchObject({
+      kind: 'evaluated',
+      passed: 0,
+      evaluatedTotal: 1,
+    });
+  });
+
   it('reads what the run changed, applies the whole copy to the folder and reverts it', async () => {
     const { demo, write, end, original } = finishedRun();
     expect(() => demo.runResultBundle('session_1', 'run_1')).toThrow(

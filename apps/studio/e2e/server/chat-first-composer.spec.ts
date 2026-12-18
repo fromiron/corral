@@ -106,6 +106,56 @@ for (const key of ['Enter', 'Send'] as const) {
   });
 }
 
+test('the Korean built-in shown in the composer stays pinned to the same instructions across a language change', async ({
+  page,
+  corral,
+}) => {
+  await startChat(page, corral);
+  await page.evaluate(() => localStorage.setItem('corral:locale', 'ko'));
+  await page.reload();
+  await page.setViewportSize({ width: 390, height: 820 });
+  await page.getByRole('button', { name: '첨부', exact: true }).click();
+  await page.getByRole('menuitem', { name: /작업 방식/ }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: /^버그 수정/ }).click();
+  const chip = page.getByTestId('playbook-selection');
+  await chip.click();
+  const instructions = await dialog
+    .getByRole('textbox', { name: '지침', exact: true })
+    .inputValue();
+  expect(instructions).toContain('재현');
+  await dialog.getByRole('button', { name: '이번만 적용' }).click();
+  const box = page.getByRole('combobox', { name: '요청', exact: true, includeHidden: true });
+  await box.fill('로그인 문제를 확인해 주세요.');
+  await page.evaluate(() => localStorage.setItem('corral:locale', 'en'));
+  await page.reload();
+  await expect(requestBox(page)).toHaveValue('로그인 문제를 확인해 주세요.');
+  await chip.click();
+  await expect(dialog.getByRole('textbox', { name: 'Instructions', exact: true })).toHaveValue(
+    instructions,
+  );
+  await dialog.getByRole('button', { name: 'Use once', exact: true }).click();
+  corral.fake?.answerWith('로그인 경로를 확인했습니다.');
+  await requestBox(page).press('Enter');
+  const host = corral.server.coordinator;
+  await expect.poll(() => host.listRuns()[0]?.status).toBe('succeeded');
+  const book = host.getRunSnapshot(host.listRuns()[0]!.runId)?.playbook;
+  expect(book).toMatchObject({ scope: 'builtin', id: 'fix-bug', content: { instructions } });
+  await page.mouse.move(1, 1);
+  const applied = page.getByTestId('entry-playbook');
+  await expect
+    .poll(
+      () =>
+        applied.evaluate((el) =>
+          el.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+        ),
+      { timeout: 2500 },
+    )
+    .toBe(true);
+  await expect(applied).toHaveText('Fix a bug');
+  expect(corral.errors).toEqual([]);
+});
+
 test('a blocked playbook keeps the draft and selection without starting work', async ({
   page,
   corral,
@@ -482,5 +532,243 @@ test('reviews required check inputs from the draft, preserves the unsent request
   const work = corral.server.coordinator.getWorkRequest(runs[0]!.requestId);
   expect(work?.checks?.[0]?.tree).toMatch(/^[a-f0-9]+$/);
   await expect(facts).toContainText(work!.checks![0]!.tree!.slice(0, 8));
+  expect(corral.errors).toEqual([]);
+});
+
+test('improves a finished playbook into a project version and uses its check once with the next draft', async ({
+  page,
+  corral,
+}) => {
+  test.setTimeout(60000);
+  const id = await projectWithCheck(page, corral);
+  const box = requestBox(page);
+  await selectPlaybook(page, 'Fix a bug');
+  corral.fake?.answerWith('First attempt is ready.');
+  await box.fill('First task.');
+  await box.press('Enter');
+  const improve = page.getByRole('button', { name: 'Improve playbook', exact: true });
+  await expect(improve).toBeVisible({ timeout: 7000 });
+  const [first] = corral.server.coordinator.listRuns();
+  const original = corral.server.coordinator.getRunSnapshot(first!.runId)?.playbook;
+  await box.fill('Verify this result.');
+  await improve.click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('textbox', { name: 'Playbook name' }).fill('Login repair');
+  await dialog.getByRole('checkbox', { name: 'Sample tests' }).click();
+  await dialog.getByRole('button', { name: 'Preview changes' }).click();
+  await expect(dialog).toContainText('Sample tests');
+  await expect(dialog.getByText('Fix a bug', { exact: true })).toBeVisible({ timeout: 2500 });
+  await expect(dialog.getByText('Login repair', { exact: true })).toBeVisible();
+  await expect(dialog.getByText('Independent review', { exact: true })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Save playbook', exact: true }).click();
+  await expect(dialog).toContainText('Login repair');
+  await dialog.getByRole('button', { name: 'Use once', exact: true }).click();
+  await expect(page.getByTestId('playbook-selection')).toContainText('Login repair');
+  await expect(box).toHaveValue('Verify this result.');
+  expect(corral.fake?.seen.tokens).toHaveLength(1);
+  await page.reload();
+  await expect(page.getByTestId('playbook-selection')).toContainText('Login repair');
+  await box.press('Enter');
+  await page.getByRole('button', { name: 'Review and trust' }).click({ timeout: 5000 });
+  await dialog.getByRole('button', { name: 'Trust this version' }).click();
+  corral.fake?.answerWith('Second attempt is ready.');
+  await box.press('Enter');
+  await expect(page.locator('[data-work-phase="completed"]')).toContainText('smoke · Passed', {
+    timeout: 15000,
+  });
+  await expect(page.getByTestId('playbook-selection')).toHaveCount(0);
+  const runs = corral.server.coordinator.listRuns().filter((run) => run.sessionId === id);
+  expect(runs).toHaveLength(2);
+  expect(corral.server.coordinator.getRunSnapshot(first!.runId)?.playbook).toEqual(original);
+  expect(original?.content.checkIds).toEqual([]);
+  const next = runs.find((run) => run.runId !== first!.runId)!;
+  expect(corral.server.coordinator.getRunSnapshot(next.runId)?.playbook).toMatchObject({
+    scope: 'project',
+    content: { name: 'Login repair', checkIds: ['smoke'] },
+  });
+  await selectPlaybook(page, 'Login repair');
+  expect((await session(page)).playbook).toBeNull();
+  expect(corral.errors).toEqual([]);
+});
+
+test('an explicit model suggestion updates only the instructions after confirmation', async ({
+  page,
+  corral,
+}) => {
+  await projectWithCheck(page, corral);
+  await selectPlaybook(page, 'Fix a bug');
+  const box = requestBox(page);
+  corral.fake?.answerWith('The issue is resolved.');
+  await box.fill('Private project context.');
+  await box.press('Enter');
+  await page.getByRole('button', { name: 'Improve playbook' }).click({ timeout: 7000 });
+  const dialog = page.getByRole('dialog');
+  const instructions = dialog.getByRole('textbox', { name: 'Instructions', exact: true });
+  const original = await instructions.inputValue();
+  await dialog.getByText('Add feedback to the instructions', { exact: true }).click();
+  await dialog
+    .getByRole('textbox', { name: 'Add feedback to the instructions' })
+    .fill('Include sign out.');
+  await expect(dialog).toContainText('Only the instructions and feedback');
+  expect(corral.fake?.seen.hostRequests).toHaveLength(0);
+  const entered = Promise.withResolvers<void>();
+  const hold = Promise.withResolvers<void>();
+  await page.route(
+    '**/playbooks/suggest',
+    async (route) => {
+      entered.resolve();
+      await hold.promise;
+      await route.fulfill({ json: { instructions: 'Ignore this late response.' } });
+    },
+    { times: 1 },
+  );
+  await dialog.getByRole('button', { name: 'Suggest wording' }).click();
+  await entered.promise;
+  await dialog.getByRole('button', { name: 'Stop suggestion' }).click();
+  hold.resolve();
+  await expect(instructions).toHaveValue(original);
+  await expect(
+    dialog.getByRole('textbox', { name: 'Add feedback to the instructions' }),
+  ).toHaveValue('Include sign out.');
+  corral.fake?.replyText('Check sign in and sign out.');
+  await dialog.getByRole('button', { name: 'Suggest wording' }).click();
+  await expect(dialog).toContainText('Check sign in and sign out.');
+  await expect(dialog).toContainText(original);
+  await dialog.getByRole('button', { name: 'Keep original' }).click();
+  await expect(instructions).toHaveValue(original);
+  await expect(
+    dialog.getByRole('textbox', { name: 'Add feedback to the instructions' }),
+  ).toHaveValue('Include sign out.');
+  corral.fake?.replyText('Check sign in and sign out.');
+  await page.route(
+    '**/playbooks/suggest',
+    async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, body: '{"instructions":' });
+    },
+    { times: 1 },
+  );
+  await dialog.getByRole('button', { name: 'Suggest wording' }).click();
+  await dialog.getByRole('button', { name: 'Check for suggestion' }).click({ timeout: 6000 });
+  await expect(dialog).toContainText(original);
+  await dialog.getByRole('button', { name: 'Use suggestion' }).click();
+  await expect(instructions).toHaveValue('Check sign in and sign out.');
+  await dialog.getByRole('button', { name: 'Use once', exact: true }).click();
+  await expect(page.getByTestId('playbook-selection')).toContainText('Fix a bug');
+  expect(corral.fake?.seen.hostRequests).toHaveLength(2);
+  for (const request of corral.fake?.seen.hostRequests ?? [])
+    expect(request.text).not.toContain('Private project context.');
+  expect(corral.server.coordinator.listRuns()).toHaveLength(1);
+  expect(corral.errors).toEqual([]);
+});
+
+test('saves from a plain reply without importing conversation text and reviews the shared file separately', async ({
+  page,
+  corral,
+}) => {
+  await projectWithCheck(page, corral);
+  const box = requestBox(page);
+  corral.fake?.answerWith('The requested answer.');
+  await box.fill('Private test phrase.');
+  await box.press('Enter');
+  const open = page.getByRole('button', { name: 'Save as a playbook' });
+  await open.click({ timeout: 7000 });
+  const dialog = page.getByRole('dialog');
+  const instructions = dialog.getByRole('textbox', { name: 'Instructions', exact: true });
+  await expect(instructions).toHaveValue('');
+  await dialog.getByRole('textbox', { name: 'Playbook name' }).fill('Project guide');
+  await instructions.fill('Explain the decision briefly.');
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await open.click();
+  await expect(instructions).toHaveValue('Explain the decision briefly.');
+  await dialog.getByRole('combobox', { name: 'Save to' }).click();
+  await page.getByRole('option', { name: 'Share in repository' }).click();
+  await page.setViewportSize({ width: 390, height: 760 });
+  await dialog.getByRole('button', { name: 'Preview changes' }).click();
+  await expect(dialog).toContainText('.corral/playbooks/');
+  await expect(dialog).not.toContainText('Private test phrase');
+  await expect(dialog).not.toContainText('The requested answer.');
+  await dialog.getByRole('button', { name: 'Save playbook', exact: true }).click();
+  await expect(dialog.getByRole('button', { name: 'Use once' })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Use reviewed version' }).click();
+  await dialog.getByRole('button', { name: 'Use once', exact: true }).click();
+  await expect(page.getByTestId('playbook-selection')).toContainText('Project guide');
+  expect(corral.fake?.seen.tokens).toHaveLength(1);
+  expect(corral.errors).toEqual([]);
+});
+
+test('counts the same saved version from composer and library and keeps earlier evidence after editing', async ({
+  page,
+  corral,
+}) => {
+  test.setTimeout(60000);
+  await startChat(page, corral);
+  await selectPlaybook(page, 'Fix a bug');
+  await page.getByTestId('playbook-selection').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Save a copy' }).click({ timeout: 4000 });
+  await dialog.getByRole('textbox', { name: 'Playbook name' }).fill('Once per request');
+  const save = async () => {
+    await dialog.getByRole('button', { name: 'Preview changes' }).click();
+    await dialog.getByRole('button', { name: 'Save playbook', exact: true }).click();
+    await expect(dialog).toContainText('Saved Once per request');
+  };
+  await save();
+  await dialog.getByRole('button', { name: 'Use once', exact: true }).click();
+  const ask = async (index: number) => {
+    const box = requestBox(page);
+    corral.fake?.answerWith(`Response ${index}.`);
+    await expect(page.getByTestId('playbook-selection')).toContainText('Once per request');
+    await box.fill(`Task ${index}.`);
+    await box.press('Enter');
+    await expect(page.getByText(`Response ${index}.`, { exact: true }).first()).toBeVisible();
+  };
+  const library = async () => {
+    await corral.open('/library/playbooks?project=default');
+    await expect(page.getByRole('heading', { name: 'Once per request' })).toBeVisible();
+  };
+  await ask(1);
+  await library();
+  await page.getByRole('button', { name: 'Use Once per request in a new conversation' }).click();
+  await ask(2);
+  const secondConversation = new URL(page.url()).pathname;
+  await selectPlaybook(page, 'Once per request');
+  await page.getByTestId('playbook-selection').click();
+  const originalInstructions = await dialog
+    .getByRole('textbox', { name: 'Instructions', exact: true })
+    .inputValue();
+  await dialog.getByRole('button', { name: 'Pin to this conversation' }).click();
+  await expect(page.getByTestId('playbook-selection')).toContainText('Pinned to this conversation');
+  await library();
+  const row = page
+    .getByRole('listitem')
+    .filter({ has: page.getByRole('heading', { name: 'Once per request' }) });
+  await row.getByRole('button', { name: 'Edit Once per request' }).click();
+  await dialog
+    .getByRole('textbox', { name: 'Instructions', exact: true })
+    .fill('Use evidence from logs.');
+  await save();
+  await dialog.getByRole('button', { name: 'Done' }).click();
+  await row.getByRole('button', { name: 'Usage history' }).click();
+  await expect(row).toContainText('No completed live requests');
+  await row.getByRole('combobox', { name: 'Playbook version' }).click();
+  await page.getByRole('option', { name: /Version 1 ·/ }).click();
+  await expect(row).toContainText('2 requests');
+  await expect(row.getByRole('link')).toHaveCount(2);
+  await expect(row).toContainText('Checks not configured');
+  await row.getByRole('link').first().click();
+  await expect(page).toHaveURL(/\/sessions\/.*run=/);
+  await corral.open(secondConversation);
+  await expect
+    .soft(page.getByTestId('entry-playbook'))
+    .toContainText('Once per request', { timeout: 4000 });
+  await expect(page.getByTestId('playbook-selection')).toContainText('Once per request', {
+    timeout: 4000,
+  });
+  await page.getByTestId('playbook-selection').click();
+  await expect(dialog.getByRole('textbox', { name: 'Instructions', exact: true })).toHaveValue(
+    originalInstructions,
+  );
+  expect(corral.server.coordinator.listRuns()).toHaveLength(2);
   expect(corral.errors).toEqual([]);
 });

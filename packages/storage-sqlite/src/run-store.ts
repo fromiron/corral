@@ -1,3 +1,4 @@
+import type { PlaybookRef } from '@corral/contracts';
 import {
   ConversationGrant,
   type RunEvent,
@@ -92,6 +93,7 @@ export class SqliteRunStore implements RunStore {
       listRuns: db.prepare(
         `SELECT id, status, runs.request_id, round, started_at, project_id, runs.session_id, indicator_json,
            json_remove(json_extract(snapshot_json, '$.playbook'), '$.content') AS playbook_ref,
+           json_extract(snapshot_json,'$.playbook.content.name') AS playbook_name,
            COALESCE(json_extract(snapshot_json, '$.aside'), 0) AS is_aside
          FROM runs LEFT JOIN work_requests w ON w.request_id=runs.request_id AND w.current_run_id=runs.id
          ORDER BY started_at DESC, runs.rowid DESC`,
@@ -181,7 +183,21 @@ export class SqliteRunStore implements RunStore {
     return rows.map((row) => JSON.parse(row.record_json));
   }
 
-  listWorkRequests(): WorkRequest[] {
+  listWorkRequests(ref?: PlaybookRef): WorkRequest[] {
+    if (ref)
+      return this.db
+        .prepare<
+          [string, string, string, string | null],
+          { record_json: string }
+        >(`SELECT record_json FROM work_requests WHERE pending=0
+      AND json_extract(record_json,'$.options.mode')='live'
+      AND json_extract(record_json,'$.playbook.hash')=?
+      AND json_extract(record_json,'$.playbook.id')=?
+      AND json_extract(record_json,'$.playbook.scope')=?
+      AND json_extract(record_json,'$.playbook.source') IS ?
+      ORDER BY rowid DESC`)
+        .all(ref.hash, ref.id, ref.scope, ref.source ?? null)
+        .map((row) => JSON.parse(row.record_json));
     return this.sql.listWorkRequests.all().map((row) => JSON.parse(row.record_json));
   }
 
@@ -376,6 +392,7 @@ export class SqliteRunStore implements RunStore {
       round: number;
       indicator_json: string | null;
       playbook_ref: string | null;
+      playbook_name: string | null;
       started_at: string;
       project_id: string | null;
       session_id: string | null;
@@ -388,6 +405,7 @@ export class SqliteRunStore implements RunStore {
       round: row.round,
       ...(row.indicator_json ? { work: JSON.parse(row.indicator_json) } : {}),
       ...(row.playbook_ref ? { playbook: JSON.parse(row.playbook_ref) } : {}),
+      ...(row.playbook_name ? { playbookName: row.playbook_name } : {}),
       startedAt: row.started_at,
       projectId: row.project_id ?? 'default',
       sessionId: row.session_id,

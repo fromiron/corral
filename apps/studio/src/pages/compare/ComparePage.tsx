@@ -30,9 +30,11 @@ import { comparisonRunIds } from '../../compareEntry.ts';
 import { useModelPrices } from '../../prices.ts';
 import { compareRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
+import { AttemptRounds, latestAttempts, updatingAttempts } from '../../workbench/AttemptRounds.tsx';
 import { attemptMemberModel } from '../../workbench/attemptMemberModel.ts';
 import { ComparedContinuation } from '../../workbench/ComparedContinuation.tsx';
 import { type ReviewSearch, reviewSessionSearch } from '../../workbench/panels/routes.ts';
+import { useReading } from '../../workbench/reading.ts';
 import { runIdentity } from '../../workbench/runIdentity.ts';
 import {
   comparedView,
@@ -99,7 +101,25 @@ export function ComparePage() {
   const playbookName = usePlaybookName();
   const search = compareRoute.useSearch();
   const navigate = compareRoute.useNavigate();
-  const { group, projectId } = compareRoute.useLoaderData();
+  const { transport, repository, workspaces } = useServices();
+  const { group: opened, projectId } = compareRoute.useLoaderData();
+  const owner = search.session ?? opened?.members[0]?.sessionId;
+  const watch = !!opened && !!owner && updatingAttempts(opened);
+  const current = useReading(
+    `${owner}/${opened?.groupId}`,
+    String(watch),
+    async () => {
+      if (!watch || !owner || !workspaces?.attemptGroups) return opened;
+      return (
+        (await workspaces.attemptGroups(owner)).find((item) => item.groupId === opened?.groupId) ??
+        null
+      );
+    },
+    watch ? updatingAttempts : undefined,
+    opened,
+  );
+  const active = watch ? current.value : opened;
+  const group = active ? latestAttempts(active) : null;
   const groupMissing =
     (search.group !== undefined || (search.session !== undefined && !search.runs)) && !group;
   const ids = group
@@ -115,7 +135,6 @@ export function ComparePage() {
     setPreferences({ for: viewKey, view: comparedView(search.compare) });
   const ts = useTranslations('ReviewScope');
   const ta = useTranslations('Attempts');
-  const { transport, repository, workspaces } = useServices();
   const prices = useModelPrices();
   const profiles = useModelProfiles();
   const [read, setRead] = useState<Read>({ state: 'loading' });
@@ -407,6 +426,8 @@ export function ComparePage() {
               return {
                 id: member.runId ?? `not-started:${member.index}`,
                 runId: member.runId,
+                phase: member.phase,
+                rounds: <AttemptRounds member={member} />,
                 model: model?.name ?? null,
                 modelKey: model?.key ?? null,
                 error: member.error?.message ?? null,

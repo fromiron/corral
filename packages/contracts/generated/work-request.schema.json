@@ -380,6 +380,10 @@
                         "draft"
                       ]
                     },
+                    "source": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
                     "id": {
                       "type": "string",
                       "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
@@ -424,12 +428,14 @@
                     "name": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 120
+                      "maxLength": 120,
+                      "pattern": "^[^\\0\\r\\n]*$"
                     },
                     "instructions": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 20000
+                      "maxLength": 20000,
+                      "pattern": "^[^\\0]*$"
                     },
                     "skills": {
                       "maxItems": 64,
@@ -668,6 +674,10 @@
             "draft"
           ]
         },
+        "source": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
         "id": {
           "type": "string",
           "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
@@ -690,12 +700,14 @@
             "name": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 120
+              "maxLength": 120,
+              "pattern": "^[^\\0\\r\\n]*$"
             },
             "instructions": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 20000
+              "maxLength": 20000,
+              "pattern": "^[^\\0]*$"
             },
             "skills": {
               "maxItems": 64,
@@ -831,6 +843,11 @@
       "type": "integer",
       "minimum": 0,
       "maximum": 20
+    },
+    "priorInvestigations": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2
     },
     "target": {
       "type": "object",
@@ -1083,6 +1100,69 @@
           "criteriaVersionId",
           "modelProfile",
           "status"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "judgements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "met",
+              "unmet",
+              "undetermined"
+            ]
+          },
+          "modelCallId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inputTokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outputTokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "runId",
+          "verdict",
+          "modelCallId",
+          "inputTokens",
+          "outputTokens"
         ],
         "additionalProperties": false
       }

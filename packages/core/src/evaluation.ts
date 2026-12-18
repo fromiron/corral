@@ -6,9 +6,11 @@ import {
   type EvalSuiteGroup,
   type EventOf,
   type PlaybookRef,
+  TERMINAL_WORK_PHASES,
   UserAnswerFile,
   UserInputRequest,
   validUserAnswers,
+  type WorkRequest,
 } from '@corral/contracts';
 import type { StartRunResult } from './coordinator.ts';
 import type { RunProjection } from './projection.ts';
@@ -32,7 +34,7 @@ const ENDED = new Set(['succeeded', 'failed', 'cancelled', 'interrupted']);
 export interface ExecResult {
   runId: string;
   status: string;
-  /** The run reached a point only a person may decide; it was cancelled instead of waiting. */
+  /** Only a person can continue this request. */
   needsUser: boolean;
   /** Private question bodies for the caller; never included in public events. */
   pendingInput?: {
@@ -80,12 +82,57 @@ export interface EvaluationTransport extends RuntimeTransport {
   startEvaluation(request: CreateRunRequest): Promise<StartRunResult>;
 }
 
+interface WorkWait {
+  signal: EvaluationSignal;
+  waitForChange: () => Promise<void>;
+  newCommandId: () => string;
+  approval: 'leave' | 'cancel' | 'watch';
+  onApproval?: () => void;
+}
+
+export async function afterWorkRound(
+  transport: RuntimeTransport,
+  requestId: string,
+  runId: string,
+  options: WorkWait,
+): Promise<{ work: WorkRequest; nextRunId?: string; needsApproval: boolean }> {
+  let needsApproval = false;
+  for (;;) {
+    const work = await transport.getWorkRequest(requestId);
+    const index = work?.runIds.indexOf(runId) ?? -1;
+    if (!work || index < 0) throw new Error('Work request unavailable.');
+    const nextRunId = work.runIds[index + 1];
+    if (nextRunId || TERMINAL_WORK_PHASES.has(work.phase))
+      return { work, nextRunId, needsApproval };
+    let stop = options.signal.aborted;
+    if (!stop && work.phase === 'awaiting_approval' && !work.approval?.decision) {
+      if (!needsApproval) options.onApproval?.();
+      needsApproval = true;
+      if (options.approval === 'leave') return { work, needsApproval };
+      stop = options.approval === 'cancel';
+    }
+    if (stop && work.phase !== 'stopping') {
+      const receipt = await transport.controlWork({
+        action: 'stop',
+        requestId,
+        runId,
+        revision: work.revision,
+        commandId: options.newCommandId(),
+      });
+      if (receipt.status === 'rejected' && receipt.error?.code !== 'REVISION_CONFLICT')
+        throw new Error('Work cancellation was rejected.');
+    }
+    await options.waitForChange();
+  }
+}
+
 export async function executeOnce(
   transport: RuntimeTransport,
   request: Pick<CreateRunRequest, 'brief' | 'choice' | 'playbook' | 'harness'>,
   mode: 'mock' | 'live',
   {
     signal,
+    waitForChange,
     sessionId,
     answers = [],
     stopOnInput = false,
@@ -97,6 +144,7 @@ export async function executeOnce(
     start = (input) => transport.startRun(input),
   }: {
     signal: EvaluationSignal;
+    waitForChange: () => Promise<void>;
     stopOnInput?: boolean;
     keepWaiting?: boolean;
     newCommandId?: () => string;
@@ -111,36 +159,17 @@ export async function executeOnce(
   signal.throwIfAborted();
   const supplied = UserAnswerFile.parse(answers);
   const started = now();
-  const { runId, receipt } = await start({
+  const { runId: firstId, receipt } = await start({
     ...request,
     schemaVersion: '0.1',
     commandId: newCommandId(),
     mode,
     ...(sessionId ? { sessionId } : {}),
   });
-  if (!runId)
+  if (!firstId)
     throw new Error(
       `run refused: ${receipt.error?.code ?? 'UNKNOWN'} ${receipt.error?.message ?? ''}`,
     );
-  const cancel = (reason: string) =>
-    transport.sendCommand({
-      schemaVersion: '0.1',
-      commandId: newCommandId(),
-      runId,
-      type: 'cancel',
-      payload: { scope: { kind: 'run' }, reason },
-    });
-  const onAbort = () => void cancel('interrupted by the user').catch(() => {});
-  signal.addEventListener('abort', onAbort, { once: true });
-  if (signal.aborted) onAbort();
-  let projection: RunProjection;
-  let needsUser = false;
-  let pendingInput: ExecResult['pendingInput'];
-  const pendingQuestions = new Map<string, EventOf<'user_input.requested'>>();
-  let observedSeq = 0,
-    targetSeq = Number.POSITIVE_INFINITY,
-    metricsFailed = false,
-    wake = () => {};
   let modelRetries = 0,
     humanRequests = 0;
   const harnessHashes = new Set<string>(),
@@ -152,133 +181,216 @@ export async function executeOnce(
   let payloads = 0,
     payloadBytes = 0,
     measuredPayloads = 0;
-  const offMetrics = transport.subscribe(runId, 0, {
-    onEvent(event) {
-      if (event.runSeq <= observedSeq) return;
-      observedSeq = event.runSeq;
-      if (event.type === 'model.request_recorded' && event.payload.purpose === 'retry')
-        modelRetries += 1;
-      if (event.type === 'user_input.requested')
-        pendingQuestions.set(event.payload.requestId, event);
-      if (event.type === 'user_input.answered' || event.type === 'user_input.closed')
-        pendingQuestions.delete(event.payload.requestId);
-      if (
-        event.type === 'user_input.requested' ||
-        event.type === 'approval.requested' ||
-        event.type === 'extension.ui_requested'
-      )
-        humanRequests += 1;
-      if (event.type === 'run.started')
-        for (const harness of Object.values(event.payload.harnesses ?? {})) {
-          harnessHashes.add(harness.snapshotHash);
-          for (const resource of harness.resources)
-            if (resource.kind === 'skill' && resource.skillName)
-              boundSkills.add(resource.skillName);
-        }
-      if (event.type === 'skill.read') readSkills.add(event.payload.skillName);
-      if (event.type === 'model.payload_recorded') {
-        payloads++;
-        payloadBytes += event.payload.payloadBytes;
-        if (event.payload.skills) {
-          measuredPayloads++;
-          for (const skill of event.payload.skills) deliveredSkills.add(skill.name);
-        }
-      }
-      if (event.type === 'tool.requested')
-        toolNames.set(event.payload.toolCallId, event.payload.name);
-      if (event.type === 'tool.started') {
-        const name = toolNames.get(event.payload.toolCallId);
-        if (name) toolsExecuted.add(name);
-      }
-      if (observedSeq >= targetSeq) wake();
-    },
-    onError() {
-      metricsFailed = true;
-      wake();
-    },
-  });
-  try {
-    onStart?.(runId);
-    for (;;) {
-      projection = await waitForProjection(
-        transport,
+  let needsUser = false;
+  let pendingInput: ExecResult['pendingInput'];
+  let metricsComplete = true;
+  let modelCalls = 0,
+    outputTokens = 0,
+    unknownCalls = 0,
+    executions = 0,
+    executionRestarts = 0,
+    payloadCalls = 0;
+  let inputTokens: number | null = 0;
+  async function observeRound(runId: string) {
+    const cancel = (reason: string) =>
+      transport.sendCommand({
+        schemaVersion: '0.1',
+        commandId: newCommandId(),
         runId,
-        (p) => ENDED.has(p.status) || p.status === 'awaiting_user',
-      );
-      targetSeq = projection.lastSeq;
+        type: 'cancel',
+        payload: { scope: { kind: 'run' }, reason },
+      });
+    const onAbort = () => void cancel('interrupted by the user').catch(() => {});
+    signal.addEventListener('abort', onAbort, { once: true });
+    if (signal.aborted) onAbort();
+    let current: RunProjection;
+    const pendingQuestions = new Map<string, EventOf<'user_input.requested'>>();
+    let observedSeq = 0,
+      targetSeq = Number.POSITIVE_INFINITY,
+      metricsFailed = false,
+      wake = () => {};
+    const offMetrics = transport.subscribe(runId, 0, {
+      onEvent(event) {
+        if (event.runSeq <= observedSeq) return;
+        observedSeq = event.runSeq;
+        if (event.type === 'model.request_recorded' && event.payload.purpose === 'retry')
+          modelRetries += 1;
+        if (event.type === 'user_input.requested')
+          pendingQuestions.set(event.payload.requestId, event);
+        if (event.type === 'user_input.answered' || event.type === 'user_input.closed')
+          pendingQuestions.delete(event.payload.requestId);
+        if (
+          event.type === 'user_input.requested' ||
+          event.type === 'approval.requested' ||
+          event.type === 'extension.ui_requested'
+        )
+          humanRequests += 1;
+        if (event.type === 'run.started')
+          for (const harness of Object.values(event.payload.harnesses ?? {})) {
+            harnessHashes.add(harness.snapshotHash);
+            for (const resource of harness.resources)
+              if (resource.kind === 'skill' && resource.skillName)
+                boundSkills.add(resource.skillName);
+          }
+        if (event.type === 'skill.read') readSkills.add(event.payload.skillName);
+        if (event.type === 'model.payload_recorded') {
+          payloads++;
+          payloadBytes += event.payload.payloadBytes;
+          if (event.payload.skills) {
+            measuredPayloads++;
+            for (const skill of event.payload.skills) deliveredSkills.add(skill.name);
+          }
+        }
+        if (event.type === 'tool.requested')
+          toolNames.set(event.payload.toolCallId, event.payload.name);
+        if (event.type === 'tool.started') {
+          const name = toolNames.get(event.payload.toolCallId);
+          if (name) toolsExecuted.add(name);
+        }
+        if (observedSeq >= targetSeq) wake();
+      },
+      onError() {
+        metricsFailed = true;
+        wake();
+      },
+    });
+    try {
+      onStart?.(runId);
+      for (;;) {
+        current = await waitForProjection(
+          transport,
+          runId,
+          (p) => ENDED.has(p.status) || p.status === 'awaiting_user',
+        );
+        targetSeq = current.lastSeq;
+        if (observedSeq < targetSeq && !metricsFailed)
+          await new Promise<void>((resolve) => {
+            wake = resolve;
+          });
+        if (current.status !== 'awaiting_user') break;
+        if (pendingQuestions.size) {
+          pendingInput = [];
+          for (const event of pendingQuestions.values()) {
+            const body = await transport.getArtifactText(runId, event.payload.bodyRef);
+            if (!body) throw new Error('the private user question is unavailable');
+            const request = UserInputRequest.parse(JSON.parse(body));
+            const { requestId, executionId, attemptNo, schemaHash, deadline } = event.payload;
+            pendingInput.push({ requestId, executionId, attemptNo, schemaHash, deadline, request });
+          }
+          const pending = pendingInput[0];
+          const answer =
+            pending &&
+            supplied.find(
+              (a) => a.key === pending.request.key && a.schemaHash === pending.schemaHash,
+            );
+          if (
+            pending &&
+            answer &&
+            Date.parse(pending.deadline) > wallNow() &&
+            validUserAnswers(pending.request, answer.answers)
+          ) {
+            const receipt = await transport.sendCommand({
+              schemaVersion: '0.1',
+              commandId: newCommandId(),
+              runId,
+              type: 'answer_user',
+              expectedControlRevision: current.controlRevision,
+              payload: {
+                requestId: pending.requestId,
+                executionId: pending.executionId,
+                attemptNo: pending.attemptNo,
+                schemaHash: pending.schemaHash,
+                answers: answer.answers,
+              },
+            });
+            if (receipt.status === 'applied') {
+              pendingInput = undefined;
+              continue;
+            }
+          }
+          needsUser = true;
+          if (stopOnInput) {
+            await cancel('evaluation requires a person');
+            current = await waitForProjection(transport, runId, (p) => ENDED.has(p.status));
+          }
+          break;
+        }
+        needsUser = true;
+        if (!keepWaiting) {
+          await cancel('headless run needs a person: no automatic approval');
+          current = await waitForProjection(transport, runId, (p) => ENDED.has(p.status));
+        }
+        break;
+      }
+      targetSeq = current.lastSeq;
       if (observedSeq < targetSeq && !metricsFailed)
         await new Promise<void>((resolve) => {
           wake = resolve;
         });
-      if (projection.status !== 'awaiting_user') break;
-      if (pendingQuestions.size) {
-        pendingInput = [];
-        for (const event of pendingQuestions.values()) {
-          const body = await transport.getArtifactText(runId, event.payload.bodyRef);
-          if (!body) throw new Error('the private user question is unavailable');
-          const request = UserInputRequest.parse(JSON.parse(body));
-          const { requestId, executionId, attemptNo, schemaHash, deadline } = event.payload;
-          pendingInput.push({ requestId, executionId, attemptNo, schemaHash, deadline, request });
-        }
-        const pending = pendingInput[0];
-        const answer =
-          pending &&
-          supplied.find(
-            (a) => a.key === pending.request.key && a.schemaHash === pending.schemaHash,
-          );
-        if (
-          pending &&
-          answer &&
-          Date.parse(pending.deadline) > wallNow() &&
-          validUserAnswers(pending.request, answer.answers)
-        ) {
-          const receipt = await transport.sendCommand({
-            schemaVersion: '0.1',
-            commandId: newCommandId(),
-            runId,
-            type: 'answer_user',
-            expectedControlRevision: projection.controlRevision,
-            payload: {
-              requestId: pending.requestId,
-              executionId: pending.executionId,
-              attemptNo: pending.attemptNo,
-              schemaHash: pending.schemaHash,
-              answers: answer.answers,
-            },
-          });
-          if (receipt.status === 'applied') {
-            pendingInput = undefined;
-            continue;
-          }
-        }
-        needsUser = true;
-        if (stopOnInput) {
-          await cancel('evaluation requires a person');
-          projection = await waitForProjection(transport, runId, (p) => ENDED.has(p.status));
-        }
-        break;
-      }
-      needsUser = true;
-      if (!keepWaiting) {
-        await cancel('headless run needs a person: no automatic approval');
-        projection = await waitForProjection(transport, runId, (p) => ENDED.has(p.status));
-      }
+    } catch (error) {
+      const receipt = await cancel('evaluation could not record its evidence');
+      if (receipt.status !== 'rejected')
+        await waitForProjection(transport, runId, (p) => ENDED.has(p.status));
+      throw error;
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+      offMetrics();
+    }
+    metricsComplete &&= !metricsFailed && observedSeq >= targetSeq;
+    const usage = usageTotals(current);
+    modelCalls += usage.requests;
+    outputTokens += usage.outputTokens;
+    unknownCalls += usage.unknown;
+    executions += current.executionOrder.length;
+    executionRestarts += Object.values(current.executions).filter((e) => e.attemptNo > 1).length;
+    const calls = Object.values(current.modelCalls);
+    payloadCalls += calls.length;
+    if (!calls.length) inputTokens = null;
+    for (const call of calls) {
+      if (call.certainty !== 'reported' || call.usage?.inputTokens == null) inputTokens = null;
+      else if (inputTokens !== null) inputTokens += call.usage.inputTokens;
+    }
+    return current;
+  }
+  let runId = firstId;
+  let projection: RunProjection;
+  let work: WorkRequest | undefined;
+  for (;;) {
+    projection = await observeRound(runId);
+    if (!projection.requestId) break;
+    if (!ENDED.has(projection.status)) {
+      work = (await transport.getWorkRequest(projection.requestId)) ?? undefined;
       break;
     }
-    targetSeq = projection.lastSeq;
-    if (observedSeq < targetSeq && !metricsFailed)
-      await new Promise<void>((resolve) => {
-        wake = resolve;
-      });
-  } catch (error) {
-    const receipt = await cancel('evaluation could not record its evidence');
-    if (receipt.status !== 'rejected')
-      await waitForProjection(transport, runId, (p) => ENDED.has(p.status));
-    throw error;
-  } finally {
-    signal.removeEventListener('abort', onAbort);
-    offMetrics();
+    const state = await afterWorkRound(transport, projection.requestId, runId, {
+      signal,
+      waitForChange,
+      newCommandId,
+      approval: keepWaiting ? 'leave' : 'cancel',
+    });
+    if (state.nextRunId) {
+      runId = state.nextRunId;
+      continue;
+    }
+    work = state.work;
+    if (state.needsApproval) {
+      humanRequests++;
+      needsUser = true;
+    }
+    break;
   }
+  for (const extra of [...(work?.reviews ?? []), ...(work?.judgements ?? [])]) {
+    if ('modelCallId' in extra && !extra.modelCallId) continue;
+    modelCalls++;
+    if (extra.outputTokens == null) unknownCalls++;
+    else outputTokens += extra.outputTokens;
+    if (extra.inputTokens == null) inputTokens = null;
+    else if (inputTokens !== null) inputTokens += extra.inputTokens;
+  }
+  const status =
+    projection.status === 'succeeded' && work && work.phase !== 'completed'
+      ? work.phase
+      : projection.status;
   const texts = await Promise.all(
     (projection.output?.artifactVersionIds ?? []).map((id) => transport.getArtifactText(runId, id)),
   );
@@ -296,56 +408,42 @@ export async function executeOnce(
   const candidateTexts = await Promise.all(
     candidateIds.map((id) => transport.getArtifactText(runId, id)),
   );
-  const usage = usageTotals(projection);
   return {
     runId,
-    status: pendingInput ? 'needs_input' : projection.status,
+    status: pendingInput ? 'needs_input' : status,
     ...(pendingInput ? { pendingInput } : {}),
     needsUser,
-    reason: projection.statusReason,
+    reason:
+      status === 'succeeded' ? projection.statusReason : (work?.reason ?? projection.statusReason),
     output: texts.some((t) => t !== null) ? texts.filter((t) => t !== null).join('\n\n') : null,
     wallMs: Math.round(now() - started),
-    modelCalls: usage.requests,
-    outputTokens: usage.outputTokens,
-    unknownCalls: usage.unknown,
-    executions: projection.executionOrder.length,
+    modelCalls,
+    outputTokens,
+    unknownCalls,
+    executions,
     candidateOutput: candidateTexts.some((text) => text !== null)
       ? candidateTexts.filter((text) => text !== null).join('\n\n')
       : null,
     requestId: projection.requestId,
     specHash: projection.specHash,
     ...(projection.playbook ? { playbook: projection.playbook } : {}),
-    metricsComplete: !metricsFailed && observedSeq >= targetSeq,
-    modelRetries: metricsFailed ? null : modelRetries,
-    executionRestarts: Object.values(projection.executions).filter(
-      (execution) => execution.attemptNo > 1,
-    ).length,
+    metricsComplete,
+    modelRetries: metricsComplete ? modelRetries : null,
+    executionRestarts,
     repairRounds: projection.round - 1,
-    humanRequests: metricsFailed ? null : humanRequests,
+    humanRequests: metricsComplete ? humanRequests : null,
     harnessHashes: [...harnessHashes],
     toolsExecuted: [...toolsExecuted],
-    inputTokens:
-      Object.values(projection.modelCalls).length &&
-      Object.values(projection.modelCalls).every(
-        (call) => call.certainty === 'reported' && call.usage?.inputTokens != null,
-      )
-        ? Object.values(projection.modelCalls).reduce(
-            (sum, call) => sum + call.usage!.inputTokens!,
-            0,
-          )
-        : null,
+    inputTokens,
     skillEvidence: {
       bound: [...boundSkills].sort(),
       read: [...readSkills].sort(),
       delivered:
-        !metricsFailed &&
-        observedSeq >= targetSeq &&
-        measuredPayloads > 0 &&
-        measuredPayloads === Object.keys(projection.modelCalls).length
+        metricsComplete && measuredPayloads > 0 && measuredPayloads === payloadCalls
           ? [...deliveredSkills].sort()
           : null,
-      payloads: metricsFailed ? null : payloads,
-      payloadBytes: metricsFailed || !payloads ? null : payloadBytes,
+      payloads: metricsComplete ? payloads : null,
+      payloadBytes: !metricsComplete || !payloads ? null : payloadBytes,
       procedureAdherence: null,
     },
   };
@@ -442,6 +540,7 @@ export async function runSuite(
   mode: 'mock' | 'live',
   options: {
     signal: EvaluationSignal;
+    waitForChange: () => Promise<void>;
     now?: () => number;
     wallNow?: () => number;
     onResult?: (line: string) => void;

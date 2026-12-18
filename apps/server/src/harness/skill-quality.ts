@@ -264,6 +264,7 @@ export class SkillQualityService {
         view.request.mode,
         {
           signal: controller.signal,
+          waitForChange: () => new Promise((resolve) => this.timers.after(100, resolve)),
           stopOnInput: true,
           now: () => this.deps.clock.monotonicMs(),
           wallNow: () => Date.parse(this.deps.clock.nowIso()),

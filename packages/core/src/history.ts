@@ -11,6 +11,7 @@ import {
   ContinuedConversation,
   ConversationTurn,
   EffectiveHarnessSnapshot,
+  HarnessBindingRef,
   Identifier,
   ImageGenerationProfile,
   MeetingHandoffOrigin,
@@ -46,6 +47,7 @@ export const SESSION_CONVERSATION = 'session_conversation';
 
 const Snapshot = z.strictObject({
   invokedSkill: SkillRef.extend({ name: z.string() }).optional(),
+  externalPolicy: HarnessBindingRef.optional(),
   externalMcpSelections: z
     .record(Identifier, EffectiveHarnessSnapshot.shape.projectTools.unwrap())
     .optional(),

@@ -1,5 +1,13 @@
-import { randomUUID } from 'node:crypto';
-import { linkSync, lstatSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
   CreateProposal,
@@ -9,6 +17,8 @@ import {
 } from '@corral/contracts';
 import type { Db, SqliteRunStore } from '@corral/storage-sqlite';
 import type { HarnessService } from '../harness/service.ts';
+import { readPlaybook, writePlaybook } from '../playbooks/markdown.ts';
+import type { Playbooks } from '../playbooks/service.ts';
 import { digest } from '../repo-config/inspect.ts';
 import { decodeText, readBytes, scopedPath } from '../repo-config/paths.ts';
 import { conflict, FeatureError, missing } from '../repo-config/routes.ts';
@@ -25,6 +35,7 @@ type Deps = {
   id: () => string;
   now: () => string;
   harness: HarnessService;
+  playbooks?: Playbooks;
 };
 interface Document {
   view: HarnessProposal;
@@ -32,7 +43,42 @@ interface Document {
   scope: string | null;
   requestId: string | null;
 }
-function difference(label: string, before: string, after: string) {
+export function writeReviewedFile(
+  path: string,
+  text: string,
+  baseContentHash: string | null,
+  id: () => string,
+) {
+  mkdirSync(dirname(path), { recursive: true });
+  const temporary = join(dirname(path), `.corral-edit-${id()}`);
+  const fd = openSync(temporary, 'wx', lstatSync(path, { throwIfNoEntry: false })?.mode ?? 0o600);
+  try {
+    try {
+      writeFileSync(fd, text);
+    } finally {
+      closeSync(fd);
+    }
+    if (baseContentHash === null) {
+      try {
+        linkSync(temporary, path);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw conflict();
+        throw error;
+      }
+    } else {
+      if (
+        !lstatSync(path, { throwIfNoEntry: false })?.isFile() ||
+        digest(readBytes(path)) !== baseContentHash
+      )
+        throw conflict();
+      renameSync(temporary, path);
+    }
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
+export function difference(label: string, before: string, after: string) {
   if (before === after) return '';
   const lines = (s: string) => (s ? (s.match(/[^\n]*\n|[^\n]+$/g) ?? []) : []);
   const a = lines(before),
@@ -49,7 +95,12 @@ function difference(label: string, before: string, after: string) {
 }
 function render(doc: Document, text: string) {
   const target = doc.view.target;
-  const path = target.kind === 'skill' ? target.key.entry : target.path;
+  const path =
+    target.kind === 'skill'
+      ? target.key.entry
+      : target.kind === 'playbook'
+        ? `playbooks/${target.id}.md`
+        : target.path;
   return {
     ...doc.view,
     text,
@@ -78,6 +129,7 @@ export class HarnessProposals {
   }
   private instruction(session: string, source: CreateProposal['source']) {
     const run = this.requireRun(session, source.runId);
+    if (source.kind === 'feedback') return source.instruction;
     if (source.kind === 'experience') return this.experience.instruction(session, source);
     if (source.kind === 'intervention') {
       const d = run.projection.directives[source.directiveId];
@@ -126,6 +178,16 @@ export class HarnessProposals {
   }
   private read(session: string, target: CreateProposal['target']) {
     switch (target.kind) {
+      case 'playbook': {
+        const base = this.deps.playbooks?.proposal(session, target);
+        if (!base) throw missing('No matching Playbook');
+        return {
+          text: base.text,
+          hash: target.expected.fileHash,
+          revision: target.expected.revision,
+          scope: target.location.key,
+        };
+      }
       case 'shared_config': {
         const item = this.deps.sharedItem(session, target.path);
         if (item?.kind !== 'skill') throw missing('No such shared skill');
@@ -160,11 +222,23 @@ export class HarnessProposals {
   }
   async create(session: string, raw: CreateProposal) {
     const input = CreateProposal.parse(raw);
+    if (
+      input.target.kind === 'playbook' &&
+      input.source.kind !== 'feedback' &&
+      input.source.kind !== 'experience'
+    )
+      throw new FeatureError(400, 'SCHEMA_INVALID', 'Enter the guidance to add to this Playbook');
     const instruction = this.instruction(session, input.source);
     const base = this.read(session, input.target);
-    const text = base.text.includes(instruction)
-      ? base.text
-      : base.text + (base.text && !base.text.endsWith('\n') ? '\n' : '') + instruction;
+    const book =
+      input.target.kind === 'playbook' ? this.readBook(input.target.id, base.text) : null;
+    const text = book
+      ? book.instructions.includes(instruction)
+        ? base.text
+        : writePlaybook({ ...book, instructions: `${book.instructions}\n${instruction}` })
+      : base.text.includes(instruction)
+        ? base.text
+        : base.text + (base.text && !base.text.endsWith('\n') ? '\n' : '') + instruction;
     EditProposal.parse({ text });
     const doc: Document = {
       baseText: base.text,
@@ -196,8 +270,17 @@ export class HarnessProposals {
       throw conflict('The proposal is no longer editable');
     return doc;
   }
+  private readBook(id: string, text: string) {
+    try {
+      const content = readPlaybook(text);
+      if (content.id === id) return content;
+    } catch {}
+    throw new FeatureError(400, 'SCHEMA_INVALID', 'Keep the same ID and use valid Playbook fields');
+  }
+
   edit(session: string, id: string, text: string) {
     const doc = this.draft(session, id);
+    if (doc.view.target.kind === 'playbook') this.readBook(doc.view.target.id, text);
     doc.view = render(doc, EditProposal.parse({ text }).text);
     return this.save(doc);
   }
@@ -250,25 +333,20 @@ export class HarnessProposals {
       check(this.worktreeTarget(session, target.path));
       const root = this.root(session),
         path = scopedPath(root, target.path);
-      mkdirSync(dirname(path), { recursive: true });
-      const temporary = join(dirname(path), `.corral-edit-${randomUUID()}`);
-      try {
-        writeFileSync(temporary, view.text, {
-          flag: 'wx',
-          mode: lstatSync(path, { throwIfNoEntry: false })?.mode ?? 0o600,
-        });
-        if (view.baseContentHash === null) {
-          try {
-            linkSync(temporary, path);
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw conflict();
-            throw error;
-          }
-        } else renameSync(temporary, path);
-      } finally {
-        rmSync(temporary, { force: true });
-      }
+      writeReviewedFile(path, view.text, view.baseContentHash, this.deps.id);
       view.resultRevision = digest(view.text);
+    } else if (target.kind === 'playbook') {
+      const library = this.deps.playbooks;
+      if (!library) throw missing('No matching Playbook');
+      const base = library.proposal(session, target);
+      const saved = library.save(base.projectId, {
+        sessionId: session,
+        target: target.location,
+        content: this.readBook(target.id, view.text),
+        expected: target.expected,
+        commandId: request,
+      });
+      view.resultRevision = saved.version.revision;
     } else if (target.kind === 'skill') {
       const entry = this.skillTarget(target.key);
       check(entry);

@@ -24,6 +24,7 @@ import {
 } from '@corral/core';
 import { bundledManifest, runtimeTarget } from '@corral/local-intelligence';
 import { startCorralServer } from '@corral/server';
+import { FAKE_PROFILES, fakeOpenAI, fauxAssistantMessage } from '@corral/server/testing';
 import {
   openDatabase,
   openReadOnlyDatabase,
@@ -715,6 +716,144 @@ describe('headless exec and eval (roadmap Core-③)', () => {
     expect(result.status).toBe('cancelled');
     expect((await transport.getSnapshot(result.runId)).projection.status).toBe('cancelled');
   });
+
+  function approvalProfile() {
+    const profile = workspace();
+    vi.stubEnv('CORRAL_CONFIG_DIR', profile);
+    vi.stubEnv('XDG_RUNTIME_DIR', workspace());
+    mkdirSync(join(profile, 'playbooks'));
+    writeFileSync(
+      join(profile, 'playbooks', 'approve-me.md'),
+      [
+        '---',
+        'version: 1',
+        'id: approve-me',
+        'name: Review final text',
+        'userApproval: true',
+        '---',
+        'Check the wording.',
+      ].join('\n'),
+    );
+    return profile;
+  }
+  it('keeps the result in Studio when a met CLI goal still needs approval', async () => {
+    const cwd = workspace();
+    const profile = approvalProfile();
+    const fake = fakeOpenAI({ configDir: profile, codexLogin: {} });
+    fake.setResponses([
+      fauxAssistantMessage('A complete note.'),
+      fauxAssistantMessage(JSON.stringify({ verdict: 'met', summary: 'The note is complete.' })),
+    ]);
+    const server = await startCorralServer({
+      workspace: cwd,
+      port: 0,
+      staticDir: studioFixture(cwd),
+      agents: new ScriptedAgentAdapter({ turns: 1 }),
+      live: { ...fake.live, defaultProfiles: async () => FAKE_PROFILES },
+    });
+    try {
+      const output: string[] = [];
+      const exit = await runCli(
+        ['exec', '--text', '/goal Produce a note', '--playbook', 'personal:approve-me', '--json'],
+        io(cwd, output),
+      );
+      const result = JSON.parse(output.join('\n'));
+      expect(result.goal.stopReason).toBe('met');
+      expect(exit).toBe(3);
+      expect(result.runUrl).toBe(server.url + '/runs/' + result.goal.latestResultRunId);
+      const snapshot = server.coordinator.getRunSnapshot(result.goal.latestResultRunId)!;
+      expect(server.coordinator.getWorkRequest(snapshot.requestId)?.phase).toBe(
+        'awaiting_approval',
+      );
+    } finally {
+      await server.close();
+      vi.unstubAllEnvs();
+    }
+  }, 30000);
+
+  it('run watches a pending result in Studio and stops it on interruption', async () => {
+    const cwd = workspace();
+    approvalProfile();
+    const output: string[] = [];
+    const controller = new AbortController();
+    try {
+      const exit = await runCli(
+        [
+          'run',
+          '--text',
+          brief,
+          '--playbook',
+          'personal:approve-me',
+          '--demo',
+          '--watch',
+          '--port',
+          '0',
+          '--static',
+          studioFixture(cwd),
+        ],
+        {
+          cwd,
+          signal: controller.signal,
+          write(line) {
+            output.push(line);
+            if (line.includes('adopt or reject')) controller.abort();
+          },
+        },
+      );
+      expect(exit).toBe(130);
+      const db = openReadOnlyDatabase(join(cwd, '.corral-state', 'corral.db'));
+      try {
+        const store = new SqliteRunStore(db);
+        const run = store.getRun(store.listRuns()[0]!.runId)!;
+        expect(store.getWorkRequest(run.snapshot.requestId)?.phase).toBe('cancelled');
+      } finally {
+        db.close();
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }, 30000);
+
+  it.each([true, false])(
+    'exec respects saved result approval with Studio attached=%s',
+    async (attached) => {
+      const cwd = workspace();
+      approvalProfile();
+      const server = attached
+        ? await startCorralServer({
+            workspace: cwd,
+            staticDir: studioFixture(cwd),
+            port: 0,
+            agents: new ScriptedAgentAdapter({ turns: 1 }),
+          })
+        : null;
+      try {
+        const lines: string[] = [];
+        const code = await runCli(
+          ['exec', '--text', brief, '--demo', '--playbook', 'personal:approve-me', '--json'],
+          io(cwd, lines),
+        );
+        expect(code, lines.join('\n')).toBe(3);
+        const result = JSON.parse(lines.join('\n'));
+        expect(result).toMatchObject({
+          status: attached ? 'awaiting_approval' : 'cancelled',
+          needsUser: true,
+          humanRequests: 1,
+          playbook: { scope: 'personal', id: 'approve-me' },
+        });
+        if (server) {
+          expect(result.runUrl).toBe(server.url + '/runs/' + result.runId);
+          expect(server.coordinator.getWorkRequest(result.requestId)).toMatchObject({
+            phase: 'awaiting_approval',
+            currentRunId: result.runId,
+          });
+        } else expect(result.runUrl).toBeUndefined();
+      } finally {
+        await server?.close();
+        vi.unstubAllEnvs();
+      }
+    },
+  );
 
   it('applies a built-in playbook to one request without creating a roster or a file', async () => {
     const cwd = workspace();

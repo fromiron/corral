@@ -32,6 +32,7 @@ import type {
 import { TERMINAL_WORK_PHASES } from '@corral/contracts';
 import { utf8ToBytes } from '@noble/hashes/utils.js';
 import { isTierBBody } from '../artifact-retention.ts';
+import { playbookRef } from '../definition-hash.ts';
 import type { RunProjection } from '../projection.ts';
 
 // Where committed run facts live. One commit = one transaction that writes
@@ -125,6 +126,7 @@ export interface RunSummary {
   requestId: string;
   round: number;
   playbook?: PlaybookRef;
+  playbookName?: string;
   startedAt: string;
   /**
    * The project the run started in, fixed at start. Null where the store does not
@@ -179,7 +181,7 @@ export type GrantRetirement = 'revoked' | 'superseded';
 export interface RunStore {
   getWorkRequest(requestId: string): WorkRequest | null;
   putWorkRequest(request: WorkRequest): void;
-  listWorkRequests(): WorkRequest[];
+  listWorkRequests(ref?: PlaybookRef): WorkRequest[];
   pendingWorkRequests(sessionId?: string): WorkRequest[];
   listConversationGrants(sessionId: string, fingerprint?: string): StoredConversationGrant[];
   putConversationGrant(grant: StoredConversationGrant): void;
@@ -432,11 +434,8 @@ export class InMemoryRunStore implements RunStore {
         : {}),
       ...(run.snapshot.playbook
         ? {
-            playbook: {
-              scope: run.snapshot.playbook.scope,
-              id: run.snapshot.playbook.id,
-              hash: run.snapshot.playbook.hash,
-            },
+            playbook: playbookRef(run.snapshot.playbook),
+            playbookName: run.snapshot.playbook.content.name,
           }
         : {}),
       startedAt: run.snapshot.startedAt,

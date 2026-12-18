@@ -1,10 +1,14 @@
+import type { HarnessApi } from '@corral/client';
 import type { ModelChoice, PlaybookContent, RegisteredCheck } from '@corral/contracts';
 import { effectiveContinuationLimit } from '@corral/core';
-import { Checkbox, Select, Textarea } from '@corral/react/components';
+import { Button, Checkbox, Input, Select, Textarea } from '@corral/react/components';
+import { type ReactNode, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { useReading } from './reading.ts';
 import type { ProfileInfo } from './useModels.ts';
 
 export type PlaybookContext = {
+  loadSkills?: HarnessApi['entries'] | undefined;
   profiles?: ProfileInfo[] | null;
   external?: boolean;
   hasGoal?: boolean;
@@ -14,6 +18,7 @@ const CURRENT = '@writer';
 const DEFAULT = '@default';
 
 export function PlaybookFields({
+  children,
   context,
   content,
   disabled,
@@ -21,6 +26,7 @@ export function PlaybookFields({
   setContent,
   setReviewer,
 }: {
+  children?: ReactNode;
   context: PlaybookContext;
   content: PlaybookContent;
   disabled: boolean;
@@ -54,6 +60,13 @@ export function PlaybookFields({
           onChange={(event) => update({ instructions: event.currentTarget.value })}
         />
       </label>
+      {children}
+      <PlaybookSkills
+        load={context.loadSkills}
+        content={content}
+        disabled={disabled}
+        update={update}
+      />
       <fieldset className="m-0 grid min-w-0 gap-1 border-0 p-0">
         <legend className="mb-1 font-medium">{t('conditions')}</legend>
         {checks?.map((check) => (
@@ -169,13 +182,97 @@ export function PlaybookFields({
         <p className="text-caption text-muted-foreground">{t('investigationHint')}</p>
       ) : null}
       <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-caption">
-        <dt>{t('skills')}</dt>
-        <dd className="m-0 break-words text-muted-foreground">
-          {content.skills.map((skill) => skill.entry).join(', ') || t('none')}
-        </dd>
         <dt>{t('calls')}</dt>
         <dd className="m-0 text-muted-foreground">{t(calls ? 'possible' : 'none')}</dd>
       </dl>
     </>
+  );
+}
+
+function PlaybookSkills({
+  content,
+  disabled,
+  update,
+  load,
+}: {
+  load: PlaybookContext['loadSkills'];
+  content: PlaybookContent;
+  disabled: boolean;
+  update: (patch: Partial<PlaybookContent>) => void;
+}) {
+  const t = useTranslations('Playbooks');
+
+  const [open, setOpen] = useState(false);
+  const [filter, setFilter] = useState('');
+  const read = useReading(open ? 'skills' : '', '', async () =>
+    open && load
+      ? (await load()).filter(
+          (item) => item.kind === 'skill' && !item.archivedAt && !item.successor,
+        )
+      : [],
+  );
+  const key = (skill: PlaybookContent['skills'][number]) => `${skill.resourceHash}:${skill.entry}`;
+  const selected = new Set(content.skills.map(key));
+  const available = read.value
+    ?.filter(
+      (item) =>
+        !selected.has(key(item)) &&
+        item.name.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()),
+    )
+    .slice(0, 30);
+  return (
+    <div className="grid min-w-0 gap-1">
+      <div className="flex flex-wrap items-center justify-between gap-1">
+        <span>
+          {t('skills')} · {content.skills.length || t('none')}
+        </span>
+        {load ? (
+          <Button
+            variant="tertiary"
+            size="compact"
+            disabled={disabled || content.skills.length >= 64}
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            {t('skillsSelect')}
+          </Button>
+        ) : null}
+      </div>
+      {content.skills.map((ref) => (
+        <Checkbox
+          key={key(ref)}
+          checked
+          disabled={disabled}
+          onToggle={() => update({ skills: content.skills.filter((s) => key(s) !== key(ref)) })}
+          label={read.value?.find((item) => key(item) === key(ref))?.name ?? ref.entry}
+        />
+      ))}
+      {open ? (
+        <div className="grid gap-1">
+          <Input
+            aria-label={t('skillsSearch')}
+            placeholder={t('skillsSearch')}
+            value={filter}
+            onChange={(e) => setFilter(e.currentTarget.value)}
+          />
+          <div className="grid max-h-40 min-w-0 gap-1 overflow-y-auto">
+            {available?.map(({ resourceHash, entry, name }) => (
+              <Checkbox
+                key={key({ resourceHash, entry })}
+                label={name}
+                disabled={disabled || content.skills.length >= 64}
+                checked={false}
+                onToggle={() => update({ skills: [...content.skills, { resourceHash, entry }] })}
+              />
+            ))}
+            {read.state === 'failed' ? (
+              <p role="alert">{t('skillsMissing')}</p>
+            ) : available?.length === 0 ? (
+              <span className="text-caption text-muted-foreground">{t('emptySkills')}</span>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+    </div>
   );
 }

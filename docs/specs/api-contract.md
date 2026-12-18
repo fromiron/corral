@@ -39,11 +39,17 @@
 
 | Method/path | 요청 | 응답·효과 |
 |---|---|---|
-| GET /projects/:projectId/playbooks | 대화 범위 | 내장·개인·프로젝트·공유 항목의 출처, 버전과 사용 가능 여부 |
-| POST /projects/:projectId/playbooks | 명령 ID, 저장 범위, 내용과 기준 버전 | 생성·편집·복원한 버전. 같은 이름으로 원본을 덮지 않는다 |
-| POST /projects/:projectId/playbooks/trust | 검토한 파일과 범위, 해시 | 현재 내용과 일치할 때만 해당 파일을 신뢰한다 |
+| GET /projects/:projectId/playbooks | `sessionId?`, `details?` | 사용 가능한 작업 방식의 불변 사본 목록. `details=1`이면 저장 범위, 파일별 버전·신뢰·참조 문제, 읽지 못한 항목도 포함한다 |
+| GET /projects/:projectId/playbooks/versions | `sessionId?`, `scope`, `id` | 해당 범위에서 읽은 파일의 이전 판과 현재 판 |
+| POST /projects/:projectId/playbooks/preview | 저장 범위와 기준 판, 편집한 내용, 선택적 피드백 | 변경할 상대 경로, 지침·설정 차이와 저장할 내용. 파일을 쓰지 않는다 |
+| POST /projects/:projectId/playbooks | 명령 ID, 저장 범위, 내용과 기준 판 | 생성·편집·복원한 버전. 같은 이름으로 원본을 덮지 않는다. 같은 명령의 재전송에는 처음 결과를 반환한다 |
+| POST /projects/:projectId/playbooks/trust | 명령 ID, 검토한 파일의 범위·판·해시와 사용 여부 | 검토한 파일 한 건을 허용하거나 철회한다. 중복 요청으로 권한을 복구하지 않는다 |
 | POST /runs/prepare | 시작 입력 | 필요한 연결·권한·작업 사본·스킬·검사와 해결 동작. 실행을 만들거나 모델을 부르거나 파일을 쓰지 않는다 |
+| POST /playbooks/suggest | `SuggestPlaybook` | [지침 편집 제안](features/harness-diff.md). 선택한 모델에 지침과 피드백만 전달하고 제안 문구를 반환한다. 동일 작업 ID로 중복 호출하지 않는다 |
+| GET /playbooks/stats | 저장된 출처와 ID, 버전 해시 | [사용 기록](features/run-stats.md)의 최근 요청과 최종 조건, 부분 합계 여부. 메시지와 지침은 포함하지 않는다 |
 | GET /work-requests/:id | — | 요청 revision, 시작 조건, 회차별 Run, 남은 조건과 결과 |
+| GET /work-requests/:id/reviews | — | [종료 후 한 번 검토](llm-runtime.md#독립-검토)의 대상 요청과 기준 버전, 별도 시도 기록. 모델을 호출하지 않는다. |
+| POST /work-requests/:id/reviews | `ReviewOnce` | 요청 revision과 대상 결과·기준 버전이 일치할 때 지정한 모델로 한 번 검토한다. 같은 작업 ID와 입력에는 기존 검토 기록을 반환한다. |
 | POST /work-requests/:id/commands | 명령 ID, 요청과 최신 Run의 ID, 요청 revision, 동작. 채택과 반려는 승인 시도 ID와 대상 버전도 필요하다 | 일시정지·재개·중지·결과 채택·반려의 접수와 실제 처리를 구분한다. 같은 요청과 명령 ID로 같은 내용을 다시 보내면 처음 영수증을 돌려준다 |
 | POST /runs | 대화, 명령 ID, 요청·모델 선택과 선택적 작업 방식, 목표, 첨부, 출처 | requestId, runId와 영수증. 준비 상태를 재검사하고 실제 사용 조건을 고정한다 |
 | POST /runs/fork/preview | 분기할 원래 요청과 파일 기준 | [분기 가능 여부와 거절 원인](features/request-fork.md) |
@@ -75,7 +81,7 @@ Studio는 시작할 때 `GET /session`으로 확인한 CSRF 값을 같은 서버
 | GET /health | — | `ok`, schemaVersion, version, backendSessionId, workspaceId(작업공간의 고정 ID), agents(`mock`), `pathEngine: {engine: 'fff'｜'builtIn', reason?: 'loadFailed'｜'noBinary'｜'indexCap'｜'callFailed'｜'timeBudget'}`([파일 경로 검색](features/file-search.md)), `sharedDevelopment`(이 host가 워크트리를 공유하는가: 로컬 host는 true, [공유 개발 모드](workbench.md#공유-개발-모드)). 읽기만 하며 secret·경로 없음 |
 | POST /session | `{token}` | 서버 실행 중 유효한 bootstrap token을 교환해 HttpOnly·SameSite=Strict 세션 cookie. 잘못된 token은 401 |
 | GET /session | — | 세션 cookie가 유효하면 `{ok:true,csrfToken}`. 모든 변경 요청은 `x-corral-csrf` 헤더로 이 값을 보낸다 |
-| GET /runs | — | 실행 이력(최신 먼저): runId, status, requestId, round, playbook, startedAt, projectId(시작할 때의 프로젝트), sessionId. 완료 조건이나 대화 목표가 있는 마지막 회차에는 요청의 단계, 일시정지 여부, revision을 `work`로 보낸다. 결과 본문은 포함하지 않는다. 세션의 응답 트레이에 열린 승인이나 질문이 있으면 `hasPendingInteractions: true`를 싣는다. |
+| GET /runs | — | 최신 실행부터 runId, status, requestId, round, playbook, playbookName(실행 당시 이름), startedAt, projectId(시작할 때의 프로젝트), sessionId. 완료 조건이나 대화 목표가 있는 마지막 회차에는 요청의 단계, 일시정지 여부, revision을 `work`로 보낸다. 결과 본문은 포함하지 않는다. 세션의 응답 트레이에 열린 승인이나 질문이 있으면 `hasPendingInteractions: true`를 싣는다. |
 | GET /model-catalog | — | 내장 provider·엔드포인트와 모델 목록, provider별 연결 방법(`oauth`·`apiKey`). 엔드포인트의 모델은 `limits`(contextWindow·maxOutput·reasoning·imageInput 각각 `{value, source}`; source는 `config`·`known`·`response`·`catalog`·`default`)를 가진다. 자격 증명·상태 없음 |
 | GET /model-config | — | `modelProfiles`, `modelProviders`, `modelContextWindows`, `usingDefaults`, `revision`(설정 파일 내용 해시) |
 | PUT /model-config | revision, modelProfiles, modelProviders | 두 키만 교체해 저장·즉시 반영. 검사 실패 `SCHEMA_INVALID`(필드 이름만), 다른 revision `REVISION_CONFLICT` |
@@ -125,9 +131,9 @@ Studio는 시작할 때 `GET /session`으로 확인한 CSRF 값을 같은 서버
 | POST /sessions/:id/meeting/decisions/withdraw | `MeetingWithdrawDecisionRequest` | 사람의 철회 사유를 별도 기록. 후보·철회/대체된 버전은 새 실행 인계 불가 |
 | POST /sessions/:id/meeting/handoffs | `MeetingHandoffRequest` | 채택한 결정을 같은 프로젝트의 일반 대화에서 초안으로 열거나 시작한다. 선택한 모델·작업 방식과 완료 기준을 고정한다 |
 | GET /sessions/:id/meeting/handoffs/:commandId | — | 저장된 receipt와 기존 시작 결과를 대조. 새 실행은 하지 않음 |
-| GET /sessions/:id/meeting-handoffs | — | 출처/대상 양방향 인계 이력 `{handoffs}`와 Run·결과 상태. 한쪽 세션이 지워지면 남은 세션의 이력에 남고, 지워진 쪽은 `sourceDeleted` 또는 `targetDeleted`와 지우기 직전 제목 `sourceTitle`·`targetTitle`로 보인다 |
+| GET /sessions/:id/meeting-handoffs | — | 출처/대상 양방향 인계 이력 `{handoffs}`. `runId`는 시작 회차, `result`의 `runId, status, artifactVersionId`는 최신 회차, `phase`는 [요청의 상태](llm-runtime.md#요청과-회차)다. 한쪽 세션이 지워지면 남은 세션의 이력에 남고, 지워진 쪽은 `sourceDeleted` 또는 `targetDeleted`와 지우기 직전 제목 `sourceTitle`·`targetTitle`로 보인다 |
 | POST /sessions/:id/meeting/handoffs/:commandId/start | `MeetingHandoffStartRequest` | 저장된 초안의 동일 항목·실행 구성으로 명시 시작. 대상의 미전송 입력·진행 중 작업을 다시 확인 |
-| POST /sessions/:id/meeting/handoffs/:commandId/cancel | — | 취소 의도를 저장하고 시작/Run 취소를 확인. 확인 실패는 uncertain으로 남겨 같은 인계에서 재확인 |
+| POST /sessions/:id/meeting/handoffs/:commandId/cancel | — | 취소 의도를 저장하고 시작과 요청의 중지를 확인한다. 확인 실패는 uncertain으로 남겨 같은 인계에서 재확인 |
 | POST /sessions/:id/meeting/handoffs/:commandId/rediscuss | `{commandId,mode}` | 종료된 결과·출처 ID를 고정해 새 대화 메시지로 보낸다. 자동 토론 없음 |
 | POST /runs/explain | `{commandId, sessionId, question, modelProfile, mode, startFrom?, aside?}` | 결과 질문 Run(에이전트 하나). 세션의 프로젝트에 기록. 도구 없이 답한다. `aside: true`는 [곁질문](features/transparent-context.md#곁질문-1)이다: `startFrom` 없이 끝난 마지막 실행까지의 차례를 읽고, 실행 목록과 대화가 이어받는 차례에서 빠지며 파일 접근을 잡지 않는다 |
 | POST /sessions/:id/context-pin | `ContextPinRequest` | 같은 프로젝트의 다른 대화나 PR을 한 번 읽어 고정한 텍스트 첨부 `{attachment}`. [고정 참조](features/transparent-context.md#고정-참조) |

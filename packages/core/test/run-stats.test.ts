@@ -171,6 +171,78 @@ describe('saved playbook usage', () => {
     });
   });
 
+  it('isolates project sources even for the same ID and bytes, and reports only final checks but every review and goal usage', () => {
+    const identity = { ...ref, scope: 'project' as const, source: 'a'.repeat(64) };
+    const version = {
+      ...book,
+      ...identity,
+      content: { ...book.content, checkIds: ['test'], independentReview: true, userApproval: true },
+    };
+    const own = sample(5, [[10], [20]], version);
+    const other = sample(6, [[999]], { ...version, source: 'b'.repeat(64) });
+    const { request } = own;
+    request.checks = [
+      { runId: request.runIds[0]!, commandId: 'test', verdict: 'fail' },
+      { runId: request.currentRunId, commandId: 'test', verdict: 'pass' },
+    ];
+    request.reviews = [
+      {
+        attemptId: 'review_a',
+        target: { runId: request.currentRunId, artifactVersionId: 'artifact' },
+        criteriaVersionId: 'criteria',
+        modelProfile: 'local',
+        status: 'submitted',
+        outputTokens: 6,
+        submission: {
+          attemptId: 'review_a',
+          artifactVersionId: 'artifact',
+          criteriaVersionId: 'criteria',
+          verdict: 'pass',
+          summary: 'It passes.',
+          evidenceRefs: ['artifact'],
+          findings: [],
+        },
+      },
+    ];
+    request.approval = { attemptId: 'approval', decision: 'adopt' };
+    request.judgements = [
+      {
+        runId: request.currentRunId,
+        modelCallId: 'judge',
+        verdict: 'met',
+        inputTokens: 10,
+        outputTokens: 4,
+      },
+    ];
+    const records = [...own.runs, ...other.runs];
+    const read = () =>
+      runStats(
+        identity,
+        [request, other.request, request],
+        (id) => records.find((run) => run.runId === id) ?? null,
+      );
+    const stats = read();
+    expect(stats.ref).toEqual(identity);
+    expect(stats.runs).toHaveLength(1);
+    expect(stats.runs[0]).toMatchObject({
+      rounds: 2,
+      checks: { total: 1, passed: 1 },
+      review: 'pass',
+      approval: 'adopt',
+      goal: 'met',
+      outputTokens: 40,
+      partial: false,
+    });
+    expect(stats.totalOutputTokens).toBe(40);
+    request.reviews[0]!.outputTokens = null;
+    request.checks.pop();
+    expect(read().runs[0]).toMatchObject({
+      checks: { total: 1, passed: 0 },
+      outputTokens: 34,
+      partial: true,
+    });
+  });
+
   it('uses stored request boundaries in the in-process transport and coordinator', async () => {
     const store = new InMemoryRunStore();
     for (const item of [sample(1, [[2], [3]]), sample(2, [[9]], book, 'mock')]) {

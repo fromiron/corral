@@ -358,3 +358,13 @@ it('rejects stale attempts and result versions, and a rejection cannot spend a c
   });
   expect(store.listRuns()).toHaveLength(1);
 });
+
+it('blocks request branches until adoption even when the last run already ended', async () => {
+  const { coordinator, identity, decide } = await waitingApproval();
+  const point = { sourceRunId: identity.runId, requestStart: true as const };
+  expect(() => coordinator.branchPreview(point)).toThrow(
+    expect.objectContaining({ code: 'RUN_ALREADY_ACTIVE' }),
+  );
+  await coordinator.controlWork(decide);
+  expect(coordinator.branchPreview(point).sourceRunId).toBe(identity.runId);
+});

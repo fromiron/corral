@@ -2,25 +2,30 @@ import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, existsSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import {
   CodingEvalSuite,
   Identifier,
+  PlaybookFileId,
   type PlaybookSelection,
   parseGoalCommand,
   ReasoningLevel,
   UserAnswerFile,
 } from '@corral/contracts';
 import {
+  afterWorkRound,
   applyEvent,
   builtinPlaybooks,
   exportRunArchive,
   InProcessTransport,
   openRunArchive,
+  playbookRef,
   type RunProjection,
   type RuntimeTransport,
 } from '@corral/core';
+import type { StudioConnection } from '@corral/server';
 import { openReadOnlyDatabase, SqliteRunStore } from '@corral/storage-sqlite';
 import { runGoal } from './conversation-goal.ts';
 import { executeOnce, loadSuite, runSuite, summaryTable } from './exec.ts';
@@ -169,6 +174,7 @@ const usage = [
   `  Built-in playbooks: ${builtinPlaybooks()
     .map((item) => item.id)
     .join(', ')}`,
+  '  Saved playbooks: personal:<id>, project:<id>, repository:<id> (shared files require --session).',
   '  corral eval <suite.json> [--demo] [--out <file>]',
   '  corral eval <coding-suite.json> --hashline-binary <fixture-driver> [--out <file>]',
 ].join('\n');
@@ -320,15 +326,18 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
           ? { reasoning: { mode: 'fixed' as const, level: effortLevel(values.effort) } }
           : {}),
       };
-      const selection =
-        values.playbook === undefined ? {} : { playbook: selectedPlaybook(values.playbook) };
+      const book = parsePlaybook(values.playbook, values.session);
+      const needsSession = !!values.session || (!!book && book.scope !== 'builtin');
       const session = values.session ? { sessionId: values.session } : {};
       if (io.signal.aborted) return 130;
       if (command === 'run') {
         server = await startServer(values, workspace, io);
         if (io.signal.aborted) return 130;
         const transport = new InProcessTransport(server.coordinator);
-        const starter = values.session ? (await localConnection(server)).transport : transport;
+        const connection = needsSession ? await localConnection(server) : null;
+        const starter = connection?.transport ?? transport;
+        const selection = await selectedPlaybook(book, connection, values.session);
+        if (io.signal.aborted) return 130;
         const result = await starter.startRun({
           schemaVersion: '0.1',
           commandId: (io.newCommandId ?? commandId)(),
@@ -344,21 +353,47 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
         }
         activeRunId = result.runId;
         io.write(`Studio session: ${server.bootstrapUrl}`);
-        const projection = await watchRun(transport, activeRunId, {
-          write: io.write,
-          signal: io.signal,
-          commandId,
-          ...(values.watch && io.onLine ? { onLine: io.onLine } : {}),
-        });
-        io.write(`Run ${activeRunId}: ${projection.status}`);
-        return projection.status === 'succeeded' ? 0 : projection.status === 'cancelled' ? 130 : 1;
+        for (;;) {
+          const projection = await watchRun(transport, activeRunId, {
+            write: io.write,
+            signal: io.signal,
+            commandId,
+            ...(values.watch && io.onLine ? { onLine: io.onLine } : {}),
+          });
+          if (!projection.requestId) throw new CliError('Missing work request.');
+          const { work, nextRunId } = await afterWorkRound(
+            transport,
+            projection.requestId,
+            activeRunId,
+            {
+              signal: io.signal,
+              newCommandId: commandId,
+              waitForChange: () => delay(100),
+              approval: 'watch',
+              onApproval: () => io.write('Review the result in Studio to adopt or reject it.'),
+            },
+          );
+          if (nextRunId) {
+            activeRunId = nextRunId;
+            continue;
+          }
+          const status = work.phase === 'completed' ? projection.status : work.phase;
+          io.write(`Run ${activeRunId}: ${status}`);
+          return status === 'succeeded' ? 0 : status === 'cancelled' ? 130 : 1;
+        }
       }
       const { openExecStudio } = await import('@corral/server');
       const studio = await openExecStudio(workspace, values.studio);
       const goal = values.text && !values.input ? parseGoalCommand(values.text) : null;
-      if (goal) {
-        if (!studio) server = await startHeadless(values, workspace);
-        const connection = studio ?? (await localConnection(server!));
+      const answers =
+        !goal && values.answers
+          ? UserAnswerFile.parse(readJson(resolve(io.cwd, values.answers), 'The --answers file'))
+          : [];
+      if (!studio) server = await startHeadless(values, workspace);
+      const connection = studio ?? (goal || needsSession ? await localConnection(server!) : null);
+      const selection = await selectedPlaybook(book, connection, values.session);
+      if (io.signal.aborted) return 130;
+      if (goal && connection) {
         return await runGoal(
           connection,
           !!studio,
@@ -369,15 +404,8 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
           io,
         );
       }
-      const answers = values.answers
-        ? UserAnswerFile.parse(readJson(resolve(io.cwd, values.answers), 'The --answers file'))
-        : [];
-      if (!studio) server = await startHeadless(values, workspace);
       const result = await executeOnce(
-        studio?.transport ??
-          (values.session
-            ? (await localConnection(server!)).transport
-            : new InProcessTransport(server!.coordinator)),
+        connection?.transport ?? new InProcessTransport(server!.coordinator),
         { brief, choice, ...selection },
         mode,
         {
@@ -505,14 +533,58 @@ function briefFrom(values: { input?: string; text?: string }, cwd: string): stri
     : readInput(resolve(cwd, values.input), 'The --input file');
 }
 
-function selectedPlaybook(id: string): PlaybookSelection {
-  const playbooks = builtinPlaybooks();
-  const selected = playbooks.find((item) => item.id === id);
-  if (!selected)
+function parsePlaybook(value?: string, sessionId?: string) {
+  if (value === undefined) return null;
+  const [scope, id, extra] = value.includes(':') ? value.split(':') : ['builtin', value];
+  if (
+    !scope ||
+    !['builtin', 'personal', 'project', 'repository'].includes(scope) ||
+    !id ||
+    !PlaybookFileId.safeParse(id).success ||
+    extra !== undefined
+  )
+    throw new CliError('Use --playbook <built-in ID> or --playbook <scope>:<id>.');
+  if (scope === 'repository' && !sessionId)
+    throw new CliError('A shared playbook requires --session <id> for its trusted working copy.');
+  return { scope, id };
+}
+
+async function selectedPlaybook(
+  book: ReturnType<typeof parsePlaybook>,
+  connection: StudioConnection | null,
+  sessionId?: string,
+): Promise<{ playbook?: PlaybookSelection }> {
+  if (!book) return {};
+  if (book.scope === 'builtin') {
+    const item = builtinPlaybooks().find((b) => b.id === book.id);
+    if (!item)
+      throw new CliError(
+        `Unknown built-in playbook. Choose ${builtinPlaybooks()
+          .map((b) => b.id)
+          .join(', ')} or use <scope>:<id>.`,
+      );
+    return { playbook: { kind: 'saved', ref: playbookRef(item) } };
+  }
+  if (!connection) throw new CliError('The playbook library is unavailable.');
+  const projectId = sessionId
+    ? (
+        await connection.http.json<{ projectId: string }>(
+          '/sessions/' + encodeURIComponent(sessionId),
+        )
+      ).projectId
+    : 'default';
+  const catalog = await connection.transport.playbookCatalog(projectId, sessionId);
+  const file = catalog.files.find(
+    ({ snapshot }) => snapshot.scope === book.scope && snapshot.id === book.id,
+  );
+  if (!file)
     throw new CliError(
-      `Unknown --playbook ID. Choose ${playbooks.map((item) => item.id).join(', ')}.`,
+      'The selected playbook is missing or invalid. Check its scope and ID in Studio.',
     );
-  return { kind: 'saved', ref: { scope: selected.scope, id: selected.id, hash: selected.hash } };
+  if (!file.trusted) throw new CliError('Review and trust this shared playbook in Studio first.');
+  if (file.missing.skills.length || file.missing.checkIds.length)
+    throw new CliError('Required skills or checks are missing. Review this playbook in Studio.');
+  return { playbook: { kind: 'saved', ref: playbookRef(file.snapshot) } };
 }
 
 function effortLevel(value: string) {

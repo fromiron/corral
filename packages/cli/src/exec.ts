@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { EvalSuiteDocument } from '@corral/contracts';
 import {
   executeOnce as coreExecuteOnce,
@@ -39,11 +40,26 @@ export function loadSuite(
   return { ok: true, suite: document };
 }
 
+type CliArguments<Args extends unknown[]> = Args extends [...infer Rest, infer Last]
+  ? [...Rest, Omit<Last, 'waitForChange'>]
+  : never;
+const waitForChange = () => delay(100);
+
 export function executeOnce(
-  ...[transport, request, mode, options]: Parameters<typeof coreExecuteOnce>
+  ...[transport, request, mode, options]: CliArguments<Parameters<typeof coreExecuteOnce>>
 ) {
-  return coreExecuteOnce(transport, request, mode, { now: () => performance.now(), ...options });
+  return coreExecuteOnce(transport, request, mode, {
+    waitForChange,
+    now: () => performance.now(),
+    ...options,
+  });
 }
-export function runSuite(...[transport, suite, mode, options]: Parameters<typeof coreRunSuite>) {
-  return coreRunSuite(transport, suite, mode, { now: () => performance.now(), ...options });
+export function runSuite(
+  ...[transport, suite, mode, options]: CliArguments<Parameters<typeof coreRunSuite>>
+) {
+  return coreRunSuite(transport, suite, mode, {
+    waitForChange,
+    now: () => performance.now(),
+    ...options,
+  });
 }

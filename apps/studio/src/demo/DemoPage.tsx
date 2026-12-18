@@ -11,7 +11,8 @@ export function DemoPage() {
         <p role="status" className="text-body">
           {t('simulation')}
         </p>
-        <LibraryPlaybooks projectId={DEFAULT_PROJECT_ID} disabled={false} />
+        <p className="mb-4 text-body">{t('example')}</p>
+        <LibraryPlaybooks projectId={DEFAULT_PROJECT_ID} disabled={false} demo />
       </Page>
     </main>
   );

@@ -18,6 +18,7 @@ import {
   createTextAttachment,
   entryStartReferences,
   type NewSessionEntry,
+  playbookRef,
   queuedSessionCommandId,
   type SessionEntry,
   type SessionEntryStart,
@@ -46,6 +47,10 @@ const PNG =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4AWP4z8DwHwAFAAH/e+m+7wAAAABJRU5ErkJggg==';
 
 async function boot(root: string, turns = 1) {
+  vi.stubEnv('CORRAL_CONFIG_DIR', join(root, 'profile'));
+  cleanup.push(() => {
+    vi.unstubAllEnvs();
+  });
   const read: DeliveredDirective[] = [];
   let refuseInterrupt = false;
   let beforeDispatch: { entered: Gate; resume: Gate; refuse: boolean } | undefined;
@@ -1734,3 +1739,52 @@ it.each([true, false])(
     }
   },
 );
+
+it('runs the queued project playbook version after a later edit without changing the following request', async () => {
+  const s = await setup();
+  const { sessionId, projectId } = await s.session();
+  const catalog = await s.transport.playbookCatalog(projectId, sessionId);
+  const target = catalog.locations.find((place) => place.scope === 'project')!;
+  const content = {
+    ...builtinPlaybooks()[0]!.content,
+    id: 'login',
+    name: 'Log in',
+    instructions: 'Only the first version.',
+  };
+  const original = await s.transport.savePlaybook(projectId, {
+    commandId: 'save_one',
+    target,
+    sessionId,
+    content,
+    expected: null,
+  });
+  const gate = s.hold();
+  const first = await s.ask(sessionId, 'busy');
+  const entry = await s.queue(sessionId, 'Apply the original.', {
+    start: { ...START, playbook: { kind: 'saved', ref: playbookRef(original.snapshot) } },
+  });
+  const edited = await s.transport.savePlaybook(projectId, {
+    commandId: 'save_two',
+    target,
+    sessionId,
+    expected: original.version,
+    content: { ...content, instructions: 'Only the second version.' },
+  });
+  gate.open();
+  await s.ended(first.runId);
+  const next = await s.settledEntry(sessionId, entry.entryId);
+  expect(next?.state).toBe('started');
+  await s.ended(next!.runId!);
+  expect((await s.transport.getRunSnapshot(next!.runId!))?.playbook).toEqual(original.snapshot);
+  const fresh = await s.transport.startRun({
+    sessionId,
+    commandId: 'fresh',
+    brief: 'Now use the new version.',
+    schemaVersion: '0.1',
+    ...START,
+    playbook: { kind: 'saved', ref: playbookRef(edited.snapshot) },
+  });
+  await s.ended(fresh.runId);
+  expect((await s.transport.getRunSnapshot(fresh.runId!))?.playbook).toEqual(edited.snapshot);
+  expect(s.runsOf(sessionId)).toHaveLength(3);
+});

@@ -21,7 +21,7 @@ import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { ABOVE_CHOSEN_TABLE_ROW, CHOSEN_TABLE_ROW } from '../chosenRow.ts';
 import { useSettingsNavigation } from '../navigation.ts';
-import { builtinChoices, usePlaybookText } from '../playbook.ts';
+import { usePlaybookText } from '../playbook.ts';
 import { useSettingsTask } from '../SettingsLifecycle.tsx';
 import { settingsRowTarget } from '../settingsRowTarget.ts';
 import { useManagementConfirmation } from './ConfirmAction.tsx';
@@ -101,10 +101,10 @@ function ProjectUsageGroup({
 }) {
   const l = useTranslations('Library.skills');
   const { transport } = useServices();
-  const { title } = usePlaybookText();
+  const { title, builtinChoices } = usePlaybookText();
   const load = useCallback(
     async () => (transport.listPlaybooks ? transport.listPlaybooks(projectId) : builtinChoices),
-    [transport, projectId],
+    [transport, projectId, builtinChoices],
   );
   const [books, retry] = useUsageData(load);
   const matches =

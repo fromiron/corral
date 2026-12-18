@@ -2966,6 +2966,10 @@
                     "draft"
                   ]
                 },
+                "source": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
                 "id": {
                   "type": "string",
                   "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"

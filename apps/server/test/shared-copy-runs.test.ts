@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { HttpSseTransport, RestCorralRepository, WorkspacesApi } from '@corral/client';
 import { Gate, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
+import { WorkspaceService } from '../src/files/service.ts';
 import { startCorralServer } from '../src/index.ts';
 
 // A local host shares the Paddock with people's work, but an agent run that writes files is one
@@ -94,12 +95,19 @@ it('refuses a second writing run on the copy, naming the run that writes, and ad
 });
 
 it("a queued start that races in past the session's open run is refused, and its entry keeps the owner", async () => {
-  const s = await setupWithWriter();
-  // The queue looks for an open run before it starts; one starting in between is not seen.
-  const listRuns = s.server.coordinator.listRuns.bind(s.server.coordinator);
-  vi.spyOn(s.server.coordinator, 'listRuns').mockImplementation(() =>
-    listRuns().filter((run) => run.runId !== s.writing),
-  );
+  const s = await setup();
+  const waiting = new Gate();
+  const proceed = new Gate();
+  const current = WorkspaceService.prototype.currentTree;
+  vi.spyOn(WorkspaceService.prototype, 'currentTree').mockImplementationOnce(async function (
+    this: WorkspaceService,
+    ...args
+  ) {
+    waiting.open();
+    await proceed.wait();
+    return current.apply(this, args);
+  });
+  cleanups.push(async () => proceed.open());
   const added = await s.repository.addSessionEntry(s.sessionId, {
     intent: 'queue',
     text: 'After the writer.',
@@ -108,6 +116,10 @@ it("a queued start that races in past the session's open run is refused, and its
   });
   assert(added.ok);
   const entryId = added.session.entries.at(-1)?.entryId;
+  await waiting.wait();
+  const writer = await s.launch('writer_b');
+  assert(writer.runId);
+  proceed.open();
   await vi.waitFor(
     async () =>
       expect(
@@ -119,7 +131,7 @@ it("a queued start that races in past the session's open run is refused, and its
         runId: null,
         refusal: {
           code: 'RUN_ALREADY_ACTIVE',
-          owner: { kind: 'run', id: s.writing, sessionId: s.sessionId, state: 'active' },
+          owner: { kind: 'run', id: writer.runId, sessionId: s.sessionId, state: 'active' },
         },
       }),
     { timeout: 10_000 },

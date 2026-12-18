@@ -1,11 +1,15 @@
 import { lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  type PlaybookContent,
+  type PlaybookIssue,
+  type PlaybookLocation,
   RegisteredCheck,
   type SharedConfigStatus,
   type SharedItem,
   VisualScenarioConfig,
 } from '@corral/contracts';
+import { readPlaybook } from '../playbooks/markdown.ts';
 import {
   digest,
   directoryIdentity,
@@ -197,4 +201,65 @@ export function inspectConfig(root: string | null): ConfigInspection {
         : 'Shared configuration folder cannot be read safely';
   }
   return view;
+}
+
+export interface PlaybookDocument {
+  path: string;
+  fileHash: string;
+  text: string;
+  content: PlaybookContent;
+}
+
+export function inspectPlaybooks(
+  root: string,
+  directory: string,
+  scope: PlaybookLocation['scope'],
+) {
+  const issues: PlaybookIssue[] = [];
+  const documents = new Map<string, PlaybookDocument>();
+  const result = { documents, issues };
+  const seen = new Map<string, string>();
+  if (!lstatSync(root, { throwIfNoEntry: false })) return result;
+  try {
+    const folder = scopedPath(root, directory);
+    if (!lstatSync(folder, { throwIfNoEntry: false })) return result;
+    const paths = readdirSync(folder, { withFileTypes: true })
+      .filter((e) => !(scope === 'personal' && e.name === 'projects' && e.isDirectory()))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    if (paths.length > 200) {
+      issues.push({ scope, path: directory, reason: 'limit' });
+      return result;
+    }
+    for (const entry of paths) {
+      const path = `${directory}/${entry.name}`;
+      if (!entry.isFile() || !entry.name.endsWith('.md')) {
+        issues.push({ scope, path, reason: 'unsafe' });
+        continue;
+      }
+      try {
+        const bytes = readBytes(scopedPath(root, path));
+        const text = decodeText(bytes);
+        const content = readPlaybook(text);
+        const prior = seen.get(content.id);
+        if (prior) {
+          documents.delete(content.id);
+          if (!issues.some((issue) => issue.path === prior))
+            issues.push({ scope, path: prior, reason: 'duplicate' });
+          issues.push({ scope, path, reason: 'duplicate' });
+          continue;
+        }
+        seen.set(content.id, path);
+        if (entry.name !== `${content.id}.md`) {
+          issues.push({ scope, path, reason: 'mismatch' });
+          continue;
+        }
+        documents.set(content.id, { path, fileHash: digest(bytes), text, content });
+      } catch (error) {
+        issues.push({ scope, path, reason: error instanceof PathError ? 'unsafe' : 'invalid' });
+      }
+    }
+  } catch {
+    issues.push({ scope, path: directory, reason: 'unsafe' });
+  }
+  return result;
 }

@@ -4,7 +4,28 @@ import { join } from 'node:path';
 import { openDatabase } from '@corral/storage-sqlite';
 import { expect, test } from 'vitest';
 import { listEvals, saveEval } from '../src/harness-diff/evals.ts';
-import { HarnessProposals } from '../src/harness-diff/service.ts';
+import { HarnessProposals, writeReviewedFile } from '../src/harness-diff/service.ts';
+import { digest } from '../src/repo-config/content.ts';
+
+test('saving a reviewed file preserves another edit and an occupied staging file', () => {
+  const root = mkdtempSync(join(tmpdir(), 'proposal-'));
+  try {
+    const file = join(root, 'rules.md');
+    writeFileSync(file, 'edited outside Studio');
+    expect(() => writeReviewedFile(file, 'replace', digest('old text'), () => 'save')).toThrow(
+      /changed/i,
+    );
+    expect(readFileSync(file, 'utf8')).toBe('edited outside Studio');
+    const occupied = join(root, '.corral-edit-save');
+    writeFileSync(occupied, 'in progress');
+    expect(() =>
+      writeReviewedFile(file, 'replace', digest('edited outside Studio'), () => 'save'),
+    ).toThrow();
+    expect(readFileSync(occupied, 'utf8')).toBe('in progress');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test('worktree proposals check actual target at apply and retain past evidence and receipts', async () => {
   const root = mkdtempSync(join(tmpdir(), 'proposal-'));

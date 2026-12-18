@@ -1,4 +1,5 @@
 import {
+  canonicalJson,
   type ImageAttachment,
   ImageAttachments,
   PlaybookPreference,
@@ -217,8 +218,12 @@ export function readComposerDraft(sessionId: string): ComposerDraft {
 }
 
 export function initializeComposerDraft(sessionId: string, draft: ComposerDraft) {
-  const snapshot = serializeComposerDraft(draft);
-  const matches = () => serializeComposerDraft(readComposerDraft(sessionId)) === snapshot;
+  const identity = (value: ComposerDraft) => {
+    const serialized = serializeComposerDraft(value);
+    return serialized && canonicalJson(JSON.parse(serialized));
+  };
+  const snapshot = identity(draft);
+  const matches = () => identity(readComposerDraft(sessionId)) === snapshot;
   if (hasComposerDraftHistory(sessionId) && !matches()) return false;
   writeComposerDraft(sessionId, draft);
   return matches();

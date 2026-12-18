@@ -117,5 +117,26 @@ test('the isolated demo applies a chosen playbook and sends no provider request'
     'Simulated Assistant reply, request 2 of 2',
   );
   await expect(page.getByTestId('entry-playbook')).toContainText('Fix a bug');
+  const outcome = page.locator('[data-work-phase="completed"]');
+  await expect(
+    outcome.getByRole('button', { name: /Round 1 · demo-login · Failed/ }),
+  ).toBeVisible();
+  await expect(
+    outcome.getByRole('button', { name: /Round 2 · demo-login · Passed/ }),
+  ).toBeVisible();
+  await expect(page.getByTestId('chat-timeline')).not.toContainText('Checks not configured');
+  await expect(page.getByTestId('chat-timeline')).toContainText('Cleared the previous session');
+  const improve = page.getByRole('button', { name: 'Improve playbook', exact: true });
+  await expect(improve).toHaveCount(1);
+  await expect(improve).toHaveText('Improve playbook');
+  await improve.click();
+  const editor = page.getByRole('dialog');
+  const instructions = editor.getByRole('textbox', { name: 'Instructions', exact: true });
+  await expect(instructions).toHaveValue(/reproduce/);
+  await instructions.fill('Retest sign-in after logout.');
+  await editor.getByRole('button', { name: 'Use once', exact: true }).click();
+  await page.getByTestId('playbook-selection').click();
+  await expect(instructions).toHaveValue('Retest sign-in after logout.');
+  await page.keyboard.press('Escape');
   expect(network).toEqual([]);
 });

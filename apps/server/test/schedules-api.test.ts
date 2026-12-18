@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WorkspacesApi } from '@corral/client';
-import { InProcessTransport, waitForProjection } from '@corral/core';
+import { builtinPlaybooks, InProcessTransport, playbookRef, waitForProjection } from '@corral/core';
 import { openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
 import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -255,6 +255,7 @@ it('continues with the fixed conversation’s current model and gives new conver
     const current = await s.ok('/sessions/' + fresh.sessionId);
     await s.ok('/sessions/' + fresh.sessionId, 'PATCH', {
       choice: { modelProfile },
+      playbook: { kind: 'saved', ref: playbookRef(builtinPlaybooks()[0]!) },
       expectedRevision: current.revision,
     });
     const next = await s.ok('/schedules/' + fixed.id + '/run', 'POST', {
@@ -263,6 +264,7 @@ it('continues with the fixed conversation’s current model and gives new conver
     });
     expect(next).toMatchObject({ outcome: 'started', sessionId: fresh.sessionId });
     await s.finish(next.runId);
+    expect(s.server.coordinator.getRunSnapshot(next.runId)!.playbook).toBeUndefined();
     actual.push(Object.keys(s.server.coordinator.getRunSnapshot(next.runId)!.models));
   }
   expect({ initial: initial.choice?.modelProfile ?? null, actual }).toEqual({
@@ -537,3 +539,51 @@ it('worktree cleanup keeps scheduled Run evidence and a new occurrence gets its 
     ),
   ).toEqual([second.sessionId, first.sessionId]);
 }, 60000);
+
+it('runs the selected project version in a fresh copy and waits for adoption before firing again', async () => {
+  const location = mkdtempSync(join(tmpdir(), 'corral-schedule-playbooks-'));
+  vi.stubEnv('CORRAL_CONFIG_DIR', location);
+  disposals.push(() => {
+    vi.unstubAllEnvs();
+    rmSync(location, { recursive: true, force: true });
+  });
+  const s = await setup();
+  const path = '/projects/default/playbooks';
+  const target = (await s.ok(path + '?details=1')).locations.find(
+    (item: { scope: string }) => item.scope === 'project',
+  );
+  const content = { ...builtinPlaybooks()[0]!.content, id: 'daily-review', userApproval: true };
+  const chosen = await s.ok(path, 'POST', {
+    target,
+    content,
+    expected: null,
+    commandId: 'save_daily',
+  });
+  const ref = playbookRef(chosen.snapshot);
+  const created = await s.ok('/schedules', 'POST', {
+    ...base,
+    request: { ...base.request, playbook: { kind: 'saved', ref } },
+  });
+  await s.ok(path, 'POST', {
+    target,
+    content: { ...content, userApproval: false },
+    expected: chosen.version,
+    commandId: 'edit_daily',
+  });
+  const fire = (commandId: string) =>
+    s.ok('/schedules/' + created.id + '/run', 'POST', { expectedRevision: 1, commandId });
+  const first = await fire('first_daily');
+  expect(first).toMatchObject({ outcome: 'started' });
+  await s.finish(first.runId);
+  const snapshot = s.server.coordinator.getRunSnapshot(first.runId)!;
+  expect(snapshot.playbook).toEqual(chosen.snapshot);
+  await vi.waitFor(() =>
+    expect(s.server.coordinator.getWorkRequest(snapshot.requestId)?.phase).toBe(
+      'awaiting_approval',
+    ),
+  );
+  expect(await fire('wait_daily')).toMatchObject({
+    outcome: 'skipped',
+    reason: 'previous_running',
+  });
+}, 60_000);

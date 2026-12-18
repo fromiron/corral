@@ -389,7 +389,7 @@ export function useComposerDraft({
     setImages(request.images ?? []);
     restoreChips(request.text, request.references ?? []);
   };
-  const restoreBranch = (seed: NonNullable<ConversationBranchDraft['composer']>) => {
+  const restoreInputs = (seed: NonNullable<ConversationBranchDraft['composer']>) => {
     setText(seed.text);
     setAttachments(seed.references.filter((ref) => ref.kind === 'text_attachment'));
     setImages(seed.references.filter((ref) => ref.kind === 'image_attachment'));
@@ -479,7 +479,7 @@ export function useComposerDraft({
     setPlaybook,
     tools,
     setTools,
-    restoreBranch,
+    restoreInputs,
     skill,
     setSkill,
     restore,

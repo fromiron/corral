@@ -29,6 +29,7 @@ import { inConversation, placeEntries, type SteerRecord } from './entryMeta.ts';
 import { PendingTray } from './PendingTray.tsx';
 import { useRunRecords } from './runRecords.ts';
 import { EntryCard, RunCard } from './SessionEntries.tsx';
+import type { ResultActions } from './WorkResponse.tsx';
 
 const NO_READS = { read: 0, started: () => 0 };
 
@@ -110,6 +111,7 @@ export function WorkTab({
   const turn = useTranslations('Turn');
   const tRefusal = useTranslations('Refusal');
   const answers = useRef<AnswerAsRequest>(null);
+  const resultRef = useRef<ResultActions>(null);
   const { runFor, sessionFor, retainRun, workspaces, workspaceId } = useServices();
   const { binding } = useBinding(session.projectId);
   const liveSession = liveRunId ? runFor(liveRunId) : sessionFor(session.sessionId);
@@ -332,6 +334,7 @@ export function WorkTab({
                 id: entry.entryId,
                 content: (
                   <EntryCard
+                    resultRef={resultRef}
                     sessionId={session.sessionId}
                     entry={entry}
                     runs={runs}
@@ -354,6 +357,7 @@ export function WorkTab({
               id: run.runId,
               content: (
                 <RunCard
+                  resultRef={resultRef}
                   run={run}
                   number={runs.findIndex((item) => item.runId === run.runId) + 1}
                   runs={runs}
@@ -392,6 +396,7 @@ export function WorkTab({
                     onPanel('run', { run, view: 'run', artifact, result: undefined })
                   }
                   answerRef={answers}
+                  resultRef={resultRef}
                   {...(branch ? { branchDraft: branch } : {})}
                   conversationInoperable={conversationInoperable}
                   session={session}

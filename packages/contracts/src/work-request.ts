@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { WorkOptions } from './commands.ts';
+import { GoalAssessment } from './conversation-goal.ts';
 import { RunInput } from './definition.ts';
 import { Identifier } from './ids.ts';
 import { PlaybookSnapshot } from './playbook.ts';
@@ -75,6 +76,15 @@ export const WorkReview = z.strictObject({
 });
 export type WorkReview = z.infer<typeof WorkReview>;
 
+export const ReviewOnce = z.strictObject({
+  operationId: Identifier,
+  profileId: Identifier,
+  revision: z.int().nonnegative(),
+  target: WorkTarget,
+  criteriaVersionId: Identifier,
+});
+export type ReviewOnce = z.infer<typeof ReviewOnce>;
+
 export const WorkCheck = z.strictObject({
   runId: Identifier,
   commandId: Identifier,
@@ -124,9 +134,21 @@ export const WorkRequest = z
     resumePhase: WorkPhase.optional(),
     maxContinuations: z.int().min(0).max(20),
     remainingContinuations: z.int().min(0).max(20),
+    priorInvestigations: z.int().min(0).max(2).optional(),
     target: WorkTarget.optional(),
     checks: z.array(WorkCheck).optional(),
     reviews: z.array(WorkReview).optional(),
+    judgements: z
+      .array(
+        z.strictObject({
+          runId: Identifier,
+          verdict: GoalAssessment.shape.verdict,
+          modelCallId: Identifier.nullable(),
+          inputTokens: z.int().nonnegative().nullable(),
+          outputTokens: z.int().nonnegative().nullable(),
+        }),
+      )
+      .optional(),
     failures: z
       .array(
         z.strictObject({
@@ -170,3 +192,10 @@ export const WorkRequest = z
     { path: ['playbook'], message: 'The playbook must match the accepted selection' },
   );
 export type WorkRequest = z.infer<typeof WorkRequest>;
+
+export const ReviewHistory = z.strictObject({
+  work: WorkRequest,
+  criteriaVersionId: Identifier,
+  reviews: z.array(WorkReview),
+});
+export type ReviewHistory = z.infer<typeof ReviewHistory>;

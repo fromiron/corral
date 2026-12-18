@@ -82,7 +82,13 @@ async function fixture() {
     cancelStart,
     activeRun: () => false,
     previous: (id: string) => starts.get(id) ?? null,
-    runResult: () => ({ status: 'running' as const, artifactVersionId: null, text: null }),
+    runResult: (runId: string) => ({
+      runId,
+      phase: 'working' as const,
+      status: 'running' as const,
+      artifactVersionId: null,
+      text: null,
+    }),
     discuss: vi.fn(async () => ({ ok: true as const, outcome: 'started' as const })),
   };
   const service = new MeetingHandoffService(db, repository, deps);

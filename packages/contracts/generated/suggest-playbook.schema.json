@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "operationId": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+    },
+    "profileId": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+    },
+    "instructions": {
+      "type": "string",
+      "maxLength": 20000,
+      "pattern": "^[^\\0]*$"
+    },
+    "feedback": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 10000,
+      "pattern": "^[^\\0]*$"
+    }
+  },
+  "required": [
+    "operationId",
+    "profileId",
+    "instructions",
+    "feedback"
+  ],
+  "additionalProperties": false,
+  "$id": "urn:corral:suggest-playbook:1",
+  "title": "SuggestPlaybook"
+}

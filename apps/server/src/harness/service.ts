@@ -1457,7 +1457,7 @@ export class HarnessService {
     return () => this.evaluationBindings.delete(key);
   }
 
-  private checkConfig(projectId: string, sessionId?: string, revision?: number) {
+  checkConfig(projectId: string, sessionId?: string, revision?: number) {
     const config =
       revision === undefined
         ? this.projectTools.latest(projectId)

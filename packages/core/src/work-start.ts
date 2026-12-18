@@ -24,8 +24,10 @@ type Preparation =
   | { ok: false; field: Problem['field']; error: CommandError }
   | { ok: true; body: StartRunRequest; models?: Models; sessionHarness?: HarnessBindingRef };
 
+type NewSession = { projectId: string; mode: SessionFiles['mode'] };
 export interface WorkStartContext<S extends StartSignal = StartSignal> {
   signal?: S;
+  newSession?: NewSession;
   goalWork?: GoalWork;
   preparedModels?: Models;
   sessionCriteria?: readonly string[];
@@ -59,10 +61,12 @@ export interface WorkStarterDeps<S extends StartSignal = StartSignal> {
   resolvePlaybook?(
     selection: PlaybookSelection,
     request: CreateRunRequest,
-  ): PlaybookSnapshot | null;
+    newSession?: NewSession,
+  ): PlaybookSnapshot | { error: CommandError } | null;
   precheck?(
     request: CreateRunRequest,
     playbook?: PlaybookSnapshot,
+    newSession?: NewSession,
   ): { field: Problem['field']; error: CommandError } | null;
 }
 
@@ -92,8 +96,11 @@ export function createWorkStarter<S extends StartSignal = StartSignal>(deps: Wor
   ): Preparation {
     const { choice, mode, sessionId, playbook: selection } = request;
     const playbook = selection
-      ? ((deps.resolvePlaybook ?? resolveBuiltinPlaybook)(selection, request) ?? undefined)
+      ? ((deps.resolvePlaybook ?? resolveBuiltinPlaybook)(selection, request, context.newSession) ??
+        undefined)
       : undefined;
+    if (playbook && 'error' in playbook)
+      return { ok: false, field: 'playbook', error: playbook.error };
     if (selection && !playbook)
       return {
         ok: false,
@@ -146,7 +153,7 @@ export function createWorkStarter<S extends StartSignal = StartSignal>(deps: Wor
           },
         };
     }
-    const problem = deps.precheck?.(request, playbook);
+    const problem = deps.precheck?.(request, playbook, context.newSession);
     if (problem) return { ok: false, ...problem };
     const advisor = context.sessionAdvisor;
     const profiles = new Set<string>();

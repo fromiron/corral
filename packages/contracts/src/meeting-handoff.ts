@@ -6,6 +6,8 @@ import { ModelChoice } from './model-choice.ts';
 import { PlanExecutionOptions } from './plan-options.ts';
 import { PlaybookSelection } from './playbook.ts';
 import { SESSION_TITLE_MAX } from './session-continuity.ts';
+import { RunStatus } from './states.ts';
+import { WorkPhase } from './work-request.ts';
 
 export const MeetingHandoffExecution = z.strictObject({
   choice: ModelChoice,
@@ -96,7 +98,9 @@ export const MeetingHandoffReceipt = z.strictObject({
   targetTitle: z.string().max(200).optional(),
   result: z
     .strictObject({
-      status: z.string(),
+      runId: Identifier,
+      phase: WorkPhase,
+      status: RunStatus,
       artifactVersionId: Identifier.nullable(),
     })
     .nullable(),

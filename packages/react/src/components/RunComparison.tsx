@@ -152,7 +152,9 @@ export function RunComparison({
   runs: readonly ComparedRun[];
   view?: ComparisonView;
   onViewChange?: (view: ComparisonView) => void;
-  members?: readonly Pick<Attempt, 'id' | 'runId' | 'model' | 'modelKey' | 'error'>[] | undefined;
+  members?:
+    | readonly Pick<Attempt, 'id' | 'runId' | 'model' | 'modelKey' | 'error' | 'rounds' | 'phase'>[]
+    | undefined;
 }) {
   const ta = useTranslations('Attempts');
   const permissions = useTranslations('Composer.permissionMode');
@@ -213,13 +215,15 @@ export function RunComparison({
   }));
   const startedById = new Map(started.map((attempt) => [attempt.runId, attempt]));
   const attempts: Attempt[] = members
-    ? members.flatMap((member) => {
+    ? members.flatMap<Attempt>((member) => {
         if (member.runId) {
           const row = startedById.get(member.runId);
           return row
             ? [
                 {
                   ...row,
+                  phase: member.phase,
+                  rounds: member.rounds,
                   model: row.model ?? member.model,
                   modelKey: member.modelKey ?? row.modelKey,
                 },
