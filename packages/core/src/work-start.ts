@@ -19,7 +19,7 @@ import { resolveBuiltinPlaybook } from './playbooks.ts';
 
 type StartSignal = { readonly aborted: boolean };
 type Models = Record<string, ModelProfileSnapshot>;
-type Problem = RunReadiness['problems'][number];
+type Problem = RunReadiness['problems'][number] & { code: CommandError['code'] };
 type Preparation =
   | { ok: false; field: Problem['field']; error: CommandError }
   | { ok: true; body: StartRunRequest; models?: Models; sessionHarness?: HarnessBindingRef };
@@ -57,7 +57,7 @@ export interface WorkStarterDeps<S extends StartSignal = StartSignal> {
     signal?: S,
     preview?: boolean,
   ): HarnessBindingRef | null | undefined;
-  preview?(request: StartRunRequest): Problem | null;
+  preview?(request: StartRunRequest, newSession?: NewSession): Problem | null;
   resolvePlaybook?(
     selection: PlaybookSelection,
     request: CreateRunRequest,
@@ -189,7 +189,13 @@ export function createWorkStarter<S extends StartSignal = StartSignal>(deps: Wor
       return { ok: false, field, error: prepared.error };
     }
     const models = prepared?.models;
-    const workspace = deps.fileTools?.(request, context.signal);
+    const planned = context.newSession?.mode;
+    const workspace: SessionFiles | undefined =
+      preview && planned
+        ? planned === 'none'
+          ? { mode: planned, reason: 'unlinked' }
+          : { mode: planned }
+        : deps.fileTools?.(request, context.signal);
     const sessionHarness =
       mode === 'live' &&
       !request.harness &&
@@ -213,6 +219,7 @@ export function createWorkStarter<S extends StartSignal = StartSignal>(deps: Wor
       mode === 'live' &&
       sessionId &&
       !request.harness &&
+      !context.newSession &&
       request.taskScope !== 'review_only' &&
       !models?.[body.main.modelProfile]?.workerIsolation
     ) {
@@ -227,16 +234,22 @@ export function createWorkStarter<S extends StartSignal = StartSignal>(deps: Wor
     };
   }
   const identity = (request: CreateRunRequest) => sha256Hex(canonicalJson(request));
+  function preflight(request: CreateRunRequest, context: WorkStartContext<S> = {}): Preparation {
+    const result = resolve(request, context, identity(request), true);
+    if (!result.ok) return result;
+    const problem = deps.preview?.(result.body, context.newSession);
+    if (!problem) return result;
+    const { field, code, message } = problem;
+    return { ok: false, field, error: { code, message } };
+  }
   return {
+    preflight,
     async prepare(
       request: CreateRunRequest,
       context: WorkStartContext<S> = {},
     ): Promise<RunReadiness> {
-      const result = resolve(request, context, identity(request), true);
-      if (result.ok) {
-        const problem = deps.preview?.(result.body);
-        return problem ? { ready: false, problems: [problem] } : { ready: true, problems: [] };
-      }
+      const result = preflight(request, context);
+      if (result.ok) return { ready: true, problems: [] };
       return {
         ready: false,
         problems: [{ field: result.field, code: result.error.code, message: result.error.message }],

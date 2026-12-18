@@ -1,5 +1,6 @@
 import { lstatSync } from 'node:fs';
 import type {
+  CommandError,
   CreateRunRequest,
   ErrorCode,
   PermissionMode,
@@ -10,6 +11,7 @@ import type {
   ScheduledRunOrigin,
   Scheduler,
   ScheduleTarget,
+  StartRunRequest,
   WorkOptions,
 } from '@corral/contracts';
 import { SCHEMA_VERSION } from '@corral/contracts';
@@ -53,6 +55,10 @@ type RuntimeOptions = {
   timers: Scheduler;
   busy(sessionId: string): boolean;
   active(runId: string): boolean;
+  preflight(
+    request: CreateRunRequest,
+    context: WorkStartContext<AbortSignal>,
+  ): { ok: true; body: StartRunRequest } | { ok: false; field: string; error: CommandError };
   startWork(
     request: CreateRunRequest,
     context: WorkStartContext<AbortSignal>,
@@ -237,28 +243,43 @@ export class ScheduleRuntime {
     const { brief, references, ...startOptions } = s.request;
     const choice = existing?.choice ?? startOptions.choice;
     const workOptions = { ...startOptions, choice };
-    const unavailable =
-      !choice.externalAgent &&
-      coordinator.startRefusal(
-        choice.modelProfile,
-        s.request.mode,
-        choice.reasoning,
-        s.request.references?.some((r) => r.kind === 'image_attachment'),
-      );
-    if (unavailable) {
+    const throughRunId = existing ? conversationRun(coordinator.listRuns(), sessionId) : null;
+    const request: CreateRunRequest = {
+      schemaVersion: SCHEMA_VERSION,
+      ...workOptions,
+      brief,
+      ...(references ? { references } : {}),
+      commandId: o.commandId,
+      sessionId,
+      ...(throughRunId ? { conversation: { throughRunId } } : {}),
+    };
+    const workspace: SessionFiles = { mode: target === 'worktree' ? 'copy' : 'direct' };
+    const context: WorkStartContext<AbortSignal> = {
+      signal,
+      ...(fresh ? { newSession: { projectId: s.projectId, mode: workspace.mode } } : {}),
+      sessionCriteria: existing?.criteria,
+      sessionAdvisor: existing?.advisor,
+    };
+    const ready = this.options.preflight(request, context);
+    if (!ready.ok) {
+      const { code } = ready.error;
       if (
-        unavailable.code === 'RUN_ALREADY_ACTIVE' ||
-        unavailable.code === 'RESOURCE_CAPACITY' ||
-        unavailable.code === 'STORAGE_UNAVAILABLE'
+        ['model', 'reviewer', 'advisor'].includes(ready.field) &&
+        !['RUN_ALREADY_ACTIVE', 'RESOURCE_CAPACITY', 'STORAGE_UNAVAILABLE'].includes(code)
       )
-        throw refusal(unavailable.code);
-      throw new ScheduleRefusal('model_unavailable', 'blocked', unavailable.code);
+        throw new ScheduleRefusal('model_unavailable', 'blocked', code);
+      throw refusal(code);
     }
     const prepared =
       fresh && target === 'worktree'
         ? await files
-            .prepareScheduledCopy(sessionId, s.projectId, s.title, signal, (copy) =>
-              this.store.rememberCopy(o.id, copy),
+            .prepareScheduledCopy(
+              sessionId,
+              s.projectId,
+              s.title,
+              signal,
+              (copy) => this.store.rememberCopy(o.id, copy),
+              ready.body.playbook?.content.checkIds,
             )
             .catch((error: unknown) => {
               if (signal.aborted) throw error;
@@ -276,7 +297,6 @@ export class ScheduleRuntime {
             })
         : null;
     admit();
-    const throughRunId = existing ? conversationRun(coordinator.listRuns(), sessionId) : null;
     const start = (launch: () => StartRunResult) =>
       db
         .transaction(() => {
@@ -310,35 +330,12 @@ export class ScheduleRuntime {
         .immediate();
     this.admissions.set(signal, {
       origin: { occurrenceId: o.id, scheduleId: o.scheduleId, dueAt: o.dueAt },
-      workspace: { mode: target === 'worktree' ? 'copy' : 'direct' },
+      workspace,
       startTree: prepared?.startTree ?? null,
       start,
     });
     try {
-      const result = await startWork(
-        {
-          schemaVersion: SCHEMA_VERSION,
-          ...workOptions,
-          brief,
-          ...(references ? { references } : {}),
-          commandId: o.commandId,
-          sessionId,
-          ...(throughRunId ? { conversation: { throughRunId } } : {}),
-        },
-        {
-          signal,
-          ...(fresh
-            ? {
-                newSession: {
-                  projectId: s.projectId,
-                  mode: target === 'worktree' ? ('copy' as const) : ('direct' as const),
-                },
-              }
-            : {}),
-          sessionCriteria: existing?.criteria,
-          sessionAdvisor: existing?.advisor,
-        },
-      );
+      const result = await startWork(request, context);
       if (!result.runId) throw refusal(result.receipt.error?.code ?? 'CAPABILITY_DENIED');
       const admitted = this.previous(o.commandId);
       if (!admitted) throw refusal('IDEMPOTENCY_CONFLICT');

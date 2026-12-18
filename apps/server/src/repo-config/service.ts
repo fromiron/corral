@@ -30,10 +30,10 @@ import {
   ExecutionDecisions,
 } from './decisions.ts';
 import { type ConfigInspection, inspectConfig } from './inspect.ts';
-import { reviewTreeBytes } from './review-tree.ts';
+import { inspectReviewTree, reviewTreeBytes } from './review-tree.ts';
 import { conflict, missing } from './routes.ts';
 
-const checksOf = (snap: ConfigInspection | null) =>
+const checksOf = (snap: SharedConfigStatus | null) =>
   snap?.items.flatMap((item) => (item.kind === 'check' ? [item.definition] : [])) ?? [];
 export type ReviewRequest = z.infer<typeof TrustSharedConfig>;
 type Binding = { id: string; root_path: string; setup_command: string | null };
@@ -540,6 +540,30 @@ export class SharedConfig {
       visualScenarios,
       hash: hashValue([base?.hash ?? null, pin?.ref ?? null]),
     };
+  }
+  async previewCopyChecks(projectId: string, tree: string, ids: readonly string[]) {
+    if (!ids.length) return;
+    const scope = this.workspaceScope(projectId);
+    const copy = await inspectReviewTree(scope.root, tree, 'checks');
+    if (copy.state === 'unreadable') throw new ContentReviewRequired();
+    const definitions = checksOf(copy);
+    const config = this.tools.latest(projectId);
+    for (const id of new Set(ids)) {
+      const command = config?.checks.find((c) => c.id === id);
+      if (!command) throw new ContentReviewRequired();
+      const copied = definitions.find((c) => c.id === id);
+      if (
+        copied
+          ? canonicalJson(copied) !== canonicalJson(command)
+          : this.decisions.source(scope, 'check', id, command)?.source === 'repository'
+      )
+        throw new ContentReviewRequired();
+      this.execution(scope, 'check', id, command, command.argv, {
+        preview: true,
+        readTree: true,
+        sideTree: tree,
+      });
+    }
   }
   resolveCheck(
     scope: ContentScope,

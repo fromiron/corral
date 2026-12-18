@@ -1477,24 +1477,23 @@ export class HarnessService {
   }
 
   projectChecks(
-    sessionId: string,
+    target: string | { projectId: string },
     checkIds: string[],
   ): NonNullable<EffectiveHarnessSnapshot['projectTools']> {
-    const session = this.db
-      .prepare('SELECT project_id FROM work_sessions WHERE id = ?')
-      .get(sessionId) as { project_id: string } | undefined;
-    if (!session) throw new Error('the work session does not exist');
-    const config = this.checkConfig(session.project_id, sessionId);
+    const shared = new SharedConfig(this.db, this.projectTools);
+    const scope =
+      typeof target === 'string'
+        ? shared.sessionScope(target)
+        : shared.workspaceScope(target.projectId);
+    const config = this.checkConfig(scope.projectId, scope.sessionId);
     if (!config || checkIds.some((id) => !config.checks.some((check) => check.id === id)))
       throw new Error('selected project tool is not registered');
-    const shared = new SharedConfig(this.db, this.projectTools);
-    const scope = shared.sessionScope(sessionId);
     for (const commandId of new Set(checkIds)) {
       const command = shared.resolveCheck(scope, config, commandId, true);
       shared.execution(scope, 'check', commandId, command, command.argv, { preview: true });
     }
     return {
-      projectId: session.project_id,
+      projectId: scope.projectId,
       revision: config.revision,
       hash: config.hash,
       checkIds: [...new Set(checkIds)],
@@ -2022,6 +2021,18 @@ export class HarnessService {
       skills: kept.map(({ recency: _recency, ...skill }) => skill),
       truncated: kept.length < chosen.length,
     };
+  }
+
+  usableSkillEntries(resourceHash: string): ReadonlySet<string> {
+    const resource = this.store.getResource(resourceHash);
+    if (!resource?.trustedAt || this.store.packageManagement(resourceHash).status !== 'enabled')
+      return new Set();
+    try {
+      if (this.changedFiles(resourceHash)) return new Set();
+    } catch {
+      return new Set();
+    }
+    return new Set(resource.skills.map((s) => s.entry));
   }
 
   private verify(resourceHash: string): HarnessResourceView {

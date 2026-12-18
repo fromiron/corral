@@ -466,6 +466,54 @@ it('branches from committed files without a parent Paddock and refuses both star
   expect(await s.workspaces.worktree(s.parent)).toBeNull();
 });
 
+it.each(['reviewer', 'check', 'repository'] as const)(
+  'checks comparison %s before creating either side or running setup',
+  async (condition) => {
+    const s = await setup(undefined, true);
+    const marker = join(s.root, 'ran-setup');
+    await s.workspaces.configure('default', {
+      setupCommand: `touch '${marker}'`,
+      setupRevision: 0,
+    });
+    const method = builtinPlaybooks()[0]!.content;
+    const playbook =
+      condition === 'repository'
+        ? {
+            kind: 'saved',
+            ref: { id: 'local', scope: 'repository', source: 'a'.repeat(64), hash: 'b'.repeat(64) },
+          }
+        : {
+            kind: 'draft',
+            content: {
+              ...method,
+              independentReview: condition === 'reviewer',
+              checkIds: condition === 'check' ? ['not_registered'] : [],
+            },
+          };
+    const response = await s.post(`/sessions/${s.parent}/compare-launch`, {
+      commandId: 'before_setup',
+      prompt: 'Inspect both.',
+      mode: 'live',
+      choices: ['model-a', 'model-b'].map((modelProfile) => ({ modelProfile })),
+      playbook,
+      ...(condition === 'reviewer' ? { reviewer: { modelProfile: 'not_connected' } } : {}),
+    });
+    expect.soft(response.ok).toBe(false);
+    expect.soft((await response.json()).error).toMatchObject({
+      code: condition === 'repository' ? 'REPOSITORY_TRUST_REQUIRED' : expect.any(String),
+    });
+    expect.soft(await attemptGroups(s, s.parent)).toEqual([]);
+    expect
+      .soft((await s.repository.listSessions('default')).map((x) => x.sessionId))
+      .toEqual([s.parent]);
+    expect.soft(existsSync(marker)).toBe(false);
+    expect
+      .soft(git(s.original, 'worktree', 'list', '--porcelain').match(/^worktree /gm))
+      .toHaveLength(1);
+    expect(s.server.coordinator.listRuns()).toEqual([]);
+  },
+);
+
 it('refuses an unavailable comparison model before either session or setup is created', async () => {
   const s = await setup(undefined, true);
   const setupMarker = join(s.root, 'setup-ran');

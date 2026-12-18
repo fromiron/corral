@@ -546,6 +546,15 @@ it('compares one ACP and two Pi attempts at the same pinned starting tree', asyn
   };
   const path = `/sessions/${f.sessionId}/compare-launch`;
   const send = (body: unknown) => f.request(path, { method: 'POST', body: JSON.stringify(body) });
+  const denied = await send({
+    ...command,
+    commandId: 'compare_parallel_acp',
+    playbook: { kind: 'draft', content: { ...BUILTIN_PLAYBOOKS[0]!, parallelInvestigation: true } },
+  });
+  expect(denied.ok).toBe(false);
+  expect((await denied.json()).error.code).toBe('CAPABILITY_DENIED');
+  expect(await (await f.request(`/sessions/${f.sessionId}/attempt-groups`)).json()).toEqual([]);
+  expect(f.log()).toEqual([]);
   const response = await send(command);
   expect(response.status).toBe(201);
   const { sides } = (await response.json()) as CompareLaunchResult;

@@ -341,7 +341,7 @@
     "packages/react/vitest.storybook.config.ts": 1
   },
   "server": {
-    "apps/server/src/app.ts": 84,
+    "apps/server/src/app.ts": 82,
     "apps/server/src/evaluation-edits.ts": 3,
     "apps/server/src/files/check-isolation.ts": 2,
     "apps/server/src/files/check-output.ts": 2,

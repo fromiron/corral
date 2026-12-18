@@ -333,10 +333,10 @@ import { WorktreeCleanup } from './worktree-cleanup.ts';
 
 const PREVIEW_ROUTE = '/api/v1/runs/:runId/artifact-versions/:versionId/preview';
 
-/** Sessions' worktrees: `$CORRAL_DATA_DIR/worktrees`, else the user's data directory. */
 function defaultWorktreeRoot(env: NodeJS.ProcessEnv = process.env): string {
-  if (env.CORRAL_DATA_DIR) return join(env.CORRAL_DATA_DIR, 'worktrees');
-  return join(env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'corral', 'worktrees');
+  const root =
+    env.CORRAL_DATA_DIR || join(env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'corral');
+  return join(root, 'playbook-profile', 'worktrees');
 }
 export interface ServerOptions {
   code?: ConstructorParameters<typeof WorkspaceService>[0]['code'];
@@ -2460,14 +2460,17 @@ async function createCorralServer(
     },
     precheck: (request, playbook, newSession) => {
       const checks = playbook?.content.checkIds;
-      if (checks?.length && newSession?.mode !== 'copy') {
-        if (!request.sessionId || files.sessionFiles(request.sessionId).mode !== 'copy')
+      if (checks?.length) {
+        if (
+          !request.sessionId ||
+          (newSession?.mode ?? files.sessionFiles(request.sessionId).mode) !== 'copy'
+        )
           return {
             field: 'checkIds',
             error: { code: 'CAPABILITY_DENIED', message: 'Required checks need a working copy' },
           };
         try {
-          harnesses.projectChecks(request.sessionId, checks);
+          harnesses.projectChecks(newSession ?? request.sessionId, checks);
         } catch (error) {
           if (error instanceof Error && error.name === 'SqliteError') throw error;
           if (error instanceof ContentReviewRequired)
@@ -2524,17 +2527,13 @@ async function createCorralServer(
       request.sessionId
         ? (schedules.admission(signal)?.workspace ?? files.sessionFiles(request.sessionId))
         : { mode: 'none' as const, reason: 'unlinked' as const },
-    // a session turn in a linked folder works in the built-in work style by default.
-    sessionHarness: (request, signal, preview) =>
-      request.sessionId &&
-      (request.choice.externalAgent ||
-        schedules.admission(signal) ||
-        files.sessionLinked(request.sessionId))
+    sessionHarness: (request, _signal, preview) =>
+      request.sessionId
         ? preview
           ? harnesses.previewSessionDefault()
           : harnesses.sessionDefault()
         : null,
-    preview: ({ sessionId, main, options }) => {
+    preview: ({ sessionId, main, options, playbook }, newSession) => {
       if (!sessionId) return null;
       if (main.externalAgentId) {
         if (!main.mcpTools?.length) return null;
@@ -2560,8 +2559,9 @@ async function createCorralServer(
       )
         skills.push(invoked);
       if (!main.harness && !skills.length && !main.mcpTools?.length) return null;
-      const session = corrals.session(sessionId);
-      if (!session)
+      const session = newSession ? null : corrals.session(sessionId);
+      const projectId = newSession?.projectId ?? session?.projectId;
+      if (!projectId)
         return {
           field: 'session',
           code: 'TARGET_NOT_FOUND',
@@ -2574,18 +2574,29 @@ async function createCorralServer(
             ...(main.harness &&
             !options.harness &&
             options.taskScope !== 'review_only' &&
-            !session.reviewPrOrigin
+            !session?.reviewPrOrigin
               ? { target: { kind: 'conversation_lead' as const } }
               : {}),
             ...(main.harness ? { harness: main.harness } : {}),
             ...(main.mcpTools ? { mcpTools: main.mcpTools } : {}),
             ...(skills.length ? { skills } : {}),
           },
-          session.projectId,
+          projectId,
           undefined,
-          sessionId,
+          newSession ? undefined : sessionId,
         );
-        if (result.snapshot) return null;
+        if (result.snapshot) {
+          if (
+            playbook?.content.checkIds.length &&
+            !result.snapshot.allowedTools.includes('run_check')
+          )
+            return {
+              field: 'harness',
+              code: 'CAPABILITY_DENIED',
+              message: 'The selected harness does not allow required checks.',
+            };
+          return null;
+        }
         if (result.problem)
           return {
             field: 'skills',
@@ -2663,6 +2674,7 @@ async function createCorralServer(
         ? !TERMINAL_WORK_PHASES.has(work.phase)
         : !TERMINAL_RUN_STATUSES.has(run.projection.status);
     },
+    preflight: workStarter.preflight,
     startWork: (request, context) => workStarter.start(request, context),
   });
   registerScheduleRoutes(app, schedules.service);
@@ -5024,17 +5036,38 @@ async function createCorralServer(
       attachments: references.filter((ref) => ref.kind === 'text_attachment'),
       images: attachedImages,
     };
-    const prepareChoices = (choices: readonly ModelChoice[]) => {
-      const selected = coordinator.prepareModels(
-        choices.flatMap((choice) => (choice.externalAgent ? [] : [choice.modelProfile])),
-        body.mode,
-      );
-      if (!selected.ok) throw new ToolRefusal(selected.error.code, selected.error.message);
+    type SideInput = Pick<SessionRunBody, 'commandId' | 'sessionId' | 'choice'>;
+    const sideRequest = ({ commandId, sessionId, choice }: SideInput): SessionRunBody => ({
+      schemaVersion: SCHEMA_VERSION,
+      commandId,
+      sessionId,
+      brief: body.prompt,
+      mode: body.mode,
+      choice,
+      ...(body.permissionMode ? { permissionMode: body.permissionMode } : {}),
+      ...(body.playbook ? { playbook: body.playbook } : {}),
+      ...(body.reviewer ? { reviewer: body.reviewer } : {}),
+      ...(body.harness ? { harness: body.harness } : {}),
+      ...(body.invokedSkill ? { invokedSkill: body.invokedSkill } : {}),
+      ...(body.taskScope ? { taskScope: body.taskScope } : {}),
+      ...(body.verificationScope ? { verificationScope: body.verificationScope } : {}),
+      ...(references.length ? { references } : {}),
+    });
+    const prepareChoices = (sides: readonly SideInput[], projectId: string, copy: boolean) => {
+      const models: Record<string, ModelProfileSnapshot> = {};
       const agents = new Map<string, Omit<ComparisonExternalAgent, 'modelId'>>();
-      for (const { externalAgent } of choices) {
+      let checkIds: string[] = [];
+      const mode = copy ? 'copy' : files.sessionFiles(parentId).mode;
+      for (const side of sides) {
+        const selected = workStarter.preflight(sideRequest(side), {
+          newSession: { projectId, mode },
+          preparedModels: models,
+        });
+        if (!selected.ok) throw new ToolRefusal(selected.error.code, selected.error.message);
+        checkIds = selected.body.playbook?.content.checkIds ?? [];
+        if (selected.models && selected.models !== models) Object.assign(models, selected.models);
+        const { externalAgent } = side.choice;
         if (!externalAgent || agents.has(externalAgent.agentId)) continue;
-        if (body.mode !== 'live')
-          throw new ToolRefusal('CAPABILITY_DENIED', 'External ACP processes require live mode');
         try {
           const { agentId, name, preset } = externalAgents.get(externalAgent.agentId);
           agents.set(agentId, { agentId, name, preset });
@@ -5044,7 +5077,7 @@ async function createCorralServer(
           throw error;
         }
       }
-      return { models: selected.models, agents };
+      return { models, agents, checkIds };
     };
     try {
       const comparison = await openComparison(
@@ -5053,8 +5086,8 @@ async function createCorralServer(
         files,
         parentId,
         body,
-        (choices) => {
-          const prepared = prepareChoices(choices);
+        (sides, projectId, copy) => {
+          const prepared = prepareChoices(sides, projectId, copy);
           if (attachedImages.some((ref) => !images.read(parentId, ref)))
             throw new WorkspaceError('TARGET_NOT_FOUND', 'an attached image is unavailable');
           return prepared;
@@ -5067,7 +5100,17 @@ async function createCorralServer(
       let modelError: CommandError | undefined;
       if (!prepared && outstanding.length) {
         try {
-          prepared = prepareChoices(outstanding.map(({ choice }) => choice)).models;
+          const parent = corrals.session(parentId);
+          if (!parent)
+            throw new ToolRefusal('TARGET_NOT_FOUND', 'The parent conversation is unavailable.');
+          const selected = prepareChoices(outstanding, parent.projectId, !!comparison.source);
+          if (comparison.source && selected.checkIds.length)
+            await files.sharedConfig.previewCopyChecks(
+              parent.projectId,
+              comparison.source.tree,
+              selected.checkIds,
+            );
+          prepared = selected.models;
         } catch (error) {
           if (!(error instanceof ToolRefusal)) throw error;
           modelError = { code: error.code, message: error.message };
@@ -5117,22 +5160,7 @@ async function createCorralServer(
             }
             const controller = new AbortController();
             const started = await startSessionRun(
-              {
-                schemaVersion: SCHEMA_VERSION,
-                commandId,
-                sessionId,
-                brief: body.prompt,
-                mode: body.mode,
-                choice,
-                ...(body.permissionMode ? { permissionMode: body.permissionMode } : {}),
-                ...(body.playbook ? { playbook: body.playbook } : {}),
-                ...(body.reviewer ? { reviewer: body.reviewer } : {}),
-                ...(body.harness ? { harness: body.harness } : {}),
-                ...(body.invokedSkill ? { invokedSkill: body.invokedSkill } : {}),
-                ...(body.taskScope ? { taskScope: body.taskScope } : {}),
-                ...(body.verificationScope ? { verificationScope: body.verificationScope } : {}),
-                ...(references.length ? { references } : {}),
-              },
+              sideRequest({ commandId, sessionId, choice }),
               controller.signal,
               controller,
               prepared,

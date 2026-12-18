@@ -257,7 +257,9 @@ export function recordComparisonMembers(
 }
 
 type ComparisonSource = Awaited<ReturnType<WorkspaceService['comparisonSource']>>;
+type ComparisonStart = { choice: ModelChoice; sessionId: string; commandId: string };
 type PreparedComparison = {
+  checkIds: string[];
   models: Record<string, ModelProfileSnapshot>;
   agents: ReadonlyMap<string, Omit<ComparisonExternalAgent, 'modelId'>>;
 };
@@ -268,7 +270,11 @@ export async function openComparison(
   files: WorkspaceService,
   parentId: string,
   request: CompareLaunchRequest,
-  prepareChoices: (choices: readonly ModelChoice[]) => PreparedComparison,
+  prepareChoices: (
+    sides: readonly ComparisonStart[],
+    projectId: string,
+    copy: boolean,
+  ) => PreparedComparison,
   permission: (worktree: boolean) => ResolvedPermissionMode,
 ) {
   const requestHash = digest(canonicalJson({ parentId, ...request }));
@@ -308,8 +314,10 @@ export async function openComparison(
   const parent = readParent(db, parentId);
   if (parent.meeting_json)
     throw new WorkspaceError('CAPABILITY_DENIED', 'a meeting cannot launch a comparison');
-  const { models, agents } = prepareChoices(choices);
   const source = await files.comparisonSource(parentId, parent.project_id);
+  const { models, agents, checkIds } = prepareChoices(sides, parent.project_id, !!source);
+  if (source && checkIds.length)
+    await files.sharedConfig.previewCopyChecks(parent.project_id, source.tree, checkIds);
   return db.transaction(() => {
     const recorded = read();
     if (recorded) return stored(recorded);

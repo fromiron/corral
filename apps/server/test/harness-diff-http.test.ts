@@ -800,6 +800,91 @@ test.each(['missing', 'invalid', 'different'])(
   },
 );
 
+test('comparison checks the selected parent tree before setup and accepts the reviewed definition', async () => {
+  const { api, files, session, copy, check, repo, sourceDir } = await harnessFixture();
+  const marker = join(sourceDir, 'setup-ran');
+  await files.configure('default', { setupCommand: `touch '${marker}'`, setupRevision: 0 });
+  await api.trustSharedConfig('default', (await api.sharedConfig('default')).diskHash!);
+  const request = {
+    commandId: 'before_compare',
+    prompt: 'Compare.',
+    choices: [{ modelProfile: 'a' }, { modelProfile: 'b' }],
+    mode: 'mock' as const,
+    playbook: { kind: 'draft' as const, content: { ...loginMethod, checkIds: ['test'] } },
+  };
+  const path = join(copy, '.corral/checks.json');
+  writeFileSync(path, JSON.stringify([{ ...check, argv: ['date'] }]));
+  await expect(files.compareLaunch(session, request)).rejects.toMatchObject({
+    code: 'REPOSITORY_TRUST_REQUIRED',
+  });
+  expect(await repo.listSessions('default')).toHaveLength(1);
+  expect(existsSync(marker)).toBe(false);
+  writeFileSync(path, JSON.stringify([check]));
+  const started = await files.compareLaunch(session, request);
+  expect(started.sides.map((s) => s.runId)).toEqual([expect.any(String), expect.any(String)]);
+  expect(existsSync(marker)).toBe(true);
+});
+test('preparation rejects a registered check the effective harness does not permit', async () => {
+  const { library, api, session, options } = await harnessFixture();
+  await api.trustSharedConfig('default', (await api.sharedConfig('default')).diskHash!);
+  const client = new HttpSseTransport(options);
+  const input = {
+    sessionId: session,
+    commandId: 'test_permission',
+    mode: 'mock' as const,
+    schemaVersion: '0.1' as const,
+    brief: 'Check.',
+    choice: { modelProfile: 'model-a' },
+    playbook: { kind: 'draft' as const, content: { ...loginMethod, checkIds: ['test'] } },
+  };
+  expect(await client.prepareRun(input)).toEqual({ ready: true, problems: [] });
+  await library.save('without_check', 0, {
+    name: 'No checks',
+    policy: 'strict',
+    resources: [],
+    startupCommands: [],
+    allowedTools: ['read'],
+  });
+  const blocked = { ...input, harness: { profileId: 'without_check', revision: 1 } };
+  expect
+    .soft(await client.prepareRun(blocked))
+    .toMatchObject({ ready: false, problems: [{ field: 'harness', code: 'CAPABILITY_DENIED' }] });
+  expect((await client.startRun(blocked)).receipt.error?.code).toBe('CAPABILITY_DENIED');
+});
+
+test('playbook discovery distinguishes archived pinned skills from disabled and untrusted packages', async () => {
+  const { library, session, options } = await harnessFixture();
+  const client = new HttpSseTransport(options);
+  const reviewed = await library.reviewDocument({ kind: 'skill', name: 'Source check', content });
+  const { hash } = await library.install(reviewed.reviewId);
+  const ref = { resourceHash: hash, entry: 'skills/SKILL.md' };
+  const catalog = () => client.playbookCatalog('default', session);
+  const target = (await catalog()).locations.find((l) => l.scope === 'project')!;
+  await client.savePlaybook('default', {
+    target,
+    content: { ...loginMethod, skills: [ref] },
+    expected: null,
+    sessionId: session,
+    commandId: 'add_skill',
+  });
+  const missing = async () =>
+    (await catalog()).files.find((f) => f.snapshot.id === loginMethod.id)!.missing.skills;
+  expect(await missing()).toEqual([]);
+  const pinned = (await library.entries()).find((p) => p.resourceHash === hash)!;
+  await library.archiveEntry(
+    { ...ref, kind: 'skill' },
+    pinned.managementRevision,
+    true,
+    'archive_skill',
+  );
+  expect(await missing()).toEqual([]);
+  await library.trust(hash, false);
+  expect.soft(await missing()).toEqual([ref]);
+  await library.trust(hash, true);
+  const pkg = (await library.packages()).find((p) => p.resource.hash === hash)!;
+  await library.managePackage(hash, pkg.managementRevision, 'disabled', 'disable_package');
+  expect(await missing()).toEqual([ref]);
+});
 test('playbook discovery reports individual unsafe paths, duplicate definitions and missing references without hiding siblings', async () => {
   const { session, options, sourceDir, copy } = await harnessFixture();
   const dir = join(copy, '.corral/playbooks');

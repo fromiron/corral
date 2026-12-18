@@ -172,6 +172,7 @@ export class Playbooks {
     doc: PlaybookDocument,
     projectId: string,
     sessionId?: string,
+    entries = new Map<string, ReadonlySet<string>>(),
   ): PlaybookFile {
     const record = this.index(dir, doc);
     const { checkIds, skills } = doc.content;
@@ -186,13 +187,14 @@ export class Playbooks {
       ...this.decision(dir, doc),
       missing: {
         checkIds: checkIds.filter((id) => !checks?.some((check) => check.id === id)),
-        skills: skills.filter(
-          (ref) =>
-            !harness.store
-              .getResource(ref.resourceHash)
-              ?.skills.some((skill) => skill.entry === ref.entry) ||
-            harness.store.packageManagement(ref.resourceHash).status === 'removed',
-        ),
+        skills: skills.filter(({ resourceHash, entry }) => {
+          let usable = entries.get(resourceHash);
+          if (!usable) {
+            usable = harness.usableSkillEntries(resourceHash);
+            entries.set(resourceHash, usable);
+          }
+          return !usable.has(entry);
+        }),
       },
     };
   }
@@ -204,12 +206,13 @@ export class Playbooks {
       files: [],
       issues: [],
     };
+    const entries = new Map<string, ReadonlySet<string>>();
     for (const dir of this.directories(projectId, sessionId)) {
       if (dir.writable) catalog.locations.push(dir.target);
       const { documents, issues } = this.inspect(dir);
       catalog.issues.push(...issues);
       for (const item of documents.values())
-        catalog.files.push(this.file(dir, item, projectId, sessionId));
+        catalog.files.push(this.file(dir, item, projectId, sessionId, entries));
     }
     return catalog;
   }

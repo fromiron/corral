@@ -1827,7 +1827,7 @@ export class WorkspaceService implements FileTools {
     sessionId: string,
     projectId: string,
     baseCommit: string | undefined,
-    options: CreateSessionWorktree & { branchTitle?: string; draft?: boolean },
+    options: CreateSessionWorktree & { branchTitle?: string; draft?: boolean; checkIds?: string[] },
     remember?: (copy: PreparedScheduleCopy) => void,
   ) {
     this.assertReviewWritable(sessionId);
@@ -1876,6 +1876,8 @@ export class WorkspaceService implements FileTools {
       '';
     const branch = await freeBranch(binding.root_path, paddockBranch(title, sessionId));
     const tree = await gitText(binding.root_path, ['rev-parse', `${head}^{tree}`], env);
+    if (options.checkIds?.length)
+      await this.sharedConfig.previewCopyChecks(projectId, tree, options.checkIds);
     const copy: PreparedScheduleCopy = {
       sessionId,
       projectId,
@@ -1984,12 +1986,13 @@ export class WorkspaceService implements FileTools {
     title: string,
     signal: AbortSignal,
     remember: (copy: PreparedScheduleCopy) => void,
+    checkIds: string[] = [],
   ) {
     const copy = await this.prepareWorktree(
       sessionId,
       projectId,
       undefined,
-      { branchTitle: title },
+      { branchTitle: title, checkIds },
       (value) => {
         signal.throwIfAborted();
         remember(value);
