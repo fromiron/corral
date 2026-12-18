@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fauxAssistantMessage } from '@earendil-works/pi-ai';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { CORRAL_EXTENSION, spikeSession } from './sdk-session.ts';
+import { CORRAL_EXTENSION, sdkSession } from './sdk-session.ts';
 
 // S4: a Corral session loads only the resources bound to the role.
 // Pi's own discovery (personal ~/.pi/agent and ~/.agents, project .pi/ and .agents/, context
@@ -76,7 +76,7 @@ afterEach(() => {
 
 describe('S4: only bound resources load', () => {
   it('loads the bound extension and skill, and Corral last', async () => {
-    const run = await spikeSession({
+    const run = await sdkSession({
       responses: [fauxAssistantMessage('Hello.')],
       cwd: join(root, 'work'),
       extensionPaths: [join(root, 'bound/extension.ts')],
@@ -94,7 +94,7 @@ describe('S4: only bound resources load', () => {
   });
 
   it('nothing from the personal or project folders reaches the run', async () => {
-    const run = await spikeSession({
+    const run = await sdkSession({
       responses: [fauxAssistantMessage('Hello.')],
       cwd: join(root, 'work'),
       extensionPaths: [join(root, 'bound/extension.ts')],

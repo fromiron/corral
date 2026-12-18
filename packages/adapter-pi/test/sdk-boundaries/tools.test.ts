@@ -2,7 +2,7 @@ import { fauxAssistantMessage, fauxToolCall } from '@earendil-works/pi-ai';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 import { afterEach, describe, expect, it } from 'vitest';
-import { hashOf, spikeSession } from './sdk-session.ts';
+import { hashOf, sdkSession } from './sdk-session.ts';
 
 // S2: Corral approves a tool call with the input it will actually run with,
 // after every other extension's tool_call handler, including handlers added at runtime and
@@ -56,7 +56,7 @@ const callThenStop = (name: string, args: { [key: string]: string }) => [
 describe('S2: approval with the final input', () => {
   it('approves the input another extension rewrote at runtime, and runs exactly that', async () => {
     const ran: unknown[] = [];
-    const run = await spikeSession({
+    const run = await sdkSession({
       responses: callThenStop('echo', { path: 'a.txt' }),
       extensions: [fileTools(ran)],
     });
@@ -72,7 +72,7 @@ describe('S2: approval with the final input', () => {
 
   it('a call one tool makes through another is approved too, with its parent', async () => {
     const ran: unknown[] = [];
-    const run = await spikeSession({
+    const run = await sdkSession({
       responses: callThenStop('runner', { path: 'a.txt' }),
       extensions: [fileTools(ran)],
     });
@@ -87,7 +87,7 @@ describe('S2: approval with the final input', () => {
 
   it('a refusal stops the call, nested or not', async () => {
     const ran: unknown[] = [];
-    const run = await spikeSession({
+    const run = await sdkSession({
       responses: [
         fauxAssistantMessage([fauxToolCall('echo', { path: 'x.txt' })], { stopReason: 'toolUse' }),
         fauxAssistantMessage([fauxToolCall('runner', { path: 'y.txt' })], {
@@ -110,7 +110,7 @@ describe('S2: approval with the final input', () => {
 
   it('a Corral handler that throws blocks the call (fail closed)', async () => {
     const ran: unknown[] = [];
-    const run = await spikeSession({
+    const run = await sdkSession({
       responses: callThenStop('echo', { path: 'x.txt' }),
       extensions: [fileTools(ran)],
       approve: () => {
@@ -125,7 +125,7 @@ describe('S2: approval with the final input', () => {
   });
 
   it('Pi built-in tools stay off; only registered tools are declared', async () => {
-    const run = await spikeSession({
+    const run = await sdkSession({
       responses: [fauxAssistantMessage('Hi.')],
       extensions: [fileTools([])],
     });

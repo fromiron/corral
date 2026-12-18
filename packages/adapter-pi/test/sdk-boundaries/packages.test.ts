@@ -15,13 +15,13 @@ import { join, relative } from 'node:path';
 import { fauxAssistantMessage } from '@earendil-works/pi-ai';
 import { DefaultPackageManager, SettingsManager } from '@earendil-works/pi-coding-agent';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { spikeSession } from './sdk-session.ts';
+import { sdkSession } from './sdk-session.ts';
 
 // S6: installing Pi packages with Pi's own package manager into a
 // Corral-owned agent folder. Needs the npm registry, so it runs only with
-// CORRAL_SPIKE_NETWORK=1 (never in CI).
+// CORRAL_SDK_TEST_NETWORK=1 (never in CI).
 
-const network = process.env.CORRAL_SPIKE_NETWORK === '1';
+const network = process.env.CORRAL_SDK_TEST_NETWORK === '1';
 const PONYTAIL = 'npm:@dietrichgebert/ponytail@5.3.2';
 
 function treeHash(dir: string): string {
@@ -57,7 +57,7 @@ describe.skipIf(!network)('S6: packages into a Corral agent folder', () => {
     writeFileSync(
       join(pkg, 'package.json'),
       JSON.stringify({
-        name: 'corral-spike-scripted',
+        name: 'corral-sdk-scripted',
         version: '1.0.0',
         keywords: ['pi-package'],
         scripts: { postinstall: "node -e \"require('fs').writeFileSync('POSTINSTALL_RAN','1')\"" },
@@ -74,7 +74,7 @@ describe.skipIf(!network)('S6: packages into a Corral agent folder', () => {
     await pm.install(`npm:${join(root, tgz)}`);
     const find = (name: string) => execFileSync('find', [agentDir, '-name', name]).toString();
     // Installed (plain npm would also have written the marker; checked by hand, see report).
-    expect(find('corral-spike-scripted')).not.toBe('');
+    expect(find('corral-sdk-scripted')).not.toBe('');
     expect(find('POSTINSTALL_RAN')).toBe('');
   }, 120_000);
 
@@ -105,7 +105,7 @@ describe.skipIf(!network)('S6: packages into a Corral agent folder', () => {
     process.env.XDG_CONFIG_HOME = configHome;
     process.env.CLAUDE_CONFIG_DIR = join(configHome, 'claude');
     try {
-      const run = await spikeSession({
+      const run = await sdkSession({
         responses: [fauxAssistantMessage('Done.')],
         extensionPaths: manifest.pi.extensions.map((p) => join(pkg, p)),
         skillPaths: manifest.pi.skills.map((p) => join(pkg, p)),

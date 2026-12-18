@@ -8,7 +8,6 @@ HTTP·이벤트·오류의 상세 의미는 [API-Contract](api-contract.md)를 �
 |---|---|
 | 도메인 타입·Zod 검증 | `packages/contracts` |
 | 생성된 JSON Schema | `packages/contracts/generated/` |
-| 요구·태스크 추적 원장과 초기 seed schema | `contracts/` (역할은 해당 README 참조) |
 | HTTP·서비스 구현 | `apps/server` |
 | 클라이언트 | `packages/client` |
 | 생성·일치 검사 | `tools/contracts/generate.ts`, `pnpm contracts:check` |
@@ -21,7 +20,7 @@ HTTP·이벤트·오류의 상세 의미는 [API-Contract](api-contract.md)를 �
 
 로컬 세션·workspace/host 범위·Host/Origin·CSRF 경계를 유지한다. credential을 응답·이벤트·오류에 반영하지 않는다. 참조 ID가 존재한다는 사실만으로 다른 Run·host·파일 scope 접근을 허용하지 않는다.
 
-예약에서 시작한 실행과 그 접수 receipt도 실행 기록에서 조회할 수 있다. 과거 snapshot/hash를 새 기본값으로 덮지 않는다. 새 필드는 optional 또는 명시한 schema version 등 승인된 호환 방식으로 추가하며, 과거 기록의 해석은 읽기 계층에서 구분한다.
+예약에서 시작한 실행과 그 접수 receipt도 실행 기록에서 조회할 수 있다. 과거 snapshot/hash를 새 기본값으로 덮지 않는다. 서버와 클라이언트는 같은 계약 버전을 사용한다.
 
 ## 배포의 효과 경계
 

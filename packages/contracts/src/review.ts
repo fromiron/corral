@@ -1,8 +1,7 @@
 import { z } from 'zod';
 import { Identifier } from './ids.ts';
 
-// Review artifact (contracts/review.schema.json, product contract §7.5). The runtime separately checks
-// that target and criteria match what was actually reviewed.
+// The runtime checks the target and criteria against what was reviewed.
 
 export const ReviewIssue = z.strictObject({
   criterionId: Identifier,

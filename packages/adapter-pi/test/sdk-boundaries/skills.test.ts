@@ -5,7 +5,7 @@ import { fauxAssistantMessage, fauxToolCall } from '@earendil-works/pi-ai';
 import type { ExtensionAPI, ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { type SpikeOptions, spikeSession } from './sdk-session.ts';
+import { type SdkOptions, sdkSession } from './sdk-session.ts';
 
 // S5: Agent Skills reach the model through Corral, with no local folder
 // in what is sent or recorded.
@@ -56,7 +56,7 @@ function corralRead(reads: string[]): ToolDefinition {
   };
 }
 
-const virtualPaths: Pick<SpikeOptions, 'skillsOverride'> = {
+const virtualPaths: Pick<SdkOptions, 'skillsOverride'> = {
   skillsOverride: (base) => ({
     ...base,
     skills: base.skills.map((s) => ({
@@ -80,7 +80,7 @@ const corralSections = (mandatory: Record<string, string>) => (pi: ExtensionAPI)
 describe('S5: skills through Corral', () => {
   it('lists the bound skill under a virtual path and the model reads it with Corral read', async () => {
     const reads: string[] = [];
-    const run = await spikeSession({
+    const run = await sdkSession({
       responses: [
         fauxAssistantMessage([fauxToolCall('read', { path: 'skills/good/SKILL.md' })], {
           stopReason: 'toolUse',
@@ -107,7 +107,7 @@ describe('S5: skills through Corral', () => {
   });
 
   it('without a read tool Pi does not list skills at all', async () => {
-    const run = await spikeSession({
+    const run = await sdkSession({
       responses: [fauxAssistantMessage('Hi.')],
       skillPaths: [join(root, 'bound/skills')],
     });
@@ -118,7 +118,7 @@ describe('S5: skills through Corral', () => {
   });
 
   it('a mandatory skill body stays in the request after compaction', async () => {
-    const run = await spikeSession({
+    const run = await sdkSession({
       responses: Array.from({ length: 8 }, () => fauxAssistantMessage('Ok.')),
       extensions: [corralSections({ good: '<skill name="good">Use short sentences.</skill>' })],
       settings: { compaction: { enabled: true, keepRecentTokens: 1, reserveTokens: 1 } },
@@ -139,7 +139,7 @@ describe('S5: skills through Corral', () => {
   });
 
   it('Pi cannot expand /skill:name from a virtual path; Corral must expand it', async () => {
-    const run = await spikeSession({
+    const run = await sdkSession({
       responses: [fauxAssistantMessage('Ok.')],
       skillPaths: [join(root, 'bound/skills')],
       customTools: [corralRead([])],

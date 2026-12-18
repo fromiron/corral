@@ -77,12 +77,12 @@ When API 키를 저장한다
 Then 503 STORAGE_UNAVAILABLE과 파일을 옮기라는 메시지가 오고 파일의 바이트는 그대로다
 
 Given 다른 프로세스가 4317을 쓰고 있다
-When `corral run team.json --demo`를 --port 없이 실행한다
+When `corral run --text hello --demo`를 --port 없이 실행한다
 Then 빈 포트로 열고 그 주소를 출력한다
 When `--port 4317`을 주고 실행한다
 Then Studio를 빌드하지 않고 포트가 쓰이고 있다는 한 줄로 끝난다
 
-Given `corral run team.json --input hello`이고 hello라는 파일이 없다
+Given `corral run --input hello`이고 hello라는 파일이 없다
 Then `--input` 파일이 없다는 것과 --text를 쓰라는 한 줄이 나온다
 When `--text hello`로 실행한다
 Then 실행의 지시문은 hello다

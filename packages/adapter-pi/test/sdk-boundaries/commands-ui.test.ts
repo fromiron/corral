@@ -6,7 +6,7 @@ import type {
 } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 import { afterEach, describe, expect, it } from 'vitest';
-import { spikeSession } from './sdk-session.ts';
+import { sdkSession } from './sdk-session.ts';
 
 // S7: extension commands and dialogs.
 // - A command (like `/ponytail ultra`) runs before a run starts and changes later requests.
@@ -50,7 +50,7 @@ function modeExtension(onTool?: () => Promise<void>) {
 
 describe('S7: extension commands and dialogs', () => {
   it('a command before the run changes the requests, without a model call', async () => {
-    const run = await spikeSession({
+    const run = await sdkSession({
       responses: [fauxAssistantMessage('Done.')],
       extensions: [modeExtension()],
     });
@@ -64,7 +64,7 @@ describe('S7: extension commands and dialogs', () => {
   it('Pi refuses an extension command while the run is going', async () => {
     let session: AgentSession | undefined;
     let refusal = '';
-    const run = await spikeSession({
+    const run = await sdkSession({
       responses: [
         fauxAssistantMessage([fauxToolCall('step', {})], { stopReason: 'toolUse' }),
         fauxAssistantMessage('Done.'),
@@ -95,7 +95,7 @@ describe('S7: extension commands and dialogs', () => {
       { get: (target, key) => (target as Record<PropertyKey, unknown>)[key] ?? (() => undefined) },
     ) as unknown as ExtensionUIContext;
     let answer: boolean | undefined;
-    const run = await spikeSession({
+    const run = await sdkSession({
       responses: [
         fauxAssistantMessage([fauxToolCall('ask_first', {})], { stopReason: 'toolUse' }),
         fauxAssistantMessage('Done.'),

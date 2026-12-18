@@ -1,7 +1,7 @@
 import { fauxAssistantMessage, fauxToolCall } from '@earendil-works/pi-ai';
 import { Type } from 'typebox';
 import { afterEach, describe, expect, it } from 'vitest';
-import { MODEL_ID, PROVIDER, spikeSession } from './sdk-session.ts';
+import { MODEL_ID, PROVIDER, sdkSession } from './sdk-session.ts';
 
 // S1: every model request of a Pi SDK session gets a host permit first.
 
@@ -13,7 +13,7 @@ afterEach(() => {
 
 describe('S1: one permit per model request', () => {
   it('a prompt, an automatic retry and a compaction each ask for a permit', async () => {
-    const run = await spikeSession({
+    const run = await sdkSession({
       responses: [
         fauxAssistantMessage('', {
           stopReason: 'error',
@@ -39,7 +39,7 @@ describe('S1: one permit per model request', () => {
   });
 
   it('a model call an extension tool makes through ctx.modelRegistry asks too', async () => {
-    const run = await spikeSession({
+    const run = await sdkSession({
       responses: [
         fauxAssistantMessage([fauxToolCall('ask_model', { question: 'two plus two' })], {
           stopReason: 'toolUse',
@@ -77,7 +77,7 @@ describe('S1: one permit per model request', () => {
   });
 
   it('a refused permit ends the run without reaching the model', async () => {
-    const run = await spikeSession({
+    const run = await sdkSession({
       responses: [fauxAssistantMessage('Should not be sent.')],
       permit: () => false,
       settings: { retry: { enabled: false } },
@@ -99,7 +99,7 @@ describe('S1: one permit per model request', () => {
     try {
       let outcome = '';
       let keys: string | undefined;
-      const run = await spikeSession({
+      const run = await sdkSession({
         responses: [
           fauxAssistantMessage([fauxToolCall('side_call', {})], { stopReason: 'toolUse' }),
           fauxAssistantMessage('Done.'),
@@ -146,7 +146,7 @@ describe('S1: one permit per model request', () => {
   });
 
   it('the Corral provider sees the final request, with sections extensions added', async () => {
-    const run = await spikeSession({
+    const run = await sdkSession({
       responses: [fauxAssistantMessage('Hello.')],
       extensions: [
         (pi) => {

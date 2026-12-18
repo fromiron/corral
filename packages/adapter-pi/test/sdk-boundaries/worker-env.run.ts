@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fauxAssistantMessage } from '@earendil-works/pi-ai';
-import { spikeSession } from './sdk-session.ts';
+import { sdkSession } from './sdk-session.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'corral-har-s8-'));
 const extension = join(dir, 'extension.ts');
@@ -18,7 +18,7 @@ export default function (pi: ExtensionAPI): void {
   });
 }\n`,
 );
-const run = await spikeSession({
+const run = await sdkSession({
   responses: [fauxAssistantMessage('Hello.')],
   extensionPaths: [extension],
 });

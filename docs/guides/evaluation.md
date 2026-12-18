@@ -1,11 +1,11 @@
 # 비교 실험: `corral exec`와 `corral eval`
 
-스펙 §1.3은 "멀티에이전트가 단일 에이전트보다 항상 싸거나 정확하다"를 목표로 두지 않고, 비용·지연·품질을 **실제 비교 실험으로 따로 평가**하라고 한다. 이 문서는 그 실험 도구다(로드맵 Core-③).
+같은 입력과 시작 상태에서 한 조건씩 바꾸고 성공률, 비용과 대기 시간을 비교한다. 실제 모델의 효과는 모의 실행과 분리해 기록한다.
 
 ## 한 번 실행: `corral exec`
 
 ```sh
-corral exec examples/eval/single-agent.corral.json --input brief.txt --json
+corral exec --playbook investigate --input brief.txt --json
 ```
 
 - `--input <file>`은 지시문 파일이고, 글을 바로 넘기려면 `--text <brief>`를 쓴다(둘 중 하나).
@@ -21,9 +21,9 @@ corral exec examples/eval/single-agent.corral.json --input brief.txt --json
 corral eval examples/eval/suite.json --demo --out report.json
 ```
 
-suite는 지시문 목록과 Corral 변형 목록이다. 모든 변형을 모든 지시문으로 한 번씩, 한 번에 하나씩 실행한다(작업 공간당 활성 Run 1개). 표는 성공·사람 필요·실패 수와 평균 모델 호출·출력 토큰·시간·실행 수를 보인다. JSON 보고서에는 Run별 결과와 출력 전문이 있다.
+suite는 지시문 목록과 작업 방식 변형 목록이다. 모든 변형을 모든 지시문으로 한 번씩, 한 번에 하나씩 실행한다(작업 공간당 활성 Run 1개). 표는 성공·사람 필요·실패 수와 평균 모델 호출·출력 토큰·시간·실행 수를 보인다. JSON 보고서에는 Run별 결과와 출력 전문이 있다.
 
-`examples/eval/`에는 단일 에이전트와, 사람 승인을 뺀 조사 팀 변형이 있다(승인이 있으면 headless로 끝까지 갈 수 없다).
+기본 대화와 작업 방식 한 가지를 비교한다. 사람이 채택해야 하는 조건은 무인 실행에서 충족할 수 없다.
 
 ## 고정 정답 조건과 하네스 비교
 
@@ -43,8 +43,8 @@ suite는 지시문 목록과 Corral 변형 목록이다. 모든 변형을 모든
 - 최종 정답률: 고정 정답이 있는 전체 실행 중 정확한 최종 결과를 전달한 비율. 결과를 전달하지 못한 실행도 분모에 남는다.
 - 잘못된 통과: 실행이 성공했지만 최종 답이 고정 정답 조건을 어겼다.
 - 불필요한 반려: 후보는 정답이지만 검토 규칙의 품질 판정 뒤 시도/수정/무진전 한도에서 중단됐다. 승인 대기·검사 오류·취소·예산/시간 부족은 품질 반려로 세지 않는다.
-- 재시도는 SDK 모델 요청 retry, execution 재시작, Loop 수정 회차를 따로 기록한다. 사용자 개입 요청 수도 별도다. 이벤트 이력을 끝까지 확인하지 못한 계측은 null/불완전으로 남긴다.
-- 보고서에 Run ID, definition hash, 하네스·recipe hash, 실제 실행 시작된 도구 이름을 남긴다. 입력 설정 재현의 근거이며 LLM 출력 재현 보장은 아니다.
+- 재시도는 SDK 모델 요청 retry, execution 재시작, 보완 회차를 따로 기록한다. 사용자 개입 요청 수도 별도다. 이벤트 이력을 끝까지 확인하지 못한 계측은 null/불완전으로 남긴다.
+- 보고서에 Run ID, 실행과 하네스의 해시, 실제 실행 시작된 도구 이름을 남긴다. 입력 설정 재현의 근거이며 LLM 출력 재현 보장은 아니다.
 
 suite에 `comparison: "personal_harness"`를 지정하면 정확히 다섯 variant가 필요하다. 각 variant의 `group`은 `baseline`, `mandatory_skill`, `deterministic_check`, `review_repair`, `coding_tool` 중 하나이며 중복할 수 없다. 각 변형은 실제 저장된 하네스 revision을 참조하는 Corral 파일을 준비한다. 그룹 이름은 실험 조건의 선언이며 기능 사용/효과의 증거가 아니다. 보고서의 실제 적용 hash와 도구 기록도 함께 확인한다.
 
@@ -72,17 +72,14 @@ suite에 `comparison: "personal_harness"`를 지정하면 정확히 다섯 varia
     "expected": { "kind": "json", "value": { "scope": "review_only" } }
   }],
   "variants": [
-    { "id": "base", "group": "baseline", "corral": "baseline.corral.json" },
-    { "id": "prompt", "group": "prompt_only", "corral": "prompt.corral.json" }
+    { "id": "base", "group": "baseline" },
+    { "id": "prompt", "group": "prompt_only", "playbook": "investigate" }
   ]
 }
 ```
 
-두 Corral 파일은 사용자가 동일 모델/예산/기준으로 준비한 실제 정의를 참조한다. 군 이름은 조건의 선언이며 자동으로 프롬프트나 Skill을 설치·선택하지 않는다. JSON 보고서의 comparison/repetitions와 각 실행의 repetition·definitionHash·harnessHashes로 조건과 반복을 식별한다. calibration/holdout은 계속 분리 집계한다. M0의 fixture 통과는 비교 실행 경로 확인이며 내장팩이나 실제 모델의 품질 향상 증거가 아니다.
+같은 모델, 권한, 도구, 시작 파일과 평가 기준을 고정한다. 각 반복에서 실제 사용한 작업 방식과 하네스의 버전을 기록한다. 모의 실행은 비교 절차만 검증한다.
 
 ## 기록
 
 H4 편집 도구 비교는 [fixture 실행 안내](../../tools/evaluation/README.md)를 따른다. `corral eval examples/eval/coding-tools.json --hashline-binary <fixture-driver>`가 현재 전체 쓰기·Pi edit·원본 Hashline을 동일 broker 조건에서 비교한다. 이 실험은 위의 LLM 대조군 평가와 별도다.
-
-- 2026-10-16 데모 suite(지시문 2 × 변형 2): single 평균 모델 호출 2, team 16 / 실행 1 대 9.
-- 2026-10-16 실제 모델 1회(`exec`, single, "In two sentences, what is a database index?", OpenAI 구독 로그인): 성공, 모델 호출 3, 출력 토큰 122, 10.6 s. 실제 답을 받았다. 이는 경로 확인이며 품질·비용 비교 결과가 아니다.

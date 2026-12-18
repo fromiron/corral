@@ -1,11 +1,6 @@
 import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import { describe, expect, it } from 'vitest';
-import commandSeed from '../../../contracts/command.schema.json' with { type: 'json' };
-import definitionSeed from '../../../contracts/corral-definition.schema.json' with { type: 'json' };
-import eventCatalog from '../../../contracts/event-catalog.json' with { type: 'json' };
-import envelopeSeed from '../../../contracts/event-envelope.schema.json' with { type: 'json' };
-import reviewSeed from '../../../contracts/review.schema.json' with { type: 'json' };
 import commands from '../../../examples/commands.json' with { type: 'json' };
 import researchTeam from '../../../examples/research-team.corral.json' with { type: 'json' };
 import reviewPass from '../../../examples/review-pass.json' with { type: 'json' };
@@ -38,17 +33,13 @@ const mutate = (base: unknown, change: (doc: any) => void) => {
   return doc;
 };
 
-/** Seed schema, generated schema and Zod must give the same verdict for every fixture. */
 function expectParity(
-  seed: object | null,
   generated: object,
   zod: { safeParse(v: unknown): { success: boolean } },
   cases: [string, unknown, boolean][],
 ) {
-  const seedCheck = seed ? compiler().compile(seed) : null;
   const generatedCheck = compiler().compile(generated);
   for (const [name, doc, valid] of cases) {
-    if (seedCheck) expect(seedCheck(doc), `seed: ${name}`).toBe(valid);
     expect(generatedCheck(doc), `generated: ${name}`).toBe(valid);
     expect(zod.safeParse(doc).success, `zod: ${name}`).toBe(valid);
   }
@@ -62,7 +53,7 @@ it('enforces one-line NUL-free secret values on both sides of the wire', () => {
     decision: 'provide',
     values: { TOKEN: value },
   });
-  expectParity(null, secretResponse, SecretResponseSubmission, [
+  expectParity(secretResponse, SecretResponseSubmission, [
     ['single line', provide('value'), true],
     ['embedded NUL', provide('a\0b'), false],
     ['embedded newline', provide('a\nb'), false],
@@ -71,8 +62,8 @@ it('enforces one-line NUL-free secret values on both sides of the wire', () => {
 
 describe('command contract', () => {
   const patch = commands.find((c) => c.type === 'patch') as object;
-  it('accepts every example command and rejects malformed ones in all three forms', () => {
-    expectParity(commandSeed, generatedCommand, RunCommand, [
+  it('accepts every example command and rejects malformed ones in both validators', () => {
+    expectParity(generatedCommand, RunCommand, [
       ...commands.map((c): [string, unknown, boolean] => [c.commandId, c, true]),
       [
         'patch without expectedControlRevision',
@@ -111,7 +102,7 @@ describe('command contract', () => {
 
 describe('review artifact contract', () => {
   it('a revise verdict without issues is not a valid review', () => {
-    expectParity(reviewSeed, generatedReview, ReviewArtifact, [
+    expectParity(generatedReview, ReviewArtifact, [
       ['review-pass', reviewPass, true],
       ['review-revise', reviewRevise, true],
       ['revise without issues', mutate(reviewRevise, (r) => (r.issues = [])), false],
@@ -122,16 +113,11 @@ describe('review artifact contract', () => {
 });
 
 describe('definition contract (generated schema)', () => {
-  it('agrees with the seed schema and Zod on the fixtures they share', () => {
-    expectParity(definitionSeed, generatedDefinition, CorralDefinition, [
+  it('agrees with Zod on minimal and team definitions', () => {
+    expectParity(generatedDefinition, CorralDefinition, [
       ['minimal', minimal, true],
       ['unknown node type', mutate(minimal, (d) => (d.nodes[0].type = 'shell')), false],
       ['delegation depth 0', mutate(minimal, (d) => (d.limits.maxDelegationDepth = 0)), false],
-    ]);
-  });
-
-  it('agrees with Zod on the team graph model the seed predates', () => {
-    expectParity(null, generatedDefinition, CorralDefinition, [
       ['research team', researchTeam, true],
       ['delegation depth 3', mutate(minimal, (d) => (d.limits.maxDelegationDepth = 3)), true],
       [
@@ -150,13 +136,16 @@ describe('definition contract (generated schema)', () => {
 });
 
 describe('event contract', () => {
-  it('defines a payload schema for exactly the event catalog', () => {
-    const catalog = eventCatalog.map((e) => e.type).sort();
-    expect([...RUN_EVENT_TYPES].sort()).toEqual(catalog);
+  it('publishes exactly one payload schema per runtime event type', () => {
+    const types = generatedEvent.oneOf.map((variant) => {
+      expect(variant.required).toEqual(expect.arrayContaining(['type', 'payload']));
+      expect(variant.properties.payload).toBeDefined();
+      return variant.properties.type.const;
+    });
+    expect(types.sort()).toEqual([...new Set(RUN_EVENT_TYPES)].sort());
   });
 
-  it('every typed event is a valid seed envelope, and payloads are checked per type', () => {
-    const envelope = compiler().compile(envelopeSeed);
+  it('checks the envelope and payload together for each event type', () => {
     const generated = compiler().compile(generatedEvent);
     const base = {
       schemaVersion: '0.1',
@@ -228,7 +217,6 @@ describe('event contract', () => {
     for (const sample of samples) {
       const event = { ...base, ...sample };
       expect(RunEvent.safeParse(event).success, sample.type).toBe(true);
-      expect(envelope(event), sample.type).toBe(true);
       expect(generated(event), sample.type).toBe(true);
       const wrong = { ...event, payload: { ...event.payload, unexpected: true } };
       expect(RunEvent.safeParse(wrong).success, `${sample.type} extra field`).toBe(false);

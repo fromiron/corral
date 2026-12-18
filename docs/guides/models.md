@@ -17,7 +17,7 @@ You choose between subscription sign-in and an API key. Whether a subscription m
 
 ## Profiles
 
-A profile is a name given to a model (`model-a`, `model-b` and so on). Default teams refer to models by these names, and each profile can set its own context and compaction values. Other models of a connected provider can be picked without a profile, so make a profile only when you need the name or per-model settings. There is no limit on the number of profiles. Pick them on the **Profiles** tab of the Models settings, or edit the workspace's `.corral/config.json` directly. Saving from the screen changes only two keys (`modelProfiles`, `modelProviders`), and the next run uses them without restarting the server.
+A profile is a name given to a model (`model-a`, `model-b` and so on). Each profile can set its own context and compaction values. Other models of a connected provider can be picked without a profile, so make a profile only when you need the name or per-model settings. There is no limit on the number of profiles. Pick them on the **Profiles** tab of the Models settings, or edit the workspace's `.corral/config.json` directly. Saving from the screen changes only two keys (`modelProfiles`, `modelProviders`), and the next run uses them without restarting the server.
 
 ```json
 {

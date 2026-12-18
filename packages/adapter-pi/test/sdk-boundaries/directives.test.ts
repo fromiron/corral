@@ -2,7 +2,7 @@ import { fauxAssistantMessage, fauxToolCall } from '@earendil-works/pi-ai';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 import { afterEach, describe, expect, it } from 'vitest';
-import { spikeSession } from './sdk-session.ts';
+import { sdkSession } from './sdk-session.ts';
 
 // S3: a Reins directive reaches the model as a Pi steer message, and the
 // Corral provider can tell which directives each request carries, because each
@@ -45,7 +45,7 @@ function directiveDuringTool(directive: { id: string; text: string }) {
 describe('S3: directives as steer messages', () => {
   it('a directive sent during a tool enters the next request and stays after it', async () => {
     const seen: string[][] = [];
-    const run = await spikeSession({
+    const run = await sdkSession({
       responses: [
         fauxAssistantMessage([fauxToolCall('slow_step', {})], { stopReason: 'toolUse' }),
         (context) => {

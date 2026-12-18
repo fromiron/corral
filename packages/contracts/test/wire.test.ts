@@ -1,22 +1,22 @@
 import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import { describe, expect, it } from 'vitest';
-import commandSchema from '../../../contracts/command.schema.json' with { type: 'json' };
-import envelopeSchema from '../../../contracts/event-envelope.schema.json' with { type: 'json' };
 import commands from '../../../examples/commands.json' with { type: 'json' };
+import commandSchema from '../generated/command.schema.json' with { type: 'json' };
+import eventSchema from '../generated/run-event.schema.json' with { type: 'json' };
 import { RunCommand, RunEvent, ToolAuthorized, ToolBlocked, ToolFinished } from '../src/index.ts';
 
 const ajv = new Ajv2020({ allErrors: true, strict: false });
 addFormats.default(ajv);
-const seedCommand = ajv.compile(commandSchema);
-const seedEnvelope = ajv.compile(envelopeSchema);
+const validateCommand = ajv.compile(commandSchema);
+const validateEvent = ajv.compile(eventSchema);
 
 const steer = commands.find((command) => command.type === 'steer');
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
-describe('steer command parity with the seed command schema', () => {
+describe('steer command parity with the generated schema', () => {
   it('accepts the example steer command in both', () => {
-    expect(seedCommand(steer)).toBe(true);
+    expect(validateCommand(steer)).toBe(true);
     expect(RunCommand.safeParse(steer).success).toBe(true);
   });
 
@@ -28,7 +28,7 @@ describe('steer command parity with the seed command schema', () => {
   ])('rejects %s in both', (_name, change) => {
     const command = clone(steer) as any;
     change(command);
-    expect(seedCommand(command)).toBe(false);
+    expect(validateCommand(command)).toBe(false);
     expect(RunCommand.safeParse(command).success).toBe(false);
   });
 });
@@ -46,7 +46,10 @@ it('pins a queued steer to its item revision and attempt and takes content only 
       attemptNo: 1,
     },
   };
-  for (const accepts of [seedCommand, (value: unknown) => RunCommand.safeParse(value).success]) {
+  for (const accepts of [
+    validateCommand,
+    (value: unknown) => RunCommand.safeParse(value).success,
+  ]) {
     expect(accepts(command)).toBe(true);
     for (const fields of [
       { attemptNo: 0 },
@@ -80,15 +83,15 @@ describe('RunEvent envelope', () => {
     },
   };
 
-  it('a typed event is also a valid seed envelope', () => {
+  it('the complete directive is valid in both validators', () => {
     expect(RunEvent.safeParse(sample).success).toBe(true);
-    expect(seedEnvelope(sample)).toBe(true);
+    expect(validateEvent(sample)).toBe(true);
   });
 
   it('rejects a payload that does not match its event type', () => {
     const wrong = clone(sample) as any;
     wrong.payload = { directiveId: 'dir_0001' };
-    expect(seedEnvelope(wrong)).toBe(true);
+    expect(validateEvent(wrong)).toBe(false);
     expect(RunEvent.safeParse(wrong).success).toBe(false);
   });
 });

@@ -20,13 +20,12 @@ import {
   type ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
 
-// H1 spike harness. A Pi SDK session wired the way the design proposes:
+// Exercise Pi SDK boundaries without model credentials.
 // - a ModelRuntime with no credentials, and one "corral" provider whose streamSimple asks a
 //   host for a permit before every request and only then calls the real stream (faux here);
 // - in-memory settings (cache warming off) and session;
 // - resources only from explicit paths, with automatic discovery switched off;
 // - a Corral extension loaded last that approves tool calls with their final input.
-// Nothing here is product code; it answers whether the public API can hold these boundaries.
 
 export const PROVIDER = 'corral';
 export const API = 'corral-proxy';
@@ -53,7 +52,7 @@ export interface PermitLog {
 export const hashOf = (value: unknown) =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 16);
 
-export interface SpikeOptions {
+export interface SdkOptions {
   responses: FauxResponseStep[];
   /** Extensions loaded before Corral's, in this order. */
   extensions?: (ExtensionFactory | InlineExtension)[];
@@ -74,7 +73,7 @@ export interface SpikeOptions {
   appendSystemPrompt?: string[];
 }
 
-export async function spikeSession(options: SpikeOptions) {
+export async function sdkSession(options: SdkOptions) {
   const scratch = mkdtempSync(join(tmpdir(), 'corral-har-'));
   const agentDir = join(scratch, 'agent');
   mkdirSync(agentDir);

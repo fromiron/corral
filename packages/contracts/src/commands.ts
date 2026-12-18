@@ -14,8 +14,7 @@ import { ReasoningPolicy, RoleRunOverrides } from './reasoning.ts';
 import { ConversationSource, SESSION_TITLE_MAX } from './session-continuity.ts';
 import { UserAnswers } from './user-input.ts';
 
-// Commands from contracts/command.schema.json. A command is an intent; the Coordinator
-// decides whether it becomes events.
+// The Coordinator decides which command intents become committed events.
 
 const base = {
   schemaVersion: SchemaVersion,

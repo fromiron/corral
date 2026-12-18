@@ -38,9 +38,6 @@ import { BranchedFrom, ContinuedConversation } from './session-continuity.ts';
 import { ExecutionActivity, ExecutionStatus, ReviewVerdict, RunStatus } from './states.ts';
 import { JoinWorktrees, WorkspaceRef } from './workspace-ref.ts';
 
-// RunEvent = envelope (contracts/event-envelope.schema.json) + a typed payload for each entry
-// of contracts/event-catalog.json. Events are committed facts; commands are only intents.
-
 const envelope = {
   schemaVersion: SchemaVersion,
   eventId: Identifier,

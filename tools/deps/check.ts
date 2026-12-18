@@ -78,13 +78,7 @@ export function checkDependencies(
     evidence.dependencies.map((record) => [`${record.name}@${record.version}`, record]),
   );
   const manifests = globSync(
-    [
-      'package.json',
-      'apps/*/package.json',
-      'packages/*/package.json',
-      'spikes/*/package.json',
-      'tests/live/package.json',
-    ],
+    ['package.json', 'apps/*/package.json', 'packages/*/package.json', 'tests/live/package.json'],
     { cwd: root },
   );
   for (const relative of manifests) {
