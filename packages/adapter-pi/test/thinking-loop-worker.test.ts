@@ -1,6 +1,4 @@
-import type { CorralDefinition } from '@corral/contracts';
 import { type RunProjection, waitForProjection } from '@corral/core';
-import { linearCorral } from '@corral/testkit';
 import type { StreamFn } from '@earendil-works/pi-agent-core';
 import { createAssistantMessageEventStream, fauxAssistantMessage } from '@earendil-works/pi-ai';
 import { expect, it } from 'vitest';
@@ -11,18 +9,6 @@ import { liveRuntime } from './harness.ts';
 
 const terminal = (p: RunProjection) => ['succeeded', 'failed', 'cancelled'].includes(p.status);
 const LOOP = 'I will open the config file again and check the value once more. ';
-
-function definition(): CorralDefinition {
-  const corral = linearCorral(['assistant']);
-  corral.roles = corral.roles.map((role) => ({
-    ...role,
-    answer: 'final_reply' as const,
-    outputContract: 'text' as const,
-    allowedWorkTools: [],
-    allowedCollaborationTools: [],
-  }));
-  return corral;
-}
 
 /** Reasoning that repeats one sentence until its request's signal aborts. */
 const looping: StreamFn = (_model, _context, options) => {
@@ -68,7 +54,8 @@ it('a looping first request is cut by its own signal and the second request answ
   const { runId, receipt } = await transport.startRun({
     schemaVersion: '0.1',
     commandId: 'thinking_loop_start',
-    definition: definition(),
+    brief: 'Read the configuration.',
+    choice: { modelProfile: 'model-a' },
     mode: 'live',
   });
   if (!runId) throw new Error(JSON.stringify(receipt.error));

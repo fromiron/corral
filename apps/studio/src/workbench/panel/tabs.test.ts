@@ -18,7 +18,6 @@ describe('the panel tabs (탭)', () => {
     expect(PANEL_TAB_OF).toEqual({
       files: 'files',
       document: 'document',
-      graph: 'graph',
       terminal: 'terminal',
       // 작업 carries the previews until 미리보기 is a tab of its own.
       tools: 'tools',
@@ -29,7 +28,6 @@ describe('the panel tabs (탭)', () => {
       problems: 'changes',
       run: 'run',
       artifacts: 'artifacts',
-      plan: 'plan',
       browser: 'browser',
       pr: 'pr',
     });
@@ -42,7 +40,7 @@ describe('the panel tabs (탭)', () => {
     expect(tabKey(run('run_1'))).toBe('run:run_1');
   });
 
-  it('keys 문서 by its source and relative path, 팀 그래프 by its team and 작업 once', () => {
+  it('keys 문서 by its source and relative path and 작업 once', () => {
     const copy = { kind: 'document', source: 'copy', path: 'src/a.ts' } as const;
     expect(tabKey(copy)).toBe('document:copy:src/a.ts');
     // The worktree it was read from is not its identity: the same file is one tab.
@@ -50,12 +48,11 @@ describe('the panel tabs (탭)', () => {
       'document:copy:src/a.ts',
     );
     expect(tabKey({ ...copy, source: 'original' })).toBe('document:original:src/a.ts');
-    expect(tabKey({ kind: 'graph', corralId: 'team_a' })).toBe('graph:team_a');
     expect(tabKey({ kind: 'tools', view: null })).toBe('tools');
     expect(tabKey({ kind: 'tools', view: 'preview' })).toBe('tools');
   });
 
-  it('opens a document’s tab only with its file, and a team graph’s only with its team', () => {
+  it('opens a document’s tab only with its file', () => {
     expect(targetTab({ panel: 'document', file: 'src/a.ts' }, null)).toEqual({
       kind: 'document',
       source: 'copy',
@@ -67,11 +64,6 @@ describe('the panel tabs (탭)', () => {
       path: 'README.md',
     });
     expect(targetTab({ panel: 'document' }, null)).toBeNull();
-    expect(targetTab({ panel: 'graph', corral: 'team_a' }, null)).toEqual({
-      kind: 'graph',
-      corralId: 'team_a',
-    });
-    expect(targetTab({ panel: 'graph' }, null)).toBeNull();
   });
 
   it('writes each tab’s own panel value when nothing inside it is in front', () => {
@@ -135,20 +127,6 @@ describe('the "+" list', () => {
     ]);
     expect(plusItems({ folder: true, runIds: [], paddock: false })).toEqual(['files', 'changes']);
     expect(plusTarget('tools', { runIds: [] })).toEqual({ panel: 'tools' });
-  });
-
-  it('lists 계획 only in a conversation with completion criteria', () => {
-    expect(plusItems({ folder: true, runIds: ['run_1'], paddock: true, plan: true })).toEqual([
-      'files',
-      'terminal',
-      'changes',
-      'run-history',
-      'artifacts',
-      'plan',
-      'tools',
-    ]);
-    expect(plusItems({ folder: false, runIds: [], plan: false })).toEqual([]);
-    expect(plusTarget('plan', { runIds: [] })).toEqual({ panel: 'plan' });
   });
 
   it('lists the run items only once the run list is known', () => {

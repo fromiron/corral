@@ -1,4 +1,4 @@
-import type { RoleMcpToolProblemReason, RoleMcpToolRef } from '@corral/contracts';
+import type { McpToolProblemReason, McpToolRef } from '@corral/contracts';
 
 export const docsEcho = { serverId: 'docs', name: 'mcp__docs__echo' };
 export const docsEdit = { serverId: 'docs', name: 'mcp__docs__edit' };
@@ -15,10 +15,10 @@ export const inheritedMcpNames = [
 interface RoleMcpCase {
   title: string;
   binding: 'none' | 'strict' | 'native';
-  picks?: RoleMcpToolRef[];
+  picks?: McpToolRef[];
   offered?: string[];
   servers?: string[];
-  problem?: RoleMcpToolProblemReason;
+  problem?: McpToolProblemReason;
   disabled?: boolean;
 }
 

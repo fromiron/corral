@@ -1,5 +1,4 @@
-import type { CorralDefinition } from '@corral/contracts';
-import type { RunProjection } from '@corral/core';
+import type { RunProjection, RunSnapshot } from '@corral/core';
 import { type RunTrace, type TraceCall, useAgentName } from '@corral/react';
 import { Button, cn, focusRing, fontWeights } from '@corral/react/components';
 import { ChevronRight, CircleAlert } from '@corral/react/icons';
@@ -7,12 +6,12 @@ import { type CSSProperties, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useTraceCallName, useTraceCallState } from './trace-call-text.ts';
 import { useSpanText } from './trace-clock.ts';
-import { traceRoleTones } from './trace-role.ts';
+import { traceColors } from './trace-colors.ts';
 
 export function TraceStepLedger({
   trace,
   projection,
-  definition,
+  snapshot,
   selectedExecution,
   selectedCall,
   onSelectExecution,
@@ -20,7 +19,7 @@ export function TraceStepLedger({
 }: {
   trace: RunTrace;
   projection: RunProjection;
-  definition: CorralDefinition;
+  snapshot: RunSnapshot;
   selectedExecution: string | undefined;
   selectedCall: TraceCall | null;
   onSelectExecution: (id: string) => void;
@@ -33,8 +32,8 @@ export function TraceStepLedger({
   const span = useSpanText();
   const callState = useTraceCallState();
   const nameCall = useTraceCallName();
-  const nameOf = useAgentName(definition);
-  const ink = traceRoleTones(definition);
+  const nameOf = useAgentName(snapshot);
+  const ink = traceColors(projection.executionOrder);
   const heading = useId();
   const waitName = {
     waiting_children: 'waitChildren',
@@ -65,15 +64,15 @@ export function TraceStepLedger({
       </h3>
       <ul>
         {trace.steps.map((step) => {
-          const name = nameOf(step.nodeId);
+          const name = nameOf(step.purpose, projection.executions[step.executionId]?.name);
           const chosen = selectedExecution === step.executionId;
           const open =
             expanded[step.executionId] ??
             (step.failedCalls > 0 || step.calls.some((call) => call.status === 'running'));
-          const round = step.iterationId ? projection.iterations[step.iterationId]?.no : null;
+          const round = projection.round;
           const failed = step.failedCalls > 0 || step.status === 'failed';
           const suffix = [
-            round ? run('round', { no: round }) : null,
+            round > 1 ? run('round', { no: round }) : null,
             step.attemptNo > 1 ? run('attempt', { no: step.attemptNo }) : null,
           ]
             .filter(Boolean)
@@ -82,7 +81,7 @@ export function TraceStepLedger({
             <li
               key={step.executionId}
               data-step-entry={step.executionId}
-              style={{ '--trace-ink': ink(step.nodeId) } as CSSProperties}
+              style={{ '--trace-ink': ink.get(step.executionId) } as CSSProperties}
             >
               <div className="trace-ledger-row" data-selected={chosen || undefined}>
                 <button

@@ -1,5 +1,5 @@
 import type { CorralServer } from '@corral/server';
-import { Gate, linearCorral } from '@corral/testkit';
+import { Gate, runRequest } from '@corral/testkit';
 import { expect, test } from './harness.ts';
 
 let answer = 'Original answer';
@@ -9,15 +9,12 @@ test.use({
 });
 
 function start(coordinator: CorralServer['coordinator'], id: string) {
-  const definition = linearCorral(['writer']);
-  definition.name = id;
-  definition.input.brief = id;
-  const { runId } = coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: id.replaceAll(' ', '_'),
-    definition,
-    mode: 'mock',
-  });
+  const { runId } = coordinator.startRun(
+    runRequest({
+      commandId: id.replaceAll(' ', '_'),
+      input: { brief: id, criteria: ['Compare the two answers.'] },
+    }),
+  );
   if (!runId) throw new Error('Fixture run did not start');
   return runId;
 }

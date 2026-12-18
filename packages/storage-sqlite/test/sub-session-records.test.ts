@@ -20,7 +20,6 @@ async function family() {
   const db = openDatabase(join(dir, 'corral.db'));
   const repository = new SqliteCorralRepository(db, {
     clock: new FakeClock(),
-    newCorralId: () => 'corral_new',
   });
   const make = async (title: string) => {
     const created = await repository.createSession({ projectId: 'default', title });

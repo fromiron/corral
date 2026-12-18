@@ -1,6 +1,6 @@
-import type { CorralDefinition, PermissionMode, RunEvent } from '@corral/contracts';
+import type { PermissionMode, RunEvent } from '@corral/contracts';
 import { type RunProjection, waitForProjection } from '@corral/core';
-import { linearCorral } from '@corral/testkit';
+import { agentConfig, runRequest } from '@corral/testkit';
 import {
   type Context,
   fauxAssistantMessage,
@@ -10,40 +10,26 @@ import {
 import { expect, it } from 'vitest';
 import { liveRuntime } from './harness.ts';
 
-// a role that answers with its final reply needs one request for a short answer.
-
 const terminal = (p: RunProjection) => ['succeeded', 'failed', 'cancelled'].includes(p.status);
-
-function definition(answer = true): CorralDefinition {
-  const corral = linearCorral(['assistant']);
-  corral.input = { ...corral.input, brief: '하이' };
-  corral.roles = corral.roles.map((role) => ({
-    ...role,
-    ...(answer ? { answer: 'final_reply' as const } : {}),
-    outputContract: 'text' as const,
-    allowedWorkTools: answer ? [] : ['write_artifact'],
-    allowedCollaborationTools: answer ? ['update_plan'] : ['submit_result'],
-  }));
-  return corral;
-}
 
 async function start(
   transport: ReturnType<typeof liveRuntime>['transport'],
-  answer = true,
   permissionMode?: PermissionMode,
 ) {
   const { runId, receipt } = await transport.startRun({
-    schemaVersion: '0.1',
+    ...runRequest({
+      main: agentConfig({ allowedCollaborationTools: ['update_plan'] }),
+      mode: 'live',
+      input: { brief: '하이', criteria: ['Respond.'] },
+    }),
     commandId: 'final_reply_start',
-    definition: definition(answer),
-    mode: 'live',
     ...(permissionMode ? { permissionMode } : {}),
   });
   if (!runId) throw new Error(JSON.stringify(receipt.error));
   return runId;
 }
 
-it('a final-reply role answers a short message with one request', async () => {
+it('answers a short message with one request and no submission tools', async () => {
   const contexts: Context[] = [];
   const { transport, credentialCalls } = liveRuntime([
     (context) => {
@@ -108,16 +94,9 @@ it('selects allowed tools per execution without losing the final reply or exposi
       return fauxAssistantMessage('Second reply.');
     },
   ]);
-  const def = definition();
-  const [assistant] = def.roles;
-  if (!assistant) throw new Error('Missing assistant');
-  assistant.allowedCollaborationTools = ['ask_user', 'update_plan', 'read_artifact'];
   const run = async (commandId: string) => {
     const { runId, receipt } = await transport.startRun({
-      schemaVersion: '0.1',
-      commandId,
-      definition: def,
-      mode: 'live',
+      ...runRequest({ commandId, mode: 'live' }),
     });
     if (!runId) throw new Error(JSON.stringify(receipt.error));
     return waitForProjection(transport, runId, terminal);
@@ -139,11 +118,15 @@ it('selects allowed tools per execution without losing the final reply or exposi
   expect(second.claimReportOffered).not.toBe(true);
 });
 
-it('an ordinary role still needs write_artifact and submit_result', async () => {
+it('publishes a plain answer without making the model call submission tools', async () => {
   const { transport } = liveRuntime([fauxAssistantMessage('Plain text only.')]);
-  const final = await waitForProjection(transport, await start(transport, false), terminal);
-  expect(final.status).toBe('failed');
-  expect(final.output).toBeNull();
+  const { runId } = await transport.startRun(runRequest({ mode: 'live' }));
+  if (!runId) throw new Error('Default request refused.');
+  const final = await waitForProjection(transport, runId, terminal);
+  expect(final.status).toBe('succeeded');
+  expect(await transport.getArtifactText(runId, final.output!.artifactVersionIds[0]!)).toBe(
+    'Plain text only.',
+  );
 });
 
 it.each([
@@ -179,7 +162,7 @@ it.each(['auto', 'ask', 'accept_edits', 'accept_checks', 'legacy'] as const)(
       fauxAssistantMessage(''),
     ]);
     const events: RunEvent[] = [];
-    const runId = await start(transport, true, mode);
+    const runId = await start(transport, mode);
     const unsubscribe = transport.subscribe(runId, 0, { onEvent: (event) => events.push(event) });
     try {
       const final = await waitForProjection(transport, runId, terminal);

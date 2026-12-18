@@ -290,7 +290,8 @@ it('says a finished run’s result in one line and reads no plan until the perso
             reviewFindings: [
               {
                 runId: 'run_2',
-                executionId: 'e',
+                attemptId: 'review',
+                artifactVersionId: 'answer',
                 round: 1,
                 text: 'Too long',
                 severity: 'required',
@@ -716,7 +717,8 @@ it('draws a line for a run without a folder when the conversation’s review nee
 const ended = (runId: string, sessionId: string, startedAt: string, more = {}): RunSummary => ({
   runId,
   status: 'succeeded',
-  corralId: 'team',
+  requestId: 'request_1',
+  round: 1,
   projectId: 'project',
   sessionId,
   startedAt,

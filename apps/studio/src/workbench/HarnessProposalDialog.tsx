@@ -24,6 +24,7 @@ import {
   type ProposalContext,
   type TargetChoice,
   targetChoices,
+  targetKey,
 } from './harnessProposal.ts';
 
 const FileDiff = lazy(() =>
@@ -50,7 +51,7 @@ export function useHarnessProposal(): {
   dialog: ReactNode;
 } {
   const t = useTranslations('Proposals');
-  const { automation, repository, workspaces, harnesses } = useServices();
+  const { transport, automation, repository, workspaces, harnesses } = useServices();
   const [open, setOpen] = useState(false);
   const [flow, setFlow] = useState<Flow | null>(null);
   const [busy, setBusy] = useState(false);
@@ -87,19 +88,22 @@ export function useHarnessProposal(): {
   };
   const choicesFor = async (context: ProposalContext) => {
     const session = await repository.getSession(context.sessionId).catch(() => null);
-    const [worktree, shared, entries] = await Promise.all([
+    const [worktree, shared, entries, books] = await Promise.all([
       workspaces?.worktree(context.sessionId).catch(() => null) ?? null,
       session && automation
         ? automation.sharedConfig(session.projectId).catch((): SharedConfigStatus | null => null)
         : null,
       harnesses?.entries().catch(() => []) ?? [],
+      session && context.source.kind === 'experience'
+        ? transport?.playbookCatalog?.(session.projectId, session.sessionId).catch(() => null)
+        : null,
     ]);
     const names = new Map(
       entries
         .filter((entry) => entry.kind === 'skill')
         .map((entry) => [`${entry.resourceHash}:${entry.entry}`, entry.name]),
     );
-    return targetChoices({
+    const choices = targetChoices({
       context,
       worktree: Boolean(worktree && !worktree.removedAt && !worktree.missing),
       shared,
@@ -108,13 +112,29 @@ export function useHarnessProposal(): {
       ),
       skillLabel: (ref) => names.get(`${ref.resourceHash}:${ref.entry}`) ?? null,
       labels: {
-        role: (role, crew) => t('targets.role', { role, crew }),
         skill: (skill) => t('targets.skill', { skill }),
         worktree: (path) => t('targets.worktree', { path }),
         noWorktree: t('noWorktree'),
-        shared: (target) => t('sharedTarget', { target }),
       },
     });
+    for (const file of books?.files ?? []) {
+      if (!file.trusted || file.target.scope === 'repository') continue;
+      const target = {
+        kind: 'playbook' as const,
+        location: file.target,
+        expected: file.version,
+        id: file.snapshot.id,
+      };
+      const name = file.snapshot.content.name;
+      choices.push({
+        target,
+        name,
+        key: targetKey(target),
+        label: t('playbookTarget', { name }),
+        disabled: null,
+      });
+    }
+    return choices;
   };
   const begin = (load: () => Promise<ProposalContext>) => {
     setOpen(true);
@@ -269,7 +289,7 @@ function ProposalDialog({
       ? target.path
       : target?.kind === 'skill'
         ? target.key.entry
-        : (target?.roleId ?? '');
+        : '';
   return (
     <Dialog
       open
@@ -289,7 +309,7 @@ function ProposalDialog({
                 ? t('experienceSource', { session: context.sessionId, run: context.source.runId })
                 : t('source', {
                     number: context.runNumber ?? context.source.runId,
-                    role: context.roleName,
+                    role: context.agentName,
                   })}
             </span>
             {context.verbatim ? (
@@ -441,9 +461,11 @@ function AppliedLine({ proposal, name }: { proposal: HarnessProposal; name: stri
     );
   return (
     <p role="status" className="text-body">
-      {target.kind === 'skill'
-        ? t('applied.skill', { skill: name })
-        : t('applied.crew', { revision: String(proposal.resultRevision ?? ''), crew: name })}
+      {target.kind === 'playbook'
+        ? t('appliedPlaybook', { name })
+        : target.kind === 'skill'
+          ? t('applied.skill', { skill: name })
+          : t('applied.worktree', { path: target.path })}
     </p>
   );
 }

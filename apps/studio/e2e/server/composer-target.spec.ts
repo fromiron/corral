@@ -2,7 +2,6 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { linearCorral } from '@corral/testkit';
 import {
   activityBar,
   closePanel,
@@ -521,16 +520,11 @@ test.describe('viewed and active execution', () => {
       const sessionPath = new URL(page.url()).pathname;
       await page.reload();
       await expect(confirm).toBeVisible();
+      await openPanelTab(page, 'Runs', { run: 1 });
+      await expect(panelTabNamed(page, 'Run #1')).toHaveAttribute('aria-selected', 'true');
       const base = corral.server.url;
       const { csrfToken } = await (await page.request.get(`${base}/api/v1/session`)).json();
       const session = await (await page.request.get(`${base}/api/v1${sessionPath}`)).json();
-      const headers = { origin: base, 'x-corral-csrf': csrfToken };
-      const saved = await page.request.post(`${base}/api/v1/corrals`, {
-        headers,
-        data: { definition: linearCorral(['writer']), projectId: session.projectId },
-      });
-      expect(saved.ok()).toBe(true);
-      const { record } = await saved.json();
       holdReply();
       const response = await page.request.post(`${base}/api/v1/runs`, {
         headers: { origin: base, 'x-corral-csrf': csrfToken },
@@ -538,8 +532,8 @@ test.describe('viewed and active execution', () => {
           schemaVersion: '0.1',
           commandId: 'replacement-run',
           sessionId: session.sessionId,
-          corralId: record.corralId,
-          definitionRevision: record.definitionRevision,
+          choice: { modelProfile: 'model-a' },
+          brief: 'Replacement request.',
           mode: 'mock',
         },
       });

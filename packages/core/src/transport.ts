@@ -1,18 +1,23 @@
 import type {
-  CorralDefinition,
   CreateRunRequest,
+  PlaybookRef,
   Receipt,
   RunCommand,
   RunEvent,
+  RunReadiness,
   SecretResponseSubmission,
   StartRunRequest,
   StreamFrame,
+  WorkCommand,
+  WorkRequest,
 } from '@corral/contracts';
 import type { Coordinator, StartRunResult } from './coordinator.ts';
+import type { SessionFiles } from './execution.ts';
 import type { RuntimeSnapshot } from './partial-output.ts';
 import { applyEvent, type RunProjection } from './projection.ts';
 import type { RunStats } from './run-stats.ts';
 import type { RunSnapshot, RunSummary, StoredConversationTurn } from './store/run-store.ts';
+import { createWorkStarter } from './work-start.ts';
 
 // The only way Studio talks to a runtime. HttpSseTransport and the
 // public demo implement the same contract.
@@ -25,25 +30,39 @@ export interface TransportHandlers {
   onFrame?(frame: StreamFrame): void;
 }
 
+export interface CancelStartRequest {
+  commandId: string;
+  sessionId: string;
+  cancelCommandId: string;
+}
+export interface CancelStartResult {
+  start: StartRunResult | null;
+  cancellation: Receipt | null;
+}
+
+type TransportSignal = typeof globalThis extends { AbortSignal: { prototype: infer Signal } }
+  ? Signal
+  : never;
+
 export interface RuntimeTransport {
-  startRun(request: StartRunRequest | CreateRunRequest): Promise<StartRunResult>;
+  startRun(request: CreateRunRequest, signal?: TransportSignal): Promise<StartRunResult>;
+  prepareRun(request: CreateRunRequest, signal?: TransportSignal): Promise<RunReadiness>;
+  cancelStart(request: CancelStartRequest): Promise<CancelStartResult>;
+  getWorkRequest(requestId: string): Promise<WorkRequest | null>;
+  controlWork(command: WorkCommand): Promise<Receipt>;
   sendCommand(command: RunCommand): Promise<Receipt>;
   sendSecretResponse?(runId: string, submission: SecretResponseSubmission): Promise<Receipt>;
   getReceipt(runId: string, commandId: string): Promise<Receipt | null>;
   getSnapshot(runId: string): Promise<RuntimeSnapshot>;
   getArtifactText(runId: string, artifactVersionId: string): Promise<string | null>;
-  /** A settled ordinary request/answer, separate from artifact body access. Optional for older transports. */
+  /** A settled ordinary request/answer, separate from artifact body access. */
   getConversationTurn?(runId: string): Promise<StoredConversationTurn | null>;
-  /** A settled meeting answer kept past artifact body release. Optional for older transports. */
+  /** A settled meeting answer kept past artifact body release. */
   getMeetingAnswer?(runId: string): Promise<string | null>;
   /** Newest first (run history). */
   listRuns(): Promise<RunSummary[]>;
-  /** The definition a run was started with (its snapshot), or null for an unknown run. */
-  getRunDefinition(runId: string): Promise<CorralDefinition | null>;
-  /** The saved revision the run started from, or null for an inline or unknown run. */
-  getRunSource?(runId: string): Promise<RunSnapshot['source']>;
-  /** Recent finished live runs of one saved revision, step by step (run stats). */
-  getRunStats(corralId: string, definitionRevision: number): Promise<RunStats>;
+  getRunSnapshot(runId: string): Promise<RunSnapshot | null>;
+  getRunStats(ref: PlaybookRef): Promise<RunStats>;
   /** Every committed event after `afterSeq`, once and in order, then live events. */
   subscribe(runId: string, afterSeq: number, handlers: TransportHandlers): () => void;
 }
@@ -52,12 +71,63 @@ export interface RuntimeTransport {
 export class InProcessTransport implements RuntimeTransport {
   private readonly coordinator: Coordinator;
 
-  constructor(coordinator: Coordinator) {
+  private readonly context: { workspace?: SessionFiles; webSearch?: boolean };
+  constructor(
+    coordinator: Coordinator,
+    context: { workspace?: SessionFiles; webSearch?: boolean } = {},
+  ) {
+    this.context = context;
     this.coordinator = coordinator;
   }
 
+  private starter(evaluation = false) {
+    return createWorkStarter({
+      webSearch: this.context.webSearch,
+      ...(this.context.workspace ? { fileTools: () => this.context.workspace! } : {}),
+      prepareModels: (profiles, mode) => this.coordinator.prepareModels(profiles, mode),
+      startRun: (request, _signal, models, options) =>
+        this.coordinator.startRun(
+          evaluation ? { ...request, evaluation: true } : request,
+          models,
+          options,
+        ),
+      previousStart: (commandId, requestHash, sessionId) =>
+        this.coordinator.startResult(commandId, requestHash, sessionId),
+    });
+  }
+
+  async startEvaluation(request: CreateRunRequest) {
+    return this.starter(true).start(request);
+  }
+
   async startRun(request: StartRunRequest | CreateRunRequest): Promise<StartRunResult> {
-    return this.coordinator.startRun(request);
+    return 'main' in request ? this.coordinator.startRun(request) : this.starter().start(request);
+  }
+
+  async prepareRun(request: CreateRunRequest) {
+    return this.starter().prepare(request);
+  }
+
+  async cancelStart(request: CancelStartRequest): Promise<CancelStartResult> {
+    const start = this.coordinator.cancelStart(request.commandId, request.sessionId);
+    const cancellation = start.runId
+      ? await this.sendCommand({
+          schemaVersion: '0.1',
+          commandId: request.cancelCommandId,
+          runId: start.runId,
+          type: 'cancel',
+          payload: { scope: { kind: 'run' }, reason: 'user' },
+        })
+      : null;
+    return { start, cancellation };
+  }
+
+  async getWorkRequest(requestId: string) {
+    return this.coordinator.getWorkRequest(requestId);
+  }
+
+  async controlWork(command: WorkCommand) {
+    return this.coordinator.controlWork(command);
   }
 
   async sendCommand(command: RunCommand): Promise<Receipt> {
@@ -88,16 +158,12 @@ export class InProcessTransport implements RuntimeTransport {
     return this.coordinator.listRuns();
   }
 
-  async getRunDefinition(runId: string): Promise<CorralDefinition | null> {
-    return this.coordinator.getRunSnapshot(runId)?.definition ?? null;
+  async getRunSnapshot(runId: string) {
+    return this.coordinator.getRunSnapshot(runId);
   }
 
-  async getRunSource(runId: string): Promise<RunSnapshot['source']> {
-    return this.coordinator.getRunSnapshot(runId)?.source ?? null;
-  }
-
-  async getRunStats(corralId: string, definitionRevision: number): Promise<RunStats> {
-    return this.coordinator.runStats(corralId, definitionRevision);
+  async getRunStats(ref: PlaybookRef) {
+    return this.coordinator.runStats(ref);
   }
 
   subscribe(runId: string, afterSeq: number, handlers: TransportHandlers): () => void {
@@ -113,7 +179,7 @@ export class InProcessTransport implements RuntimeTransport {
 
 /** Resolves with the first projection (snapshot, then live) that satisfies `predicate`. */
 export async function waitForProjection(
-  transport: RuntimeTransport,
+  transport: Pick<RuntimeTransport, 'getSnapshot' | 'subscribe'>,
   runId: string,
   predicate: (projection: RunProjection) => boolean,
 ): Promise<RunProjection> {

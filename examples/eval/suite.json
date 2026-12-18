@@ -12,12 +12,30 @@
   ],
   "variants": [
     {
-      "id": "single",
-      "corral": "single-agent.corral.json"
+      "id": "plain",
+      "choice": {
+        "modelProfile": "model-a"
+      }
     },
     {
-      "id": "team",
-      "corral": "research-team-headless.corral.json"
+      "id": "compare-evidence",
+      "choice": {
+        "modelProfile": "model-a"
+      },
+      "playbook": {
+        "kind": "draft",
+        "content": {
+          "version": 1,
+          "id": "compare-evidence",
+          "name": "Compare the evidence",
+          "instructions": "Compare the alternatives using concrete examples. Explain when the recommended choice changes. State any assumptions and identify what is still uncertain.",
+          "skills": [],
+          "checkIds": [],
+          "independentReview": false,
+          "userApproval": false,
+          "parallelInvestigation": false
+        }
+      }
     }
   ]
 }

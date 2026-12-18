@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import type { Schedule, ScheduledOccurrence } from '@corral/contracts';
+import { builtinPlaybooks, playbookRef } from '@corral/core';
 import type { ReactNode } from 'react';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -422,4 +423,38 @@ it('deletes only after the confirmation names the schedule', async () => {
     }),
   );
   await vi.waitFor(() => expect(view.container.textContent).toContain(words.empty));
+});
+
+it('keeps the exact playbook version only when explicitly selected', async () => {
+  const view = await shown();
+  await vi.waitFor(() => expect(view.container.textContent).toContain(words.empty));
+  await view.press(words.new);
+  const dialog = await vi.waitFor(() =>
+    must(document.querySelector<HTMLElement>('[role="dialog"]')),
+  );
+  await view.type(must(dialog.querySelector('input')), 'Morning checks');
+  await view.type(must(dialog.querySelector('textarea')), 'Inspect the regression');
+  const selector = must(
+    dialog.querySelector<HTMLElement>(
+      `button[role="combobox"][aria-label="${messages.Playbooks.title}"]`,
+    ),
+  );
+  expect(selector.textContent).toContain(messages.Playbooks.none);
+  await act(async () => selector.click());
+  const option = await vi.waitFor(() =>
+    must(
+      [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((item) =>
+        item.textContent?.includes(messages.Playbooks.names['fix-bug']),
+      ),
+    ),
+  );
+  await act(async () => option.click());
+  const ref = playbookRef(builtinPlaybooks()[0]!);
+  expect(dialog.textContent).toContain(ref.hash.slice(0, 8));
+  await view.press(words.create, dialog);
+  await vi.waitFor(() =>
+    expect(view.server.calls.find((c) => c.method === 'POST')?.body).toMatchObject({
+      request: { playbook: { kind: 'saved', ref } },
+    }),
+  );
 });

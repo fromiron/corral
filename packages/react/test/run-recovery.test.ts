@@ -1,6 +1,6 @@
 import { QuestionTextAttachment, type Receipt, type RunCommand } from '@corral/contracts';
 import { createTextAttachment, emptyProjection } from '@corral/core';
-import { linearCorral } from '@corral/testkit';
+import { runSnapshot } from '@corral/testkit';
 import { expect, it, vi } from 'vitest';
 import { createRunRecovery } from '../src/run/recovery.ts';
 import { createRunSession } from '../src/run/session.ts';
@@ -36,7 +36,7 @@ it('reopening recovers the authoritative receipt without resending a lost comman
   const transport = {
     sendCommand,
     getReceipt: vi.fn(async () => committed),
-    getRunDefinition: async () => linearCorral(['writer']),
+    getRunSnapshot: async () => runSnapshot(),
     subscribe: vi.fn(() => () => {}),
   };
   const first = createRunSession(transport as never, () => 'cmd_lost', journal);
@@ -67,7 +67,7 @@ it('reads a lost attachment answer receipt after reload using only a journal dig
   const transport = {
     sendCommand,
     getReceipt: vi.fn(async () => committed),
-    getRunDefinition: async () => linearCorral(['writer']),
+    getRunSnapshot: async () => runSnapshot(),
     subscribe: () => () => {},
   };
   const first = createRunSession(
@@ -127,7 +127,7 @@ it('an unreceived command waits for explicit retry with the same ID and excludes
       return receipt(command);
     }),
     getReceipt: vi.fn(async () => null),
-    getRunDefinition: async () => linearCorral(['writer']),
+    getRunSnapshot: async () => runSnapshot(),
     subscribe: () => () => {},
   };
   const first = createRunSession(
@@ -187,7 +187,7 @@ it('remembers what each command it sent or recovered was, by its ID, for its rec
   const transport = {
     sendCommand,
     getReceipt: vi.fn(async () => null),
-    getRunDefinition: async () => linearCorral(['writer']),
+    getRunSnapshot: async () => runSnapshot(),
     subscribe: vi.fn(() => () => {}),
   };
   let next = 0;

@@ -1,8 +1,10 @@
 {
-  "targetArtifactVersionId": "artifact_draft_v2",
+  "attemptId": "attempt_pass",
+  "artifactVersionId": "artifact_draft_v2",
   "criteriaVersionId": "criteria_02",
   "verdict": "pass",
-  "issues": [],
+  "summary": "출처와 수치를 확인했습니다.",
+  "findings": [],
   "evidenceRefs": [
     "source_01",
     "source_02"

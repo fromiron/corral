@@ -14,18 +14,13 @@ type SearchLabels = {
 };
 
 // Shared user-facing steps: start a chat directly, or explicitly choose a saved Corral.
-// The team for the next turn is chosen from the composer's team chip. Teams and templates live
-// in the library (/library/teams, /library/templates).
 
 /**
  * Opens a library view from the sidebar's Library link. The link keeps the app loaded, as a
  * person moving around does (a browser demo's runs and its `?delay` last until a reload); a
  * window without the sidebar loads the view's address instead.
  */
-export async function openLibrary(
-  page: Page,
-  view: 'Teams' | 'Agents' | 'Templates' | 'Resources',
-) {
+export async function openLibrary(page: Page, view: 'Playbooks' | 'Resources' | 'Skills') {
   const link = page.getByTestId('app-sidebar').getByRole('link', { name: 'Library', exact: true });
   const opener = page.getByRole('button', { name: 'Show the sidebar', exact: true });
   await expect(link.or(opener).first()).toBeVisible({ timeout: 20_000 });
@@ -33,97 +28,9 @@ export async function openLibrary(
   else await page.goto(new URL(`/library/${view.toLowerCase()}`, page.url()).href);
   const tab = page
     .getByRole('tablist', { name: 'Library views', exact: true })
-    // The Teams tab carries the number of saved teams.
-    .getByRole('tab', { name: view === 'Teams' ? /^Crews( \d+)?$/ : view, exact: true });
+    .getByRole('tab', { name: view, exact: true });
   if ((await tab.getAttribute('aria-selected')) !== 'true') await tab.click();
   await expect(tab).toHaveAttribute('aria-selected', 'true');
-}
-
-/** Opens the library's Teams view: for the named project, else the project opened last. */
-export async function openLibraryTeams(page: Page, projectName?: string) {
-  await openLibrary(page, 'Teams');
-  if (!projectName) return;
-  // The project filter shows once the library knows there is more than one project.
-  const filter = page.getByRole('combobox', { name: 'Project', exact: true });
-  const loaded = page.getByRole('main').getByRole('link', { name: 'New Crew', exact: true });
-  await expect(filter.or(loaded).first()).toBeVisible();
-  if (!(await filter.isVisible())) return;
-  if ((await filter.innerText()).includes(projectName)) return;
-  await filter.click();
-  await page.getByRole('option', { name: projectName, exact: true }).click();
-  await expect(filter).toContainText(projectName);
-}
-
-/** First Save replaces the unsaved address; the returned editor owns a real team. */
-export async function saveNewTeam(page: Page) {
-  await expect(page).toHaveURL(/\/corrals\/new\/edit\?/);
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(page).toHaveURL(/\/corrals\/(?!new\/)[^/?#]+\/edit$/);
-}
-
-/** Close the initially open assistant to edit the new team by hand, even in a narrow sheet. */
-export const collapseTeamAssistant = (page: Page) =>
-  page.getByRole('button', { name: en.TeamAssistant.collapse, exact: true }).click();
-
-/** In the Teams view: save a team with a request and criterion, but no graph nodes. */
-export async function newTeam(page: Page) {
-  await page.getByRole('main').getByRole('link', { name: 'New Crew', exact: true }).click();
-  await collapseTeamAssistant(page);
-  await page
-    .getByRole('list', { name: en.Editor.composition, exact: true })
-    .getByRole('button', { name: /^Request\b/ })
-    .click();
-  const settings = editorSettings(page);
-  await settings
-    .getByRole('textbox', { name: 'Request', exact: true })
-    .fill('Compare two options using primary sources.');
-  await settings
-    .getByRole('textbox', { name: /^Completion criteria/ })
-    .fill('Say which inputs were used.');
-  await saveNewTeam(page);
-  await expect(page.getByRole('tab', { name: en.Editor.composition, exact: true })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
-}
-
-/** The library's saved teams of the chosen project: the table's rows, each with its team. */
-export const savedTeams = (page: Page) =>
-  page
-    .getByRole('table', { name: 'Saved Crews', exact: true })
-    .getByRole('row')
-    .filter({ has: page.getByRole('button') });
-
-/** In the library's Teams view: chooses a saved team, opening its details beside the list. */
-export async function chooseTeam(page: Page, name: string) {
-  await page
-    .getByRole('table', { name: 'Saved Crews', exact: true })
-    .getByRole('button', { name, exact: true })
-    .click();
-  const detail = page.getByRole('region', { name: 'Crew details', exact: true });
-  await expect(detail.getByRole('heading', { name, exact: true })).toBeVisible();
-  return detail;
-}
-
-/** Save the named library template as a team and stay in its editor. */
-export async function saveTemplateCopy(page: Page, name = 'Single agent') {
-  await openLibrary(page, 'Templates');
-  await page.getByRole('link', { name: `Edit a copy of ${name}`, exact: true }).click();
-  await saveNewTeam(page);
-}
-
-/** From a project page: makes a Corral from a template and comes back to the project. */
-export async function teamFromTemplate(page: Page, name = 'Single agent') {
-  // `/` redirects to the project in the app; the project page is where this comes back to.
-  await expect(page.getByRole('button', { name: 'New conversation', exact: true })).toBeVisible({
-    timeout: 20_000,
-  });
-  const home = page.url();
-  await saveTemplateCopy(page, name);
-  // Back through the library to the project, as a person would.
-  for (let step = 0; step < 4 && page.url() !== home; step++) await page.goBack();
-  await expect(page).toHaveURL(home);
-  await expect(page.getByRole('button', { name: 'New conversation', exact: true })).toBeVisible();
 }
 
 /**
@@ -312,7 +219,7 @@ export async function editModels(page: Page) {
 }
 
 /**
- * Chooses a model in a form's model field (a team role, a meeting participant, a run override,
+ * Chooses a model in a form's model field (a meeting participant,
  * the Markdown agent import): the field opens the searchable list of models, whose search takes
  * the focus, and the option is picked by its name (the model's name, then the profile's when it
  * differs, then Image input when that is confirmed). Returns once the list has closed.
@@ -341,41 +248,37 @@ export async function closeSettings(page: Page) {
 }
 
 /**
- * On a project page: opens the dialog that sets a new conversation's name, purpose and team
+ * On a project page: opens the dialog that sets a new conversation's name, purpose and criteria
  * before it starts (the header's New conversation menu), and returns it.
  */
 export async function openConversationDetails(page: Page) {
   await page.getByRole('button', { name: 'More ways to start a conversation' }).click();
-  await page.getByRole('menuitem', { name: /^Set name, purpose and Crew first/ }).click();
+  await page.getByRole('menuitem', { name: /^Set name, purpose and criteria first/ }).click();
   const dialog = page.getByRole('dialog', { name: 'New conversation', exact: true });
   await expect(dialog).toBeVisible();
   return dialog;
 }
 
-/** On a project page: starts a session with this purpose and its first team. */
+/** On a project page: starts a session with this purpose. */
 export async function startSession(page: Page, purpose: string) {
   await openConversationDetails(page);
   await page.getByRole('textbox', { name: 'Purpose' }).fill(purpose);
-  // without a choice a session starts in auto mode; this helper keeps the first team.
-  await page.getByRole('combobox', { name: 'Crew', exact: true }).click();
-  await page.getByRole('option').nth(1).click();
   await page.getByRole('button', { name: 'Start chat' }).click();
   await expect(page).toHaveURL(/\/sessions\/session_/);
+}
+
+export async function selectPlaybook(page: Page, name: string) {
+  const request = page.getByRole('region', { name: 'Request', exact: true });
+  await request.getByRole('button', { name: 'Attachments', exact: true }).click();
+  await page.getByRole('menuitem', { name: /Playbooks/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Playbooks' });
+  await dialog.getByRole('button', { name: new RegExp(`^${name}`) }).click();
+  await expect(page.getByTestId('playbook-selection')).toContainText(name);
 }
 
 /** The mounted request box; hidden views are included for draft-preservation assertions. */
 export const requestBox = (page: Page) =>
   page.getByRole('combobox', { name: 'Request', exact: true, includeHidden: true });
-
-/** Chooses the team for the next turn from the composer's team chip. */
-export async function selectSessionTeam(page: Page, name: string) {
-  const picker = page
-    .getByRole('region', { name: 'Request', exact: true })
-    .getByRole('combobox', { name: 'Crew', exact: true });
-  await picker.click();
-  await page.getByRole('option', { name: new RegExp(`^${name}`) }).click();
-  await expect(picker).toContainText(name);
-}
 
 /** Runs a `/` command from the request box, keeping nothing else typed. */
 export async function slash(page: Page, command: string) {
@@ -710,7 +613,7 @@ export const activityLine = (page: Page) =>
 /** The session's run is going: the activity bar speaks of a live run. */
 export const runGoing = (page: Page) => page.locator('[data-testid="activity-bar"][data-live]');
 
-/** Opens the activity bar's panel, where the roles, the Todo and the run controls are. */
+/** Opens the activity bar's panel, where the agents, the Todo and the run controls are. */
 export async function openActivity(page: Page) {
   const toggle = activityBar(page).locator('[data-activity-toggle]');
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
@@ -727,7 +630,7 @@ export const runControls = (page: Page) =>
 // The same Stop control stays in the panel header, whether or not the request box has a draft.
 export const sendPlaceStop = (page: Page) => page.getByTestId('composer-stop');
 
-/** Stop asks first only for a Crew flow; when it asks, confirm it. */
+/** Stop asks first for concurrent work; when it asks, confirm it. */
 export async function stopRun(page: Page) {
   await sendPlaceStop(page).click();
   const asked = await stopConfirmation(page)
@@ -776,112 +679,6 @@ export async function earlierRequests(page: Page, sessionId: string, count: numb
 /** The newest turn's run has succeeded and nothing runs: the activity bar's idle summary. */
 export function lastRunSucceeded(page: Page) {
   return page.locator('[data-testid="activity-bar"][data-run="succeeded"]:not([data-live])');
-}
-
-/** Canvas tasks choose the graph explicitly, independently of a team's remembered view. */
-export async function openFlowGraph(page: Page) {
-  const tab = page.getByRole('tab', { name: en.Editor.graph, exact: true });
-  if ((await tab.getAttribute('aria-selected')) !== 'true') await tab.click();
-}
-
-/** The team editor's canvas and one of its steps. */
-export const teamCanvas = (page: Page) => page.locator('[data-team-canvas]');
-export const teamNode = (page: Page, nodeId: string) =>
-  teamCanvas(page).locator(`[data-node="${nodeId}"]`).first();
-/** The editor's settings sheet for the selection or the team. */
-export const editorSettings = (page: Page) => page.getByRole('complementary', { name: 'Settings' });
-
-/** Reveals a selected agent's model, permissions, execution policy and call links. */
-export async function openSeatAdvanced(page: Page) {
-  const advanced = editorSettings(page).getByRole('button', {
-    name: en.Inspector.advanced,
-    exact: true,
-  });
-  if ((await advanced.getAttribute('aria-expanded')) !== 'true') await advanced.click();
-}
-
-/** Add an ordinary seat; when adding at an Output, specify the placement choice explicitly. */
-export async function addCustomAgent(page: Page, name = 'Agent 1', atOutput?: 'unconnected') {
-  await page.getByRole('button', { name: 'Add Agent', exact: true }).click();
-  const dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', { name: 'Create your own' }).click();
-  await dialog.getByLabel('Name', { exact: true }).fill(name);
-  await dialog
-    .getByLabel('Task', { exact: true })
-    .fill('Review the request and submit the result.');
-  await dialog.getByRole('button', { name: 'Add agent', exact: true }).click();
-  if (atOutput === 'unconnected') {
-    await page
-      .getByRole('dialog', { name: en.TeamEditor.placement.chooseTitle })
-      .getByRole('button', { name: en.TeamEditor.placement.standalone, exact: true })
-      .click();
-  }
-}
-
-/** The first agent in an empty team brings its connected final result. */
-export async function addAgentAndOutput(page: Page) {
-  await openFlowGraph(page);
-  await addCustomAgent(page);
-  await expect(teamCanvas(page).locator('[data-edge]')).toHaveCount(1);
-  await expect(page.getByRole('button', { name: 'No problems', exact: true })).toBeVisible();
-}
-
-/** Renames the team in its settings sheet. */
-export async function renameTeam(page: Page, name: string) {
-  const settings = editorSettings(page);
-  if (!(await settings.getByRole('heading', { name: 'Team settings' }).isVisible()))
-    await page.getByRole('button', { name: 'Team settings', exact: true }).click();
-  await settings.getByRole('textbox', { name: 'Name', exact: true }).fill(name);
-}
-
-/**
- * The team editor after a save, as its head says it: Save is disabled, the screen-reader status
- * reads Saved, and no Unsaved changes mark shows; with `version`, the head names that version.
- */
-export async function expectTeamSaved(page: Page, version?: number) {
-  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
-  await expect(page.getByText('Saved', { exact: true })).toBeAttached();
-  await expect(page.getByText('Unsaved changes', { exact: true })).toHaveCount(0);
-  if (version !== undefined)
-    await expect(page.getByTestId('revisions')).toHaveText(`Version ${version}`);
-}
-
-/** Opens the editor's preparation panel without starting or changing a run. */
-export async function openTestRun(page: Page) {
-  const options = page.getByRole('button', { name: 'Run options', exact: true });
-  await expect(options).toBeVisible({ timeout: 20_000 });
-  const panel = page.getByRole('complementary', { name: 'Test run' });
-  if (!(await panel.isVisible())) {
-    await options.click();
-    await page.getByRole('menuitem', { name: 'Prepare a run', exact: true }).click();
-  }
-  await expect(panel).toBeVisible();
-  return panel;
-}
-
-/** Starts a mock test with one press (saving the draft first in server mode). */
-export async function startTestRun(page: Page) {
-  const start = page.getByRole('button', { name: /^(Mock test|Save and mock test)$/ });
-  await expect(start).toBeVisible({ timeout: 20_000 });
-  await start.click();
-  const panel = page.getByRole('complementary', { name: 'Test run' });
-  await expect(panel).toBeVisible();
-  return panel;
-}
-
-/**
- * Browser studio: imports `definition` in the library's Teams view, as a person imports a
- * .corral.json file, and opens it in the editor. `delay` paces the simulated replies of this
- * page load.
- */
-export async function importTeam(page: Page, definition: unknown, delay?: number) {
-  await page.goto(delay === undefined ? '/library/teams' : `/library/teams?delay=${delay}`);
-  await page.locator('input[type=file]').setInputFiles({
-    name: 'team.corral.json',
-    mimeType: 'application/json',
-    buffer: Buffer.from(JSON.stringify(definition)),
-  });
-  await expect(page).toHaveURL(/\/corrals\/[^/]+\/edit$/);
 }
 
 // Playwright's own dispatchEvent crashes Firefox on Studio's text fields; the same event built in the page does not.

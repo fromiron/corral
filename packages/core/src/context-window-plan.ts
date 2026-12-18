@@ -157,13 +157,12 @@ export function prepareSessionWindow(
   if (
     !input.sessionId ||
     input.mode !== 'live' ||
-    input.role.externalAgentId ||
-    input.assignment.kind !== 'scheduled' ||
+    input.agent.externalAgentId ||
+    input.purpose !== 'main' ||
     input.item ||
     input.resumeContext ||
     input.meeting ||
-    (!input.conversation &&
-      (snapshot.providerHandoff || snapshot.continuationTarget?.nodeId !== input.nodeId))
+    (!input.conversation && (snapshot.providerHandoff || !snapshot.continuationTarget))
   )
     return;
   const references = snapshot.requestReferences ?? [];
@@ -192,8 +191,7 @@ export function prepareSessionWindow(
       utf8ToBytes(
         canonicalJson([
           input.sessionId,
-          input.nodeId,
-          input.role.id,
+          input.purpose,
           input.model,
           input.harness?.snapshotHash ?? null,
         ]),
@@ -262,7 +260,7 @@ export function prepareSessionWindow(
   );
   const requestTokens = input.inputs.reduce((n, item) => n + contextTextTokens(item.text), 0);
   const budget = planContextWindow(input.model, {
-    fixed: contextTextTokens(input.role.prompt) + Math.max(0, requestTokens - repositoryTokens),
+    fixed: contextTextTokens(input.agent.prompt) + Math.max(0, requestTokens - repositoryTokens),
     ledger: ledgerTokens,
     repository: repositoryTokens,
   });

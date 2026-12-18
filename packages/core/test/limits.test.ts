@@ -207,24 +207,4 @@ describe('waits and finite run limits', () => {
     progress = applyProgressEvent(progress, event('model.finished', { modelCallId: 'whole' }), p);
     expect(progress.turns).toBe(1);
   });
-
-  it('rewording the same unmet review criterion does not claim progress', () => {
-    const p = emptyProjection('run');
-    const review = (reason: string) =>
-      event('review.recorded', {
-        criteriaVersionId: 'criteria_1',
-        verdict: 'revise',
-        issues: [{ criterionId: 'sources', severity: 'required', reason, evidenceRefs: [] }],
-      });
-    let progress = applyProgressEvent(emptyProgress(), review('Missing source'), p);
-    progress = applyProgressEvent(progress, event('model.finished', { modelCallId: 'call' }), p);
-    progress = applyProgressEvent(progress, review('Need a source'), p);
-    expect(progress.turns).toBe(1);
-    progress = applyProgressEvent(
-      progress,
-      event('review.recorded', { criteriaVersionId: 'criteria_1', verdict: 'pass', issues: [] }),
-      p,
-    );
-    expect(progress.turns).toBe(0);
-  });
 });

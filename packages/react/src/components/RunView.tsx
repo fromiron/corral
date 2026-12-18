@@ -1,38 +1,18 @@
-import { type CorralDefinition, TERMINAL_EXECUTION_STATUSES } from '@corral/contracts';
-import { isSessionAdvisor, type RunProjection } from '@corral/core';
-import {
-  type ComponentProps,
-  type ReactNode,
-  type Ref,
-  useCallback,
-  useEffect,
-  useId,
-  useImperativeHandle,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
-import { flushSync } from 'react-dom';
+import { TERMINAL_EXECUTION_STATUSES } from '@corral/contracts';
+import type { RunProjection } from '@corral/core';
+import { type ReactNode, useId, useLayoutEffect, useMemo, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import { useIcon } from '../lib/icon-context.tsx';
 import { useAgentName } from '../run/advisor.ts';
 import type { ModelPrices } from '../run/cost.ts';
 import { useRunDisplay, useRunDisplayPast } from '../run/display.tsx';
-import {
-  runFlowExecutionIterationId,
-  runFlowExecutionLoopId,
-  selectRunFlowIterations,
-} from '../run/flow.ts';
 import { executionHandoffs } from '../run/handoffs.ts';
 import { executionIntervals } from '../run/history.ts';
+import { usePlaybookName } from '../run/playbook-name.ts';
 import { executionWatching } from '../run/presence.ts';
 import { executionAwaits, projectionPresence } from '../run/projectionPresence.ts';
-import type { RunSessionStore, StreamText } from '../run/session.ts';
-import { selectTeamRecord } from '../run/teamRecord.ts';
+import type { RunSessionStore } from '../run/session.ts';
 import { requestOpen } from '../run/transcript.ts';
-import { AdviceReviewRecord } from './AdviceReviewRecord.tsx';
 import { executionAgentStatus, runAgentStatus } from './agentStatus.ts';
 import { FailureNotice } from './FailureNotice.tsx';
 import { HarnessDetails } from './HarnessDetails.tsx';
@@ -41,18 +21,16 @@ import {
   AgentTree,
   type AgentTreeLabels,
   type AgentTreeNode,
-  Badge,
   Button,
   cn,
   fontWeights,
   formatClock,
-  Select,
 } from './index.ts';
 import { PresenceBadge, usePresenceWord } from './PresenceBadge.tsx';
 import { QuestionsPanel } from './QuestionsPanel.tsx';
 import { ReasoningSummary } from './ReasoningSummary.tsx';
 import { RunActions } from './RunActions.tsx';
-import { EventText, LoopEscalationText, RunReason } from './RunText.tsx';
+import { RunReason } from './RunText.tsx';
 import { SafeMarkdown } from './SafeMarkdown.tsx';
 import { TermHint } from './TermHint.tsx';
 import { RunPermission, useToolName } from './ToolBasis.tsx';
@@ -66,7 +44,6 @@ export function RunView({
   onStartFrom,
   prices,
   skillLabel,
-  readTeam,
 }: {
   session: RunSessionStore;
   onSteer: (executionId: string) => void;
@@ -75,46 +52,15 @@ export function RunView({
   /** List prices for the cost estimate. */
   prices?: ModelPrices | undefined;
   skillLabel?: Parameters<typeof HarnessDetails>[0]['skillLabel'];
-  /** Reads the authored revision pinned to this run, not today's team definition. */
-  readTeam?: ((runId: string) => Promise<CorralDefinition | null>) | undefined;
 }) {
   const t = useTranslations('Run');
   const projection = useRunDisplay(session, (s) => s.projection);
-  const definition = useStore(session, (s) => s.definition);
-  const nameOf = useAgentName(definition);
+  const snapshot = useStore(session, (s) => s.snapshot);
+  const nameOf = useAgentName(snapshot);
   const events = useRunDisplay(session, (s) => s.events);
-  const runId = projection?.runId;
-  const startDefinition = useStore(session, (s) => (s.runId === runId ? s.startDefinition : null));
-  const [saved, setSaved] = useState<{ runId: string; definition: CorralDefinition | null } | null>(
-    null,
-  );
-  useEffect(() => {
-    if (!runId || !readTeam) return;
-    let current = true;
-    void readTeam(runId).then(
-      (definition) => {
-        if (current) setSaved({ runId, definition });
-      },
-      () => {
-        if (current) setSaved({ runId, definition: null });
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [runId, readTeam]);
-  const team =
-    readTeam && runId && saved?.runId !== runId
-      ? null
-      : ((saved?.runId === runId ? saved?.definition : null) ?? startDefinition ?? null);
-  const record = useMemo(
-    () => selectTeamRecord(projection, team, events, definition),
-    [projection, team, events, definition],
-  );
   const questionsId = useId();
-  const inspectRound = useRef<OpenRound>(null);
   const startError = useStore(session, (s) => s.startError);
-  const definitionError = useStore(session, (s) => s.definitionError);
+  const snapshotError = useStore(session, (s) => s.snapshotError);
   const streamError = useStore(session, (s) => s.streamError);
   const simulatedHarness = useRunDisplay(session, (s) =>
     s.events.some((event) => event.type === 'harness.simulated'),
@@ -127,9 +73,9 @@ export function RunView({
           {t('rejected', { message: startError.message })}
         </p>
       ) : null}
-      {definitionError ? (
+      {snapshotError ? (
         <p role="alert" className="text-caption text-warning">
-          {t('definitionUnavailable')}{' '}
+          {t('snapshotUnavailable')}{' '}
           <Button
             type="button"
             variant="ghost"
@@ -138,7 +84,7 @@ export function RunView({
               if (runId) void session.getState().open(runId);
             }}
           >
-            {t('retryDefinition')}
+            {t('retrySnapshot')}
           </Button>
         </p>
       ) : null}
@@ -170,24 +116,7 @@ export function RunView({
             </p>
           ) : null}
           <RunPermission events={events} className="text-caption" />
-          {record ? (
-            <AdviceReviewRecord
-              record={record}
-              questionsId={onOpenArtifact ? questionsId : null}
-              onRound={(loopId, iterationId) => inspectRound.current?.(loopId, iterationId)}
-              onOpenArtifact={onOpenArtifact}
-              events={events}
-              describe={(event) => (
-                <EventText
-                  event={event}
-                  labelOf={(id) => nameOf(projection.executions[id ?? '']?.nodeId ?? id ?? '')}
-                  nodeLabel={nameOf}
-                  context={{ directiveOrigin: (id) => projection.directives[id]?.origin }}
-                />
-              )}
-            />
-          ) : null}
-          <ExecutionTree session={session} onSteer={onSteer} steers inspectRound={inspectRound} />
+          <ExecutionTree session={session} onSteer={onSteer} steers />
           {onOpenArtifact && Object.keys(projection.questions).length ? (
             <div id={questionsId} tabIndex={-1}>
               <QuestionsPanel session={session} onOpenArtifact={onOpenArtifact} />
@@ -220,8 +149,8 @@ export function RunOutput({
 }) {
   const t = useTranslations('Run');
   const tr = useTranslations('Results');
-  const definition = useStore(session, (s) => s.definition);
-  const nameOf = useAgentName(definition);
+  const snapshot = useStore(session, (s) => s.snapshot);
+  const nameOf = useAgentName(snapshot);
   const projection = useRunDisplay(session, (s) => s.projection);
   const finals = (projection?.output?.artifactVersionIds ?? []).flatMap(
     (id) => projection?.artifacts[id] ?? [],
@@ -254,16 +183,14 @@ export function RunOutput({
           ) : null}
           {finals.map((artifact) => {
             const label = tr('itemName', { name: artifact.name, version: artifact.version });
-            const nodeId =
-              projection?.executions[artifact.authorExecutionId]?.nodeId ??
-              projection?.forkedFrom?.carried.find((step) =>
-                step.artifactVersionIds.includes(artifact.artifactVersionId),
-              )?.nodeId;
+            const author = projection?.executions[artifact.authorExecutionId];
             return (
               <div key={artifact.artifactVersionId} className="flex flex-wrap items-center gap-1">
                 <span>
                   {tr('submittedBy', {
-                    author: nodeId ? nameOf(nodeId) : artifact.authorExecutionId,
+                    author: author
+                      ? nameOf(author.purpose, author.name)
+                      : artifact.authorExecutionId,
                   })}
                 </span>
                 <Button
@@ -330,74 +257,6 @@ function providerMark(provider: string | null | undefined): AgentMark | undefine
   return undefined;
 }
 
-/** The Loop rounds being inspected, shared by every view of one work flow. */
-export type RoundInspection = {
-  /** Inspected round per Loop node id; a Loop not listed follows its latest round. */
-  selected: Readonly<Record<string, string>>;
-  /** Inspects a round of a Loop, or follows its latest round again with `null`. */
-  choose: (loopId: string, iterationId: string | null) => void;
-};
-
-/**
- * A newly selected execution reveals its round once; a round chosen afterwards stays through new
- * events until another execution is selected, and nothing carries over to another Run.
- */
-export function useRoundInspection(
-  projection: RunProjection | null | undefined,
-  selectedExecutionId: string | null,
-): RoundInspection {
-  const [inspected, setInspected] = useState<{
-    runId: string | null;
-    rounds: Record<string, { iterationId: string | null; selectedExecutionId: string | null }>;
-  }>({ runId: null, rounds: {} });
-  const selectedScope =
-    projection && selectedExecutionId
-      ? runFlowExecutionIterationId(projection, selectedExecutionId)
-      : null;
-  const selectedLoop = selectedScope ? projection?.iterations[selectedScope]?.loopNodeId : null;
-  const runId = projection?.runId ?? null;
-  useEffect(() => {
-    if (!runId || !selectedScope || !selectedLoop) return;
-    setInspected((previous) => ({
-      runId,
-      rounds: {
-        ...(previous.runId === runId ? previous.rounds : {}),
-        [selectedLoop]: { iterationId: selectedScope, selectedExecutionId },
-      },
-    }));
-  }, [runId, selectedScope, selectedLoop, selectedExecutionId]);
-  const selected = useMemo(() => {
-    const rounds: Record<string, string> = {};
-    const manual = inspected.runId === runId ? inspected.rounds : {};
-    for (const [loopId, choice] of Object.entries(manual))
-      if (choice.iterationId) rounds[loopId] = choice.iterationId;
-    if (
-      selectedScope &&
-      selectedLoop &&
-      manual[selectedLoop]?.selectedExecutionId !== selectedExecutionId
-    )
-      rounds[selectedLoop] = selectedScope;
-    return rounds;
-  }, [inspected, runId, selectedScope, selectedLoop, selectedExecutionId]);
-  const choose = useCallback(
-    (loopId: string, iterationId: string | null) =>
-      setInspected((previous) => ({
-        runId,
-        rounds: {
-          ...(previous.runId === runId ? previous.rounds : {}),
-          [loopId]: { iterationId, selectedExecutionId },
-        },
-      })),
-    [runId, selectedExecutionId],
-  );
-  return { selected, choose };
-}
-
-/**
- * The execution tree as the kit's card tree: the run at the root, each execution under the one
- * that started it. Each Loop has one group with only its inspected round's execution cards.
- * Round inspection never changes the current projection or the selected command target.
- */
 export function ExecutionTree({
   session,
   onSteer,
@@ -405,10 +264,8 @@ export function ExecutionTree({
   compact = false,
   wideCards = false,
   now,
-  rounds,
   titled = true,
   steers = false,
-  inspectRound,
 }: {
   session: RunSessionStore;
   onSteer: (executionId: string) => void;
@@ -424,28 +281,19 @@ export function ExecutionTree({
   titled?: boolean;
   /** Cards widen to the room their branches have, for a tree that owns a wide view. */
   wideCards?: boolean;
-  /** The inspected rounds when other views of the work flow share them; otherwise its own. */
-  rounds?: RoundInspection;
-  /** Opens a recorded round without changing the execution the person can steer. */
-  inspectRound?: Ref<OpenRound>;
   /** Fixed clock for a past view, ms. Omitted, open spans run to the present. */
   now?: number;
 }) {
   const t = useTranslations('Run');
   const tree = useTranslations('Run.tree');
-  const loopText = useTranslations('RunLoop');
-  const outcomeText = useTranslations('Canvas.nodeStatus.loopOutcome');
-  const LoopIcon = useIcon('rotate-ccw');
+  const playbookName = usePlaybookName();
   const status = usePresenceWord();
   const presenceText = useTranslations('Presence');
-  const adviceText = useTranslations('Advice');
   const projection = useRunDisplay(session, (s) => s.projection);
   const events = useRunDisplay(session, (s) => s.events);
   const past = useRunDisplayPast();
-  const definition = useStore(session, (s) => s.definition);
-  const nameOf = useAgentName(definition);
-  const streams = useRunDisplay(session, (s) => s.streams);
-  const own = useRoundInspection(projection, selectedExecutionId);
+  const snapshot = useStore(session, (s) => s.snapshot);
+  const nameOf = useAgentName(snapshot);
   // The tree's own width sets how wide its cards can be.
   const [treeElement, treeRef] = useState<HTMLDivElement | null>(null);
   const [treeWidth, setTreeWidth] = useState(0);
@@ -462,7 +310,6 @@ export function ExecutionTree({
     observer.observe(treeElement);
     return () => observer.disconnect();
   }, [wideCards, treeElement]);
-  const { selected: selectedIterations, choose } = rounds ?? own;
   const intervals = useMemo(
     () => new Map(executionIntervals(events).map((row) => [row.executionId, row])),
     [events],
@@ -493,157 +340,30 @@ export function ExecutionTree({
     [tree, titled],
   );
   if (!projection) return null;
-  const loops = definition
-    ? selectRunFlowIterations(projection, definition, selectedIterations, events)
-    : [];
-  if (projection.executionOrder.length === 0 && loops.length === 0)
+  if (!projection.executionOrder.length)
     return <p className="text-caption text-muted-foreground">{t('noExecutions')}</p>;
-  const loopById = new Map(loops.map((loop) => [loop.nodeId, loop]));
-  const loopTreeId = (id: string) => `loop-group-${id}`;
-  const treeLoop = new Map(loops.map((loop) => [loopTreeId(loop.nodeId), loop]));
-  const iterationOf = new Map(
-    projection.executionOrder.map((id) => [id, runFlowExecutionIterationId(projection, id)]),
-  );
-  const loopOf = new Map(
-    projection.executionOrder.map((id) => [
-      id,
-      definition ? runFlowExecutionLoopId(projection, definition, id) : undefined,
-    ]),
-  );
-  const visible = new Set(
-    projection.executionOrder.filter((id) => {
-      const loopId = loopOf.get(id);
-      const iterationId = iterationOf.get(id);
-      return (
-        !!projection.executions[id] &&
-        (!loopId ||
-          !iterationId ||
-          !loopById.has(loopId) ||
-          loopById.get(loopId)?.selectedIterationId === iterationId)
-      );
-    }),
-  );
-  const statusLabel = status;
-  const labelOf = nameOf;
+  const labelOf = (id: string) => {
+    const view = projection.executions[id];
+    return view ? nameOf(view.purpose, view.name) : id;
+  };
   const childrenOf = new Map<string | null, string[]>();
   const addChild = (parent: string | null, id: string) => {
     const children = childrenOf.get(parent) ?? [];
     children.push(id);
     childrenOf.set(parent, children);
   };
-  const loopParents = new Map<string, Set<string | null>>();
-  for (const id of visible) {
-    const execution = projection.executions[id];
-    if (!execution) continue;
-    const parent =
-      execution.parentExecutionId && visible.has(execution.parentExecutionId)
-        ? execution.parentExecutionId
-        : null;
-    const loopId = loopOf.get(id);
-    if (loopId && loopById.has(loopId) && (!parent || loopOf.get(parent) !== loopId)) {
-      addChild(loopTreeId(loopId), id);
-      const parents = loopParents.get(loopId) ?? new Set<string | null>();
-      parents.add(parent);
-      loopParents.set(loopId, parents);
-    } else addChild(parent, id);
-  }
-  for (const loop of loops) {
-    const parents = loopParents.get(loop.nodeId);
-    addChild(parents?.size === 1 ? ([...parents][0] ?? null) : null, loopTreeId(loop.nodeId));
+  for (const id of projection.executionOrder) {
+    const parent = projection.executions[id]?.parentExecutionId;
+    addChild(parent && projection.executions[parent] ? parent : null, id);
   }
   const node = (id: string): AgentTreeNode | null => {
-    const loop = treeLoop.get(id);
-    if (loop) {
-      const latest = loop.iterations.find((round) => round.iterationId === loop.latestIterationId);
-      const selected = loop.iterations.find(
-        (round) => round.iterationId === loop.selectedIterationId,
-      );
-      const outcome = outcomeText(latest?.outcome ?? 'pending');
-      return {
-        id,
-        name: loopText('title', { name: loop.label }),
-        logo: LoopIcon,
-        status:
-          loop.status === 'active'
-            ? 'running'
-            : loop.status === 'unrecorded'
-              ? 'queued'
-              : loop.status === 'cancelled'
-                ? 'stopped'
-                : 'done',
-        statusLabel: outcome,
-        task:
-          loop.maxIterations === null
-            ? loopText('summaryUnlimited', { count: loop.rounds })
-            : loopText('summary', { count: loop.rounds, max: loop.maxIterations }),
-        selectable: false,
-        summaryExcluded: true,
-        cardProps: { 'data-testid': id, 'data-loop-id': loop.nodeId },
-        detail: (
-          <div className="flex flex-col gap-2">
-            <p className="text-caption text-muted-foreground">
-              {latest ? loopText('current', { no: latest.no, outcome }) : loopText('noIterations')}
-            </p>
-            {loop.escalation ? (
-              <p className="text-caption" data-testid="run-loop-escalation">
-                <LoopEscalationText
-                  escalation={loop.escalation}
-                  modelName={(profile) => projection?.modelProfiles[profile]?.modelId ?? profile}
-                />
-              </p>
-            ) : null}
-            {loop.iterations.length > 0 ? (
-              <Select
-                label={loopText('iterationLabel', { name: loop.label })}
-                value={selectedIterations[loop.nodeId] ?? 'latest'}
-                onValueChange={(iterationId) =>
-                  choose(loop.nodeId, iterationId === 'latest' ? null : iterationId)
-                }
-                options={[
-                  { value: 'latest', label: loopText('latest') },
-                  ...(!selected && selectedIterations[loop.nodeId]
-                    ? [
-                        {
-                          value: selectedIterations[loop.nodeId] as string,
-                          label: loopText('unavailable'),
-                          disabled: true,
-                        },
-                      ]
-                    : []),
-                  ...[...loop.iterations].reverse().map((round) => ({
-                    value: round.iterationId,
-                    label: t('round', { no: round.no }),
-                  })),
-                ]}
-              />
-            ) : null}
-            {!selected && selectedIterations[loop.nodeId] ? (
-              <p role="status" className="text-caption text-muted-foreground">
-                {loopText('unavailable')}
-              </p>
-            ) : null}
-            {selected && selected.iterationId !== loop.latestIterationId ? (
-              <p className="text-caption text-muted-foreground">
-                {loopText('selected', {
-                  no: selected.no,
-                  outcome: outcomeText(selected.outcome ?? 'pending'),
-                })}
-              </p>
-            ) : null}
-          </div>
-        ),
-        children: (childrenOf.get(id) ?? []).flatMap((child) => node(child) ?? []),
-      };
-    }
     const execution = projection.executions[id];
     if (!execution) return null;
-    const executionLoop = loopById.get(loopOf.get(id) ?? '');
-    const priorRound = Boolean(
-      executionLoop && iterationOf.get(id) !== executionLoop.latestIterationId,
-    );
     const interval = intervals.get(id);
-    const model = projection.modelProfiles[execution.modelProfile];
-    const round = execution.iterationId ? projection.iterations[execution.iterationId]?.no : null;
+    const model = execution.modelProfile
+      ? projection.modelProfiles[execution.modelProfile]
+      : undefined;
+    const round = projection.round;
     const handoffs = executionHandoffs(projection, id);
     // A card names what its execution made, then where it sits among rounds and attempts. A
     // version already sent somewhere is named once, by its chip below.
@@ -655,7 +375,7 @@ export function ExecutionTree({
     const task = [
       made.join(', ') || null,
       execution.item ? t('item', execution.item) : null,
-      round ? t('round', { no: round }) : null,
+      round > 1 ? t('round', { no: round }) : null,
       execution.attemptNo > 1 ? t('attempt', { no: execution.attemptNo }) : null,
     ]
       .filter(Boolean)
@@ -676,30 +396,21 @@ export function ExecutionTree({
     // reviews watching, not waiting for an answer (features/advisor.md).
     const watching = executionWatching(execution);
     const wait = openWait(projection, execution.waitingOn);
-    const readOnly = steers && execution.advisor;
+    const readOnly = steers && execution.purpose === 'advisor';
     const taskName = execution.parentExecutionId
       ? projection.tasks[execution.taskId]?.label
       : undefined;
     return {
       id,
-      name: labelOf(execution.nodeId),
+      name: labelOf(id),
       ...(taskName ? { subtitle: taskName } : {}),
-      // A team's advisor is its name and the badge; a conversation's advisor is called
-      // "advisor" once, by its name alone (features/advisor.md, 보이는 곳).
-      ...(execution.advisor
-        ? {
-            outsideFlow: true,
-            ...(definition && isSessionAdvisor(definition, execution.nodeId)
-              ? {}
-              : { tag: <Badge>{adviceText('advisor')}</Badge> }),
-          }
-        : {}),
+      ...(execution.purpose === 'advisor' ? { outsideFlow: true } : {}),
       model: model?.modelId ?? execution.modelProfile,
       ...(providerMark(model?.provider) ? { logo: providerMark(model?.provider) } : {}),
       status: executionAgentStatus(execution.status, executionAwaits(projection, execution)),
       statusLabel: watching
         ? presenceText('detail.watching')
-        : statusLabel(execution.status, executionAwaits(projection, execution)),
+        : status(execution.status, executionAwaits(projection, execution)),
       ...(past ? {} : { statusLabelProps: { 'data-presence-label': `execution:${id}` } }),
       ...(task ? { task } : {}),
       ...(interval ? { startedAt: Date.parse(interval.startedAt) } : {}),
@@ -728,8 +439,8 @@ export function ExecutionTree({
           <ExecutionDetail
             id={id}
             projection={projection}
-            streams={streams}
-            compact={compact || priorRound}
+            session={session}
+            compact={compact}
             watching={watching}
             nameOf={nameOf}
           />
@@ -746,7 +457,7 @@ export function ExecutionTree({
   };
   const root: AgentTreeNode = {
     id: projection.runId,
-    name: definition?.name ?? projection.runId,
+    name: playbookName(snapshot?.playbook ?? projection.playbook),
     status: projectionPresence(projection, events).glyph ?? runAgentStatus(projection.status),
     statusLabel: presenceText(projectionPresence(projection, events).labelKey),
     // The run's state is said in words by the header badge alone (workbench.md): the root card
@@ -757,10 +468,7 @@ export function ExecutionTree({
     children: (childrenOf.get(null) ?? []).flatMap((id) => node(id) ?? []),
   };
   return (
-    <RoundLinkedTree
-      inspectRound={inspectRound}
-      choose={choose}
-      element={treeElement}
+    <AgentTree
       ref={treeRef}
       root={root}
       title={tree('title')}
@@ -780,39 +488,6 @@ export function ExecutionTree({
       {...(now === undefined ? {} : { now })}
     />
   );
-}
-
-type OpenRound = (loopId: string, iterationId: string) => void;
-
-function RoundLinkedTree({
-  inspectRound,
-  choose,
-  element,
-  ...tree
-}: ComponentProps<typeof AgentTree> & {
-  inspectRound: Ref<OpenRound> | undefined;
-  choose: OpenRound;
-  element: HTMLElement | null;
-}) {
-  const [folded, setFolded] = useState<string[]>([]);
-  useImperativeHandle(inspectRound, () => (loopId, iterationId) => {
-    const path = new Set<string>();
-    const find = (node: AgentTreeNode): boolean => {
-      if (node.cardProps?.['data-loop-id'] !== loopId && !node.children?.some(find)) return false;
-      path.add(node.id);
-      return true;
-    };
-    if (!find(tree.root)) return;
-    flushSync(() => {
-      choose(loopId, iterationId);
-      setFolded((previous) => previous.filter((id) => !path.has(id)));
-    });
-    const card = Array.from(element?.querySelectorAll<HTMLElement>('[data-loop-id]') ?? []).find(
-      (item) => item.dataset.loopId === loopId,
-    );
-    card?.querySelector<HTMLElement>('[role="combobox"]')?.focus();
-  });
-  return <AgentTree {...tree} collapsed={folded} onCollapsedChange={setFolded} />;
 }
 
 /** The kit AgentTree's card width, gap between branches and indent per level. */
@@ -840,27 +515,27 @@ function fittedCardWidth(root: AgentTreeNode, width: number): number {
 function ExecutionDetail({
   id,
   projection,
-  streams,
+  session,
   compact,
   watching = false,
   nameOf,
 }: {
   id: string;
   projection: RunProjection;
-  streams: Record<string, StreamText>;
+  session: RunSessionStore;
   compact: boolean;
-  nameOf: (nodeId: string) => string;
+  nameOf: (purpose: string, recorded?: string) => string;
   /** An advisor between reviews: its state already says it watches, so no wait line. */
   watching?: boolean;
 }) {
   const t = useTranslations('Run');
   const toolName = useToolName();
   const execution = projection.executions[id];
+  const openCall = execution?.modelCallIds.at(-1);
+  const lastResponse = useRunDisplay(session, (s) => (openCall ? s.streams[openCall] : undefined));
   if (!execution) return null;
   const done = TERMINAL_EXECUTION_STATUSES.has(execution.status);
   const waiting = watching ? null : openWait(projection, execution.waitingOn);
-  const openCall = execution.modelCallIds.at(-1);
-  const lastResponse = openCall ? streams[openCall] : undefined;
   const live =
     lastResponse?.completed || (!done && openCall && !projection.modelCalls[openCall]?.finished)
       ? lastResponse
@@ -884,7 +559,8 @@ function ExecutionDetail({
                     target,
                     name: (
                       <a href={`#execution-${target}`} title={target} className="underline">
-                        {projection.tasks[awaited.taskId]?.label ?? nameOf(awaited.nodeId)}
+                        {projection.tasks[awaited.taskId]?.label ??
+                          nameOf(awaited.purpose, awaited.name)}
                       </a>
                     ),
                   },

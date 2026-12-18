@@ -1,12 +1,11 @@
 import type {
   CheckQueueReason,
   ComparisonExternalAgent,
-  CorralDefinition,
-  ReasoningPolicy,
   RunResultBundle,
   RunUsage,
   VerificationReport,
 } from '@corral/contracts';
+import type { RunSnapshot } from '@corral/core';
 import { type RunProjection, usageTotals } from '@corral/core';
 import { estimateRunCost, type ModelPrices } from './cost.ts';
 
@@ -16,10 +15,8 @@ export function comparisonSlots<T extends { projection: RunProjection }>(
 ): T[] {
   const [a, b] = runs;
   if (runs.length === 2 && a && b) {
-    const { forkedFrom, branchedFrom } = a.projection;
-    const origin =
-      forkedFrom?.runId ??
-      (branchedFrom?.artifactVersionId === null ? branchedFrom.runId : undefined);
+    const { branchedFrom } = a.projection;
+    const origin = branchedFrom?.artifactVersionId === null ? branchedFrom.runId : undefined;
     return origin === b.projection.runId ? [b, a] : [a, b];
   }
   return picked.flatMap((id) => runs.find((run) => run.projection.runId === id) ?? []);
@@ -36,7 +33,7 @@ export type CompareKey =
   | 'modelCalls'
   | 'outputTokens'
   | 'executions'
-  | 'reviewRounds'
+  | 'revisions'
   | 'approvals';
 
 export interface CompareRow {
@@ -64,7 +61,7 @@ function figures(p: RunProjection): Record<CompareKey, string | number | null> {
     modelCalls: usage.requests,
     outputTokens: usage.outputTokens,
     executions: p.executionOrder.length,
-    reviewRounds: Object.keys(p.iterations).length,
+    revisions: Math.max(0, p.round - 1),
     // Decisions the person made: the runtime's closings and allow-for-run passes are not theirs.
     approvals: Object.values(p.approvals).filter((a) => a.resolvedBy === 'person').length,
   };
@@ -117,77 +114,47 @@ export function runCheckLines(
   }));
 }
 
-export interface DefinitionDifference {
-  roleId: string;
-  role: string;
-  instructions?: { before: string; after: string };
-  model?: { before: string; after: string };
-  reasoning?: { before: ReasoningPolicy | null; after: ReasoningPolicy | null };
-}
-
-const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-export const comparisonDefinition = (definition: CorralDefinition) => ({
-  ...definition,
-  id: null,
-  sourceTeam: null,
-  input: null,
-});
-const withoutNamed = (definition: CorralDefinition) => ({
-  ...comparisonDefinition(definition),
-  roles: definition.roles.map((role) => ({
-    ...role,
-    prompt: '',
-    modelProfile: '',
-    reasoning: null,
-  })),
-});
-
-export function definitionDifferences(
-  before: CorralDefinition,
-  after: CorralDefinition,
-): { roles: DefinitionDifference[]; other: boolean } {
-  const roles = before.roles.flatMap((was) => {
-    const now = after.roles.find((role) => role.id === was.id);
-    if (!now) return [];
-    const difference: DefinitionDifference = { roleId: was.id, role: now.name };
-    if (was.prompt !== now.prompt)
-      difference.instructions = { before: was.prompt, after: now.prompt };
-    if (was.modelProfile !== now.modelProfile)
-      difference.model = { before: was.modelProfile, after: now.modelProfile };
-    if (!same(was.reasoning, now.reasoning))
-      difference.reasoning = { before: was.reasoning ?? null, after: now.reasoning ?? null };
-    return difference.instructions || difference.model || difference.reasoning ? [difference] : [];
-  });
-  return { roles, other: !same(withoutNamed(before), withoutNamed(after)) };
-}
-
-export interface ForkShape {
-  at: string;
-  carried: string[];
-  after: string[];
-  filesFromThen: boolean;
-}
-
-export function forkShape(fork: RunProjection, definition: CorralDefinition): ForkShape | null {
-  const from = fork.forkedFrom;
-  if (!from) return null;
-  const step = (nodeId: string) => {
-    const node = definition.nodes.find((item) => item.id === nodeId);
-    return (
-      !!node &&
-      !node.parentId &&
-      (node.type === 'agent'
-        ? node.invocation === 'scheduled'
-        : node.type === 'loop' || node.type === 'team')
-    );
-  };
-  const ran = fork.executionOrder.map((id) => fork.executions[id]?.nodeId ?? '');
+function settings(snapshot: RunSnapshot) {
+  const { playbook, main } = snapshot;
+  const content = playbook?.content;
   return {
-    at: from.nodeId,
-    carried: from.carried.map((item) => item.nodeId),
-    after: [...new Set(ran)].filter((nodeId) => nodeId !== from.nodeId && step(nodeId)),
-    filesFromThen: !!from.files,
+    playbook: playbook ?? null,
+    instructions: content?.instructions ?? '',
+    prompt: main.prompt,
+    criteria: snapshot.input.criteria,
+    checks: content?.checkIds ?? [],
+    independentReview: content?.independentReview ?? false,
+    userApproval: content?.userApproval ?? false,
+    maxContinuations: content?.maxContinuations ?? null,
+    parallelInvestigation: content?.parallelInvestigation ?? false,
+    model: main.modelProfile,
+    reasoning: main.reasoning ?? null,
+    other: {
+      skills: main.skills,
+      harness: main.harness,
+      tools: main.allowedWorkTools,
+      mcp: main.mcpTools,
+      collaboration: main.allowedCollaborationTools,
+      limits: snapshot.limits,
+      advisor: snapshot.advisor,
+      reviewer: snapshot.reviewer,
+      externalAgent: main.externalAgentId,
+      externalConfig: main.externalAgentConfig,
+    },
   };
+}
+
+type Settings = ReturnType<typeof settings>;
+type Difference = {
+  [K in keyof Settings]: { field: K; before: Settings[K]; after: Settings[K] };
+}[keyof Settings];
+
+export function snapshotDifferences(before: RunSnapshot, after: RunSnapshot): Difference[] {
+  const a = settings(before);
+  const b = settings(after);
+  return (Object.keys(a) as (keyof Settings)[])
+    .filter((field) => JSON.stringify(a[field]) !== JSON.stringify(b[field]))
+    .map((field) => ({ field, before: a[field], after: b[field] }) as Difference);
 }
 
 export interface AttemptStanding {

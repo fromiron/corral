@@ -2,7 +2,7 @@ import { Coordinator, emptyProjection, usageTotals } from '@corral/core';
 import {
   FakeClock,
   Gate,
-  linearCorral,
+  runRequest,
   ScriptedAgentAdapter,
   SequentialIdFactory,
 } from '@corral/testkit';
@@ -14,12 +14,6 @@ const imageWithoutCost = {
   usageId: 'image',
   kind: 'image',
   profileId: 'images',
-  ...unreported,
-} as const;
-const routeWithoutUsage = {
-  usageId: 'route',
-  kind: 'auto_route',
-  profileId: null,
   ...unreported,
 } as const;
 const callWithoutUsage = {
@@ -48,12 +42,7 @@ it('confirmed user cancellation is not an unresolved external effect', async () 
       },
     },
   });
-  const start = coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'start',
-    mode: 'mock',
-    definition: linearCorral(['writer']),
-  });
+  const start = coordinator.startRun(runRequest({ commandId: 'start' }));
   if (!start.runId) throw new Error('run did not start');
   const runId = start.runId;
   await entered.wait();
@@ -120,10 +109,6 @@ it('the attention banner names why an outcome is unclear', () => {
         ...effectAttention(projection),
       }),
     );
-  // A finished turn whose routing usage was never reported: usage, not a file effect.
-  projection.usage.route = routeWithoutUsage;
-  expect(copy()).toEqual(['actionUsageUnknown']);
-  delete projection.usage.route;
   projection.usage.image = imageWithoutCost;
   expect(copy()).toEqual(['actionUsageUnknown']);
   delete projection.usage.image;
@@ -142,10 +127,10 @@ it('the attention banner names why an outcome is unclear', () => {
   };
   expect(copy()).toEqual(['actionUnclear']);
   // Several causes are each named; nothing unclear shows nothing.
-  projection.usage.route = routeWithoutUsage;
+  projection.usage.image = imageWithoutCost;
   expect(copy()).toEqual(['actionUnclear', 'actionUsageUnknown']);
   delete projection.effects.write;
-  delete projection.usage.route;
+  delete projection.usage.image;
   expect(copy()).toEqual([]);
 });
 
@@ -193,12 +178,7 @@ it('a cancelled simulated run claims no unconfirmed model request and no unrepor
       },
     }),
   });
-  const start = coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'start',
-    mode: 'mock',
-    definition: linearCorral(['writer']),
-  });
+  const start = coordinator.startRun(runRequest({ commandId: 'start' }));
   if (!start.runId) throw new Error('run did not start');
   const runId = start.runId;
   await replying.wait();

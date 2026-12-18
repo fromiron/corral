@@ -1,9 +1,5 @@
-import {
-  FakeClock,
-  linearCorral,
-  ScriptedAgentAdapter,
-  SequentialIdFactory,
-} from '@corral/testkit';
+import type { AgentSettlement } from '@corral/contracts';
+import { FakeClock, runRequest, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { expect, it } from 'vitest';
 import {
   Coordinator,
@@ -27,9 +23,9 @@ import {
 const ended = (p: RunProjection) => ['succeeded', 'failed', 'cancelled'].includes(p.status);
 const NOW = Date.parse('2026-11-25T10:00:00.000Z');
 const RESET = '2026-11-25T10:42:00.000Z';
-const START: SessionEntryStart = { choice: { modelProfile: 'gpt' }, mode: 'live', team: 'none' };
+const START: SessionEntryStart = { choice: { modelProfile: 'gpt' }, mode: 'live' };
 
-async function limitedRun(settlement: Record<string, unknown>) {
+async function limitedRun(settlement: AgentSettlement) {
   const store = new InMemoryRunStore();
   const coordinator = new Coordinator({
     store,
@@ -39,15 +35,10 @@ async function limitedRun(settlement: Record<string, unknown>) {
       turns: 1,
       appendNotes: false,
       collaborate: false,
-      script: async () => settlement as never,
+      script: async () => settlement,
     }),
   });
-  const started = coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'start',
-    mode: 'mock',
-    definition: linearCorral(['research']),
-  });
+  const started = coordinator.startRun(runRequest({ commandId: 'start' }));
   const runId = started.runId ?? '';
   const projection = await waitForProjection(new InProcessTransport(coordinator), runId, ended);
   const settled = store.readEvents(runId, 0).find((event) => event.type === 'execution.settled');
@@ -66,7 +57,7 @@ it('records the usage limit of an execution that ended on one', async () => {
 });
 
 it('records no usage limit for any other failure', async () => {
-  const { projection } = await limitedRun({ outcome: 'failed', error: 'the role gave up' });
+  const { projection } = await limitedRun({ outcome: 'failed', error: 'the agent gave up' });
   expect(usageLimitResetAt(projection)).toBeNull();
 });
 
@@ -87,8 +78,7 @@ const entry = (entryId: string, extra: Partial<SessionEntry> = {}): SessionEntry
 const session = (entries: SessionEntry[], extra: Partial<WorkSession> = {}): WorkSession => ({
   sessionId: 's1',
   projectId: 'default',
-  corralId: null,
-  auto: null,
+  choice: null,
   title: 't',
   objective: '',
   pinned: false,

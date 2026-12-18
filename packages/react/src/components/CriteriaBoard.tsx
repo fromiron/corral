@@ -121,7 +121,7 @@ function Issues({
 }: {
   issues: BoardIssue[];
   advice: BoardAdvice[];
-  onOpenReview?: ((reviewVersionId: string) => void) | undefined;
+  onOpenReview?: ((artifactVersionId: string) => void) | undefined;
   adviser?: ((observerExecutionId: string) => string) | undefined;
   onOpenAdvice?: ((targetExecutionId: string) => void) | undefined;
 }) {
@@ -135,16 +135,14 @@ function Issues({
           issue.reason,
         ].join(' · ');
         return (
-          <li key={`${issue.reviewVersionId}:${issue.criterionId}:${issue.reason}`}>
+          <li key={`${issue.artifactVersionId}:${issue.criterionId}:${issue.reason}`}>
             {onOpenReview ? (
               <button
                 type="button"
-                onClick={() => onOpenReview(issue.reviewVersionId)}
+                onClick={() => onOpenReview(issue.artifactVersionId)}
                 className={cn(
                   'line-clamp-3 w-full rounded-sm text-left wrap-anywhere hover:underline',
-                  issue.latest && issue.severity === 'required'
-                    ? 'text-warning'
-                    : 'text-muted-foreground',
+                  issue.severity === 'required' ? 'text-warning' : 'text-muted-foreground',
                   focusRing,
                 )}
               >
@@ -176,7 +174,7 @@ export function CriteriaBoard({
   onOpenAdvice,
 }: {
   board: Board;
-  onOpenReview?: ((reviewVersionId: string) => void) | undefined;
+  onOpenReview?: ((artifactVersionId: string) => void) | undefined;
   adviser?: ((observerExecutionId: string) => string) | undefined;
   onOpenAdvice?: ((targetExecutionId: string) => void) | undefined;
   decision?: ((label: string) => ReactNode) | undefined;
@@ -208,7 +206,7 @@ export function CriteriaBoard({
               <p
                 className="wrap-anywhere"
                 style={
-                  line.issues.some((issue) => issue.latest)
+                  line.issues.length > 0
                     ? { fontVariationSettings: fontWeights.semibold }
                     : undefined
                 }

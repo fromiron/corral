@@ -1,10 +1,5 @@
 import type { ModelProfileSnapshot, RunEvent } from '@corral/contracts';
-import {
-  FakeClock,
-  linearCorral,
-  ScriptedAgentAdapter,
-  SequentialIdFactory,
-} from '@corral/testkit';
+import { FakeClock, runRequest, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { describe, expect, it } from 'vitest';
 import {
   buildReviewInput,
@@ -68,11 +63,11 @@ class Log {
     this.push('execution.created', {
       executionId,
       parentExecutionId: null,
-      nodeId: `node_${executionId}`,
+      purpose: 'main',
+      name: 'Assistant',
       taskId: `task_${executionId}`,
       attemptNo: 1,
       depth: 0,
-      iterationId: null,
       modelProfile: 'fast',
     });
     return this.state(executionId, 'queued', 'active');
@@ -906,8 +901,8 @@ describe('buildReviewInput: limits', () => {
 
 describe('buildReviewInput on a Coordinator Run', () => {
   it('reads a scripted Run the way the Coordinator records it', async () => {
-    const definition = linearCorral(['writer']);
-    definition.roles[0]?.allowedWorkTools.push('read_document');
+    const definition = runRequest();
+    definition.main.allowedWorkTools.push('read_document');
     const store = new InMemoryRunStore();
     const agents = new ScriptedAgentAdapter({
       turns: 1,
@@ -948,12 +943,7 @@ describe('buildReviewInput on a Coordinator Run', () => {
         },
       }),
     );
-    const { runId } = await transport.startRun({
-      schemaVersion: '0.1',
-      commandId: 'start',
-      definition,
-      mode: 'mock',
-    });
+    const { runId } = await transport.startRun({ ...definition, commandId: 'start' });
     if (!runId) throw new Error('run start failed');
     await waitForProjection(transport, runId, (p) =>
       Object.values(p.executions).some((e) => e.status === 'failed'),

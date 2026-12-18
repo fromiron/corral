@@ -64,15 +64,17 @@ function holdPort(): Promise<number> {
 describe('damaged workspace files', () => {
   it('names a config.json that is not JSON and leaves its bytes alone', async () => {
     const workspace = await preparedWorkspace();
-    const path = join(workspace, '.corral', 'config.json');
+    const path = join(workspace, '.corral-state', 'config.json');
     writeFileSync(path, '{"schemaVer');
     const { problem, message } = await failure(start(workspace));
     expect(problem).toEqual({
       kind: 'damaged',
-      file: '.corral/config.json',
+      file: '.corral-state/config.json',
       detail: 'not valid JSON',
     });
-    expect(message).toMatch(/^\.corral\/config\.json cannot be read \(not valid JSON\)\. Fix it/);
+    expect(message).toMatch(
+      /^\.corral-state\/config\.json cannot be read \(not valid JSON\)\. Fix it/,
+    );
     expect(message).not.toContain(workspace);
     expect(readFileSync(path, 'utf8')).toBe('{"schemaVer');
   });
@@ -88,12 +90,12 @@ describe('damaged workspace files', () => {
       },
     ]) {
       const workspace = await preparedWorkspace();
-      const path = join(workspace, '.corral', 'corral.db');
+      const path = join(workspace, '.corral-state', 'corral.db');
       for (const side of ['-wal', '-shm']) rmSync(`${path}${side}`, { force: true });
       damage(path);
       const before = readFileSync(path);
       const { problem, message } = await failure(start(workspace));
-      expect(problem).toEqual({ kind: 'damaged', file: '.corral/corral.db' });
+      expect(problem).toEqual({ kind: 'damaged', file: '.corral-state/corral.db' });
       expect(message).toContain('Restore it from a backup');
       expect(readFileSync(path).equals(before)).toBe(true);
     }
@@ -101,9 +103,9 @@ describe('damaged workspace files', () => {
 
   it('names a damaged workspace-id', async () => {
     const workspace = await preparedWorkspace();
-    writeFileSync(join(workspace, '.corral', 'workspace-id'), 'abc');
+    writeFileSync(join(workspace, '.corral-state', 'workspace-id'), 'abc');
     const { problem, message } = await failure(start(workspace));
-    expect(problem).toEqual({ kind: 'damaged', file: '.corral/workspace-id' });
+    expect(problem).toEqual({ kind: 'damaged', file: '.corral-state/workspace-id' });
     expect(message).toContain('sessions and runs are kept');
   });
 
@@ -117,7 +119,7 @@ describe('damaged workspace files', () => {
     'says which part of the workspace this user cannot open',
     async () => {
       const workspace = temp('workspace');
-      mkdirSync(join(workspace, '.corral'), { mode: 0o500 });
+      mkdirSync(join(workspace, '.corral-state'), { mode: 0o500 });
       const { problem, message } = await failure(start(workspace));
       expect(problem.kind).toBe('denied');
       expect(message).not.toContain(workspace);
@@ -142,7 +144,7 @@ describe('ports', () => {
     const { problem, message } = await failure(start(workspace, { port }));
     expect(problem).toEqual({ kind: 'port_in_use', port });
     expect(message).toContain(`Port ${port} is already in use`);
-    expect(() => readFileSync(join(workspace, '.corral', 'workspace-id'))).toThrow();
+    expect(() => readFileSync(join(workspace, '.corral-state', 'workspace-id'))).toThrow();
   });
 });
 
@@ -157,9 +159,9 @@ describe('damaged credentials.json', () => {
     const file = join(configDir, 'credentials.json');
     writeFileSync(file, contents, { mode: 0o600 });
     const workspace = temp('workspace');
-    mkdirSync(join(workspace, '.corral'));
+    mkdirSync(join(workspace, '.corral-state'));
     writeFileSync(
-      join(workspace, '.corral', 'config.json'),
+      join(workspace, '.corral-state', 'config.json'),
       JSON.stringify({ schemaVersion: '0.1', modelProfiles: FAKE_PROFILES }),
     );
     const { live } = fakeOpenAI({ configDir });
@@ -203,7 +205,7 @@ describe('damaged credentials.json', () => {
 
 it('names the database when a damaged page is found after it opened', async () => {
   const workspace = await preparedWorkspace();
-  const path = join(workspace, '.corral', 'corral.db');
+  const path = join(workspace, '.corral-state', 'corral.db');
   const pristine = readFileSync(path);
   const kinds = new Set<string>();
   for (let page = 1; page <= 12 && (page + 1) * 4096 <= pristine.length; page++) {
@@ -221,5 +223,7 @@ it('names the database when a damaged page is found after it opened', async () =
     kinds.add(outcome);
   }
   kinds.delete('opened');
-  expect([...kinds]).toEqual([JSON.stringify({ kind: 'damaged', file: '.corral/corral.db' })]);
+  expect([...kinds]).toEqual([
+    JSON.stringify({ kind: 'damaged', file: '.corral-state/corral.db' }),
+  ]);
 }, 60_000);

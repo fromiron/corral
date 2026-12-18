@@ -1,6 +1,6 @@
 # Desktop 기능 상세 계약
 
-승인된 상세 동작·수용 기준을 당시 구현 계획에서 이관했다. 아래 단계명은 계약 식별자이며 구현 순서나 새 작업 지시가 아니다.
+데스크톱과 로컬 서버가 같은 요청을 실행할 때의 소유권과 수용 기준을 정한다.
 
 ## 3. 전체 범위와 재사용
 
@@ -16,7 +16,7 @@
 | ABS-08 | 로컬 에디터로 워크트리 열기 | Desktop 메인 프레임 IPC, 세션 사본 세대 | 로컬 앱 탐지와 사본 검증 |
 | ABS-09 | 프로젝트 열기·복제·지침·메모리 | 프로젝트/폴더 연결, 참조, 입력 snapshot | clone 작업, 문서 관리와 명시 참조 |
 | ABS-10 | 이미지 생성 | 모델 credential store, effect/사용량, Artifacts | 생성 provider operation, 바이너리 버전 |
-| ABS-11 | Markdown 위임 정의 가져오기 | callable Agent, capability link, spawn_subagents | parser, 권한/모델 매핑 preview |
+| ABS-11 | 작업 방식 | [작업 방식](features/playbook.md)과 동적 위임 | 파일 검토·범위별 저장·실행 기록 |
 | ABS-12 | 확장 패키지 | harness package import, 스킬·MCP·신뢰한 확장 | 통합 manifest/review/업데이트·비활성화 |
 
 기존 세션·worktree·검토함·대기열/editQueued·`/`·`@`·명령 팔레트·MCP·내장 스킬·로그인·한국어·체크포인트·ask_user·update_plan은 대체하지 않는다.
@@ -39,7 +39,7 @@ flowchart LR
 
 ### 4.1 첫 단계부터 고정할 소유권
 
-- 실행 효과: `hostId / sessionId / runId / executionId / attemptNo / effectId`에 결합한다. OS PID는 내부 조회값이며 영속 identity나 재시작 후 종료 권한이 아니다.
+- 실행 효과: `hostId / sessionId / requestId / runId / executionId / attemptNo / effectId`에 결합한다. OS PID는 내부 조회값이며 영속 identity나 재시작 후 종료 권한이 아니다.
 - 대상: `workspaceBindingId / worktreeId / canonical root identity / baseline tree`를 broker가 결정한다. 모델은 cwd 절대 경로나 host credential을 정하지 못한다.
 - 허가: 최종 descriptor·args·shell 선택·환경 참조·정책 revision·사본 identity의 fingerprint. 승인 후 인자나 root가 바뀌면 재승인/거절한다.
 - 효과 상태: intent → 승인 대기/ready → 실행 → 결과/취소/실패/불확실. `cancel requested`와 `cleanup confirmed`를 구분한다. 소유 후손이 살아 있으면 lease를 풀거나 성공으로 표시하지 않는다.
@@ -48,7 +48,7 @@ flowchart LR
 
 ### 4.2 코드와 변경 범위
 
-실제 패키지·owner는 [구조](architecture.md)와 각 기능의 현재 코드를 확인한다. 도구 추가 시 enum뿐 아니라 compiler·생성 schema·역할 편집기·worker·review-only 필터·결과 renderer 소비처를 함께 확인한다. 과거 계획의 파일명 제안을 새 모듈 생성 지시로 사용하지 않는다.
+도구 추가 시 [구조](architecture.md), 도메인 계약·생성 스키마·실행 준비·worker·읽기 전용 필터·결과 표시를 함께 확인한다.
 
 ## 5. 기능별 구현
 
@@ -78,7 +78,7 @@ flowchart LR
 | Accept edits | 허용 | 허용된 워크트리의 파일 변경만 자동 허용 | 승인 |
 | Auto | 허용 | 기존 capability/정책 안에서 허용 | 기존 capability/정책 안에서 허용 |
 
-유효 권한은 역할 capability ∩ harness/strict ∩ 기존 permissionPolicies ∩ 모드 프리셋이다. 어느 층의 deny도 Auto가 뒤집지 않는다. review-only에는 편집·명령 쓰기·이미지 생성 권한을 붙이지 않는다. “테스트 명령”이라는 이름만으로 셸을 읽기 전용 분류하지 않는다.
+유효 권한은 해당 실행의 capability ∩ harness/strict ∩ 기존 permissionPolicies ∩ 모드 프리셋이다. 어느 층의 deny도 Auto가 뒤집지 않는다. review-only에는 편집·명령 쓰기·이미지 생성 권한을 붙이지 않는다. “테스트 명령”이라는 이름만으로 셸을 읽기 전용 분류하지 않는다.
 
 - 승인 카드는 실제 최종 대상·명령/변경·범위·승인 수명을 표시한다. 기본 승인은 이번 호출 한 번이다.
 - 세션 허용을 무제한 tool-name grant로 두지 않는다. 반복 허용은 좁은 조건·수명을 가진 명시 정책으로 저장하며 기존 원칙대로 다음 Run부터 적용한다.
@@ -87,9 +87,9 @@ flowchart LR
 
 ### ABS-03 — Hashline
 
-`edit`의 기존 Pi schema와 동작을 보존한다. `edit_hashline`과 그에 맞는 읽기 출력 형식을 별도 버전으로 제공한다. 동일 역할에 두 편집 문법을 혼합 노출하지 않고, 기존 자료는 Pi 방식, 새 역할은 선택한 편집 방식을 Run 시작에 고정한다.
+`edit`의 Pi 문법과 `edit_hashline`에 맞는 읽기 출력 형식을 구분한다. 한 실행에 쓸 편집 방식을 시작할 때 고정하고, 두 문법을 함께 노출하지 않는다.
 
-편집 방식은 Pi(고르지 않았을 때의 기본), Hashline, 모델에 따라 가운데 하나다. "모델에 따라"를 고른 역할은 그 실행 단위의 모델 계열이 정한다: Hashline이 기본이고, Hashline을 잘 다루지 못하는 계열(Kimi, MiMo, MiniMax, DeepSeek, StepFun, Codex Spark, GLM 5.3 Flash, Qwen 3.8)과 모델 이름이 없는 실행(시뮬레이션)은 Pi 방식이다. 정한 방식은 실행 단위의 시작 입력에 실려 어댑터가 내놓는 도구와 Coordinator의 도구 입장 검사가 같은 값을 보고, 시작 입력에는 "모델에 따라"가 남지 않는다. 이 표는 샘플 하네스의 것을 그대로 옮겼고, Corral에서 실제로 돌려 본 계열은 진행 계획에 적는다.
+편집 방식은 Pi(고르지 않았을 때의 기본), Hashline, 모델에 따라 가운데 하나다. "모델에 따라"를 고르면 실행 단위의 모델 계열에 따라 정한다. Hashline이 기본이고, Hashline을 잘 다루지 못하는 계열(Kimi, MiMo, MiniMax, DeepSeek, StepFun, Codex Spark, GLM 5.3 Flash, Qwen 3.8)과 모델 이름이 없는 실행(시뮬레이션)은 Pi 방식이다. 정한 방식은 실행 단위의 시작 입력에 실려 어댑터가 내놓는 도구와 Coordinator의 도구 입장 검사가 같은 값을 보고, 시작 입력에는 "모델에 따라"가 남지 않는다.
 
 - 파일 태그, 줄 번호, PUT/CUT/REM/MV 의미를 정리한 계약부터 만든다. Corral용 순수 TypeScript 변환기를 우선 제안한다. 엔진 선택 때문에 Rust host 전체를 들이지 않는다.
 - `ReadEvidence`는 host/run/execution/attempt/path·전체 bytes hash·읽은 줄 구간·encoding/EOL에 결합한다. 다른 실행의 읽기나 잘린 줄은 편집 권한이 아니다.
@@ -124,18 +124,16 @@ flowchart LR
 2. 서버 `models/imports/` 제안: Claude Code, Codex, OpenCode, Pi별 읽기 parser. 실행/플러그인 로딩 없이 선택한 설정만 읽는다.
 3. 가져오기: 소스 선택 → 후보·지원/미지원·덮어쓰기 diff → 사용자가 항목 선택 → revision을 확인한 원자 저장 → 모델 목록 readback. 네 소스 모두 범위에 포함한다.
 4. 비밀값은 서버 밖으로 돌려주지 않는다. API key 복사는 명시 선택한 provider/endpoint에만 결합한다. 기존 Codex 로그인 재사용은 계속 재사용 경로를 쓰며 OAuth 토큰을 다른 공급자의 키처럼 복사하지 않는다. env/command 참조를 import 과정에서 실행하지 않는다.
-5. 컴포저의 모델·사고 강도는 기존 역할 override/미래 execution patch를 재사용한다. 미지원 값은 몰래 clamp하지 않고 이유를 표시한다. 적용 범위는 다음 요청/다음 Run을 구분한다.
+5. 컴포저의 모델과 추론 수준은 다음 요청에 반영한다. 진행 중인 요청의 변경에는 [실행 제어](features/reins.md)의 적용 경계를 표시한다. 지원하지 않는 선택은 이유를 알리고 다른 값으로 바꾸지 않는다.
 6. cache 실패, 지원 종료, endpoint 변경, 중복 ID, malformed/대용량 설정, secret redaction과 저장 revision 경합을 검증한다.
 
 ### ABS-06 — 읽기·질문 Run의 병행과 worktree별 단일 writer
-
-`one run at a time`을 제거하기 전에 다음 계약을 구현한다.
 
 - 읽기/질문 Run은 고정 입력·tree snapshot을 읽는다. writer가 바꾸는 mutable 파일을 중간 상태로 읽지 않는다.
 - writer 판정은 최종 허용 도구·native extension·shell/service capability로 한다. 자연어 요청이나 셸 명령 추측으로 read-only를 선언하지 않는다.
 - 서로 다른 worktree의 writer는 병행할 수 있다. 공유를 허용하지 않는 서버에서는 같은 worktree에 writer owner가 하나이고, 로컬 host는 [공유 개발 모드](workbench.md#공유-개발-모드)로 사본을 사람의 작업과 나눠 쓰되 writer Run은 그곳에서도 하나다. 같은 원본에 대한 merge/review apply에는 별도 원본 저장소 잠금을 적용한다.
 - 읽기 Run의 사후 writer 승격은 하지 않는다. 수정 요청은 명시한 새 writer Run으로 시작한다. 이렇게 해야 이미 부여한 읽기/권한을 소급 변경하지 않는다.
-- 시작 검사는 `startRunWithRecovery`, `startRefusal`, auto team, explain, queue, CLI의 모든 입구에서 같은 admission을 쓴다. 사본 잠금 획득과 실행 예약 사이의 경합을 막는다.
+- 대화·작업 방식·결과 질문·대기열·회의·CLI의 시작은 같은 서버 규칙을 따른다. 사본 잠금 획득과 실행 예약 사이의 경합을 막는다.
 - host 전체의 모델 요청·resident worker·process 수 상한과 Run별 상한을 함께 적용한다. 현재 Run별 `acquireSlot`만 두면 Run 수만큼 총량이 늘어난다. 공정한 대기와 취소 시 슬롯 반환을 검증한다.
 - `RunSessionStore`를 `(hostId, runId)` 단위로 소유·해제한다. 세션은 여러 진행 Run을 표시할 수 있고 UI의 선택 Run은 별도다. 세션 전환이 다른 Run의 pause/approval/steer 대상을 바꾸지 않는다.
 - busy, queue 자동 시작, sidebar 배지, root active-run 링크, widget plan/context, toast/notification, SSE 재접속과 cursor를 모두 대상별로 바꾼다. 단일 전역 SSE/store에 모든 Run의 projection을 덮어쓰지 않는다.
@@ -156,11 +154,11 @@ flowchart LR
 - Windows x64 배포 후보는 포터블 EXE와 사용자별 설치형 EXE를 함께 제공한다. 설치형은 설치 후 Studio를 열 수 있고, 제거하면 설치한 실행 파일과 사용자의 프로그램 제거 등록이 사라진다. 두 형식을 같은 소스에서 빌드해 각각 검증한 뒤 배포 후보로 보관한다.
 - Linux x64 배포 후보는 AppImage를 제공한다. 같은 소스에서 빌드한 AppImage를 새 프로필로 실행해 번들 서버로 Studio를 열고 정상 종료하는지 검증한 뒤 배포 후보로 보관한다. AppImage의 바탕 화면 항목(`.desktop`)은 `--no-sandbox`를 고정하지 않는다. 비특권 사용자 네임스페이스를 쓸 수 없는 시스템에서만 AppImage의 실행 스크립트(AppRun)가 `--no-sandbox`를 붙인다.
 - 데스크톱 앱을 `--version`으로 실행하면 `Corral <앱 버전>` 한 줄을, `--help`로 실행하면 쓸 수 있는 옵션(`--data-dir=<절대 경로>`, `--mock-only`, `--version`, `--help`)을 표준 출력에 쓰고 끝난다. 창, 데이터 폴더, 단일 실행 잠금, 번들 서버를 만들지 않는다. 그 밖의 인자는 Chromium 스위치일 수 있으므로 거절하지 않고 평소처럼 시작한다.
-- 트레이는 기존 세션 목록/명령으로 열기·승인 대기 이동·실행 중지를 제공한다. 트레이의 실행 중지는 [컴포저의 중지](features/composer-flow.md#활동-바)와 같은 때(Crew 흐름의 실행)에만 확인을 묻고, 그 밖에는 바로 멈춘다. 창 닫기와 앱 종료를 구분하고 창을 닫으면 트레이로 숨기는 설정을 둔다.
+- 트레이는 기존 세션 목록/명령으로 열기·승인 대기 이동·실행 중지를 제공한다. 트레이의 실행 중지는 [컴포저의 중지](features/composer-flow.md#활동-바)와 같은 요청에 적용하고 후속 보완을 차단한다. 창 닫기와 앱 종료를 구분하고 창을 닫으면 트레이로 숨기는 설정을 둔다.
 - 실행이 도는 동안 종료 단축키(macOS는 ⌘Q, 그 밖은 Ctrl+Q)는 1.2초 누르고 있거나 0.5초 안에 두 번 눌러야 앱을 끈다. 누르는 동안 화면 위쪽 가운데에 그 방법을 한 줄로 보인다. 도는 실행이 없거나 그 수를 서버에서 읽지 못하면 한 번 눌러 바로 끈다. 메뉴의 종료, 트레이의 종료, 창 닫기는 실행이 돌아도 대화상자 없이 끈다. 끌 때 끊긴 실행은 다음에 켤 때 [자동 이어 가기](features/interrupted-work.md)를 따른다. 저장하지 않은 편집이 있으면 끄기 전에 묻는다. 데이터 폴더 바꾸기는 앱 서버를 다시 시작한다는 확인을 묻고, 시작 화면의 다시 시도는 묻지 않고 서버를 다시 시작한다.
 - 절전 방지는 활성 실행 수에 따라 하나의 blocker를 소유한다. 전부 종료/앱 종료 시 해제하고, 승인 대기나 일시정지 중 유지 여부를 설정으로 명시한다.
 - 시작 재시도나 작업 공간 전환으로 대체된 이전 복구 페이지의 늦은 로드 실패는 현재 앱의 설치 실패로 보고하지 않는다. 현재 시작 세대와 같은 살아 있는 창의 실제 복구 실패는 계속 표시하며 workspace 자료를 보존한다.
-- 업데이트는 확인→다운로드→준비→명시 재시작이다. 활성 Run/미저장 문서가 있으면 설치 재시작을 유예한다. 서명·배포 channel·호환 schema·이전 설치 복구를 검증한다. 업데이트 채널 없이 패키지한 앱은 스스로 업데이트하지 않는다. 설정의 정보는 그 앱의 버전 아래에 새 릴리스를 직접 설치한다는 한 줄을 보인다.
+- 업데이트는 확인→다운로드→준비→명시 재시작이다. 진행 중인 요청이나 미저장 문서가 있으면 설치 재시작을 유예한다. 서명·배포 channel과 설치 복구를 검증한다. 업데이트 채널 없이 패키지한 앱은 스스로 업데이트하지 않는다. 설정의 정보는 그 앱의 버전 아래에 새 릴리스를 직접 설치한다는 한 줄을 보인다.
 - 단축키는 `commandRegistry`의 command ID에 사용자 binding을 얹는다. 충돌·예약 OS 키·IME·입력란 동작·기본값 복원을 검증한다.
 
 **완료:** 개발 서버가 없는 사용자 환경에서 설치→프로젝트→명령→취소→종료→재실행이 된다. 빌드 성공만으로 Windows/macOS 지원을 선언하지 않는다.
@@ -184,20 +182,18 @@ flowchart LR
 
 ### ABS-10 — 이미지 생성과 산출물
 
-- `generate_image` 제안 도구는 명시된 image profile과 실제 provider operation을 사용한다. 미설정/미지원이면 설정 경로를 보여 주고 다른 모델로 몰래 대체하지 않는다. 프로필을 저장하고 역할이 그 프로필을 고르는 화면은 [모델·추론·리소스](models-and-resources.md#이미지-프로필)가 정한다.
+- `generate_image` 제안 도구는 명시된 image profile과 실제 provider operation을 사용한다. 미설정/미지원이면 설정 경로를 보여 주고 다른 모델로 몰래 대체하지 않는다. 프로필을 저장하고 선택하는 화면은 [모델·추론·리소스](models-and-resources.md#이미지-프로필)가 정한다.
 - 모델 registry/credential store를 재사용한다. Coordinator가 호출마다 공급자 사용량과 금액을 한 번 기록하며 호출 수·금액에 상한을 두지 않는다. 호출 시간은 image profile의 timeout을 따른다. 취소 후 청구/결과 여부가 모호하면 unknown으로 남긴다.
 - binary artifact descriptor에 MIME·bytes·dimensions·hash·blobRef·author/run/effect·버전을 둔다. 기존 text artifact를 유지하고 export/viewer/review/read-artifact 소비자를 함께 확장한다.
 - 제한된 immutable blob 저장과 metadata commit/journal을 설계한다. 성공 이벤트만 있고 bytes가 없는 상태를 성공으로 읽지 않으며 orphan 정리를 제공한다.
 - 생성 원본 크기를 입력용 PNG 제한에 맞추려고 조용히 축소하지 않는다. 출력 크기 정책과 미리보기 derivative를 분리한다.
 - 참조 이미지는 세션에 허용된 artifact/input ref만 받고 임의 경로·URL fetch를 받지 않는다. 부분 성공·중복 응답·늦은 완료·불허 MIME을 처리한다.
 
-### ABS-11 — Markdown 서브에이전트 import
+### ABS-11 — 작업 방식과 실행 범위
 
-- explorer/code-reviewer/test-runner/fixer/ui-designer를 포함한 문서 후보를 preview한다. parser는 frontmatter의 이름·설명·prompt·tool·model·skills·metadata를 읽고 오류/미지원 필드를 표시한다. `skills`와 `metadata`의 처리는 [에이전트 라이브러리](features/agent-library.md#정의의-선택-필드)가 정한다.
-- `Read/Glob/Grep/Bash/Edit/Write/Task…`를 Corral의 실제 capability와 매핑한다. 이름만 비슷한 도구를 자동 동등 취급하지 않는다. 없는 도구를 선택한 정의는 import 단계에서 알려 준다.
-- 저장 결과는 크루 definition의 callable Agent와 명시한 capability link다. 실행 중 임의 역할 생성이나 별도 sidecar 위임 큐를 만들지 않는다.
-- 자식은 부모 capability의 부분집합과 기존 depth/spawn 상한을 따른다. 고정 상한 10을 그대로 두지 않는다.
-- `ask_user`와 Run 제어는 자식이 직접 행사하지 않도록 import된 역할에서 제외하고, 필요한 질문은 부모에게 기존 ask/reply 경로로 보낸다. 기존 수동 팀의 계약을 몰래 바꾸지 않는다.
+- 데스크톱도 [작업 방식](features/playbook.md)에서 정한 편집·저장·공유를 사용한다. 저장소 파일의 발견과 저장은 실행이나 신뢰 승인이 아니다.
+- 호스트의 [실행 경로](llm-runtime.md#요청과-회차)에서만 위임한다. 조사 실행은 부모 권한의 범위 안에서 읽기 전용으로 동작하며 다시 위임하거나 권한을 늘릴 수 없다.
+- 조사 중 필요한 질문은 현재 시도의 부모에게 보낸다. 조사를 맡은 실행이 사람의 권한으로 요청을 제어하거나 승인하지 않는다.
 
 ### ABS-12 — 스킬·MCP·서버 확장 패키지
 
@@ -207,17 +203,10 @@ flowchart LR
 - managed extension 효과는 Coordinator broker 경로만 쓴다. Node 네이티브 코드를 실행시키면서 “직접 fs/net/process를 모두 통제한다”고 주장하지 않는다. 기존 trusted-native는 별도 비격리 신뢰 경계로 표시하고 strict와 섞지 않는다.
 - UI slot은 declarative/격리된 기여부터 시작한다. DB·filesystem 직접 접근을 제공하지 않는다. 임의 renderer JavaScript 실행은 이 계약의 기본 계약이 아니다.
 
-## 7. 호환성과 데이터 migration
+## 7. 프로필과 저장 위치
 
-| 변경 | 기존 자료 처리 | 새 자료/실패 처리 |
-|---|---|---|
-| 권한 모드·edit 방식 | 필드 없는 정의·Run은 기존 동작/hash 유지 | 새 선택만 새 snapshot에 포함. 과거 Run의 정책을 재해석하지 않음 |
-| 명령·preview/process lease | 기존 run_check/report 그대로 | versioned operation 기록. restart 시 PID만으로 재접속/kill하지 않음 |
-| 동시 실행 | 기존 단일 Run row는 그대로 유효 | durable admission/lease와 복구. 종료 확인 안 된 사본은 writer 재할당 금지 |
-| catalog/import | profile ID/endpoint credential binding 보존 | 저장 revision 충돌 시 preview 재확인. 새 카탈로그가 과거 모델 snapshot을 수정하지 않음 |
-| binary artifact | text artifact/내용 주소/검토 이력 유지 | 타입 구분, byte cap, 불변 저장, partial/orphan 복구 |
-
-각 migration은 빈 DB뿐 아니라 기존 DB 복사본·부분 적용·중단 직후 재시작에서 검증한다. rollback은 새 기능 비활성화와 백업 복원 절차로 정의하고, 새 자료를 구버전이 안전하게 읽는다고 가정하지 않는다.
+데스크톱·서버·CLI는 실행 기록과 설정을 별도 프로필에 저장한다. 처음에는 새 프로필과 빈 DB에서 시작한다. 모델 연결과 필요한 설정은 이 프로필에서 구성한다. 다른 프로필이나 개인 작업 폴더의 DB를 탐색·이전·초기화하지 않는다.
+다시 열면 해당 프로필의 요청, 회차, 효과와 복구에 필요한 기록을 읽는다. 저장 실패나 손상은 그 상태를 표시하고 데이터를 보존한다. 기록에 PID가 남아 있다는 사실만으로 프로세스에 재접속하거나 종료하지 않는다. 정리가 확인되지 않은 작업 사본에는 새 writer를 배정하지 않는다.
 
 ## 8. 수용 기준과 검증
 
@@ -235,12 +224,12 @@ flowchart LR
 | ABS-08 | 감지한 에디터를 선택하고 확인한 워크트리를 열기 | 사본 유실·교체, 새 연결에서 같은 사본 세대를 다시 사용함, 임의 실행 파일·인자, 신뢰하지 않는 프레임, 선택 저장 실패 |
 | ABS-09 | clone→연결→명시 자료 참조 | 기존 폴더 덮기, 자동 신뢰/commit, 지침 자동 권한 상승, 과거 context 변경 |
 | ABS-10 | 이미지 생성→버전/검토/export | review-only 생성, 미지원 provider 대체, bytes 없는 성공, 늦은 결과의 사용량 이중 기록 |
-| ABS-11 | 정의 import→callable→spawn | 알 수 없는 도구 조용한 허용, 부모보다 넓은 권한, depth/spawn 우회 |
+| ABS-11 | 작업 방식 선택→일회 실행→결과에서 저장 | 승인하지 않은 공유 파일 사용, 부모 권한 초과, 조사 상한 우회 |
 | ABS-12 | package review→managed tool→upgrade | 설치만으로 실행, trust 자동 확대, 활성 버전 삭제, 임의 renderer DB 접근 |
 
 검증 단계:
 
-1. **계약/단위:** parser·state reducer·policy·fingerprint·migration. 시간·ID·외부 호출을 주입한다.
+1. **계약/단위:** parser·state reducer·policy·fingerprint·프로필 격리. 시간·ID·외부 호출을 주입한다.
 2. **실제 로컬 효과 통합:** 실제 subprocess/파일/SQLite/loopback HTTP를 사용한다. 모델은 결정적 provider로 제어할 수 있지만 제품 prompt·도구 schema·권한·Coordinator·broker 경로는 바꾸지 않는다.
 3. **Studio E2E:** 기존 `server/files`, `harness-checks`, `harness-resources`, `models`, `reasoning-scope`, `chat-widgets`, `conversation-length` 및 desktop-workbench 흐름을 확장한다. 새 테스트 전용 입구를 만들지 않는다.
 4. **실제 화면:** 인앱 브라우저에서 시작→승인→실행→결과, 좁은 폭, 키보드/IME, 긴 출력과 오류를 확인한다. 같은 사용자 과제, viewport, state로 확인한다.
@@ -274,6 +263,8 @@ flowchart LR
 
 ## CLI의 대답할 곳
 
-`corral exec`는 이 작업 공간에서 실행 중인 Studio를 찾아 요청을 보낸다. 명시한 `--studio <bootstrap-link>`는 같은 작업 공간의 loopback 서버를 가리켜야 한다. 승인이나 질문을 만나면 같은 Run을 대기 상태로 두고 자격 증명 없는 `/runs/:runId` 주소와 종료 코드 3을 준다. Studio에서 답하면 그 시도가 이어진다. Studio가 없으면 기존 독립 실행으로 진행하고, 사람의 답이 필요해 끝날 때는 같은 작업 공간에서 Studio를 먼저 연 뒤 다시 실행하는 방법을 안내한다. 성공은 0, 실행 실패는 1이다. `eval`은 독립 실행을 쓴다.
+`corral exec`는 이 작업 공간에서 실행 중인 Studio를 찾아 요청을 보낸다. `--playbook`으로 지정했을 때만 작업 방식을 적용하며, 같은 버전과 조건을 서버와 독립 실행에서 확인한다. 명시한 `--studio <bootstrap-link>`는 같은 작업 공간의 loopback 서버를 가리켜야 한다. 승인이나 질문을 만나면 같은 요청을 대기 상태로 두고 자격 증명 없는 `/runs/:runId` 주소와 종료 코드 3을 준다. Studio에서 답하면 그 시도가 이어진다. Studio가 없으면 기존 독립 실행으로 진행하고, 사람의 답이 필요해 끝날 때는 같은 작업 공간에서 Studio를 먼저 연 뒤 다시 실행하는 방법을 안내한다. 보완이 있으면 마지막 회차와 최종 판정을 기다린다. 사용자 확인이 필요한 결과는 자동으로 채택하지 않는다. 성공은 0, 실행 실패와 미충족은 1이다. `eval`은 독립 실행을 쓴다.
+
+`run`과 `exec`의 `--playbook`은 내장 ID 또는 `범위:ID`로 선택한다. 범위는 `builtin`, `personal`, `project`, `repository`다. 프로젝트는 `--session`이 지정한 대화의 프로젝트이며 생략하면 기본 프로젝트다. 공유 항목은 대화를 지정하고 해당 작업 사본에서 신뢰한 버전만 사용한다. 찾지 못한 항목을 다른 범위에서 가져오지 않는다. 실행 결과는 같은 요청의 모든 회차와 별도 검토·판정 사용량을 합쳐 보고한다.
 
 Studio의 CLI 발견 기록은 사용자의 런타임·상태 디렉터리 아래에 0600으로 둔다. 작업 공간, 작업 사본, 연결한 프로젝트에 기록이 들어가게 되면 그 바깥의 사용자 상태 경로를 쓴다. 안전하게 쓸 위치가 없을 때도 명시한 Studio 링크로 연결할 수 있다.

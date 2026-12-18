@@ -61,7 +61,7 @@ it('closes reference suggestions when focus leaves the request for a reference c
 async function references(
   searchMentions: (query: string) => Promise<{
     items: { id: string; kind: 'run'; label: string; reference: { kind: 'run'; runId: string } }[];
-    unread: ('files' | 'results' | 'roles')[];
+    unread: ('files' | 'results')[];
   }>,
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -159,13 +159,13 @@ it('keeps what `@` did read and puts the unread line last, reached by the arrow 
     label: 'Run #1',
     reference: { kind: 'run' as const, runId: '1' },
   };
-  const search = vi.fn(async () => ({ items: [run], unread: ['roles' as const] }));
+  const search = vi.fn(async () => ({ items: [run], unread: ['results' as const] }));
   const menu = await references(search);
   try {
-    expect(menu.options()).toEqual(['Run #1', 'Could not read roles. Try again']);
+    expect(menu.options()).toEqual(['Run #1', 'Could not read results. Try again']);
     expect(menu.chosen()).toBe('Run #1');
     await menu.key('ArrowUp');
-    expect(menu.chosen()).toBe('Could not read roles. Try again');
+    expect(menu.chosen()).toBe('Could not read results. Try again');
   } finally {
     await menu.close();
   }

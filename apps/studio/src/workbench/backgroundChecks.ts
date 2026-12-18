@@ -51,8 +51,13 @@ export const checkTurns = {
   read: (key: string) => rows.get(key)?.turn ?? 0,
 };
 
-export function checksOpen(bundle: Pick<RunResultBundle, 'checkQueue'> | null) {
-  return !!bundle?.checkQueue.some((entry) => entry.state !== 'skipped');
+export function checksOpen(
+  bundle: (Pick<RunResultBundle, 'checkQueue'> & Partial<Pick<RunResultBundle, 'criteria'>>) | null,
+) {
+  return (
+    bundle?.criteria?.reviewPending === true ||
+    !!bundle?.checkQueue.some((entry) => entry.state !== 'skipped')
+  );
 }
 
 export function useCheckTurn(key: string) {

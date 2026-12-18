@@ -120,7 +120,7 @@ it('shares one budget across chained mentions and notes; replay and restart cann
       ...script,
       reply: (_turn, input) => {
         replies++;
-        return input.role.name === 'First' ? '@Second go on.' : '@First go on.';
+        return input.agent.name === 'First' ? '@Second go on.' : '@First go on.';
       },
     }),
     simulatedMeetingNotes: notes,

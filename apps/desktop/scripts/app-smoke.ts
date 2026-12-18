@@ -70,7 +70,9 @@ try {
   await expect(page.getByRole('dialog')).toBeVisible({ timeout: remaining() });
   const elapsed = performance.now() - started;
   assert(elapsed < startupLimit);
-  const saved = JSON.parse(await readFile(join(profile, 'desktop.json'), 'utf8'));
+  const saved = JSON.parse(
+    await readFile(join(profile, 'playbook-profile', 'desktop.json'), 'utf8'),
+  );
   assert.equal(new URL(page.url()).origin, `http://127.0.0.1:${saved.port}`);
   console.log(`${basename(executable)} to interactive Studio: ${(elapsed / 1000).toFixed(1)} s`);
   await page.close({ runBeforeUnload: true });

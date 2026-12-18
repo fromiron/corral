@@ -1,9 +1,8 @@
 import { z } from 'zod';
 import { TextAttachments } from './attachments.ts';
-import { AutoRoute } from './auto-team.ts';
 import { RestorePointUnavailable } from './checkpoints.ts';
-import { AdviceCriterionId, AdviceSeverity, CancelScope, ForkFrom, StartFrom } from './commands.ts';
-import { InputBindingKind, ItemRef, OutputContract, RunLimits } from './definition.ts';
+import { AdviceCriterionId, AdviceSeverity, CancelScope, StartFrom } from './commands.ts';
+import { ExecutionPurpose, InputSource, ItemRef, OutputContract, RunLimits } from './definition.ts';
 import { ErrorCode } from './errors.ts';
 import {
   CompactionReport,
@@ -23,23 +22,19 @@ import { Identifier, SchemaVersion } from './ids.ts';
 import { BinaryArtifact, ImageGenerationProfile } from './media-artifact.ts';
 import { MeetingReadPath, MeetingRunOrigin } from './meeting.ts';
 import { MeetingHandoffOrigin } from './meeting-handoff.ts';
-import { PreparedInput } from './model-requests.ts';
+import { ModelAuth, PreparedInput } from './model-requests.ts';
+import { PlaybookRef } from './playbook.ts';
 import { PreviewControlReleased, PreviewControlTaken } from './preview-control.ts';
 import { ProviderHandoffMetadata } from './provider-portability.ts';
 import { QueuedDirectiveSource } from './queue-steering.ts';
-import { ReasoningCapabilities, ReasoningLevel, ReasoningResolution } from './reasoning.ts';
-import { DesignReviewEvidence, ReviewIssue } from './review.ts';
-import { RecipeStopReason } from './review-recipe.ts';
+import { ReasoningCapabilities, ReasoningResolution } from './reasoning.ts';
 import { RecoveryDecision, RecoveryOf } from './run-recovery.ts';
 import { ResumedFrom, RuntimeCheckpointRecord, RuntimeFiles } from './runtime-checkpoints.ts';
 import { ScheduledRunOrigin } from './schedules.ts';
 import { SecretEnvSlots, SecretRequest, SecretResponseRecord } from './secret-requests.ts';
 import { BranchedFrom, ContinuedConversation } from './session-continuity.ts';
-import { ExecutionActivity, ExecutionStatus, ReviewVerdict, RunStatus } from './states.ts';
-import { JoinWorktrees, WorkspaceRef } from './workspace-ref.ts';
-
-// RunEvent = envelope (contracts/event-envelope.schema.json) + a typed payload for each entry
-// of contracts/event-catalog.json. Events are committed facts; commands are only intents.
+import { ExecutionActivity, ExecutionStatus, RunStatus } from './states.ts';
+import { WorkspaceRef } from './workspace-ref.ts';
 
 const envelope = {
   schemaVersion: SchemaVersion,
@@ -77,7 +72,7 @@ export const ModelProfileSnapshot = z.strictObject({
   profile: Identifier,
   provider: Identifier.nullable(),
   modelId: z.string().min(1).nullable(),
-  auth: z.enum(['oauth', 'api_key', 'mock']),
+  auth: ModelAuth,
   contextWindow: z.int().min(1).max(10_000_000).optional(),
   contextPolicy: ProfileContextPolicy.optional(),
   cachePolicy: z
@@ -105,7 +100,6 @@ export const NormalizedUsage = z.strictObject({
 export type NormalizedUsage = z.infer<typeof NormalizedUsage>;
 
 // ── run ──────────────────────────────────────────────────────────────────────
-export const MAX_FORK_SOURCES = 200;
 export const RunStarted = event(
   'run.started',
   z.strictObject({
@@ -113,8 +107,10 @@ export const RunStarted = event(
     permissionModeSource: PermissionModeSource,
     trustedCheckFingerprints: z.array(ContentHash).optional(),
     imageProfiles: z.record(Identifier, ImageGenerationProfile).optional(),
-    corralId: Identifier,
-    definitionHash: Sha256Hex,
+    requestId: Identifier,
+    round: z.int().positive(),
+    playbook: PlaybookRef.optional(),
+    specHash: Sha256Hex,
     inputHash: Sha256Hex,
     mode: z.enum(['mock', 'live']),
     modelProfiles: z.array(ModelProfileSnapshot),
@@ -125,25 +121,10 @@ export const RunStarted = event(
     criteriaVersionId: Identifier.optional(),
     /** The earlier version whose text this run's brief starts from. */
     startedFrom: StartFrom.optional(),
-    /** The finished run and step this run forked from, and the results copied from it. */
-    forkedFrom: ForkFrom.extend({
-      round: z.int().positive().optional(),
-      carried: z
-        .array(
-          z.strictObject({
-            nodeId: Identifier,
-            artifactVersionIds: Ids,
-            previousRound: z.literal(true).optional(),
-          }),
-        )
-        .max(MAX_FORK_SOURCES),
-      files: RuntimeFiles.pick({ checkpointId: true, tree: true }).optional(),
-    }).optional(),
     /** The session turns this run carries as conversation. */
     conversation: ContinuedConversation.optional(),
     providerHandoff: ProviderHandoffMetadata.optional(),
     harnesses: z.record(Identifier, EffectiveHarnessSnapshot).optional(),
-    /** The session project's checks a check Decision runs, pinned at start. */
     checks: EffectiveHarnessSnapshot.shape.projectTools.unwrap().optional(),
     environment: z
       .strictObject({
@@ -153,8 +134,6 @@ export const RunStarted = event(
         }),
       })
       .optional(),
-    /** The auto choice the definition came from. */
-    autoRoute: AutoRoute.optional(),
     /** the meeting answer this Run is; such Runs have no Corral usage limits. */
     meeting: MeetingRunOrigin.optional(),
     meetingHandoff: MeetingHandoffOrigin.optional(),
@@ -167,20 +146,7 @@ export const RunStateChanged = event(
   z.strictObject({
     from: RunStatus,
     to: RunStatus,
-    defaultEventId: Identifier.optional(),
-    reasonCode: z.union([
-      z.enum([
-        'router_unresolved',
-        'join_conflict',
-        'join_seal_unconfirmed',
-        'join_apply_unconfirmed',
-        'check_unverified',
-        'review_unverified',
-        'criteria_unverified',
-        'required_task_stopped',
-      ]),
-      z.string().min(1),
-    ]),
+    reasonCode: z.string().min(1),
   }),
 );
 export const RunRecoveryDecided = event('run.recovery_decided', RecoveryDecision);
@@ -195,8 +161,7 @@ export const StepStart = z.strictObject({
     .array(
       z.strictObject({
         name: z.string().min(1),
-        kind: InputBindingKind,
-        sourceNodeId: Identifier.optional(),
+        kind: InputSource,
         artifactVersionIds: Ids,
       }),
     )
@@ -212,16 +177,14 @@ export const ExecutionCreated = event(
     parentExecutionId: Identifier.nullable(),
     previousExecutionId: Identifier.optional(),
     item: ItemRef.optional(),
-    nodeId: Identifier,
+    purpose: ExecutionPurpose,
+    name: z.string().min(1),
     taskId: Identifier,
     attemptNo: z.int().min(1),
     depth: z.int().min(0),
-    iterationId: Identifier.nullable(),
-    modelProfile: Identifier,
+    modelProfile: Identifier.optional(),
     configRevision: z.int().min(0).optional(),
     criteriaVersionId: Identifier.optional(),
-    /** An advisor's execution (features/advisor.md): it watches and does no work of the run. */
-    advisor: z.literal(true).optional(),
     start: StepStart.optional(),
   }),
 );
@@ -249,10 +212,11 @@ export const TaskCreated = event(
   'task.created',
   z.strictObject({
     taskId: Identifier,
-    nodeId: Identifier,
-    roleId: Identifier,
+    purpose: ExecutionPurpose,
+    name: z.string().min(1),
     contract: OutputContract,
     dependsOnTaskIds: Ids,
+    checkId: Identifier.optional(),
     label: z.string().min(1).max(80).optional(),
   }),
 );
@@ -278,13 +242,8 @@ export const QuestionCreated = event(
     questionId: Identifier,
     taskId: Identifier,
     senderExecutionId: Identifier,
-    targetRoleId: Identifier,
-    targetNodeId: Identifier,
-    /** Present only for the explicitly permitted existing-parent delivery route. */
-    delivery: z.literal('parent').optional(),
-    sharedOutrider: z.literal(true).optional(),
-    reviewArtifactVersionId: Identifier.optional(),
-    targetExecutionId: Identifier.optional(),
+    targetExecutionId: Identifier,
+    delivery: z.literal('parent'),
     body: z.string().min(1).max(12000),
     artifactRefs: Ids,
     deadline: IsoTime,
@@ -309,7 +268,7 @@ export const MessageClosed = event(
   }),
 );
 
-// ── artifacts and review ─────────────────────────────────────────────────────
+// ── artifacts ─────────────────────────────────────────────────────
 export const ArtifactVersionCreated = event(
   'artifact.version_created',
   z.strictObject({
@@ -345,133 +304,12 @@ export const ArtifactRead = event(
     consumerExecutionId: Identifier,
   }),
 );
-export const ReviewRecorded = event(
-  'review.recorded',
-  z.strictObject({
-    valid: z.boolean().optional(),
-    reviewVersionId: Identifier,
-    targetVersionId: Identifier,
-    criteriaVersionId: Identifier,
-    verdict: ReviewVerdict,
-    issues: z.array(ReviewIssue).max(20),
-    design: DesignReviewEvidence.optional(),
-  }),
-);
-export const ReviewStale = event(
-  'review.stale',
-  z.strictObject({
-    reviewVersionId: Identifier,
-    newCriteriaVersionId: Identifier,
-    cause: z.string().min(1),
-  }),
-);
-const recipeHead = {
-  loopNodeId: Identifier,
-  recipeId: Identifier,
-  revision: z.int().min(1),
-  recipeHash: ContentHash,
-  criteriaVersionId: Identifier,
-};
-export const RecipeEvaluated = event(
-  'recipe.evaluated',
-  z.strictObject({
-    ...recipeHead,
-    iterationId: Identifier,
-    candidateVersionId: Identifier,
-    reviewVersionId: Identifier,
-    checkReportIds: Ids,
-    tree: z
-      .string()
-      .regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/)
-      .nullable(),
-    verdict: ReviewVerdict,
-  }),
-);
-export const RecipeStopped = event(
-  'recipe.stopped',
-  z.strictObject({
-    ...recipeHead,
-    reason: RecipeStopReason,
-    candidateVersionId: Identifier.nullable(),
-  }),
-);
-export const LoopRoundStart = StepStart.extend({
-  outsideForkScope: z.literal(true).optional(),
-  inputs: z.array(StepStart.shape.inputs.element),
-  previousWork: z.array(ContentHash).optional(),
-  escalation: z
-    .strictObject({ afterRound: z.int().positive(), reason: z.enum(['cap_reached', 'stalled']) })
-    .optional(),
-});
-export type LoopRoundStart = z.infer<typeof LoopRoundStart>;
-export const LoopIterationStarted = event(
-  'loop.iteration_started',
-  z.strictObject({
-    loopNodeId: Identifier,
-    iterationId: Identifier,
-    /** The round of the enclosing Loop this round runs in; absent before nested Loops ran. */
-    parentIterationId: Identifier.nullable().optional(),
-    no: z.int().min(1),
-    pinnedCarryInputs: Ids,
-    start: LoopRoundStart.optional(),
-    criteriaVersionId: Identifier,
-  }),
-);
-export const LoopIterationFinished = event(
-  'loop.iteration_finished',
-  z.strictObject({
-    loopNodeId: Identifier,
-    iterationId: Identifier,
-    outcome: z.enum(['pass', 'revise', 'inconclusive', 'cap_reached', 'stalled', 'cancelled']),
-    submittedVersionIds: Ids,
-  }),
-);
-const loopEscalation = {
-  afterRound: z.int().positive().optional(),
-  loopNodeId: Identifier,
-  /** The round that reached the limit; it ends as `revise` and the next round opens. */
-  iterationId: Identifier,
-  reason: z.enum(['cap_reached', 'stalled']),
-  /** The Agent nodes in the Loop this changes, for the rest of this entry. */
-  nodeIds: z.array(Identifier).min(1).max(1000),
-};
-/** A Loop's limit policy raised its Agents for more rounds instead of ending (features/team-graph.md). */
-export const LoopEscalated = event(
-  'loop.escalated',
-  z.discriminatedUnion('policy', [
-    z.strictObject({
-      ...loopEscalation,
-      policy: z.literal('raise_reasoning'),
-      /** The fixed level each changed node now asks for. */
-      levels: z.record(Identifier, ReasoningLevel),
-    }),
-    z.strictObject({
-      ...loopEscalation,
-      policy: z.literal('upper_model'),
-      modelProfile: Identifier,
-    }),
-  ]),
-);
-/** The run's whole breakpoint list after a start or a `set_breakpoints` command. */
-export const BreakpointsChanged = event(
-  'breakpoints.changed',
-  z.strictObject({ nodeIds: z.array(Identifier).max(200) }),
-);
 export const ApprovalRequested = event(
   'approval.requested',
   z.strictObject({
-    joinWorktrees: JoinWorktrees.optional(),
     approvalId: Identifier,
     secretRequest: SecretRequest.optional(),
-    kind: z.enum(['final_output', 'user_action', 'route', 'check', 'breakpoint']),
-    /** The step a `breakpoint` approval holds before it starts. */
-    nodeId: Identifier.optional(),
-    /** The connected routes a person may pick for a router that could not choose. */
-    routes: z
-      .array(z.strictObject({ id: Identifier, label: z.string().min(1) }))
-      .min(1)
-      .max(20)
-      .optional(),
+    kind: z.enum(['final_output', 'user_action', 'check']),
     subjectVersionIds: Ids,
     criteriaVersionId: Identifier.nullable(),
     tool: z
@@ -536,182 +374,12 @@ export const ApprovalResolved = event(
         'allowed_for_conversation',
       ])
       .optional(),
-    /** The route a person picked when approving a `route` approval. */
-    routeId: Identifier.optional(),
     scope: z.enum(['once', 'conversation', 'run']).optional(),
   }),
 );
-/** A Join let one path continue; `any` names the steps of the branches it stopped. */
-export const WorkflowJoined = event(
-  'workflow.joined',
-  z.strictObject({
-    splitActivationId: Identifier.optional(),
-    winningArmIndex: z.int().nonnegative().optional(),
-    nodeId: Identifier,
-    policy: z.enum(['all', 'any']),
-    iterationId: Identifier.nullable(),
-    cancelledNodeIds: z.array(Identifier).max(1000),
-  }),
-);
-const defaultScope = {
-  activationId: Identifier,
-  nodeId: Identifier,
-  iterationId: Identifier.nullable(),
-  splitActivationId: Identifier.nullable(),
-  armIndex: z.int().nonnegative().nullable(),
-  attemptNo: z.int().positive().nullable(),
-  controlRevision: Count,
-  evidenceRefs: z
-    .array(
-      z.strictObject({
-        kind: z.enum([
-          'artifact',
-          'review',
-          'check',
-          'check_result',
-          'criteria_before',
-          'criteria_after',
-        ]),
-        id: Identifier,
-      }),
-    )
-    .max(1000),
-};
-const joinDefault = {
-  ...defaultScope,
-  site: z.literal('isolated_join'),
-  splitActivationId: Identifier,
-  operationId: Identifier,
-  mergeStatus: z.enum(['clean', 'conflict', 'indeterminate']),
-  applyState: z.enum(['applied', 'partial', 'uncertain', 'refused', 'not_attempted']),
-  beforeCheckpointId: Identifier.nullable(),
-  mergedTreeHash: z
-    .string()
-    .regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/)
-    .nullable(),
-  recoverableArms: z.array(
-    z.strictObject({
-      armIndex: Count,
-      treeHash: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
-    }),
-  ),
-  winningArmIndex: Count.nullable(),
-};
-export const WorkflowDefaultSelected = event(
-  'workflow.default_selected',
-  z.union([
-    z.strictObject({
-      ...defaultScope,
-      site: z.literal('router'),
-      reasonCode: z.literal('router_unresolved'),
-      action: z.literal('stop_branch'),
-      connectedRouteIds: Ids,
-    }),
-    z.strictObject({
-      ...joinDefault,
-      reasonCode: z.literal('join_applied'),
-      action: z.literal('apply_and_continue'),
-      applyState: z.literal('applied'),
-    }),
-    z.strictObject({
-      ...joinDefault,
-      reasonCode: z.enum(['join_conflict', 'join_seal_unconfirmed', 'join_apply_unconfirmed']),
-      action: z.literal('stop_branch'),
-    }),
-    z.strictObject({
-      ...defaultScope,
-      site: z.literal('check'),
-      reasonCode: z.literal('check_unverified'),
-      action: z.literal('stop_branch'),
-    }),
-    z.strictObject({
-      ...defaultScope,
-      site: z.literal('review'),
-      reasonCode: z.literal('review_recheck_once'),
-      action: z.literal('take_revise'),
-    }),
-    z.strictObject({
-      ...defaultScope,
-      site: z.literal('review'),
-      reasonCode: z.literal('review_unverified'),
-      action: z.literal('stop_branch'),
-    }),
-    z.strictObject({
-      ...defaultScope,
-      site: z.literal('criteria'),
-      reasonCode: z.literal('criteria_recheck_once'),
-      action: z.literal('take_revise'),
-    }),
-    z.strictObject({
-      ...defaultScope,
-      site: z.literal('criteria'),
-      reasonCode: z.literal('criteria_unverified'),
-      action: z.literal('stop_branch'),
-    }),
-    z.strictObject({
-      ...defaultScope,
-      site: z.literal('required_task'),
-      reasonCode: z.literal('required_child_cancelled'),
-      action: z.literal('return_cancelled'),
-      confirmationEventId: Identifier,
-    }),
-    z.strictObject({
-      ...defaultScope,
-      site: z.literal('required_task'),
-      reasonCode: z.literal('required_task_stopped'),
-      action: z.literal('stop_branch'),
-      confirmationEventId: Identifier,
-    }),
-  ]),
-);
-export const WorkflowBranchSelected = event(
-  'workflow.branch_selected',
-  z
-    .strictObject({
-      nodeId: Identifier,
-      mode: z.enum(['review', 'approval', 'rule', 'router', 'check']),
-      iterationId: Identifier.nullable(),
-      configRevision: z.int().min(0),
-      selectedPort: z.string().min(1).max(128),
-      targetNodeId: Identifier.nullable(),
-      targetPort: z.enum(['in', 'enter', 'repeat', 'exit']).nullable(),
-      reasonCode: z.enum([
-        'required_tasks_completed',
-        'tasks_unfinished',
-        'human_approval',
-        'review_verdict',
-        'review_checks_failed',
-        'criteria_changed',
-        'inconclusive_review_approval',
-        'review_recheck_once',
-        'criteria_recheck_once',
-        'external_policy',
-        'model_route',
-        'human_route',
-        'check_verdict',
-      ]),
-      evidenceRefs: z
-        .array(
-          z.strictObject({
-            kind: z.enum(['artifact', 'review', 'approval', 'check', 'task']),
-            id: Identifier,
-          }),
-        )
-        .max(1000),
-      executionRefs: z
-        .array(z.strictObject({ executionId: Identifier, attemptNo: z.int().min(1) }))
-        .max(1000),
-    })
-    .refine(
-      (value) => (value.targetNodeId === null) === (value.targetPort === null),
-      'branch destination must be complete',
-    ),
-);
-
 export const OutputFinalized = event(
   'output.finalized',
   z.strictObject({
-    nodeId: Identifier,
     artifactVersionIds: Ids.min(1),
     approvalId: Identifier.nullable(),
   }),
@@ -808,8 +476,8 @@ export const PatchCommitted = event(
   'patch.committed',
   z.strictObject({
     patchId: Identifier,
-    kind: z.enum(['node_future', 'loop_limit', 'run_limits', 'criteria']),
-    scope: z.strictObject({ nodeId: Identifier.nullable() }),
+    kind: z.enum(['execution_future', 'run_limits', 'criteria']),
+    scope: z.strictObject({ purpose: ExecutionPurpose.nullable() }),
     before: z.record(z.string(), z.unknown()),
     after: z.record(z.string(), z.unknown()),
     controlRevision: z.int().min(1),
@@ -817,10 +485,7 @@ export const PatchCommitted = event(
 );
 export const PatchActivated = event(
   'patch.activated',
-  z.union([
-    z.strictObject({ patchId: Identifier, executionId: Identifier }),
-    z.strictObject({ patchId: Identifier, iterationId: Identifier }),
-  ]),
+  z.strictObject({ patchId: Identifier, executionId: Identifier }),
 );
 export const CancelRequested = event(
   'cancel.requested',
@@ -1099,7 +764,7 @@ export const ModelUsageReconciled = event(
   }),
 );
 /**
- * Usage spent outside the run's model calls: a team chooser call or an image generation.
+ * Usage spent outside the run's model calls: an image generation.
  * Unknown values are null, never zero; a later record with the same id fills only nulls.
  */
 export const UsageRecorded = event(
@@ -1107,7 +772,7 @@ export const UsageRecorded = event(
   z.discriminatedUnion('kind', [
     z.strictObject({
       usageId: Identifier,
-      kind: z.enum(['auto_route', 'image']),
+      kind: z.literal('image'),
       profileId: Identifier.nullable(),
       inputTokens: Count.nullable(),
       outputTokens: Count.nullable(),
@@ -1133,7 +798,7 @@ export const UsageRecorded = event(
 export const LimitReached = event(
   'limit.reached',
   z.strictObject({
-    limitKind: z.enum(['spawns', 'questions', 'depth', 'loop_iterations', 'no_progress']),
+    limitKind: z.enum(['spawns', 'questions', 'depth', 'no_progress']),
     used: Count,
     max: Count,
   }),
@@ -1237,7 +902,7 @@ export const UserInputClosed = event(
 export const WorkPlanUpdated = event(
   'work_plan.updated',
   z.strictObject({
-    scope: z.enum(['execution', 'team']),
+    scope: z.literal('execution'),
     executionId: Identifier,
     attemptNo: z.int().min(1),
     revision: z.int().min(1).max(1000),
@@ -1301,17 +966,9 @@ export const RunEvent = z.discriminatedUnion('type', [
   ArtifactVersionCreated,
   ArtifactContentReleased,
   ArtifactRead,
-  ReviewRecorded,
-  RecipeEvaluated,
-  RecipeStopped,
-  ReviewStale,
-  LoopIterationStarted,
-  LoopIterationFinished,
-  LoopEscalated,
   ApprovalRequested,
   ApprovalResolved,
   SecretInjected,
-  BreakpointsChanged,
   DirectiveAccepted,
   DirectiveAttached,
   DirectiveRequeued,
@@ -1342,9 +999,6 @@ export const RunEvent = z.discriminatedUnion('type', [
   event('preview.control_taken', PreviewControlTaken),
   event('preview.control_released', PreviewControlReleased),
   OutputFinalized,
-  WorkflowBranchSelected,
-  WorkflowDefaultSelected,
-  WorkflowJoined,
 ]);
 export type RunEvent = z.infer<typeof RunEvent>;
 export type RunEventType = RunEvent['type'];

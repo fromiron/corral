@@ -1,10 +1,5 @@
 import type { AgentHost, AgentStartInput, DeliveredDirective } from '@corral/contracts';
-import {
-  FakeClock,
-  linearCorral,
-  ScriptedAgentAdapter,
-  SequentialIdFactory,
-} from '@corral/testkit';
+import { FakeClock, runRequest, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { expect, it } from 'vitest';
 import {
   Coordinator,
@@ -30,12 +25,7 @@ function run(
     ids: new SequentialIdFactory(),
     agents,
   });
-  const started = coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'start',
-    mode: 'mock',
-    definition: linearCorral(['writer']),
-  });
+  const started = coordinator.startRun(runRequest({ commandId: 'start' }));
   const runId = started.runId ?? '';
   return waitForProjection(new InProcessTransport(coordinator), runId, ended).then(
     (projection) => ({ projection, store, runId }),

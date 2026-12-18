@@ -11,12 +11,10 @@ import {
   selectPanelTab,
   showTree,
   startSession,
-  teamFromTemplate,
 } from './workbench.ts';
 
 async function openSession(page: Page, blank = false) {
   await page.goto('/?delay=50');
-  await teamFromTemplate(page);
   if (blank) {
     await expect(page.getByRole('button', { name: 'New conversation', exact: true })).toBeEnabled();
     await newConversation(page);

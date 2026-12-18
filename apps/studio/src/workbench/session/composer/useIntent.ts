@@ -1,4 +1,4 @@
-import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
+import { TERMINAL_RUN_STATUSES, TERMINAL_WORK_PHASES } from '@corral/contracts';
 import type { RunSummary } from '@corral/core';
 import { useState } from 'react';
 import {
@@ -46,7 +46,11 @@ export function useComposerIntent({
   const runId = ownActive?.runId ?? null;
   const chosenTarget = picked && picked.runId === runId ? picked.id : null;
   // A new request sent now waits behind a run that is still going in the workspace.
-  const waiting = Boolean(active && !TERMINAL_RUN_STATUSES.has(active.status));
+  const waiting = Boolean(
+    active &&
+      (!TERMINAL_RUN_STATUSES.has(active.status) ||
+        (active.work && !TERMINAL_WORK_PHASES.has(active.work.phase))),
+  );
   const resolved = resolveIntent({
     running: Boolean(ownActive),
     targets: draft.skill ? [] : targets,

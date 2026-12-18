@@ -1,9 +1,9 @@
 {
   "core": {
-    "hash": "f0f1d0e6f137e798dd826cd89d41f1c547594cf236d0170bbe5bebb82cef6f3e",
+    "hash": "46befc3a3f9a635e8efc279f8fe96b9831b4f56b1d73fb0e06d9069fe8b561ee",
     "files": 12,
     "skills": 9,
-    "source": "Corral 1.1.0"
+    "source": "Corral 1.2.0"
   },
   "coding": {
     "hash": "a0fc802249cf17397119ade47035dfd7a62c9dd6882586f86be9f51587d5fe4c",

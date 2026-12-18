@@ -36,6 +36,7 @@ const SHRINKS = '-mx-1 min-w-0 shrink justify-start px-1 [&_span]:min-w-0 [&_spa
 
 export function EntryStatus({
   sessionId,
+  playbookName,
   entry,
   steer,
   destinationNumber = 0,
@@ -47,6 +48,7 @@ export function EntryStatus({
 }: {
   sessionId: string;
   entry: SessionEntry;
+  playbookName?: string | undefined;
   /** An instruction's line; null for a new or next request. */
   steer: SteerMeta | null;
   destinationNumber?: number;
@@ -120,6 +122,17 @@ export function EntryStatus({
   else if (entry.carriedFrom && entry.state === 'started' && !sourceShown)
     // Carried over from an instruction sent from the run record: no source message here.
     parts.push(<Text key="carried">{t('meta.carriedStarted')}</Text>);
+  if (playbookName)
+    parts.push(
+      <span
+        key="playbook"
+        data-testid="entry-playbook"
+        className="min-w-0 truncate"
+        title={playbookName}
+      >
+        {playbookName}
+      </span>,
+    );
   return (
     <SizeScope size="compact">
       <span data-testid="entry-status" className="flex min-w-0 flex-nowrap items-center gap-1.5">
@@ -213,7 +226,7 @@ function RefusalLine({
   const message = entry.detail ?? entry.refusal?.message ?? '';
   const code = entry.refusal?.code;
   const owner: CommandError['owner'] = entry.refusal?.owner;
-  const kind = refusalKind({ code, message, owner });
+  const kind = refusalKind({ ...entry.refusal, message });
   const reason = t(kind);
   return (
     <span className="flex min-w-0 flex-nowrap items-center gap-3">
@@ -233,8 +246,8 @@ function RefusalLine({
         </PopoverPopup>
       </Popover>
       <RefusalActions
+        kind={kind}
         message={message}
-        code={code}
         owner={owner}
         sessionId={sessionId}
         quiet={LINE_BUTTON}

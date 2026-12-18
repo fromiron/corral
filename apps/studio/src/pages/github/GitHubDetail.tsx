@@ -148,7 +148,6 @@ function ItemDialog({
           0,
           SESSION_TITLE_MAX,
         ),
-        corralId: null,
       });
       if (!result.ok) {
         setError(t('createFailed'));

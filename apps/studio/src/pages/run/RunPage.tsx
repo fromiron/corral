@@ -1,23 +1,12 @@
-import { ApiError } from '@corral/client';
-import {
-  type CommandError,
-  type CorralDefinition,
-  SESSION_TITLE_MAX,
-  TERMINAL_EXECUTION_STATUSES,
-  TERMINAL_RUN_STATUSES,
-} from '@corral/contracts';
+import { TERMINAL_EXECUTION_STATUSES, TERMINAL_RUN_STATUSES } from '@corral/contracts';
+import type { RunSnapshot } from '@corral/core';
 import {
   canReadArtifactBody,
-  compileDefinition,
-  forkResultsKept,
-  forkSteps,
   isTierBBody,
   pendingInteractions,
   type RunProjection,
 } from '@corral/core';
 import {
-  type DefaultPath,
-  defaultPaths,
   executionViewPresence,
   projectionPresence,
   RunDisplayProvider,
@@ -27,6 +16,7 @@ import {
   type TraceCall,
   takesInstruction,
   useAgentName,
+  usePlaybookName,
   useRunDisplay,
   useRunPast,
   useSteerTarget,
@@ -40,19 +30,12 @@ import {
   answeredExtensionNotices,
   Button,
   cn,
-  DefaultPathLines,
   EmptyView,
   ExecutionTranscript,
   ExecutionTree,
   FailureNotice,
-  focusRing,
   fontWeights,
   formatClock,
-  Menu,
-  MenuItem,
-  MenuPopup,
-  MenuSeparator,
-  MenuTrigger,
   MetaDot,
   ObservationLine,
   type ObservationSection,
@@ -61,17 +44,13 @@ import {
   PresenceBadge,
   primaryWorkPlan,
   QuestionsPanel,
-  RecipeStatusPanel,
   ReinsPanel,
   RunActions,
   RunCanvas,
-  type RunFlowCheck,
-  RunFlowDecisions,
   RunPermission,
   RunReason,
   RunResults,
   SettingsPatchPanel,
-  Switch,
   sharedObservation,
   TabItem,
   TabPanel,
@@ -83,14 +62,12 @@ import {
   UsageInspector,
   useNow,
   useOpenReceipts,
-  useRoundInspection,
   useRunWorkPlan,
   WorkPlanPanel,
 } from '@corral/react/components';
-import { Check, Copy, GitBranch, Info, Pencil, Play, X } from '@corral/react/icons';
+import { Check, Copy, Info, Play, X } from '@corral/react/icons';
 import { Link, useNavigate } from '@tanstack/react-router';
 import {
-  type ComponentProps,
   Fragment,
   type ReactElement,
   type ReactNode,
@@ -108,7 +85,6 @@ import { useModelPrices } from '../../prices.ts';
 import { currentProject, projectOfRun, setCurrentProject } from '../../projects.ts';
 import { runRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
-import { newCommandId } from '../../sessionActions.ts';
 import { callChanges, commandCall } from '../../workbench/callChanges.ts';
 import { ExecutionEvidence } from '../../workbench/ExecutionEvidence.tsx';
 import { ExportReplayButton } from '../../workbench/ExportReplayButton.tsx';
@@ -120,7 +96,6 @@ import { panelKey } from '../../workbench/panels/registry.ts';
 import type { RunDetailSearch } from '../../workbench/panels/routes.ts';
 import { reviewSessionSearch } from '../../workbench/panels/routes.ts';
 import { RunPlanStrip } from '../../workbench/RunActivity.tsx';
-import { breakpointSteps } from '../../workbench/RunBreakpoints.tsx';
 import { RunCounts } from '../../workbench/RunCounts.tsx';
 import { RunCriteria } from '../../workbench/RunCriteria.tsx';
 import { useRecoveryRecord } from '../../workbench/RunRecoveryRecord.tsx';
@@ -131,9 +106,7 @@ import { RunSummary, SnapshotRunPresence } from '../../workbench/RunSummary.tsx'
 import { RunTimeChart } from '../../workbench/RunTimeChart.tsx';
 import { RuntimeRecovery } from '../../workbench/RuntimeRecovery.tsx';
 import { RunViews } from '../../workbench/RunViews.tsx';
-import { holderKind } from '../../workbench/refusal.ts';
 import { useRunEvidence } from '../../workbench/runEvidence.ts';
-import { runFlowChecks } from '../../workbench/runFlowChecks.ts';
 import { useRunResultBundle } from '../../workbench/runResultData.ts';
 import { useRespondInConversation } from '../../workbench/session/PendingTray.tsx';
 import { TraceCallFiles } from '../../workbench/TraceCallFiles.tsx';
@@ -157,7 +130,6 @@ import { failedExecutionId } from '../../workbench/widgets/selectors.ts';
 import { markRunReviewed } from '../GettingStarted.tsx';
 import { ExecutionControls } from './ExecutionControls.tsx';
 import { RunForkOrigin } from './RunForkOrigin.tsx';
-import { loopRounds, type RoundForkPreview, RunRounds, roundWaits } from './RunRounds.tsx';
 import { RunTimePoint } from './RunTimePoint.tsx';
 
 export type { RunDetailSearch } from '../../workbench/panels/routes.ts';
@@ -233,12 +205,12 @@ export function RunDetail({
 }) {
   const t = useTranslations('RunPage');
   const shell = useTranslations('Shell');
-  const { runFor, retainRun, transport, repository, mode } = useServices();
+  const { runFor, retainRun, transport, mode } = useServices();
   const session = runFor(runId);
   const activeRunId = useStore(session, (s) => s.runId);
   const missing = useStore(session, (s) => s.missingRunId === runId);
-  const error = useStore(session, (s) => s.streamError ?? s.definitionError);
-  const definition = useStore(session, (s) => s.definition);
+  const error = useStore(session, (s) => s.streamError ?? s.snapshotError);
+  const snapshot = useStore(session, (s) => s.snapshot);
   // Beside an operable conversation a run tab's head has no controls: the composer has them.
   const carriesControls = useRunHeadCarriesControls();
   const [recordSession, setRecordSession] = useState<{
@@ -258,11 +230,11 @@ export function RunDetail({
   // the header shows the project this run started in.
   useEffect(() => {
     let live = true;
-    Promise.all([transport.listRuns(), repository.list()]).then(
-      ([runs, corrals]) => {
+    transport.listRuns().then(
+      (runs) => {
         const run = runs.find((r) => r.runId === runId);
         if (live && run) {
-          setCurrentProject(projectOfRun(run, corrals));
+          setCurrentProject(projectOfRun(run));
           setRecordSession({ runId: run.runId, sessionId: run.sessionId });
         }
       },
@@ -273,9 +245,9 @@ export function RunDetail({
     return () => {
       live = false;
     };
-  }, [transport, repository, runId]);
+  }, [transport, runId]);
 
-  if (activeRunId !== runId || !definition) {
+  if (activeRunId !== runId || !snapshot) {
     return (
       <main className="flex flex-col items-start gap-3 p-6">
         <h2 className="text-title" style={{ fontVariationSettings: fontWeights.semibold }}>
@@ -303,7 +275,7 @@ export function RunDetail({
       runId={runId}
       key={runId}
       session={session}
-      definition={definition}
+      snapshot={snapshot}
       sessionId={sessionId ?? (recordSession?.runId === runId ? recordSession.sessionId : null)}
       request={request}
       lead={lead}
@@ -331,7 +303,7 @@ function RunWorkspace({
   runId,
   session,
   sessionId,
-  definition,
+  snapshot,
   search,
   setSearch,
   embedded,
@@ -350,7 +322,7 @@ function RunWorkspace({
   conversation: 'operable' | 'covered' | null;
   session: RunSessionStore;
   sessionId: string | null;
-  definition: CorralDefinition;
+  snapshot: RunSnapshot;
   search: RunDetailSearch;
   setSearch: (patch: RunDetailSearch, options?: { replace?: boolean }) => void;
   embedded: boolean;
@@ -364,10 +336,9 @@ function RunWorkspace({
   const summary = useTranslations('RunSummary');
   const nameCall = useTraceCallName();
   const recovery = useTranslations('RuntimeRecovery');
-  const lr = useTranslations('LoopRounds');
   const tp = useTranslations('Presence');
   const harness = useTranslations('Harness');
-  const nameOf = useAgentName(definition);
+  const nameOf = useAgentName(snapshot);
   const { execution, artifact, result } = search;
   const resultOpen = search.view === 'results' || result !== undefined;
   const documentOpen = resultOpen || artifact !== undefined;
@@ -400,16 +371,6 @@ function RunWorkspace({
   const shown = past ? past.snapshot.projection : projection;
   const shownEvents = past ? past.snapshot.events : events;
   const replayRecord = past?.snapshot.events.at(-1);
-  // The work flow's tree and decisions show the same inspected Loop rounds.
-  const rounds = useRoundInspection(shown, execution ?? null);
-  const hasRounds = useMemo(
-    () => loopRounds(projection, definition).length > 0,
-    [projection, definition],
-  );
-  const waits = useMemo(
-    () => (past ? [] : roundWaits(projection, definition)),
-    [past, projection, definition],
-  );
   // Why the selected execution failed, as recorded; the detail leads its failure with it.
   const selectedExecution = execution ? shown?.executions[execution] : undefined;
   const failedError =
@@ -424,43 +385,6 @@ function RunWorkspace({
           (!call.effectId || shown?.effects[call.effectId]?.outcome !== 'cancelled'),
       )
     : [];
-  const checkReferences = useMemo(
-    () =>
-      [
-        ...new Set(
-          Object.values(projection?.workflowBranches ?? {}).flatMap((branch) =>
-            branch.evidenceRefs.filter((ref) => ref.kind === 'check').map((ref) => ref.id),
-          ),
-        ),
-      ]
-        .sort()
-        .join('|'),
-    [projection?.workflowBranches],
-  );
-  const [loadedChecks, setLoadedChecks] = useState<{ key: string; values: RunFlowCheck[] } | null>(
-    null,
-  );
-  const checkOwner = `${sessionId}:${runId}:${checkReferences}`;
-  useEffect(() => {
-    if (!workspaces || !sessionId || !checkReferences) return;
-    let active = true;
-    void workspaces
-      .verifications(sessionId)
-      .then((records) => {
-        if (active)
-          setLoadedChecks({
-            key: checkOwner,
-            values: runFlowChecks(records, runId, checkReferences.split('|')),
-          });
-      })
-      .catch(() => {
-        if (active) setLoadedChecks({ key: checkOwner, values: [] });
-      });
-    return () => {
-      active = false;
-    };
-  }, [workspaces, sessionId, runId, checkReferences, checkOwner]);
-  const checks = !past && loadedChecks?.key === checkOwner ? loadedChecks.values : [];
   const [view, setView] = useState<string | undefined>(undefined);
   const [viewsBeside, setViewsBeside] = useState(false);
   if (trace && viewsBeside) setViewsBeside(false);
@@ -652,7 +576,7 @@ function RunWorkspace({
   // Beside an operable conversation the response area never shows: the conversation's needed-now
   // tray answers there (features/execution-monitor.md).
   const operable = conversation === 'operable';
-  const snapshot =
+  const showSummary =
     !trace && operable && !viewsBeside && search.atSeq === undefined && !search.event;
   const showView = (id: string) => {
     setView(id);
@@ -667,18 +591,10 @@ function RunWorkspace({
   // The response area beside the run is on screen: it is the one way to respond there, so the
   // header's state names the wait without a second Respond.
   const responseShown = tabSelected && sideShown && panel === 'approval' && responding;
-  const roundsRespond =
-    hasRounds &&
-    view === 'rounds' &&
-    waits.length > 0 &&
-    !responseShown &&
-    !documentOpen &&
-    !steeringOpen &&
-    (wide || !sideShown);
   useEffect(() => {
     if (hasOutput) markRunReviewed();
   }, [hasOutput]);
-  const executionNodeId = execution ? (shown?.executions[execution]?.nodeId ?? null) : null;
+  const executionNodeId = execution ? (shown?.executions[execution]?.taskId ?? null) : null;
   const [routedExecution, setRoutedExecution] = useState(execution);
   if (routedExecution !== execution) {
     setRoutedExecution(execution);
@@ -802,7 +718,7 @@ function RunWorkspace({
   const chooseExecution = (id: string, origin = activeElement()) => {
     rememberTrigger(origin);
     setCall(null);
-    const nodeId = shown?.executions[id]?.nodeId ?? null;
+    const nodeId = shown?.executions[id]?.taskId ?? null;
     setSelectedNodeId(nodeId);
     setListedNodeId((current) => (current === nodeId ? current : null));
     setPanel('selection');
@@ -885,12 +801,12 @@ function RunWorkspace({
     });
   };
   const highlightedNode = selectedNodeId ?? executionNodeId;
+  const listedLabel = listedNodeId && shown ? taskLabel(shown, listedNodeId, nameOf) : null;
   // The execution read in the side; it offers Give instruction only when a person may instruct it.
   const selected = selectedExecution
     ? {
         executionId: selectedExecution.executionId,
-        nodeId: selectedExecution.nodeId,
-        nodeLabel: nameOf(selectedExecution.nodeId),
+        nodeLabel: nameOf(selectedExecution.purpose, selectedExecution.name),
         finished: TERMINAL_EXECUTION_STATUSES.has(selectedExecution.status),
       }
     : null;
@@ -961,7 +877,10 @@ function RunWorkspace({
     embedded ? sessionId : null,
   );
   const replay =
-    !snapshot && projection && !past && (trace || TERMINAL_RUN_STATUSES.has(projection.status)) ? (
+    !showSummary &&
+    projection &&
+    !past &&
+    (trace || TERMINAL_RUN_STATUSES.has(projection.status)) ? (
       <Button
         variant="tertiary"
         size="compact"
@@ -1004,19 +923,16 @@ function RunWorkspace({
       <RunHeader
         recoveryLine={recoveryRecord.line}
         session={session}
-        definition={definition}
+        snapshot={snapshot}
         request={request}
         lead={lead}
         operable={operable}
-        waiting={responseShown || roundsRespond ? 0 : pending}
+        waiting={responseShown ? 0 : pending}
         onRespond={respond}
         onOpenExecution={(id) => {
           setSteeringOpen(false);
           chooseExecution(id);
         }}
-        onOpenArtifact={(id) => openArtifact(id)}
-        onOpenRecord={openRecord}
-        openRecordId={search.event}
       />
       {projection && !TERMINAL_RUN_STATUSES.has(projection.status) && streamError ? (
         <div role="status" className="flex flex-wrap items-center gap-2 px-4 py-1 text-caption">
@@ -1026,23 +942,12 @@ function RunWorkspace({
           </Button>
         </div>
       ) : null}
-      {projection?.forkedFrom ? (
-        <RunForkOrigin
-          sessionId={sessionId}
-          runId={projection.runId}
-          originRunId={projection.forkedFrom.runId}
-          step={nameOf(projection.forkedFrom.nodeId)}
-          filesFromThen={!!projection.forkedFrom.files}
-          round={projection.forkedFrom.round ?? null}
-        />
-      ) : projection?.branchedFrom?.artifactVersionId === null ? (
+      {projection?.branchedFrom?.artifactVersionId === null ? (
         <RunForkOrigin
           sessionId={sessionId}
           runId={projection.runId}
           originRunId={projection.branchedFrom.runId}
-          step={null}
           filesFromThen={projection.branchedFrom.kind === 'checkpoint'}
-          round={null}
         />
       ) : null}
       {past && search.atSeq !== undefined ? (
@@ -1123,7 +1028,7 @@ function RunWorkspace({
                   {
                     id: 'structure',
                     label: m('structureView'),
-                    views: ['flow', 'graph', 'rounds'],
+                    views: ['flow', 'graph'],
                   },
                 ]}
                 view={view ?? (trace ? 'summary' : 'flow')}
@@ -1132,9 +1037,9 @@ function RunWorkspace({
                   if (search.event && id !== 'events')
                     setSearch({ event: undefined }, { replace: true });
                 }}
-                visible={!snapshot && !documentOpen && !steeringOpen && (wide || !sideShown)}
+                visible={!showSummary && !documentOpen && !steeringOpen && (wide || !sideShown)}
                 cover={
-                  snapshot
+                  showSummary
                     ? {
                         row: (
                           <>
@@ -1187,13 +1092,13 @@ function RunWorkspace({
                                       session={session}
                                       executionId={id}
                                       name={[
-                                        nameOf(task.nodeId),
+                                        nameOf(task.purpose, task.name),
                                         projection.tasks[task.taskId]?.label,
                                       ]
                                         .filter(Boolean)
                                         .join(' · ')}
                                       steer={takesInstruction(task)}
-                                      cancel={!task.advisor}
+                                      cancel={takesInstruction(task)}
                                       onSteer={() => openSteering(id)}
                                     />
                                   ) : null}
@@ -1211,7 +1116,7 @@ function RunWorkspace({
                             trace={readTrace()}
                             projection={projection}
                             events={events}
-                            definition={definition}
+                            snapshot={snapshot}
                             prices={prices}
                             selectedExecution={
                               panel === 'selection' && sideShown ? execution : undefined
@@ -1274,7 +1179,7 @@ function RunWorkspace({
                       className="min-h-0 flex-1 overflow-auto p-6 outline-none"
                       aria-label={m('results')}
                     >
-                      {snapshot && documentOpen && !artifact ? (
+                      {showSummary && documentOpen && !artifact ? (
                         <Button variant="ghost" className="mb-3 -ml-2" onClick={closeDocument}>
                           {m('backToWork')}
                         </Button>
@@ -1282,6 +1187,7 @@ function RunWorkspace({
                       {documentOpen ? (
                         artifact ? (
                           <ArtifactViewer
+                            review={resultBundle?.criteria.review}
                             session={session}
                             versionId={artifact}
                             onOpen={openArtifact}
@@ -1289,6 +1195,7 @@ function RunWorkspace({
                           />
                         ) : (
                           <RunResults
+                            review={resultBundle?.criteria.review}
                             session={session}
                             headed={false}
                             embedded
@@ -1318,7 +1225,7 @@ function RunWorkspace({
                         trace={readTrace()}
                         projection={shown}
                         events={shownEvents}
-                        definition={definition}
+                        snapshot={snapshot}
                         prices={prices}
                         {...(replayRecord ? { replayAt: Date.parse(replayRecord.recordedAt) } : {})}
                         selectedExecution={
@@ -1345,7 +1252,7 @@ function RunWorkspace({
                         trace={readTrace()}
                         projection={shown}
                         events={shownEvents}
-                        definition={definition}
+                        snapshot={snapshot}
                         replayAt={replayRecord ? Date.parse(replayRecord.recordedAt) : undefined}
                         selectedExecution={
                           panel === 'selection' && sideShown ? execution : undefined
@@ -1378,51 +1285,19 @@ function RunWorkspace({
                           session={session}
                           onSteer={chooseExecution}
                           selectedExecutionId={execution ?? null}
-                          rounds={rounds}
                           compact
                           wideCards
                           titled={false}
                         />
-                        <RunFlowDecisions
-                          session={session}
-                          definition={definition}
-                          checks={checks}
-                          onOpenArtifact={openArtifact}
-                          selectedIterations={rounds.selected}
-                        />
                       </div>
                     ),
                   },
-                  ...(hasRounds
-                    ? [
-                        {
-                          id: 'rounds',
-                          label: lr('view'),
-                          testId: 'run-rounds-tab',
-                          render: () => (
-                            <RoundsView
-                              session={session}
-                              definition={definition}
-                              hostSessionId={sessionId ?? null}
-                              projection={shown}
-                              current={projection}
-                              waits={waits}
-                              respond={responseShown ? null : respond}
-                              respondCount={pending}
-                              onOpenArtifact={(id) => openArtifact(id)}
-                              onOpenExecution={(id) => chooseExecution(id)}
-                            />
-                          ),
-                        },
-                      ]
-                    : []),
                   {
                     id: 'graph',
                     label: m('graph'),
                     render: () => (
                       <RunCanvas
                         session={session}
-                        definition={definition}
                         display={graphDisplay}
                         onDisplayChange={setGraphChoice}
                         onFitWidthZoom={fitZoomed}
@@ -1430,61 +1305,42 @@ function RunWorkspace({
                         onSelectNode={(id) => setSelectedNodeId(id)}
                         renderNodePreview={(nodeId, { close, trigger: origin }) =>
                           shown ? (
-                            <>
-                              <NodeExecutions
-                                projection={shown}
-                                definition={definition}
-                                nodeId={nodeId}
-                                selectedExecutionId={execution ?? null}
-                                preview
-                                onChoose={(id) => {
-                                  close();
-                                  chooseExecution(id, origin);
-                                }}
-                                onOpenArtifact={(id) => {
-                                  close();
-                                  openArtifact(id, origin);
-                                }}
-                                onSteer={(id) => {
-                                  close();
-                                  openSteering(id, origin);
-                                }}
-                                onShowAll={() => {
-                                  close();
-                                  rememberTrigger(origin);
-                                  setListedNodeId(nodeId);
-                                  setSelectedNodeId(nodeId);
-                                  setPanel('selection');
-                                  setDetail('overview');
-                                  setSearch({
-                                    execution: undefined,
-                                    artifact: undefined,
-                                    result: undefined,
-                                    view: undefined,
-                                  });
-                                  requestAnimationFrame(() =>
-                                    detailPane.current?.focus({ preventScroll: true }),
-                                  );
-                                }}
-                              />
-                              {past &&
-                              !(
-                                projection && TERMINAL_RUN_STATUSES.has(projection.status)
-                              ) ? null : (
-                                <NodeRunActions
-                                  session={session}
-                                  definition={definition}
-                                  nodeId={nodeId}
-                                  hostSessionId={sessionId ?? null}
-                                  forkElsewhere={
-                                    panel === 'selection' &&
-                                    !!selected &&
-                                    topLevelOf(definition, selected.nodeId)?.id ===
-                                      topLevelOf(definition, nodeId)?.id
-                                  }
-                                />
-                              )}
-                            </>
+                            <NodeExecutions
+                              projection={shown}
+                              snapshot={snapshot}
+                              nodeId={nodeId}
+                              selectedExecutionId={execution ?? null}
+                              preview
+                              onChoose={(id) => {
+                                close();
+                                chooseExecution(id, origin);
+                              }}
+                              onOpenArtifact={(id) => {
+                                close();
+                                openArtifact(id, origin);
+                              }}
+                              onSteer={(id) => {
+                                close();
+                                openSteering(id, origin);
+                              }}
+                              onShowAll={() => {
+                                close();
+                                rememberTrigger(origin);
+                                setListedNodeId(nodeId);
+                                setSelectedNodeId(nodeId);
+                                setPanel('selection');
+                                setDetail('overview');
+                                setSearch({
+                                  execution: undefined,
+                                  artifact: undefined,
+                                  result: undefined,
+                                  view: undefined,
+                                });
+                                requestAnimationFrame(() =>
+                                  detailPane.current?.focus({ preventScroll: true }),
+                                );
+                              }}
+                            />
                           ) : null
                         }
                       />
@@ -1497,7 +1353,7 @@ function RunWorkspace({
                       <RunTimeChart
                         events={shownEvents}
                         projection={shown}
-                        definition={definition}
+                        snapshot={snapshot}
                         group={group}
                         {...(replayRecord ? { replayAt: Date.parse(replayRecord.recordedAt) } : {})}
                         selected={execution}
@@ -1522,7 +1378,6 @@ function RunWorkspace({
                           }}
                           onViewAt={viewAt}
                           onOpenExecution={(id) => chooseExecution(id)}
-                          onOpenArtifact={(id) => openArtifact(id)}
                         />
                       </RunDisplayProvider>
                     ),
@@ -1591,11 +1446,7 @@ function RunWorkspace({
                       ? m('runInfo')
                       : panel === 'call' && call
                         ? nameCall(call)
-                        : (selected?.nodeLabel ??
-                          (listedNodeId && definition.nodes.some((node) => node.id === listedNodeId)
-                            ? nameOf(listedNodeId)
-                            : null) ??
-                          m('details'))}
+                        : (selected?.nodeLabel ?? listedLabel ?? m('details'))}
                   </h2>
                   {panel === 'selection' && execution && shown?.executions[execution] ? (
                     <div className="text-caption text-muted-foreground">
@@ -1604,7 +1455,7 @@ function RunWorkspace({
                   ) : null}
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
-                  {snapshot && onOpenTrace && (panel === 'call' || panel === 'selection') ? (
+                  {showSummary && onOpenTrace && (panel === 'call' || panel === 'selection') ? (
                     <Button
                       variant="tertiary"
                       onClick={() => {
@@ -1624,7 +1475,6 @@ function RunWorkspace({
               {responding ? (
                 <RunResponseArea
                   session={session}
-                  sessionId={sessionId}
                   focusRef={response}
                   secretsShown={responseShown}
                   onOpenArtifact={openArtifact}
@@ -1645,7 +1495,7 @@ function RunWorkspace({
                 {listedNodeId && !execution && shown && panel === 'selection' ? (
                   <NodeExecutions
                     projection={shown}
-                    definition={definition}
+                    snapshot={snapshot}
                     nodeId={listedNodeId}
                     selectedExecutionId={execution ?? null}
                     onChoose={(id) => chooseExecution(id, trigger.current)}
@@ -1662,16 +1512,8 @@ function RunWorkspace({
                       .filter(Boolean)
                       .join(' · ')}
                     steer={!selected.finished && takesInstruction(selectedExecution)}
-                    cancel={!selectedExecution?.advisor}
+                    cancel={takesInstruction(selectedExecution)}
                     onSteer={() => openSteering(selected.executionId)}
-                  />
-                ) : null}
-                {selected && panel === 'selection' ? (
-                  <StepFork
-                    session={session}
-                    definition={definition}
-                    nodeId={selected.nodeId}
-                    hostSessionId={sessionId ?? null}
                   />
                 ) : null}
                 {panel === 'run' ? (
@@ -1686,9 +1528,12 @@ function RunWorkspace({
                     <TabPanel value="overview" keepMounted className="space-y-3 pt-3">
                       <RunFacts
                         session={session}
-                        definition={definition}
+                        snapshot={snapshot}
                         request={request}
                         beside={operable}
+                        canRerun={Boolean(
+                          sessionId && !past && !snapshot.aside && !snapshot.meeting,
+                        )}
                         modelRequestsUnobserved={
                           evidence?.levels.modelRequests.level === 'unobserved'
                         }
@@ -1704,6 +1549,8 @@ function RunWorkspace({
                         onValueChange={setInfoOpen}
                       >
                         <RunCriteria
+                          earlierReviews={resultBundle?.criteria.earlierReviews}
+                          review={resultBundle?.criteria.review}
                           session={session}
                           sessionId={sessionId}
                           onOpenArtifact={openArtifact}
@@ -1764,11 +1611,6 @@ function RunWorkspace({
                                 <SettingsPatchPanel session={session} />
                               </AccordionContent>
                             </AccordionItem>
-                            <RunStepOptions
-                              session={session}
-                              definition={definition}
-                              hostSessionId={sessionId ?? null}
-                            />
                             <RunStatusCards
                               session={session}
                               sessionId={sessionId}
@@ -1789,7 +1631,7 @@ function RunWorkspace({
                     trace={readTrace()}
                     projection={shown}
                     events={shownEvents}
-                    definition={definition}
+                    snapshot={snapshot}
                     progressText={progressText}
                     output={
                       outputRef
@@ -1912,10 +1754,9 @@ function RunWorkspace({
 }
 
 /**
- * The smallest zoom at which the map's names stay readable: its 12px labels at 9px. A narrower
- * stage starts the graph view as the list.
+ * Start with the list if fitting the map across the stage shrinks its 12px labels below 10px.
  */
-const READABLE_MAP_ZOOM = 0.75;
+const READABLE_MAP_ZOOM = 10 / 12;
 
 /** A draft belongs to its explicitly opened execution, independently of inspected nodes. */
 function RunInstructions({
@@ -1929,55 +1770,27 @@ function RunInstructions({
   return <ReinsPanel session={session} target={target} compact />;
 }
 
-/**
- * Whether the run's team is a saved team that can be edited: an automatically composed team
- * records its inline id as corralId but has no saved record (#73). null while looking it up.
- */
-function useSavedTeam(corralId: string | null | undefined) {
-  const { repository } = useServices();
-  const [saved, setSaved] = useState<{ id: string; exists: boolean } | null>(null);
-  useEffect(() => {
-    if (!corralId) return;
-    let live = true;
-    // The saved list, not a lookup by id: an unsaved id is an expected answer, not a failed
-    // request.
-    repository.list().then(
-      (corrals) =>
-        live && setSaved({ id: corralId, exists: corrals.some((c) => c.corralId === corralId) }),
-      () => live && setSaved({ id: corralId, exists: false }),
-    );
-    return () => {
-      live = false;
-    };
-  }, [repository, corralId]);
-  if (!corralId) return false;
-  return saved?.id === corralId ? saved.exists : null;
-}
-
 /** A compact, bounded run heading; optional diagnostics belong to the run inspector. */
 function RunHeader({
   recoveryLine,
   session,
-  definition,
+  snapshot,
   request,
   lead,
   operable = false,
   waiting = 0,
   onRespond,
   onOpenExecution,
-  onOpenArtifact,
-  onOpenRecord,
-  openRecordId,
 }: {
   recoveryLine: ReactNode;
   session: RunSessionStore;
-  definition: CorralDefinition;
+  snapshot: RunSnapshot;
   request: string | null;
   /** One line above the header's own, from the caller. */
   lead?: ReactNode;
   /**
    * Beside an operable conversation: the head keeps only what the conversation does not say
-   * (Respond, open receipts, a failed run's reason and entry, the recipe's state), and is not there
+   * (Respond, open receipts, a failed run's reason and entry), and is not there
    * without any (features/execution-monitor.md).
    */
   operable?: boolean;
@@ -1986,22 +1799,13 @@ function RunHeader({
   onRespond?: () => void;
   /** Opens an execution's detail: a failed run's one way to the execution that failed. */
   onOpenExecution?: (executionId: string) => void;
-  /** Opens a version the review recipe evaluated. */
-  onOpenArtifact?: (artifactVersionId: string) => void;
-  onOpenRecord?: (eventId: string) => void;
-  openRecordId?: string | undefined;
 }) {
   const t = useTranslations('RunPage');
   const m = useTranslations('RunMonitor');
   const tp = useTranslations('Presence');
-  const td = useTranslations('DefaultPath');
-  const pathsLabel = useId();
-  const nameOf = useAgentName(definition);
+  const nameOf = useAgentName(snapshot);
   const projection = useRunDisplay(session, (s) => s.projection);
   const events = useRunDisplay(session, (s) => s.events);
-  const recipeStopped = useStore(session, (s) =>
-    s.events.some((event) => event.type === 'recipe.stopped'),
-  );
   const carriesControls = useRunHeadCarriesControls();
   const receiptsOpen = useOpenReceipts(session, `run:${projection?.runId ?? ''}`);
   if (!projection) return null;
@@ -2015,63 +1819,20 @@ function RunHeader({
   // one agent, "{agent} failed" only restates the state chip, so it is left out.
   const failed = presence.kind === 'failed';
   const failedExecution = failed ? failedExecutionId(projection) : null;
-  // A run its review recipe stopped says why in the recipe's panel, with the rounds it judged;
-  // the reason is not said again beside the state.
-  const recipeStop =
-    failed &&
-    recipeStopped &&
-    Boolean(onOpenArtifact) &&
-    Boolean(projection.statusReason?.startsWith('review_recipe:'));
-  // The run's agents: those it schedules, and any callable helper that actually ran. An advisor
-  // watches from outside the flow and is not one of them.
-  const ran = new Set(Object.values(projection.executions).map((execution) => execution.nodeId));
   const soleAgent =
-    definition.nodes.filter(
-      (node) =>
-        node.type === 'agent' &&
-        node.invocation !== 'observer' &&
-        (node.invocation !== 'callable' || ran.has(node.id)),
-    ).length <= 1;
+    new Set(
+      Object.values(projection.executions)
+        .filter((execution) => execution.purpose !== 'advisor')
+        .map((execution) => execution.taskId),
+    ).size <= 1;
   const endReason =
     projection.statusReason &&
-    !recipeStop &&
     !(soleAgent && projection.statusReason.split(': ')[0] === 'execution_failed')
       ? projection.statusReason
       : null;
   const labelOf = nameOf;
-  const paths = defaultPaths(projection);
-  const record = (path: DefaultPath) =>
-    onOpenRecord && path.eventId !== openRecordId ? (
-      <button
-        type="button"
-        className={cn(
-          'shrink-0 cursor-pointer whitespace-nowrap rounded-sm text-caption text-muted-foreground underline underline-offset-2 hover:text-foreground',
-          focusRing,
-        )}
-        onClick={() => onOpenRecord(path.eventId)}
-      >
-        {td('openRecord')}
-      </button>
-    ) : null;
-  const tookDefaults = paths.said.length ? (
-    <div
-      data-testid="run-default-paths"
-      className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 py-1 text-caption"
-    >
-      <span id={pathsLabel} className="shrink-0 text-muted-foreground">
-        {td('label')}
-      </span>
-      <DefaultPathLines
-        labelledBy={pathsLabel}
-        paths={paths.said}
-        nodeLabel={nameOf}
-        action={record}
-        className="flex-1 basis-64"
-      />
-    </div>
-  ) : null;
   // The path bar names the run by its number; the header is its request.
-  const title = request ?? definition.name;
+  const title = request ?? snapshot.authoredRequest ?? snapshot.input.brief;
   const failure =
     failed && (endReason || (failedExecution && onOpenExecution)) ? (
       <div className="flex min-w-0 items-center gap-2 @max-[44rem]/run-head:flex-1">
@@ -2083,9 +1844,7 @@ function RunHeader({
             <RunReason code={endReason} nodeLabel={labelOf} />
           </span>
         ) : null}
-        {paths.ending ? (
-          record(paths.ending)
-        ) : failedExecution && onOpenExecution ? (
+        {failedExecution && onOpenExecution ? (
           <Button
             variant="tertiary"
             size="compact"
@@ -2095,12 +1854,6 @@ function RunHeader({
             {m('openFailure')}
           </Button>
         ) : null}
-      </div>
-    ) : null;
-  const recipe =
-    recipeStop && onOpenArtifact ? (
-      <div className="pt-1 pb-2">
-        <RecipeStatusPanel session={session} onOpenArtifact={onOpenArtifact} />
       </div>
     ) : null;
   // While something waits the state is the way to respond. Beside an operable conversation,
@@ -2126,7 +1879,7 @@ function RunHeader({
   if (operable) {
     // What the conversation's answer row and activity bar say (the request, the state, the clock)
     // is not said again.
-    if (!respond && !failure && !recipe && !receiptsOpen && !recoveryLine) return null;
+    if (!respond && !failure && !receiptsOpen && !recoveryLine) return null;
     return (
       <section
         data-testid="run-header"
@@ -2147,7 +1900,6 @@ function RunHeader({
             ) : null}
           </div>
         ) : null}
-        {recipe}
       </section>
     );
   }
@@ -2197,8 +1949,6 @@ function RunHeader({
           <RunActions session={session} compact narrowIcons receiptsOnly={receiptsOnly} />
         </div>
       </div>
-      {tookDefaults}
-      {recipe}
     </section>
   );
 }
@@ -2228,15 +1978,17 @@ const NARROW_HEAD_RECEIPTS = [
 /** Diagnostics live in the run inspector, not in a second expanding workspace header. */
 function RunFacts({
   session,
-  definition,
+  snapshot,
   request,
   beside,
+  canRerun,
   modelRequestsUnobserved,
 }: {
   session: RunSessionStore;
-  definition: CorralDefinition;
+  snapshot: RunSnapshot;
   request: string | null;
   beside: boolean;
+  canRerun: boolean;
   modelRequestsUnobserved: boolean;
 }) {
   const t = useTranslations('RunPage');
@@ -2245,8 +1997,8 @@ function RunFacts({
   const format = useFormatter();
   const projection = useRunDisplay(session, (s) => s.projection);
   const events = useRunDisplay(session, (s) => s.events);
-  const savedTeam = useSavedTeam(definition.sourceTeam?.corralId ?? projection?.corralId);
-  const labelOf = useAgentName(definition);
+  const playbookName = usePlaybookName();
+  const labelOf = useAgentName(snapshot);
   if (!projection) return null;
   const executions = projection.executionOrder.flatMap((id) => projection.executions[id] ?? []);
   const kinds = executions.map((e) => ({ e, presence: executionViewPresence(e, projection) }));
@@ -2254,7 +2006,7 @@ function RunFacts({
     ...new Set(
       kinds
         .filter(({ presence }) => presence.kind === 'working' && !presence.detail)
-        .map(({ e }) => labelOf(e.nodeId)),
+        .map(({ e }) => labelOf(e.purpose, e.name)),
     ),
   ];
   const waiting = kinds.filter(({ presence }) => presence.detail || presence.need).length;
@@ -2264,33 +2016,7 @@ function RunFacts({
   const requests = Object.values(projection.modelCalls);
   const inFlight = modelRequestsUnobserved ? 0 : requests.filter((c) => !c.finished).length;
   const ended = TERMINAL_RUN_STATUSES.has(projection.status);
-  const loops = definition.nodes.flatMap((node) => {
-    if (node.type !== 'loop' || !projection.loopIterations[node.id]?.length) return [];
-    const round = projection.loopIterations[node.id]?.length ?? 0;
-    const max = loopLimit(projection, node.id) ?? node.maxIterations;
-    return [
-      max === undefined
-        ? t('loopRoundUnlimited', { label: node.label, round })
-        : t('loopRound', { label: node.label, round, max }),
-    ];
-  });
-  const team = definition.sourceTeam
-    ? `${definition.sourceTeam.name} · r${definition.sourceTeam.revision}`
-    : definition.name;
-  const corralId = definition.sourceTeam?.corralId ?? projection.corralId;
   const facts = [
-    corralId && savedTeam ? (
-      <Link
-        key="team"
-        to="/corrals/$corralId/edit"
-        params={{ corralId }}
-        className="underline-offset-2 hover:underline"
-      >
-        {t('openCorral')}
-      </Link>
-    ) : corralId && !definition.sourceTeam && savedTeam === false ? (
-      <span key="team">{t('unsavedTeam')}</span>
-    ) : null,
     projection.startedFrom ? (
       <span key="from">
         {t('startedFrom')}:{' '}
@@ -2323,7 +2049,6 @@ function RunFacts({
       <span key="working">{t('starting')}</span>
     ),
     waiting ? <span key="waiting">{t('waitingExecutions', { count: waiting })}</span> : null,
-    ...loops.map((text) => <span key={text}>{text}</span>),
     inFlight ? (
       <span key="requests">
         {t(ended || runKind === 'stopping' ? 'unconfirmedRequests' : 'requests', {
@@ -2341,7 +2066,13 @@ function RunFacts({
         </p>
       ) : null}
       <div data-run-meta className="flex flex-wrap items-center gap-2">
-        <span>{team}</span>
+        <span>{playbookName(snapshot.playbook)}</span>
+        {snapshot.playbook ? (
+          <span className="font-mono" title={snapshot.playbook.hash}>
+            {snapshot.playbook.hash.slice(0, 8)}
+          </span>
+        ) : null}
+        {snapshot.round > 1 ? <span>{tr('round', { no: snapshot.round })}</span> : null}
         {projection.startedAt ? (
           <time dateTime={projection.startedAt}>
             {format.dateTime(new Date(projection.startedAt), {
@@ -2360,6 +2091,13 @@ function RunFacts({
           </div>
         </details>
       </div>
+      {canRerun && ended ? (
+        <MessageBranch
+          runId={projection.runId}
+          request={snapshot.authoredRequest ?? snapshot.input.brief}
+          disabled={false}
+        />
+      ) : null}
       {marks.length ? <ToolStack tools={marks} max={5} size={20} /> : null}
       <p data-run-stats className="flex flex-wrap items-center gap-2 tabular-nums">
         <span>
@@ -2457,15 +2195,6 @@ function RunElapsed({
   );
 }
 
-/** The Loop limit in force: the latest committed loop_limit patch, if any. */
-function loopLimit(projection: RunProjection, loopId: string): number | null {
-  const patches = Object.values(projection.patches)
-    .filter((p) => p.kind === 'loop_limit' && p.scope.nodeId === loopId)
-    .sort((a, b) => a.controlRevision - b.controlRevision);
-  const value = patches.at(-1)?.after.maxIterations;
-  return typeof value === 'number' ? value : null;
-}
-
 function ExecutionIdentity({
   projection,
   executionId,
@@ -2478,460 +2207,19 @@ function ExecutionIdentity({
   const execution = projection.executions[executionId];
   if (!execution) return null;
   const number = projection.executionOrder.indexOf(executionId) + 1;
-  const round = execution.iterationId ? projection.iterations[execution.iterationId]?.no : null;
+  const round = projection.round;
   const parts = [
     number ? reins('executionNumber', { number }) : executionId,
-    ...(round ? [t('round', { no: round })] : []),
+    ...(round > 1 ? [t('round', { no: round })] : []),
     t('attempt', { no: execution.attemptNo }),
   ];
   return <span title={executionId}>{parts.join(' · ')}</span>;
 }
 
-function topLevelOf(definition: CorralDefinition, nodeId: string) {
-  let node = definition.nodes.find((item) => item.id === nodeId);
-  while (node && 'parentId' in node && node.parentId) {
-    const parentId = node.parentId;
-    node = definition.nodes.find((item) => item.id === parentId);
-  }
-  return node;
-}
-
-function viewedPlace() {
-  const { pathname, search } = globalThis.location;
-  const at = new URLSearchParams(search);
-  return [pathname, at.get('panel'), at.get('run'), at.get('settings')].join('\n');
-}
-
-function useStepRunOptions(
-  session: RunSessionStore,
-  definition: CorralDefinition,
-  hostSessionId: string | null,
-) {
-  const t = useTranslations('RunPage');
-  const rounds = useTranslations('LoopRounds');
-  const text = useTranslations();
-  const { repository, transport, mode, workspaces } = useServices();
-  const navigate = useNavigate();
-  const projection = useStore(session, (s) => s.projection);
-  const savedTeam = useSavedTeam(definition.sourceTeam?.corralId ?? projection?.corralId);
-  const plan = useMemo(() => {
-    const compiled = compileDefinition(definition);
-    return compiled.ok ? compiled.plan : null;
-  }, [definition]);
-  const [busy, setBusy] = useState(false);
-  const [settingUp, setSettingUp] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const ended = !!projection && TERMINAL_RUN_STATUSES.has(projection.status);
-  const live = !!projection && !ended && projection.status !== 'cancelling';
-  const corralId = definition.sourceTeam?.corralId ?? projection?.corralId;
-  const borrowedCrew =
-    definition.sourceTeam &&
-    (definition.sourceTeam.corralId !== definition.id || !projection?.meetingHandoff);
-  const requestRerun =
-    borrowedCrew && projection && mode === 'server' && workspaces
-      ? { runId: projection.runId, request: definition.input.brief }
-      : null;
-  const breakpoints = projection?.breakpoints ?? [];
-  const breakable = (nodeId: string) =>
-    live && breakpointSteps(definition.nodes).some((node) => node.id === nodeId);
-  const forkable = (nodeId: string) =>
-    ended &&
-    (borrowedCrew
-      ? !!requestRerun && nodeId === definition.entryNodeId
-      : savedTeam === true &&
-        !!corralId &&
-        !!plan &&
-        !('error' in forkSteps(definition, plan, nodeId)));
-  const forkTarget = (nodeId: string) => {
-    const node = topLevelOf(definition, nodeId);
-    return node && forkable(node.id) ? node : null;
-  };
-  const kept = (nodeId: string, files?: 'step_start') =>
-    !!projection && !!plan && forkResultsKept(projection, definition, plan, nodeId, files);
-  const toggle = (nodeId: string) =>
-    void session.getState().sendCommand({
-      type: 'set_breakpoints',
-      payload: {
-        nodeIds: breakpoints.includes(nodeId)
-          ? breakpoints.filter((id) => id !== nodeId)
-          : [...breakpoints, nodeId],
-      },
-    });
-  const recorded = (nodeId: string) => {
-    const first = projection?.nodeExecutions[nodeId]?.[0];
-    return !!first && !!projection?.executions[first]?.start?.files;
-  };
-  const forkRequest = async (
-    corralId: string,
-    projection: RunProjection,
-    nodeId: string,
-    files?: 'step_start',
-    round?: number,
-  ) => {
-    const [record, runs] = await Promise.all([repository.get(corralId), transport.listRuns()]);
-    if (!record) throw new ApiError(404, 'TARGET_NOT_FOUND', 'TARGET_NOT_FOUND');
-    const sessionId = runs.find((run) => run.runId === projection.runId)?.sessionId;
-    const number =
-      runs
-        .filter((run) => run.sessionId === sessionId)
-        .toSorted((a, b) => a.startedAt.localeCompare(b.startedAt))
-        .findIndex((run) => run.runId === projection.runId) + 1;
-    const step = definition.nodes.find((node) => node.id === nodeId)?.label ?? nodeId;
-    const title = round
-      ? number
-        ? rounds('fork.title', { loop: step, round, number })
-        : rounds('fork.titleUnnumbered', { loop: step, round })
-      : number
-        ? t('forkTitle', { number, step })
-        : t('forkTitleUnnumbered', { step });
-    const base = {
-      schemaVersion: '0.1' as const,
-      commandId: newCommandId(),
-      mode: projection.mode ?? 'mock',
-      ...(sessionId ? { sessionId } : {}),
-      forkFrom: files
-        ? {
-            runId: projection.runId,
-            nodeId,
-            ...(round ? { round } : {}),
-            files,
-            title: title.slice(0, SESSION_TITLE_MAX),
-          }
-        : { runId: projection.runId, nodeId },
-    };
-    const saved = { ...base, corralId, definitionRevision: record.definitionRevision };
-    return {
-      sessionId,
-      saved,
-      start: mode === 'browser' ? { ...base, definition: record.definition } : saved,
-    };
-  };
-  type ForkRequest = Awaited<ReturnType<typeof forkRequest>>;
-  const heldRequests = useRef(new Map<string, ForkRequest>());
-  const checkedRounds = useRef(new Map<string, Promise<ForkRequest>>());
-  const forkKey = (nodeId: string, files?: 'step_start', round?: number) =>
-    JSON.stringify([projection?.runId, nodeId, files, round]);
-  const preview = async (nodeId: string, round: number): Promise<RoundForkPreview> => {
-    if (!corralId || !projection) throw new Error(t('unsavedTeam'));
-    const key = forkKey(nodeId, 'step_start', round);
-    const checking = Promise.resolve(
-      heldRequests.current.get(key) ??
-        forkRequest(corralId, projection, nodeId, 'step_start', round),
-    );
-    checkedRounds.current.set(key, checking);
-    const request = await checking;
-    if (!workspaces || !request.sessionId)
-      return {
-        eligible: false,
-        error: {
-          code: 'TARGET_NOT_FOUND',
-          forkReason: 'files_unavailable',
-          message: t('forkThen.none'),
-        },
-      };
-    return workspaces.stepStartForkPreview(request.saved);
-  };
-  const fork = async (nodeId: string, files?: 'step_start', round?: number) => {
-    if (!corralId || !projection) return;
-    const asked = viewedPlace();
-    const key = forkKey(nodeId, files, round);
-    const unconfirmed = (code?: string) =>
-      code === 'REQUEST_OUTCOME_UNKNOWN' || code === 'STORAGE_UNAVAILABLE' || code === 'UNKNOWN';
-    const refusal = (code?: string, owner?: CommandError['owner']) => {
-      if (unconfirmed(code)) return text('Compare.launchUnconfirmed');
-      if (code === 'RUN_ALREADY_ACTIVE' && owner) return text(`Refusal.${holderKind(owner)}`);
-      return code && text.has(`Failure.code.${code}`)
-        ? text(`Failure.code.${code}`)
-        : text('Refusal.other');
-    };
-    setBusy(true);
-    setError(null);
-    try {
-      const request = await (heldRequests.current.get(key) ??
-        checkedRounds.current.get(key) ??
-        forkRequest(corralId, projection, nodeId, files, round));
-      if (files && !request.sessionId) {
-        setError(t('forkThen.none'));
-        return;
-      }
-      heldRequests.current.set(key, request);
-      const start = () => transport.startRun(request.start);
-      let started = await start();
-      const copyBeingSetUp = () =>
-        !started.runId &&
-        !!started.sessionId &&
-        started.receipt.error?.code === 'RUN_ALREADY_ACTIVE' &&
-        !!started.receipt.error.owner &&
-        holderKind(started.receipt.error.owner) === 'heldSetup';
-      for (let waited = 0; copyBeingSetUp() && waited < SETUP_WAIT_MS; waited += SETUP_RETRY_MS) {
-        setSettingUp(true);
-        await new Promise((resolve) => setTimeout(resolve, SETUP_RETRY_MS));
-        started = await start();
-      }
-      if (!copyBeingSetUp() && !unconfirmed(started.receipt.error?.code))
-        heldRequests.current.delete(key);
-      checkedRounds.current.delete(key);
-      const { runId, receipt, sessionId: branch } = started;
-      if (!runId) {
-        setError(
-          copyBeingSetUp() ? t('forkSetup') : refusal(receipt.error?.code, receipt.error?.owner),
-        );
-        return;
-      }
-      if (viewedPlace() !== asked) return;
-      if (branch)
-        void navigate({
-          to: '/sessions/$sessionId',
-          params: { sessionId: branch },
-          search: { panel: 'run', run: runId },
-        });
-      else void navigate({ to: '/runs/$runId', params: { runId } });
-    } catch (failure) {
-      if (failure instanceof ApiError && !unconfirmed(failure.code)) {
-        heldRequests.current.delete(key);
-        setError(refusal(failure.code, failure.owner));
-      } else
-        setError(
-          text(heldRequests.current.has(key) ? 'Compare.launchUnconfirmed' : 'Refusal.other'),
-        );
-    } finally {
-      setBusy(false);
-      setSettingUp(false);
-    }
-  };
-  const editTeam = corralId
-    ? () =>
-        void navigate({
-          to: '/corrals/$corralId/edit',
-          params: { corralId },
-          search: hostSessionId ? { fromSession: hostSessionId } : {},
-        })
-    : null;
-  return {
-    requestRerun,
-    breakable,
-    forkable,
-    forkTarget,
-    recorded,
-    kept,
-    breakpoints,
-    toggle,
-    fork,
-    preview,
-    editTeam,
-    busy,
-    settingUp,
-    error,
-  };
-}
-
-function ForkMenu({
-  options,
-  nodeId: chosen,
-  className,
-}: {
-  options: ReturnType<typeof useStepRunOptions>;
-  nodeId: string;
-  className?: string;
-}) {
-  const t = useTranslations('RunPage');
-  if (options.requestRerun) return <MessageBranch {...options.requestRerun} disabled={false} />;
-  const target = options.forkTarget(chosen);
-  const nodeId = target?.id ?? chosen;
-  const recorded = options.recorded(nodeId);
-  const thenKept = options.kept(nodeId, 'step_start');
-  const nowKept = options.kept(nodeId);
-  return (
-    <Menu>
-      <MenuTrigger
-        render={<Button variant="secondary" className={className} disabled={options.busy} />}
-      >
-        {target && target.id !== chosen ? t('forkBox', { box: target.label }) : t('forkHere')}
-      </MenuTrigger>
-      <MenuPopup align="start" className="w-[300px]">
-        <MenuItem
-          icon={GitBranch}
-          disabled={!recorded || !thenKept}
-          description={t(
-            !recorded ? 'forkThen.none' : thenKept ? 'forkThen.detail' : 'forkReleased',
-          )}
-          onClick={() => void options.fork(nodeId, 'step_start')}
-        >
-          {t('forkThen.label')}
-        </MenuItem>
-        <MenuItem
-          icon={Play}
-          disabled={!nowKept}
-          {...(nowKept ? {} : { description: t('forkReleased') })}
-          onClick={() => void options.fork(nodeId)}
-        >
-          {t('forkNow')}
-        </MenuItem>
-        {options.editTeam ? (
-          <>
-            <MenuSeparator />
-            <MenuItem icon={Pencil} description={t('forkEdit.detail')} onClick={options.editTeam}>
-              {t('forkEdit.label')}
-            </MenuItem>
-          </>
-        ) : null}
-      </MenuPopup>
-    </Menu>
-  );
-}
-
-const SETUP_RETRY_MS = 2000;
-const SETUP_WAIT_MS = 300_000;
-
-function RoundsView({
-  session,
-  definition,
-  hostSessionId,
-  ...view
-}: Omit<ComponentProps<typeof RunRounds>, 'fork'> & {
-  session: RunSessionStore;
-  hostSessionId: string | null;
-}) {
-  const options = useStepRunOptions(session, definition, hostSessionId);
-  return (
-    <RunRounds
-      {...view}
-      definition={definition}
-      fork={{
-        offered: options.forkable,
-        preview: options.preview,
-        start: (loopId, round) => options.fork(loopId, 'step_start', round),
-        editTeam: options.editTeam,
-        busy: options.busy,
-        settingUp: options.settingUp,
-        error: options.error,
-      }}
-    />
-  );
-}
-
-function ForkNotes({ options }: { options: ReturnType<typeof useStepRunOptions> }) {
-  const t = useTranslations('RunPage');
-  return (
-    <>
-      {options.settingUp ? <p role="status">{t('forkSetup')}</p> : null}
-      {options.error ? <p role="alert">{t('forkFailed', { message: options.error })}</p> : null}
-    </>
-  );
-}
-
-function StepFork({
-  session,
-  definition,
-  nodeId,
-  hostSessionId,
-}: {
-  session: RunSessionStore;
-  definition: CorralDefinition;
-  nodeId: string;
-  hostSessionId: string | null;
-}) {
-  const options = useStepRunOptions(session, definition, hostSessionId);
-  if (!options.forkTarget(nodeId)) return null;
-  return (
-    <div className="flex flex-col items-start gap-1 text-caption">
-      <ForkMenu options={options} nodeId={nodeId} />
-      <ForkNotes options={options} />
-    </div>
-  );
-}
-
-/** One step's run options, in its quick view. */
-function NodeRunActions({
-  session,
-  definition,
-  nodeId,
-  hostSessionId,
-  forkElsewhere,
-}: {
-  session: RunSessionStore;
-  definition: CorralDefinition;
-  nodeId: string;
-  hostSessionId: string | null;
-  forkElsewhere: boolean;
-}) {
-  const t = useTranslations('RunPage');
-  const options = useStepRunOptions(session, definition, hostSessionId);
-  const breakable = options.breakable(nodeId);
-  const forkable = !forkElsewhere && !!options.forkTarget(nodeId);
-  if (!breakable && !forkable) return null;
-  return (
-    <div className="flex flex-col gap-1 border-t border-border pt-2 text-caption">
-      {breakable ? (
-        <Switch
-          label={t('pauseBefore')}
-          checked={options.breakpoints.includes(nodeId)}
-          onToggle={() => options.toggle(nodeId)}
-        />
-      ) : null}
-      {forkable ? <ForkMenu options={options} nodeId={nodeId} className="justify-start" /> : null}
-      <ForkNotes options={options} />
-    </div>
-  );
-}
-
-/** Every step a run option applies to now, including steps the graph has not seen run. */
-function RunStepOptions({
-  session,
-  definition,
-  hostSessionId,
-}: {
-  session: RunSessionStore;
-  definition: CorralDefinition;
-  hostSessionId: string | null;
-}) {
-  const t = useTranslations('RunPage');
-  const options = useStepRunOptions(session, definition, hostSessionId);
-  const steps = definition.nodes.filter(
-    (node) => options.breakable(node.id) || options.forkable(node.id),
-  );
-  if (!steps.length) return null;
-  return (
-    <AccordionItem value="steps">
-      <AccordionTrigger>{t('steps')}</AccordionTrigger>
-      <AccordionContent>
-        <ul className="flex flex-col gap-1 text-caption" data-testid="run-step-options">
-          {steps.map((step) => (
-            <li key={step.id} className="flex min-h-8 items-center justify-between gap-2">
-              {options.breakable(step.id) ? (
-                <Switch
-                  label={step.label}
-                  checked={options.breakpoints.includes(step.id)}
-                  onToggle={() => options.toggle(step.id)}
-                />
-              ) : (
-                <>
-                  <span className="min-w-0 truncate">{step.label}</span>
-                  <ForkMenu options={options} nodeId={step.id} />
-                </>
-              )}
-            </li>
-          ))}
-        </ul>
-        {options.settingUp ? (
-          <p role="status" className="text-caption">
-            {t('forkSetup')}
-          </p>
-        ) : null}
-        {options.error ? (
-          <p role="alert" className="text-caption">
-            {t('forkFailed', { message: options.error })}
-          </p>
-        ) : null}
-      </AccordionContent>
-    </AccordionItem>
-  );
-}
-
 /** Exact executions of one observed agent, either a quick list or its complete inspector. */
 function NodeExecutions({
   projection,
-  definition,
+  snapshot,
   nodeId,
   selectedExecutionId,
   onChoose,
@@ -2941,7 +2229,7 @@ function NodeExecutions({
   onSteer,
 }: {
   projection: RunProjection;
-  definition: CorralDefinition;
+  snapshot: RunSnapshot;
   nodeId: string;
   selectedExecutionId: string | null;
   onChoose: (executionId: string) => void;
@@ -2954,10 +2242,10 @@ function NodeExecutions({
   const m = useTranslations('RunMonitor');
   const results = useTranslations('Results');
   const identityPrefix = useId();
-  const node = definition.nodes.find((n) => n.id === nodeId);
-  const label = useAgentName(definition)(nodeId);
-  const ids = (projection.nodeExecutions[nodeId] ?? []).filter(
-    (id) => projection.executions[id]?.nodeId === nodeId,
+  const nameOf = useAgentName(snapshot);
+  const label = taskLabel(projection, nodeId, nameOf);
+  const ids = projection.executionOrder.filter(
+    (id) => projection.executions[id]?.taskId === nodeId,
   );
   const runEnded = TERMINAL_RUN_STATUSES.has(projection.status);
   const isActive = (id: string) => {
@@ -2975,11 +2263,7 @@ function NodeExecutions({
       aria-label={t('nodeExecutions', { label })}
       className="flex flex-col gap-2 text-caption"
     >
-      {ids.length === 0 ? (
-        <p className="text-muted-foreground">
-          {node && node.type !== 'agent' ? m('nonAgentNode') : t('noNodeExecutions')}
-        </p>
-      ) : null}
+      {ids.length === 0 ? <p className="text-muted-foreground">{t('noNodeExecutions')}</p> : null}
       <ul className="flex flex-col divide-y divide-border">
         {visibleIds.map((id) => {
           const e = projection.executions[id];
@@ -3062,4 +2346,15 @@ function NodeExecutions({
       ) : null}
     </section>
   );
+}
+
+function taskLabel(
+  projection: RunProjection,
+  taskId: string,
+  nameOf: ReturnType<typeof useAgentName>,
+) {
+  const task = projection.tasks[taskId];
+  const source =
+    task ?? Object.values(projection.executions).find((execution) => execution.taskId === taskId);
+  return task?.label ?? (source ? nameOf(source.purpose, source.name) : taskId);
 }

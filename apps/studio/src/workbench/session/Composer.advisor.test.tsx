@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import type { RunSummary, WorkSession } from '@corral/core';
-import { emptyProjection } from '@corral/core';
+import { emptyProjection, refuseWorkStart } from '@corral/core';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -16,7 +16,7 @@ import { Composer } from './Composer.tsx';
 import { openAdvisorControl } from './composer/AdvisorControl.tsx';
 
 // features/advisor.md "두는 곳" (대화) and "보이는 곳": the conversation's advisor is turned on
-// and off, with its model, beside the team menu. What shows is what the session's record says;
+// and off, with its model, on the tool line. What shows is what the session's record says;
 // the first request of a new conversation carries it; a run already going is not touched.
 
 const fixture = vi.hoisted(() => ({
@@ -41,7 +41,6 @@ vi.mock('../useModels.ts', () => ({
     { profileId: 'model-a', label: 'Model A', available: true },
     { profileId: 'model-b', label: 'Model B', available: true },
   ],
-  useTeamRoles: () => [],
 }));
 vi.mock('../useMentionSearch.ts', () => ({
   useMentionSearch: () => async () => ({ items: [], unread: [] }),
@@ -61,8 +60,7 @@ afterEach(async () => {
 const baseSession: WorkSession = {
   sessionId: 'session',
   projectId: 'project',
-  corralId: null,
-  auto: { modelProfile: 'model-a' },
+  choice: { modelProfile: 'model-a' },
   title: 'Session',
   objective: '',
   pinned: false,
@@ -76,7 +74,8 @@ const baseSession: WorkSession = {
 const running: RunSummary = {
   runId: 'run_live',
   status: 'running',
-  corralId: 'auto',
+  requestId: 'run_live',
+  round: 1,
   projectId: 'project',
   sessionId: 'session',
   startedAt: '2026-11-13T00:00:00Z',
@@ -101,7 +100,6 @@ async function mount({
   save,
   stored,
   start,
-  home = false,
 }: {
   session?: WorkSession;
   active?: RunSummary | null;
@@ -111,7 +109,6 @@ async function mount({
   stored?: () => WorkSession;
   /** The server's answer to a new request; by default it starts. */
   start?: () => Promise<unknown>;
-  home?: boolean;
 } = {}) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   permissionServer();
@@ -145,12 +142,11 @@ async function mount({
       return { ok: true, session: current };
     }),
   };
-  const startAuto = vi.fn(
+  const startRun = vi.fn(
     start ??
       (async () => ({
         runId: 'run_new',
         receipt: { commandId: 'x', accepted: true },
-        autoRoute: null,
       })),
   );
   const sendCommand = vi.fn(async () => ({}));
@@ -159,7 +155,7 @@ async function mount({
   const store = createStore(() => ({
     runId: 'run_live',
     projection,
-    definition: null,
+    snapshot: null,
     streamError: null,
     missingRunId: null,
     events: [],
@@ -172,8 +168,10 @@ async function mount({
     repository,
     transport: {
       sendCommand,
+      startRun,
+      prepareRun: vi.fn(async () => ({ ready: true, problems: [] })),
       getSnapshot: vi.fn(async () => ({ projection, seq: 1 })),
-      getRunDefinition: vi.fn(async () => null),
+      getRunSnapshot: vi.fn(async () => null),
     },
     runFor: () => store,
     retainRun: () => () => {},
@@ -181,7 +179,6 @@ async function mount({
     live: true,
     workspaceId: 'host',
     workspaces: null,
-    startAuto,
   };
   const container = document.createElement('div');
   document.body.append(container);
@@ -190,33 +187,18 @@ async function mount({
     await act(async () => root.unmount());
     container.remove();
   });
-  const corrals = [
-    {
-      corralId: 'corral_review',
-      projectId: 'project',
-      name: 'Review team',
-      definitionRevision: 1,
-    },
-  ] as never[];
   const render = async (next: WorkSession = current, run: RunSummary | null = active) => {
     await act(async () =>
       root.render(
         <IntlProvider locale="en" messages={messages} timeZone="UTC">
           <Composer
             session={next}
-            team={
-              next.corralId
-                ? ({ corralId: next.corralId, name: 'Review team', definitionRevision: 1 } as never)
-                : null
-            }
-            corrals={corrals}
             runs={run ? [run] : []}
             active={run}
             queued={[]}
             onChange={() => {}}
             reference={null}
             onReferenceUsed={() => {}}
-            home={home}
           />
         </IntlProvider>,
       ),
@@ -263,7 +245,7 @@ async function mount({
   return {
     container,
     repository,
-    startAuto,
+    startRun,
     button,
     recheck,
     box,
@@ -305,15 +287,10 @@ const advisorSaves = (repository: { updateSession: ReturnType<typeof vi.fn> }) =
     .filter((change) => 'advisor' in change);
 
 describe('the advisor control on the tool line', () => {
-  it('sits beside the team menu, quiet while off and plainly on once on', async () => {
+  it('sits on the tool line, quiet while off and plainly on once on', async () => {
     const f = await mount();
     const control = f.control();
     expect(control).not.toBeNull();
-    // Beside the team menu: the next control after it.
-    const buttons = [...f.container.querySelectorAll('button')];
-    const team = buttons.findIndex((b) => b.textContent?.includes(messages.Composer.teamNone));
-    expect(team).toBeGreaterThanOrEqual(0);
-    expect(buttons[team + 1]).toBe(control);
     expect(control?.getAttribute('aria-label')).toBe(messages.Composer.advisor.name);
     expect(control?.dataset.state).toBe('off');
     // Off, it takes its place and says nothing.
@@ -457,7 +434,7 @@ describe('the advisor and requests', () => {
     await f.type('Find why login is slow');
     await f.press();
     // The save is still on its way: the request waits for it.
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
     await act(async () =>
       answer.resolve({
         ok: true,
@@ -466,29 +443,14 @@ describe('the advisor and requests', () => {
     );
     await f.render({ ...baseSession, advisor: { modelProfile: 'model-a' }, revision: 4 });
     await f.press();
-    expect(f.startAuto).toHaveBeenCalledTimes(1);
+    expect(f.startRun).toHaveBeenCalledTimes(1);
     expect(f.repository.updateSession.mock.invocationCallOrder[0]).toBeLessThan(
-      f.startAuto.mock.invocationCallOrder[0] as number,
+      f.startRun.mock.invocationCallOrder[0] as number,
     );
-  });
-
-  it('choosing a team keeps the advisor as it is', async () => {
-    const on = { ...baseSession, advisor: { modelProfile: 'model-b' } };
-    const f = await mount({ session: on, home: true });
-    const start = [...f.container.querySelectorAll('button')].find((b) =>
-      b.textContent?.includes('Review team'),
-    );
-    await act(async () => start?.click());
-    const teamSave = f.repository.updateSession.mock.calls.at(-1)?.[1] as Record<string, unknown>;
-    expect(teamSave).toMatchObject({ corralId: 'corral_review' });
-    expect('advisor' in teamSave).toBe(false);
-    await f.render(f.current());
-    expect(f.control()?.dataset.state).toBe('on');
   });
 
   it('changes while a run goes, for the next request, without touching the run', async () => {
     const f = await mount({ active: running });
-    // The team menu is not offered while a run goes; the advisor stays reachable and visible.
     expect(f.control()).not.toBeNull();
     await f.open();
     await f.flip();
@@ -496,7 +458,7 @@ describe('the advisor and requests', () => {
       { advisor: { modelProfile: 'model-a' }, expectedRevision: 3 },
     ]);
     expect(f.sendCommand).not.toHaveBeenCalled();
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
   });
 
   it('works in an archived conversation, which still takes requests', async () => {
@@ -591,7 +553,7 @@ describe('when the setting is not known', () => {
     reads.set('on');
     await f.type('Find why login is slow');
     await f.press();
-    expect(f.startAuto).toHaveBeenCalledTimes(1);
+    expect(f.startRun).toHaveBeenCalledTimes(1);
     expect(f.control()?.dataset.state).toBe('on');
     expect(advisorSaves(f.repository)).toHaveLength(1);
   });
@@ -606,7 +568,7 @@ describe('when the setting is not known', () => {
     await f.flip();
     await f.type('Find why login is slow');
     await f.press();
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
     expect(f.container.textContent).toContain(messages.Composer.advisor.unconfirmedSend);
     expect(f.box().value).toBe('Find why login is slow');
     expect(f.control()?.dataset.state).toBe('unknown');
@@ -631,38 +593,7 @@ describe('when the setting is not known', () => {
   });
 });
 
-// glossary.md, "Terms with an explanation": the tool line's Corral choice and Advisor button explain their
-// terms in their tooltips, keep their names, and the composer has no term icon.
 describe('the terms on the tool line', () => {
-  const chip = (f: Awaited<ReturnType<typeof mount>>) =>
-    [...f.container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-      b.textContent?.includes(messages.Composer.teamNone),
-    );
-
-  it('explains Crew in the team choice’s tooltip, not while its menu is open', async () => {
-    const f = await mount();
-    const team = chip(f);
-    if (!team) throw new Error('missing team choice');
-    expect(team.getAttribute('aria-label')).toBe(messages.Composer.teamLabel);
-    expect(described(team)).toBe(messages.Terms.corral.meaning);
-    await hover(team);
-    const tip = document.querySelector('[role="tooltip"]');
-    expect(tip?.querySelector('[data-term-name]')?.textContent).toBe(messages.Terms.corral.name);
-    expect(tip?.querySelector('[data-term-meaning]')?.textContent).toBe(
-      messages.Terms.corral.meaning,
-    );
-    // Its menu open, the choices speak for themselves: no tooltip over them.
-    await act(async () => {
-      team.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-      team.click();
-    });
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
-    expect(team.getAttribute('aria-expanded')).toBe('true');
-    await hover(team);
-    expect(document.querySelector('[role="tooltip"] [data-term-meaning]')).toBeNull();
-    expect(f.container.querySelectorAll('[data-term-hint]')).toHaveLength(0);
-  });
-
   it('explains Advisor in its tooltip with its state on the name line and in its description', async () => {
     const f = await mount({ session: { ...baseSession, advisor: { modelProfile: 'model-b' } } });
     const control = f.control();
@@ -760,13 +691,12 @@ describe('what holds a request while the advisor saves', () => {
     const f = await mount({ start: () => answer.promise });
     await f.type('Find why login is slow');
     await f.press();
-    expect(f.startAuto).toHaveBeenCalledTimes(1);
+    expect(f.startRun).toHaveBeenCalledTimes(1);
     expect(f.control()?.disabled).toBe(true);
     await act(async () =>
       answer.resolve({
         runId: 'run_new',
         receipt: { commandId: 'x', accepted: true },
-        autoRoute: null,
       }),
     );
   });
@@ -784,19 +714,16 @@ const said = (f: { container: HTMLElement }) =>
 it('a refused request whose message is in the conversation is not said again under the input', async () => {
   const f = await mount({
     session: { ...baseSession, advisor: { modelProfile: 'model-a' } },
-    start: async () => ({
-      runId: null,
-      receipt: {
-        commandId: 'x',
-        accepted: false,
-        error: { code: 'GRAPH_INVALID', message: 'Advisor model model-a: sign in to OpenAI' },
-      },
-      autoRoute: null,
-    }),
+    start: async () =>
+      refuseWorkStart('x', {
+        code: 'CAPABILITY_DENIED',
+        reason: 'advisor_model',
+        message: 'model-a: sign in to OpenAI',
+      }),
   });
   await f.type('Find why login is slow');
   await f.press();
-  expect(f.startAuto).toHaveBeenCalledTimes(1);
+  expect(f.startRun).toHaveBeenCalledTimes(1);
   expect(f.container.querySelector('[data-testid="refusal"]')).toBeNull();
   expect(f.button(messages.Refusal.chooseAdvisor)).toBeUndefined();
   // Announced once, with the reason the message's line shows.

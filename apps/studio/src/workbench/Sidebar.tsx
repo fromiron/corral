@@ -1,4 +1,4 @@
-import type { CorralSummary, ListedSession, ProjectSummary, RunSummary } from '@corral/core';
+import type { ListedSession, ProjectSummary, RunSummary } from '@corral/core';
 import { failureSentence, type Presence, sessionGroupOf, useFailureText } from '@corral/react';
 import {
   Button,
@@ -150,7 +150,6 @@ export function useCorralSidebar(addToast?: (message: ToastMessage) => void) {
       summary.rows.map(({ sessionId, revision }) => [sessionId, revision]),
     );
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
-  const [corrals, setCorrals] = useState<CorralSummary[]>([]);
   const listedSessions = useMemo(() => {
     if (summary?.generation !== generation) return sessions;
     const rows = new Map(summary.rows.map((row) => [row.sessionId, row]));
@@ -302,9 +301,8 @@ export function useCorralSidebar(addToast?: (message: ToastMessage) => void) {
           nextAttentionKey !== attentionKey ||
           nextTriageKey !== triageKey
         ) {
-          const [ps, teams, navigation] = await Promise.all([
+          const [ps, navigation] = await Promise.all([
             repository.listProjects(),
-            repository.list(),
             repository.navigationSessions?.(),
           ]);
           const activeProjects = ps.filter((project) => !project.archivedAt);
@@ -319,7 +317,6 @@ export function useCorralSidebar(addToast?: (message: ToastMessage) => void) {
               .filter((session) => !session.archivedAt);
           if (!currentRead()) return;
           setProjects((previous) => replaceEqualDeep(previous, activeProjects));
-          setCorrals((previous) => replaceEqualDeep(previous, teams));
           setListing((previous) => ({
             sessions: replaceEqualDeep(previous.sessions, latestSessions),
             generation: previous.generation + 1,
@@ -372,7 +369,6 @@ export function useCorralSidebar(addToast?: (message: ToastMessage) => void) {
   return useMemo(
     () => ({
       projects,
-      corrals,
       sessions: listedSessions,
       runs,
       inbox,
@@ -381,7 +377,7 @@ export function useCorralSidebar(addToast?: (message: ToastMessage) => void) {
       error,
       current,
     }),
-    [projects, corrals, listedSessions, runs, inbox, waiting, terminalAttention, error, current],
+    [projects, listedSessions, runs, inbox, waiting, terminalAttention, error, current],
   );
 }
 

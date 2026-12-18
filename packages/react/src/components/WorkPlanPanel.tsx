@@ -12,11 +12,7 @@ export function WorkPlanPanel({ session }: { session: RunSessionStore }) {
   return (
     <section aria-label={t('heading')} className="flex flex-col gap-2">
       {Object.values(plans).map((view) => (
-        <WorkPlanDetails
-          key={view.scope === 'team' ? 'team' : view.executionId}
-          session={session}
-          view={view}
-        />
+        <WorkPlanDetails key={view.executionId} session={session} view={view} />
       ))}
     </section>
   );
@@ -27,9 +23,9 @@ function WorkPlanDetails({ session, view }: { session: RunSessionStore; view: Wo
   const { status, retry } = useRunWorkPlan(session, view);
   const plan = 'plan' in status ? status.plan : null;
   // A plan is named by the agent that wrote it, never by its execution identifier.
-  const nodeId = useRunDisplay(session, (s) => s.projection?.executions[view.executionId]?.nodeId);
-  const label = useStore(session, (s) => s.definition?.nodes.find((n) => n.id === nodeId)?.label);
-  const owner = view.scope === 'team' ? t('team') : (label ?? nodeId ?? t('execution'));
+  const owner =
+    useRunDisplay(session, (s) => s.projection?.executions[view.executionId]?.name) ??
+    t('execution');
   return (
     <details open className="fill-group p-3 text-body">
       <summary className="cursor-pointer" style={{ fontVariationSettings: fontWeights.semibold }}>
@@ -72,12 +68,10 @@ function WorkPlanDetails({ session, view }: { session: RunSessionStore; view: Wo
   );
 }
 
-/** The plan a run shows first: the team plan, else the most recently recorded execution plan. */
 export function primaryWorkPlan(
   plans: Record<string, WorkPlanRef> | undefined,
 ): WorkPlanRef | null {
-  const all = Object.values(plans ?? {});
-  return all.find((plan) => plan.scope === 'team') ?? all.at(-1) ?? null;
+  return Object.values(plans ?? {}).at(-1) ?? null;
 }
 
 /** Reads and verifies one recorded work plan of the session's run, as the plan panel does. */

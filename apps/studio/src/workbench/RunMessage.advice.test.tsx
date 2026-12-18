@@ -100,18 +100,16 @@ const intersect = (isIntersecting: boolean) =>
 async function show(
   projection: RunProjection,
   {
-    session = false,
     send = vi.fn(async () => {}),
     locale = 'en',
     sessionId = 'session_advice',
   }: {
-    session?: boolean;
     sessionId?: string | null;
     send?: (runId: string, executionId: string) => Promise<void>;
     locale?: 'en' | 'ko';
   } = {},
 ) {
-  fixture.store = advisorRunSession({ session });
+  fixture.store = advisorRunSession();
   fixture.store.setState({ projection });
   const container = document.createElement('div');
   document.body.append(container);
@@ -142,8 +140,7 @@ async function show(
 
 const base = () =>
   fixture.store?.getState().projection ?? advisorRunSession().getState().projection;
-const start = (session = false) =>
-  advisorRunSession({ session }).getState().projection as RunProjection;
+const start = () => advisorRunSession().getState().projection as RunProjection;
 const part = (container: HTMLElement, name: string) =>
   container.querySelector<HTMLElement>(`[data-chat-part="${name}"]`);
 const parts = (container: HTMLElement) =>
@@ -194,7 +191,7 @@ it('draws a delivered advice in its target’s work as a step, saying how its de
 });
 
 it('names the advisor a conversation adds by the one word, once, in its step', async () => {
-  const f = await show(start(true), { session: true, locale: 'ko' });
+  const f = await show(start(), { locale: 'ko' });
   await openLog(f.container);
   const step = f.container.querySelector('[data-advice-line]')?.closest('.turn-process-row');
   expect(step?.textContent?.split('어드바이저')).toHaveLength(2);
@@ -221,9 +218,7 @@ it('writes advice its target never read into the tail line, and keeps the row’
   expect(parts(f.container)).toEqual(['head', 'body', 'tail']);
   expect(part(f.container, 'tail')).toBe(tail);
   const line = tail?.querySelector('[data-advice-line]');
-  expect(line?.textContent?.startsWith('Reviewer·Concern·The totals skip the last row.')).toBe(
-    true,
-  );
+  expect(line?.textContent?.startsWith('Advisor·Concern·The totals skip the last row.')).toBe(true);
   // In the line itself: nothing new under the tail until the person opens it.
   expect(tail?.className).toContain('whitespace-nowrap');
   expect(line?.getAttribute('aria-expanded')).toBe('false');
@@ -243,7 +238,7 @@ it('names several such advice together, and opens them all', async () => {
     ),
   );
   const line = part(f.container, 'tail')?.querySelector<HTMLButtonElement>('[data-advice-line]');
-  expect(line?.textContent).toBe('Reviewer·Blocker·2 pieces of advice');
+  expect(line?.textContent).toBe('Advisor·Blocker·2 pieces of advice');
   await act(async () => line?.click());
   const words = document.getElementById(line?.getAttribute('aria-controls') ?? '');
   expect(words?.textContent).toContain('First concern.');
@@ -373,65 +368,4 @@ it('shows a run whose last review was stopped as done: no partial result, no ret
   expect(text).not.toMatch(/partial/i);
   expect(text).not.toContain(messages.Status.cancelled);
   expect(part(f.container, 'head')?.textContent).toContain(messages.Presence.state.succeeded);
-});
-
-type DefaultRecord = NonNullable<RunProjection['workflowDefaults']>[string];
-const defaulted = (nodeId: string, reasonCode: DefaultRecord['reasonCode']) =>
-  ({
-    activationId: `act_${nodeId}`,
-    nodeId,
-    iterationId: null,
-    splitActivationId: null,
-    armIndex: null,
-    attemptNo: 1,
-    controlRevision: 0,
-    site: 'review',
-    reasonCode,
-    action: 'take_revise',
-    evidenceRefs: [],
-  }) as unknown as DefaultRecord;
-
-it('says a path taken without asking once, in the tail line, and leads to its record', async () => {
-  const f = await show(
-    {
-      ...endedRun(start(true)),
-      workflowDefaults: { evt_default: defaulted('implementer', 'review_recheck_once') },
-    },
-    { session: true },
-  );
-  const sentence = messages.Events.defaultPath.reviewRecheck;
-  expect(parts(f.container)).toEqual(['head', 'body', 'tail']);
-  const tail = part(f.container, 'tail');
-  const line = tail?.querySelector<HTMLButtonElement>('button[aria-controls]');
-  expect(line?.textContent).toContain(messages.DefaultPath.label);
-  expect(line?.textContent).toContain(sentence);
-  expect(line?.getAttribute('aria-expanded')).toBe('false');
-  const words = document.getElementById(line?.getAttribute('aria-controls') ?? '');
-  expect(words?.closest('[hidden]')).not.toBeNull();
-  await act(async () => line?.click());
-  expect(line?.getAttribute('aria-expanded')).toBe('true');
-  expect(words?.closest('[hidden]')).toBeNull();
-  expect(line?.textContent).not.toContain(sentence);
-  expect(words?.textContent).toContain('Implementer');
-  expect(words?.textContent).toContain(sentence);
-  expect(words?.querySelector('a')?.dataset.event).toBe('evt_default');
-  expect(f.container.textContent).not.toContain('review_recheck_once');
-});
-
-it('says a path the run ended on as its end reason, not again in the tail', async () => {
-  const ended = endedRun(start(true));
-  const f = await show(
-    {
-      ...ended,
-      status: 'failed',
-      statusReason: 'review_unverified',
-      workflowDefaults: { evt_end: defaulted('implementer', 'review_unverified') },
-    },
-    { session: true },
-  );
-  const sentence = messages.Events.defaultPath.reviewUnverified;
-  expect(f.container.textContent?.split(sentence)).toHaveLength(2);
-  expect(part(f.container, 'tail')?.textContent).not.toContain(messages.DefaultPath.label);
-  expect(f.container.querySelector<HTMLElement>('a[data-event]')?.dataset.event).toBe('evt_end');
-  expect(f.container.textContent).not.toContain('review_unverified');
 });

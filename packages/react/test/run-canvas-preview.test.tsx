@@ -6,7 +6,7 @@ import { IntlProvider } from 'use-intl';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { RunCanvas } from '../src/components/RunCanvas.tsx';
 import messages from '../src/messages/en.json' with { type: 'json' };
-import { projectionWith, researchTeamDraft, sessionStore } from '../src/stories/fixtures.tsx';
+import { projectionWith, sessionStore } from '../src/stories/fixtures.tsx';
 
 beforeAll(() => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(900);
@@ -22,13 +22,13 @@ afterAll(() => vi.restoreAllMocks());
 function execution(id: string, nodeId: string): ExecutionView {
   return {
     executionId: id,
-    nodeId,
-    taskId: `task_${id}`,
+    name: nodeId,
+    taskId: nodeId,
+    purpose: 'main',
     attemptNo: 1,
     parentExecutionId: null,
     previousExecutionId: null,
     depth: 0,
-    iterationId: null,
     modelProfile: 'model-a',
     configRevision: 0,
     criteriaVersionId: null,
@@ -48,13 +48,11 @@ const PreviewCanvas = RunCanvas as ComponentType<
 >;
 
 function setup() {
-  const { definition } = researchTeamDraft();
   const projection = projectionWith({
     executions: { writer: execution('writer', 'write'), reviewer: execution('reviewer', 'review') },
     executionOrder: ['writer', 'reviewer'],
-    nodeExecutions: { write: ['writer'], review: ['reviewer'] },
   });
-  const session = sessionStore({ runId: 'run_preview', definition, projection });
+  const session = sessionStore({ runId: 'run_preview', projection });
   const onSelect = vi.fn();
   function Harness() {
     const [selected, setSelected] = useState<string | null>(null);
@@ -62,7 +60,6 @@ function setup() {
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
         <PreviewCanvas
           session={session}
-          definition={definition}
           selectedNodeId={selected}
           onSelectNode={(id) => {
             setSelected(id);

@@ -56,13 +56,14 @@ async function mount(open = true) {
   projection.status = 'running';
   projection.executions.exec_plan = {
     executionId: 'exec_plan',
-    nodeId: 'assistant',
+    purpose: 'main',
+    name: 'assistant',
     taskId: 'task_plan',
     attemptNo: 1,
     parentExecutionId: null,
     previousExecutionId: null,
     depth: 0,
-    iterationId: null,
+
     modelProfile: 'model-a',
     configRevision: 0,
     criteriaVersionId: 'criteria_plan',
@@ -102,7 +103,6 @@ async function mount(open = true) {
     key: 'exec_plan',
     label: 'Assistant',
     live: true,
-    lastTeam: false,
     status: 'active',
     attemptNo: 1,
     ref,
@@ -245,9 +245,6 @@ it.each(['paused', 'waiting_approval', 'unknown'])(
       selectedChoice: {
         ...selectedChoice,
         status,
-        ...(status === 'unknown'
-          ? { key: 'team', label: 'Team', ref: { ...selectedChoice.ref, scope: 'team' as const } }
-          : {}),
       },
     });
     expect(view.rows()).toHaveLength(5);

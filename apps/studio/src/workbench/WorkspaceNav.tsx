@@ -196,7 +196,7 @@ export function WorkspaceNav({
         title={shell('library')}
         icon={BookOpen}
         selected={path === '/library' || path.startsWith('/library/')}
-        link={<Link to="/library/teams" />}
+        link={<Link to="/library/playbooks" />}
       />
       {!mobile ? <div className="flex-1" /> : null}
       <Destination

@@ -21,16 +21,11 @@ export function branchReservationHash(db: Db) {
 export function externalWorkerUnconfirmed(source: StoredRun, unconfirmed: readonly string[]) {
   for (const id of unconfirmed) {
     const execution = source.projection.executions[id];
-    const roleId = execution && source.projection.tasks[execution.taskId]?.roleId;
-    const role = source.snapshot.definition.roles.find((role) => role.id === roleId);
-    const target = source.snapshot.continuationTarget;
-    if (
-      !role ||
-      role.externalAgentId ||
-      source.projection.usage[id]?.kind === 'external_acp' ||
-      (target?.kind === 'external_acp' && target.nodeId === execution?.nodeId)
-    )
-      return true;
+    if (!execution || source.projection.usage[id]?.kind === 'external_acp') return true;
+    const { main, advisor, continuationTarget } = source.snapshot;
+    if (execution.purpose === 'main' && continuationTarget?.kind === 'external_acp') return true;
+    const agent = execution.purpose === 'advisor' ? advisor : main;
+    if (!agent || agent.externalAgentId) return true;
   }
   return false;
 }
@@ -43,7 +38,6 @@ export async function recoverRequestWorkers(db: Db, directory: string) {
       AND (owner_id=@id OR owner_id IN (SELECT id FROM command_operations WHERE session_id=@session AND run_id=@id))
     UNION ALL SELECT 1 FROM command_operations WHERE session_id=@session AND run_id=@id AND state IN ('running','uncertain')
     UNION ALL SELECT 1 FROM file_operations WHERE session_id=@session AND run_id=@id AND state IN ('planned','uncertain')
-    UNION ALL SELECT 1 FROM run_branch_worktrees WHERE run_id=@id AND state IN ('creating','active','uncertain')
     LIMIT 1`);
   return (
     source: StoredRun,

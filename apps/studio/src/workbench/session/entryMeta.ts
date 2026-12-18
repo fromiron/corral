@@ -1,4 +1,3 @@
-import type { CorralDefinition } from '@corral/contracts';
 import type {
   DirectiveView,
   RunProjection,
@@ -14,7 +13,6 @@ import { targetLabel } from '../composerIntent.ts';
 /** A run's record as far as a meta line reads it. */
 export interface RunRecord {
   projection: RunProjection;
-  definition: Pick<CorralDefinition, 'nodes'> | null;
 }
 
 /** An instruction's directive with the record it lives in. */
@@ -48,12 +46,12 @@ export function steerMeta(
   heldAs?: DirectiveView['status'],
 ): SteerMeta {
   if (!record) return { kind: 'unread' };
-  const { directive, projection, definition } = record;
+  const { directive, projection } = record;
   const executionId = directive.targetExecutionId;
   // On its way or delivered, it says what an advice on the same path says (@corral/react).
   const state = deliveryState(projection, directive);
   if (state === 'read' || state === 'interrupted')
-    return { kind: state, executionId, target: targetLabel(projection, definition, executionId) };
+    return { kind: state, executionId, target: targetLabel(projection, executionId) };
   if (state !== 'ended') return { kind: state };
   switch (directive.status) {
     case 'expired':

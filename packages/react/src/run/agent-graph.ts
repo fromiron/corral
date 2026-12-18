@@ -1,11 +1,7 @@
-import {
-  type CorralDefinition,
-  TERMINAL_EXECUTION_STATUSES,
-  TERMINAL_RUN_STATUSES,
-} from '@corral/contracts';
-import { isSessionAdvisor, type RunProjection } from '@corral/core';
+import { TERMINAL_EXECUTION_STATUSES, TERMINAL_RUN_STATUSES } from '@corral/contracts';
+import type { RunProjection } from '@corral/core';
 import { executionWatching } from './presence.ts';
-import { currentAttempts, type NodeRunSummary, nodeRunSummary } from './selectors.ts';
+import { currentAttempts, type NodeRunSummary, taskRunSummary } from './selectors.ts';
 
 export interface RunAgentGraphNode {
   id: string;
@@ -37,16 +33,11 @@ export interface RunAgentGraph {
   relations: RunAgentGraphRelation[];
 }
 
-/** Observed agent relationships across the run; no definition paths or artifact bodies. */
-export function buildRunAgentGraph(
-  projection: RunProjection | null,
-  definition: CorralDefinition,
-): RunAgentGraph {
+/** Observed agent relationships across the run; no snapshot paths or artifact bodies. */
+export function buildRunAgentGraph(projection: RunProjection | null): RunAgentGraph {
   if (!projection) return { nodes: [], relations: [] };
-  const definitions = new Map(
-    definition.nodes.filter((node) => node.type === 'agent').map((node) => [node.id, node]),
-  );
   const executions = projection.executionOrder.flatMap((id) => projection.executions[id] ?? []);
+  const attempts = Map.groupBy(executions, (e) => e.taskId);
   const questions = Object.values(projection.questions);
   const responders = new Set(
     questions
@@ -56,20 +47,22 @@ export function buildRunAgentGraph(
   const running = !TERMINAL_RUN_STATUSES.has(projection.status);
   const nodes = new Map<string, RunAgentGraphNode>();
   const addNode = (id: string): string | null => {
-    const node = definitions.get(id);
-    if (!node) return null;
     if (!nodes.has(id)) {
-      const instances = executions.filter((execution) => execution.nodeId === id);
+      const instances = attempts.get(id) ?? [];
+      const first = instances[0];
+      if (!first) return null;
       nodes.set(id, {
         id,
-        label: node.label,
+        label: projection.tasks[id]?.label || first.name,
         executionIds: instances.map((execution) => execution.executionId),
-        summary: nodeRunSummary(projection, id),
+        summary: taskRunSummary(projection, instances),
         ...(executionWatching(instances.at(-1)) ? { watching: true as const } : {}),
-        ...(isSessionAdvisor(definition, id) ? { sessionAdvisor: true as const } : {}),
+        ...(first.purpose === 'advisor' ? { sessionAdvisor: true as const } : {}),
         lead: instances.some(
           (execution) =>
-            !execution.parentExecutionId && !responders.has(execution.taskId) && !execution.advisor,
+            !execution.parentExecutionId &&
+            !responders.has(execution.taskId) &&
+            execution.purpose !== 'advisor',
         ),
       });
     }
@@ -80,8 +73,8 @@ export function buildRunAgentGraph(
   const advised = new Set(advice.map((value) => value.observerExecutionId));
   const agent = (executionId: string): string | null => {
     const execution = projection.executions[executionId];
-    if (!execution || (execution.advisor && !advised.has(executionId))) return null;
-    return addNode(execution.nodeId);
+    if (!execution || (execution.purpose === 'advisor' && !advised.has(executionId))) return null;
+    return addNode(execution.taskId);
   };
   for (const execution of executions) agent(execution.executionId);
   const relations = new Map<string, RunAgentGraphRelation>();
@@ -138,7 +131,12 @@ export function buildRunAgentGraph(
     currentAttempts(projection, executions).map((execution) => execution.executionId),
   );
   for (const execution of executions) {
-    if (!execution.parentExecutionId || responders.has(execution.taskId)) continue;
+    if (
+      !execution.parentExecutionId ||
+      responders.has(execution.taskId) ||
+      execution.purpose !== 'inspect'
+    )
+      continue;
     add(
       'delegate',
       agent(execution.parentExecutionId),
@@ -153,9 +151,7 @@ export function buildRunAgentGraph(
   for (const question of questions) {
     const source = agent(question.senderExecutionId);
     if (!source) continue;
-    const target = question.targetExecutionId
-      ? agent(question.targetExecutionId)
-      : addNode(question.targetNodeId);
+    const target = agent(question.targetExecutionId);
     add(
       'question',
       source,
@@ -164,12 +160,10 @@ export function buildRunAgentGraph(
       question.status === 'open',
       [
         question.senderExecutionId,
-        ...(question.targetExecutionId ? [question.targetExecutionId] : []),
-        ...executions
-          .filter(
-            (execution) => execution.taskId === question.taskId && execution.nodeId === target,
-          )
-          .map((execution) => execution.executionId),
+        question.targetExecutionId,
+        ...(target === question.taskId ? (attempts.get(target) ?? []) : []).map(
+          (execution) => execution.executionId,
+        ),
       ],
       question.artifactRefs,
     );

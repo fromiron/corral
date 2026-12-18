@@ -5,11 +5,13 @@ import type {
   EventOf,
   EventPayload,
   ExecutionActivity,
+  ExecutionPurpose,
   ExecutionStatus,
   ItemRef,
   ModelProfileSnapshot,
   NormalizedUsage,
   OutputContract,
+  PlaybookRef,
   PreviewControlObservation,
   ReasoningResolution,
   ReasoningWire,
@@ -29,19 +31,17 @@ import { applyUsageRecord, type UsageRecordView } from './usage.ts';
 // coordinator and in every client, so a replayed log and a live view cannot drift.
 
 export interface ExecutionView {
-  workspaceRef?: EventPayload<'execution.created'>['workspaceRef'];
   item?: ItemRef;
-  /** An advisor's execution: its replies are not the run's work. */
-  advisor?: true;
+  workspaceRef?: EventPayload<'execution.created'>['workspaceRef'];
   executionId: string;
-  nodeId: string;
+  purpose: ExecutionPurpose;
+  name: string;
   taskId: string;
   attemptNo: number;
   parentExecutionId: string | null;
   previousExecutionId: string | null;
   depth: number;
-  iterationId: string | null;
-  modelProfile: string;
+  modelProfile?: string;
   configRevision: number;
   criteriaVersionId: string | null;
   status: ExecutionStatus;
@@ -56,10 +56,11 @@ export interface ExecutionView {
 
 export interface TaskView {
   taskId: string;
-  nodeId: string;
-  roleId: string;
+  purpose: ExecutionPurpose;
+  name: string;
   contract: OutputContract;
   label?: string;
+  checkId?: string;
   status: TaskStatus;
   activeExecutionId: string | null;
   attemptCount: number;
@@ -124,7 +125,6 @@ export interface ArtifactVersionView {
   artifactVersionId: string;
   artifactId: string;
   version: number;
-  /** The version this one revises (the same node's draft in the previous Loop round). */
   parentVersionId: string | null;
   name: string;
   contract: OutputContract;
@@ -165,45 +165,13 @@ export interface EffectView {
   outcome: 'succeeded' | 'failed' | 'cancelled' | 'unknown' | null;
 }
 
-export interface IterationView {
-  iterationId: string;
-  loopNodeId: string;
-  /** The round of the enclosing Loop this round runs in; null at the top. */
-  parentIterationId: string | null;
-  no: number;
-  criteriaVersionId: string;
-  start?: EventPayload<'loop.iteration_started'>['start'];
-  submittedVersionIds?: string[];
-  outcome: EventPayload<'loop.iteration_finished'>['outcome'] | null;
-}
-
-export function loopRoundEvidence(projection: RunProjection, iterationId: string) {
-  return Object.values(projection.artifacts).flatMap((artifact) => {
-    const execution = projection.executions[artifact.authorExecutionId];
-    if (!artifact.submitted || execution?.iterationId !== iterationId) return [];
-    return [
-      {
-        nodeId: execution.nodeId,
-        executionId: execution.executionId,
-        artifactVersionId: artifact.artifactVersionId,
-        review: projection.reviews[artifact.artifactVersionId] ?? null,
-      },
-    ];
-  });
-}
-
-/** A question from one execution to a callable role, answered by a new responder task. */
 export interface QuestionView {
   delivery?: 'parent';
-  sharedOutrider?: true;
-  reviewArtifactVersionId?: string;
-  targetExecutionId?: string;
+  targetExecutionId: string;
   questionId: string;
   /** The responder's task. */
   taskId: string;
   senderExecutionId: string;
-  targetNodeId: string;
-  targetRoleId: string;
   body: string;
   artifactRefs: string[];
   deadline: string;
@@ -212,14 +180,8 @@ export interface QuestionView {
 }
 
 export interface ApprovalView {
-  joinWorktrees?: EventPayload<'approval.requested'>['joinWorktrees'];
   approvalId: string;
   kind: EventPayload<'approval.requested'>['kind'];
-  routes?: EventPayload<'approval.requested'>['routes'];
-  /** The step a `breakpoint` approval holds before it starts. */
-  nodeId?: string;
-  /** The route the person picked, once a `route` approval is approved. */
-  routeId?: string;
   scope?: EventPayload<'approval.resolved'>['scope'];
   reason?: EventPayload<'approval.resolved'>['reason'];
   /** The exact versions this decision is about; the first is the one being approved. */
@@ -243,33 +205,6 @@ export interface ApprovalView {
 
 export interface PatchView extends EventPayload<'patch.committed'> {
   executionIds: string[];
-  iterationIds: string[];
-}
-
-export interface ReviewView {
-  valid?: boolean;
-  design?: EventPayload<'review.recorded'>['design'];
-  stale: boolean;
-  newCriteriaVersionId: string | null;
-  reviewVersionId: string;
-  targetVersionId: string;
-  criteriaVersionId: string;
-  verdict: 'pass' | 'revise' | 'inconclusive';
-  issues: {
-    criterionId: string;
-    reason: string;
-    severity: 'required' | 'advisory';
-    evidenceRefs: string[];
-  }[];
-}
-
-/** One `loop.escalated` fact and where it sits in the run. */
-export type LoopEscalationView = EventPayload<'loop.escalated'> & { runSeq: number };
-
-export interface WorkflowBranchView extends EventPayload<'workflow.branch_selected'> {
-  eventId: string;
-  recordedAt: string;
-  runSeq: number;
 }
 
 export interface PreviewControlInterval {
@@ -308,17 +243,15 @@ export interface RunProjection {
   modelProfiles: Record<string, ModelProfileSnapshot>;
   /** The earlier version this run's brief starts from; null otherwise. */
   startedFrom: { runId: string; artifactVersionId: string } | null;
-  /** The finished run and step this run forked from, with the results it copied; null otherwise. */
   meetingHandoff?: EventPayload<'run.started'>['meetingHandoff'];
   scheduledOccurrence?: EventPayload<'run.started'>['scheduledOccurrence'];
   providerHandoff?: EventPayload<'run.started'>['providerHandoff'];
-  forkedFrom: NonNullable<EventPayload<'run.started'>['forkedFrom']> | null;
   branchedFrom: NonNullable<EventPayload<'run.started'>['branchedFrom']> | null;
-  /** Steps that wait before they start (scheduled Agents and Decisions). */
-  breakpoints: string[];
   runId: string;
-  corralId: string | null;
-  definitionHash: string | null;
+  requestId: string | null;
+  round: number;
+  playbook?: PlaybookRef;
+  specHash: string | null;
   mode: 'mock' | 'live' | null;
   status: RunStatus;
   statusReason: string | null;
@@ -327,7 +260,6 @@ export interface RunProjection {
   lastSeq: number;
   executions: Record<string, ExecutionView>;
   executionOrder: string[];
-  nodeExecutions: Record<string, string[]>;
   tasks: Record<string, TaskView>;
   directives: Record<string, DirectiveView>;
   directiveOrder: string[];
@@ -336,15 +268,12 @@ export interface RunProjection {
   toolCalls: Record<string, ToolCallView>;
   questionReplyCount?: number;
   effects: Record<string, EffectView>;
-  iterations: Record<string, IterationView>;
   questions: Record<string, QuestionView>;
   approvals: Record<string, ApprovalView>;
   previewControlIntervals?: PreviewControlInterval[];
   runtimeCheckpoints?: Record<string, EventPayload<'runtime.checkpoint_created'>>;
   compactions?: Record<string, EventPayload<'context.compaction_changed'>>;
   workPlans?: Record<string, EventPayload<'work_plan.updated'>>;
-  /** Reviews as recorded by the runtime, in order. */
-  reviews: Record<string, ReviewView>;
   /** Bumped by control changes (patches, P6); approvals and patches must name it. */
   controlRevision: number;
   patches: Record<string, PatchView>;
@@ -357,16 +286,9 @@ export interface RunProjection {
   outputApprovalId: string | null;
   /** Versions each execution read through read_artifact, in order. */
   artifactReads: Record<string, string[]>;
-  /** Iteration ids per Loop node, in round order. */
-  loopIterations: Record<string, string[]>;
-  /** What each Loop's limit policy changed, in order (`loop.escalated`). */
-  loopEscalations?: Record<string, LoopEscalationView[]>;
   /** Set when a backend restart ended the run (RUN-007). */
   interruptedBy: string | null;
-  output: { nodeId: string; artifactVersionIds: string[] } | null;
-  /** Actual workflow routes; absent in older snapshots. */
-  workflowDefaults?: Record<string, EventPayload<'workflow.default_selected'>>;
-  workflowBranches?: Record<string, WorkflowBranchView>;
+  output: { artifactVersionIds: string[] } | null;
   /** The latest `limit.reached` fact and its sequence, so the approval right after can name it. */
   lastLimit?: { runSeq: number } & EventPayload<'limit.reached'>;
   /** Admitted advice by id (features/advisor.md); absent until an advisor gives one. */
@@ -412,8 +334,9 @@ export class ProjectionGapError extends Error {
 export function emptyProjection(runId: string): RunProjection {
   return {
     runId,
-    corralId: null,
-    definitionHash: null,
+    requestId: null,
+    round: 1,
+    specHash: null,
     mode: null,
     status: 'created',
     statusReason: null,
@@ -421,7 +344,6 @@ export function emptyProjection(runId: string): RunProjection {
     lastSeq: 0,
     executions: {},
     executionOrder: [],
-    nodeExecutions: {},
     tasks: {},
     directives: {},
     directiveOrder: [],
@@ -429,10 +351,8 @@ export function emptyProjection(runId: string): RunProjection {
     artifacts: {},
     toolCalls: {},
     effects: {},
-    iterations: {},
     questions: {},
     approvals: {},
-    reviews: {},
     controlRevision: 0,
     patches: {},
     currentCriteriaVersionId: null,
@@ -441,18 +361,13 @@ export function emptyProjection(runId: string): RunProjection {
     progress: emptyProgress(),
     outputApprovalId: null,
     artifactReads: {},
-    loopIterations: {},
     interruptedBy: null,
     output: null,
     startedFrom: null,
-    forkedFrom: null,
     branchedFrom: null,
-    breakpoints: [],
     modelProfiles: {},
     startedAt: null,
     endedAt: null,
-    workflowBranches: {},
-    loopEscalations: {},
   };
 }
 
@@ -501,8 +416,10 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
       return {
         ...p,
         ...(event.payload.recoveryOf ? { recoveryOf: event.payload.recoveryOf } : {}),
-        corralId: event.payload.corralId,
-        definitionHash: event.payload.definitionHash,
+        requestId: event.payload.requestId,
+        round: event.payload.round,
+        ...(event.payload.playbook ? { playbook: event.payload.playbook } : {}),
+        specHash: event.payload.specHash,
         mode: event.payload.mode,
         startedFrom: event.payload.startedFrom ?? null,
         ...(event.payload.meetingHandoff ? { meetingHandoff: event.payload.meetingHandoff } : {}),
@@ -512,7 +429,6 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         ...(event.payload.providerHandoff
           ? { providerHandoff: event.payload.providerHandoff }
           : {}),
-        forkedFrom: event.payload.forkedFrom ?? null,
         branchedFrom: event.payload.branchedFrom ?? null,
         startedAt: event.recordedAt,
         permissionMode: event.payload.permissionMode,
@@ -564,13 +480,14 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
       };
     }
     case 'task.created': {
-      const { taskId, nodeId, roleId, contract, label } = event.payload;
+      const { taskId, purpose, name, contract, label, checkId } = event.payload;
       const task: TaskView = {
         taskId,
-        nodeId,
-        roleId,
+        purpose,
+        name,
         contract,
         ...(label ? { label } : {}),
+        ...(checkId ? { checkId } : {}),
         status: 'queued',
         activeExecutionId: null,
         attemptCount: 0,
@@ -821,28 +738,10 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
     }
     case 'task.completed':
       return updateTask(p, event.payload.taskId, { status: 'completed' });
-    case 'workflow.joined':
-      return p;
-    case 'workflow.default_selected':
-      return { ...p, workflowDefaults: { ...p.workflowDefaults, [event.eventId]: event.payload } };
-    case 'workflow.branch_selected':
-      return {
-        ...p,
-        workflowBranches: {
-          ...p.workflowBranches,
-          [event.eventId]: {
-            ...event.payload,
-            eventId: event.eventId,
-            recordedAt: event.recordedAt,
-            runSeq: event.runSeq,
-          },
-        },
-      };
     case 'output.finalized':
       return {
         ...p,
         output: {
-          nodeId: event.payload.nodeId,
           artifactVersionIds: event.payload.artifactVersionIds,
         },
         outputApprovalId: event.payload.approvalId,
@@ -851,10 +750,7 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
       const { approvalId, kind, subjectVersionIds, criteriaVersionId } = event.payload;
       // The Coordinator commits the limit it reached, then the approval that pauses for it.
       const limit =
-        kind === 'user_action' &&
-        !event.payload.tool &&
-        !event.payload.nodeId &&
-        p.lastLimit?.runSeq === event.runSeq - 1
+        kind === 'user_action' && !event.payload.tool && p.lastLimit?.runSeq === event.runSeq - 1
           ? { kind: p.lastLimit.limitKind, used: p.lastLimit.used, max: p.lastLimit.max }
           : null;
       const approval: ApprovalView = {
@@ -865,15 +761,10 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         status: 'pending',
         ...(event.payload.tool ? { tool: event.payload.tool } : {}),
         ...(event.payload.secretRequest ? { secretRequest: event.payload.secretRequest } : {}),
-        ...(event.payload.joinWorktrees ? { joinWorktrees: event.payload.joinWorktrees } : {}),
-        ...(event.payload.routes ? { routes: event.payload.routes } : {}),
-        ...(event.payload.nodeId ? { nodeId: event.payload.nodeId } : {}),
         ...(limit ? { limit } : {}),
       };
       return { ...p, approvals: { ...p.approvals, [approvalId]: approval } };
     }
-    case 'breakpoints.changed':
-      return { ...p, breakpoints: event.payload.nodeIds };
     case 'limit.reached':
       return { ...p, lastLimit: { runSeq: event.runSeq, ...event.payload } };
     case 'secret.injected': {
@@ -906,37 +797,11 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
               : {}),
             status,
             resolvedBy: event.actor.kind === 'user' ? 'person' : 'runtime',
-            ...(event.payload.routeId ? { routeId: event.payload.routeId } : {}),
             ...(event.payload.scope ? { scope: event.payload.scope } : {}),
             ...(event.payload.reason ? { reason: event.payload.reason } : {}),
           },
         },
       };
-    }
-    case 'review.recorded': {
-      const { reviewVersionId, targetVersionId, criteriaVersionId, verdict, issues } =
-        event.payload;
-      const review: ReviewView = {
-        ...(event.payload.design ? { design: event.payload.design } : {}),
-        ...(event.payload.valid !== undefined ? { valid: event.payload.valid } : {}),
-        stale: false,
-        newCriteriaVersionId: null,
-        reviewVersionId,
-        targetVersionId,
-        criteriaVersionId,
-        verdict,
-        issues: issues.map(({ criterionId, reason, severity, evidenceRefs }) => ({
-          criterionId,
-          reason,
-          severity,
-          evidenceRefs,
-        })),
-      };
-      // Recorded again, it is the latest: it moves to the end of the key order.
-      const reviews = { ...p.reviews };
-      delete reviews[reviewVersionId];
-      reviews[reviewVersionId] = review;
-      return { ...p, reviews };
     }
     case 'run.interrupted':
       return {
@@ -975,47 +840,6 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
       const settled: EffectView = { ...effect, status: 'settled', outcome: event.payload.outcome };
       return { ...p, effects: { ...p.effects, [effect.effectId]: settled } };
     }
-    case 'loop.iteration_started': {
-      const { iterationId, loopNodeId, no, criteriaVersionId } = event.payload;
-      const iteration: IterationView = {
-        iterationId,
-        loopNodeId,
-        parentIterationId: event.payload.parentIterationId ?? null,
-        ...(event.payload.start ? { start: event.payload.start } : {}),
-        no,
-        criteriaVersionId,
-        outcome: null,
-      };
-      return {
-        ...p,
-        iterations: { ...p.iterations, [iterationId]: iteration },
-        loopIterations: {
-          ...p.loopIterations,
-          [loopNodeId]: [...(p.loopIterations[loopNodeId] ?? []), iterationId],
-        },
-      };
-    }
-    case 'loop.iteration_finished': {
-      const iteration = p.iterations[event.payload.iterationId];
-      if (!iteration) return p;
-      const finished: IterationView = {
-        ...iteration,
-        outcome: event.payload.outcome,
-        submittedVersionIds: event.payload.submittedVersionIds,
-      };
-      return { ...p, iterations: { ...p.iterations, [iteration.iterationId]: finished } };
-    }
-    case 'loop.escalated': {
-      const { loopNodeId } = event.payload;
-      const escalation: LoopEscalationView = { ...event.payload, runSeq: event.runSeq };
-      return {
-        ...p,
-        loopEscalations: {
-          ...p.loopEscalations,
-          [loopNodeId]: [...(p.loopEscalations?.[loopNodeId] ?? []), escalation],
-        },
-      };
-    }
     case 'message.question_created': {
       const { questionId, ...rest } = event.payload;
       const question: QuestionView = { questionId, ...rest, status: 'open', answer: null };
@@ -1053,22 +877,6 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         },
       };
     }
-    case 'review.stale': {
-      const review = p.reviews[event.payload.reviewVersionId];
-      return review
-        ? {
-            ...p,
-            reviews: {
-              ...p.reviews,
-              [review.reviewVersionId]: {
-                ...review,
-                stale: true,
-                newCriteriaVersionId: event.payload.newCriteriaVersionId,
-              },
-            },
-          }
-        : p;
-    }
     case 'patch.committed': {
       const patch = event.payload;
       return {
@@ -1076,7 +884,7 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         controlRevision: patch.controlRevision,
         patches: {
           ...p.patches,
-          [patch.patchId]: { ...patch, executionIds: [], iterationIds: [] },
+          [patch.patchId]: { ...patch, executionIds: [] },
         },
         ...(patch.kind === 'criteria'
           ? {
@@ -1097,10 +905,7 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
     case 'patch.activated': {
       const patch = p.patches[event.payload.patchId];
       if (!patch) return p;
-      const activation =
-        'executionId' in event.payload
-          ? { executionIds: [...patch.executionIds, event.payload.executionId] }
-          : { iterationIds: [...patch.iterationIds, event.payload.iterationId] };
+      const activation = { executionIds: [...patch.executionIds, event.payload.executionId] };
       return { ...p, patches: { ...p.patches, [patch.patchId]: { ...patch, ...activation } } };
     }
     case 'runtime.checkpoint_created':
@@ -1120,7 +925,7 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         ...p,
         workPlans: {
           ...p.workPlans,
-          [event.payload.scope === 'team' ? 'team' : event.payload.executionId]: event.payload,
+          [event.payload.executionId]: event.payload,
         },
       };
     case 'user_input.answered':
@@ -1132,8 +937,6 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
     case 'harness.loaded':
     case 'harness.simulated':
     case 'harness.tools_updated':
-    case 'recipe.evaluated':
-    case 'recipe.stopped':
     case 'harness.load_failed':
     case 'user_input.requested':
     case 'user_input.closed':
@@ -1189,22 +992,20 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
 }
 
 function executionCreated(p: RunProjection, event: EventOf<'execution.created'>): RunProjection {
-  const { executionId, nodeId, taskId, attemptNo, parentExecutionId, depth, iterationId } =
-    event.payload;
+  const { executionId, purpose, name, taskId, attemptNo, parentExecutionId, depth } = event.payload;
   const execution: ExecutionView = {
     executionId,
-    nodeId,
+    purpose,
+    name,
     taskId,
     attemptNo,
     parentExecutionId,
     previousExecutionId: event.payload.previousExecutionId ?? null,
     ...(event.payload.workspaceRef ? { workspaceRef: event.payload.workspaceRef } : {}),
     ...(event.payload.item ? { item: event.payload.item } : {}),
-    ...(event.payload.advisor ? { advisor: true as const } : {}),
     ...(event.payload.start ? { start: event.payload.start } : {}),
     depth,
-    iterationId,
-    modelProfile: event.payload.modelProfile,
+    ...(event.payload.modelProfile ? { modelProfile: event.payload.modelProfile } : {}),
     configRevision: event.payload.configRevision ?? 0,
     criteriaVersionId: event.payload.criteriaVersionId ?? p.currentCriteriaVersionId,
     status: 'queued',
@@ -1217,10 +1018,6 @@ function executionCreated(p: RunProjection, event: EventOf<'execution.created'>)
     ...p,
     executions: { ...p.executions, [executionId]: execution },
     executionOrder: [...p.executionOrder, executionId],
-    nodeExecutions: {
-      ...p.nodeExecutions,
-      [nodeId]: [...(p.nodeExecutions[nodeId] ?? []), executionId],
-    },
   };
 }
 

@@ -1,66 +1,25 @@
-import { type CorralDefinition, type EventOf, RunEvent } from '@corral/contracts';
-import {
-  applyEvent,
-  emptyProjection,
-  type RunProjection,
-  SESSION_ADVISOR_ID,
-  withSessionAdvisor,
-} from '@corral/core';
-import { linearCorral } from '@corral/testkit';
+import { type EventOf, RunEvent } from '@corral/contracts';
+import type { RunSnapshot } from '@corral/core';
+import { applyEvent, emptyProjection, type RunProjection } from '@corral/core';
+import { agentConfig, runSnapshot } from '@corral/testkit';
 import { sessionStore } from './fixtures.tsx';
 
-// A run whose Reviewer advisor watches the Implementer (docs/specs/features/advisor.md): one
+// A run whose advisor watches the Implementer (docs/specs/features/advisor.md): one
 // person's instruction, one admitted concern and one suppressed note. Stories and tests share it.
 
 export const ADVISOR_RUN = 'run_advisor';
 export const ADVICE_TEXT =
   'The brief asks for two sources; the answer cites one.\nCheck the second claim before submitting.';
 
-/** Options: `session` uses the advisor a conversation's session setting adds (core). */
 export interface AdvisorRunOptions {
   advised?: boolean;
-  session?: boolean;
 }
 
-/** The advisor's node: the team's Reviewer, or the conversation's built-in advisor. */
-export const advisorNodeId = ({ session = false }: AdvisorRunOptions = {}) =>
-  session ? `${SESSION_ADVISOR_ID}` : 'reviewer';
-
-export function advisorDefinition({ session = false }: AdvisorRunOptions = {}): CorralDefinition {
-  const base = linearCorral(['implementer']);
-  base.nodes = base.nodes.map((node) =>
-    node.id === 'implementer' ? { ...node, label: 'Implementer' } : node,
-  );
-  if (session) {
-    const definition = withSessionAdvisor(base, { modelProfile: 'model-a' });
-    const node = definition.nodes.find((item) => item.id === SESSION_ADVISOR_ID);
-    if (node) node.label = 'Stored observer';
-    return definition;
-  }
-  const definition = base;
-  const role = definition.roles[0] as CorralDefinition['roles'][number];
-  definition.roles.push({
-    ...role,
-    id: 'reviewer_role',
-    name: 'Reviewer',
-    prompt: 'Watch the implementer.',
+export function advisorSnapshot(): RunSnapshot {
+  return runSnapshot({
+    main: agentConfig({ name: 'Implementer' }),
+    advisor: agentConfig({ name: 'Advisor' }),
   });
-  definition.nodes = [
-    ...definition.nodes,
-    {
-      id: 'reviewer',
-      type: 'agent',
-      label: 'Reviewer',
-      roleId: 'reviewer_role',
-      invocation: 'observer',
-      outputName: 'notes',
-    },
-  ];
-  definition.capabilityLinks = [
-    ...definition.capabilityLinks,
-    { id: 'watch', kind: 'advise', sourceNodeId: 'reviewer', targetNodeId: 'implementer' },
-  ];
-  return definition;
 }
 
 type Draft = { [K in RunEvent['type']]: [K, EventOf<K>['payload'], string?] }[RunEvent['type']];
@@ -75,18 +34,17 @@ const usage = (outputTokens: number) => ({
 /** The run's events; without `advised`, the advisor has reviewed once and said nothing. */
 export function advisorRunEvents(options: AdvisorRunOptions = {}): RunEvent[] {
   const { advised = true } = options;
-  const created = (executionId: string, nodeId: string, advisor = false): Draft => [
+  const created = (executionId: string, purpose: 'main' | 'advisor'): Draft => [
     'execution.created',
     {
       executionId,
-      nodeId,
+      purpose,
+      name: purpose === 'main' ? 'Implementer' : 'Advisor',
       taskId: `task_${executionId}`,
       attemptNo: 1,
       parentExecutionId: null,
       depth: 0,
-      iterationId: null,
       modelProfile: 'model-a',
-      ...(advisor ? { advisor: true as const } : {}),
     },
   ];
   const request = (executionId: string, modelCallId: string, tokens: number): Draft[] => [
@@ -115,7 +73,7 @@ export function advisorRunEvents(options: AdvisorRunOptions = {}): RunEvent[] {
     ],
   ];
   const drafts: Draft[] = [
-    created('impl_1', 'implementer'),
+    created('impl_1', 'main'),
     [
       'execution.state_changed',
       { executionId: 'impl_1', from: 'queued', to: 'active', activity: 'model', waitingOn: null },
@@ -132,7 +90,7 @@ export function advisorRunEvents(options: AdvisorRunOptions = {}): RunEvent[] {
       'impl_1',
     ],
     ...request('impl_1', 'call_impl_1', 300),
-    created('advisor_1', advisorNodeId(options), true),
+    created('advisor_1', 'advisor'),
     [
       'execution.state_changed',
       {
@@ -190,7 +148,7 @@ export function advisorRunEvents(options: AdvisorRunOptions = {}): RunEvent[] {
         activity: null,
         waitingOn: {
           kind: 'message',
-          targetIds: ['implementer'],
+          targetIds: ['impl_1'],
           reasonCode: 'advisor_between_reviews',
           since: '2026-11-13T00:00:10.000Z',
           deadline: null,
@@ -295,7 +253,7 @@ export function withAdvice(projection: RunProjection, drafts: readonly AdviceDra
   };
 }
 
-/** The run ended: its roles succeeded, and the advisor with them. */
+/** The run ended: its tasks succeeded, and the advisor with them. */
 export function endedRun(projection: RunProjection): RunProjection {
   return {
     ...projection,
@@ -314,7 +272,7 @@ export function advisorRunSession(options: AdvisorRunOptions = {}) {
   const events = advisorRunEvents(options);
   return sessionStore({
     runId: ADVISOR_RUN,
-    definition: advisorDefinition(options),
+    snapshot: advisorSnapshot(),
     events,
     projection: advisorRunProjection(events),
   });

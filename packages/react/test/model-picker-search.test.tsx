@@ -1,4 +1,4 @@
-import type { AutoModelChoice, ExternalAgentView } from '@corral/contracts';
+import type { ExternalAgentView, ModelChoice } from '@corral/contracts';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
@@ -293,7 +293,7 @@ describe('composer picker groups', () => {
         },
       };
       function Menu() {
-        const [choice, setChoice] = useState<AutoModelChoice>({ modelProfile: 'model-a' });
+        const [choice, setChoice] = useState<ModelChoice>({ modelProfile: 'model-a' });
         return (
           <AutoModelMenu
             profiles={profiles.slice(0, 1)}

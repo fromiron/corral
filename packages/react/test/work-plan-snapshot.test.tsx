@@ -210,7 +210,7 @@ describe('shared work plan snapshots', () => {
     },
   );
 
-  it('does not reuse verified bytes when scope or expected hash changes', async () => {
+  it('does not reuse verified bytes when the execution or expected hash changes', async () => {
     const ref = await reference();
     const input: WorkPlanSnapshotInput = {
       runId: 'run_1',
@@ -222,7 +222,7 @@ describe('shared work plan snapshots', () => {
     };
     const hook = renderHook((props) => useWorkPlanSnapshot(props), { initialProps: input });
     await waitFor(() => expect(hook.result.current.status.state).toBe('ready'));
-    hook.rerender({ ...input, ref: { ...ref, scope: 'team' } });
+    hook.rerender({ ...input, ref: { ...ref, executionId: 'other_execution' } });
     expect(hook.result.current.status.state).toBe('loading');
     await waitFor(() => expect(hook.result.current.status.state).toBe('mismatch'));
     hook.rerender({ ...input, ref: { ...ref, bodyHash: '0'.repeat(64) } });

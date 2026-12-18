@@ -75,7 +75,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { id: 'browser.annotate', chord: { mod: true, shift: true, key: 'd' }, web: null },
 ];
 
-/** Keys that work only inside one place (composer, editor); listed in help, not bound here. */
+/** Keys that work only inside one place; listed in help, not bound here. */
 export const LOCAL_KEYS = [
   {
     id: 'send',
@@ -97,9 +97,6 @@ export const LOCAL_KEYS = [
   { id: 'mention', keys: () => '@' },
   { id: 'slash', keys: () => '/' },
   { id: 'stash', keys: () => stashKeyLabel() },
-  { id: 'save', keys: () => formatChord({ mod: true, key: 's' }) },
-  { id: 'undo', keys: () => formatChord({ mod: true, key: 'z' }) },
-  { id: 'redo', keys: () => formatChord({ mod: true, shift: true, key: 'z' }) },
   { id: 'close', keys: () => 'Esc' },
   { id: 'regionNext', keys: () => 'F6' },
   { id: 'regionPrevious', keys: () => formatChord({ shift: true, key: 'F6' }) },

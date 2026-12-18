@@ -1,28 +1,21 @@
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
 import en from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import ko from '../../../../packages/react/src/messages/ko.json' with { type: 'json' };
-import { templateForWorkspace } from '../../src/demo/templates.ts';
+import { investigation } from '../playbook.ts';
 import { expect, type Harness, loadTools, test } from '../server/harness.ts';
 import {
   activityBar,
   activityLine,
-  askBeforeTools,
-  closePanel,
-  closeSettings,
   earlierRequests,
   newConversation,
   openActivity,
-  openFolderSettings,
-  openPanelTab,
   requestBox,
   runGoing,
 } from '../workbench.ts';
+import { commandSession } from './command-session.ts';
 import {
   countVisibleLabels,
   createProbe,
@@ -35,7 +28,7 @@ import {
 // The composer's activity bar (docs/specs/features/composer-flow.md "활동 바"), in the scenes of
 // docs/guides/testing.md "흐름 장면": (①) one height with and without a run, in both themes, the
 // fixed areas within their bound and nothing on screen moving as a run starts and ends; (②) a
-// team's roles, none named on the bar while its row is on screen, and the join target chosen
+// investigations, none named on the bar while its row is on screen, and the join target chosen
 // from the bar; (④) one keyboard-safe approval in the dock while reading above; (⑤) a send
 // never stops the run; (⑥) a whole command with one decision area, with the following command
 // still pending after a second press at the previous location. Responses are scripted.
@@ -228,13 +221,15 @@ test('① the bar keeps one height with and without a run, in both themes, and m
   expect(corral.errors).toEqual([]);
 });
 
-/** The lead of a team session hands two tasks to its team and waits; the tasks hold. */
-function teamResponses(children: Promise<void>) {
+/** The main agent delegates two checks and waits for their results. */
+function investigationResponses(children: Promise<void>) {
   const step = async (context: { messages: unknown[] }) => {
     const all = JSON.stringify(context.messages);
     const messages = context.messages as { role: string; content?: unknown }[];
     const results = messages.filter((message) => message.role === 'toolResult');
-    const lead = all.includes('You lead a team');
+    const lead =
+      all.includes('Find why login is slow and fix it.') ||
+      all.includes('You may delegate up to two independent read-only investigations');
     // The host's own calls (the session title) are answered at once.
     if (!lead && !all.includes('Read the session store') && !all.includes('Draft the fix'))
       return fauxAssistantMessage('Fix the slow login');
@@ -246,11 +241,10 @@ function teamResponses(children: Promise<void>) {
             fauxToolCall('spawn_subagents', {
               tasks: [
                 {
-                  targetNodeId: 'team_researcher',
                   title: 'Read the session store',
                   brief: 'Read the session store.',
                 },
-                { targetNodeId: 'team_writer', title: 'Draft the fix', brief: 'Draft the fix.' },
+                { title: 'Draft the fix', brief: 'Draft the fix.' },
               ],
             }),
           ],
@@ -268,7 +262,7 @@ function teamResponses(children: Promise<void>) {
         return fauxAssistantMessage([fauxToolCall('await_tasks', { taskIds })], {
           stopReason: 'toolUse',
         });
-      return fauxAssistantMessage('The team is done.');
+      return fauxAssistantMessage('The checks are done.');
     }
     await children;
     return fauxAssistantMessage('Child done.');
@@ -276,11 +270,10 @@ function teamResponses(children: Promise<void>) {
   return Array.from({ length: 12 }, () => step);
 }
 
-async function teamSession(page: Page, corral: Harness) {
-  const definition = structuredClone(templateForWorkspace('research-team', 'activity').definition);
+async function investigationSession(page: Page, corral: Harness) {
   await corral.open('/');
   const sessionId = await page.evaluate(
-    async ({ definition }) => {
+    async ({ playbook }) => {
       const { csrfToken } = await (await fetch('/api/v1/session')).json();
       const call = async (path: string, body: unknown) => {
         const response = await fetch(`/api/v1${path}`, {
@@ -291,15 +284,14 @@ async function teamSession(page: Page, corral: Harness) {
         if (!response.ok) throw new Error(`Fixture ${path}: ${response.status}`);
         return response.json();
       };
-      const { record } = await call('/corrals', { definition });
       const { session } = await call('/sessions', {
         projectId: 'default',
         title: 'Fix the slow login',
-        corralId: record.corralId,
+        playbook,
       });
       return session.sessionId as string;
     },
-    { definition },
+    { playbook: investigation },
   );
   await corral.open(`/sessions/${sessionId}`);
   return sessionId;
@@ -314,10 +306,10 @@ for (const [locale, labels] of [
     corral,
   }) => {
     const children = hold();
-    corral.fake?.setResponses(teamResponses(children.opened) as never);
+    corral.fake?.setResponses(investigationResponses(children.opened) as never);
     try {
       await page.addInitScript((lang) => localStorage.setItem('corral:locale', lang), locale);
-      await teamSession(page, corral);
+      await investigationSession(page, corral);
       const input = page.locator('[data-composer-input]:visible');
       const send = page.getByRole('button', { name: labels.sendAs.new, exact: true });
       const target = page.locator('button[data-slot="composer-target"]');
@@ -358,15 +350,15 @@ for (const [locale, labels] of [
   });
 }
 
-test('② a team: the bar names no role whose row is on screen, and joins from its panel', async ({
+test('② parallel investigations: the bar names no role whose row is on screen, and joins from its panel', async ({
   page,
   corral,
 }) => {
   test.setTimeout(150_000);
   const children = hold();
-  corral.fake?.setResponses(teamResponses(children.opened) as never);
+  corral.fake?.setResponses(investigationResponses(children.opened) as never);
   try {
-    const sessionId = await teamSession(page, corral);
+    const sessionId = await investigationSession(page, corral);
     // Earlier requests above, so the run's rows can leave the screen.
     await earlierRequests(page, sessionId, 20);
     await page.reload();
@@ -655,39 +647,6 @@ test('⑤ the press that sent, and the next on the same place, do not stop the r
     reply.open();
   }
 });
-
-/** A conversation whose agent may run commands in a working copy, with history to scroll. */
-async function commandSession(page: Page, corral: Harness) {
-  const original = mkdtempSync(join(tmpdir(), 'corral-activity-'));
-  const git = (...args: string[]) =>
-    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@e', ...args], { cwd: original });
-  git('init', '-q');
-  writeFileSync(join(original, 'README.md'), '# Activity\n');
-  git('add', '.');
-  git('commit', '-q', '-m', 'source');
-  await corral.open('/');
-  const folder = await openFolderSettings(page);
-  await folder.getByLabel('Path on this computer').fill(original);
-  await folder.getByRole('button', { name: 'Link folder' }).click();
-  await closeSettings(page);
-  await newConversation(page);
-  const sessionId = new URL(page.url()).pathname.split('/')[2] as string;
-  await openPanelTab(page, 'Changes');
-  await page
-    .getByRole('region', { name: 'Worktree' })
-    .getByRole('button', { name: /Make a worktree from/ })
-    .click();
-  await expect(page.getByRole('link', { name: 'Review changes', exact: true })).toBeVisible();
-  // The conversation alone again, so the scene measures it at its own width.
-  await closePanel(page);
-  await askBeforeTools(page);
-  await earlierRequests(page, sessionId, 20);
-  await page.reload();
-  return {
-    sessionId,
-    cleanup: () => rm(original, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }),
-  };
-}
 
 /** A command is readable and actionable in the card, never as a second set of line actions. */
 async function commandCard(page: Page, command: string) {

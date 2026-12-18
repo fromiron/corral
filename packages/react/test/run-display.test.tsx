@@ -1,6 +1,6 @@
 import { RunEvent } from '@corral/contracts';
 import { type ArtifactVersionView, applyEvent, emptyProjection } from '@corral/core';
-import { linearCorral } from '@corral/testkit';
+import { runSnapshot } from '@corral/testkit';
 import { act, render, screen, within } from '@testing-library/react';
 import { IntlProvider } from 'use-intl';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
@@ -14,7 +14,7 @@ import messages from '../src/messages/en.json' with { type: 'json' };
 import { RunDisplayProvider, type RunDisplaySnapshot, useRunDisplay } from '../src/run/display.tsx';
 import { historicalStreams } from '../src/run/history.ts';
 import { type RunPast, useRunPast } from '../src/run/past.ts';
-import { nodeRunStatus } from '../src/run/selectors.ts';
+
 import { sessionStore } from '../src/stories/fixtures.tsx';
 
 beforeAll(() => {
@@ -49,7 +49,6 @@ function artifact(id: string): ArtifactVersionView {
 }
 
 function fixture() {
-  const definition = linearCorral(['worker']);
   const records: RunEvent[] = [];
   const add = (type: RunEvent['type'], payload: Record<string, unknown>) =>
     records.push(
@@ -68,12 +67,13 @@ function fixture() {
     );
   const created = (executionId: string) => ({
     executionId,
-    nodeId: 'worker',
+    purpose: 'main',
+    name: 'worker',
     taskId: `task_${executionId}`,
     attemptNo: 1,
     parentExecutionId: null,
     depth: 0,
-    iterationId: null,
+
     modelProfile: 'model-a',
   });
   const prepared = (modelCallId: string) => ({
@@ -128,7 +128,7 @@ function fixture() {
   const live = records.reduce(applyEvent, emptyProjection('run_display'));
   live.status = 'succeeded';
   live.artifacts = { ...past.artifacts, future_result: artifact('future_result') };
-  live.output = { nodeId: 'out', artifactVersionIds: ['future_result'] };
+  live.output = { artifactVersionIds: ['future_result'] };
   live.controlRevision = 999;
   const streams = {
     call_past: { text: 'PAST RESPONSE', next: 1, broken: false, completed: true },
@@ -136,7 +136,7 @@ function fixture() {
   };
   const session = sessionStore({
     runId: 'run_display',
-    definition,
+    snapshot: runSnapshot(),
     projection: live,
     events: records,
     streams,
@@ -148,20 +148,15 @@ function fixture() {
     events,
     streams: historicalStreams(past, streams),
   };
-  return { definition, session, snapshot, live };
+  return { session, snapshot, live };
 }
 
 it('a display prefix keeps its observed metadata without restoring retired or future artifact bodies', async () => {
-  const { definition, session, snapshot } = fixture();
+  const { session, snapshot } = fixture();
   const view = render(
     <IntlProvider locale="en" messages={messages} timeZone="UTC">
       <RunDisplayProvider snapshot={snapshot}>
-        <RunCanvas
-          session={session}
-          definition={definition}
-          selectedNodeId={null}
-          onSelectNode={() => {}}
-        />
+        <RunCanvas session={session} selectedNodeId={null} onSelectNode={() => {}} />
         <section data-testid="tree">
           <ExecutionTree session={session} onSteer={() => {}} />
         </section>
@@ -175,9 +170,9 @@ it('a display prefix keeps its observed metadata without restoring retired or fu
   );
   expect(
     view.container
-      .querySelector('[data-agent-id="worker"] [data-run-status]')
+      .querySelector('[data-agent-id="task_exec_past"] [data-run-status]')
       ?.getAttribute('data-run-status'),
-  ).toBe(nodeRunStatus(snapshot.projection, 'worker'));
+  ).toBe('model');
   expect(within(screen.getByTestId('tree')).getByTestId('execution-exec_past')).toBeInTheDocument();
   expect(
     within(screen.getByTestId('tree')).queryByTestId('execution-exec_future'),

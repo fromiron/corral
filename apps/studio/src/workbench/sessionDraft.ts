@@ -1,10 +1,12 @@
 import {
-  HarnessBindingRef,
+  canonicalJson,
   type ImageAttachment,
   ImageAttachments,
-  RoleSkillRef,
+  PlaybookPreference,
+  SkillRef,
   type TextAttachment,
   textAttachmentKey,
+  WorkOptions,
 } from '@corral/contracts';
 import type { SessionIntent } from '@corral/core';
 import { validTextAttachments } from '@corral/core';
@@ -20,7 +22,7 @@ const draftPrefix = 'corral:session-draft:';
 const key = (sessionId: string) => draftPrefix + sessionId;
 const revisionKey = (sessionId: string) => `corral:session-draft-revision:${sessionId}`;
 const INTENTS: readonly SessionIntent[] = ['next', 'queue', 'steer', 'explain'];
-const KINDS = ['file', 'folder', 'result', 'run', 'role'];
+const KINDS = ['file', 'folder', 'result', 'run'];
 export const COMPOSER_DRAFT_SENT = 'corral:composer-draft-sent';
 export const CARRY_ANSWER = 'corral:carry-answer';
 type DraftRevision = {
@@ -33,10 +35,25 @@ const revisions = new Map<string, DraftRevision>();
 const consumed = new Map<string, number>();
 const derived = new Map<string, string | null>();
 
-export interface ComposerDraft {
+const ToolSettings = WorkOptions.pick({
+  mcpTools: true,
+  harness: true,
+  editingMode: true,
+  imageProfile: true,
+}).strip();
+export type ToolSettings = Pick<
+  import('@corral/contracts').WorkOptions,
+  'harness' | 'editingMode' | 'imageProfile' | 'mcpTools'
+>;
+export function requestTools(value: unknown): ToolSettings | undefined {
+  const result = ToolSettings.safeParse(value);
+  return result.success && Object.values(result.data).some(Boolean) ? result.data : undefined;
+}
+
+export interface ComposerDraft extends ToolSettings {
+  playbook?: PlaybookPreference | null;
   skill?: ComposerSkill;
   meetingMentions?: string[];
-  harness?: HarnessBindingRef;
   images?: ImageAttachment[];
   taskScope?: 'review_only';
   verificationScope?: 'release';
@@ -99,8 +116,9 @@ export function parseComposerDraft(raw: string | null): ComposerDraft {
   if (!raw.startsWith('{"v":2')) return empty(raw);
   try {
     const value = JSON.parse(raw) as Record<string, unknown>;
+    const playbook = PlaybookPreference.nullable().safeParse(value.playbook);
     const selected = value.skill as Partial<ComposerSkill> | null | undefined;
-    const skill = RoleSkillRef.safeParse({
+    const skill = SkillRef.safeParse({
       resourceHash: selected?.resourceHash,
       entry: selected?.entry,
     });
@@ -120,12 +138,11 @@ export function parseComposerDraft(raw: string | null): ComposerDraft {
         : undefined;
     const pinTokens = rawPinTokens ? migratePinTokens(attachments, rawPinTokens) : undefined;
     return {
+      ...(playbook.success ? { playbook: playbook.data } : {}),
       ...(skill.success && typeof selected?.name === 'string'
         ? { skill: { ...skill.data, name: selected.name } }
         : {}),
-      ...(HarnessBindingRef.safeParse(value.harness).success
-        ? { harness: HarnessBindingRef.parse(value.harness) }
-        : {}),
+      ...requestTools(value),
       ...(value.images !== undefined
         ? { images: ImageAttachments.safeParse(value.images).data ?? [] }
         : {}),
@@ -168,8 +185,12 @@ export function serializeComposerDraft(draft: ComposerDraft): string | null {
     !draft.references.length &&
     !draft.attachments?.length &&
     !draft.images?.length &&
+    draft.playbook === undefined &&
     !draft.skill &&
+    !draft.imageProfile &&
+    !draft.editingMode &&
     !draft.harness &&
+    !draft.mcpTools?.length &&
     !draft.taskScope &&
     !draft.verificationScope
   )
@@ -196,9 +217,29 @@ export function readComposerDraft(sessionId: string): ComposerDraft {
   }
 }
 
+export function initializeComposerDraft(sessionId: string, draft: ComposerDraft) {
+  const identity = (value: ComposerDraft) => {
+    const serialized = serializeComposerDraft(value);
+    return serialized && canonicalJson(JSON.parse(serialized));
+  };
+  const snapshot = identity(draft);
+  const matches = () => identity(readComposerDraft(sessionId)) === snapshot;
+  if (hasComposerDraftHistory(sessionId) && !matches()) return false;
+  writeComposerDraft(sessionId, draft);
+  return matches();
+}
+
 export function hasDraftContent(draft: ComposerDraft) {
   return Boolean(
-    draft.text || draft.attachments?.length || draft.images?.length || draft.references.length,
+    draft.playbook !== undefined ||
+      draft.imageProfile ||
+      draft.harness ||
+      draft.mcpTools?.length ||
+      draft.editingMode ||
+      draft.text ||
+      draft.attachments?.length ||
+      draft.images?.length ||
+      draft.references.length,
   );
 }
 
@@ -379,7 +420,9 @@ export function clearSentComposerDraft(
       ...empty(),
       ...(preserveAttachments ? { attachments: previous.attachments } : {}),
       ...(preserveAttachments && previous.pinTokens ? { pinTokens: previous.pinTokens } : {}),
-      ...(preserveImages ? { images: previous.images } : {}),
+      ...(preserveImages
+        ? { images: previous.images, playbook: previous.playbook, ...requestTools(previous) }
+        : {}),
     },
     { onChanged: null },
   );

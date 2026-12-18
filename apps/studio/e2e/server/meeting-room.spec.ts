@@ -10,8 +10,8 @@ import { expect, type Harness, test } from './harness.ts';
 test.use({
   agentReply: {
     reply: (_turn, input) => {
-      if (input.role.name !== 'Secretary')
-        return input.role.name === 'Builder'
+      if (input.agent.name !== 'Secretary')
+        return input.agent.name === 'Builder'
           ? 'Keep the API, but measure latency before release.'
           : 'Keep one service and preserve the API.';
       const brief = input.inputs.map((item) => item.text).join('\n');
@@ -189,7 +189,7 @@ test.describe('general chat', () => {
         const latest = [...brief.matchAll(/Message \d+ \[roundId=[^\]]+\] — Person: ([^\n]*)/g)].at(
           -1,
         )?.[1];
-        if (input.role.name === 'Secretary') {
+        if (input.agent.name === 'Secretary') {
           const roundId = /Message 1 \[roundId=([^\]]+)\]/.exec(brief)?.[1];
           if (!roundId) throw new Error('The secretary needs the dinner conversation.');
           return JSON.stringify({
@@ -202,7 +202,7 @@ test.describe('general chat', () => {
           });
         }
         if (latest === 'What should I eat for dinner?')
-          return input.role.name === 'Participant 1'
+          return input.agent.name === 'Participant 1'
             ? 'I would have kimchi stew.'
             : 'I would have potato soup.';
         if (latest === '@Participant 2 Why potato soup?') {
@@ -219,7 +219,7 @@ test.describe('general chat', () => {
             !brief.includes('Potato soup is filling and easy to share.')
           )
             throw new Error('The preference must follow the earlier question and explanation.');
-          return input.role.name === 'Participant 1'
+          return input.agent.name === 'Participant 1'
             ? 'Then I would choose tofu soup.'
             : 'I would switch to a light vegetable soup.';
         }
@@ -303,7 +303,7 @@ test.describe('a long cross-review', () => {
   test.use({
     agentReply: {
       beforeReply: async (_, input) => {
-        if (input.role.name === 'Builder' && input.role.prompt.includes('NO_CHANGE'))
+        if (input.agent.name === 'Builder' && input.agent.prompt.includes('NO_CHANGE'))
           await review.wait();
       },
       reply: simulatedReply,
@@ -395,10 +395,10 @@ test.describe('project and sidebar collaboration status', () => {
   test.use({
     agentReply: {
       beforeReply: async (_, input) => {
-        if (input.role.prompt.includes('NO_CHANGE')) await reviews.get(input.role.name)?.wait();
+        if (input.agent.prompt.includes('NO_CHANGE')) await reviews.get(input.agent.name)?.wait();
       },
       reply: (turn, input) =>
-        input.role.name === 'Secretary'
+        input.agent.name === 'Secretary'
           ? 'Invalid verification report'
           : simulatedReply(turn, input),
     },
@@ -450,13 +450,13 @@ test.describe('reading a long analysis during synthesis', () => {
   test.use({
     agentReply: {
       beforeReply: async (_, input) => {
-        if (input.role.name === 'Secretary') await combining.wait();
+        if (input.agent.name === 'Secretary') await combining.wait();
       },
       reply: (_, input) =>
-        input.role.name === 'Secretary'
+        input.agent.name === 'Secretary'
           ? 'The proposal needs a second review.'
-          : input.role.prompt.includes('NO_CHANGE')
-            ? input.role.name === 'Builder'
+          : input.agent.prompt.includes('NO_CHANGE')
+            ? input.agent.name === 'Builder'
               ? '변경 없음'
               : 'NO_CHANGE'
             : '## Capacity\n\n' + 'The room has two seats left.\n\n'.repeat(60),
@@ -623,7 +623,7 @@ test.describe('agent mentions', () => {
   test.use({
     agentReply: {
       reply: (_turn, input) =>
-        input.role.name === 'Architect'
+        input.agent.name === 'Architect'
           ? '@Builder what do you think about soup?'
           : 'Soup sounds good to me.',
     },
@@ -732,7 +732,7 @@ test('handoffs preserve existing input and start work only when requested', asyn
   await page.getByRole('button', { name: 'Hand off and start', exact: true }).click();
   await expect.poll(async () => (await handoffs())[0]?.state).toBe('drafted');
   expect(corral.server.coordinator.listRuns()).toHaveLength(3);
-  expect((await session(page, targetId)).corralId).toBeNull();
+  expect((await session(page, targetId)).playbook).toBeNull();
   await page.goto(`${corral.server.url}/sessions/${targetId}`);
   await expect(requestBox(page)).toHaveValue('Keep my unsent request');
   await expect(
@@ -765,11 +765,13 @@ test('handoffs preserve existing input and start work only when requested', asyn
   const started = (await handoffs()).find((receipt) => receipt.state === 'started');
   if (!started) throw new Error('The handoff must start a work session Run.');
   expect(started.runId).toBeTruthy();
-  expect((await session(page, started.targetSessionId)).corralId).toBeNull();
+  expect((await session(page, started.targetSessionId)).playbook).toBeNull();
   expect((await session(page, started.targetSessionId)).entries).toContainEqual(
     expect.objectContaining({ runId: started.runId, state: 'started' }),
   );
-  await expect(page.getByRole('link', { name: 'Open run · Completed', exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('link', { name: 'Open run · Request completed', exact: true }),
+  ).toBeVisible();
   await page.getByRole('button', { name: 'Discuss this result', exact: true }).click();
   await expect.poll(async () => (await meeting(page, id)).rounds.length).toBe(3);
   const discussion = (await meeting(page, id)).rounds[2]?.message;

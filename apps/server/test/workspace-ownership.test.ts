@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { InProcessTransport, waitForProjection } from '@corral/core';
 import { openReadOnlyDatabase, SqliteRunStore } from '@corral/storage-sqlite';
-import { linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import { runRequest, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { type CorralServer, startCorralServer } from '../src/index.ts';
 
@@ -26,7 +26,19 @@ async function start(root: string, port = 0) {
   const server = await startCorralServer({
     workspace: root,
     port,
-    agents: new ScriptedAgentAdapter({ turns: 1 }),
+    agents: new ScriptedAgentAdapter({
+      turns: 1,
+      script: async (_input, host) => {
+        await host.invokeTool({
+          name: 'ask_user',
+          args: {
+            key: 'format',
+            questions: [{ id: 'format', kind: 'text', prompt: 'Which format?' }],
+          },
+        });
+        return null;
+      },
+    }),
   });
   servers.push(server);
   return server;
@@ -37,19 +49,11 @@ it.each(['same', 'different'])(
   async (portChoice) => {
     const root = workspace();
     const owner = await start(root);
-    const definition = linearCorral(['writer']);
-    const output = definition.nodes.find((node) => node.type === 'output');
-    if (output?.type === 'output') output.requireApproval = true;
     const transport = new InProcessTransport(owner.coordinator);
-    const { runId } = await transport.startRun({
-      schemaVersion: '0.1',
-      commandId: 'owner_start',
-      definition,
-      mode: 'mock',
-    });
+    const { runId } = await transport.startRun(runRequest({ commandId: 'owner_start' }));
     if (!runId) throw new Error('expected run');
     const waiting = await waitForProjection(transport, runId, (p) => p.status === 'awaiting_user');
-    const reader = openReadOnlyDatabase(join(root, '.corral', 'corral.db'));
+    const reader = openReadOnlyDatabase(join(root, '.corral-state', 'corral.db'));
     try {
       const store = new SqliteRunStore(reader);
       const events = store.readEvents(runId, 0);
@@ -60,18 +64,21 @@ it.each(['same', 'different'])(
       );
       expect(store.getRun(runId)).toEqual(stored);
       expect(store.readEvents(runId, 0)).toEqual(events);
-      const approval = Object.values(waiting.approvals).find((a) => a.status === 'pending');
-      if (!approval?.subjectVersionIds[0]) throw new Error('expected approval');
+      const requested = events.find((event) => event.type === 'user_input.requested');
+      if (!requested) throw new Error('expected pending user input');
+      const { requestId, executionId, attemptNo, schemaHash } = requested.payload;
       const receipt = await transport.sendCommand({
         schemaVersion: '0.1',
-        commandId: 'owner_approve',
+        commandId: 'owner_answer',
         runId,
-        type: 'resolve_approval',
+        type: 'answer_user',
         expectedControlRevision: waiting.controlRevision,
         payload: {
-          approvalId: approval.approvalId,
-          decision: 'approve',
-          subjectVersionId: approval.subjectVersionIds[0],
+          requestId,
+          executionId,
+          attemptNo,
+          schemaHash,
+          answers: [{ questionId: 'format', text: 'A table' }],
         },
       });
       expect(receipt.status).not.toBe('rejected');
@@ -102,14 +109,15 @@ it('recovers after the owning process is killed without replaying effects', asyn
       `
     import { startCorralServer } from ${JSON.stringify(new URL('../src/index.ts', import.meta.url).href)};
     import { InProcessTransport, waitForProjection } from ${JSON.stringify(new URL('../../../packages/core/src/index.ts', import.meta.url).href)};
-    import { linearCorral, ScriptedAgentAdapter } from ${JSON.stringify(new URL('../../../packages/testkit/src/index.ts', import.meta.url).href)};
+    import { runRequest, ScriptedAgentAdapter } from ${JSON.stringify(new URL('../../../packages/testkit/src/index.ts', import.meta.url).href)};
     console.error('owner-readiness: starting-server');
-    const server = await startCorralServer({ workspace: process.argv[1], port: 0, agents: new ScriptedAgentAdapter({ turns: 1 }) });
+    const server = await startCorralServer({ workspace: process.argv[1], port: 0, agents: new ScriptedAgentAdapter({ turns: 1, script: async (_input,host) => {
+        await host.invokeTool({name:'ask_user',args:{key:'format', questions:[{id:'format',kind:'text',prompt:'Which format?'}]}});
+        return null;
+      } }) });
     console.error('owner-readiness: awaiting-user');
-    const definition = linearCorral(['writer']);
-    definition.nodes.find((n) => n.type === 'output').requireApproval = true;
     const transport = new InProcessTransport(server.coordinator);
-    const { runId } = await transport.startRun({ schemaVersion: '0.1', commandId: 'crash_start', definition, mode: 'mock' });
+    const { runId } = await transport.startRun(runRequest({commandId:'crash_start'}));
     await waitForProjection(transport, runId, (p) => p.status === 'awaiting_user');
     process.send({ runId });
   `,

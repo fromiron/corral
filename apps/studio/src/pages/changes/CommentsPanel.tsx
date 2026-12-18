@@ -11,17 +11,20 @@ import { createPendingSessionCommands } from '../../pendingCommands.ts';
 import { useServices } from '../../services.tsx';
 import { conversationRequest, newCommandId, steer, steerTargets } from '../../sessionActions.ts';
 import {
-  autoChoiceFor,
-  autoNotReady,
-  autoReasoningUnsupported,
+  modelChoiceFor,
+  modelNotReady,
+  reasoningUnsupported,
   sessionRunMode,
-} from '../../workbench/autoChoice.ts';
+} from '../../workbench/modelChoice.ts';
 import { useSettingsNavigation } from '../../workbench/navigation.ts';
+import { PlaybookConditions } from '../../workbench/PlaybookConditions.tsx';
+import { selectedBook, usePlaybookText } from '../../workbench/playbook.ts';
 import { CommentBody } from '../../workbench/ReviewCommentForm.tsx';
+import { useReading } from '../../workbench/reading.ts';
 import { rangeChanged, sideText } from '../../workbench/reviewComments.ts';
 import { entryStart } from '../../workbench/session/composer/send.ts';
+import { pendingWork } from '../../workbench/session/WorkResponse.tsx';
 import { useModelProfiles } from '../../workbench/useModels.ts';
-import { useRemembered } from '../Workbench.tsx';
 
 const semibold = { fontVariationSettings: fontWeights.semibold };
 
@@ -92,6 +95,7 @@ export function CommentsPanel({
   session,
   runs,
   runsReady = true,
+  sourceRunId,
   comments,
   current,
   composer,
@@ -103,6 +107,7 @@ export function CommentsPanel({
   session: WorkSession;
   runs: RunSummary[];
   runsReady?: boolean;
+  sourceRunId?: string | undefined;
   comments: ReviewCommentView[];
   current: ChangeSetView | null;
   composer?: ReactNode;
@@ -121,10 +126,6 @@ export function CommentsPanel({
   const services = useServices();
   const { workspaces } = services;
   const profiles = useModelProfiles();
-  const [teamMode] = useRemembered<'none' | 'auto'>(
-    `corral:team-mode:${session.sessionId}`,
-    'none',
-  );
   const [pending, setPending] = useState(
     () => pendingReviewCommands.get(session.sessionId) ?? null,
   );
@@ -170,11 +171,43 @@ export function CommentsPanel({
       ? (destinations[0]?.value ?? target)
       : target;
   const steerTo = targets.find((x) => x.id === destination);
-  const choice = autoChoiceFor(session.auto, profiles);
+  const books = usePlaybookText();
+  const tb = useTranslations('Playbooks');
+  const [attempt, retryRead] = useState(0);
+  const waiting = !steering && !pending && runs.some(pendingWork);
+  const throughRunId = runs.find((run) => TERMINAL_RUN_STATUSES.has(run.status))?.runId;
+  const source = session.entries.find(
+    (entry) => entry.intent !== 'steer' && entry.runId === (sourceRunId ?? throughRunId),
+  )?.start;
+  const reviewed = runs.find((run) => run.runId === (sourceRunId ?? throughRunId));
+  const lookup =
+    !steering &&
+    !pending &&
+    !waiting &&
+    runsReady &&
+    drafts.length &&
+    reviewed &&
+    (reviewed.work || reviewed.round > 1 || reviewed.playbook)
+      ? reviewed.requestId
+      : undefined;
+  const detail = useReading(lookup ?? '', String(attempt), () =>
+    lookup ? services.transport.getWorkRequest(lookup) : Promise.resolve(null),
+  );
+  const absent = !!lookup && (detail.state !== 'ready' || !detail.value);
+  const original = pending?.request ?? detail.value?.options ?? source;
+  const playbook = original ? original.playbook : session.playbook;
+  const book = detail.value?.playbook ?? (playbook && selectedBook(playbook));
+  const reviewer = original?.reviewer ?? (!original ? session.playbook?.reviewer : undefined);
+  const choice = original?.choice ?? modelChoiceFor(session.choice, profiles);
+  const modelName =
+    choice.externalAgent?.agentId ??
+    profiles?.find((profile) => profile.profileId === choice.modelProfile)?.label ??
+    choice.modelProfile;
   const mode = sessionRunMode(services.mode, services.live);
-  const modelBlocked = !pending && !active && autoNotReady(choice, profiles, mode);
-  const reasoningBlocked = !pending && !active && autoReasoningUnsupported(choice, profiles, mode);
-  const startBlocked = modelBlocked || reasoningBlocked || (!pending && !runsReady);
+  const modelBlocked = !pending && !active && modelNotReady(choice, profiles, mode);
+  const reasoningBlocked = !pending && !active && reasoningUnsupported(choice, profiles, mode);
+  const startBlocked =
+    waiting || absent || modelBlocked || reasoningBlocked || (!pending && !runsReady);
 
   const send = async () => {
     if (!workspaces || busy || startBlocked || (!pending && drafts.length === 0)) return;
@@ -183,7 +216,7 @@ export function CommentsPanel({
     try {
       const ids = pending ? pending.key.split('\0') : drafts.map((c) => c.commentId);
       const text =
-        pending?.autoRequest?.brief ?? (await workspaces.feedbackText(session.sessionId, ids));
+        pending?.request?.brief ?? (await workspaces.feedbackText(session.sessionId, ids));
       let runId: string | null = null;
       let executionId: string | null = null;
       let sent = false;
@@ -192,22 +225,33 @@ export function CommentsPanel({
       let start: SessionEntryStart | null = null;
       const next = Boolean(pending) || !active;
       if (next) {
-        const command = pending ?? { key: ids.join('\0'), commandId: newCommandId() };
-        // A lost answer keeps the original model, team, conversation and comment batch.
-        command.autoRequest ??= structuredClone(
-          conversationRequest(services, session, {
-            commandId: command.commandId,
-            brief: text,
-            choice,
-            team: teamMode,
-            throughRunId: runs.find((run) => TERMINAL_RUN_STATUSES.has(run.status))?.runId,
-          }),
-        );
+        const command: NonNullable<typeof pending> = pending ?? {
+          key: ids.join('\0'),
+          commandId: newCommandId(),
+        };
+        if (!command.request) {
+          const proposal = {
+            ...conversationRequest(services, session, {
+              commandId: command.commandId,
+              brief: text,
+              choice,
+              ...(playbook ? { playbook } : {}),
+              ...(throughRunId ? { throughRunId } : {}),
+            }),
+            ...(original?.reviewer ? { reviewer: original.reviewer } : {}),
+          };
+          const ready = await services.transport.prepareRun(proposal);
+          if (!ready.ready) {
+            setNote(ready.problems[0]?.message ?? t('notReady'));
+            return;
+          }
+          command.request = proposal;
+        }
         pendingReviewCommands.set(session.sessionId, command);
         setPending(command);
         commandId = command.commandId;
-        start = entryStart(command.autoRequest);
-        const result = await services.startAuto(command.autoRequest);
+        start = entryStart(command.request);
+        const result = await services.transport.startRun(command.request);
         runId = result.runId;
         detail = result.receipt.error?.message ?? null;
         sent = runId !== null;
@@ -315,6 +359,32 @@ export function CommentsPanel({
               </li>
             ))}
           </ul>
+          {waiting ? (
+            <p role="status" className="m-0 text-caption text-muted-foreground">
+              {t('waitForResult')}
+            </p>
+          ) : absent ? (
+            <div role="status" className="text-caption text-muted-foreground">
+              {detail.state === 'loading' ? (
+                widgets('runLoading')
+              ) : (
+                <>
+                  {t('originalUnavailable')}{' '}
+                  <Button variant="tertiary" onClick={() => retryRead((value) => value + 1)}>
+                    {tb('retry')}
+                  </Button>
+                </>
+              )}
+            </div>
+          ) : !steering && runsReady ? (
+            <div className="text-caption text-muted-foreground wrap-anywhere">
+              {t('sendNext')} · {modelName} ·{' '}
+              {book ? books.title(book) : playbook ? books.label(playbook) : books.title(null)}
+              {book ? (
+                <PlaybookConditions book={book} reviewer={reviewer} profiles={profiles} />
+              ) : null}
+            </div>
+          ) : null}
           {destinations.length > 1 ? (
             <Select
               label={t('sendTo')}
@@ -342,7 +412,7 @@ export function CommentsPanel({
             {modelBlocked
               ? profiles === null
                 ? t('modelsUnavailable')
-                : ts('autoNotReady', {
+                : ts('modelNotReady', {
                     model:
                       profiles.find((profile) => profile.profileId === choice.modelProfile)
                         ?.label ?? choice.modelProfile,

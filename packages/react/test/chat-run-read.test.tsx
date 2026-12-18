@@ -1,5 +1,5 @@
 import { emptyProjection } from '@corral/core';
-import { linearCorral } from '@corral/testkit';
+import { runSnapshot } from '@corral/testkit';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { createRunSessions } from '../../../apps/studio/src/runSessions.ts';
@@ -21,7 +21,7 @@ it('a failed archived read is shown for that run instead of an endless loading s
     getSnapshot: vi.fn(async () => {
       throw new Error('Saved run temporarily unavailable');
     }),
-    getRunDefinition: vi.fn(async () => linearCorral(['writer'])),
+    getRunSnapshot: vi.fn(async () => runSnapshot()),
   } as unknown as StudioServices['transport'];
   services = {
     transport,
@@ -34,7 +34,7 @@ it('a failed archived read is shown for that run instead of an endless loading s
 
 it('a live open failure is shown only for its requested target', async () => {
   const transport = {
-    getRunDefinition: vi.fn(async () => {
+    getRunSnapshot: vi.fn(async () => {
       throw new Error('Live run unavailable');
     }),
   } as unknown as StudioServices['transport'];
@@ -58,7 +58,7 @@ it('a late archived error never replaces a newer run', async () => {
           })
         : Promise.resolve({ projection: emptyProjection(runId), seq: 0 }),
     ),
-    getRunDefinition: vi.fn(async () => linearCorral(['writer'])),
+    getRunSnapshot: vi.fn(async () => runSnapshot()),
   } as unknown as StudioServices['transport'];
   services = {
     transport,

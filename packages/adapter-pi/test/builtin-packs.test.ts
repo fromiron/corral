@@ -9,7 +9,7 @@ import {
 } from '@earendil-works/pi-coding-agent';
 import { afterEach, expect, it } from 'vitest';
 
-// docs/specs/features/builtin-crew.md, "생성과 검사": the Pi version Corral uses reads every
+// docs/specs/features/builtin-skills.md, "생성과 검사": the Pi version Corral uses reads every
 // bundled pack without a diagnostic (warnings included, which installation tolerates), and the
 // skills it reports are the generated list.
 const BUILTIN = join(

@@ -17,8 +17,8 @@ import { ExecutionTranscript } from './ExecutionTranscript.tsx';
 const session = advisorRunSession();
 const start = session.getState().projection as RunProjection;
 const events = session.getState().events;
-const definition = session.getState().definition;
-const label = (nodeId: string) => agentName(definition, nodeId, 'Advisor');
+const snapshot = session.getState().snapshot;
+const label = (purpose: string) => agentName(snapshot, purpose, 'Advisor');
 
 /** The fixture's concern read, a blocker that cut a response, and a note waiting. */
 const delivered = (() => {
@@ -84,7 +84,7 @@ function Tail({
   const id = useId();
   const unread = unreadAdviceOf(projection);
   const nameOf = (item: (typeof unread)[number]) =>
-    label(projection.executions[item.observerExecutionId]?.nodeId ?? '');
+    label(projection.executions[item.observerExecutionId]?.purpose ?? '');
   return (
     <div className="w-[44rem] max-w-full">
       <RunRow
@@ -211,7 +211,7 @@ export const TailOne: Story = {
   play: async ({ canvasElement }) => {
     await waitFor(() =>
       expect(canvasElement.querySelector('[data-advice-line]')?.textContent).toMatch(
-        /^Reviewer·Blocker·The answer blames the cache/,
+        /^Advisor·Blocker·The answer blames the cache/,
       ),
     );
   },
@@ -227,7 +227,7 @@ export const TailSeveral: Story = {
   play: async ({ canvasElement }) => {
     await waitFor(() =>
       expect(canvasElement.querySelector('[data-advice-line]')?.textContent).toBe(
-        'Reviewer·Blocker·2 pieces of advice',
+        'Advisor·Blocker·2 pieces of advice',
       ),
     );
   },
@@ -258,7 +258,7 @@ export const RecordEnd: Story = {
       return found as HTMLButtonElement;
     });
     await userEvent.click(line);
-    await waitFor(() => expect(line.textContent).toBe('Reviewer·Concern'));
+    await waitFor(() => expect(line.textContent).toBe('Advisor·Concern'));
     await expect(
       canvasElement.querySelector('[data-advice="unread"] [data-advice-text]')?.textContent,
     ).toContain('The summary counts drafts as published.');

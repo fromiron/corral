@@ -13,24 +13,11 @@ import { workerModelBridge } from '../../../packages/adapter-pi/src/model-bridge
 import { endpointsFrom, registerEndpoints } from '../src/models/endpoints.ts';
 import { ModelRegistry } from '../src/models/registry.ts';
 
-/** A new team request under one logical id: the auxiliary model request of the assistant. */
 const proposal = (operationId: string) => ({
   operationId,
-  mode: 'create' as const,
-  messages: [{ role: 'user' as const, content: 'Synthetic goal' }],
-  catalog: {
-    agents: [
-      {
-        id: 'a1',
-        name: 'Writer',
-        changesFiles: false,
-        runsCommands: false,
-        output: 'draft' as const,
-        skills: [],
-      },
-    ],
-    skills: [],
-  },
+  profileId: 'chosen',
+  systemPrompt: 'Draft a proposal.',
+  content: 'Synthetic goal',
 });
 
 it('an execution broker uses its reported input anchor and does not share it with another execution', async () => {
@@ -217,7 +204,7 @@ it('auxiliary retry attempts retain one logical request and distinct physical id
     return stream;
   });
   try {
-    await registry.assistTeam(proposal('logical_draft'));
+    await registry.requestOneText(proposal('logical_draft'));
     const attempts = [...records.values()];
     expect(attempts.map((a) => a.intent.requestId)).toEqual(['logical_draft', 'logical_draft']);
     expect(attempts.map((a) => a.intent.retryIndex)).toEqual([0, 1]);
@@ -323,7 +310,7 @@ async function draftAfterLostConnection(started: boolean, first: 'thinking' | 't
     return stream;
   });
   try {
-    const answer = await registry.assistTeam(proposal('logical_draft'));
+    const answer = await registry.requestOneText(proposal('logical_draft'));
     return { answer, calls, attempts: [...records.values()] };
   } finally {
     spy.mockRestore();

@@ -1,11 +1,16 @@
 import { ApiError } from '@corral/client';
 import type { DirectiveView, SessionEntry, WorkSession } from '@corral/core';
-import { createTextAttachment, emptyProjection, queuedSessionCommandId } from '@corral/core';
+import {
+  createTextAttachment,
+  emptyProjection,
+  planSessionEntryUpdate,
+  queuedSessionCommandId,
+} from '@corral/core';
 import { describe, expect, it, vi } from 'vitest';
 import { createPendingSessionCommands } from '../../../pendingCommands.ts';
 import * as queue from './queue.ts';
 import { type QueueDeps, startQueued } from './queue.ts';
-import type { AutoRequest, PendingCommand } from './send.ts';
+import type { PendingCommand, PendingStart } from './send.ts';
 
 // features/composer-flow.md "대기 요청과 넘겨받기": the server starts queued requests. A person
 // can still start one now; that start is the same command with the same body as the server's,
@@ -24,15 +29,14 @@ const entry: SessionEntry = {
   start: {
     permissionMode: 'accept_checks',
     choice: { modelProfile: 'model-a' },
-    team: 'auto',
+    playbook: { kind: 'saved', ref: { scope: 'builtin', id: 'fix-bug', hash: 'a'.repeat(64) } },
     mode: 'live',
   },
 };
 const session: WorkSession = {
   sessionId: 'session',
   projectId: 'project',
-  corralId: null,
-  auto: null,
+  choice: null,
   title: 'Session',
   objective: '',
   pinned: false,
@@ -45,16 +49,15 @@ const session: WorkSession = {
 };
 
 function deps(overrides: Partial<QueueDeps> = {}) {
-  const startAuto = vi.fn(async (_request: unknown, _signal?: AbortSignal) => ({
+  const startRun = vi.fn(async (_request: unknown, _signal?: AbortSignal) => ({
     runId: 'run_new',
     receipt: { commandId: 'x', accepted: true },
-    autoRoute: null,
   }));
   const value = {
     services: {
       mode: 'server',
       live: true,
-      startAuto,
+      transport: { startRun, prepareRun: async () => ({ ready: true, problems: [] }) },
       repository: {
         getSession: vi.fn(async () => session),
         updateSessionEntry: vi.fn(async () => ({ ok: true, session })),
@@ -62,13 +65,10 @@ function deps(overrides: Partial<QueueDeps> = {}) {
       },
     },
     session,
-    // The person changed the model and team after queuing; the saved snapshot still wins.
+    // The person changed the model and playbook after queuing; the saved snapshot still wins.
     choice: { modelProfile: 'model-b' },
-    teamMode: 'none',
     throughRunId: 'run_old',
-    missingTeam: false,
     messages: {
-      selectedTeamMissing: 'missing',
       failed: (message: string) => message,
       settingUp: 'being set up',
     },
@@ -79,31 +79,30 @@ function deps(overrides: Partial<QueueDeps> = {}) {
       newId: () => 'cmd_new',
       sending: { current: false },
     },
-    autoRequest: { current: null as AutoRequest | null },
-    onChoosingAuto: vi.fn(),
-    teamKey: 'none',
+    pendingStart: { current: null as PendingStart | null },
+    onStarting: vi.fn(),
     busy: false,
     active: false,
-    autoSaving: { current: false },
-    savedRequestUnavailable: false,
+    settingsSaving: { current: false },
     setBusy: vi.fn(),
     setError: vi.fn(),
     invalidate: vi.fn(async () => {}),
     onChange: vi.fn(),
     ...overrides,
   } as unknown as QueueDeps;
-  return { deps: value, startAuto };
+  return { deps: value, startRun };
 }
 
 describe('starting a queued request', () => {
   it('starts it now with the snapshot it was saved with, as the server would', async () => {
     const h = deps();
     await startQueued(h.deps, entry);
-    expect(h.startAuto).toHaveBeenCalledTimes(1);
-    expect(h.startAuto.mock.calls[0]?.[0]).toEqual({
+    expect(h.startRun).toHaveBeenCalledTimes(1);
+    expect(h.startRun.mock.calls[0]?.[0]).toEqual({
+      schemaVersion: '0.1',
       permissionMode: 'accept_checks',
       choice: { modelProfile: 'model-a' },
-      team: 'auto',
+      playbook: { kind: 'saved', ref: { scope: 'builtin', id: 'fix-bug', hash: 'a'.repeat(64) } },
       mode: 'live',
       commandId: queuedSessionCommandId('session', entry),
       sessionId: 'session',
@@ -114,7 +113,7 @@ describe('starting a queued request', () => {
 
   it('started now while the worktree is set up, it stays queued and says why', async () => {
     const h = deps();
-    h.startAuto.mockRejectedValueOnce(
+    h.startRun.mockRejectedValueOnce(
       new ApiError(409, 'RUN_ALREADY_ACTIVE', 'this working copy is being set up', {
         owner: {
           kind: 'operation',
@@ -133,7 +132,7 @@ describe('starting a queued request', () => {
   it('does not start one while a run goes', async () => {
     const h = deps({ active: true });
     await startQueued(h.deps, entry);
-    expect(h.startAuto).not.toHaveBeenCalled();
+    expect(h.startRun).not.toHaveBeenCalled();
   });
 
   it('keeps the agent quote separate when retrying an interrupted answer unchanged', async () => {
@@ -145,17 +144,16 @@ describe('starting a queued request', () => {
       'session',
       expect.objectContaining({ intent: 'next', text, answerLayout }),
     );
-    expect(h.startAuto.mock.calls[0]?.[0]).not.toHaveProperty('answerLayout');
+    expect(h.startRun.mock.calls[0]?.[0]).not.toHaveProperty('answerLayout');
   });
 
   it('sent again after a failed run, it is a new request with today’s choices, and records them', async () => {
     const h = deps();
     await startQueued(h.deps, entry, true);
-    expect(h.startAuto).toHaveBeenCalledTimes(1);
-    expect(h.startAuto.mock.calls[0]?.[0]).toMatchObject({
+    expect(h.startRun).toHaveBeenCalledTimes(1);
+    expect(h.startRun.mock.calls[0]?.[0]).toMatchObject({
       permissionMode: 'accept_checks',
       choice: { modelProfile: 'model-b' },
-      team: 'none',
       brief: 'Run the tests too',
     });
     expect(h.deps.services.repository.addSessionEntry).toHaveBeenCalledWith(
@@ -165,7 +163,6 @@ describe('starting a queued request', () => {
         start: {
           permissionMode: 'accept_checks',
           choice: { modelProfile: 'model-b' },
-          team: 'none',
           mode: 'live',
         },
       }),
@@ -210,7 +207,7 @@ describe('sending a join again', () => {
         runs: [],
         active: false,
         busy: false,
-        autoRequest: { current: null },
+        pendingStart: { current: null },
         pending: { current: null },
         state: { current: { sessionId: 'session', active: false, pending: false } },
         commandKey: () => 'key',
@@ -224,3 +221,42 @@ describe('sending a join again', () => {
     expect(start.mock.calls[0]?.[0]).toMatchObject({ text: join.text, attachments: [notes] });
   });
 });
+
+it.each([true, false])(
+  'checks the queued model, even when its readiness is %s and the current draft is the opposite',
+  async (ready) => {
+    const h = deps();
+    let saved = session;
+    h.deps.services.repository.updateSessionEntry = async (id, entryId, change) => {
+      const result = planSessionEntryUpdate(saved, id, entryId, change, session.updatedAt);
+      if (result.ok) saved = result.session;
+      return result;
+    };
+    const problem = {
+      field: 'model',
+      code: 'CAPABILITY_DENIED',
+      message: 'Reconnect the queued model.',
+    } as const;
+    h.deps.services.transport.prepareRun = async (request) => ({
+      ready: (request.choice.modelProfile === 'model-a') === ready,
+      problems: ready ? [] : [problem],
+    });
+    await startQueued(h.deps, entry);
+    expect(h.startRun).toHaveBeenCalledTimes(ready ? 1 : 0);
+    expect(saved.entries).toHaveLength(1);
+    expect(saved.entries[0]).toMatchObject({
+      entryId: entry.entryId,
+      start: entry.start,
+      ...(ready
+        ? { state: 'started', runId: 'run_new' }
+        : {
+            state: 'refused',
+            runId: null,
+            detail: problem.message,
+            refusal: { code: problem.code, message: problem.message },
+          }),
+    });
+    expect(h.deps.setError).not.toHaveBeenCalled();
+    expect(h.deps.commands.pending.current).toBeNull();
+  },
+);

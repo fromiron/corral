@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { type Command, rankCommands } from './commands.ts';
 
 const commands: Command[] = [
-  { id: 'new', title: 'New Crew', group: 'Create', run: () => {} },
+  { id: 'new', title: 'New conversation', group: 'Create', run: () => {} },
   {
-    id: 'tpl-team',
-    title: 'New Crew from template: Research team',
+    id: 'use-playbook',
+    title: 'New conversation with Research playbook',
     group: 'Create',
     run: () => {},
   },
@@ -23,12 +23,12 @@ describe('command ranking (UX-A5)', () => {
   it('matches words in any order, prefers title starts, and keeps all commands for an empty query', () => {
     expect(rankCommands('', commands).map((c) => c.id)).toEqual([
       'new',
-      'tpl-team',
+      'use-playbook',
       'models',
       'run-1',
     ]);
-    expect(rankCommands('team research', commands).map((c) => c.id)).toEqual(['tpl-team']);
-    expect(rankCommands('new', commands).map((c) => c.id)).toEqual(['new', 'tpl-team']);
+    expect(rankCommands('playbook research', commands).map((c) => c.id)).toEqual(['use-playbook']);
+    expect(rankCommands('new', commands).map((c) => c.id)).toEqual(['new', 'use-playbook']);
     expect(rankCommands('succ', commands).map((c) => c.id)).toEqual(['run-1']);
   });
 

@@ -41,13 +41,13 @@ it('shows a scoped extension prompt, sends its exact attempt and removes it on e
     executions: {
       exec_1: {
         executionId: 'exec_1',
-        nodeId: 'writer',
+        name: 'Writer',
+        purpose: 'main' as const,
         taskId: 'task_1',
         attemptNo: 2,
         parentExecutionId: null,
         previousExecutionId: null,
         depth: 0,
-        iterationId: null,
         modelProfile: 'model-a',
         configRevision: 0,
         criteriaVersionId: null,
@@ -157,13 +157,13 @@ it('asks for an explicit choice and submits free text with its schema and curren
       executions: {
         exec_1: {
           executionId: 'exec_1',
-          nodeId: 'writer',
+          name: 'Writer',
+          purpose: 'main' as const,
           taskId: 'task_1',
           attemptNo: 1,
           parentExecutionId: null,
           previousExecutionId: null,
           depth: 0,
-          iterationId: null,
           modelProfile: 'model-a',
           configRevision: 0,
           criteriaVersionId: null,
@@ -267,13 +267,13 @@ const confirm: ExtensionUiRequest = {
 const writer = (status: 'waiting_approval' | 'active', attemptNo = 1) => ({
   exec_1: {
     executionId: 'exec_1',
-    nodeId: 'writer',
+    name: 'Writer',
+    purpose: 'main' as const,
     taskId: 'task_1',
     attemptNo,
     parentExecutionId: null,
     previousExecutionId: null,
     depth: 0,
-    iterationId: null,
     modelProfile: 'model-a',
     configRevision: 0,
     criteriaVersionId: null,

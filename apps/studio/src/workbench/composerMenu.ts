@@ -1,12 +1,12 @@
-import type { ContextPinRequest, RoleSkillRef, RunReference } from '@corral/contracts';
+import type { ContextPinRequest, RunReference, SkillRef } from '@corral/contracts';
 
-export type MentionKind = 'file' | 'folder' | 'result' | 'run' | 'role';
+export type MentionKind = 'file' | 'folder' | 'result' | 'run';
 
 export interface MentionItem {
   inline?: false;
   id: string;
   kind: MentionKind;
-  /** Human label: a path, a result name and scope, a run number, or a role name. */
+  /** Human label: a path, a result name and scope, or a run number. */
   label: string;
   detail?: string;
   /** A draft-local token bound to this exact reference, independent of its name. */
@@ -15,7 +15,7 @@ export interface MentionItem {
   reference: RunReference;
 }
 
-export type MentionSource = 'files' | 'results' | 'roles';
+export type MentionSource = 'files' | 'results';
 
 export interface PinItem {
   id: string;
@@ -27,7 +27,7 @@ export interface PinItem {
   request: ContextPinRequest;
 }
 
-export type ComposerSkill = RoleSkillRef & { name: string; description?: string };
+export type ComposerSkill = SkillRef & { name: string; description?: string };
 
 export interface ComposerSources {
   github: (query: string) => Promise<PinItem[]>;
@@ -297,16 +297,15 @@ export function pickedReferences(text: string, picked: readonly MentionItem[]): 
 
 const RESULT_NUMBER = /(?:^|\s)@result:(\d+)(?=\s|$)/g;
 
-/** The names a run and a role go by in the text, as the `@` menu gives them. */
+/** The names a run goes by in the text, as the `@` menu gives them. */
 export interface MentionNames {
   run(runId: string): string | null;
-  role(roleId: string): string | null;
 }
 
 /**
  * The chips of a saved request's references, taken back into the box with its text. A saved
  * request keeps the references, not the chips, so each is bound again to its own token: a file
- * or folder by its path, a run by its name, a role by its name. A result, and a reference whose
+ * or folder by its path, a run by its name. A result, and a reference whose
  * own token an earlier one already holds, takes the `@result:n` tokens in ascending numbers, in
  * the order the references were saved: the numbers are given in the order the chips were
  * picked and never reused, so they follow that order. A token no reference owns stays text, and
@@ -329,13 +328,8 @@ export function restoredMentions(
       };
     if (reference.kind === 'folder')
       return { id, kind: 'folder', label: reference.path, reference };
-    const label =
-      reference.kind === 'run'
-        ? names.run(reference.runId)
-        : reference.kind === 'role'
-          ? names.role(reference.roleId)
-          : null;
-    return label && (reference.kind === 'run' || reference.kind === 'role')
+    const label = reference.kind === 'run' ? names.run(reference.runId) : null;
+    return label && reference.kind === 'run'
       ? { id, kind: reference.kind, label, reference }
       : null;
   };

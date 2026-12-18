@@ -83,7 +83,7 @@ export function staticToolDescriptors(
 ): ToolDescriptor[] {
   const piTools = new Map(Object.entries(catalog.tools));
   return names.flatMap((name) => {
-    if (name === 'ask' || name === 'spawn_subagents') return [];
+    if (name === 'reply') return [];
     const pi = piTools.get(name);
     if (pi)
       return [
@@ -106,12 +106,7 @@ export function staticToolDescriptors(
     }
     const parsed = WorkerTool.safeParse(name);
     return parsed.success
-      ? [
-          describeTool(
-            { name, parameters: parametersOf(parsed.data, { delegateTo: [], askTo: [] }) },
-            'corral',
-          ),
-        ]
+      ? [describeTool({ name, parameters: parametersOf(parsed.data, {}) }, 'corral')]
       : [];
   });
 }

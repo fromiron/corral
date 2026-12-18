@@ -1,24 +1,21 @@
-import { defaultReply, linearCorral } from '@corral/testkit';
+import { defaultReply } from '@corral/testkit';
 import type { Page } from '@playwright/test';
-import { type DemoTemplate, templateForWorkspace } from '../../src/demo/templates.ts';
-import { approvalResearchTeam } from '../../src/demo/testing/approval-team.ts';
+import { prepareInvestigation } from '../playbook.ts';
 import {
-  activityBar,
   closePanel,
   maximizePanel,
   newConversationFromShortcut,
   openActivity,
   openConversationDetails,
-  openLibraryTeams,
+  openLibrary,
   openPanelTab,
+  openProject,
   panelContent,
   requestBox,
   restorePanel,
   runControls,
   selectPanelTab,
-  selectSessionTeam,
   showResults,
-  teamFromTemplate,
 } from '../workbench.ts';
 import { expect, type Harness, test } from './harness.ts';
 
@@ -30,57 +27,11 @@ async function openResultsList(page: Page) {
   return panelContent(page, 'Results');
 }
 
-async function session(page: Page, corral: Harness, definition = linearCorral(['writer'])) {
+async function session(page: Page, corral: Harness) {
   await corral.open('/');
-  await openLibraryTeams(page);
-  await page.locator('input[type=file]').setInputFiles({
-    name: 'usability.corral.json',
-    mimeType: 'application/json',
-    buffer: Buffer.from(JSON.stringify(definition)),
-  });
-  await expect(page).toHaveURL(/\/edit$/);
   await newConversationFromShortcut(page);
-  await expect(page).toHaveURL(/\/sessions\/session_/);
-  // a new session starts in auto mode; these journeys run the imported team.
-  await selectSessionTeam(page, definition.name);
 }
-
-// These assertions concern a saved graph's review loop, not the composer team's chat runtime.
-async function graphSession(page: Page, corral: Harness, template: DemoTemplate) {
-  await corral.open('/');
-  const started = await page.evaluate(async ({ definition }) => {
-    const { csrfToken } = await (await fetch('/api/v1/session')).json();
-    const call = async (path: string, body: unknown) => {
-      const response = await fetch(`/api/v1${path}`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
-        body: JSON.stringify(body),
-      });
-      if (!response.ok) throw new Error(`Fixture ${path}: ${response.status}`);
-      return response.json();
-    };
-    const { record } = await call('/corrals', { definition });
-    const { session } = await call('/sessions', {
-      projectId: 'default',
-      title: 'Review the release plan',
-      corralId: record.corralId,
-    });
-    const result = await call('/runs', {
-      schemaVersion: '0.1',
-      commandId: 'usability-saved-graph',
-      mode: 'mock',
-      sessionId: session.sessionId,
-      corralId: record.corralId,
-      definitionRevision: record.definitionRevision,
-    });
-    if (!result.runId) throw new Error('Expected an accepted saved graph start');
-    return { sessionId: session.sessionId as string, runId: result.runId as string };
-  }, template);
-  await corral.open(`/sessions/${started.sessionId}`);
-  return started;
-}
-
-test('UX-015-01 new-session drafts survive team setup and become an editable first request', async ({
+test('UX-015-01 new-session drafts survive a library visit and become an editable first request', async ({
   page,
   corral,
 }) => {
@@ -89,14 +40,15 @@ test('UX-015-01 new-session drafts survive team setup and become an editable fir
   const details = await openConversationDetails(page);
   await details
     .getByRole('textbox', { name: 'Purpose', exact: true })
-    .fill('Keep this purpose through team setup');
+    .fill('Keep this purpose through a library visit');
   await page.keyboard.press('Escape');
   await expect(details).toBeHidden();
-  await teamFromTemplate(page);
+  await openLibrary(page, 'Playbooks');
+  await openProject(page, 'My project');
   await expect(page).toHaveURL(project);
   await openConversationDetails(page);
   await expect(details.getByRole('textbox', { name: 'Purpose', exact: true })).toHaveValue(
-    'Keep this purpose through team setup',
+    'Keep this purpose through a library visit',
   );
   await page.keyboard.press('Escape');
   let release!: () => void,
@@ -126,12 +78,12 @@ test('UX-015-01 new-session drafts survive team setup and become an editable fir
     .getByRole('link', { name: 'New conversation', exact: true })
     .click();
   await expect(details.getByRole('textbox', { name: 'Purpose', exact: true })).toHaveValue(
-    'Keep this purpose through team setup',
+    'Keep this purpose through a library visit',
   );
   await details.getByRole('button', { name: 'Start chat', exact: true }).click();
   await committed;
   await expect(details.getByRole('textbox', { name: 'Purpose', exact: true })).toBeDisabled();
-  await expect(details.getByRole('combobox', { name: 'Crew', exact: true })).toBeDisabled();
+  await expect(details.getByRole('button', { name: 'Start chat', exact: true })).toBeDisabled();
   // The details dialog is modal, so settings opens from its shortcut while the start is pending.
   await page.keyboard.press('Control+,');
   await page
@@ -146,13 +98,13 @@ test('UX-015-01 new-session drafts survive team setup and become an editable fir
   await expect(
     page
       .getByTestId('app-sidebar')
-      .getByRole('link', { name: /^Keep this purpose through team setup/ }),
+      .getByRole('link', { name: /^Keep this purpose through a library visit/ }),
   ).toHaveCount(1);
   await page
     .getByTestId('app-sidebar')
-    .getByRole('link', { name: /^Keep this purpose through team setup/ })
+    .getByRole('link', { name: /^Keep this purpose through a library visit/ })
     .click();
-  await expect(request(page)).toHaveValue('Keep this purpose through team setup');
+  await expect(request(page)).toHaveValue('Keep this purpose through a library visit');
   expect(corral.server.coordinator.listRuns()).toHaveLength(0);
   await expect(page.locator('[data-slot="composer-send-menu"]')).toHaveCount(0);
   await request(page).fill('');
@@ -161,7 +113,7 @@ test('UX-015-01 new-session drafts survive team setup and become an editable fir
   expect(corral.server.coordinator.listRuns()).toHaveLength(0);
 });
 
-// The writer's first reply waits until Pause is pressed, so the run pauses at the boundary after
+// The first reply waits until Pause is pressed, so the run pauses at the boundary after
 // it with its next request still to come, however long the steps to Pause take.
 const firstReply = { open: () => {}, opened: Promise.resolve(), used: false };
 
@@ -230,30 +182,36 @@ test.describe('long multi-agent output', () => {
     agentReply: {
       reply: () =>
         `# Release plan\n\n${'long-reference-'.repeat(250)}\n\n${'A recorded result.\n\n'.repeat(80)}`,
-      beforeReply: async (_turn, input) => {
-        if (input.nodeId === 'write' && input.round === 2)
-          throw new Error('Fixture writer failed after the first recorded review');
+      beforeReply: async (turn, input) => {
+        if (input.purpose === 'main' && turn === 2)
+          throw new Error('The synthesis failed after reading the investigation results.');
       },
     },
   });
-  test('UX-015-03/04/05 failed work exposes its reason, review and every partial result', async ({
+  test('UX-015-03/04/05 failed work exposes its reason and every investigation result', async ({
     page,
     corral,
   }) => {
     // Every version of the run is checked in its Results view, which takes longer.
     test.setTimeout(60_000);
-    const template = templateForWorkspace('research-team', 'audit_team');
-    const { runId } = await graphSession(page, corral, template);
+    await session(page, corral);
+    await prepareInvestigation(page);
+    await request(page).fill('Investigate the release plan.');
+    await request(page).press('Enter');
+    await expect.poll(() => corral.server.coordinator.listRuns()[0]?.status).toBe('failed');
+    const runId = corral.server.coordinator.listRuns()[0]?.runId;
+    if (!runId) throw new Error('Expected a failed request.');
     // The run row's head says the run failed; the end of its body says why.
     await expect(
       timeline(page).locator(`[data-chat-part="head"] [data-presence-label="run:${runId}"]`),
     ).toHaveText('Failed', { timeout: 20000 });
     const projection = corral.server.coordinator.getSnapshot(runId).projection;
-    expect(Object.keys(projection.reviews).length).toBeGreaterThan(0);
+    expect(
+      Object.values(projection.executions).filter(
+        (e) => e.purpose === 'inspect' && e.status === 'succeeded',
+      ),
+    ).toHaveLength(2);
     await expect(timeline(page).getByTestId('turn-end')).toContainText('failed');
-    await expect(timeline(page).getByTestId('review-verdict')).toContainText(
-      'Cite a primary source',
-    );
     const bounds = await timeline(page).evaluate((e) => ({
       width: e.clientWidth,
       content: e.scrollWidth,
@@ -293,15 +251,12 @@ test.describe('long multi-agent output', () => {
     await maximizePanel(page);
     const versions = (await showResults(page)).getByRole('table', { name: 'Results', exact: true });
     await expect(versions).toBeVisible();
-    const definition = corral.server.coordinator.getRunSnapshot(runId)?.definition;
     for (const artifact of artifacts) {
       const execution = projection.executions[artifact.authorExecutionId];
       const row = versions.locator(`[data-result-version="${artifact.artifactVersionId}"]`);
       await expect(row).toContainText(artifact.name);
       await expect(row).toContainText(`v${artifact.version}`);
-      await expect(row).toContainText(
-        definition?.nodes.find((node) => node.id === execution?.nodeId)?.label ?? '',
-      );
+      await expect(row).toContainText(execution?.name ?? '');
       await expect(row).toContainText(`Attempt ${execution?.attemptNo}`);
     }
     await restorePanel(page);
@@ -399,7 +354,7 @@ test('UX-015-04 older results remain reachable after ten runs', async ({ page, c
   await selectPanelTab(page, 'Results');
   await first
     .getByRole('button', {
-      name: 'Final results draft v1 · Run #1 · Assistant · execution 1',
+      name: 'Final results answer v1 · Run #1 · Assistant · execution 1',
       exact: true,
     })
     .click();
@@ -414,63 +369,4 @@ test('UX-015-04 older results remain reachable after ten runs', async ({ page, c
   await expect
     .poll(() => reader.getByTestId('result-body').locator('pre').textContent())
     .toBe(firstResult.body);
-});
-
-test('UX-015-07 approvals name exact versions and keep review inside the session', async ({
-  page,
-  corral,
-}) => {
-  await graphSession(page, corral, approvalResearchTeam('approval_team'));
-  const sessionUrl = new URL(page.url()).pathname;
-  // The conversation answers the approval in its needed-now tray, at the timeline's end.
-  const tray = page.getByTestId('chat-composer').locator('[data-pending-tray]');
-  const decision = tray.locator('[data-testid^="approval-"]').filter({ hasText: 'Your decision' });
-  await expect(decision).toBeVisible({ timeout: 15000 });
-  // The tray is on screen, so the activity bar does not repeat it; the top bar has no run state.
-  await expect(tray).toBeInViewport();
-  await expect(activityBar(page)).toHaveAttribute('data-run', 'awaiting_user');
-  await expect(activityBar(page)).not.toHaveAttribute('data-line', 'waiting');
-  await expect(page.getByRole('banner')).not.toContainText('Waiting for you');
-  await expect(page.getByRole('button', { name: 'Continue with this version' })).toHaveCount(1);
-  await expect(
-    page
-      .getByTestId('app-sidebar')
-      // The row's mark names the state; its words are the time alone.
-      .getByRole('link', { name: /^Review the release plan Waiting for you/ }),
-  ).toBeVisible();
-  // A version the decision is about opens as a document over the run record, in the session.
-  await decision.getByRole('button', { name: 'draft v2', exact: true }).click();
-  await expect.poll(() => new URL(page.url()).pathname).toBe(sessionUrl);
-  const observer = page.getByTestId('run-monitor');
-  await expect(
-    observer.getByRole('region', { name: 'draft · Version 2', exact: true }),
-  ).toBeVisible();
-  // The snapshot behind the document lists the review beside the conversation.
-  await observer
-    .getByTestId('artifact-viewer')
-    .getByRole('button', { name: 'Close', exact: true })
-    .click();
-  // The record reads what waits; it has no second way to decide.
-  await expect(
-    observer.getByRole('button', { name: 'Continue with this version', includeHidden: true }),
-  ).toHaveCount(0);
-  await observer
-    .getByTestId('run-summary')
-    .getByRole('region', { name: 'Work in between', exact: true })
-    .getByRole('button', { name: 'review v2', exact: true })
-    .click();
-  await expect(
-    observer.getByRole('region', { name: 'review · Version 2', exact: true }),
-  ).toBeVisible();
-  await observer
-    .getByTestId('artifact-viewer')
-    .getByRole('button', { name: 'Close', exact: true })
-    .click();
-  await closePanel(page);
-  await decision.getByRole('button', { name: 'Continue with this version' }).click();
-  const final = tray.locator('[data-testid^="approval-"]').filter({ hasText: 'Final output' });
-  await expect(final).toBeVisible();
-  await final.getByRole('button', { name: 'Confirm as final result' }).click();
-  await expect(timeline(page).getByText('Completed').first()).toBeVisible();
-  expect(corral.errors).toEqual([]);
 });

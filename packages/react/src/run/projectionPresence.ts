@@ -8,7 +8,6 @@ import { type ExecutionView, pendingInteractions, type RunProjection } from '@co
 import {
   type ExecutionAwaits,
   executionPresence,
-  type LoopOutcome,
   type Presence,
   type PresenceRequest,
   runPresence,
@@ -16,8 +15,7 @@ import {
 
 /**
  * A Run's presence from what the screen already holds (docs/specs/features/presence.md): its
- * own state, its executions as their views, what waits on the person there, and each Loop's last
- * finished round.
+ * own state, its executions as their views, what waits on the person there, and their state.
  *
  * What waits is known in full only from the event log: with `events`, every open request counts
  * once, named by the kind of the one that came first (by the record's sequence). Without them,
@@ -37,7 +35,6 @@ export function projectionPresence(
     },
     Object.values(projection.executions),
     pending,
-    loopEnds(projection),
   );
 }
 
@@ -56,7 +53,7 @@ export function executionAwaits(
 
 /** An execution's presence from its view: an advisor waiting for a message is watching. */
 export function executionViewPresence(
-  execution: Pick<ExecutionView, 'status' | 'advisor'> & Partial<Pick<ExecutionView, 'waitingOn'>>,
+  execution: Pick<ExecutionView, 'status' | 'purpose'> & Partial<Pick<ExecutionView, 'waitingOn'>>,
   projection?: Pick<RunProjection, 'status' | 'executions' | 'tasks'> | null,
 ) {
   const awaits = projection
@@ -67,7 +64,7 @@ export function executionViewPresence(
     : undefined;
   return executionPresence({
     status: execution.status,
-    observer: execution.advisor === true,
+    observer: execution.purpose === 'advisor',
     ...(awaits ? { awaits } : {}),
   });
 }
@@ -111,19 +108,4 @@ function openRequests(projection: RunProjection, events: readonly RunEvent[]): P
         }
       : { kind: 'question' as const, order: item.event.runSeq },
   );
-}
-
-/** Each Loop's last finished round's outcome, the Loops in the order they started. */
-function loopEnds(projection: Pick<RunProjection, 'loopIterations' | 'iterations'>) {
-  const started = Object.keys(projection.iterations);
-  return Object.values(projection.loopIterations)
-    .filter((rounds) => rounds.length > 0)
-    .sort((a, b) => started.indexOf(a[0] as string) - started.indexOf(b[0] as string))
-    .map((rounds): LoopOutcome | null => {
-      for (let index = rounds.length - 1; index >= 0; index -= 1) {
-        const outcome = projection.iterations[rounds[index] as string]?.outcome;
-        if (outcome) return outcome;
-      }
-      return null;
-    });
 }

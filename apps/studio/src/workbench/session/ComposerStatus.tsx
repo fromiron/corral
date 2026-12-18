@@ -1,4 +1,4 @@
-import type { CorralSummary, RunSummary, SessionIntent, WorkSession } from '@corral/core';
+import type { RunSummary, SessionIntent, WorkSession } from '@corral/core';
 import { Button } from '@corral/react/components';
 import { Square } from '@corral/react/icons';
 import { useEffect, useState } from 'react';
@@ -9,25 +9,20 @@ import { ComposerStats } from '../widgets/ComposerStats.tsx';
 
 // The rows around the input that say what the next request is and what it would start with.
 
-/**
- * The one-line status's lead: cancelling the pre-run auto choice. Where a message goes and how it
- * is sent are on the tool line (SendControls).
- */
 export function ComposerHeader({
-  choosingAuto,
-  onCancelAuto,
+  starting,
+  onCancelStart,
 }: {
-  choosingAuto: boolean;
-  onCancelAuto: () => void;
+  starting: boolean;
+  onCancelStart: () => void;
 }) {
   const t = useTranslations('Sessions');
   return (
     <>
-      {/* A live run's status and Cancel sit elsewhere; only the pre-run auto choice is cancelled here. */}
-      {choosingAuto ? (
-        <Button variant="tertiary" data-slot="composer-run-header" onClick={onCancelAuto}>
+      {starting ? (
+        <Button variant="tertiary" data-slot="composer-run-header" onClick={onCancelStart}>
           <Square className="size-3.5 fill-current" />
-          {t('cancelAutoChoice')}
+          {t('cancelStart')}
         </Button>
       ) : null}
     </>
@@ -85,96 +80,20 @@ export function ComposerStatus({
   );
 }
 
-/**
- * What the next run would start with, for assistive tech only: the team chip, the model chip
- * and the session's Files and Changes views already show it.
- */
 export function PreRun({
   session,
-  team,
-  isAuto,
   runMode,
   intent,
 }: {
   session: WorkSession;
-  team: CorralSummary | null;
-  isAuto: boolean;
   runMode: 'mock' | 'live';
   intent: SessionIntent;
 }) {
   if (intent !== 'next') return null;
-  if (isAuto) return <AutoPreRunSummary session={session} mode={runMode} />;
-  return team ? <PreRunSummary session={session} team={team} mode={runMode} /> : null;
+  return <PreRunSummary session={session} mode={runMode} />;
 }
 
-/**
- * What the next run would start with: team, models, file work, limits and
- * mode, read from the saved team and the working copy, never guessed.
- */
-function PreRunSummary({
-  session,
-  team,
-  mode,
-}: {
-  session: WorkSession;
-  team: CorralSummary;
-  mode: 'mock' | 'live';
-}) {
-  const t = useTranslations('Sessions');
-  const { repository, workspaces } = useServices();
-  const [text, setText] = useState<string | null>(null);
-  const [workspaceRevision, setWorkspaceRevision] = useState(0);
-  useEffect(() => {
-    const changed = () => setWorkspaceRevision((value) => value + 1);
-    window.addEventListener(WORKSPACE_CHANGED, changed);
-    return () => window.removeEventListener(WORKSPACE_CHANGED, changed);
-  }, []);
-  // A new team revision changes what the next run would use.
-  const revision = team.definitionRevision;
-  useEffect(() => {
-    void revision;
-    void workspaceRevision;
-    let live = true;
-    void (async () => {
-      const record = await repository.get(team.corralId);
-      if (!record) return;
-      const copy = workspaces
-        ? await workspaces.worktree(session.sessionId).catch(() => null)
-        : null;
-      const roles = record.definition.roles;
-      const fileTools = roles.some((r) => r.allowedWorkTools.includes('write_file'));
-      if (!live) return;
-      setText(
-        t('preRun', {
-          team: `${record.name} r${record.definitionRevision}`,
-          profiles: [...new Set(roles.map((r) => r.modelProfile))].join(', '),
-          files: fileTools ? (copy ? t('filesCopy') : t('filesNoCopy')) : t('filesNone'),
-          mode: mode === 'live' ? t('modeLive') : t('modeMock'),
-        }),
-      );
-    })().catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [
-    repository,
-    workspaces,
-    session.sessionId,
-    team.corralId,
-    revision,
-    workspaceRevision,
-    mode,
-    t,
-  ]);
-  return text ? (
-    <span data-testid="pre-run" className="sr-only">
-      {text}
-    </span>
-  ) : null;
-}
-
-/** Mode and file work for the next auto request. The team control says Auto, and the model menu says the model when one can be chosen. */
-function AutoPreRunSummary({ session, mode }: { session: WorkSession; mode: 'mock' | 'live' }) {
+function PreRunSummary({ session, mode }: { session: WorkSession; mode: 'mock' | 'live' }) {
   const t = useTranslations('Sessions');
   const { workspaces } = useServices();
   const [copy, setCopy] = useState(false);
@@ -195,7 +114,6 @@ function AutoPreRunSummary({ session, mode }: { session: WorkSession; mode: 'moc
     };
   }, [workspaces, session.sessionId, workspaceRevision]);
   const modeLabel = mode === 'live' ? t('modeLive') : t('modeMock');
-  // Auto roles get file tools only with a working copy.
   const files = copy ? t('filesCopy') : null;
   return (
     <span data-testid="pre-run" className="sr-only">

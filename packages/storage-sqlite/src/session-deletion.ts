@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
-import { type RunStatus, TERMINAL_RUN_STATUSES } from '@corral/contracts';
+import { TERMINAL_RUN_STATUSES, TERMINAL_WORK_PHASES } from '@corral/contracts';
 import type { Db } from './database.ts';
 import { hasReviewOrigin } from './permission-lineage.ts';
 
@@ -60,11 +60,6 @@ interface SessionRow {
   meeting_json: string | null;
 }
 
-interface RunRow {
-  id: string;
-  status: string;
-}
-
 interface HandoffRow {
   source_session_id: string;
   command_id: string;
@@ -75,12 +70,25 @@ interface HandoffRow {
 const countOf = (db: Db, sql: string, ...args: unknown[]) =>
   (db.prepare(sql).get(...args) as { n: number }).n;
 
-const terminal = (status: string) => TERMINAL_RUN_STATUSES.has(status as RunStatus);
-
 const runsOf = (db: Db, sessionId: string) =>
   db
-    .prepare('SELECT id, status FROM runs WHERE session_id=? ORDER BY id')
-    .all(sessionId) as RunRow[];
+    .prepare<[string], { id: string }>('SELECT id FROM runs WHERE session_id=? ORDER BY id')
+    .all(sessionId);
+
+const terminalRuns = JSON.stringify([...TERMINAL_RUN_STATUSES]);
+const terminalRequests = JSON.stringify([...TERMINAL_WORK_PHASES]);
+
+export function unfinishedSessionRunIds(db: Db, sessionId: string) {
+  return db
+    .prepare<[string, string, string, string], { id: string }>(`
+    SELECT id FROM runs WHERE session_id=? AND status NOT IN (SELECT value FROM json_each(?))
+    UNION
+    SELECT json_extract(record_json,'$.currentRunId') AS id FROM work_requests
+    WHERE session_id=? AND json_extract(record_json,'$.phase') NOT IN (SELECT value FROM json_each(?))
+    ORDER BY id`)
+    .all(sessionId, terminalRuns, sessionId, terminalRequests)
+    .map((row) => row.id);
+}
 
 function messageCount(entriesJson: string, meetingJson: string | null) {
   let messages = 0;
@@ -180,7 +188,7 @@ export function previewSessionDeletion(db: Db, sessionId: string): SessionDeleti
     archived: row.archived_at != null,
     runs: runs.length,
     messages: messageCount(row.entries_json, row.meeting_json),
-    unfinishedRunIds: runs.filter((run) => !terminal(run.status)).map((run) => run.id),
+    unfinishedRunIds: unfinishedSessionRunIds(db, sessionId),
     generatedMedia: countOf(
       db,
       'SELECT COUNT(*) AS n FROM generated_media WHERE run_id IN (SELECT id FROM runs WHERE session_id=?)',
@@ -245,10 +253,7 @@ function ownedPaths(db: Db, sessionId: string) {
   const copies = db
     .prepare('SELECT worktree_path AS path FROM session_worktrees WHERE session_id=?')
     .all(sessionId) as { path: string }[];
-  const candidates = db
-    .prepare('SELECT worktree_path AS path FROM candidate_worktrees WHERE session_id=?')
-    .all(sessionId) as { path: string }[];
-  return [...copies, ...candidates].map((row) => row.path);
+  return copies.map((row) => row.path);
 }
 
 /** A session path is removed only when it lies strictly inside the copies folder. */
@@ -331,13 +336,6 @@ function removeRows(db: Db, sessionId: string, runIds: string[], title: string) 
   ])
     deleteMatching(db, byRun(table), runIds);
   deleteMatching(db, byRun('commands'), runIds);
-  deleteMatching(
-    db,
-    'DELETE FROM candidate_executions WHERE run_id IN (SELECT value FROM json_each(?))',
-    runIds,
-  );
-  deleteMatching(db, byRun('candidate_promotions'), runIds);
-  db.prepare('DELETE FROM candidate_worktrees WHERE session_id=?').run(sessionId);
   db.prepare(
     'DELETE FROM execution_review_versions WHERE scope_key IN (SELECT scope_key FROM execution_review_scopes WHERE session_id=?)',
   ).run(sessionId);
@@ -346,12 +344,6 @@ function removeRows(db: Db, sessionId: string, runIds: string[], title: string) 
   db.prepare('DELETE FROM command_operations WHERE session_id=?').run(sessionId);
   db.prepare('DELETE FROM message_branches WHERE session_id=?').run(sessionId);
   db.prepare('DELETE FROM sub_session_commands WHERE session_id=?').run(sessionId);
-  db.prepare('DELETE FROM fork_branches WHERE session_id=?').run(sessionId);
-  deleteMatching(
-    db,
-    'DELETE FROM fork_branches WHERE origin_run_id IN (SELECT value FROM json_each(?))',
-    runIds,
-  );
   db.prepare('DELETE FROM pull_request_watches WHERE session_id=?').run(sessionId);
   db.prepare(
     'UPDATE work_sessions SET parent_session_id=NULL, permission_review_copy=MAX(permission_review_copy,?) WHERE parent_session_id=?',
@@ -450,7 +442,7 @@ export function deleteSessionRecords(
     if (!row) return { ok: false, error: 'not_found' };
     if (row.revision !== expectedRevision) return { ok: false, error: 'conflict' };
     const runs = runsOf(db, sessionId);
-    const unfinished = runs.filter((run) => !terminal(run.status)).map((run) => run.id);
+    const unfinished = unfinishedSessionRunIds(db, sessionId);
     if (unfinished.length) return { ok: false, error: 'unfinished', runIds: unfinished };
     paths.splice(
       0,

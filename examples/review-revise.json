@@ -1,12 +1,13 @@
 {
-  "targetArtifactVersionId": "artifact_draft_v1",
+  "attemptId": "attempt_revise",
+  "artifactVersionId": "artifact_draft_v1",
   "criteriaVersionId": "criteria_01",
   "verdict": "revise",
-  "issues": [
+  "summary": "비교 수치의 원문 근거를 보완하세요.",
+  "findings": [
     {
-      "criterionId": "source_primary",
-      "reason": "비교 수치의 원문 근거가 부족함",
-      "severity": "required",
+      "criterion": 1,
+      "issue": "비교 수치의 원문 근거가 부족함",
       "evidenceRefs": [
         "source_01"
       ]

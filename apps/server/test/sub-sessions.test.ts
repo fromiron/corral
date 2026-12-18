@@ -22,13 +22,7 @@ import {
   WorkspacesApi,
 } from '@corral/client';
 import type { AgentStartInput, RunEvent, RunReference } from '@corral/contracts';
-import {
-  InProcessTransport,
-  loopRoundEvidence,
-  ToolRefusal,
-  teamTemplate,
-  waitForProjection,
-} from '@corral/core';
+import { builtinPlaybooks, InProcessTransport, ToolRefusal, waitForProjection } from '@corral/core';
 import {
   openDatabase,
   openReadOnlyDatabase,
@@ -36,19 +30,13 @@ import {
   SqliteRunStore,
 } from '@corral/storage-sqlite';
 import {
-  collaborationCorral,
   FakeClock,
   Gate,
-  linearCorral,
+  runRequest,
   ScriptedAgentAdapter,
   SequentialIdFactory,
 } from '@corral/testkit';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  copyHistoricalComparison,
-  prePermissionDatabase,
-  seedHistoricalConversation,
-} from '../../../packages/storage-sqlite/test/pre-permission-database.ts';
 import { WorkspaceService } from '../src/files/service.ts';
 import { WorkspaceAccessStore } from '../src/files/workspace-access.ts';
 import { startCorralServer } from '../src/index.ts';
@@ -163,23 +151,6 @@ async function setup(
       server = await start();
       login = await signIn();
     },
-    async reopenDraftStorage() {
-      await server.close();
-      const db = openDatabase(join(root, 'workspace', '.corral', 'corral.db'));
-      db.pragma('user_version = 72');
-      db.close();
-      server = await start();
-      login = await signIn();
-    },
-    async reopenPrePermissionComparison() {
-      await server.close();
-      const path = join(root, 'workspace', '.corral', 'corral.db');
-      const source = join(root, 'current-fixture.db');
-      renameSync(path, source);
-      copyHistoricalComparison(path, source);
-      server = await start();
-      login = await signIn();
-    },
     repository,
     workspaces,
     parent,
@@ -191,123 +162,25 @@ async function setup(
   };
 }
 
-it('opens, lists and scrolls the remaining conversation after retiring an unattested Run in 0069', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'corral-history-0069-'));
-  mkdirSync(join(root, '.corral'));
-  const seed = prePermissionDatabase(join(root, '.corral', 'corral.db'));
-  const { sessionId, omitted, attested, retired, independent, derived } =
-    await seedHistoricalConversation(seed);
-  seed.close();
-  const token = 'history-layout-fixture-0123456789abcdef';
-  const server = await startCorralServer({
-    workspace: root,
-    bootstrapToken: token,
-    agents: new ScriptedAgentAdapter({ turns: 0 }),
-    port: 0,
-  });
-  cleanups.push(async () => {
-    await server.close();
-    rmSync(root, { recursive: true, force: true });
-  });
-  const login = await fetch(`${server.url}/api/v1/session`, {
-    method: 'POST',
-    headers: { origin: server.url, 'content-type': 'application/json' },
-    body: JSON.stringify({ token }),
-  });
-  const headers = {
-    origin: server.url,
-    cookie: (login.headers.get('set-cookie') ?? '').split(';')[0]!,
-    'x-corral-csrf': login.headers.get('x-corral-csrf')!,
-  };
-  const options = {
-    baseUrl: server.url,
-    fetch: (url: Parameters<typeof fetch>[0], init?: RequestInit) =>
-      fetch(url, {
-        ...init,
-        headers: { ...Object.fromEntries(new Headers(init?.headers)), ...headers },
-      }),
-  };
-  const repo = new RestCorralRepository(options),
-    transport = new HttpSseTransport(options);
-  expect((await repo.getSession(sessionId))?.entries.map((e) => e.text)).toEqual([
-    'omitted',
-    'attested',
-  ]);
-  expect((await transport.listRuns()).map((r) => r.runId).sort()).toEqual(
-    [omitted, attested, independent].sort(),
-  );
-  for (const run of [omitted, attested, independent]) {
-    const last = (await transport.getSnapshot(run)).projection.lastSeq;
-    const seen: RunEvent[] = [];
-    await new Promise<void>((resolve, reject) => {
-      const stop = transport.subscribe(run, 0, {
-        onError: reject,
-        onEvent(event) {
-          seen.push(event);
-          if (event.runSeq === last) {
-            stop();
-            resolve();
-          }
-        },
-      });
-    });
-    expect(seen.map((e) => e.runSeq)).toEqual(Array.from({ length: last }, (_, i) => i + 1));
-  }
-  expect((await transport.listRuns()).some((r) => r.runId === derived)).toBe(false);
-  expect(await new WorkspacesApi(options).exportRunArchive(independent)).toMatchObject({
-    visibility: 'public',
-  });
-  const api = async (path: string) => options.fetch(`${server.url}/api/v1${path}`);
-  const inbox = await api('/projects/default/inbox');
-  expect(inbox.status).toBe(200);
-  expect(await inbox.text()).not.toContain(retired);
-  const privateExport = await options.fetch(`${server.url}/api/v1/runs/${omitted}/export`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ privateTranscript: true }),
-  });
-  const archive = await privateExport.json();
-  const importArchive = (body: unknown) =>
-    options.fetch(`${server.url}/api/v1/history/import`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-  const broken = structuredClone(archive);
-  delete broken.events[0].payload.permissionModeSource;
-  const malformed = await importArchive(broken);
-  expect(malformed.status).toBe(400);
-  expect(await malformed.json()).toMatchObject({ error: { code: 'SCHEMA_INVALID' } });
-  delete archive.snapshot.permissionMode;
-  delete archive.snapshot.permissionModeSource;
-  delete archive.events[0].payload.permissionMode;
-  delete archive.events[0].payload.permissionModeSource;
-  for (const mode of [undefined, 'accept_edits']) {
-    if (mode) {
-      archive.snapshot.permissionMode = mode;
-      archive.events[0].payload.permissionMode = mode;
-    }
-    const imported = await importArchive(archive);
-    expect(imported.status).toBe(422);
-    expect(await imported.json()).toMatchObject({ error: { code: 'ARCHIVE_FORMAT_RETIRED' } });
-  }
-});
-
 it('only links a delegated attempt owned by the parent and reads its exact origin back', async () => {
   const s = await setup();
   await s.workspaces.createWorktree(s.parent);
   const transport = new InProcessTransport(s.server.coordinator);
-  const { runId } = s.server.coordinator.startRun({
+  const [method] = builtinPlaybooks();
+  assert(method);
+  const { runId } = await transport.startRun({
     schemaVersion: '0.1',
     commandId: 'delegated_run',
     sessionId: s.parent,
     mode: 'mock',
-    definition: collaborationCorral(),
+    choice: { modelProfile: 'model-a' },
+    brief: 'Investigate two independent causes.',
+    playbook: { kind: 'draft', content: { ...method.content, parallelInvestigation: true } },
   });
   assert(runId);
   const projection = await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
   const execution = Object.values(projection.executions).find(
-    (e) => e.parentExecutionId && e.nodeId === 'helper',
+    (e) => e.parentExecutionId && e.purpose === 'inspect',
   );
   assert(execution);
   const delegationOrigin = {
@@ -348,7 +221,7 @@ it('starts two different model runs with one exact prompt, independent copies an
   const input = {
     commandId: 'compare_prompt',
     prompt: 'Compare the login behavior.\nUse the reports.',
-    modelProfiles: ['model-a', 'model-b'],
+    choices: ['model-a', 'model-b'].map((modelProfile) => ({ modelProfile })),
     mode: 'mock',
     permissionMode: 'ask',
   };
@@ -360,15 +233,16 @@ it('starts two different model runs with one exact prompt, independent copies an
   expect(sides[0].sessionId).not.toBe(sides[1].sessionId);
   for (const [index, { sessionId, runId }] of sides.entries()) {
     const snapshot = s.server.coordinator.getRunSnapshot(runId);
-    expect(snapshot?.definition.input.brief).toBe(input.prompt);
+    expect(snapshot?.input.brief).toBe(input.prompt);
     expect(snapshot).toMatchObject({ permissionMode: 'ask', permissionModeSource: 'request' });
-    expect(new Set(snapshot?.definition.roles.map((role) => role.modelProfile))).toEqual(
-      new Set([input.modelProfiles[index]]),
-    );
+    expect(snapshot?.main.modelProfile).toBe(input.choices[index]?.modelProfile);
     const session = await s.repository.getSession(sessionId);
     expect(session).toMatchObject({
       parentSessionId: s.parent,
-      comparisonOrigin: { commandId: input.commandId, modelProfile: input.modelProfiles[index] },
+      comparisonOrigin: {
+        commandId: input.commandId,
+        modelProfile: input.choices[index]?.modelProfile,
+      },
     });
     expect(session?.entries[0]).toMatchObject({ runId, text: input.prompt });
     expect(readFileSync(join(s.copy(sessionId), 'uncommitted.txt'), 'utf8')).toBe(
@@ -395,7 +269,7 @@ it('starts one run per chosen model, a repeated model included, and reads them b
   const input = {
     commandId: 'compare_three',
     prompt: 'Fix the rounding bug.',
-    modelProfiles: ['model-a', 'model-a', 'model-b'],
+    choices: ['model-a', 'model-a', 'model-b'].map((modelProfile) => ({ modelProfile })),
     mode: 'mock',
   };
   const opened = await s.post(path, input);
@@ -405,7 +279,9 @@ it('starts one run per chosen model, a repeated model included, and reads them b
     runId: string;
     modelProfile: string;
   }[];
-  expect(sides.map((side) => side.modelProfile)).toEqual(input.modelProfiles);
+  expect(sides.map((side) => side.modelProfile)).toEqual(
+    input.choices.map((choice) => choice.modelProfile),
+  );
   expect(new Set(sides.map((side) => side.sessionId)).size).toBe(3);
   expect(new Set(sides.map((side) => side.runId)).size).toBe(3);
   for (const [index, side] of sides.entries()) {
@@ -413,9 +289,10 @@ it('starts one run per chosen model, a repeated model included, and reads them b
     expect((await s.repository.getSession(side.sessionId))?.comparisonOrigin).toMatchObject({
       commandId: input.commandId,
       side: index,
-      modelProfile: input.modelProfiles[index],
+      modelProfile: input.choices[index]?.modelProfile,
     });
   }
+  await Promise.all(sides.map((side) => ended(s, side.runId)));
   const groups = await attemptGroups(s, s.parent);
   expect(groups).toEqual([
     {
@@ -429,6 +306,9 @@ it('starts one run per chosen model, a repeated model included, and reads them b
         index,
         sessionId: side.sessionId,
         runId: side.runId,
+        requestId: s.server.coordinator.getRunSnapshot(side.runId)!.requestId,
+        roundIds: [side.runId],
+        phase: 'completed',
         modelProfile: side.modelProfile,
         status: 'started',
         error: null,
@@ -436,7 +316,6 @@ it('starts one run per chosen model, a repeated model included, and reads them b
     },
   ]);
   expect(await attemptGroups(s, sides[1]!.sessionId)).toEqual(groups);
-  await ended(s, sides[2]!.runId);
   const bundle = await s.workspaces.runResultBundle?.(sides[2]!.sessionId, sides[2]!.runId);
   expect(bundle?.group).toEqual({
     groupId: 'multi_model:compare_three',
@@ -447,7 +326,7 @@ it('starts one run per chosen model, a repeated model included, and reads them b
   expect((await s.call(`${s.server.url}/api/v1/sessions/none/attempt-groups`)).status).toBe(404);
 });
 
-it('sends the references to every side, copies an image into each sub-session and refuses a role reference', async () => {
+it('sends the references to every side, copies an image into each sub-session and refuses an inverted file range', async () => {
   const s = await setup({ turns: 1 }, true, new FakeClock());
   const path = `/sessions/${s.parent}/compare-launch`;
   const png = Buffer.from(
@@ -466,16 +345,16 @@ it('sends the references to every side, copies an image into each sub-session an
   const body = {
     commandId: 'compare_references',
     prompt: 'Describe the picture.',
-    modelProfiles: ['model-a', 'model-b'],
+    choices: ['model-a', 'model-b'].map((modelProfile) => ({ modelProfile })),
     mode: 'live',
     references: [note, image, { kind: 'file', path: 'a.txt' }],
   };
-  const role = await s.post(path, {
+  const reversedRange = await s.post(path, {
     ...body,
-    commandId: 'compare_role',
-    references: [{ kind: 'role', roleId: 'writer_role' }],
+    commandId: 'compare_invalid_range',
+    references: [{ kind: 'file', path: 'a.txt', lines: { start: 7, end: 2 } }],
   });
-  expect(role.status).toBe(400);
+  expect(reversedRange.status).toBe(400);
   const absent = await s.post(path, {
     ...body,
     commandId: 'compare_absent_image',
@@ -492,9 +371,9 @@ it('sends the references to every side, copies an image into each sub-session an
   for (const side of sides) {
     expect(side.error ?? null).toBeNull();
     const snapshot = s.server.coordinator.getRunSnapshot(side.runId);
-    expect(snapshot?.definition.input.images).toEqual([image]);
-    expect(snapshot?.definition.input.brief).toContain('Attached note');
-    expect(snapshot?.definition.input.brief).toContain('- file a.txt');
+    expect(snapshot?.input.images).toEqual([image]);
+    expect(snapshot?.input.brief).toContain('Attached note');
+    expect(snapshot?.input.brief).toContain('- file a.txt');
     const read = await s.call(
       `${s.server.url}/api/v1/sessions/${side.sessionId}/images/${image.imageId}`,
     );
@@ -512,7 +391,7 @@ it('keeps a side that could not start, with its reason, when the attempt group i
     const body = {
       commandId: 'compare_refused',
       prompt: 'Try it three ways.',
-      modelProfiles: ['model-a', 'model-b', 'model-a'],
+      choices: ['model-a', 'model-b', 'model-a'].map((modelProfile) => ({ modelProfile })),
       mode: 'mock',
     };
     const receipt = await (await s.post(path, body)).json();
@@ -568,7 +447,7 @@ it('branches from committed files without a parent Paddock and refuses both star
   const response = await s.post(`/sessions/${s.parent}/compare-launch`, {
     commandId: 'compare_setup_refused',
     prompt: 'Read committed files.',
-    modelProfiles: ['model-a', 'model-b'],
+    choices: ['model-a', 'model-b'].map((modelProfile) => ({ modelProfile })),
     mode: 'mock',
   });
   expect(response.status).toBe(201);
@@ -587,6 +466,54 @@ it('branches from committed files without a parent Paddock and refuses both star
   expect(await s.workspaces.worktree(s.parent)).toBeNull();
 });
 
+it.each(['reviewer', 'check', 'repository'] as const)(
+  'checks comparison %s before creating either side or running setup',
+  async (condition) => {
+    const s = await setup(undefined, true);
+    const marker = join(s.root, 'ran-setup');
+    await s.workspaces.configure('default', {
+      setupCommand: `touch '${marker}'`,
+      setupRevision: 0,
+    });
+    const method = builtinPlaybooks()[0]!.content;
+    const playbook =
+      condition === 'repository'
+        ? {
+            kind: 'saved',
+            ref: { id: 'local', scope: 'repository', source: 'a'.repeat(64), hash: 'b'.repeat(64) },
+          }
+        : {
+            kind: 'draft',
+            content: {
+              ...method,
+              independentReview: condition === 'reviewer',
+              checkIds: condition === 'check' ? ['not_registered'] : [],
+            },
+          };
+    const response = await s.post(`/sessions/${s.parent}/compare-launch`, {
+      commandId: 'before_setup',
+      prompt: 'Inspect both.',
+      mode: 'live',
+      choices: ['model-a', 'model-b'].map((modelProfile) => ({ modelProfile })),
+      playbook,
+      ...(condition === 'reviewer' ? { reviewer: { modelProfile: 'not_connected' } } : {}),
+    });
+    expect.soft(response.ok).toBe(false);
+    expect.soft((await response.json()).error).toMatchObject({
+      code: condition === 'repository' ? 'REPOSITORY_TRUST_REQUIRED' : expect.any(String),
+    });
+    expect.soft(await attemptGroups(s, s.parent)).toEqual([]);
+    expect
+      .soft((await s.repository.listSessions('default')).map((x) => x.sessionId))
+      .toEqual([s.parent]);
+    expect.soft(existsSync(marker)).toBe(false);
+    expect
+      .soft(git(s.original, 'worktree', 'list', '--porcelain').match(/^worktree /gm))
+      .toHaveLength(1);
+    expect(s.server.coordinator.listRuns()).toEqual([]);
+  },
+);
+
 it('refuses an unavailable comparison model before either session or setup is created', async () => {
   const s = await setup(undefined, true);
   const setupMarker = join(s.root, 'setup-ran');
@@ -597,7 +524,7 @@ it('refuses an unavailable comparison model before either session or setup is cr
   const response = await s.post(`/sessions/${s.parent}/compare-launch`, {
     commandId: 'compare_unavailable',
     prompt: 'Use two connected models.',
-    modelProfiles: ['model-a', 'unknown-profile'],
+    choices: ['model-a', 'unknown-profile'].map((modelProfile) => ({ modelProfile })),
     mode: 'live',
   });
   expect(response.ok).toBe(false);
@@ -613,14 +540,14 @@ it('refuses an unavailable comparison model before either session or setup is cr
 });
 
 it.each([undefined, 'ask', 'accept_edits'] as const)(
-  'retries a pre-0069 comparison under its original permission (%s)',
+  'retries a comparison after restart under its original permission (%s)',
   async (permissionMode) => {
     const s = await setup();
     await s.workspaces.createWorktree(s.parent);
     const body = {
       commandId: 'prior_compare',
       prompt: 'Compare both histories.',
-      modelProfiles: ['model-a', 'model-b'],
+      choices: ['model-a', 'model-b'].map((modelProfile) => ({ modelProfile })),
       mode: 'mock',
       ...(permissionMode ? { permissionMode } : {}),
     };
@@ -639,12 +566,12 @@ it.each([undefined, 'ask', 'accept_edits'] as const)(
       }[];
       const admitted = first.filter((side) => side.runId);
       expect(admitted).toHaveLength(1);
-      await s.reopenPrePermissionComparison();
+      await s.restart();
       expect(
         (
           await s.post(`/sessions/${s.parent}/permission-mode`, {
             permissionMode: 'auto',
-            expectedRevision: 0,
+            expectedRevision: 1,
           })
         ).status,
       ).toBe(200);
@@ -662,10 +589,12 @@ it.each([undefined, 'ask', 'accept_edits'] as const)(
       for (const side of retry) {
         const expected = {
           permissionMode: permissionMode ?? 'ask',
-          permissionModeSource: permissionMode ? 'request' : 'builtin',
+          permissionModeSource: permissionMode ? 'request' : 'conversation',
         };
         expect(s.server.coordinator.getRunSnapshot(side.runId!)).toMatchObject(expected);
-        const stored = openReadOnlyDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+        const stored = openReadOnlyDatabase(
+          join(s.root, 'workspace', '.corral-state', 'corral.db'),
+        );
         try {
           expect(
             new SqliteRunStore(stored).readEvents(side.runId!, 0, 1)[0]?.payload,
@@ -689,7 +618,7 @@ it("starts an outstanding comparison side on the model its profile names now, it
     const body = {
       commandId: 'compare_model_rebound',
       prompt: 'Use the two distinct models.',
-      modelProfiles: ['model-a', 'model-b'],
+      choices: ['model-a', 'model-b'].map((modelProfile) => ({ modelProfile })),
       mode: 'live',
     };
     const setting = `/sessions/${s.parent}/permission-mode`;
@@ -747,7 +676,7 @@ it('reports the started Run if its session entry fails and reconciles the same e
     const body = {
       commandId: 'compare_entry_write',
       prompt: 'Keep both Run IDs.',
-      modelProfiles: ['model-a', 'model-b'],
+      choices: ['model-a', 'model-b'].map((modelProfile) => ({ modelProfile })),
       mode: 'mock',
     };
     const first = (await (await s.post(path, body)).json()).sides;
@@ -824,7 +753,8 @@ it('starts from the parent HEAD and its uncommitted files, leaving the parent as
     parentSessionId: s.parent,
     title: 'New conversation',
     autoTitle: true,
-    corralId: main?.corralId,
+    choice: main?.choice,
+    playbook: null,
   });
   expect(main?.parentSessionId).toBeNull();
 });
@@ -908,13 +838,7 @@ it('opens while the parent runs, and a run in the sub-session finishes', async (
   await s.workspaces.createWorktree(s.parent);
   const transport = new InProcessTransport(s.server.coordinator);
   const run = (sessionId: string, commandId: string) => {
-    const started = s.server.coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId,
-      definition: linearCorral(['writer']),
-      mode: 'mock',
-      sessionId,
-    });
+    const started = s.server.coordinator.startRun(runRequest({ commandId, sessionId }));
     if (!started.runId) throw new Error(JSON.stringify(started.receipt.error));
     return started.runId;
   };
@@ -933,19 +857,22 @@ it('opens while the parent runs, and a run in the sub-session finishes', async (
   expect(ended.status).toBe('succeeded');
 });
 
-it('opens a sub-session of a sub-session, which merges into the middle one and keeps the team', async () => {
+it('inherits only the chosen model across two levels and merges into the immediate parent', async () => {
   const s = await setup();
-  const saved = await s.repository.save({
-    definition: linearCorral(['writer']),
-    expectedDefinitionRevision: null,
-  });
-  assert(saved.ok);
+  const [method] = builtinPlaybooks();
+  assert(method);
+  const { scope, id, hash } = method;
   const parent = await s.repository.getSession(s.parent);
-  const teamed = await s.repository.updateSession(s.parent, {
-    corralId: saved.record.corralId,
+  const choice = {
+    modelProfile: 'model-a',
+    reasoning: { mode: 'fixed' as const, level: 'high' as const },
+  };
+  const updated = await s.repository.updateSession(s.parent, {
+    choice,
+    playbook: { kind: 'saved', ref: { scope, id, hash } },
     expectedRevision: parent?.revision ?? 0,
   });
-  assert(teamed.ok);
+  assert(updated.ok);
   await s.workspaces.createWorktree(s.parent);
   const open = async (from: string, commandId: string) =>
     (
@@ -954,10 +881,16 @@ it('opens a sub-session of a sub-session, which merges into the middle one and k
       }
     ).sessionId;
   const middle = await open(s.parent, 'open_7');
+  expect(await s.repository.getSession(middle)).toMatchObject({
+    parentSessionId: s.parent,
+    choice,
+    playbook: null,
+  });
   const leaf = await open(middle, 'open_8');
   expect(await s.repository.getSession(leaf)).toMatchObject({
     parentSessionId: middle,
-    corralId: saved.record.corralId,
+    choice,
+    playbook: null,
   });
   expect(await (await s.parentMerge(leaf)).json()).toMatchObject({
     parentSessionId: middle,
@@ -968,8 +901,8 @@ it('opens a sub-session of a sub-session, which merges into the middle one and k
   expect(git(s.copy(leaf), 'rev-parse', 'HEAD')).toBe(git(s.copy(middle), 'rev-parse', 'HEAD'));
 });
 
-// docs/specs/features/fork-and-breakpoints.md, 그때 파일로 포크, over HTTP with a git Paddock.
-describe('fork with the files from then', () => {
+describe('request branches', () => {
+  const brief = 'Update the notes for the login fix.';
   async function forkSetup() {
     let copy = (_sessionId: string) => '';
     let root = '';
@@ -980,17 +913,11 @@ describe('fork with the files from then', () => {
         const folder =
           input.sessionId && existsSync(join(root, 'copies')) ? copy(input.sessionId) : '';
         if (!writing || !folder || !existsSync(folder)) return;
-        if (input.nodeId === 'a') writeFileSync(join(folder, 'notes.md'), 'from a\n');
-        if (input.nodeId === 'b') writeFileSync(join(folder, 'notes.md'), 'b changed it\n');
+        writeFileSync(join(folder, 'notes.md'), 'updated notes\n');
       },
     });
     copy = s.copy;
     root = s.root;
-    const definition = linearCorral(['a', 'b'], 'ab');
-    for (const role of definition.roles)
-      role.allowedWorkTools = ['write_artifact', 'list_files', 'read_file', 'write_file'];
-    const saved = await s.repository.save({ definition, expectedDefinitionRevision: null });
-    assert(saved.ok);
     const transport = new InProcessTransport(s.server.coordinator);
     const post = async (body: object) => {
       const response = await s.call(`${s.server.url}/api/v1/runs`, {
@@ -998,8 +925,8 @@ describe('fork with the files from then', () => {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           schemaVersion: '0.1',
-          corralId: saved.record.corralId,
-          definitionRevision: saved.record.definitionRevision,
+          brief,
+          choice: { modelProfile: 'model-a' },
           mode: 'mock',
           ...body,
         }),
@@ -1024,11 +951,6 @@ describe('fork with the files from then', () => {
       expect(done.status).toBe('succeeded');
       return done;
     };
-    const forkBody = (commandId: string, runId: string, sessionId = s.parent) => ({
-      commandId,
-      sessionId,
-      forkFrom: { runId, nodeId: 'b', files: 'step_start', title: '실행 #1 · b에서 다시' },
-    });
     const children = async () =>
       (await s.repository.listSessions('default')).filter((x) => x.parentSessionId === s.parent);
     return {
@@ -1037,308 +959,19 @@ describe('fork with the files from then', () => {
       post,
       finished,
       runIn,
-      forkBody,
       children,
       stopWriting: () => {
         writing = false;
       },
     };
   }
-
-  it('forks Build and Break at round two with its tracked tree and the first breaker result', async () => {
-    const reads: { sessionId: string; round: number; file: string; carry: string[] }[] = [];
-    const s = await setup({
-      turns: 1,
-      review: () => 'revise',
-      reply: (_turn, input) => `${input.nodeId} from ${input.sessionId} round ${input.round}`,
-      beforeReply: async (_turn, input) => {
-        if (input.nodeId !== 'build' || !input.sessionId || !input.round) return;
-        const path = join(s.copy(input.sessionId), 'a.txt');
-        reads.push({
-          sessionId: input.sessionId,
-          round: input.round,
-          file: readFileSync(path, 'utf8'),
-          carry: input.inputs
-            .filter((i) => i.kind === 'previous_iteration_output')
-            .map((i) => i.text),
-        });
-        writeFileSync(path, `${input.sessionId} round ${input.round}`);
-      },
-    });
-    const definition = teamTemplate('build-and-break', 'rounds', {
-      name: 'Build and break',
-      brief: 'Update a.txt',
-      criteria: ['Check its text'],
-      roles: {
-        build: { name: 'Builder', duty: 'Edit' },
-        break: { name: 'Checker', duty: 'Inspect' },
-        judge: { name: 'Judge', duty: 'Review' },
-      },
-      labels: {
-        loop: 'Loop',
-        decision: 'Review',
-        verifyLoop: 'Verify',
-        verifyDecision: 'Check',
-        join: 'Join',
-        output: 'Output',
-      },
-    });
-    const saved = await s.repository.save({ definition, expectedDefinitionRevision: null });
-    assert(saved.ok);
-    await s.workspaces.createWorktree(s.parent);
-    const source = {
-      schemaVersion: '0.1' as const,
-      mode: 'mock' as const,
-      sessionId: s.parent,
-      corralId: saved.record.corralId,
-      definitionRevision: saved.record.definitionRevision,
-      commandId: 'source',
-    };
-    const transport = new InProcessTransport(s.server.coordinator);
-    const ended = (id: string) =>
-      waitForProjection(transport, id, (p) => ['succeeded', 'failed'].includes(p.status));
-    const client = new HttpSseTransport({ baseUrl: s.server.url, fetch: s.call });
-    const created = await client.startRun(source);
-    assert(created.runId);
-    const origin = await ended(created.runId);
-    expect(origin.status).toBe('succeeded');
-    const fork = {
-      ...source,
-      commandId: 'fork_two',
-      forkFrom: {
-        runId: origin.runId,
-        nodeId: 'review_loop',
-        round: 2,
-        files: 'step_start' as const,
-        title: 'Round two',
-      },
-    };
-    const second = Object.values(origin.iterations).find((i) => i.no === 2);
-    assert(second?.start?.files?.tree);
-    const first = Object.values(origin.iterations).find((i) => i.no === 1);
-    assert(first);
-    const breaker = loopRoundEvidence(origin, first.iterationId).find(
-      (submission) => submission.nodeId === 'break',
-    );
-    expect(
-      second.start.inputs.find((input) => input.sourceNodeId === 'break')?.artifactVersionIds,
-    ).toEqual([breaker?.artifactVersionId]);
-    const evidence = loopRoundEvidence(origin, second.iterationId);
-    expect(evidence).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ nodeId: 'break', artifactVersionId: expect.any(String) }),
-        expect.objectContaining({
-          nodeId: 'judge',
-          review: expect.objectContaining({ verdict: 'revise' }),
-        }),
-      ]),
-    );
-    expect(await s.workspaces.stepStartForkPreview(fork)).toMatchObject({ eligible: true });
-    const result = await client.startRun(fork);
-    expect(result.receipt.error).toBeUndefined();
-    assert(result.runId && result.sessionId);
-    const branch = await ended(result.runId);
-    expect(branch.status).toBe('succeeded');
-    expect(branch.forkedFrom?.round).toBe(2);
-    const attempts = reads.filter((r) => r.sessionId === result.sessionId);
-    expect(attempts.map((r) => r.round)).toEqual([2, 3]);
-    expect(attempts[0]).toMatchObject({
-      file: `${s.parent} round 1`,
-      carry: expect.arrayContaining([
-        `build from ${s.parent} round 1`,
-        `break from ${s.parent} round 1`,
-      ]),
-    });
-    expect(attempts[1]?.carry).toContain(`break from ${result.sessionId} round 2`);
-    expect(readFileSync(join(s.copy(s.parent), 'a.txt'), 'utf8')).toBe(`${s.parent} round 3`);
-    expect(readFileSync(join(s.copy(result.sessionId), 'a.txt'), 'utf8')).toBe(
-      `${result.sessionId} round 3`,
-    );
-    const missing = { ...fork, commandId: 'missing', forkFrom: { ...fork.forkFrom, round: 4 } };
-    expect(await s.workspaces.stepStartForkPreview(missing)).toMatchObject({
-      eligible: false,
-      error: { code: 'TARGET_NOT_FOUND', forkReason: 'round_start_missing' },
-    });
-    expect((await client.startRun(missing)).receipt.error?.code).toBe('TARGET_NOT_FOUND');
-    const ref = createHash('sha256').update(second.start.files.checkpointId).digest('hex');
-    git(s.copy(s.parent), 'update-ref', '-d', `refs/corral/${s.parent}/checkpoints/${ref}`);
-    expect(await s.workspaces.stepStartForkPreview(fork)).toMatchObject({
-      eligible: false,
-      error: { code: 'TARGET_NOT_FOUND', forkReason: 'files_unavailable' },
-    });
-    expect(
-      (await client.startRun({ ...fork, commandId: 'missing_tree' })).receipt.error?.code,
-    ).toBe('TARGET_NOT_FOUND');
-    expect(
-      (await s.repository.listSessions('default')).filter((x) => x.parentSessionId === s.parent),
-    ).toHaveLength(1);
-  });
-
-  it('opens a branch conversation with the files the step started with and starts the run there', async () => {
-    const s = await forkSetup();
-    await s.workspaces.createWorktree(s.parent);
-    const origin = await s.runIn(s.parent, 'origin_run');
-    s.stopWriting();
-    const p = s.copy(s.parent);
-    expect(readFileSync(join(p, 'notes.md'), 'utf8')).toBe('b changed it\n');
-    const [bExecution] = origin.nodeExecutions.b ?? [];
-    const start = origin.executions[bExecution ?? '']?.start;
-    expect(start?.files).not.toBeNull();
-    const received = start?.inputs[0]?.artifactVersionIds ?? [];
-    expect(received).toHaveLength(1);
-    const originSeq = s.server.coordinator.findSnapshot(origin.runId)?.projection.lastSeq;
-    const originStatus = git(p, 'status', '--porcelain');
-    const originHead = git(p, 'rev-parse', 'HEAD');
-
-    const forked = await s.post(s.forkBody('fork_1', origin.runId));
-    expect(forked.status, JSON.stringify(forked.body)).toBe(201);
-    const sessionId = forked.body.sessionId ?? '';
-    const runId = forked.body.runId ?? '';
-    expect(sessionId).toMatch(/^session_sub_/);
-    expect(await s.repository.getSession(sessionId)).toMatchObject({
-      parentSessionId: s.parent,
-      title: '실행 #1 · b에서 다시',
-      autoTitle: false,
-    });
-    const c = s.copy(sessionId);
-    expect(readFileSync(join(c, 'notes.md'), 'utf8')).toBe('from a\n');
-    expect(git(c, 'rev-parse', 'HEAD')).toBe(start?.files?.head);
-    expect(git(c, 'symbolic-ref', '--short', 'HEAD')).toMatch(/^corral\//);
-
-    const done = await s.finished(runId);
-    expect(done.status).toBe('succeeded');
-    expect(s.server.coordinator.listRuns().find((r) => r.runId === runId)?.sessionId).toBe(
-      sessionId,
-    );
-    expect(done.nodeExecutions.a).toBeUndefined();
-    expect(done.forkedFrom).toMatchObject({
-      runId: origin.runId,
-      nodeId: 'b',
-      files: { checkpointId: start?.files?.checkpointId, tree: start?.files?.tree },
-    });
-    expect(await attemptGroups(s, sessionId)).toMatchObject([
-      {
-        groupId: `fork:${origin.runId}`,
-        origin: 'fork',
-        relation: 'alternatives',
-        members: [
-          { index: 0, sessionId: s.parent, runId: origin.runId, status: 'started' },
-          { index: 1, sessionId, runId, status: 'started' },
-        ],
-      },
-    ]);
-    const [copy] = done.forkedFrom?.carried[0]?.artifactVersionIds ?? [];
-    expect(copy).not.toBe(received[0]);
-    expect(s.server.coordinator.getArtifactText(runId, copy ?? '')).toBe(
-      s.server.coordinator.getArtifactText(origin.runId, received[0] ?? ''),
-    );
-
-    expect(s.server.coordinator.findSnapshot(origin.runId)?.projection.lastSeq).toBe(originSeq);
-    expect(readFileSync(join(p, 'notes.md'), 'utf8')).toBe('b changed it\n');
-    expect(git(p, 'status', '--porcelain')).toBe(originStatus);
-    expect(git(p, 'rev-parse', 'HEAD')).toBe(originHead);
-  });
-
-  it('a retry after the run did not start resumes the same branch conversation and starts one run', async () => {
-    const s = await forkSetup();
-    await s.workspaces.createWorktree(s.parent);
-    const origin = await s.runIn(s.parent, 'origin_run');
-    const lost = vi.spyOn(s.server.coordinator, 'startRun').mockImplementationOnce(() => {
-      throw new Error('the response was lost');
-    });
-    const first = await s.post(s.forkBody('fork_lost', origin.runId));
-    expect(first.status).toBe(500);
-    lost.mockRestore();
-    expect(await s.children()).toHaveLength(1);
-
-    const retried = await s.post(s.forkBody('fork_lost', origin.runId));
-    expect(retried.status, JSON.stringify(retried.body)).toBe(201);
-    const [child] = await s.children();
-    expect(retried.body.sessionId).toBe(child?.sessionId);
-    const again = await s.post(s.forkBody('fork_lost', origin.runId));
-    expect(again.status).toBe(200);
-    expect(again.body).toMatchObject({ runId: retried.body.runId, sessionId: child?.sessionId });
-    expect(await s.children()).toHaveLength(1);
-    expect(
-      s.server.coordinator.listRuns().filter((r) => r.sessionId === child?.sessionId),
-    ).toHaveLength(1);
-  });
-
-  it('starts no run when the branch copy no longer holds the files from then', async () => {
-    const s = await forkSetup();
-    await s.workspaces.createWorktree(s.parent);
-    const origin = await s.runIn(s.parent, 'origin_run');
-    s.stopWriting();
-    const lost = vi.spyOn(s.server.coordinator, 'startRun').mockImplementationOnce(() => {
-      throw new Error('the response was lost');
-    });
-    expect((await s.post(s.forkBody('fork_changed', origin.runId))).status).toBe(500);
-    lost.mockRestore();
-    const [child] = await s.children();
-    writeFileSync(join(s.copy(child?.sessionId ?? ''), 'notes.md'), 'a setup step rewrote it\n');
-
-    const retried = await s.post(s.forkBody('fork_changed', origin.runId));
-    expect(retried.status, JSON.stringify(retried.body)).toBe(409);
-    expect(retried.body).toMatchObject({
-      runId: null,
-      sessionId: child?.sessionId,
-      receipt: { error: { code: 'REVISION_CONFLICT' } },
-    });
-    expect(
-      s.server.coordinator.listRuns().filter((r) => r.sessionId === child?.sessionId),
-    ).toHaveLength(0);
-  });
-
-  it('a retry that changed the request does not start in the branch conversation the first one opened', async () => {
-    const s = await forkSetup();
-    await s.workspaces.createWorktree(s.parent);
-    const origin = await s.runIn(s.parent, 'origin_run');
-    s.stopWriting();
-    const lost = vi.spyOn(s.server.coordinator, 'startRun').mockImplementationOnce(() => {
-      throw new Error('the response was lost');
-    });
-    expect((await s.post(s.forkBody('fork_edited', origin.runId))).status).toBe(500);
-    lost.mockRestore();
-
-    const changed = await s.post({ ...s.forkBody('fork_edited', origin.runId), mode: 'live' });
-    expect(changed.status, JSON.stringify(changed.body)).toBe(409);
-    const [child] = await s.children();
-    expect(
-      s.server.coordinator.listRuns().filter((r) => r.sessionId === child?.sessionId),
-    ).toHaveLength(0);
-    const same = await s.post(s.forkBody('fork_edited', origin.runId));
-    expect(same.status, JSON.stringify(same.body)).toBe(201);
-    expect(same.body.sessionId).toBe(child?.sessionId);
-    expect(await s.children()).toHaveLength(1);
-  });
-
-  it('refuses a run without file records and a record whose ref no longer resolves, creating nothing', async () => {
-    const s = await forkSetup();
-    const bare = await s.runIn(s.parent, 'bare_run');
-    const noRecord = await s.post(s.forkBody('fork_bare', bare.runId));
-    expect(noRecord.status).toBe(404);
-    expect(noRecord.body.receipt.error?.code).toBe('TARGET_NOT_FOUND');
-
-    await s.workspaces.createWorktree(s.parent);
-    const origin = await s.runIn(s.parent, 'origin_run');
-    const [b] = origin.nodeExecutions.b ?? [];
-    const checkpointId = origin.executions[b ?? '']?.start?.files?.checkpointId ?? '';
-    const ref = `refs/corral/${s.parent}/checkpoints/${createHash('sha256').update(checkpointId).digest('hex')}`;
-    git(s.copy(s.parent), 'update-ref', '-d', ref);
-    const pruned = await s.post(s.forkBody('fork_pruned', origin.runId));
-    expect(pruned.status).toBe(404);
-    expect(pruned.body.receipt.error?.code).toBe('TARGET_NOT_FOUND');
-    expect(await s.children()).toEqual([]);
-    expect(s.server.coordinator.listRuns()).toHaveLength(2);
-  });
-
   it('runs a request again in a branch conversation under the original, from the files its run began with', async () => {
     const s = await forkSetup();
     await s.workspaces.createWorktree(s.parent);
     const origin = await s.runIn(s.parent, 'origin_run');
     s.stopWriting();
     const p = s.copy(s.parent);
-    expect(readFileSync(join(p, 'notes.md'), 'utf8')).toBe('b changed it\n');
+    expect(readFileSync(join(p, 'notes.md'), 'utf8')).toBe('updated notes\n');
     const point = { sourceRunId: origin.runId, requestStart: true as const };
     const preview = await s.workspaces.branchPreview(point);
     expect(preview.kind).toBe('checkpoint');
@@ -1355,7 +988,7 @@ describe('fork with the files from then', () => {
     expect(session).toMatchObject({ parentSessionId: s.parent, title: '다시: 로그인 고치기' });
     expect(session?.entries[0]).toMatchObject({
       runId,
-      text: linearCorral(['a', 'b'], 'ab').input.brief,
+      text: brief,
     });
     const c = s.copy(sessionId);
     expect(existsSync(join(c, 'notes.md'))).toBe(false);
@@ -1364,7 +997,7 @@ describe('fork with the files from then', () => {
     const done = await s.finished(runId);
     expect(done.status).toBe('succeeded');
     expect(done.branchedFrom).toMatchObject({ runId: origin.runId, kind: 'checkpoint' });
-    expect(readFileSync(join(p, 'notes.md'), 'utf8')).toBe('b changed it\n');
+    expect(readFileSync(join(p, 'notes.md'), 'utf8')).toBe('updated notes\n');
     expect(sessionId).toMatch(/^session_sub_/);
     writeFileSync(join(c, 'picked.txt'), 'from the rerun\n');
     git(c, 'add', 'picked.txt');
@@ -1540,11 +1173,11 @@ describe('fork with the files from then', () => {
     });
     const sessionId = again.sessionId ?? '';
     expect(await s.repository.getSession(sessionId)).toMatchObject({ parentSessionId: s.parent });
-    expect(readFileSync(join(s.copy(sessionId), 'notes.md'), 'utf8')).toBe('b changed it\n');
+    expect(readFileSync(join(s.copy(sessionId), 'notes.md'), 'utf8')).toBe('updated notes\n');
     const done = await s.finished(again.runId ?? '');
     expect(done.status).toBe('succeeded');
     expect(done.branchedFrom).toMatchObject({ runId: origin.runId, kind: 'context_only' });
-    expect(readFileSync(join(s.copy(s.parent), 'notes.md'), 'utf8')).toBe('b changed it\n');
+    expect(readFileSync(join(s.copy(s.parent), 'notes.md'), 'utf8')).toBe('updated notes\n');
   });
 
   it('runs a request again under a conversation without a Paddock: the branch conversation has none either', async () => {
@@ -1570,38 +1203,6 @@ describe('fork with the files from then', () => {
     });
     expect(await s.children()).toHaveLength(1);
     expect(git(s.original, 'status', '--porcelain')).toBe('');
-  });
-
-  it('keeps the origin bodies while its branch conversation exists and after it is deleted', async () => {
-    const s = await forkSetup();
-    await s.workspaces.createWorktree(s.parent);
-    const origin = await s.runIn(s.parent, 'origin_run');
-    s.stopWriting();
-    const [b] = origin.nodeExecutions.b ?? [];
-    const kept = [
-      ...(origin.executions[b ?? '']?.start?.inputs[0]?.artifactVersionIds ?? []),
-      ...(origin.output?.artifactVersionIds ?? []),
-    ];
-    expect(kept.length).toBe(2);
-    const forked = await s.post(s.forkBody('fork_keep', origin.runId));
-    const sessionId = forked.body.sessionId ?? '';
-    await s.finished(forked.body.runId ?? '');
-    const bodies = () => kept.map((id) => s.server.coordinator.getArtifactText(origin.runId, id));
-
-    await s.runIn(s.parent, 'later_1');
-    expect(bodies().every((text) => typeof text === 'string' && text.length > 0)).toBe(true);
-
-    const preview = await s.repository.deletionPreview(sessionId);
-    assert(preview.workingCopy?.lossConfirmation);
-    await s.repository.deleteSession(sessionId, {
-      expectedRevision: preview.revision,
-      copyGeneration: preview.workingCopy.copyGeneration,
-      lossConfirmation: preview.workingCopy.lossConfirmation,
-    });
-    expect(await s.repository.getSession(sessionId)).toBeNull();
-    expect(bodies().every((text) => typeof text === 'string')).toBe(true);
-    await s.runIn(s.parent, 'later_2');
-    expect(bodies().every((text) => typeof text === 'string' && text.length > 0)).toBe(true);
   });
 });
 
@@ -1646,7 +1247,7 @@ it.each(['valid', 'stale', 'capacity'] as const)(
     });
     await s.workspaces.createWorktree(s.parent);
     writeFileSync(join(s.copy(s.parent), 'private-payroll.md'), 'private fixture');
-    const db = openReadOnlyDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+    const db = openReadOnlyDatabase(join(s.root, 'workspace', '.corral-state', 'corral.db'));
     const store = new SqliteRunStore(db);
     const runCommand = WorkspaceService.prototype.runCommand;
     const spawn = owned.spawnOwnedProcess;
@@ -1685,12 +1286,11 @@ it.each(['valid', 'stale', 'capacity'] as const)(
       return spawn(...args);
     });
     try {
-      const response = await s.post('/runs/auto', {
+      const response = await s.post('/runs', {
         schemaVersion: '0.1',
         commandId: 'command_dispatch',
         sessionId: s.parent,
         brief: 'Inspect the working tree.',
-        team: 'none',
         choice: { modelProfile: 'model-a' },
         mode: 'live',
       });
@@ -1813,17 +1413,16 @@ describe('conversation branch drafts', () => {
       references: RunReference[] = [],
       throughRunId?: string,
     ) => {
-      const definition = linearCorral(['writer']);
-      definition.input.brief = text;
-      const result = s.server.coordinator.startRun({
-        schemaVersion: '0.1',
-        mode: references.some((ref) => ref.kind === 'image_attachment') ? 'live' : 'mock',
-        sessionId,
-        commandId: id,
-        definition,
-        references,
-        ...(throughRunId ? { conversation: { throughRunId } } : {}),
-      });
+      const result = s.server.coordinator.startRun(
+        runRequest({
+          input: { brief: text, criteria: ['Answer the request.'] },
+          mode: references.some((ref) => ref.kind === 'image_attachment') ? 'live' : 'mock',
+          sessionId,
+          commandId: id,
+          references,
+          ...(throughRunId ? { conversation: { throughRunId } } : {}),
+        }),
+      );
       assert(result.runId, result.receipt.error?.message);
       clock.advance(1);
       return result.runId;
@@ -1920,7 +1519,7 @@ describe('conversation branch drafts', () => {
     const old = await s.repository.getSession(s.parent);
     assert(old);
     await s.repository.deleteSession(s.parent, { expectedRevision: old.revision });
-    await s.reopenDraftStorage();
+    await s.restart();
     const branches = new ConversationBranchesApi({ baseUrl: s.server.url, fetch: s.call });
     expect(await branches.read(child)).toEqual(result);
     expect((await s.draft(s.parent, 'edit_here', anchor)).status).toBe(200);
@@ -2038,7 +1637,7 @@ describe('conversation branch drafts', () => {
     const replay = await s.draft(s.parent, 'late_open', anchor);
     expect(replay.status).toBe(404);
     expect((await replay.json()).error.code).toBe('TARGET_NOT_FOUND');
-    const db = openReadOnlyDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+    const db = openReadOnlyDatabase(join(s.root, 'workspace', '.corral-state', 'corral.db'));
     try {
       const record = db
         .prepare('SELECT * FROM conversation_branch_drafts WHERE command_id=?')
@@ -2085,13 +1684,9 @@ describe('conversation branch drafts', () => {
         status: 404,
         body: { error: { code: 'TARGET_NOT_FOUND' } },
       });
-      const premature = s.server.coordinator.startRun({
-        schemaVersion: '0.1',
-        commandId: 'too_early',
-        mode: 'mock',
-        sessionId: childId,
-        definition: linearCorral(['writer']),
-      });
+      const premature = s.server.coordinator.startRun(
+        runRequest({ commandId: 'too_early', sessionId: childId }),
+      );
       expect(premature.receipt.error?.code).toBe('RUN_ALREADY_ACTIVE');
       const changed = await s.draft(s.parent, commandId, {
         kind: 'answer',
@@ -2151,12 +1746,11 @@ describe('conversation branch drafts', () => {
     const s = await fixture(hold);
     try {
       await s.workspaces.createWorktree(s.parent);
-      const started = await s.post('/runs/auto', {
+      const started = await s.post('/runs', {
         schemaVersion: '0.1',
         sessionId: s.parent,
         commandId: 'waiting',
         brief: 'Hold',
-        team: 'none',
         choice: { modelProfile: 'model-a' },
         mode: 'mock',
       });
@@ -2260,16 +1854,16 @@ describe('conversation branch drafts', () => {
       const folder = join(s.root, 'workspace');
       git(folder, 'init', '-q');
       writeFileSync(join(folder, 'project.txt'), 'Committed project file');
-      const tracked = join(folder, '.corral', 'tracked-fixture');
+      const tracked = join(folder, '.corral-state', 'tracked-fixture');
       writeFileSync(tracked, 'old tracked fixture');
-      git(folder, 'add', '-f', 'project.txt', '.corral/tracked-fixture');
+      git(folder, 'add', '-f', 'project.txt', '.corral-state/tracked-fixture');
       git(folder, 'commit', '-qm', 'project');
       expect(
         (await s.call(s.server.url + '/api/v1/projects/default/workspace', { method: 'DELETE' }))
           .ok,
       ).toBe(true);
       await s.workspaces.bind('default', folder);
-      const marker = join(folder, '.corral', 'private-fixture');
+      const marker = join(folder, '.corral-state', 'private-fixture');
       writeFileSync(marker, 'private marker unique to the capture test');
       writeFileSync(join(folder, 'eligible.txt'), 'new project file');
       const hash = git(folder, 'hash-object', marker);
@@ -2332,12 +1926,11 @@ describe('conversation branch drafts', () => {
         text: 'premature edit',
       });
       expect([edit.status, (await edit.json()).error?.code]).toEqual([404, 'TARGET_NOT_FOUND']);
-      const start = await s.post('/runs/auto', {
+      const start = await s.post('/runs', {
         schemaVersion: '0.1',
         commandId: 'premature_start',
         sessionId: child,
         brief: 'Premature work',
-        team: 'none',
         mode: 'mock',
         choice: { modelProfile: 'model-a' },
       });
@@ -2356,7 +1949,7 @@ describe('conversation branch drafts', () => {
     expect(readFileSync(separateFile, 'utf8')).toBe('files saved outside draft preparation');
     renameSync(separateFile, join(s.root, 'separate.txt'));
     writeFileSync(join(s.original, 'a.txt'), 'parent edited after opening');
-    const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+    const db = openDatabase(join(s.root, 'workspace', '.corral-state', 'corral.db'));
     try {
       db.exec(`CREATE TRIGGER stop_before_publication BEFORE UPDATE OF ready ON conversation_branch_drafts
         WHEN NEW.ready=1 BEGIN SELECT RAISE(ABORT, 'interrupted publication'); END`);
@@ -2398,12 +1991,11 @@ describe('conversation branch drafts', () => {
     async (mode) => {
       const s = await fixture();
       if (mode === 'copy') await s.workspaces.createWorktree(s.parent);
-      const initial = await s.post('/runs/auto', {
+      const initial = await s.post('/runs', {
         schemaVersion: '0.1',
         sessionId: s.parent,
         commandId: 'writer_anchor',
         brief: 'Settled before a different writer',
-        team: 'none',
         choice: { modelProfile: 'model-a' },
         mode: 'mock',
       });
@@ -2411,7 +2003,7 @@ describe('conversation branch drafts', () => {
       const run = (await initial.json()).runId;
       const answer = await s.finish(run);
       const anchor = { kind: 'answer', runId: run, artifactVersionId: answer };
-      const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+      const db = openDatabase(join(s.root, 'workspace', '.corral-state', 'corral.db'));
       const access = new WorkspaceAccessStore(db);
       const owner = { kind: 'user' as const, id: 'later_service' };
       const path = mode === 'direct' ? s.original : s.copy(s.parent);
@@ -2461,7 +2053,7 @@ describe('conversation branch drafts', () => {
     const s = await fixture();
     const run = s.start('observed_anchor', s.parent, 'Original');
     await s.finish(run);
-    const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+    const db = openDatabase(join(s.root, 'workspace', '.corral-state', 'corral.db'));
     const access = new WorkspaceAccessStore(db);
     const writer = { kind: 'user' as const, id: 'arriving_during_capture' };
     const entered = new Gate(),

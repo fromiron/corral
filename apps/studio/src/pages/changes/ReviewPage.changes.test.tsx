@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+
 import { ApiError, type ReviewCommentView, type WorkspaceBindingView } from '@corral/client';
 import type { GitComparisonInput, GitComparisonView, TextAttachment } from '@corral/contracts';
 import type { RunSummary, WorkSession } from '@corral/core';
@@ -7,6 +8,7 @@ import { Button } from '@corral/react/components';
 import { act, type ReactNode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { AttachmentCapture } from '../../workbench/context/bridge.ts';
 import type { ReviewSearch } from '../../workbench/panels/routes.ts';
@@ -118,8 +120,7 @@ const from = 'f'.repeat(40),
 const session: WorkSession = {
   sessionId: 'session_changes',
   projectId: 'project',
-  corralId: null,
-  auto: null,
+  choice: null,
   title: 'Changes',
   objective: '',
   pinned: false,
@@ -162,7 +163,8 @@ function reviewWidth(width: number) {
 const run = (runId: string, startedAt: string): RunSummary => ({
   runId,
   status: 'succeeded',
-  corralId: 'team',
+  requestId: runId,
+  round: 1,
   projectId: 'project',
   sessionId: session.sessionId,
   startedAt,
@@ -378,7 +380,13 @@ async function mount({
     await act(async () => root.unmount());
     container.remove();
   });
-  await act(async () => root.render(<Embedded />));
+  await act(async () =>
+    root.render(
+      <IntlProvider locale="en">
+        <Embedded />
+      </IntlProvider>,
+    ),
+  );
   await act(async () => {});
   const fileButton = (path: string) =>
     [...container.querySelectorAll<HTMLButtonElement>('nav button')].find((button) =>
@@ -1161,13 +1169,17 @@ it('marks a sent comment whose quoted range changed in the current comparison', 
   });
   await act(async () =>
     root.render(
-      <CommentsPanel
-        session={session}
-        runs={[]}
-        comments={[earlier('comment_moved', '# Setup'), earlier('comment_same', '# Title')]}
-        current={{ from, to, unavailable: null, files: [] }}
-        onChange={async () => {}}
-      />,
+      <IntlProvider locale="en">
+        {
+          <CommentsPanel
+            session={session}
+            runs={[]}
+            comments={[earlier('comment_moved', '# Setup'), earlier('comment_same', '# Title')]}
+            current={{ from, to, unavailable: null, files: [] }}
+            onChange={async () => {}}
+          />
+        }
+      </IntlProvider>,
     ),
   );
   await act(async () => {});

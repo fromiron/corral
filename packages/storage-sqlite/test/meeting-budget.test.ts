@@ -29,7 +29,6 @@ async function workspace() {
   const db = connect();
   const repo = new SqliteCorralRepository(db, {
     clock: new FakeClock(),
-    newCorralId: () => 'corral_test',
   });
   const created = await repo.createSession({ projectId: 'default', title: 'Policy' });
   if (!created.ok) throw new Error(created.message);

@@ -1,12 +1,16 @@
 import {
   type CompareReturnEnvelope,
   type ComparisonExternalAgent,
-  type CorralDefinition,
   type RunResultBundle,
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
-import type { RunSummary, RuntimeSnapshot } from '@corral/core';
-import { checkLinesOf, comparisonSlots, externalAttemptModel } from '@corral/react';
+import type { RunSnapshot, RunSummary, RuntimeSnapshot } from '@corral/core';
+import {
+  checkLinesOf,
+  comparisonSlots,
+  externalAttemptModel,
+  usePlaybookName,
+} from '@corral/react';
 import {
   Button,
   type ComparedRun,
@@ -26,11 +30,11 @@ import { comparisonRunIds } from '../../compareEntry.ts';
 import { useModelPrices } from '../../prices.ts';
 import { compareRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
+import { AttemptRounds, latestAttempts, updatingAttempts } from '../../workbench/AttemptRounds.tsx';
 import { attemptMemberModel } from '../../workbench/attemptMemberModel.ts';
 import { ComparedContinuation } from '../../workbench/ComparedContinuation.tsx';
-import { DefinitionProposals } from '../../workbench/HarnessActions.tsx';
-import { changedInstructions, parentRunOf } from '../../workbench/harnessProposal.ts';
 import { type ReviewSearch, reviewSessionSearch } from '../../workbench/panels/routes.ts';
+import { useReading } from '../../workbench/reading.ts';
 import { runIdentity } from '../../workbench/runIdentity.ts';
 import {
   comparedView,
@@ -75,41 +79,18 @@ function modelsOf(run: Compared, profiles: ProfileInfo[] | null): string {
 }
 
 function externalModelOf(
-  definition: CorralDefinition | null,
+  snapshot: RunSnapshot | null,
   selected: ComparisonExternalAgent | undefined,
 ) {
-  const models = definition?.roles.map(({ externalAgentId: agentId, externalAgentConfig }) =>
-    agentId
-      ? {
-          ...(selected?.agentId === agentId ? selected : {}),
-          agentId,
-          modelId: externalAgentConfig?.model.value ?? null,
-        }
-      : null,
-  );
-  if (models?.length && models.every((choice) => choice !== null))
-    return externalAttemptModel(models);
-}
-
-function CompareProposals({ runs }: { runs: readonly [Compared, Compared] }) {
-  const [first, second] = runs;
-  const derived =
-    parentRunOf(second.projection) === first.projection.runId
-      ? second
-      : parentRunOf(first.projection) === second.projection.runId
-        ? first
-        : null;
-  if (!derived?.sessionId) return null;
-  const original = derived === second ? first : second;
-  const definition = derived.definition ?? null;
-  return (
-    <DefinitionProposals
-      sessionId={derived.sessionId}
-      runId={derived.projection.runId}
-      roles={changedInstructions(original.definition ?? null, definition)}
-      definition={definition}
-    />
-  );
+  const agentId = snapshot?.main.externalAgentId;
+  if (!agentId) return;
+  return externalAttemptModel([
+    {
+      ...(selected?.agentId === agentId ? selected : {}),
+      agentId,
+      modelId: snapshot.main.externalAgentConfig?.model.value ?? null,
+    },
+  ]);
 }
 
 /** `/compare?runs=`: runs side by side. Reads only; nothing is started. */
@@ -117,9 +98,28 @@ export function ComparePage() {
   const t = useTranslations('Compare');
   const resultText = useTranslations('RunResult');
   const identityText = useTranslations('RunIdentity');
+  const playbookName = usePlaybookName();
   const search = compareRoute.useSearch();
   const navigate = compareRoute.useNavigate();
-  const { group, projectId } = compareRoute.useLoaderData();
+  const { transport, repository, workspaces } = useServices();
+  const { group: opened, projectId } = compareRoute.useLoaderData();
+  const owner = search.session ?? opened?.members[0]?.sessionId;
+  const watch = !!opened && !!owner && updatingAttempts(opened);
+  const current = useReading(
+    `${owner}/${opened?.groupId}`,
+    String(watch),
+    async () => {
+      if (!watch || !owner || !workspaces?.attemptGroups) return opened;
+      return (
+        (await workspaces.attemptGroups(owner)).find((item) => item.groupId === opened?.groupId) ??
+        null
+      );
+    },
+    watch ? updatingAttempts : undefined,
+    opened,
+  );
+  const active = watch ? current.value : opened;
+  const group = active ? latestAttempts(active) : null;
   const groupMissing =
     (search.group !== undefined || (search.session !== undefined && !search.runs)) && !group;
   const ids = group
@@ -135,7 +135,6 @@ export function ComparePage() {
     setPreferences({ for: viewKey, view: comparedView(search.compare) });
   const ts = useTranslations('ReviewScope');
   const ta = useTranslations('Attempts');
-  const { transport, repository, workspaces } = useServices();
   const prices = useModelPrices();
   const profiles = useModelProfiles();
   const [read, setRead] = useState<Read>({ state: 'loading' });
@@ -171,19 +170,21 @@ export function ComparePage() {
       const { runId } = projection;
       const outputId = projection.output?.artifactVersionIds[0];
       const released = !!outputId && projection.artifacts[outputId]?.bodyAvailable === false;
-      const [output, definition, all] = await Promise.all([
+      const [output, snapshot, all] = await Promise.all([
         outputId && !released
           ? transport.getArtifactText(runId, outputId)
           : released && transport.getConversationTurn
             ? transport.getConversationTurn(runId).then((turn) => turn?.answer ?? null)
             : Promise.resolve(null),
-        transport.getRunDefinition(runId),
+        transport.getRunSnapshot(runId),
         list(),
       ]);
       const summary = all.find((item) => item.runId === runId) ?? {
         runId,
         status: projection.status,
-        corralId: projection.corralId ?? '',
+        requestId: projection.requestId ?? snapshot?.requestId ?? runId,
+        round: projection.round,
+        ...(projection.playbook ? { playbook: projection.playbook } : {}),
         startedAt: projection.startedAt ?? '',
         sessionId: null,
         projectId: null,
@@ -196,14 +197,21 @@ export function ComparePage() {
             : { evidence: evidenceOf(null, []) }
           : {},
       ]);
-      const identity = runIdentity(summary, all, session ? [session] : [], definition);
+      const identity = runIdentity(
+        summary,
+        all,
+        session ? [session] : [],
+        snapshot,
+        true,
+        playbookName,
+      );
       const inConversation = identity.sessionName !== null;
       return {
         projection,
         output,
         released: released && output === null,
-        definition,
-        externalModel: externalModelOf(definition, session?.comparisonOrigin?.externalAgent),
+        snapshot,
+        externalModel: externalModelOf(snapshot, session?.comparisonOrigin?.externalAgent),
         ...left,
         sessionId: summary.sessionId,
         projectId: summary.projectId ?? null,
@@ -211,7 +219,7 @@ export function ComparePage() {
           ? session?.entries
               .find((entry) => entry.runId === runId && entry.intent !== 'steer')
               ?.text.trim() ||
-            definition?.input.brief.trim() ||
+            snapshot?.input.brief.trim() ||
             null
           : null,
         name: inConversation
@@ -268,7 +276,7 @@ export function ComparePage() {
       retry.current = undefined;
       for (const watcher of watchers) watcher.dispose();
     };
-  }, [asked, incomplete, transport, repository, workspaces, identityText]);
+  }, [asked, incomplete, transport, repository, workspaces, identityText, playbookName]);
   const readOf = (run: ComparedRun) =>
     read.state === 'ready'
       ? (read.runs.find((item) => item.projection.runId === run.projection.runId) ?? null)
@@ -418,6 +426,8 @@ export function ComparePage() {
               return {
                 id: member.runId ?? `not-started:${member.index}`,
                 runId: member.runId,
+                phase: member.phase,
+                rounds: <AttemptRounds member={member} />,
                 model: model?.name ?? null,
                 modelKey: model?.key ?? null,
                 error: member.error?.message ?? null,
@@ -521,9 +531,6 @@ export function ComparePage() {
               );
             }}
           />
-          {read.runs[0] && read.runs[1] && read.runs.length === 2 ? (
-            <CompareProposals runs={[read.runs[0], read.runs[1]]} />
-          ) : null}
         </>
       ) : (
         <ThinkingIndicator labels={{ status: t('loading'), words: [t('loading')] }} />

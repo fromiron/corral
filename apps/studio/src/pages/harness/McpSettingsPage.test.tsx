@@ -102,15 +102,6 @@ const api = {
   mcpHistory: vi.fn(async () => []),
   mcpUsages: vi.fn(async () => []),
 };
-const roleRepository = {
-  list: vi.fn(async () => [] as { projectId: string; corralId: string; name: string }[]),
-  get: vi.fn(async (id: string) => ({
-    projectId: 'p1',
-    corralId: id,
-    name: 'Research team',
-    definition: { roles: [{ id: 'writer', name: 'Writer' }] },
-  })),
-};
 vi.mock('../../services.tsx', () => ({
   useServices: () => ({
     harnesses: api,
@@ -120,8 +111,6 @@ vi.mock('../../services.tsx', () => ({
       listSessions: async () => [
         { sessionId: 's1', projectId: 'p1', title: 'Direct conversation' },
       ],
-      list: roleRepository.list,
-      get: roleRepository.get,
       getSession: async () => ({ projectId: 'p1', sessionId: 's1' }),
     },
   }),
@@ -173,7 +162,6 @@ beforeEach(() => {
 afterEach(() => {
   for (const dispose of cleanup.splice(0)) act(dispose);
   vi.unstubAllGlobals();
-  roleRepository.list.mockResolvedValue([]);
   navigation.item = undefined;
   navigation.returnTo = '/sessions/s1';
   api.mcpAddReceipts.mockResolvedValue({ receipts: [] });
@@ -336,11 +324,7 @@ it('tests a saved server with invalid launch content again in place, with no rev
   expect(view.textContent).toContain('Ready for the next run');
 });
 
-it('sends a named server and qualified project role, with the strict policy change beside the role before Add', async () => {
-  roleRepository.list.mockResolvedValue([
-    { projectId: 'p1', corralId: 'team-a', name: 'Research team' },
-    { projectId: 'other', corralId: 'team-b', name: 'Other project' },
-  ]);
+it('shows the policy change for the assistant before adding a named server', async () => {
   const view = await open();
   await act(async () => adds(view)[0]?.click());
   await enter(
@@ -348,29 +332,21 @@ it('sends a named server and qualified project role, with the strict policy chan
     JSON.stringify({ mcpServers: { Docs: { command: 'docs-mcp', args: ['--local', 'a b'] } } }),
   );
   const d = document.querySelector<HTMLElement>('[role=dialog]')!;
-  const box = (name: string) =>
-    d.querySelector<HTMLElement>(`[role="group"] [role="checkbox"][aria-label="${name}"]`);
-  expect(box('Research team · Writer')?.getAttribute('aria-checked')).toBe('false');
-  await act(async () => box('Research team · Writer')?.click());
-  const row = box('Research team · Writer');
+  const row = d.querySelector('[role="switch"]');
+  expect(document.getElementById(row?.getAttribute('aria-labelledby') ?? '')?.textContent).toBe(
+    messages.CliImport.role.assistant,
+  );
   expect(row?.getAttribute('aria-checked')).toBe('true');
   expect(
     document.getElementById(row?.getAttribute('aria-describedby') ?? '')?.textContent,
   ).toContain(messages.Harness.strict + ' → ' + messages.Harness['trusted-native']);
-  expect(d.textContent).not.toContain('Other project');
   await pressNamed('Add', d);
   expect(api.addProjectMcp.mock.calls[0]?.[1]).toMatchObject({
     draft: { name: 'Docs', argv: ['docs-mcp', '--local', 'a b'] },
-    roles: [
-      { target, allowTrustedNative: true },
-      {
-        target: { kind: 'team_role', corralId: 'team-a', roleId: 'writer' },
-        allowTrustedNative: true,
-      },
-    ],
+    roles: [{ target, allowTrustedNative: true }],
   });
 });
-it('saves with zero roles and requires a new submit when a preview revision conflicts', async () => {
+it('saves without assigning the server to the assistant and requires a new submit when a preview revision conflicts', async () => {
   const view = await open();
   await act(async () => adds(view)[0]?.click());
   await enter(
@@ -378,8 +354,10 @@ it('saves with zero roles and requires a new submit when a preview revision conf
     'https://docs.example/mcp',
   );
   const d = document.querySelector<HTMLElement>('[role=dialog]')!;
-  const selected = d.querySelector<HTMLElement>('[role="checkbox"][aria-checked="true"]');
-  expect(selected?.getAttribute('aria-label')).toBe(messages.CliImport.role.assistant);
+  const selected = d.querySelector<HTMLElement>('[role="switch"][aria-checked="true"]');
+  expect(
+    document.getElementById(selected?.getAttribute('aria-labelledby') ?? '')?.textContent,
+  ).toBe(messages.CliImport.role.assistant);
   await act(async () => selected?.click());
   api.addProjectMcp.mockRejectedValueOnce(new ApiError(409, 'REVISION_CONFLICT', 'moved'));
   await pressNamed('Save only', d);

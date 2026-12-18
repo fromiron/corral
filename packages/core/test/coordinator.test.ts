@@ -4,14 +4,13 @@ import {
   type DeliveredDirective,
   type RequestPermit,
   RunEvent,
-  type StartRunRequest,
   type SteerCommand,
 } from '@corral/contracts';
 import {
   defaultReply,
   FakeClock,
   Gate,
-  linearCorral,
+  runRequest,
   ScriptedAgentAdapter,
   SequentialIdFactory,
 } from '@corral/testkit';
@@ -44,13 +43,6 @@ function setup(options: { turns?: number; gates?: Gate[] } = {}) {
   return new InProcessTransport(coordinator);
 }
 
-const startRequest = (agentIds: string[], commandId = 'cmd_start'): StartRunRequest => ({
-  schemaVersion: '0.1',
-  commandId,
-  definition: linearCorral(agentIds),
-  mode: 'mock',
-});
-
 const steer = (runId: string, executionId: string, commandId = 'cmd_steer'): SteerCommand => ({
   schemaVersion: '0.1',
   commandId,
@@ -64,7 +56,8 @@ const steer = (runId: string, executionId: string, commandId = 'cmd_steer'): Ste
 });
 
 const settled = (p: RunProjection) => ['succeeded', 'failed', 'cancelled'].includes(p.status);
-const executionOf = (p: RunProjection, nodeId: string) => p.nodeExecutions[nodeId]?.[0];
+const mainExecution = (p: RunProjection) =>
+  Object.values(p.executions).find((e) => e.purpose === 'main')?.executionId;
 
 async function collectEvents(transport: InProcessTransport, runId: string): Promise<RunEvent[]> {
   const events: RunEvent[] = [];
@@ -75,86 +68,37 @@ async function collectEvents(transport: InProcessTransport, runId: string): Prom
   return events;
 }
 
-describe('Coordinator: linear mock run', () => {
-  it.each([true, false])(
-    'collects only submitted versions when an alternate producer did not run (keep writer: %s)',
-    async (keepWriter) => {
-      const definition = linearCorral(['writer', 'recovery']);
-      const output = definition.nodes.find((node) => node.type === 'output');
-      if (!output || !definition.controlEdges[0]) throw new Error('linear team');
-      definition.controlEdges[0].sourcePort = 'error';
-      definition.controlEdges.push({
-        id: 'normal',
-        source: 'writer',
-        sourcePort: 'out',
-        target: output.id,
-        targetPort: 'in',
-      });
-      if (keepWriter)
-        output.inputBindings.push({
-          kind: 'task_output',
-          name: 'original',
-          sourceNodeId: 'writer',
-        });
-      const transport = setup();
-      const { runId, receipt } = await transport.startRun({
-        schemaVersion: '0.1',
-        commandId: 'cmd_output',
-        mode: 'mock',
-        definition,
-      });
-      expect(receipt.status).toBe('applied');
-      if (!runId) throw new Error('missing run');
-      const events = await collectEvents(transport, runId);
-      const final = await waitForProjection(transport, runId, settled);
-      expect(final.nodeExecutions.recovery).toBeUndefined();
-      const finalized = events.find((event) => event.type === 'output.finalized');
-      if (keepWriter) {
-        expect(final.status).toBe('succeeded');
-        const versions = final.output?.artifactVersionIds ?? [];
-        expect(versions).toHaveLength(1);
-        expect(finalized?.payload.artifactVersionIds).toEqual(versions);
-        expect(final.artifacts[versions[0] ?? '']?.authorExecutionId).toBe(
-          final.nodeExecutions.writer?.[0],
-        );
-      } else {
-        expect(final.status).toBe('failed');
-        expect(final.output).toBeNull();
-        expect(finalized).toBeUndefined();
-      }
-    },
-  );
-
-  it('runs agents in edge order and finalizes the last submitted version', async () => {
+describe('Coordinator: main execution', () => {
+  it('publishes exactly the main agent’s submitted version after a completed response', async () => {
     const transport = setup();
-    const { runId, receipt } = await transport.startRun(startRequest(['research', 'writer']));
+    const { runId, receipt } = await transport.startRun(runRequest());
     expect(receipt.status).toBe('applied');
-    if (!runId) throw new Error('no run');
-    const events = await collectEvents(transport, runId);
-    const final = await waitForProjection(transport, runId, settled);
-
+    const events = await collectEvents(transport, runId!);
+    const final = await waitForProjection(transport, runId!, settled);
     expect(final.status).toBe('succeeded');
-    const created = events
-      .filter((e) => e.type === 'execution.created')
-      .map((e) => e.payload.nodeId);
-    expect(created).toEqual(['research', 'writer']);
-
-    const writer = final.tasks[final.executions[executionOf(final, 'writer') ?? '']?.taskId ?? ''];
-    expect(final.output?.artifactVersionIds).toEqual(writer?.submittedArtifactVersionIds);
-
-    const researchVersion =
-      final.tasks[final.executions[executionOf(final, 'research') ?? '']?.taskId ?? '']
-        ?.submittedArtifactVersionIds[0];
-    const writerText = await transport.getArtifactText(
-      runId,
-      final.output?.artifactVersionIds[0] ?? '',
+    expect(
+      events.filter((e) => e.type === 'execution.created').map((e) => e.payload.purpose),
+    ).toEqual(['main']);
+    const versions = final.output?.artifactVersionIds ?? [];
+    expect(versions).toHaveLength(1);
+    expect(
+      events.filter((e) => e.type === 'output.finalized').map((e) => e.payload.artifactVersionIds),
+    ).toEqual([versions]);
+    const execution = final.executions[mainExecution(final)!]!;
+    expect(final.tasks[execution.taskId]?.submittedArtifactVersionIds).toEqual(versions);
+    expect(final.artifacts[versions[0]!]).toMatchObject({
+      authorExecutionId: execution.executionId,
+      modelCallId: execution.modelCallIds.at(-1),
+      submitted: true,
+    });
+    expect(await transport.getArtifactText(runId!, versions[0]!)).toContain(
+      'Assistant (main) turn 1',
     );
-    expect(writerText).toContain(`previous@${researchVersion}`);
   });
 
   it('emits schema-valid events with contiguous sequence numbers', async () => {
     const transport = setup();
-    const { runId } = await transport.startRun(startRequest(['research']));
+    const { runId } = await transport.startRun(runRequest());
     const events = await collectEvents(transport, runId ?? '');
     expect(events.length).toBeGreaterThan(10);
     expect(events.map((e) => e.runSeq)).toEqual(events.map((_, i) => i + 1));
@@ -163,7 +107,7 @@ describe('Coordinator: linear mock run', () => {
 
   it('replaying the event log rebuilds the same projection', async () => {
     const transport = setup();
-    const { runId } = await transport.startRun(startRequest(['research', 'writer']));
+    const { runId } = await transport.startRun(runRequest());
     const events = await collectEvents(transport, runId ?? '');
     const { projection } = await transport.getSnapshot(runId ?? '');
     const replayed = events.reduce(applyEvent, emptyProjection(runId ?? ''));
@@ -174,7 +118,7 @@ describe('Coordinator: linear mock run', () => {
   it('a subscriber starting from a snapshot sees each later event once, in order', async () => {
     const gate = new Gate();
     const transport = setup({ gates: [gate] });
-    const { runId } = await transport.startRun(startRequest(['research', 'writer']));
+    const { runId } = await transport.startRun(runRequest());
     const id = runId ?? '';
     await waitForProjection(transport, id, (p) => p.lastSeq > 0);
     const snapshot = await transport.getSnapshot(id);
@@ -195,50 +139,66 @@ describe('Coordinator: linear mock run', () => {
     expect(seen).toEqual(expected);
   });
 
-  it('rejects a definition the runner cannot execute, without creating a run', async () => {
+  it('rejects an invalid agent configuration without creating a run', async () => {
     const transport = setup();
-    const request = startRequest(['research']);
-    request.definition.entryNodeId = 'output';
+    const request = runRequest();
+    request.main.prompt = '';
     const { runId, receipt } = await transport.startRun(request);
     expect(runId).toBeNull();
     expect(receipt.status).toBe('rejected');
-    expect(receipt.error?.code).toBe('GRAPH_INVALID');
+    expect(receipt.error?.code).toBe('SCHEMA_INVALID');
   });
 
   it('starting a run twice with the same commandId returns the same run', async () => {
     const transport = setup();
-    const first = await transport.startRun(startRequest(['research']));
-    const again = await transport.startRun(startRequest(['research']));
+    const first = await transport.startRun(runRequest());
+    const again = await transport.startRun(runRequest());
     expect(first.runId).toMatch(/^run_/);
     expect(first.receipt.status).toBe('applied');
     expect(again.runId).toBe(first.runId);
     expect(again.receipt.acceptedSeq).toBe(first.receipt.acceptedSeq);
   });
 
-  it('fails the execution and the run when the role may not write artifacts', async () => {
-    const transport = setup();
-    const request = startRequest(['research']);
-    const role = request.definition.roles[0];
-    if (role) role.allowedWorkTools = [];
-    const { runId } = await transport.startRun(request);
-    const events = await collectEvents(transport, runId ?? '');
-    const final = await waitForProjection(transport, runId ?? '', settled);
+  it('fails without finalizing a result when a worker tries to publish through the tool API', async () => {
+    const transport = new InProcessTransport(
+      new Coordinator({
+        clock: new FakeClock(),
+        ids: new SequentialIdFactory(),
+        agents: new ScriptedAgentAdapter({
+          turns: 1,
+          script: async (_, host) => {
+            const result = await host.invokeTool({
+              name: 'write_artifact',
+              args: { text: 'Unverified' },
+            });
+            return result.ok
+              ? { outcome: 'succeeded' }
+              : { outcome: 'failed', error: result.error.message };
+          },
+        }),
+      }),
+    );
+    const { runId } = await transport.startRun(runRequest());
+    const events = await collectEvents(transport, runId!);
+    const final = await waitForProjection(transport, runId!, settled);
     expect(final.status).toBe('failed');
+    expect(final.output).toBeNull();
     expect(events.some((e) => e.type === 'tool.blocked')).toBe(true);
     expect(events.some((e) => e.type === 'artifact.version_created')).toBe(false);
+    expect(events.some((e) => e.type === 'output.finalized')).toBe(false);
   });
 });
 
 describe('Coordinator: steering', () => {
   async function runningWriter(turns: number, gates: Gate[]) {
     const transport = setup({ turns, gates });
-    const { runId } = await transport.startRun(startRequest(['writer']));
+    const { runId } = await transport.startRun(runRequest());
     const id = runId ?? '';
     const projection = await waitForProjection(transport, id, (p) => {
-      const exec = p.executions[executionOf(p, 'writer') ?? ''];
+      const exec = p.executions[mainExecution(p) ?? ''];
       return exec?.modelCallIds.length === 1;
     });
-    return { transport, runId: id, executionId: executionOf(projection, 'writer') ?? '' };
+    return { transport, runId: id, executionId: mainExecution(projection) ?? '' };
   }
 
   it('a steer accepted during request 1 reaches request 2 only', async () => {
@@ -313,11 +273,9 @@ describe('Coordinator: steering', () => {
 
   it('rejects a steer for an unknown or finished execution', async () => {
     const transport = setup();
-    const { runId } = await transport.startRun(startRequest(['writer']));
+    const { runId } = await transport.startRun(runRequest());
     const final = await waitForProjection(transport, runId ?? '', settled);
-    const finished = await transport.sendCommand(
-      steer(runId ?? '', executionOf(final, 'writer') ?? ''),
-    );
+    const finished = await transport.sendCommand(steer(runId ?? '', mainExecution(final) ?? ''));
     const unknown = await transport.sendCommand(steer(runId ?? '', 'exec_9999', 'cmd_other'));
     expect(finished.error?.code).toBe('TARGET_TERMINAL');
     expect(unknown.error?.code).toBe('TARGET_NOT_FOUND');
@@ -362,17 +320,17 @@ describe('Coordinator: steering with text attachments', () => {
         ...(maxArtifactBytes ? { policy: { ...SPEC_HARD_CAPS, maxArtifactBytes } } : {}),
       }),
     );
-    const { runId } = await transport.startRun(startRequest(['writer']));
+    const { runId } = await transport.startRun(runRequest());
     const id = runId ?? '';
     const projection = await waitForProjection(transport, id, (p) => {
-      const exec = p.executions[executionOf(p, 'writer') ?? ''];
+      const exec = p.executions[mainExecution(p) ?? ''];
       return exec?.modelCallIds.length === 1;
     });
     return {
       transport,
       permits,
       runId: id,
-      executionId: executionOf(projection, 'writer') ?? '',
+      executionId: mainExecution(projection) ?? '',
     };
   }
 
@@ -554,7 +512,7 @@ describe('Coordinator: steering with text attachments', () => {
         },
       },
     });
-    const { runId } = coordinator.startRun(startRequest(['writer']));
+    const { runId } = coordinator.startRun(runRequest());
     await started.wait();
     // The handle is registered once start resolves.
     for (let tick = 0; tick < 10; tick++) await Promise.resolve();
@@ -705,9 +663,10 @@ describe('Coordinator: steering with text attachments', () => {
   });
 });
 
-it('refuses an effective external role without host admission', async () => {
-  const request = startRequest(['writer']);
-  request.definition.roles[0]!.externalAgentId = 'external';
+it('refuses an external agent without host admission', async () => {
+  const request = runRequest();
+  request.main.externalAgentId = 'external';
+  request.options.choice.externalAgent = { agentId: 'external' };
   expect(await setup().startRun(request)).toMatchObject({
     runId: null,
     receipt: { error: { code: 'CAPABILITY_DENIED' } },

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { HttpSseTransport, RestCorralRepository } from '@corral/client';
 import { Identifier, type RunEvent } from '@corral/contracts';
 import { parseWorkspaceConfig, waitForProjection } from '@corral/core';
-import { linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import { ScriptedAgentAdapter } from '@corral/testkit';
 import {
   createFauxCore,
   createModels,
@@ -127,9 +127,9 @@ async function start(
   workspace = temp('workspace'),
   extra: Partial<Parameters<typeof startCorralServer>[0]> = {},
 ) {
-  await mkdir(join(workspace, '.corral'), { recursive: true });
+  await mkdir(join(workspace, '.corral-state'), { recursive: true });
   writeFileSync(
-    join(workspace, '.corral', 'config.json'),
+    join(workspace, '.corral-state', 'config.json'),
     JSON.stringify({ schemaVersion: '0.1', ...config }),
   );
   const server = await startCorralServer({
@@ -204,16 +204,15 @@ async function signInCopilot(context: Context, copilot: ReturnType<typeof addCop
 
 async function startRun(context: Context, modelProfile: string) {
   const repo = new RestCorralRepository({ baseUrl: context.server.url, fetch: context.call });
-  const definition = linearCorral(['writer']);
-  for (const role of definition.roles) role.modelProfile = modelProfile;
-  const saved = await repo.save({ definition, expectedDefinitionRevision: null });
+  const saved = await repo.createSession({ projectId: 'default', title: 'Model test' });
   if (!saved.ok) throw new Error(saved.message);
   const transport = new HttpSseTransport({ baseUrl: context.server.url, fetch: context.call });
   const result = await transport.startRun({
     schemaVersion: '0.1',
     commandId: `cmd_${Math.random().toString(36).slice(2)}`,
-    corralId: saved.record.corralId,
-    definitionRevision: 1,
+    sessionId: saved.session.sessionId,
+    choice: { modelProfile: modelProfile },
+    brief: 'Test this connection.',
     mode: 'live',
   });
   return { transport, ...result };
@@ -239,7 +238,7 @@ describe('connecting any provider Pi knows', () => {
     const fake = fakeOpenAI({ configDir: temp('config') });
     const copilot = addCopilot(fake.live);
     const context = await start(fake.live);
-    const configPath = join(context.workspace, '.corral', 'config.json');
+    const configPath = join(context.workspace, '.corral-state', 'config.json');
     const before = readFileSync(configPath, 'utf8');
     expect(await providerOf(context, 'github-copilot')).toBeUndefined();
     const view = await signInCopilot(context, copilot);
@@ -729,7 +728,7 @@ describe('a context window set per model', () => {
     return start(fake.live, config);
   }
   const LUNA = 'luna:luna-500k';
-  const configPath = (context: Context) => join(context.workspace, '.corral', 'config.json');
+  const configPath = (context: Context) => join(context.workspace, '.corral-state', 'config.json');
   const revision = async (context: Context) =>
     (await context.json('/model-config')).body.revision as string;
   const setWindow = async (context: Context, contextWindow: number | null, change = {}) =>
@@ -993,7 +992,7 @@ describe('endpoint models over HTTP', () => {
       expect.objectContaining({ profileId: 'router:beta', source: 'connection' }),
     ]);
     const file = JSON.parse(
-      readFileSync(join(context.workspace, '.corral', 'config.json'), 'utf8'),
+      readFileSync(join(context.workspace, '.corral-state', 'config.json'), 'utf8'),
     );
     expect(file.modelProviders[0].models ?? []).toEqual([]);
     // models.dev was tried once (offline here); the endpoint got exactly one GET with its key.

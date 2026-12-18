@@ -1,14 +1,12 @@
 // @vitest-environment jsdom
 import type { ImageAttachment, TextAttachment } from '@corral/contracts';
 import {
-  type CorralSummary,
   createTextAttachment,
   emptyProjection,
   type RunSummary,
   type SessionEntry,
   type WorkSession,
 } from '@corral/core';
-import { linearCorral } from '@corral/testkit';
 import { act, type ReactNode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -30,7 +28,6 @@ const fixture = vi.hoisted(() => ({
   navigate: vi.fn(),
   href: '/sessions/session?panel=files',
   profiles: null as import('../../workbench/useModels.ts').ProfileInfo[] | null,
-  roles: [] as { profileId: string; name: string }[],
   executionStatus: 'active' as string,
   materialsRequest: vi.fn(
     async (_path: string, _body?: unknown): Promise<unknown> => ({ materials: [] }),
@@ -65,7 +62,6 @@ vi.mock('../../workbench/navigation.ts', () => ({
 }));
 vi.mock('../../workbench/useModels.ts', () => ({
   useModelProfiles: () => fixture.profiles,
-  useTeamRoles: () => fixture.roles,
 }));
 vi.mock('../../workbench/useMentionSearch.ts', () => ({
   useMentionSearch: () => async () => ({ items: [], unread: [] }),
@@ -92,7 +88,6 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   vi.clearAllMocks();
   fixture.profiles = null;
-  fixture.roles = [];
   fixture.executionStatus = 'active';
   fixture.materialsRequest.mockReset();
   fixture.materialsRequest.mockResolvedValue({ materials: [] });
@@ -127,18 +122,11 @@ const image: ImageAttachment = {
   width: 1,
   height: 1,
 };
-const team: CorralSummary = {
-  corralId: 'team',
-  projectId: 'project',
-  name: 'Team',
-  definitionRevision: 1,
-  nodeCount: 3,
-  updatedAt: '2026-10-21T00:00:00Z',
-};
 const active: RunSummary = {
   runId: 'active',
   status: 'running',
-  corralId: 'team',
+  requestId: 'request_live',
+  round: 1,
   projectId: 'project',
   sessionId: 'other_session',
   startedAt: '2026-10-21T00:00:00Z',
@@ -162,10 +150,7 @@ async function mount(
   runs: RunSummary[] = [],
   mode: 'server' | 'browser' = 'server',
   conversationInoperable = false,
-  {
-    session: change,
-    ...extra
-  }: { home?: boolean; corrals?: CorralSummary[]; session?: Partial<WorkSession> } = {},
+  { session: change }: { session?: Partial<WorkSession> } = {},
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   permissionServer();
@@ -195,8 +180,7 @@ async function mount(
   const session: WorkSession = {
     sessionId,
     projectId: 'project',
-    corralId: 'team',
-    auto: null,
+    choice: null,
     title: 'Session',
     objective: '',
     pinned: false,
@@ -214,7 +198,6 @@ async function mount(
       ...session,
       entries: [...session.entries, ...persistedQueue],
     })),
-    get: vi.fn(async () => ({ ...team, definition: linearCorral(['writer']) })),
     addSessionEntry: vi.fn(async (_sessionId: string, _entry: Partial<SessionEntry>) => ({
       ok: true,
       session,
@@ -223,32 +206,31 @@ async function mount(
     updateSession: vi.fn(async (_sessionId: string, _change: unknown) => ({ ok: true, session })),
   };
   const transport = {
+    prepareRun: vi.fn(async () => ({
+      ready: true,
+      problems: [] as { code: string; field: string; message: string }[],
+    })),
+    startRun: vi.fn(async (_request: unknown, _signal?: AbortSignal) => ({
+      runId: 'started',
+      receipt: { error: null },
+    })),
     sendCommand: vi.fn(async (_command: unknown) => ({ error: null })),
-    startRun: vi.fn(async (_command: unknown) => ({ runId: 'started', receipt: { error: null } })),
     getSnapshot: vi.fn(async () => ({
       projection: {
         executionOrder: ['execution'],
         executions: {
-          execution: { executionId: 'execution', nodeId: 'writer', status: 'running' },
+          execution: {
+            executionId: 'execution',
+            purpose: 'main',
+            name: 'Writer',
+            status: 'running',
+          },
         },
         output: { artifactVersionIds: ['result'] },
         artifacts: { result: { name: 'Result', version: 1 } },
       },
     })),
-    getRunDefinition: vi.fn(async () => {
-      const definition = linearCorral(['writer']);
-      return {
-        ...definition,
-        nodes: definition.nodes.map((node) => ({ ...node, label: 'Writer' })),
-      };
-    }),
   };
-  // a Corral session's turn starts the conversation lead with the Corral as its team.
-  const startAuto = vi.fn(async (_request: unknown, _signal?: AbortSignal) => ({
-    runId: 'started',
-    receipt: { error: null },
-    autoRoute: null,
-  }));
   // The live run's projection the composer reads its targets from (composer-flow.md "계약"):
   // the writer writing the answer, and a reviewer working beside it.
   const runSessions = new Map<string, StoreApi<Record<string, unknown>>>();
@@ -260,7 +242,8 @@ async function mount(
     projection.executionOrder = ['execution', 'reviewer'];
     projection.executions.execution = {
       executionId: 'execution',
-      nodeId: 'writer',
+      purpose: 'main',
+      name: 'Writer',
       taskId: 'task_execution',
       attemptNo: 1,
       status: fixture.executionStatus,
@@ -268,23 +251,16 @@ async function mount(
     } as never;
     projection.executions.reviewer = {
       executionId: 'reviewer',
-      nodeId: 'review',
+      purpose: 'inspect',
+      name: 'Review',
       taskId: 'task_reviewer',
       attemptNo: 1,
       status: fixture.executionStatus,
       waitingOn: null,
     } as never;
-    const team = linearCorral(['writer', 'review']);
     const created = createStore<Record<string, unknown>>(() => ({
       runId,
       projection,
-      definition: {
-        ...team,
-        nodes: team.nodes.map((node) => ({
-          ...node,
-          label: node.id === 'writer' ? 'Writer' : node.id === 'review' ? 'Review' : node.label,
-        })),
-      },
       streamError: null,
       missingRunId: null,
       open: async () => {},
@@ -298,7 +274,6 @@ async function mount(
     transport,
     runFor,
     retainRun: () => () => {},
-    startAuto,
     mode,
     live: false,
     workspaceId: 'host',
@@ -315,15 +290,12 @@ async function mount(
           <Composer
             conversationInoperable={conversationInoperable}
             session={session}
-            team={team}
-            corrals={[team]}
             runs={runs}
             active={running}
             queued={queued}
             onChange={() => {}}
             reference={null}
             onReferenceUsed={() => {}}
-            {...extra}
           />
         </IntlProvider>,
       ),
@@ -348,7 +320,7 @@ async function mount(
     repository,
     transport,
     runFor,
-    startAuto,
+    startRun: transport.startRun,
     render,
     click,
   };
@@ -397,7 +369,7 @@ it('queues a captured source with the draft images, consumes both, and starts th
     // A next request carries its images (features/composer-flow.md "합류 대상").
     images: [image],
   });
-  expect(f.startAuto).not.toHaveBeenCalled();
+  expect(f.startRun).not.toHaveBeenCalled();
   expect(readComposerDraft(sessionId)).toMatchObject({ text: '' });
   expect(readComposerDraft(sessionId).images).toBeUndefined();
   expect(readComposerDraft(sessionId).attachments).toBeUndefined();
@@ -413,12 +385,11 @@ it('queues a captured source with the draft images, consumes both, and starts th
     ).toEqual({ ok: true });
   });
   await f.click('Start now');
-  expect(f.startAuto).toHaveBeenCalledWith(
+  expect(f.startRun).toHaveBeenCalledWith(
     expect.objectContaining({
       sessionId,
       references: [captured, image],
       brief: 'Keep my typed request',
-      team: { corralId: 'team' },
     }),
     expect.anything(),
   );
@@ -433,15 +404,15 @@ it('queues a captured source with the draft images, consumes both, and starts th
 
 it('retries an uncertain queued snapshot with the same command identity and includes provenance in changed request identity', async () => {
   const f = await mount('queue_retry', null, [queuedEntry(captured)]);
-  f.startAuto.mockRejectedValue(new Error('response lost'));
+  f.startRun.mockRejectedValue(new Error('response lost'));
   await f.click('Start now');
   await f.click('Start now');
-  expect(f.startAuto).toHaveBeenCalledTimes(2);
-  const first = f.startAuto.mock.calls[0]?.[0] as {
+  expect(f.startRun).toHaveBeenCalledTimes(2);
+  const first = f.startRun.mock.calls[0]?.[0] as {
     commandId: string;
     references: TextAttachment[];
   };
-  const retry = f.startAuto.mock.calls[1]?.[0] as typeof first;
+  const retry = f.startRun.mock.calls[1]?.[0] as typeof first;
   expect(first.references).toEqual([captured]);
   expect(retry.commandId).toBe(first.commandId);
   expect(f.repository.updateSessionEntry).not.toHaveBeenCalled();
@@ -449,7 +420,7 @@ it('retries an uncertain queued snapshot with the same command identity and incl
   const changed = { ...captured, provenance: { ...captured.provenance, editVersion: 5 } };
   await f.render(null, [queuedEntry(changed)]);
   await f.click('Start now');
-  const edited = f.startAuto.mock.calls[2]?.[0] as typeof first;
+  const edited = f.startRun.mock.calls[2]?.[0] as typeof first;
   expect(edited.references).toEqual([changed]);
   expect(edited.commandId).not.toBe(first.commandId);
 });
@@ -477,7 +448,7 @@ it('an explain draft from an earlier version is sent as a next request with its 
     attachments: [captured],
   });
   await f.click('Send');
-  expect(f.startAuto).toHaveBeenCalledWith(
+  expect(f.startRun).toHaveBeenCalledWith(
     expect.objectContaining({ references: [captured], brief: 'Explain this capture' }),
     expect.anything(),
   );
@@ -608,7 +579,7 @@ it('clears a bare slash on Escape without sending it', async () => {
   expect(f.container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')?.disabled).toBe(
     true,
   );
-  expect(f.startAuto).not.toHaveBeenCalled();
+  expect(f.startRun).not.toHaveBeenCalled();
 });
 
 it('removes one legacy same-name result while preserving the other exact draft reference', async () => {
@@ -764,8 +735,8 @@ it.each(['cancelled', 'interrupted', 'failed'] as const)(
         new CustomEvent('corral:resend-request', { detail: { sessionId, entryId: 'original' } }),
       ),
     );
-    expect(f.startAuto).toHaveBeenCalledOnce();
-    expect(f.startAuto.mock.calls[0]?.[0]).toMatchObject({
+    expect(f.startRun).toHaveBeenCalledOnce();
+    expect(f.startRun.mock.calls[0]?.[0]).toMatchObject({
       brief: entry.text,
       references: [{ kind: 'folder', path: 'docs' }, captured, image],
     });
@@ -808,7 +779,7 @@ it('only resends a directive whose delivery record confirms it was not delivered
         new CustomEvent('corral:resend-request', { detail: { sessionId, entryId: 'directive' } }),
       ),
     );
-    expect(f.startAuto).toHaveBeenCalledTimes(status === 'delivered' ? 0 : 1);
+    expect(f.startRun).toHaveBeenCalledTimes(status === 'delivered' ? 0 : 1);
   }
   expect(f.repository.updateSessionEntry).not.toHaveBeenCalled();
 });
@@ -836,15 +807,15 @@ it('resend cannot overwrite the receipt of an unrelated request whose answer was
     runId: 'cancelled',
   });
   await f.render(null, []);
-  f.startAuto.mockRejectedValueOnce(new Error('Response lost'));
+  f.startRun.mockRejectedValueOnce(new Error('Response lost'));
   await f.click('Send');
-  expect(f.startAuto).toHaveBeenCalledOnce();
+  expect(f.startRun).toHaveBeenCalledOnce();
   await act(async () =>
     window.dispatchEvent(
       new CustomEvent('corral:resend-request', { detail: { sessionId, entryId: 'original' } }),
     ),
   );
-  expect(f.startAuto).toHaveBeenCalledOnce();
+  expect(f.startRun).toHaveBeenCalledOnce();
   expect(f.container.textContent).toContain('Resolve the previous request');
 });
 
@@ -877,7 +848,7 @@ it('a late directive lookup cannot resend after another run starts', async () =>
       projection: { directives: { directive: { commandId: 'steer_command', status: 'expired' } } },
     } as never),
   );
-  expect(f.startAuto).not.toHaveBeenCalled();
+  expect(f.startRun).not.toHaveBeenCalled();
 });
 
 // The page starts a saved request only when the person does (Start now, or again after a failed
@@ -915,8 +886,8 @@ it.each(['retry', 'queue'] as const)(
     } else {
       await f.click('Start now');
     }
-    expect(f.startAuto).toHaveBeenCalledOnce();
-    expect(f.startAuto.mock.calls[0]?.[0]).toMatchObject({
+    expect(f.startRun).toHaveBeenCalledOnce();
+    expect(f.startRun.mock.calls[0]?.[0]).toMatchObject({
       brief: queued.text,
       references: [captured],
     });
@@ -925,7 +896,7 @@ it.each(['retry', 'queue'] as const)(
   },
 );
 
-it('still blocks a saved request when its live team model is disconnected', async () => {
+it('still blocks a saved request when its selected live model is disconnected', async () => {
   const sessionId = 'saved_request_disconnected';
   writeComposerDraft(sessionId, {
     text: 'Unrelated stale instruction',
@@ -936,9 +907,20 @@ it('still blocks a saved request when its live team model is disconnected', asyn
   });
   const queued = queuedEntry(captured);
   const run: RunSummary = { ...active, sessionId, status: 'cancelled' };
-  const f = await mount(sessionId, null, [queued], [run]);
+  const f = await mount(sessionId, null, [queued], [run], 'server', false, {
+    session: { choice: { modelProfile: 'missing' } },
+  });
   fixture.profiles = [];
-  fixture.roles = [{ profileId: 'missing', name: 'Writer' }];
+  f.transport.prepareRun.mockResolvedValue({
+    ready: false,
+    problems: [
+      {
+        code: 'TARGET_NOT_FOUND',
+        field: 'choice.modelProfile',
+        message: 'no such model profile: missing',
+      },
+    ],
+  });
   (fixture.services as { live: boolean }).live = true;
   f.session.entries.push({
     ...queued,
@@ -951,13 +933,18 @@ it('still blocks a saved request when its live team model is disconnected', asyn
   const start = [...f.container.querySelectorAll<HTMLButtonElement>('button')].find(
     (button) => button.textContent === 'Start now',
   );
-  expect(start?.disabled).toBe(true);
+  await act(async () => start?.click());
+  expect(f.transport.prepareRun).toHaveBeenCalledWith(
+    expect.objectContaining({ choice: { modelProfile: 'missing' } }),
+    expect.anything(),
+  );
+  expect(f.startRun).not.toHaveBeenCalled();
   await act(async () =>
     window.dispatchEvent(
       new CustomEvent('corral:resend-request', { detail: { sessionId, entryId: 'retry' } }),
     ),
   );
-  expect(f.startAuto).not.toHaveBeenCalled();
+  expect(f.startRun).not.toHaveBeenCalled();
   expect(readComposerDraft(sessionId).text).toBe('Unrelated stale instruction');
 });
 
@@ -997,7 +984,7 @@ it('explicitly attaches a selected project material version and records that sna
   await selectMaterial(f);
   expect(readComposerDraft('material_request').attachments).toEqual([attachment]);
   await f.click('Send');
-  expect(f.startAuto).toHaveBeenCalledWith(
+  expect(f.startRun).toHaveBeenCalledWith(
     expect.objectContaining({ references: [attachment], brief: 'Review my code' }),
     expect.anything(),
   );
@@ -1111,25 +1098,24 @@ it('browsing an older run does not change the active instruction destination', a
       }),
     }),
   );
-  expect(f.startAuto).not.toHaveBeenCalled();
+  expect(f.startRun).not.toHaveBeenCalled();
 });
 
 it('two independent composers use one queued identity and a conflicting loser cannot overwrite the entry', async () => {
   const queued = queuedEntry(captured);
   const first = await mount('two_tabs', null, [queued]);
   const second = await mount('two_tabs', null, [queued]);
-  first.startAuto.mockRejectedValueOnce(new Error('response lost'));
+  first.startRun.mockRejectedValueOnce(new Error('response lost'));
   await first.click('Start now');
-  second.startAuto.mockResolvedValueOnce({
+  second.startRun.mockResolvedValueOnce({
     runId: null,
     receipt: {
       error: { code: 'IDEMPOTENCY_CONFLICT', message: 'Already started with another choice' },
     },
-    autoRoute: null,
   } as never);
   await second.click('Start now');
-  expect(second.startAuto.mock.calls[0]?.[0]).toMatchObject({
-    commandId: (first.startAuto.mock.calls[0]?.[0] as { commandId: string } | undefined)?.commandId,
+  expect(second.startRun.mock.calls[0]?.[0]).toMatchObject({
+    commandId: (first.startRun.mock.calls[0]?.[0] as { commandId: string } | undefined)?.commandId,
   });
   expect(second.repository.updateSessionEntry).not.toHaveBeenCalled();
   second.repository.getSession.mockResolvedValueOnce({
@@ -1137,49 +1123,7 @@ it('two independent composers use one queued identity and a conflicting loser ca
     entries: [{ ...queued, state: 'started', runId: 'winner' }],
   });
   await second.click('Start now');
-  expect(second.startAuto).toHaveBeenCalledTimes(1);
-});
-
-it('an empty session suggests up to four saved teams, and a chip sets the team through the existing selection', async () => {
-  const corrals = Array.from({ length: 5 }, (_, index) => ({
-    ...team,
-    corralId: `team_${index + 1}`,
-    name: `Team ${index + 1}`,
-  }));
-  const f = await mount('home_teams', null, [], [], 'server', false, {
-    home: true,
-    corrals,
-  });
-  const list = f.container.querySelector(`[aria-label="${messages.Sessions.startSuggestions}"]`);
-  const chips = [...(list?.querySelectorAll('button') ?? [])];
-  expect(chips.map((chip) => chip.textContent)).toEqual(
-    ['Team 1', 'Team 2', 'Team 3', 'Team 4'].map((name) =>
-      messages.Sessions.startWithTeam.replace('{team}', name),
-    ),
-  );
-  await f.click(messages.Sessions.startWithTeam.replace('{team}', 'Team 2'));
-  expect(f.repository.updateSession).toHaveBeenCalledWith('home_teams', {
-    corralId: 'team_2',
-    expectedRevision: 1,
-  });
-  expect(fixture.invalidate).toHaveBeenCalled();
-  // A suggestion never writes a prompt.
-  expect(f.container.querySelector('textarea')?.value).toBe('');
-  expect(f.startAuto).not.toHaveBeenCalled();
-});
-
-it('shows no start suggestions without saved teams or outside the empty session', async () => {
-  const empty = await mount('home_none', null, [], [], 'server', false, {
-    home: true,
-    corrals: [],
-  });
-  expect(
-    empty.container.querySelector(`[aria-label="${messages.Sessions.startSuggestions}"]`),
-  ).toBeNull();
-  const busy = await mount('home_later', null, [], [], 'server', false, { home: false });
-  expect(
-    busy.container.querySelector(`[aria-label="${messages.Sessions.startSuggestions}"]`),
-  ).toBeNull();
+  expect(second.startRun).toHaveBeenCalledTimes(1);
 });
 
 it('editing a queued request puts its text back in the composer and dismisses the entry', async () => {
@@ -1230,31 +1174,6 @@ it('describes the available shortcuts without requiring a send mode first', asyn
         (button) => button.getAttribute('aria-label') === messages.Sessions.intentLabel,
       ),
     ).toBe(false);
-});
-
-it("the team chip's popup names the selected saved team's revision", async () => {
-  const f = await mount('team_revision', null);
-  await f.click(messages.Composer.teamLabel);
-  const selected = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
-    (option) => option.getAttribute('aria-selected') === 'true',
-  );
-  expect(selected?.textContent).toContain('Team');
-  expect(selected?.textContent).toContain('r1');
-});
-
-it("the team picker's Create or manage opens the library's teams for this project and comes back", async () => {
-  fixture.href = '/sessions/manage_teams?panel=files';
-  const f = await mount('manage_teams', null);
-  await f.click(messages.Composer.teamLabel);
-  const manage = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) =>
-    option.textContent?.includes(messages.Composer.manageCorrals),
-  );
-  expect(manage).toBeDefined();
-  await act(async () => manage?.click());
-  expect(fixture.navigate).toHaveBeenCalledWith({
-    to: '/library/teams',
-    search: { project: 'project', returnTo: '/sessions/manage_teams?panel=files' },
-  });
 });
 
 const destination = (container: HTMLElement) =>
@@ -1373,12 +1292,12 @@ it('keeps an implicit Join draft when its run ends until a new request is chosen
     );
   });
   expect(box?.value).toBe(draft);
-  expect(f.startAuto).not.toHaveBeenCalled();
+  expect(f.startRun).not.toHaveBeenCalled();
   expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
   expect(f.transport.sendCommand).not.toHaveBeenCalled();
 
   await f.click(messages.Composer.sendJoinAsNew);
-  expect(f.startAuto).toHaveBeenCalledExactlyOnceWith(
+  expect(f.startRun).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ brief: draft }),
     expect.anything(),
   );
@@ -1395,7 +1314,7 @@ it('a draft typed while idle and sent after a run started joins that run', async
   expect(destination(f.container)?.textContent).toBe(messages.Composer.destination.next);
   await f.render({ ...active, sessionId }, []);
   await f.click('Send');
-  expect(f.startAuto).not.toHaveBeenCalled();
+  expect(f.startRun).not.toHaveBeenCalled();
   expect(f.transport.sendCommand).toHaveBeenCalledWith(
     expect.objectContaining({
       type: 'steer',
@@ -1410,7 +1329,7 @@ it('a draft typed while idle waits behind a run of another session', async () =>
   await type(f.container, 'Then check the docs');
   await f.render(active, []);
   await f.click('Send');
-  expect(f.startAuto).not.toHaveBeenCalled();
+  expect(f.startRun).not.toHaveBeenCalled();
   expect(f.repository.addSessionEntry).toHaveBeenCalledWith(
     sessionId,
     expect.objectContaining({ intent: 'queue', state: 'queued', text: 'Then check the docs' }),
@@ -1436,7 +1355,7 @@ it('an instruction typed for a run that then ends stays blocked, and its draft i
     target: 'execution',
   });
   expect(f.transport.sendCommand).not.toHaveBeenCalled();
-  expect(f.startAuto).not.toHaveBeenCalled();
+  expect(f.startRun).not.toHaveBeenCalled();
 });
 
 it.each(['next', 'queue'] as const)(
@@ -1482,7 +1401,7 @@ it('keeps what the next run starts with for assistive tech, not as a line under 
   const f = await mount('pre_run_state', null);
   await act(async () => {});
   const summary = f.container.querySelector<HTMLElement>('[data-testid="pre-run"]');
-  expect(summary?.textContent).toContain('r1');
+  expect(summary?.textContent).toContain(messages.Sessions.modeMock);
   expect(summary?.classList.contains('sr-only')).toBe(true);
   expect(summary?.closest('[data-testid="composer-footer"]')).toBeNull();
 });
@@ -1514,13 +1433,12 @@ it.each(['next', 'queue'] as const)(
       await f.render(null, [{ ...queuedEntry(captured), attachments: undefined, ...saved }]);
       await f.click('Start now');
     }
-    expect(f.startAuto).toHaveBeenCalledOnce();
+    expect(f.startRun).toHaveBeenCalledOnce();
     const sent = JSON.stringify([
-      f.startAuto.mock.calls,
+      f.startRun.mock.calls,
       f.repository.addSessionEntry.mock.calls,
       f.repository.updateSessionEntry.mock.calls,
       f.repository.updateSession.mock.calls,
-      f.transport.startRun.mock.calls,
       f.transport.sendCommand.mock.calls,
     ]);
     expect(sent).not.toContain('"criteria"');

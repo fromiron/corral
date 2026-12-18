@@ -822,10 +822,7 @@ export const ReorderDrag: Story = {
   },
 };
 
-/** The team editor's step drag type, which its canvas alone accepts (TeamGraphCanvas). */
-const STEP_TYPE = 'application/x-corral-step';
-
-/** The panel's strip and the dock's, sharing a move group, over a canvas that takes only steps. */
+/** A text drop target shares the space between two tab strips. */
 function MoveHost() {
   type Side = 'panel' | 'dock';
   const [tabs, setTabs] = useState<Record<Side, TabsClosableTab[]>>({
@@ -890,19 +887,19 @@ function MoveHost() {
       <div className="flex h-10 items-center rounded-xl border border-border px-2">
         {strip('panel')}
       </div>
-      {/* biome-ignore lint/a11y/noStaticElementInteractions: Stands in for the team editor's canvas, a drop target only. */}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: Native text drop target in the drag interaction test. */}
       <div
         data-testid="canvas"
         className="flex h-40 items-center justify-center rounded-xl border border-border border-dashed text-ui text-muted-foreground"
         onDragEnter={(event) => {
-          if (event.dataTransfer.types.includes(STEP_TYPE))
+          if (event.dataTransfer.types.includes('text/plain'))
             setCanvas((value) => ({ ...value, entered: value.entered + 1 }));
         }}
         onDragOver={(event) => {
-          if (event.dataTransfer.types.includes(STEP_TYPE)) event.preventDefault();
+          if (event.dataTransfer.types.includes('text/plain')) event.preventDefault();
         }}
         onDrop={(event) => {
-          if (!event.dataTransfer.types.includes(STEP_TYPE)) return;
+          if (!event.dataTransfer.types.includes('text/plain')) return;
           event.preventDefault();
           setCanvas((value) => ({ ...value, dropped: value.dropped + 1 }));
         }}
@@ -911,13 +908,13 @@ function MoveHost() {
           {canvas.entered}/{canvas.dropped}
         </output>
       </div>
-      {/* biome-ignore lint/a11y/noStaticElementInteractions: Stands in for the team editor's step, an HTML5 drag source only. */}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: Native text drag source in the drag interaction test. */}
       <span
         draggable
         className="self-start rounded-lg border border-border px-2 py-1 text-ui"
-        onDragStart={(event) => event.dataTransfer.setData(STEP_TYPE, 'step')}
+        onDragStart={(event) => event.dataTransfer.setData('text/plain', 'Note')}
       >
-        단계
+        메모
       </span>
       <div className="flex h-10 items-center rounded-xl border border-border px-2">
         {strip('dock')}
@@ -926,8 +923,7 @@ function MoveHost() {
   );
 }
 
-/** A terminal tab moves between the panel's strip and the dock's by a real drag; a tab that is not
- *  movable stays; the team editor's canvas, which takes a real step drag, never sees a tab drag. */
+/** Move terminal tabs across strips without triggering a native text drop. */
 export const MoveAcross: Story = {
   render: () => <MoveHost />,
   play: async ({ canvasElement }) => {
@@ -942,8 +938,7 @@ export const MoveAcross: Story = {
         .getAllByRole('tab')
         .map((tab) => tab.id.replace(/^(panel|dock)-tab-/, ''));
     const counts = canvas.getByRole('status', { name: '캔버스' });
-    // The canvas takes a step drag: Playwright's drag here is a real HTML5 one.
-    await userEvent.dragAndDrop(canvas.getByText('단계'), canvas.getByTestId('canvas'));
+    await userEvent.dragAndDrop(canvas.getByText('메모'), canvas.getByTestId('canvas'));
     await waitFor(() => expect(counts).toHaveTextContent('1/1'));
     // Onto the dock's first tab's near half: in at 0.
     const first = within(dock).getByRole('tab', { name: '터미널 2' });

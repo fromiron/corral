@@ -6,8 +6,9 @@ import { CommandReport, type RunEvent, TERMINAL_RUN_STATUSES } from '@corral/con
 import { Coordinator, exportRunArchive, InProcessTransport, openRunArchive } from '@corral/core';
 import { openDatabase, SqliteCorralRepository, SqliteRunStore } from '@corral/storage-sqlite';
 import {
+  agentConfig,
   FakeClock,
-  linearCorral,
+  runRequest,
   ScriptedAgentAdapter,
   SequentialIdFactory,
 } from '@corral/testkit';
@@ -49,7 +50,6 @@ it.each(cases)(
       );
       const sessions = new SqliteCorralRepository(db, {
         clock,
-        newCorralId: () => ids.next('artifact'),
       });
       const created = await sessions.createSession({
         projectId: 'default',
@@ -62,15 +62,14 @@ it.each(cases)(
       if (expected.setting === 'new project')
         expect(files.sessionFiles(sessionId)).toEqual({ mode: 'direct' });
       if (expected.setting !== 'direct folder') await files.createWorktree(sessionId, 'default');
-      const definition = linearCorral(['writer']);
-      definition.input = {
+      const input = {
         brief: 'Report the current commit and working tree status. Ask which report format to use.',
         criteria: ['Return the report.'],
       };
-      const role = definition.roles[0]!;
-      role.allowedWorkTools.push('run_command');
-      role.allowedCollaborationTools.push('ask_user');
-      role.harness = harnesses.sessionDefault()!;
+      const main = agentConfig({
+        allowedWorkTools: ['run_command'],
+        harness: harnesses.sessionDefault()!,
+      });
       const store = new SqliteRunStore(db);
       const launch = files.runCommand.bind(files);
       vi.spyOn(files, 'runCommand').mockImplementation((...args) => {
@@ -122,17 +121,21 @@ it.each(cases)(
           if (!answer.ok) throw new Error(answer.error.message);
           expect(answer.result.answers).toEqual([{ questionId: 'format', text: 'Plain text' }]);
           expect(outputs).toEqual([expect.stringMatching(/^[a-f0-9]+$/), '']);
-          const artifact = await host.invokeTool({
-            name: 'write_artifact',
-            args: { text: outputs.join('\n') },
+          const { modelCallId } = await host.prepareModelRequest({
+            purpose: 'turn',
+            directiveIds: [],
+            contextHash: 'c'.repeat(64),
+            contextBytes: 10,
+            sections: [],
           });
-          if (!artifact.ok) throw new Error(artifact.error.message);
-          const submitted = await host.invokeTool({
-            name: 'submit_result',
-            args: { artifactVersionIds: [artifact.result.artifactVersionId] },
+          await host.modelRequestDispatched?.(modelCallId);
+          await host.observe({
+            kind: 'model_completed',
+            modelCallId,
+            text: outputs.join('\n'),
+            usage: { inputTokens: 7, outputTokens: 3 },
           });
-          if (!submitted.ok) throw new Error(submitted.error.message);
-          return { outcome: 'succeeded' };
+          return { outcome: 'succeeded', finalTextModelCallId: modelCallId };
         },
       });
       const coordinator = new Coordinator({
@@ -145,13 +148,9 @@ it.each(cases)(
         harnesses,
         agents,
       });
-      const { runId, receipt } = await new InProcessTransport(coordinator).startRun({
-        schemaVersion: '0.1',
-        commandId: 'report',
-        sessionId,
-        definition,
-        mode: 'mock',
-      });
+      const { runId, receipt } = await new InProcessTransport(coordinator).startRun(
+        runRequest({ commandId: 'report', sessionId, input, main }),
+      );
       if (!runId) throw new Error(receipt.error?.message);
       const answer = (event: RunEvent) => {
         const common = {

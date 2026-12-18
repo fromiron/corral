@@ -32,7 +32,8 @@ afterEach(async () => {
 const summary = (runId: string, status: RunSummary['status']): RunSummary => ({
   runId,
   status,
-  corralId: 'team',
+  requestId: runId,
+  round: 1,
   projectId: 'project',
   sessionId: 'session',
   startedAt: '2026-11-17T00:00:00Z',

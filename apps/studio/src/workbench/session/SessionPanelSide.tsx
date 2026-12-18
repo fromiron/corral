@@ -33,9 +33,7 @@ import {
   Maximize2,
   Monitor,
   Plus,
-  Route,
   Terminal,
-  Users,
 } from '@corral/react/icons';
 import { type ReactNode, type Ref, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
@@ -83,14 +81,12 @@ type Kind = PanelTab['kind'];
 const ICONS = {
   files: Folder,
   document: File,
-  graph: Route,
   pr: GitPullRequest,
   tools: ListChecks,
   terminal: Terminal,
   changes: FileDiff,
   run: History,
   artifacts: FileText,
-  plan: Users,
   browser: Globe,
 } as const;
 const PLUS_ICONS: Record<PlusItem, (typeof ICONS)[Kind]> = {
@@ -100,7 +96,6 @@ const PLUS_ICONS: Record<PlusItem, (typeof ICONS)[Kind]> = {
   pr: GitPullRequest,
   'run-history': History,
   artifacts: FileText,
-  plan: Users,
   tools: ListChecks,
   browser: Globe,
 };
@@ -112,17 +107,13 @@ const PLUS_ICONS: Record<PlusItem, (typeof ICONS)[Kind]> = {
 export function usePanelTabName(
   runIds: readonly string[] | null,
   terminalIds?: readonly string[] | null,
-  teamNames: Readonly<Record<string, string>> = {},
 ) {
   const t = useTranslations('Docking');
   const tw = useTranslations('Workbench');
   const tp = useTranslations('SessionPanel');
-  const tplan = useTranslations('PlanPanel');
   return (tab: PanelTab): { label: string; shortLabel?: string } => {
     if (tab.kind === 'pr') return { label: `PR #${tab.number}`, shortLabel: `#${tab.number}` };
-    if (tab.kind === 'plan') return { label: tplan('heading') };
     if (tab.kind === 'document') return { label: tab.path.split('/').at(-1) ?? tab.path };
-    if (tab.kind === 'graph') return { label: teamNames[tab.corralId] || t('team') };
     if (tab.kind === 'terminal') {
       const index = terminalIds?.indexOf(tab.terminalId) ?? -1;
       if (index < 0) return { label: t('terminal') };
@@ -186,13 +177,8 @@ function useBrowserTabName() {
 
 export function usePlusLabel(pr?: PanelContext['linkedPr']) {
   const t = useTranslations('Docking');
-  const tplan = useTranslations('PlanPanel');
   return (item: PlusItem) =>
-    item === 'pr'
-      ? `PR #${pr?.number}`
-      : item === 'plan'
-        ? tplan('heading')
-        : t(item === 'run-history' ? 'history' : item);
+    item === 'pr' ? `PR #${pr?.number}` : t(item === 'run-history' ? 'history' : item);
 }
 
 /** One run of the "+" list's run history: its state's mark, its number and its request. */
@@ -295,7 +281,6 @@ export function SessionPanelSide({
   onOpenRun,
   onMaximize,
   renderTab,
-  teamNames,
   unsaved = {},
   notice = null,
   opened = null,
@@ -305,7 +290,7 @@ export function SessionPanelSide({
   ctx: PanelContext;
   /** The session's runs as its run list says them: their states. */
   runs: readonly RunSummary[];
-  /** Each run's request summary, or its team's name when nothing was requested. */
+  /** Each run's request summary, or its playbook when nothing was requested. */
   runNames: Readonly<Record<string, string | null | undefined>>;
   strip: Ref<TabsClosableHandle>;
   onSelect: (key: TabKey) => void;
@@ -330,8 +315,6 @@ export function SessionPanelSide({
   onMaximize: () => void;
   /** A tab's content; `column` asks for 파일 as the tree column beside a document. */
   renderTab: (tab: OpenTab, column?: boolean) => ReactNode;
-  /** The project's teams by ID: a 팀 그래프 tab is named by its team. */
-  teamNames?: Readonly<Record<string, string>>;
   /** Why a way opened nothing (the 문서 tab limit), shown under the strip. */
   notice?: string | null;
   /** The 문서 tab last opened from the tree column, said politely; a new `n` says it again. */
@@ -348,7 +331,7 @@ export function SessionPanelSide({
   const candidateOwner = useCandidateOwner();
   const openCandidate = previews?.openCandidate;
   const candidates = openCandidate && previews ? shownCandidates(previews) : [];
-  const name = usePanelTabName(ctx.runIds, ctx.terminalIds, teamNames);
+  const name = usePanelTabName(ctx.runIds, ctx.terminalIds);
   const documentNames = documentTabNames(state.tabs);
   const [menu, setMenu] = useState(false);
   const readPr =

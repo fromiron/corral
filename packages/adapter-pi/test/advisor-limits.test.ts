@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import type { CorralDefinition, RunEvent } from '@corral/contracts';
+import type { RunEvent, StartRunRequest } from '@corral/contracts';
 import {
   Coordinator,
   InProcessTransport,
@@ -7,7 +8,7 @@ import {
   resolveProfileContext,
   waitForProjection,
 } from '@corral/core';
-import { FakeClock, linearCorral, SequentialIdFactory } from '@corral/testkit';
+import { FakeClock, SequentialIdFactory } from '@corral/testkit';
 import { startCompatibleEndpoint } from '@corral/testkit/endpoint';
 import {
   createFauxCore,
@@ -22,6 +23,7 @@ import { memoryChannelPair, processChannel } from '../src/channel.ts';
 import { WORKER_ENTRY } from '../src/index.ts';
 import { runWorker } from '../src/worker.ts';
 import { ADVICE_DIRECTIVE_PREFIX } from '../src/worker-tools.ts';
+import { advisedRequest, answering, drafting } from './advisor-harness.ts';
 import { ACCESS_TOKEN, liveModels } from './harness.ts';
 
 // An advisor's limits under the Coordinator and the real core worker
@@ -44,56 +46,10 @@ const until = async (check: () => boolean | Promise<boolean>, ms = 4000) => {
   return false;
 };
 
-function definition(maxRequestsPerReview = 8, name = 'Fact checker'): CorralDefinition {
-  const corral = linearCorral(['writer']);
-  corral.limits = { ...corral.limits, maxModelConcurrency: 4 };
-  corral.roles.push({
-    id: 'advisor_role',
-    name,
-    prompt: 'Flag claims without a source.',
-    modelProfile: 'model-a',
-    allowedWorkTools: [],
-    allowedCollaborationTools: [],
-    outputContract: 'notes',
-  });
-  corral.nodes.push({
-    id: 'advisor',
-    type: 'agent',
-    label: 'advisor',
-    roleId: 'advisor_role',
-    invocation: 'observer',
-    outputName: 'notes',
-    review: { interval: 1, maxRequestsPerReview },
-  } as CorralDefinition['nodes'][number]);
-  corral.capabilityLinks.push({
-    id: 'watch_writer',
-    kind: 'advise',
-    sourceNodeId: 'advisor',
-    targetNodeId: 'writer',
-  });
-  return corral;
-}
-
-function lastArtifactVersion(context: TranscriptContext): string {
-  for (const message of [...context.messages].reverse()) {
-    const result = message as { role?: string; toolName?: string; content?: unknown };
-    if (result.role !== 'toolResult' || result.toolName !== 'write_artifact') continue;
-    const id = /artifactVersionId\\":\\"([^\\]+)\\"/.exec(JSON.stringify(result.content))?.[1];
-    if (id) return id;
-  }
-  throw new Error('no write_artifact result in the transcript');
-}
 const advising = (note: string) =>
   fauxAssistantMessage([fauxToolCall('advise', { severity: 'concern', note })], {
     stopReason: 'toolUse',
   });
-const writing = (text: string) =>
-  fauxAssistantMessage([fauxToolCall('write_artifact', { text })], { stopReason: 'toolUse' });
-const submitting = (context: TranscriptContext) =>
-  fauxAssistantMessage(
-    [fauxToolCall('submit_result', { artifactVersionIds: [lastArtifactVersion(context)] })],
-    { stopReason: 'toolUse' },
-  );
 const failing = () =>
   fauxAssistantMessage('', { stopReason: 'error', errorMessage: 'fetch failed' });
 
@@ -106,8 +62,7 @@ function runtime(
   onWorkerFrame?: (frame: Frame, advisorId: string | null) => void,
   /** Keeps only this many recent tokens when a compaction runs. */
   keepRecentTokens?: number,
-  /** Holds a frame on its way from a worker to the host until the promise it returns settles. */
-  holdFromWorker?: (frame: Frame, advisorId: string | null) => Promise<void> | undefined,
+  staleAdvisorContexts = 0,
 ) {
   const faux = createFauxCore({});
   const advisorSeen: TranscriptContext[] = [];
@@ -134,6 +89,18 @@ function runtime(
         const f = frame as Frame;
         if (f.type === 'start' && (f.assignment as { kind?: string })?.kind === 'advisor')
           advisorId = f.executionId ?? null;
+        if (
+          f.type === 'protected_context' &&
+          f.executionId === advisorId &&
+          staleAdvisorContexts > 0
+        ) {
+          const text = JSON.stringify({ criteria: 'Obsolete criteria ' + staleAdvisorContexts-- });
+          f.value = {
+            version: 1,
+            text,
+            hash: createHash('sha256').update(JSON.stringify(text)).digest('hex'),
+          };
+        }
         toWorker.push(f);
         send(frame);
       };
@@ -141,14 +108,6 @@ function runtime(
         fromWorker.push(frame as Frame);
         onWorkerFrame?.(frame as Frame, advisorId);
       });
-      if (holdFromWorker) {
-        const toHost = worker.send.bind(worker);
-        worker.send = (frame) => {
-          const held = holdFromWorker(frame as Frame, advisorId);
-          if (held) void held.then(() => toHost(frame));
-          else toHost(frame);
-        };
-      }
       runWorker(worker, { streamFn: faux.streamSimple, resolveModel: () => faux.getModel() });
       return host;
     },
@@ -195,20 +154,15 @@ function runtime(
   };
 }
 
-async function start(r: ReturnType<typeof runtime>, corral: CorralDefinition) {
-  const { runId, receipt } = await r.transport.startRun({
-    schemaVersion: '0.1',
-    commandId: 'cmd_limits',
-    definition: corral,
-    mode: 'live',
-  });
+async function start(r: ReturnType<typeof runtime>, request: StartRunRequest) {
+  const { runId, receipt } = await r.transport.startRun(request);
   if (!runId) throw new Error(JSON.stringify(receipt.error));
   const events: RunEvent[] = [];
   r.transport.subscribe(runId, 0, { onEvent: (e) => events.push(e), onFrame: () => {} });
   return { runId, events };
 }
-const executionOf = (p: RunProjection, nodeId: string) =>
-  Object.values(p.executions).find((e) => e.nodeId === nodeId);
+const executionOf = (p: RunProjection, purpose: string) =>
+  Object.values(p.executions).find((e) => e.purpose === purpose);
 /** The writer goes on once the advisor rests between reviews, or has ended. */
 const advisorRests = (r: ReturnType<typeof runtime>, runId: () => string) => async () => {
   const p = (await r.transport.getSnapshot(runId())).projection;
@@ -232,12 +186,7 @@ const turnRequests = (final: RunProjection, events: RunEvent[]) => {
 describe('the request cap of a review', () => {
   it('a cap above 64 is refused when the run starts', async () => {
     const r = runtime([], []);
-    const { runId, receipt } = await r.transport.startRun({
-      schemaVersion: '0.1',
-      commandId: 'cmd_cap65',
-      definition: definition(65),
-      mode: 'live',
-    });
+    const { runId, receipt } = await r.transport.startRun(advisedRequest(65));
     expect(runId).toBeNull();
     expect(receipt.error?.code).toBe('SCHEMA_INVALID');
   });
@@ -247,14 +196,14 @@ describe('the request cap of a review', () => {
     const r = runtime(
       [advising('The cheese claim has no source.')],
       [
-        writing('Draft: the moon is made of cheese.'),
-        async (context) => {
+        drafting('Draft: the moon is made of cheese.'),
+        async () => {
           await until(advisorRests(r, () => runId));
-          return submitting(context);
+          return answering();
         },
       ],
     );
-    const s = await start(r, definition(64));
+    const s = await start(r, advisedRequest(64));
     runId = s.runId;
     const final = await waitForProjection(r.transport, runId, settled);
     expect(final.status).toBe('succeeded');
@@ -262,7 +211,7 @@ describe('the request cap of a review', () => {
     expect(r.toAdvisor()).toContain('review');
   });
 
-  // An Outrider takes no person's instruction (features/advisor.md, 보안): a steer sent while it
+  // An advisor takes no person's instruction (features/advisor.md, 보안): a steer sent while it
   // prepares a request is refused, never reaches it and takes nothing from its cap.
   for (const cap of [1, 2])
     it(`a person’s steer while the advisor prepares is refused and never reaches it (cap ${cap})`, async () => {
@@ -271,10 +220,10 @@ describe('the request cap of a review', () => {
       const r = runtime(
         [advising('The cheese claim has no source.'), advising('The date is missing.')],
         [
-          writing('Draft: the moon is made of cheese.'),
-          async (context) => {
+          drafting('Draft: the moon is made of cheese.'),
+          async () => {
             await until(advisorRests(r, () => runId));
-            return submitting(context);
+            return answering();
           },
         ],
         (frame, advisorId) => {
@@ -293,7 +242,7 @@ describe('the request cap of a review', () => {
           });
         },
       );
-      const s = await start(r, definition(cap));
+      const s = await start(r, advisedRequest(cap));
       runId = s.runId;
       const final = await waitForProjection(r.transport, runId, settled);
       expect(final.status).toBe('succeeded');
@@ -306,77 +255,30 @@ describe('the request cap of a review', () => {
       expect(r.advisorSeen.map(said).join('\n')).not.toContain('Check the dates too.');
     });
 
-  // A preparation sent back because its context went stale does not use up the review's cap
-  // (features/advisor.md). The trigger: the plan owner revises the team plan, which is in every
-  // execution's protected context, while an advisor's preparation is on its way to the host. As
-  // many preparations go stale as the cap allows requests, and the review still makes its one.
   for (const cap of [1, 2])
-    it(`preparations sent back for a stale context do not use up a cap of ${cap}`, async () => {
+    it(`stale protected context does not use up a cap of ${cap}`, async () => {
       let runId = '';
-      let held = 0;
-      const planRevision = async () =>
-        Object.values((await r.transport.getSnapshot(runId)).projection.workPlans ?? {}).find(
-          (plan) => plan.scope === 'team',
-        )?.revision ?? 0;
-      // The writer revises the team plan once for each held preparation.
-      const revising = (revision: number): FauxResponseStep => {
-        return async () => {
-          await until(() => held > revision);
-          const { projection } = await r.transport.getSnapshot(runId);
-          return fauxAssistantMessage(
-            [
-              fauxToolCall('update_plan', {
-                scope: 'team',
-                expectedRevision: revision,
-                criteriaVersionId: projection.currentCriteriaVersionId,
-                items: [
-                  {
-                    id: 'dates',
-                    title: `Check every date, pass ${revision + 1}`,
-                    status: 'in_progress',
-                  },
-                ],
-              }),
-            ],
-            { stopReason: 'toolUse' },
-          );
-        };
-      };
       const r = runtime(
         [advising('The cheese claim has no source.'), advising('The date is missing.')],
         [
-          writing('Draft: the moon is made of cheese.'),
-          ...Array.from({ length: cap }, (_, revision) => revising(revision)),
-          async (context) => {
+          drafting('Draft: the moon is made of cheese.'),
+          async () => {
             await until(advisorRests(r, () => runId));
-            return submitting(context);
+            return answering();
           },
         ],
         undefined,
         undefined,
-        (frame, advisorId) => {
-          if (held >= cap || frame.type !== 'prepare_request' || frame.executionId !== advisorId)
-            return;
-          held += 1;
-          const revision = held;
-          // Sent on once the plan changed under it, so the host finds its context stale.
-          return until(async () => (await planRevision()) >= revision, 8000).then(() => undefined);
-        },
+        cap,
       );
-      const corral = definition(cap);
-      corral.roles[0]?.allowedCollaborationTools.push('update_plan');
-      corral.planOwnerRoleId = corral.roles[0]?.id;
-      const s = await start(r, corral);
+      const s = await start(r, advisedRequest(cap));
       runId = s.runId;
       const final = await waitForProjection(r.transport, runId, settled);
       expect(final.status).toBe('succeeded');
       expect(executionOf(final, 'advisor')?.status).toBe('succeeded');
-      expect(held).toBe(cap);
-      expect(await planRevision()).toBe(cap);
-      // Each held preparation was sent back, then the review made the request its cap allows,
-      // read the last plan and advised; nothing was refused.
       expect(r.toAdvisor().filter((frame) => frame === 'reprepare')).toHaveLength(cap);
-      expect(r.advisorSeen[0] && said(r.advisorSeen[0])).toContain(`Check every date, pass ${cap}`);
+      expect(r.advisorSeen[0] && said(r.advisorSeen[0])).toContain('Cite sources.');
+      expect(r.advisorSeen.map(said).join('\n')).not.toContain('Obsolete criteria');
       expect(r.toAdvisor()).not.toContain('refused');
       expect(turnRequests(final, s.events)).toBeGreaterThanOrEqual(1);
       expect(s.events.some((e) => e.type === 'advice.admitted')).toBe(true);
@@ -399,24 +301,24 @@ describe('the request cap of a review', () => {
       const r = runtime(
         [...replies, advising('The cheese claim has no source.')],
         [
-          writing('Draft: the moon is made of cheese.'),
+          drafting('Draft: the moon is made of cheese.'),
           async () => {
             await until(
               advisorRests(r, () => runId),
               8000,
             );
-            return writing('Draft two.');
+            return drafting('Draft two.');
           },
-          async (context) => {
+          async () => {
             await until(
               advisorRests(r, () => runId),
               8000,
             );
-            return submitting(context);
+            return answering();
           },
         ],
       );
-      const s = await start(r, definition(cap));
+      const s = await start(r, advisedRequest(cap));
       runId = s.runId;
       const final = await waitForProjection(r.transport, runId, settled);
       // The advisor's end never changes the run's.
@@ -451,21 +353,21 @@ describe('the request cap of a review', () => {
         advising('The second claim has no date.'),
       ],
       [
-        writing('Draft: the moon is made of cheese.'),
+        drafting('Draft: the moon is made of cheese.'),
         async () => {
           await until(advisorRests(r, () => runId));
-          return writing('Draft two.');
+          return drafting('Draft two.');
         },
-        async (context) => {
+        async () => {
           await until(advisorRests(r, () => runId));
           await idle(50);
-          return submitting(context);
+          return answering();
         },
       ],
       undefined,
       50,
     );
-    const s = await start(r, definition(1));
+    const s = await start(r, advisedRequest(1));
     runId = s.runId;
     const final = await waitForProjection(r.transport, runId, settled);
     expect(final.status).toBe('succeeded');
@@ -488,18 +390,18 @@ describe('the advisor’s name', () => {
     const r = runtime(
       [advising('The cheese claim has no source.')],
       [
-        writing('Draft: the moon is made of cheese.'),
+        drafting('Draft: the moon is made of cheese.'),
         async () => {
           await until(advisorRests(r, () => runId));
-          return writing('Draft two.');
+          return drafting('Draft two.');
         },
         (context) => {
           carried = said(context);
-          return submitting(context);
+          return answering();
         },
       ],
     );
-    const s = await start(r, definition(8, 'Fact (checker)\nof claims'));
+    const s = await start(r, advisedRequest(8, 'Fact (checker)\nof claims'));
     runId = s.runId;
     const final = await waitForProjection(r.transport, runId, settled);
     expect(final.status).toBe('succeeded');
@@ -542,12 +444,8 @@ describe('what the advisor is given, in a real worker process', () => {
       asked.push({ advisor, image: text.includes(image.data) });
       if (advisor) return 'Nothing to add.';
       writerCalls += 1;
-      const written = [...text.matchAll(/artv_[A-Za-z0-9]+/g)].at(-1)?.[0];
-      if (writerCalls === 1)
-        return { toolCall: { name: 'write_artifact', args: { text: 'Hi from the endpoint' } } };
-      if (writerCalls === 2)
-        return { toolCall: { name: 'submit_result', args: { artifactVersionIds: [written] } } };
-      return 'Done.';
+      if (writerCalls === 1) return { toolCall: { name: 'report_claims', args: { claims: [] } } };
+      return 'Hi from the endpoint';
     });
     try {
       const transport = new InProcessTransport(
@@ -577,15 +475,13 @@ describe('what the advisor is given, in a real worker process', () => {
           },
         }),
       );
-      const corral = definition();
+      const request = advisedRequest();
       const { data: _data, ...reference } = image;
-      corral.input.images = [reference];
+      request.input.images = [reference];
       const result = await transport.startRun({
-        schemaVersion: '0.1',
+        ...request,
         commandId: 'cmd_image',
         sessionId: 'session_images',
-        definition: corral,
-        mode: 'live',
       });
       if (!result.runId) throw new Error(JSON.stringify(result.receipt.error));
       const final = await waitForProjection(transport, result.runId, settled);
@@ -675,11 +571,8 @@ describe('a failing advisor model, in a real worker process', () => {
             );
             response.write(chunk({}, 'tool_calls', usage));
           };
-          if (n <= 3) call('write_artifact', { text: `Draft ${n}` });
-          else if (n === 4)
-            call('submit_result', {
-              artifactVersionIds: [[...text.matchAll(/artv_[A-Za-z0-9]+/g)].at(-1)?.[0]],
-            });
+          if (n <= 3)
+            call('report_claims', { claims: [{ kind: 'other', text: `Draft ${n}`, cites: [] }] });
           else {
             response.write(chunk({ role: 'assistant', content: 'Done.' }, null));
             response.write(chunk({}, 'stop', usage));
@@ -734,11 +627,9 @@ describe('a failing advisor model, in a real worker process', () => {
           }),
         );
         const result = await transport.startRun({
-          schemaVersion: '0.1',
+          ...advisedRequest(1),
           commandId: 'cmd_real_failure',
           sessionId: 'session_real',
-          definition: definition(1),
-          mode: 'live',
         });
         if (!result.runId) throw new Error(JSON.stringify(result.receipt.error));
         runId = result.runId;

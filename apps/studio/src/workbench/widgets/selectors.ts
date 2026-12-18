@@ -102,7 +102,7 @@ export function widgetReadState(input: {
 }
 
 export interface PlanRef {
-  scope: 'execution' | 'team';
+  scope: 'execution';
   executionId: string;
   attemptNo: number;
   revision: number;
@@ -122,7 +122,7 @@ export interface PlanBody {
   executionId: string;
   attemptNo: number;
   criteriaVersionId: string;
-  scope: 'execution' | 'team';
+  scope: 'execution';
   items: PlanItem[];
 }
 
@@ -198,8 +198,7 @@ export function workPlanOpen(preference: 'auto' | 'open' | 'closed') {
 
 export interface ExecutionFact {
   executionId: string;
-  roleId: string;
-  roleName: string;
+  name: string;
   status: string;
   ended: boolean;
   attemptNo?: number;
@@ -209,7 +208,6 @@ export interface PlanChoice {
   key: string;
   label: string;
   live: boolean;
-  lastTeam: boolean;
   status: string;
   attemptNo: number;
   ref: PlanRef;
@@ -228,30 +226,15 @@ export function selectPresentedPlan(input: {
 } {
   const choices: PlanChoice[] = [];
   for (const ref of input.plans) {
-    if (ref.scope === 'team') {
-      const owner = input.executions.find((execution) => execution.executionId === ref.executionId);
-      const ownerEnded = owner ? owner.ended : true;
-      choices.push({
-        key: 'team',
-        label: 'team',
-        live: !ownerEnded,
-        lastTeam: ownerEnded,
-        status: owner?.status ?? 'unknown',
-        attemptNo: ref.attemptNo,
-        ref,
-      });
-    } else {
-      const execution = input.executions.find((item) => item.executionId === ref.executionId);
-      choices.push({
-        key: ref.executionId,
-        label: execution?.roleName ?? ref.executionId,
-        live: Boolean(execution && !execution.ended),
-        lastTeam: false,
-        status: execution?.status ?? 'unknown',
-        attemptNo: ref.attemptNo,
-        ref,
-      });
-    }
+    const execution = input.executions.find((item) => item.executionId === ref.executionId);
+    choices.push({
+      key: ref.executionId,
+      label: execution?.name ?? ref.executionId,
+      live: Boolean(execution && !execution.ended),
+      status: execution?.status ?? 'unknown',
+      attemptNo: ref.attemptNo,
+      ref,
+    });
   }
   const manual = input.manualKey ? choices.find((choice) => choice.key === input.manualKey) : null;
   if (input.manualKey) {
@@ -274,15 +257,13 @@ export function selectPresentedPlan(input: {
   const liveChoice = liveExecution
     ? choices.find((choice) => choice.key === liveExecution.executionId)
     : null;
-  const team = choices.find((choice) => choice.key === 'team');
   const selected =
     liveChoice ??
-    (team?.live ? team : null) ??
     (liveExecutions.length === 0
-      ? ([...input.executions]
+      ? [...input.executions]
           .reverse()
           .map((execution) => choices.find((choice) => choice.key === execution.executionId))
-          .find(Boolean) ?? team)
+          .find(Boolean)
       : null) ??
     null;
   return {
@@ -309,7 +290,7 @@ export interface ContextCall {
   providerInput: number | null;
   providerCacheRead: number | null;
   providerOutput: number | null;
-  roleLabel?: string;
+  agentLabel?: string;
   modelLabel?: string;
   method?: string;
   omissions?: string[];
@@ -372,7 +353,7 @@ export interface ContextPresentation {
   executionId: string | null;
   modelCallId: string | null;
   recordedAt: string | null;
-  roleLabel: string | null;
+  agentLabel: string | null;
   modelLabel: string | null;
   coverage: ContextCall['coverage'] | null;
   completeness: ContextCall['completeness'];
@@ -415,7 +396,7 @@ export function presentContext(input: {
     executionId: input.selectedExecutionId,
     modelCallId: null,
     recordedAt: null,
-    roleLabel: null,
+    agentLabel: null,
     modelLabel: null,
     coverage: null,
     completeness: 'unmeasured',
@@ -469,7 +450,7 @@ export function presentContext(input: {
       executionId: call.executionId,
       modelCallId: call.modelCallId,
       recordedAt: call.recordedAt,
-      roleLabel: call.roleLabel ?? null,
+      agentLabel: call.agentLabel ?? null,
       modelLabel: call.modelLabel ?? null,
       coverage: call.coverage,
       completeness: call.completeness,
@@ -610,7 +591,7 @@ export function effectAttention(projection: RunProjection | null) {
 function withoutAdvisors(projection: RunProjection): RunProjection {
   const advisors = new Set(
     Object.values(projection.executions).flatMap((execution) =>
-      execution.advisor ? [execution.executionId] : [],
+      execution.purpose === 'advisor' ? [execution.executionId] : [],
     ),
   );
   if (!advisors.size) return projection;
@@ -656,7 +637,7 @@ export function currentAgentExecutions(projection: RunProjection | null) {
   return [...latest.values()].map((last) => {
     const activeId = projection.tasks[last.taskId]?.activeExecutionId;
     const active = activeId ? projection.executions[activeId] : undefined;
-    return active?.taskId === last.taskId && active.nodeId === last.nodeId ? active : last;
+    return active?.taskId === last.taskId && active.purpose === last.purpose ? active : last;
   });
 }
 

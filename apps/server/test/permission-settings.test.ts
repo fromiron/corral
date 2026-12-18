@@ -1,12 +1,7 @@
 import type { PermissionMode } from '@corral/contracts';
 import { Coordinator } from '@corral/core';
 import { openDatabase, SqliteCorralRepository } from '@corral/storage-sqlite';
-import {
-  FakeClock,
-  linearCorral,
-  ScriptedAgentAdapter,
-  SequentialIdFactory,
-} from '@corral/testkit';
+import { FakeClock, runRequest, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import Fastify from 'fastify';
 import { expect, it, vi } from 'vitest';
 import { PermissionSettings, registerPermissionSettings } from '../src/permission-settings.ts';
@@ -19,7 +14,6 @@ it('resolves each scope at admission, protects stored choices and serves the sam
     const ids = new SequentialIdFactory();
     const storage = new SqliteCorralRepository(db, {
       clock,
-      newCorralId: () => ids.next('artifact'),
     });
     const created = await storage.createSession({ projectId: 'default', title: 'Work' });
     if (!created.ok) throw new Error(created.message);
@@ -70,15 +64,7 @@ it('resolves each scope at admission, protects stored choices and serves the sam
       effective: { mode: 'legacy', source: 'conversation' },
       default: { mode: 'accept_edits', source: 'project' },
     });
-    const definition = linearCorral(['writer']);
-    const request = {
-      schemaVersion: '0.1' as const,
-      commandId: 'first',
-      definition,
-      sessionId,
-      mode: 'mock' as const,
-      permissionMode: 'accept_checks' as const,
-    };
+    const request = runRequest({ commandId: 'first', sessionId, permissionMode: 'accept_checks' });
     const first = coordinator.startRun(request);
     expect(first.runId).toBeTruthy();
     expect(coordinator.getRunSnapshot(first.runId!)).toMatchObject({
@@ -133,7 +119,6 @@ it('resolves a conversation, a PR review, its review copy and a sessionless run 
     const ids = new SequentialIdFactory();
     const storage = new SqliteCorralRepository(db, {
       clock,
-      newCorralId: () => ids.next('artifact'),
     });
     const session = await storage.createSession({ projectId: 'default', title: 'Direct' });
     if (!session.ok) throw new Error(session.message);

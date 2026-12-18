@@ -1,4 +1,5 @@
 import {
+  type AgentConfig,
   type AgentStartInput,
   canonicalJson,
   type EvidenceSink,
@@ -9,6 +10,7 @@ import {
   type MeetingSelectorResult,
   MeetingView,
   SECRETARY_ID,
+  type StartRunRequest,
 } from '@corral/contracts';
 import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { sha256 } from '@noble/hashes/sha2.js';
@@ -26,7 +28,7 @@ import {
   type MeetingNotesRequest,
   MeetingService,
   type MeetingServiceDeps,
-  meetingAnswerDefinition,
+  meetingAnswer,
   meetingDecisionBrief,
 } from '../src/index.ts';
 import { liveNotesRequest } from '../src/meeting-live-notes.ts';
@@ -104,7 +106,7 @@ async function fixture(
     turns: 1,
     collaborate: false,
     appendNotes: false,
-    reply: (_turn, input) => options.reply?.(input) ?? `${input.role.name} answers`,
+    reply: (_turn, input) => options.reply?.(input) ?? `${input.agent.name} answers`,
   });
   const stored = options.images;
   const runStore = new InMemoryRunStore();
@@ -197,7 +199,6 @@ async function fixture(
   let next = 0;
   const repository = createKeyValueCorralRepository(store, {
     clock,
-    newCorralId: () => `corral_${++next}`,
     newSessionId: () => `session_${++next}`,
   });
   let rounds = 0;
@@ -219,14 +220,9 @@ async function fixture(
               runId: string,
               sessionId: string,
               participantId: string,
-              definition: import('@corral/contracts').CorralDefinition,
-            ) =>
-              coordinator.meetingContinuation(
-                runId,
-                sessionId,
-                participantId,
-                definition.roles[0]!,
-              ),
+              agent: AgentConfig,
+              mode: 'mock' | 'live',
+            ) => coordinator.meetingContinuation(runId, sessionId, participantId, agent, mode),
           }
         : {}),
     });
@@ -319,7 +315,7 @@ describe('local meeting participant selection', () => {
     const f = await fixture({ selectParticipants: select });
     await f.send('selected', 'How would you reproduce it?');
     await f.meetings.idle(f.sessionId);
-    expect(f.seen.map((input) => input.role.name)).toEqual(['Tester']);
+    expect(f.seen.map((input) => input.agent.name)).toEqual(['Tester']);
     expect(await f.send('selected', 'How would you reproduce it?')).toMatchObject({ ok: true });
     expect(select).toHaveBeenCalledTimes(1);
     await f.send('followup', 'Why?');
@@ -403,7 +399,7 @@ describe('local meeting participant selection', () => {
     await f.send('minutes_only', 'Summarize the discussion.', [SECRETARY_ID]);
     await f.meetings.idle(f.sessionId);
     expect(select).not.toHaveBeenCalled();
-    expect(f.seen.map((input) => input.role.name)).toEqual(['Builder', 'Secretary']);
+    expect(f.seen.map((input) => input.agent.name)).toEqual(['Builder', 'Secretary']);
   });
 
   it('records a request for minutes without making the secretary instruction a person’s message', async () => {
@@ -426,7 +422,7 @@ describe('local meeting participant selection', () => {
       participantIds: [SECRETARY_ID],
       selection: { strategy: 'explicit', reason: 'request_minutes' },
     });
-    expect(f.seen.map(({ role }) => role.name)).toEqual(['Builder', 'Secretary']);
+    expect(f.seen.map(({ agent }) => agent.name)).toEqual(['Builder', 'Secretary']);
     const prompt = brief(f.seen[1]);
     expect(prompt).toContain('Person: @Builder Can we ship?');
     expect(prompt.match(/Person: /g)).toHaveLength(1);
@@ -466,7 +462,7 @@ describe('local meeting participant selection', () => {
       const f = await fixture({ selectParticipants: async () => selected });
       await f.send('fallback', 'Compare your views.');
       await f.meetings.idle(f.sessionId);
-      expect(f.seen.map((input) => input.role.name)).toEqual(['Architect']);
+      expect(f.seen.map((input) => input.agent.name)).toEqual(['Architect']);
     },
   );
 
@@ -523,7 +519,7 @@ describe('local meeting participant selection', () => {
     await f.meetings.idle(f.sessionId);
     await f.send('followup', 'Why?');
     await f.meetings.idle(f.sessionId);
-    expect(f.seen.map((input) => input.role.name)).toEqual(['Builder', 'Secretary', 'Builder']);
+    expect(f.seen.map((input) => input.agent.name)).toEqual(['Builder', 'Secretary', 'Builder']);
     expect((await viewOf(f)).rounds[2]?.selection).toEqual({
       strategy: 'fallback',
       reason: 'recent_speaker',
@@ -554,7 +550,7 @@ describe('local meeting participant selection', () => {
       text: 'Next idea?',
     });
     await service.idle(f.sessionId);
-    expect(f.seen.map((input) => input.role.name)).toEqual(['Architect', 'Builder', 'Tester']);
+    expect(f.seen.map((input) => input.agent.name)).toEqual(['Architect', 'Builder', 'Tester']);
     for (const round of (await viewOf(f)).rounds)
       expect(round.selection).toEqual({ strategy: 'fallback', reason: 'rotation' });
   });
@@ -676,7 +672,7 @@ describe('meeting selection record', () => {
       ],
       reason: 'top_score',
     });
-    expect(f.seen.map((input) => input.role.name)).toEqual(['Tester']);
+    expect(f.seen.map((input) => input.agent.name)).toEqual(['Tester']);
   });
 
   it('records the fallback when the selector has no judgement, and when there is no selector', async () => {
@@ -693,7 +689,7 @@ describe('meeting selection record', () => {
 
   it('records a mention that a participant wrote as mention', async () => {
     const f = await fixture({
-      reply: (input) => (input.role.name === 'Builder' ? 'Over to you, @Tester.' : 'Agreed.'),
+      reply: (input) => (input.agent.name === 'Builder' ? 'Over to you, @Tester.' : 'Agreed.'),
     });
     await f.send('chosen', 'Your view?', ['builder']);
     await vi.waitFor(async () =>
@@ -717,7 +713,7 @@ describe('meeting selection record', () => {
     await f.meetings.idle(f.sessionId);
     await f.send('second', 'And then?');
     await f.meetings.idle(f.sessionId);
-    expect(f.seen.map((input) => input.role.name)).toEqual(['Builder', 'Builder']);
+    expect(f.seen.map((input) => input.agent.name)).toEqual(['Builder', 'Builder']);
     expect(await selectionOf(f, 1)).toEqual({
       strategy: 'selector',
       scores: [
@@ -758,7 +754,7 @@ describe('meeting selection record', () => {
     });
     await lenient.send('m', 'Anything else?');
     await lenient.meetings.idle(lenient.sessionId);
-    expect(lenient.seen.map((input) => input.role.name)).toEqual(['Tester']);
+    expect(lenient.seen.map((input) => input.agent.name)).toEqual(['Tester']);
     const standard = await fixture({ scoreParticipants });
     await standard.send('m', 'Anything else?');
     await standard.meetings.idle(standard.sessionId);
@@ -818,7 +814,7 @@ describe('meeting address rules', () => {
     ),
   };
   const answered = (f: Awaited<ReturnType<typeof fixture>>) =>
-    f.seen.map((input) => input.role.name).toSorted();
+    f.seen.map((input) => input.agent.name).toSorted();
 
   it('asks who the message calls without consulting the selector', async () => {
     const select = vi.fn(async () => ['tester']);
@@ -873,7 +869,7 @@ describe('meeting address rules', () => {
       'architect',
       'builder',
     ]);
-    expect(f.seen.at(-1)!.role.name).not.toBe('Tester');
+    expect(f.seen.at(-1)!.agent.name).not.toBe('Tester');
     expect(f.seen).toHaveLength(2);
   });
 
@@ -882,7 +878,7 @@ describe('meeting address rules', () => {
     await f.send('second', 'Tester 빼고 답해줘');
     await f.meetings.idle(f.sessionId);
     expect(f.seen).toHaveLength(1);
-    expect(f.seen[0]!.role.name).not.toBe('Tester');
+    expect(f.seen[0]!.agent.name).not.toBe('Tester');
   });
 
   it('hands a conflict to the selector with the exclusion still applied', async () => {
@@ -904,7 +900,7 @@ describe('meeting address rules', () => {
     await f.send('secretary', '비서야 정리해줘');
     await f.meetings.idle(f.sessionId);
     expect(f.seen).toHaveLength(1);
-    expect(f.seen[0]!.role.name).not.toBe('Secretary');
+    expect(f.seen[0]!.agent.name).not.toBe('Secretary');
   });
 });
 
@@ -972,11 +968,11 @@ describe('meeting callings by model', () => {
   it('ignores a participant’s @mention of a shared model and follows a unique one', async () => {
     const f = await fixture({
       reply: (input) =>
-        input.role.name === 'Architect' ? '@model-a and @model-b, please look.' : 'Looking.',
+        input.agent.name === 'Architect' ? '@model-a and @model-b, please look.' : 'Looking.',
     });
     await f.send('c1', 'Review this', ['architect']);
     await f.meetings.idle(f.sessionId);
-    expect(f.seen.map((input) => input.role.name)).toEqual(['Architect', 'Builder']);
+    expect(f.seen.map((input) => input.agent.name)).toEqual(['Architect', 'Builder']);
   });
 });
 
@@ -989,7 +985,7 @@ describe('meeting fallback turns', () => {
     ],
     secretary: { modelProfile: 'model-b' },
   };
-  const said = (f: Awaited<ReturnType<typeof fixture>>) => f.seen.map((input) => input.role.name);
+  const said = (f: Awaited<ReturnType<typeof fixture>>) => f.seen.map((input) => input.agent.name);
   const reasons = async (f: Awaited<ReturnType<typeof fixture>>) =>
     (await viewOf(f)).rounds.map((round) => round.selection?.reason);
 
@@ -1035,7 +1031,7 @@ describe('meeting fallback turns', () => {
     const f = await fixture({
       selectParticipants: async () => null,
       onStart: (input) => {
-        if (input.role.name === 'Tester') throw new Error('offline');
+        if (input.agent.name === 'Tester') throw new Error('offline');
       },
     });
     await f.send('first', 'First topic?');
@@ -1078,15 +1074,15 @@ describe('meeting messages', () => {
       // a continuation names its content as new, not as the whole conversation.
       expect(brief(input)).toContain('Messages posted since your last reply:');
       expect(brief(input)).not.toContain('Conversation so far:');
-      expect(JSON.stringify(input.resumeContext)).toContain(`${input.role.name} answers`);
-      expect(brief(input)).not.toContain(`${input.role.name} answers`);
+      expect(JSON.stringify(input.resumeContext)).toContain(`${input.agent.name} answers`);
+      expect(brief(input)).not.toContain(`${input.agent.name} answers`);
     }
   });
   // #205, docs/specs/api-contract.md "산출물 본문 수명": the meeting record and the answer's
   // artifact body both stay after the same participant answers again.
   it('keeps an earlier answer readable after the same participant answers again', async () => {
     let said = 0;
-    const f = await fixture({ reply: (input) => `${input.role.name} answer ${++said}` });
+    const f = await fixture({ reply: (input) => `${input.agent.name} answer ${++said}` });
     const answered = (round: number) =>
       expect
         .poll(async () =>
@@ -1152,7 +1148,7 @@ describe('meeting messages', () => {
     await f.send('why', '왜 그 메뉴를 추천해?', ['builder']);
     await f.meetings.idle(f.sessionId);
     const input = f.seen.at(-1)!;
-    expect(input.role.name).toBe('Builder');
+    expect(input.agent.name).toBe('Builder');
     expect(brief(input)).toContain('오늘 저녁 뭐 먹을까?');
     expect(brief(input)).toContain('김치찌개가 좋겠어요.');
     expect(brief(input)).toContain('왜 그 메뉴를 추천해?');
@@ -1168,13 +1164,13 @@ describe('meeting messages', () => {
       release = resolve;
     });
     const f = await fixture({
-      onStart: async (input) => {
+      onStart: async () => {
         await held;
       },
     });
     try {
       expect(await f.send('c1', '니들 배고프냐')).toMatchObject({ ok: true });
-      expect(f.seen.map((input) => input.role.name)).toEqual(['Architect', 'Builder', 'Tester']);
+      expect(f.seen.map((input) => input.agent.name)).toEqual(['Architect', 'Builder', 'Tester']);
       const waiting = (await f.meetings.view(f.sessionId))!.rounds[0]!;
       expect(waiting.active).toBe(true);
       expect(waiting.answers.map((item) => item.status)).toEqual(['running', 'running', 'running']);
@@ -1185,7 +1181,7 @@ describe('meeting messages', () => {
       release();
     }
     await f.meetings.idle(f.sessionId);
-    expect(f.seen.map((input) => input.role.name)).toEqual(['Architect', 'Builder', 'Tester']);
+    expect(f.seen.map((input) => input.agent.name)).toEqual(['Architect', 'Builder', 'Tester']);
     expect(brief(f.seen[0]!)).not.toContain('Builder answers');
     expect(brief(f.seen[1]!)).not.toContain('Architect answers');
     expect(brief(f.seen[1]!)).not.toContain('Tester answers');
@@ -1193,8 +1189,8 @@ describe('meeting messages', () => {
     expect(brief(f.seen[2]!)).not.toContain('Builder answers');
     expect(new Set(f.seen.map(brief)).size).toBe(1);
     for (const input of f.seen) {
-      expect(input.role.allowedWorkTools).toEqual(['write_artifact']);
-      expect(input.role.allowedCollaborationTools).toEqual(['submit_result']);
+      expect(input.agent.allowedWorkTools).toEqual([]);
+      expect(input.agent.allowedCollaborationTools).toEqual([]);
     }
     const first = (await f.meetings.view(f.sessionId))!.rounds[0]!;
     expect(first.answers.map((item) => item.status)).toEqual(['answered', 'answered', 'answered']);
@@ -1205,7 +1201,7 @@ describe('meeting messages', () => {
     const f = await fixture({ random });
     await f.send('c1', 'First');
     await f.meetings.idle(f.sessionId);
-    expect(f.seen.map((input) => input.role.name)).toEqual(['Builder', 'Tester', 'Architect']);
+    expect(f.seen.map((input) => input.agent.name)).toEqual(['Builder', 'Tester', 'Architect']);
     const first = (await f.meetings.view(f.sessionId))!.rounds[0]!;
     expect(first.participantIds).toEqual(['builder', 'tester', 'architect']);
     expect(await f.send('c1', 'First')).toMatchObject({ ok: true, roundId: first.roundId });
@@ -1216,7 +1212,7 @@ describe('meeting messages', () => {
     expect(f.seen).toHaveLength(3);
     await f.send('c2', 'Second');
     await f.meetings.idle(f.sessionId);
-    expect(f.seen.slice(3).map((input) => input.role.name)).toEqual([
+    expect(f.seen.slice(3).map((input) => input.agent.name)).toEqual([
       'Architect',
       'Builder',
       'Tester',
@@ -1229,11 +1225,11 @@ describe('meeting messages', () => {
     await f.send('c1', 'How are you?');
     await f.meetings.idle(f.sessionId);
     for (const input of f.seen) {
-      const own = CONFIG.participants.find((participant) => participant.name === input.role.name)!;
-      expect(input.role.prompt).toContain(own.prompt);
+      const own = CONFIG.participants.find((participant) => participant.name === input.agent.name)!;
+      expect(input.agent.prompt).toContain(own.prompt);
       for (const other of CONFIG.participants.filter((participant) => participant !== own)) {
         expect(brief(input)).not.toContain(other.prompt);
-        expect(input.role.prompt).not.toContain(other.prompt);
+        expect(input.agent.prompt).not.toContain(other.prompt);
       }
     }
   });
@@ -1307,7 +1303,7 @@ describe('meeting messages', () => {
     ]);
     const secretary = f.seen.at(-1)!;
     expect(secretary.modelProfile).toBe('model-b');
-    expect(secretary.role.prompt).toMatch(/do not give opinions/i);
+    expect(secretary.agent.prompt).toMatch(/do not give opinions/i);
     expect(await f.send('c4', '@secretary and @builder together?')).toMatchObject({
       ok: false,
       error: 'invalid',
@@ -1326,7 +1322,7 @@ describe('meeting messages', () => {
     expect(await f.rebut('r1')).toMatchObject({ ok: true, outcome: 'started' });
     await f.meetings.idle(f.sessionId);
     const rebuttal = f.seen.slice(2);
-    expect(rebuttal.map((input) => input.role.name)).toEqual(['Architect', 'Builder']);
+    expect(rebuttal.map((input) => input.agent.name)).toEqual(['Architect', 'Builder']);
     for (const input of rebuttal) {
       expect(brief(input)).toContain('Architect answers');
       expect(brief(input)).toContain('Builder answers');
@@ -1355,7 +1351,7 @@ describe('meeting messages', () => {
     let architectReplies = 0;
     const f = await fixture({
       reply: (input) =>
-        input.role.name === 'Architect'
+        input.agent.name === 'Architect'
           ? ++architectReplies === 1
             ? '@Tester what do you think? @Tester'
             : 'Agreed.'
@@ -1363,7 +1359,7 @@ describe('meeting messages', () => {
     });
     const first = await f.send('c1', 'Pick dinner', ['architect']);
     await f.meetings.idle(f.sessionId);
-    expect(f.seen.map((input) => input.role.name)).toEqual(['Architect', 'Tester', 'Architect']);
+    expect(f.seen.map((input) => input.agent.name)).toEqual(['Architect', 'Tester', 'Architect']);
     expect(brief(f.seen[1]!)).toContain('@Tester what do you think?');
     expect(brief(f.seen[2]!)).toContain('I prefer soup.');
     const view = (await f.meetings.view(f.sessionId))!;
@@ -1380,11 +1376,11 @@ describe('meeting messages', () => {
   it('a posted mention follows the independent batch as a separate sequential response', async () => {
     const f = await fixture({
       reply: (input) =>
-        input.role.name === 'Architect' ? '@Tester please weigh in.' : 'My opinion.',
+        input.agent.name === 'Architect' ? '@Tester please weigh in.' : 'My opinion.',
     });
     await f.send('c1', 'Dinner?');
     await f.meetings.idle(f.sessionId);
-    expect(f.seen.map((input) => input.role.name)).toEqual([
+    expect(f.seen.map((input) => input.agent.name)).toEqual([
       'Architect',
       'Builder',
       'Tester',
@@ -1396,11 +1392,11 @@ describe('meeting messages', () => {
 
   it('a formatted mention still addresses the named participant', async () => {
     const f = await fixture({
-      reply: (input) => (input.role.name === 'Architect' ? '**@Tester**, do you agree?' : 'Yes.'),
+      reply: (input) => (input.agent.name === 'Architect' ? '**@Tester**, do you agree?' : 'Yes.'),
     });
     await f.send('c1', 'Go', ['architect']);
     await f.meetings.idle(f.sessionId);
-    expect(f.seen.map((input) => input.role.name)).toEqual(['Architect', 'Tester']);
+    expect(f.seen.map((input) => input.agent.name)).toEqual(['Architect', 'Tester']);
   });
 
   it('plain names, quoted tags, code and self tags do not call participants or the secretary', async () => {
@@ -1435,7 +1431,7 @@ describe('meeting messages', () => {
       release();
     }
     await f.meetings.idle(f.sessionId);
-    expect(f.seen.map((input) => input.role.name)).toEqual([
+    expect(f.seen.map((input) => input.agent.name)).toEqual([
       'Architect',
       'Builder',
       'Tester',
@@ -1472,9 +1468,9 @@ describe('meeting messages', () => {
       releaseBuilder = resolve;
     });
     const f = await fixture({
-      onStart: (input) => (input.role.name === 'Architect' ? architect : builder),
+      onStart: (input) => (input.agent.name === 'Architect' ? architect : builder),
       reply: (input) =>
-        input.role.name === 'Architect' ? '@Tester please respond.' : 'New message received.',
+        input.agent.name === 'Architect' ? '@Tester please respond.' : 'New message received.',
     });
     try {
       await f.send('c1', 'First', ['architect']);
@@ -1482,7 +1478,7 @@ describe('meeting messages', () => {
       await f.send('c2', 'Latest', ['builder']);
       release();
       await vi.waitFor(() => expect(f.seen).toHaveLength(2));
-      expect(f.seen[1]!.role.name).toBe('Builder');
+      expect(f.seen[1]!.agent.name).toBe('Builder');
       await f.meetings.stop(f.sessionId, first.roundId);
       expect((await f.meetings.view(f.sessionId))!.rounds[1]!.active).toBe(true);
     } finally {
@@ -1501,7 +1497,7 @@ describe('meeting messages', () => {
     });
     const f = await fixture({
       onStart: async (input) => {
-        if (input.role.name === 'Builder') await held;
+        if (input.agent.name === 'Builder') await held;
       },
     });
     await f.send('c1', 'question');
@@ -1530,7 +1526,7 @@ describe('meeting messages', () => {
   it('a failed participant shows as failed, the rest answer, and nothing retries', async () => {
     const f = await fixture({
       onStart: (input) => {
-        if (input.role.name === 'Builder') throw new Error('HTTP 500: provider unavailable');
+        if (input.agent.name === 'Builder') throw new Error('HTTP 500: provider unavailable');
       },
     });
     await f.send('c1', 'question');
@@ -1593,48 +1589,31 @@ describe('meeting messages', () => {
         p.participantId === 'builder' ? { ...p, externalAgent: { agentId: 'external_one' } } : p,
       ),
     };
-    const role = meetingAnswerDefinition(config, 'builder', 'round_x', 'brief', false, [], true)
-      .roles[0]!;
-    expect(role.allowedWorkTools).toEqual(['write_artifact']);
+    const role = meetingAnswer(config, 'builder', 'brief', false, [], true).main;
+    expect(role.allowedWorkTools).toEqual([]);
     expect(role.prompt).toContain('Do not inspect local files');
     expect(role.prompt).not.toContain('Do not use tools');
   });
 
   it('a meeting origin cannot lift limits from a Run with tools or from another session', async () => {
     const f = await fixture();
-    const definition = meetingAnswerDefinition(CONFIG, 'builder', 'round_x', 'brief');
-    const start = (
-      commandId: string,
-      change: Partial<Parameters<typeof f.transport.startRun>[0]>,
-    ) =>
+    const answer = meetingAnswer(CONFIG, 'builder', 'brief');
+    const start = (commandId: string, change: Partial<StartRunRequest>) =>
       f.transport.startRun({
         schemaVersion: '0.1',
         commandId,
-        definition,
+        ...answer,
         mode: 'mock',
         sessionId: f.sessionId,
         meeting: { sessionId: f.sessionId, roundId: 'round_x', participantId: 'builder' },
         ...change,
-      } as Parameters<typeof f.transport.startRun>[0]);
-    const withFiles = JSON.parse(JSON.stringify(definition)) as typeof definition;
-    withFiles.roles[0]!.allowedWorkTools = ['write_artifact', 'read_file'];
-    for (const [commandId, change] of [
-      ['files', { definition: withFiles }],
-      [
-        'consultations',
-        {
-          definition: {
-            ...definition,
-            sharedOutrider: {
-              modelProfile: 'model-a',
-              principles: 'Review the request.',
-              targets: { kind: 'all' },
-            },
-          },
-        },
-      ],
+      });
+    const refusedChanges: [string, Partial<StartRunRequest>][] = [
+      ['files', { main: { ...answer.main, allowedWorkTools: ['read_file'] } }],
+      ['consultations', { advisor: { ...answer.main, name: 'Advisor', outputContract: 'notes' } }],
       ['elsewhere', { sessionId: 'session_other' }],
-    ] as const) {
+    ];
+    for (const [commandId, change] of refusedChanges) {
       const refused = await start(commandId, change);
       expect(refused.runId).toBeNull();
       expect(refused.receipt.error?.code).toBe('CAPABILITY_DENIED');
@@ -1730,11 +1709,11 @@ describe('meeting messages', () => {
           person.participantId === 'tester' ? { ...person, aliases: ['Checker'] } : person,
         ),
       },
-      reply: (input) => (input.role.name === 'Architect' ? '@checker please look.' : 'Looking.'),
+      reply: (input) => (input.agent.name === 'Architect' ? '@checker please look.' : 'Looking.'),
     });
     await f.send('c1', 'Review this', ['architect']);
     await f.meetings.idle(f.sessionId);
-    expect(f.seen.map((input) => input.role.name)).toEqual(['Architect', 'Tester']);
+    expect(f.seen.map((input) => input.agent.name)).toEqual(['Architect', 'Tester']);
   });
 
   it('does not treat a role label as an @mention', async () => {
@@ -1760,7 +1739,7 @@ describe('meeting messages', () => {
     expect(saved.ok).toBe(true);
     await f.send('c1', 'Hello');
     await f.meetings.idle(f.sessionId);
-    expect(f.seen.map((input) => input.role.name)).toEqual(['Architect', 'Builder', 'Tester']);
+    expect(f.seen.map((input) => input.agent.name)).toEqual(['Architect', 'Builder', 'Tester']);
   });
 
   it('a waiting message can be edited without starting it, and stale edits cannot replace a later message', async () => {
@@ -2037,7 +2016,18 @@ it('independent participants start together with the same posted-message snapsho
   try {
     await f.send('parallel_message', 'Give your independent view.');
     await vi.waitFor(() => expect(f.seen).toHaveLength(3), { timeout: 250 });
-    const briefs = f.seen.map((input) => input.inputs.map((source) => source.text).join('\n'));
+    for (const input of f.seen) {
+      expect(input.inputs.find((source) => source.name === 'criteria')?.text).toContain(
+        `Reply as ${input.agent.name}`,
+      );
+    }
+    const briefs = f.seen.map((input) =>
+      input.inputs
+        .filter((source) => source.name !== 'criteria')
+        .map((source) => source.text)
+        .join('\n'),
+    );
+    expect(briefs[0]).toContain('Give your independent view.');
     expect(new Set(briefs).size).toBe(1);
     expect(briefs[0]).not.toContain('Architect answers');
   } finally {
@@ -2053,16 +2043,16 @@ it('a parallel answer completing before the first participant still schedules it
   });
   let builderReplies = 0;
   const f = await fixture({
-    onStart: (input) => (input.role.name === 'Architect' ? held : undefined),
+    onStart: (input) => (input.agent.name === 'Architect' ? held : undefined),
     reply: (input) =>
-      input.role.name === 'Builder' && builderReplies++ === 0
+      input.agent.name === 'Builder' && builderReplies++ === 0
         ? '@Tester Please examine this.'
-        : `${input.role.name} done`,
+        : `${input.agent.name} done`,
   });
   await f.send('mentions_parallel', 'Compare your views.');
   release();
   await f.meetings.idle(f.sessionId);
-  expect(f.seen.filter((input) => input.role.name === 'Tester')).toHaveLength(2);
+  expect(f.seen.filter((input) => input.agent.name === 'Tester')).toHaveLength(2);
   const total = f.seen.length;
   await f.meetings.view(f.sessionId);
   expect(f.seen).toHaveLength(total);
@@ -2078,10 +2068,10 @@ describe('meeting mention chain limit', () => {
     return fixture({
       ...extra,
       reply: (input) =>
-        input.role.name === 'Tester'
+        input.agent.name === 'Tester'
           ? 'Noted.'
           : ++replies <= mentions
-            ? `@${input.role.name === 'Architect' ? 'Builder' : 'Architect'} your turn.`
+            ? `@${input.agent.name === 'Architect' ? 'Builder' : 'Architect'} your turn.`
             : 'Done.',
     });
   };
@@ -2163,11 +2153,11 @@ describe('meeting mention chain limit', () => {
     ]);
     await f.meetings.idle(f.sessionId);
     expect(f.seen).toHaveLength(18);
-    expect(f.seen[9]?.role.name).toBe('Architect');
+    expect(f.seen[9]?.agent.name).toBe('Architect');
     const view = await viewOf(f);
     const resumed = view.rounds[10];
     const input = f.seen.find((item) => item.runId === resumed?.answers[0]?.runId);
-    expect(input?.role.name).toBe('Builder');
+    expect(input?.agent.name).toBe('Builder');
     expect(brief(input)).toContain('@Builder your turn.');
     expect(brief(input)).toContain('Keep going');
     expect(chainAfterLastMessage(view)).toBe(8);
@@ -2184,10 +2174,10 @@ describe('meeting mention chain limit', () => {
     const f = await fixture({
       reply: (input) => {
         replies++;
-        if (input.role.name === 'Tester') return '@Architect from Tester.';
+        if (input.agent.name === 'Tester') return '@Architect from Tester.';
         if (replies === 1) return '@Builder @Tester what do you think?';
         return replies <= 10
-          ? `@${input.role.name === 'Architect' ? 'Builder' : 'Architect'} your turn.`
+          ? `@${input.agent.name === 'Architect' ? 'Builder' : 'Architect'} your turn.`
           : 'Done.';
       },
     });
@@ -2195,7 +2185,7 @@ describe('meeting mention chain limit', () => {
     await f.meetings.idle(f.sessionId);
     const held = await viewOf(f);
     // Tester waited in the first mention round and answered only after the stop.
-    expect(f.seen.map((input) => input.role.name).at(-1)).toBe('Tester');
+    expect(f.seen.map((input) => input.agent.name).at(-1)).toBe('Tester');
     expect(f.seen).toHaveLength(10);
     const first = held.rounds[1];
     expect(first?.participantIds).toEqual(['builder', 'tester']);
@@ -2230,7 +2220,7 @@ describe('meeting mention chain limit', () => {
     const f = await fixture({
       reply: (input) =>
         ++replies <= mentions
-          ? `@${input.role.name === 'Architect' ? 'Builder' : 'Architect'} your turn.`
+          ? `@${input.agent.name === 'Architect' ? 'Builder' : 'Architect'} your turn.`
           : 'Done.',
     });
     await f.send('c1', 'Go', ['architect']);
@@ -2328,7 +2318,7 @@ describe('one collaborative answer', () => {
     const f = await fixture({
       selectParticipants: async () => ['tester'],
       reply: (input) => {
-        if (input.role.name === 'Secretary')
+        if (input.agent.name === 'Secretary')
           return JSON.stringify({
             conclusion: 'Wait for tests.',
             evidence: [
@@ -2350,9 +2340,9 @@ describe('one collaborative answer', () => {
             })),
             unverified: ['Test outcome'],
           });
-        if (input.role.prompt.includes('NO_CHANGE'))
-          return input.role.name === 'Tester' ? 'NO_CHANGE' : 'Missing regression coverage.';
-        return input.role.name === 'Builder' ? 'Ship today' : 'Wait. @Builder';
+        if (input.agent.prompt.includes('NO_CHANGE'))
+          return input.agent.name === 'Tester' ? 'NO_CHANGE' : 'Missing regression coverage.';
+        return input.agent.name === 'Builder' ? 'Ship today' : 'Wait. @Builder';
       },
     });
     expect(await send(f)).toMatchObject({ ok: true });
@@ -2407,7 +2397,7 @@ describe('one collaborative answer', () => {
     const reviewer = { roundId: 'round_2', participantId: 'builder' };
     const f = await fixture({
       reply: (input) => {
-        if (input.role.name === 'Secretary')
+        if (input.agent.name === 'Secretary')
           return JSON.stringify({
             conclusion: '문서 기준으로 6석이 남습니다.',
             evidence: [],
@@ -2447,9 +2437,9 @@ describe('one collaborative answer', () => {
               },
             ],
           });
-        if (input.role.prompt.includes('NO_CHANGE'))
-          return input.role.name === 'Builder' ? missed + ' ' + addition : 'NO_CHANGE';
-        return input.role.name === 'Architect' ? original : '6석이 남습니다.';
+        if (input.agent.prompt.includes('NO_CHANGE'))
+          return input.agent.name === 'Builder' ? missed + ' ' + addition : 'NO_CHANGE';
+        return input.agent.name === 'Architect' ? original : '6석이 남습니다.';
       },
     });
     await send(f);
@@ -2475,7 +2465,7 @@ describe('one collaborative answer', () => {
     const other = { roundId: 'round_2', participantId: 'builder', quote: '테스트가 필요합니다.' };
     const f = await fixture({
       reply: (input) => {
-        if (input.role.name === 'Secretary')
+        if (input.agent.name === 'Secretary')
           return JSON.stringify({
             conclusion: '현 상태에서 배포는 보류합니다.',
             evidence: [],
@@ -2500,9 +2490,9 @@ describe('one collaborative answer', () => {
             ],
             unverified: [],
           });
-        if (input.role.prompt.includes('NO_CHANGE'))
-          return input.role.name === 'Builder' ? other.quote : 'NO_CHANGE';
-        return input.role.name === 'Architect' ? '배포   가능'.normalize('NFD') : '추가 확인 중';
+        if (input.agent.prompt.includes('NO_CHANGE'))
+          return input.agent.name === 'Builder' ? other.quote : 'NO_CHANGE';
+        return input.agent.name === 'Architect' ? '배포   가능'.normalize('NFD') : '추가 확인 중';
       },
     });
     await send(f);
@@ -2533,7 +2523,7 @@ describe('one collaborative answer', () => {
   it('reads existing plain-text reports without inventing sources even after restarting', async () => {
     const f = await fixture({
       reply: (input) =>
-        input.role.name === 'Secretary'
+        input.agent.name === 'Secretary'
           ? JSON.stringify({
               conclusion: 'Earlier answer',
               evidence: [],
@@ -2566,7 +2556,7 @@ describe('one collaborative answer', () => {
     const gate = new Gate();
     const f = await fixture({
       onStart: (input) =>
-        input.role.name === 'Builder' && input.role.prompt.includes('NO_CHANGE')
+        input.agent.name === 'Builder' && input.agent.prompt.includes('NO_CHANGE')
           ? gate.wait()
           : undefined,
     });
@@ -2595,7 +2585,7 @@ describe('one collaborative answer', () => {
   it('distinguishes a completed review without additions from a claim, including Korean replies', async () => {
     const f = await fixture({
       reply: (input) => {
-        if (input.role.name === 'Secretary')
+        if (input.agent.name === 'Secretary')
           return JSON.stringify({
             conclusion: '원래 정원을 적용합니다.',
             evidence: [],
@@ -2607,9 +2597,9 @@ describe('one collaborative answer', () => {
               },
             ],
           });
-        if (!input.role.prompt.includes('NO_CHANGE')) return '최대 정원은 24명입니다.';
-        if (input.role.name === 'Architect') return 'NO_CHANGE';
-        if (input.role.name === 'Builder') return '변경 없음';
+        if (!input.agent.prompt.includes('NO_CHANGE')) return '최대 정원은 24명입니다.';
+        if (input.agent.name === 'Architect') return 'NO_CHANGE';
+        if (input.agent.name === 'Builder') return '변경 없음';
         return '변경 없음. 단, 신청 마감일은 확인해야 합니다.';
       },
     });
@@ -2668,8 +2658,8 @@ describe('one collaborative answer', () => {
       const gate = new Gate();
       const f = await fixture({
         onStart: (input) =>
-          input.role.prompt.includes('NO_CHANGE') === (stage === 'review') &&
-          input.role.name !== 'Secretary'
+          input.agent.prompt.includes('NO_CHANGE') === (stage === 'review') &&
+          input.agent.name !== 'Secretary'
             ? gate.wait()
             : undefined,
       });
@@ -2690,7 +2680,7 @@ describe('one collaborative answer', () => {
         gate.open();
         await f.meetings.idle(f.sessionId);
       }
-      expect(f.seen.map((i) => i.role.name).slice(6)).toEqual(['Secretary', 'Builder']);
+      expect(f.seen.map((i) => i.agent.name).slice(6)).toEqual(['Secretary', 'Builder']);
       for (const input of f.seen.slice(0, 7)) expect(brief(input)).not.toContain('Follow-up only');
       expect(brief(f.seen.at(-1))).toContain('Secretary answers');
       expect(brief(f.seen.at(-1))).toContain('Follow-up only');
@@ -2735,7 +2725,7 @@ describe('one collaborative answer', () => {
   it('ignores a late synthesis after stop and runs the separate waiting question', async () => {
     const gate = new Gate();
     const f = await fixture({
-      onStart: (input) => (input.role.name === 'Secretary' ? gate.wait() : undefined),
+      onStart: (input) => (input.agent.name === 'Secretary' ? gate.wait() : undefined),
     });
     const dispatch = f.transport.sendCommand.bind(f.transport);
     f.transport.sendCommand = async (command) => {
@@ -2776,7 +2766,7 @@ describe('one collaborative answer', () => {
     ],
   ])('rejects a verification report with %s', async (_reason, report) => {
     const f = await fixture({
-      reply: (input) => (input.role.name === 'Secretary' ? JSON.stringify(report) : 'Draft'),
+      reply: (input) => (input.agent.name === 'Secretary' ? JSON.stringify(report) : 'Draft'),
     });
     await send(f);
     await f.meetings.idle(f.sessionId);
@@ -2791,7 +2781,7 @@ describe('one collaborative answer', () => {
     const source = { roundId: 'round_1', participantId: 'architect', quote: original };
     const f = await fixture({
       reply: (input) =>
-        input.role.name === 'Secretary'
+        input.agent.name === 'Secretary'
           ? JSON.stringify({
               conclusion: '확인이 필요합니다.',
               evidence: {},
@@ -2839,7 +2829,7 @@ describe('one collaborative answer', () => {
 
   it('does not show malformed reports as verified or pass raw reports into later questions', async () => {
     const f = await fixture({
-      reply: (input) => (input.role.name === 'Secretary' ? '{invalid report}' : 'Draft only'),
+      reply: (input) => (input.agent.name === 'Secretary' ? '{invalid report}' : 'Draft only'),
     });
     await send(f);
     await f.meetings.idle(f.sessionId);
@@ -2872,7 +2862,7 @@ describe('one collaborative answer', () => {
       release = resolve;
     });
     const f = await fixture({
-      onStart: (input) => (input.role.prompt.includes('NO_CHANGE') ? held : undefined),
+      onStart: (input) => (input.agent.prompt.includes('NO_CHANGE') ? held : undefined),
     });
     try {
       await send(f);
@@ -2891,7 +2881,7 @@ describe('one collaborative answer', () => {
     const ordinary = new Gate();
     const f = await fixture({
       onStart: (input) =>
-        input.role.prompt.includes('Analyze independently') ? team.wait() : ordinary.wait(),
+        input.agent.prompt.includes('Analyze independently') ? team.wait() : ordinary.wait(),
     });
     try {
       await send(f);
@@ -3199,7 +3189,7 @@ describe('secretary live notes', () => {
     const takeNotes = vi.fn(async (request: MeetingNotesRequest) => notesOf(request));
     const f = await fixture({
       takeNotes,
-      onStart: (input) => (input.role.name === 'Tester' ? held : undefined),
+      onStart: (input) => (input.agent.name === 'Tester' ? held : undefined),
     });
     await f.meetings.send(f.sessionId, {
       kind: 'message',
@@ -3251,7 +3241,8 @@ describe('secretary live notes', () => {
     });
     let testerStarts = 0;
     const f = await fixture({
-      onStart: (input) => (input.role.name === 'Tester' && ++testerStarts === 1 ? held : undefined),
+      onStart: (input) =>
+        input.agent.name === 'Tester' && ++testerStarts === 1 ? held : undefined,
     });
     const blind = (commandId: string, text: string) =>
       f.meetings.send(f.sessionId, { kind: 'message', commandId, mode: 'mock', blind: true, text });
@@ -3285,7 +3276,8 @@ describe('secretary live notes', () => {
     let testerStarts = 0;
     const f = await fixture({
       persistent: true,
-      onStart: (input) => (input.role.name === 'Tester' && ++testerStarts === 1 ? held : undefined),
+      onStart: (input) =>
+        input.agent.name === 'Tester' && ++testerStarts === 1 ? held : undefined,
     });
     const blind = (commandId: string, text: string) =>
       f.meetings.send(f.sessionId, { kind: 'message', commandId, mode: 'live', blind: true, text });
@@ -3454,8 +3446,8 @@ describe('secretary live notes', () => {
     const f = await fixture({
       takeNotes,
       reply: (input) => {
-        if (input.role.name === 'Tester') throw new Error('tester failed');
-        return `${input.role.name} answers`;
+        if (input.agent.name === 'Tester') throw new Error('tester failed');
+        return `${input.agent.name} answers`;
       },
     });
     await f.send('s1', 'Compare', ['architect', 'builder', 'tester']);
@@ -3516,7 +3508,7 @@ describe('secretary live notes', () => {
     const f = await fixture({
       takeNotes,
       reply: (input) =>
-        input.role.name === 'Secretary'
+        input.agent.name === 'Secretary'
           ? JSON.stringify({
               issues: [{ title: 'Timing', text: 'When to release' }],
               claims: [],
@@ -3539,7 +3531,7 @@ describe('secretary live notes', () => {
               ],
               candidates: [],
             })
-          : `${input.role.name} answers`,
+          : `${input.agent.name} answers`,
     });
     await f.send('s1', 'Compare', ['architect', 'builder']);
     await f.meetings.idle(f.sessionId);
@@ -3671,7 +3663,7 @@ describe('secretary live notes', () => {
     const takeNotes = vi.fn(async (request: MeetingNotesRequest) => notesOf(request));
     const f = await fixture({
       takeNotes,
-      onStart: (input) => (input.role.name === 'Builder' ? held : undefined),
+      onStart: (input) => (input.agent.name === 'Builder' ? held : undefined),
     });
     await f.send('s1', 'Compare', ['architect', 'builder']);
     await vi.waitFor(async () =>
@@ -3909,7 +3901,7 @@ describe('the person’s decisions reach later answers', () => {
 
     await f.send('s3', 'Write it up', [SECRETARY_ID]);
     await f.meetings.idle(f.sessionId);
-    expect(f.seen.at(-1)!.role.name).toBe('Secretary');
+    expect(f.seen.at(-1)!.agent.name).toBe('Secretary');
     expect(brief(f.seen.at(-1))).toContain(decided);
   });
 
@@ -4035,7 +4027,7 @@ describe('the person’s decisions reach later answers', () => {
     });
     const resumed = () => {
       const input = f.seen.at(-1)!;
-      expect(input.role.name).toBe('Architect');
+      expect(input.agent.name).toBe('Architect');
       expect(brief(input)).toContain('Messages posted since your last reply:');
       return brief(input);
     };
@@ -4136,7 +4128,7 @@ describe('the person’s decisions reach later answers', () => {
 
     await f.send('s3', 'Write it up', [SECRETARY_ID]);
     await f.meetings.idle(f.sessionId);
-    expect(f.seen.at(-1)!.role.name).toBe('Secretary');
+    expect(f.seen.at(-1)!.agent.name).toBe('Secretary');
     expect(brief(f.seen.at(-1))).toContain(
       'Already written on the meeting whiteboard:\n- (unverified) Price: Nobody checked the price',
     );

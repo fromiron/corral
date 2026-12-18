@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Locator, Page } from '@playwright/test';
+import en from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { expect, loadTools, test } from '../server/harness.ts';
 import { newConversation, requestBox } from '../workbench.ts';
 import { createProbe, type ShiftResult, shiftedByResultLine, waitForStill } from './probe.ts';
@@ -336,20 +337,18 @@ test('the meta line says what became of each message and moves nothing', async (
   await message('Write the release notes').locator('[data-chat-part="meta"]').hover();
   await shot(page, 'refusal-hover');
   await page.mouse.move(4, 4);
-  await message('Write the release notes')
-    .getByRole('button', { name: /model profile this request uses is not set up/ })
-    .click();
+  const reason = message('Write the release notes').getByRole('button', {
+    name: en.Refusal.profile,
+    exact: true,
+  });
+  await reason.click();
   await expect(page.getByTestId('refusal-raw')).toContainText('TARGET_NOT_FOUND');
   await shot(page, 'refusal-raw');
   await page.keyboard.press('Escape');
   // Focus back on the reason reveals the time and actions; the rest is measured without it.
   // The closing dialog hands focus back first, so wait for that before taking it away.
   await expect(page.getByTestId('refusal-raw')).toBeHidden();
-  await expect(
-    message('Write the release notes').getByRole('button', {
-      name: /model profile this request uses is not set up/,
-    }),
-  ).toBeFocused();
+  await expect(reason).toBeFocused();
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.mouse.move(4, 4);
 

@@ -74,8 +74,6 @@ export function createDemoWorkspaces(
     ...signals,
     worktreeCandidates: async () => [],
     exportRunArchive: (runId) => as(call('exportRunArchive', runId)),
-    joinBranches: async () => ({ branches: [] }),
-    materializeJoinBranches: noGit,
     registerInteractiveCanvas: noTasks,
     releaseInteractiveCanvas: async () => undefined,
     proofBrief: noGit,

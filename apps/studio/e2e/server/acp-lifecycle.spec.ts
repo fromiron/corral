@@ -1,18 +1,7 @@
 import { fileURLToPath } from 'node:url';
-import { linearCorral } from '@corral/testkit';
+import { agentConfig, runRequest } from '@corral/testkit';
 import type { Page } from '@playwright/test';
-import {
-  addCustomAgent,
-  closeSettings,
-  editorSettings,
-  modelSettingsTab,
-  newConversation,
-  newTeam,
-  openFlowGraph,
-  openLibraryTeams,
-  openSeatAdvanced,
-  requestBox,
-} from '../workbench.ts';
+import { closeSettings, modelSettingsTab, newConversation, requestBox } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test.use({ live: true, codexLogin: true });
@@ -200,7 +189,7 @@ test('keeps ACP reasoning independent for each comparison choice', async ({ page
   expect(corral.errors).toEqual([]);
 });
 
-test('an unchecked connection stays unchecked in the role editor and Pi controls return with Corral', async ({
+test('an unchecked connection stays unchecked from Settings to the conversation model picker', async ({
   page,
   corral,
 }) => {
@@ -221,25 +210,18 @@ test('an unchecked connection stays unchecked in the role editor and Pi controls
   await expect(row).toContainText('Not checked');
   await expect(row).toContainText('Internal model requests');
   await closeSettings(page);
-  await openLibraryTeams(page);
-  await newTeam(page);
-  await openFlowGraph(page);
-  await addCustomAgent(page);
-  await openSeatAdvanced(page);
-  const settings = editorSettings(page);
-  const runner = settings.getByRole('combobox', { name: 'Run by' });
-  const harness = settings.getByRole('combobox', { name: 'Harnesses' });
-  await expect(harness).toBeVisible();
+  await newConversation(page);
+  const model = page.getByRole('button', { name: /^Model: / });
+  await model.click();
+  const picker = page.getByRole('dialog', { name: 'Model settings' });
+  const runner = picker.getByRole('option', { name: /^Offline runner/ });
+  await runner.hover();
+  const warning = picker.getByText(/no Corral sandbox/i);
+  await expect(warning).toContainText('Not checked');
   await runner.click();
-  await page.getByRole('option', { name: /Offline runner/ }).click();
-  await expect(runner).toHaveAccessibleDescription(/Not checked.*no Corral sandbox/i);
-  await expect(harness).toBeHidden();
-  await expect(settings.getByText(/Corral requests read-only mode/)).toBeVisible();
-  await expect(page.getByRole('listbox')).toHaveCount(0);
-  await runner.click();
-  await page.getByRole('option', { name: 'Corral (Pi)' }).click();
-  await expect(harness).toBeVisible();
-  await expect(runner).not.toHaveAccessibleDescription(/sandbox/i);
+  await expect(model).toHaveAccessibleName('Model: Offline runner');
+  await expect(model).toHaveAccessibleDescription(/no Corral sandbox/i);
+  await expect(page.getByRole('button', { name: /^Check remaining limits for / })).toBeHidden();
   expect(corral.errors).toEqual([]);
 });
 
@@ -268,12 +250,10 @@ for (const language of ['en', 'ko'] as const) {
         projectId: 'default',
         title: ko ? '릴리스 노트 검토' : 'Release notes review',
       });
-      const definition = linearCorral(['reviewer']);
-      const role = definition.roles[0];
-      if (!role) throw new Error('Missing fixture role');
-      role.name = ko ? '리뷰어' : 'Reviewer';
-      role.externalAgentId = agentId;
-      role.prompt = failure
+      const brief = ko
+        ? '릴리스 노트와 변경 기록을 대조해 줘.'
+        : 'Compare the release notes with the changelog.';
+      const prompt = failure
         ? '@die'
         : [
             '@tool read notes.md',
@@ -284,22 +264,27 @@ for (const language of ['en', 'ko'] as const) {
               ? '@say 릴리스 노트의 변경 사항을 대조했습니다.'
               : '@say I compared the changes in the release notes.',
           ].join('\n');
-      role.allowedWorkTools = ['read_file', 'write_file'];
-      const started = corral.server.coordinator.startRun({
-        schemaVersion: '0.1',
-        commandId: 'release-notes',
-        sessionId,
-        mode: 'live',
-        permissionMode: 'accept_checks',
-        definition,
-      });
+      const started = corral.server.coordinator.startRun(
+        runRequest({
+          commandId: 'release-notes',
+          sessionId,
+          mode: 'live',
+          permissionMode: 'accept_checks',
+          input: { brief, criteria: ['Report verified changes.'] },
+          main: agentConfig({
+            name: ko ? '리뷰어' : 'Reviewer',
+            externalAgentId: agentId,
+            prompt,
+            allowedWorkTools: ['read_file', 'write_file'],
+            allowedCollaborationTools: [],
+          }),
+        }),
+      );
       if (!started.runId) throw new Error(JSON.stringify(started.receipt.error));
       const runId = started.runId;
       await post(page, `/sessions/${sessionId}/entries`, {
         intent: 'next',
-        text: ko
-          ? '릴리스 노트와 변경 기록을 대조해 줘.'
-          : 'Compare the release notes with the changelog.',
+        text: brief,
         state: 'started',
         runId,
       });
@@ -402,8 +387,7 @@ for (const language of ['en', 'ko'] as const) {
       }
       if (!failure) {
         const tab = monitor.getByRole('tab', {
-          name: ko ? '워크플로우' : 'Workflow & graph',
-          exact: true,
+          name: ko ? /^이벤트 \d+$/ : /^Events \d+$/,
         });
         const close = monitor.getByRole('button', {
           name: ko ? '상세 닫기' : 'Close details',
@@ -413,10 +397,8 @@ for (const language of ['en', 'ko'] as const) {
         await page.keyboard.press('Enter');
         await tab.focus();
         await page.keyboard.press('Enter');
-        await expect(monitor.getByTestId('run-work-flow')).toBeVisible();
-        await monitor.getByRole('tab', { name: ko ? '그래프' : 'Graph', exact: true }).focus();
-        await page.keyboard.press('Enter');
-        await expect(monitor.locator('[data-run-workspace-view="graph"]')).toBeVisible();
+        await expect(tab).toHaveAttribute('aria-selected', 'true');
+        await expect(monitor.locator('[data-run-workspace-view="events"]')).toBeVisible();
         const trace = monitor.getByRole('tab', { name: ko ? '개요' : 'Overview', exact: true });
         await trace.focus();
         await page.keyboard.press('Enter');

@@ -1,6 +1,6 @@
 import type { FileBrowseScope } from '@corral/client';
 import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
-import { type CorralSummary, canReadArtifactBody, type RunSummary, rankFuzzy } from '@corral/core';
+import { canReadArtifactBody, type RunSummary, rankFuzzy } from '@corral/core';
 import { runResults } from '@corral/react';
 import { usePresenceWord } from '@corral/react/components';
 import { useCallback, useEffect, useRef } from 'react';
@@ -15,30 +15,23 @@ import {
   threadPin,
 } from './composerMenu.ts';
 
-// what `@` can point at in a session: files and folders of its working copy (or the
-// linked folder before there is one), results of its runs at a fixed version, its runs, and
-// the roles of its team. Names only; nothing here reads a file.
-
 export function useMentionSearch({
   projectId,
   sessionId,
   runs,
-  team,
   pins = false,
 }: {
   projectId: string;
   sessionId: string;
   runs: RunSummary[];
-  team: CorralSummary | null;
   pins?: boolean;
 }) {
-  const { workspaces, transport, repository } = useServices();
+  const { workspaces, transport } = useServices();
   const ts = usePresenceWord();
   const tw = useTranslations('Workbench');
   const tr = useTranslations('Results');
   const scope = useRef<Promise<FileBrowseScope | null> | null>(null);
   const results = useRef<{ key: string; items: Promise<MentionItem[]> } | null>(null);
-  const roles = useRef<{ key: string; items: Promise<MentionItem[]> } | null>(null);
   const threads = useRef<Promise<PinItem[]> | null>(null);
   useEffect(() => {
     const changed = () => {
@@ -92,19 +85,14 @@ export function useMentionSearch({
             const items: MentionItem[] = [];
             const ended = ordered.filter((r) => TERMINAL_RUN_STATUSES.has(r.status)).reverse();
             for (const run of ended.slice(0, 10)) {
-              const [{ projection }, definition] = await Promise.all([
-                transport.getSnapshot(run.runId),
-                transport.getRunDefinition(run.runId),
-              ]);
+              const { projection } = await transport.getSnapshot(run.runId);
               const found = runResults(projection);
               for (const artifact of [
                 ...found.final,
                 ...found.intermediate.map((group) => group.latest),
               ]) {
                 if (!canReadArtifactBody(projection, artifact.artifactVersionId)) continue;
-                const nodeId = projection.executions[artifact.authorExecutionId]?.nodeId;
-                const author =
-                  definition?.nodes.find((node) => node.id === nodeId)?.label ?? nodeId;
+                const author = projection.executions[artifact.authorExecutionId]?.name;
                 items.push({
                   id: `result:${run.runId}:${artifact.artifactVersionId}`,
                   kind: 'result',
@@ -144,30 +132,6 @@ export function useMentionSearch({
         reference: { kind: 'run', runId: run.runId },
       }));
       out.push(...rankFuzzy(query, runItems, (i) => `${i.label} ${i.detail}`, 4));
-      const teamKey = team ? `${team.corralId}:${team.definitionRevision}` : '';
-      if (roles.current?.key !== teamKey)
-        roles.current = {
-          key: teamKey,
-          items: team
-            ? repository.get(team.corralId).then(
-                (record) =>
-                  record?.definition.roles.map((role) => ({
-                    id: `role:${role.id}`,
-                    kind: 'role' as const,
-                    label: role.name,
-                    detail: role.id,
-                    reference: { kind: 'role' as const, roleId: role.id },
-                  })) ?? [],
-              )
-            : Promise.resolve([]),
-        };
-      const readRoles = roles.current;
-      const roleItems = await readRoles.items.catch(() => {
-        if (roles.current === readRoles) roles.current = null;
-        unread.push('roles');
-        return [];
-      });
-      out.push(...rankFuzzy(query, roleItems, (i) => `${i.label} ${i.detail}`, 4));
       if (!pins || !workspaces) return { items: out, unread };
       if (!query || !threads.current)
         threads.current = workspaces
@@ -186,6 +150,6 @@ export function useMentionSearch({
       });
       return { items: out, unread, pins: rankFuzzy(query, pinned, (pin) => pin.label, 5) };
     },
-    [workspaces, transport, repository, projectId, sessionId, runsKey, team, ts, tw, tr, pins],
+    [workspaces, transport, projectId, sessionId, runsKey, ts, tw, tr, pins],
   );
 }

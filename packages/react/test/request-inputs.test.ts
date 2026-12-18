@@ -1,5 +1,7 @@
-import type { CorralDefinition, RunEvent } from '@corral/contracts';
+import type { RunEvent } from '@corral/contracts';
 import type { RunProjection } from '@corral/core';
+import { builtinPlaybooks, playbookSnapshot } from '@corral/core';
+import { agentConfig, runSnapshot } from '@corral/testkit';
 import { describe, expect, it } from 'vitest';
 import { requestInputs } from '../src/run/request-inputs.ts';
 
@@ -16,20 +18,12 @@ const ev = (type: string, payload: Record<string, unknown>, executionId?: string
     ...(executionId ? { executionId } : {}),
   }) as unknown as RunEvent;
 
-const definition = {
-  roles: [{ id: 'writer', name: 'Writer', prompt: 'Write plainly.' }],
-  nodes: [
-    {
-      id: 'write',
-      type: 'agent',
-      roleId: 'writer',
-      invocation: 'scheduled',
-      stepInstruction: 'Only the summary.',
-      inputBindings: [{ kind: 'run_input', name: 'brief' }],
-    },
-  ],
-  input: { brief: 'Summarize', criteria: ['Names its sources.'] },
-} as unknown as CorralDefinition;
+const book = builtinPlaybooks()[0]!;
+const snapshot = runSnapshot({
+  main: agentConfig({ name: 'Writer', prompt: 'Write plainly.' }),
+  input: { ...runSnapshot().input, brief: 'Summarize', criteria: ['Names its sources.'] },
+  playbook: playbookSnapshot('draft', { ...book.content, instructions: 'Only the summary.' }),
+});
 
 const skill = (name: string, more: Record<string, unknown> = {}) => ({
   hash: h(name.slice(-1)),
@@ -47,7 +41,7 @@ const started = (conversation = false) =>
   ev('run.started', {
     criteriaVersionId: 'crit_1',
     harnesses: {
-      writer: {
+      main: {
         resources: [
           skill('skill-a', { selectedByRole: true }),
           skill('skill-b', { selectedByRole: true }),
@@ -72,7 +66,8 @@ const started = (conversation = false) =>
 const created = () =>
   ev('execution.created', {
     executionId: 'exec_1',
-    nodeId: 'write',
+    name: 'Writer',
+    purpose: 'main',
     attemptNo: 1,
     criteriaVersionId: 'crit_1',
   });
@@ -187,7 +182,7 @@ describe('requestInputs', () => {
       ...request('call_3', { carried: ['dir_1'], state: '9' }),
       ...request('call_4', { carried: [], state: '9' }),
     ];
-    const [one, two, three, four] = requestInputs(events, projection, definition, 'exec_1');
+    const [one, two, three, four] = requestInputs(events, projection, snapshot, 'exec_1');
     expect(one?.instructions.directives).toEqual([]);
     expect(two?.instructions.directives).toEqual([
       { directiveId: 'dir_1', text: 'Shorter.', origin: 'user', state: 'first', since: 2 },
@@ -221,7 +216,7 @@ describe('requestInputs', () => {
       }),
       ...request('call_2', { sent: [{ name: 'skill-a' }, { name: 'skill-x' }] }),
     ];
-    const [one, two] = requestInputs(events, projection, definition, 'exec_1');
+    const [one, two] = requestInputs(events, projection, snapshot, 'exec_1');
     expect(one?.skills.map((s) => [s.name, s.state])).toEqual([
       ['skill-a', 'listed'],
       ['skill-b', 'listed'],
@@ -259,7 +254,7 @@ describe('requestInputs', () => {
       }),
       ...request('call_2', { sent: null }),
     ];
-    const two = requestInputs(events, projection, definition, 'exec_1')[1];
+    const two = requestInputs(events, projection, snapshot, 'exec_1')[1];
     expect(two?.sent).toBe(false);
     expect(two?.skills.map((s) => s.state)).toEqual(['listed', 'read', 'listed']);
     expect(two?.skills[1]?.bodyHash).toBe(h('f'));
@@ -268,7 +263,7 @@ describe('requestInputs', () => {
     const silent = requestInputs(
       [...events.slice(0, -2), ...request('call_2', { sent: 'unreported' })],
       projection,
-      definition,
+      snapshot,
       'exec_1',
     )[1];
     expect(silent?.sent).toBe(true);
@@ -278,7 +273,7 @@ describe('requestInputs', () => {
   it('keeps a skill that only a named call uses off the list until a request carries its body', () => {
     const run = ev('run.started', {
       criteriaVersionId: 'crit_1',
-      harnesses: { writer: { resources: [skill('skill-e', { skillMode: 'explicit' })] } },
+      harnesses: { main: { resources: [skill('skill-e', { skillMode: 'explicit' })] } },
     });
     const events = [
       run,
@@ -286,7 +281,7 @@ describe('requestInputs', () => {
       ...request('call_1'),
       ...request('call_2', { sent: [{ name: 'skill-e' }] }),
     ];
-    const [one, two] = requestInputs(events, projection, definition, 'exec_1');
+    const [one, two] = requestInputs(events, projection, snapshot, 'exec_1');
     expect(one?.skills.map((s) => s.state)).toEqual(['unlisted']);
     expect(two?.skills.map((s) => s.state)).toEqual(['sent']);
   });
@@ -298,7 +293,7 @@ describe('requestInputs', () => {
       ...request('call_1', { record: false }),
       ...request('call_2'),
     ];
-    const [one, two] = requestInputs(events, projection, definition, 'exec_1');
+    const [one, two] = requestInputs(events, projection, snapshot, 'exec_1');
     expect(one).toMatchObject({ no: 1, recorded: false });
     expect(two).toMatchObject({ no: 2, recorded: true, changed: null });
   });
@@ -320,7 +315,7 @@ describe('requestInputs', () => {
       ...request('call_3'),
     ];
     const cut = events.findIndex((event) => event.type === 'skill.read');
-    const past = requestInputs(events.slice(0, cut), projection, definition, 'exec_1');
+    const past = requestInputs(events.slice(0, cut), projection, snapshot, 'exec_1');
     expect(past).toHaveLength(2);
     expect(past[1]?.skills.map((s) => s.state)).toEqual(['listed', 'listed', 'listed']);
   });
@@ -331,7 +326,7 @@ describe('requestInputs', () => {
       created(),
       ...request('call_1', { refs: ['source_1', 'artv_1', 'result_tool_1'], messages: 500 }),
     ];
-    const [one] = requestInputs(events, projection, definition, 'exec_1');
+    const [one] = requestInputs(events, projection, snapshot, 'exec_1');
     expect(one?.instructions.request).toEqual({ text: 'Summarize', bytes: 9 });
     expect(one?.instructions.role).toEqual({ text: 'Write plainly.', bytes: 14 });
     expect(one?.instructions.step).toEqual({ text: 'Only the summary.', bytes: 17 });
@@ -360,8 +355,8 @@ describe('requestInputs', () => {
       started(),
       ev('patch.committed', {
         patchId: 'patch_1',
-        kind: 'node_future',
-        scope: { nodeId: 'write' },
+        kind: 'execution_future',
+        scope: { purpose: 'main' },
         before: { modelProfile: 'p', prompt: 'Write plainly.' },
         after: { modelProfile: 'p', prompt: 'Write tersely.' },
         controlRevision: 2,
@@ -370,9 +365,9 @@ describe('requestInputs', () => {
       ev('patch.activated', { patchId: 'patch_1', executionId: 'exec_1' }),
       ...request('call_1'),
     ];
-    expect(
-      requestInputs(events, projection, definition, 'exec_1')[0]?.instructions.role?.text,
-    ).toBe('Write tersely.');
+    expect(requestInputs(events, projection, snapshot, 'exec_1')[0]?.instructions.role?.text).toBe(
+      'Write tersely.',
+    );
   });
 
   it('claims only what the request records back: no role text without its section, no read from a side file, no result counted twice', () => {
@@ -416,7 +411,7 @@ describe('requestInputs', () => {
       ...projection,
       toolCalls: { t8: { toolCallId: 't8', name: 'read_artifact', resultRef: 'artv_1' } },
     } as unknown as RunProjection;
-    const two = requestInputs(events, withRead, definition, 'exec_1')[1];
+    const two = requestInputs(events, withRead, snapshot, 'exec_1')[1];
     expect(two?.purpose).toBe('compaction');
     expect(two?.instructions.request).toBeNull();
     expect(two?.instructions.role).toBeNull();

@@ -23,7 +23,6 @@ import {
   requestBox,
   selectPanelTab,
   startSession,
-  teamFromTemplate,
 } from '../../studio/e2e/workbench.ts';
 
 import { signedInCapture, signedInService } from './proof-auth-smoke.ts';
@@ -214,7 +213,6 @@ try {
   ]);
   assert.equal(linkedResponse.status(), 201);
   await closeSettings(page);
-  await teamFromTemplate(page);
   await startSession(page, 'Native package validation');
   await openPanelTab(page, 'Changes');
   const workingCopy = page.getByRole('region', { name: 'Worktree', exact: true });
@@ -398,7 +396,7 @@ try {
   const closed = application.waitForEvent('close', { timeout: 20000 });
   await nativeMenu('Quit');
   await waitForQuit(closed);
-  const saved = JSON.parse(readFileSync(join(data, 'desktop.json'), 'utf8'));
+  const saved = JSON.parse(readFileSync(join(data, 'playbook-profile', 'desktop.json'), 'utf8'));
   assert.equal(saved.closeToTray, true);
   assert.equal(saved.keepAwakeWhileWaiting, true);
   application = await launch();
@@ -464,14 +462,10 @@ try {
           const result = await fetch(path, { signal: AbortSignal.timeout(3000) });
           return { status: result.status, body: await result.json() };
         };
-        const corrals = (await (await fetch('/api/v1/corrals')).json()) as { corralId: string }[];
         return {
           runs,
           snapshots: await Promise.all(
             runs.map((run) => read(`/api/v1/runs/${run.runId}/snapshot`)),
-          ),
-          corrals: await Promise.all(
-            corrals.map((corral) => read(`/api/v1/corrals/${corral.corralId}`)),
           ),
         };
       })

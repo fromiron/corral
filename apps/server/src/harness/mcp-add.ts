@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
-  type AgentRole,
-  CorralDefinition,
+  type AgentConfig,
   canonicalJson,
   type HarnessBindingRef,
   HarnessProfile,
@@ -20,7 +19,6 @@ import {
   RegisteredMcpServer,
   type SharedRegistrationPreview,
 } from '@corral/contracts';
-import { advisorRoleIds } from '@corral/core';
 import {
   type Db,
   hasReviewOrigin,
@@ -80,14 +78,9 @@ const empty: HarnessProfile = {
   startupCommands: [],
 };
 type Choice = ProjectMcpAddPreviewRequest['roles'][number];
-type Source = {
-  role: Pick<AgentRole, 'harness' | 'mcpTools'>;
-  revision: number;
-  eligible: boolean;
-};
 type RolePlan = {
   choice: Choice;
-  source: Source;
+  sourceBinding: HarnessBindingRef;
   profile: HarnessProfile;
   previous?: ProjectMcpRoleBinding;
   change: ProjectMcpRoleChange;
@@ -106,7 +99,6 @@ export class ProjectMcpAdds {
   private readonly mcp: McpService | undefined;
   private readonly lead: HarnessProfile;
   private readonly minimal: HarnessProfile;
-  private readonly isolatedModel: (profile: string) => boolean;
   constructor(
     db: Db,
     profiles: SqliteHarnessStore,
@@ -114,7 +106,6 @@ export class ProjectMcpAdds {
     mcp: McpService | undefined,
     lead: HarnessProfile,
     minimal: HarnessProfile,
-    isolatedModel: (profile: string) => boolean,
   ) {
     this.db = db;
     this.profiles = profiles;
@@ -122,7 +113,6 @@ export class ProjectMcpAdds {
     this.mcp = mcp;
     this.lead = lead;
     this.minimal = minimal;
-    this.isolatedModel = isolatedModel;
   }
   default(projectId: string) {
     const setting = this.profiles.getDefault('project', projectId);
@@ -213,83 +203,17 @@ export class ProjectMcpAdds {
     const revision = this.tools.revisionBeforeUnselectedMcpAdds(projectId, result.revision, ids);
     return revision === result.revision ? result : (load(revision) ?? result);
   }
-  role(
-    projectId: string,
-    target: ProjectMcpRoleTarget,
-    role: Pick<AgentRole, 'harness' | 'mcpTools'>,
-  ) {
+  selection(projectId: string, target: ProjectMcpRoleTarget, agent: Pick<AgentConfig, 'harness'>) {
     const row = this.default(projectId).overlay?.roles.find(
       (row) => key(row.target) === key(target),
     );
-    if (!row || (role.harness && same(row.binding, role.harness))) return null;
+    if (!row || (agent.harness && same(row.binding, agent.harness))) return null;
     if (
-      role.harness?.profileId !== row.binding.profileId &&
-      !same(role.harness ?? null, row.sourceBinding) &&
-      !(role.harness?.profileId === 'session-default' && row.sourceBinding === null)
+      agent.harness?.profileId !== row.binding.profileId &&
+      !same(agent.harness ?? null, row.sourceBinding)
     )
       return null;
-    let picks = role.mcpTools;
-    if (picks && digest(picks) === row.sourcePicks) {
-      const active = new Map(picks.map((p) => [p.name, p]));
-      for (const grant of row.grants)
-        for (const name of grant.tools) active.set(name, { serverId: grant.serverId, name });
-      picks = [...active.values()];
-    }
-    return { harness: row.binding, ...(picks ? { mcpTools: picks } : {}) };
-  }
-  target(
-    definition: CorralDefinition,
-    roleId: string,
-    sessionId?: string,
-    saved = false,
-  ): ProjectMcpRoleTarget {
-    if (
-      !saved &&
-      sessionId &&
-      definition.id === 'conversation_' + sessionId.replace(/^session_/, '')
-    ) {
-      const lead = definition.roles[0];
-      if (lead?.id === roleId && lead.answer === 'final_reply')
-        return { kind: 'conversation_lead' };
-      if (definition.sourceTeam && roleId.startsWith('team_'))
-        return {
-          kind: 'team_role',
-          corralId: definition.sourceTeam.corralId,
-          roleId: roleId.slice(5),
-        };
-    }
-    return { kind: 'team_role', corralId: definition.id, roleId };
-  }
-  configuredRole(
-    definition: CorralDefinition,
-    role: Pick<AgentRole, 'id' | 'harness' | 'mcpTools'>,
-    sessionId: string,
-  ) {
-    const project = this.sessionProject(sessionId);
-    if (!project || !this.default(project).overlay) return null;
-    const saved = this.team(project, definition.id);
-    const target = this.target(definition, role.id, sessionId, !!saved);
-    if (target.kind !== 'team_role') return null;
-    const { corralId, roleId } = target;
-    const team = saved ?? this.team(project, corralId);
-    if (!team) return null;
-    const authored = CorralDefinition.parse(JSON.parse(team.definition_json)).roles.find(
-      (r) => r.id === roleId,
-    );
-    if (!authored || authored.externalAgentId) return null;
-    const selected = this.role(project, target, {
-      harness: authored.harness,
-      mcpTools: role.mcpTools,
-    });
-    if (
-      !selected ||
-      (role.harness &&
-        !same(role.harness, authored.harness ?? null) &&
-        role.harness.profileId !== 'session-default' &&
-        role.harness.profileId !== selected.harness.profileId)
-    )
-      return null;
-    return selected;
+    return { harness: row.binding };
   }
   private sessionProject(sessionId: string) {
     return this.db
@@ -297,39 +221,11 @@ export class ProjectMcpAdds {
       .pluck()
       .get(sessionId);
   }
-  leadRole(sessionId: string, role: Pick<AgentRole, 'harness' | 'mcpTools'>) {
+  leadRole(sessionId: string, agent: Pick<AgentConfig, 'harness'>) {
     const project = this.sessionProject(sessionId);
     return project && !hasReviewOrigin(this.db, sessionId)
-      ? this.role(project, { kind: 'conversation_lead' }, role)
+      ? this.selection(project, { kind: 'conversation_lead' }, agent)
       : null;
-  }
-  private team(project: string, id: string) {
-    return this.db
-      .prepare<[string, string], { revision: number; definition_json: string }>(
-        `SELECT c.definition_revision AS revision,v.definition_json FROM corrals c JOIN definition_versions v ON v.corral_id=c.id AND v.revision=c.definition_revision WHERE c.project_id=? AND c.id=?`,
-      )
-      .get(project, id);
-  }
-  private source(project: string, target: ProjectMcpRoleTarget, leadRevision: number): Source {
-    if (target.kind === 'conversation_lead')
-      return {
-        role: { harness: { profileId: 'session-default', revision: leadRevision } },
-        revision: leadRevision,
-        eligible: !this.profiles.profileManagement('session-default').archivedAt,
-      };
-    const team = this.team(project, target.corralId);
-    if (!team) throw missing('No such project team');
-    const def = CorralDefinition.parse(JSON.parse(team.definition_json)),
-      role = def.roles.find((r) => r.id === target.roleId);
-    if (!role) throw missing('No such project role');
-    return {
-      role,
-      revision: team.revision,
-      eligible:
-        !role.externalAgentId &&
-        !advisorRoleIds(def).has(role.id) &&
-        !this.isolatedModel(role.modelProfile),
-    };
   }
   private read(projectId: string, request: ProjectMcpAddPreviewRequest) {
     const runtime = this.mcp;
@@ -390,23 +286,18 @@ export class ProjectMcpAdds {
     } else if (stored) throw conflict('The connection already exists');
     const wrapperId = 'project_mcp_' + digest(projectId).slice(0, 32);
     const plans: RolePlan[] = request.roles.map((choice) => {
-      const source = this.source(
-          projectId,
-          choice.target,
-          heads.get('session-default')?.revision ?? 1,
-        ),
-        sourceBinding = source.role.harness ?? null;
+      const sourceBinding = {
+        profileId: 'session-default',
+        revision: heads.get('session-default')?.revision ?? 1,
+      };
       const previous = overlay?.roles.find(
         (row) => key(row.target) === key(choice.target) && same(row.sourceBinding, sourceBinding),
       );
       const binding = previous?.binding ?? sourceBinding;
-      const profile = binding
-        ? ((previous ? this.profiles.getProfile(binding) : normalProfile(binding)) ??
-          (choice.target.kind === 'conversation_lead' && binding.profileId === 'session-default'
-            ? this.lead
-            : null))
-        : this.minimal;
-      if (!profile) throw conflict('The role profile is unavailable');
+      const profile = previous
+        ? this.profiles.getProfile(binding)
+        : (normalProfile(binding) ?? this.lead);
+      if (!profile) throw conflict('The conversation profile is unavailable');
       const cloneId = roleProfileId(projectId, choice.target);
       const before = [
         personalProfile?.policy,
@@ -417,8 +308,8 @@ export class ProjectMcpAdds {
         : 'trusted-native';
       let reason: ProjectMcpRoleBlock | undefined;
       if (
-        !source.eligible ||
-        (binding && this.profiles.profileManagement(binding.profileId).archivedAt)
+        this.profiles.profileManagement(sourceBinding.profileId).archivedAt ||
+        this.profiles.profileManagement(binding.profileId).archivedAt
       )
         reason = 'role_unavailable';
       else if (
@@ -445,7 +336,7 @@ export class ProjectMcpAdds {
       };
       return {
         choice,
-        source,
+        sourceBinding,
         previous,
         profile,
         change,
@@ -509,13 +400,8 @@ export class ProjectMcpAdds {
       valid,
       needsSignIn,
       roles: plans.map((p) => [
-        p.source.revision,
-        p.source.eligible,
-        p.source.role.harness ?? null,
-        p.source.role.mcpTools ?? null,
-        p.source.role.harness
-          ? stateOf(p.source.role.harness.profileId)
-          : stateOf('session-default'),
+        p.sourceBinding,
+        stateOf(p.sourceBinding.profileId),
         stateOf(p.cloneId),
       ]),
     });
@@ -757,34 +643,17 @@ export class ProjectMcpAdds {
             p.change.reason = 'personal_policy_limit';
           else if (policyExcludes(p.profile, names) || policyExcludes(s.baseProfile, names))
             p.change.reason = 'tool_policy_limit';
-          else if (
-            next.allowedTools.length > 128 ||
-            (p.source.role.mcpTools &&
-              union(
-                p.source.role.mcpTools.map((t) => t.name),
-                names,
-              ).length > 64)
-          )
-            p.change.reason = 'tool_limit';
+          else if (next.allowedTools.length > 128) p.change.reason = 'tool_limit';
           if (p.change.reason) continue;
-          const picks = p.source.role.mcpTools;
-          const retained = (p.previous?.grants ?? [])
-            .filter((g) => g.serverId !== server.id)
-            .map((grant) => ({
-              ...grant,
-              tools:
-                picks && digest(picks) !== p.previous?.sourcePicks
-                  ? grant.tools.filter((name) => picks.some((pick) => pick.name === name))
-                  : grant.tools,
-            }))
-            .filter((grant) => grant.tools.length);
+          const retained = (p.previous?.grants ?? []).filter(
+            (grant) => grant.serverId !== server.id,
+          );
           const binding = ref(this.profiles.saveProfile(p.cloneId, p.cloneRevision, next));
           p.change = { ...p.change, binding, policyAfter: 'trusted-native', grantedTools: names };
           assigned.set(key(p.choice.target), {
             target: p.choice.target,
             binding,
-            sourceBinding: p.source.role.harness ?? null,
-            sourcePicks: digest(p.source.role.mcpTools ?? null),
+            sourceBinding: p.sourceBinding,
             selectionRevision: epoch,
             grants: [...retained, { serverId: server.id, tools: names }],
           });

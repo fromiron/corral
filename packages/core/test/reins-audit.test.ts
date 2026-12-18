@@ -2,25 +2,20 @@ import type {
   AgentHost,
   AgentSettlement,
   AgentStartInput,
-  CorralDefinition,
   RunCommand,
+  StartRunRequest,
 } from '@corral/contracts';
-import {
-  collaborationCorral,
-  FakeClock,
-  linearCorral,
-  ScriptedAgentAdapter,
-  SequentialIdFactory,
-} from '@corral/testkit';
+import { FakeClock, runRequest, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { describe, expect, it } from 'vitest';
 import {
   Coordinator,
   type CoordinatorDeps,
   InMemoryRunStore,
   InProcessTransport,
-  usageTotals,
   waitForProjection,
 } from '../src/index.ts';
+import { NO_PROGRESS_APPROVAL } from './no-progress-gate.ts';
+import { investigationRequest } from './request-fixtures.ts';
 
 function required<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error('Required test fixture is missing');
@@ -40,7 +35,7 @@ class FailingStore extends InMemoryRunStore {
 }
 
 function controlled(
-  definition: CorralDefinition,
+  definition: StartRunRequest,
   extra: Pick<CoordinatorDeps, 'tools' | 'store'> = {},
 ) {
   const clock = new FakeClock();
@@ -68,14 +63,7 @@ function controlled(
       },
     },
   });
-  const runId = required(
-    coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId: 'start',
-      mode: 'mock',
-      definition,
-    }).runId,
-  );
+  const runId = required(coordinator.startRun({ ...definition, commandId: 'start' }).runId);
   const send = (type: RunCommand['type'], payload: unknown, commandId: string = type) =>
     coordinator.submit({
       schemaVersion: '0.1',
@@ -117,22 +105,14 @@ describe('Reins integration counterexamples', () => {
       },
     });
     const runId = required(
-      coordinator.startRun({
-        schemaVersion: '0.1',
-        commandId: 'start',
-        mode: 'mock',
-        definition: collaborationCorral(),
-      }).runId,
+      coordinator.startRun({ ...investigationRequest(), commandId: 'start' }).runId,
     );
     await drain();
     const parent = required(coordinator.getSnapshot(runId).projection.executionOrder[0]);
     await required(hosts.get(parent)).invokeTool({
       name: 'spawn_subagents',
       args: {
-        tasks: [
-          { targetNodeId: 'helper', brief: 'A' },
-          { targetNodeId: 'helper', brief: 'B' },
-        ],
+        tasks: [{ brief: 'A' }, { brief: 'B' }],
       },
     });
     await drain();
@@ -156,10 +136,8 @@ describe('Reins integration counterexamples', () => {
   it.each(['run', 'execution'] as const)(
     'cancelling %s waits for the child backend tool to release before confirming',
     async (kind) => {
-      const definition = collaborationCorral();
-      required(definition.roles.find((role) => role.id === 'helper')).allowedWorkTools.push(
-        'read_document',
-      );
+      const definition = investigationRequest();
+      definition.main.allowedWorkTools.push('read_document');
       const store = new InMemoryRunStore();
       let aborted = false;
       let release!: (value: Record<string, unknown>) => void;
@@ -181,7 +159,7 @@ describe('Reins integration counterexamples', () => {
       const parent = required(s.hosts.get(parentId));
       await parent.invokeTool({
         name: 'spawn_subagents',
-        args: { tasks: [{ targetNodeId: 'helper', brief: 'Read source' }] },
+        args: { tasks: [{ brief: 'Read source' }] },
       });
       await drain();
       const child = required(
@@ -219,8 +197,8 @@ describe('Reins integration counterexamples', () => {
 
   it('storage failure cancels an active backend tool and closes admission', async () => {
     const store = new FailingStore();
-    const definition = linearCorral(['writer']);
-    required(definition.roles[0]).allowedWorkTools.push('read_document');
+    const definition = runRequest();
+    required(definition.main).allowedWorkTools.push('read_document');
     let aborted = false;
     const s = controlled(definition, {
       store,
@@ -249,30 +227,28 @@ describe('Reins integration counterexamples', () => {
 
   it('storage failure releases the pending question RPC after its workers stop', async () => {
     const store = new FailingStore();
-    const definition = collaborationCorral();
-    required(
-      definition.roles.find((role) => role.id === 'researcher'),
-    ).allowedCollaborationTools.push('ask');
-    definition.capabilityLinks.push({
-      id: 'ask_research',
-      kind: 'question',
-      sourceNodeId: 'research',
-      targetNodeId: 'respond',
-    });
-    const s = controlled(definition, { store });
+    const s = controlled(investigationRequest(), { store });
     await drain();
-    const host = required(s.hosts.get(required(s.projection().executionOrder[0])));
+    const parent = required(s.hosts.get(required(s.projection().executionOrder[0])));
+    expect(
+      (
+        await parent.invokeTool({
+          name: 'spawn_subagents',
+          args: { tasks: [{ brief: 'Check evidence' }] },
+        })
+      ).ok,
+    ).toBe(true);
+    await drain();
+    const host = required(s.hosts.get(required(s.projection().executionOrder[1])));
     let questionSettled = false;
-    void host
-      .invokeTool({ name: 'ask', args: { targetNodeId: 'respond', body: 'Evidence?' } })
-      .then(
-        () => {
-          questionSettled = true;
-        },
-        () => {
-          questionSettled = true;
-        },
-      );
+    void host.invokeTool({ name: 'ask', args: { body: 'Evidence?' } }).then(
+      () => {
+        questionSettled = true;
+      },
+      () => {
+        questionSettled = true;
+      },
+    );
     await drain();
     expect(Object.values(s.projection().questions)[0]?.status).toBe('open');
     store.fail = true;
@@ -298,12 +274,7 @@ describe('Reins integration counterexamples', () => {
         },
       },
     });
-    const request = {
-      schemaVersion: '0.1' as const,
-      commandId: 'first',
-      mode: 'mock' as const,
-      definition: linearCorral(['writer']),
-    };
+    const request = runRequest({ commandId: 'first', mode: 'mock' as const });
     const first = coordinator.startRun(request);
     await drain();
     coordinator.submit({
@@ -327,7 +298,7 @@ describe('Reins integration counterexamples', () => {
   });
 
   it('keeps the requested execution on refused cancellation and its durable receipt', async () => {
-    const s = controlled(collaborationCorral());
+    const s = controlled(investigationRequest());
     await drain();
     const id = required(s.projection().executionOrder[0]);
     const command = {
@@ -365,26 +336,18 @@ describe('Reins integration counterexamples', () => {
     await drain();
   });
 
-  it('approving a paused final output keeps the run paused until explicit resume', async () => {
+  it('approving a paused request keeps the run paused until explicit resume', async () => {
     const clock = new FakeClock();
-    const definition = linearCorral(['writer']);
-    const output = required(definition.nodes.find((node) => node.type === 'output'));
-    output.requireApproval = true;
+    const definition = runRequest();
     const coordinator = new Coordinator({
       clock,
       timers: clock,
       ids: new SequentialIdFactory(),
-      agents: new ScriptedAgentAdapter({ turns: 1 }),
+      admission: NO_PROGRESS_APPROVAL,
+      agents: new ScriptedAgentAdapter({ turns: 7 }),
     });
     const transport = new InProcessTransport(coordinator);
-    const runId = required(
-      coordinator.startRun({
-        schemaVersion: '0.1',
-        commandId: 'start',
-        mode: 'mock',
-        definition,
-      }).runId,
-    );
+    const runId = required(coordinator.startRun({ ...definition, commandId: 'start' }).runId);
     const waiting = await waitForProjection(transport, runId, (p) => p.status === 'awaiting_user');
     const approval = required(Object.values(waiting.approvals)[0]);
     coordinator.submit({
@@ -424,7 +387,7 @@ describe('Reins integration counterexamples', () => {
   });
 
   it('both idempotent pause receipts settle when the shared boundary is reached', async () => {
-    const s = controlled(linearCorral(['writer']));
+    const s = controlled(runRequest());
     await drain();
     const host = required(s.hosts.get(required(s.projection().executionOrder[0])));
     const request = await host.prepareModelRequest();
@@ -447,7 +410,7 @@ describe('Reins integration counterexamples', () => {
 
   it('recovery expires a pause that never reached its boundary', async () => {
     const store = new InMemoryRunStore();
-    const s = controlled(linearCorral(['writer']), { store });
+    const s = controlled(runRequest(), { store });
     await drain();
     await required(s.hosts.get(required(s.projection().executionOrder[0]))).prepareModelRequest();
     s.send('pause', { scope: 'run' });
@@ -464,7 +427,7 @@ describe('Reins integration counterexamples', () => {
   it.each([false, true])(
     'run cancellation settles pending pause receipts and preserves applied pauses (paused=%s)',
     async (reachedBoundary) => {
-      const s = controlled(linearCorral(['writer']));
+      const s = controlled(runRequest());
       await drain();
       const host = required(s.hosts.get(required(s.projection().executionOrder[0])));
       const request = await host.prepareModelRequest();
@@ -492,7 +455,7 @@ describe('Reins integration counterexamples', () => {
   );
 
   it('a superseded pause stays superseded after a later pause reaches its boundary', async () => {
-    const s = controlled(linearCorral(['writer']));
+    const s = controlled(runRequest());
     await drain();
     const host = required(s.hosts.get(required(s.projection().executionOrder[0])));
     const request = await host.prepareModelRequest();

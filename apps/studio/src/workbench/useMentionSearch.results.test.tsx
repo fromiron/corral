@@ -8,7 +8,7 @@ import { useMentionSearch } from './useMentionSearch.ts';
 const getSnapshot = vi.hoisted(() => vi.fn());
 vi.mock('../services.tsx', () => ({
   useServices: () => ({
-    transport: { getSnapshot, getRunDefinition: async () => null },
+    transport: { getSnapshot, getRunSnapshot: async () => null },
     workspaces: null,
     repository: {},
   }),
@@ -39,14 +39,13 @@ it('offers readable result references and ordinary run pointers without retired 
       inputArtifactVersionIds: [],
       bodyAvailable: id === 'current',
     };
-  projection.output = { nodeId: 'output', artifactVersionIds: ['retired', 'current'] };
+  projection.output = { artifactVersionIds: ['retired', 'current'] };
   getSnapshot.mockResolvedValue({ projection, seq: 1 });
   let search: ReturnType<typeof useMentionSearch> | null = null;
   function Probe() {
     search = useMentionSearch({
       projectId: 'project',
       sessionId: 'session',
-      team: null,
       runs: [{ runId: 'run', status: 'succeeded' }] as RunSummary[],
     });
     return null;

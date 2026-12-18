@@ -32,7 +32,6 @@ import {
 } from '@corral/contracts';
 import { utf8ToBytes } from '@noble/hashes/utils.js';
 import { ADVISOR_COLLABORATION_TOOLS, advisorMayUse } from '../advisor/tools.ts';
-import { canReadArtifactBody } from '../artifact-retention.ts';
 import type { InstallationPolicy } from '../config.ts';
 import { createsWaitCycle } from '../limits.ts';
 import type { RunProjection } from '../projection.ts';
@@ -83,6 +82,7 @@ export interface ToolGateView extends ModelGateView {
   /** Only the owning batch may exclude its open effect when rechecking the next item. */
   currentEffectId?: string;
   reservedSpawns?: number;
+  priorInvestigations?: number;
   pendingChildContinuation?: boolean;
   /** the Coordinator itself publishes a plain-text answer for this execution. */
   hostAnswer?: boolean;
@@ -91,27 +91,18 @@ export interface ToolGateView extends ModelGateView {
   descriptor?: import('@corral/contracts').ToolDescriptor;
   proposal: ToolProposal;
   policy: InstallationPolicy;
-  /** Callable nodes this node may delegate to or ask (capability links). */
-  callables: {
-    delegate: readonly string[];
-    question: readonly string[];
-    parentQuestion?: readonly string[];
-    replyToChildren?: boolean;
-  };
   /** Whether search/read_document have a backend in this runtime. */
   externalTools: boolean;
   webAccess?: { selected: boolean; sourceFromSearch: boolean };
   recall?: boolean;
   /** Whether this run's session has a managed worktree for file tools. */
   fileTools: boolean;
-  /** A check Decision's own execution: the run's pinned project checks, in place of a harness. */
   checkSelection?: NonNullable<
     import('@corral/contracts').EffectiveHarnessSnapshot['projectTools']
   >;
   /** The execution answering an open question, if the question is open. */
   responderOf(questionId: string): string | undefined;
-  /** Exact current parent, only when the pinned delegate link opted in. */
-  parentQuestionTarget?(nodeId: string): string | undefined;
+  parentQuestionTarget?(): string | undefined;
   /** Versions this execution may read (its own, its inputs, its children's, …). */
   readable(): ReadonlySet<string>;
   toolResultSource?(id: string): string | null;
@@ -274,23 +265,19 @@ const refuse = (code: ErrorCode, message: string, limit?: LimitHit): Refusal =>
   limit ? { kind: 'refuse', code, message, limit } : { kind: 'refuse', code, message };
 const denied = (message: string) => refuse('CAPABILITY_DENIED', message);
 
-/**
- * Which tools a role may use and whether the call is well formed and in scope . Unknown tools, shell or code tools included, are refused: role allowlists
- * name only Corral tools.
- */
-const roleAllowlist: Gate<ToolGateView> = {
-  id: 'role_allowlist',
+const agentAllowlist: Gate<ToolGateView> = {
+  id: 'agent_allowlist',
   version: 1,
   check: (view) => {
-    const { input, proposal, projection: p, callables } = view;
+    const { input, proposal, projection: p } = view;
     const { args } = proposal;
     const advisor = input.assignment.kind === 'advisor';
-    // An advisor's tools are the Coordinator's, whatever its role lists (features/advisor.md).
-    if (advisor && !advisorMayUse(input.role, proposal.name))
+    // An advisor's tools are the Coordinator's, whatever its configuration lists (features/advisor.md).
+    if (advisor && !advisorMayUse(input.agent, proposal.name))
       return denied('an advisor only reads and advises');
     const collaboration: readonly string[] = advisor
       ? ADVISOR_COLLABORATION_TOOLS
-      : input.role.allowedCollaborationTools;
+      : input.agent.allowedCollaborationTools;
     const allow: GateDecision = { kind: 'allow' };
     if (
       proposal.name === 'load_tools' &&
@@ -298,7 +285,7 @@ const roleAllowlist: Gate<ToolGateView> = {
     ) {
       if (
         input.mode !== 'live' ||
-        input.role.externalAgentId ||
+        input.agent.externalAgentId ||
         proposal.parentToolCallId ||
         (input.harness &&
           (view.descriptor?.exposure !== 'model-only' || view.descriptor.sideEffect !== 'none'))
@@ -316,7 +303,7 @@ const roleAllowlist: Gate<ToolGateView> = {
     if (proposal.name === 'report_claims') {
       if (
         input.meeting ||
-        (input.role.externalAgentId && !view.externalClaims) ||
+        (input.agent.externalAgentId && !view.externalClaims) ||
         (view.descriptor && view.descriptor.source !== 'corral')
       )
         return denied('claim reporting is unavailable for this execution');
@@ -336,11 +323,10 @@ const roleAllowlist: Gate<ToolGateView> = {
       }
       if (
         Object.values(p.executions).some(
-          // An advisor's execution is not a step of the flow (features/advisor.md, 계약).
           (e) =>
             !TERMINAL_EXECUTION_STATUSES.has(e.status) &&
             !ancestors.has(e.executionId) &&
-            !e.advisor,
+            e.purpose !== 'advisor',
         )
       )
         return denied('item delegation requires all other executions to settle');
@@ -377,9 +363,8 @@ const roleAllowlist: Gate<ToolGateView> = {
     // publishing a final reply is the Coordinator's act, not a tool the work style offers.
     const hostPublishes =
       view.hostAnswer === true &&
-      (input.role.answer === 'final_reply' || Boolean(input.role.externalAgentId)) &&
+      (input.purpose === 'main' || input.purpose === 'inspect' || input.purpose === 'reply') &&
       (proposal.name === 'write_artifact' || proposal.name === 'submit_result');
-    // An advisor starts without its role's work style; none of it applies.
     const harness = advisor ? undefined : input.harness;
     if (harness && !view.descriptor && !view.simulation && !hostPublishes)
       return denied('tool is absent from the loaded harness');
@@ -411,10 +396,10 @@ const roleAllowlist: Gate<ToolGateView> = {
       if (
         !view.fileTools ||
         input.harness?.policy !== 'trusted-native' ||
-        !input.role.allowedWorkTools.includes('run_command') ||
+        !input.agent.allowedWorkTools.includes('run_command') ||
         input.taskBrief?.taskScope === 'review_only'
       )
-        return denied('role may not launch trusted worktree commands');
+        return denied('agent may not launch trusted worktree commands');
       if (CommandProposalArgs.safeParse(args).success) return allow;
       return refuse(
         'SCHEMA_INVALID',
@@ -425,14 +410,14 @@ const roleAllowlist: Gate<ToolGateView> = {
     }
     if (['preview_file', 'preview_app', 'preview_action'].includes(proposal.name)) {
       if (
-        !input.role.allowedWorkTools.some((tool) => tool === proposal.name) ||
+        !input.agent.allowedWorkTools.some((tool) => tool === proposal.name) ||
         !view.fileTools ||
-        (proposal.name === 'preview_file' && !input.role.allowedWorkTools.includes('read_file')) ||
+        (proposal.name === 'preview_file' && !input.agent.allowedWorkTools.includes('read_file')) ||
         (proposal.name !== 'preview_file' &&
           (input.harness?.policy !== 'trusted-native' ||
             input.taskBrief?.taskScope === 'review_only'))
       )
-        return denied('role may not use this workspace preview capability');
+        return denied('agent may not use this workspace preview capability');
       const schema =
         proposal.name === 'preview_file'
           ? PreviewFileArgs
@@ -445,23 +430,23 @@ const roleAllowlist: Gate<ToolGateView> = {
     }
     if (proposal.name === 'generate_image') {
       if (
-        !input.role.allowedWorkTools.includes('generate_image') ||
-        !input.role.imageProfile ||
+        !input.agent.allowedWorkTools.includes('generate_image') ||
+        !input.agent.imageProfile ||
         input.taskBrief?.taskScope === 'review_only'
       )
-        return denied('role may not generate images');
+        return denied('agent may not generate images');
       const parsed = GenerateImageArgs.safeParse(args);
-      return parsed.success && parsed.data.profileId === input.role.imageProfile
+      return parsed.success && parsed.data.profileId === input.agent.imageProfile
         ? allow
-        : refuse('SCHEMA_INVALID', 'image tool requires the role image profile');
+        : refuse('SCHEMA_INVALID', 'image tool requires the agent image profile');
     }
     if (proposal.name === 'read_hashline' || proposal.name === 'edit_hashline') {
       if (
-        input.role.editingMode !== 'hashline' ||
+        input.agent.editingMode !== 'hashline' ||
         !view.fileTools ||
-        !input.role.allowedWorkTools.includes('read_file')
+        !input.agent.allowedWorkTools.includes('read_file')
       )
-        return denied('role may not use Hashline');
+        return denied('agent may not use Hashline');
       if (proposal.name === 'read_hashline')
         return Object.keys(args).every((key) => ['path', 'offset', 'limit'].includes(key)) &&
           [args.offset, args.limit].every(
@@ -474,13 +459,13 @@ const roleAllowlist: Gate<ToolGateView> = {
       const parsed = HashlineEditInput.safeParse(args);
       if (!parsed.success) return refuse('SCHEMA_INVALID', 'invalid Hashline edit');
       if (
-        !input.role.allowedWorkTools.includes('write_file') ||
+        !input.agent.allowedWorkTools.includes('write_file') ||
         parsed.data.path.startsWith('skills/') ||
         (/^\s*REM\b/m.test(parsed.data.ops) &&
-          !input.role.allowedWorkTools.includes('delete_file')) ||
-        (/^\s*MV\b/m.test(parsed.data.ops) && !input.role.allowedWorkTools.includes('move_file'))
+          !input.agent.allowedWorkTools.includes('delete_file')) ||
+        (/^\s*MV\b/m.test(parsed.data.ops) && !input.agent.allowedWorkTools.includes('move_file'))
       )
-        return denied('role may not perform this Hashline change');
+        return denied('agent may not perform this Hashline change');
       return allow;
     }
     if (proposal.name === 'run_check') {
@@ -490,32 +475,32 @@ const roleAllowlist: Gate<ToolGateView> = {
         return refuse('SCHEMA_INVALID', 'run_check accepts only a registered commandId');
       return selection.checkIds.includes(args.commandId)
         ? allow
-        : denied('check is not selected by this role');
+        : denied('check is not selected by this agent');
     }
     if (proposal.name === 'lsp_query') {
       if (
         !input.harness?.projectTools ||
         !view.fileTools ||
-        !input.role.allowedWorkTools.includes('read_file')
+        !input.agent.allowedWorkTools.includes('read_file')
       )
-        return denied('role may not query worktree language servers');
+        return denied('agent may not query worktree language servers');
       const query = LspQuery.safeParse(args);
       if (!query.success) return refuse('SCHEMA_INVALID', 'invalid language server query');
       if (query.data.path.startsWith('skills/'))
         return denied('language servers cannot read skill resources');
       return input.harness.projectTools.lspServerIds.includes(query.data.serverId)
         ? allow
-        : denied('language server is not selected by this role');
+        : denied('language server is not selected by this agent');
     }
     if (proposal.name === 'edit' || proposal.name === 'write') {
       if (
-        input.role.editingMode === 'hashline' ||
+        input.agent.editingMode === 'hashline' ||
         !input.harness ||
         !view.fileTools ||
-        !input.role.allowedWorkTools.includes('write_file') ||
-        (proposal.name === 'edit' && !input.role.allowedWorkTools.includes('read_file'))
+        !input.agent.allowedWorkTools.includes('write_file') ||
+        (proposal.name === 'edit' && !input.agent.allowedWorkTools.includes('read_file'))
       )
-        return denied('role may not modify the worktree');
+        return denied('agent may not modify the worktree');
       const parsed = (proposal.name === 'edit' ? PiEditInput : PiWriteInput).safeParse(args);
       if (!parsed.success) return refuse('SCHEMA_INVALID', 'invalid coding tool arguments');
       if (parsed.data.path.startsWith('skills/')) return denied('skill resources are read only');
@@ -539,18 +524,18 @@ const roleAllowlist: Gate<ToolGateView> = {
             (resource) => resource.kind === 'skill' && resource.skillName === path.split('/')[1],
           )
           ? allow
-          : denied('skill is not bound to this role');
-      return view.fileTools && input.role.allowedWorkTools.includes('read_file')
+          : denied('skill is not bound to this agent');
+      return view.fileTools && input.agent.allowedWorkTools.includes('read_file')
         ? allow
-        : denied('role may not read the worktree');
+        : denied('agent may not read the worktree');
     }
     if (['search', 'read_document'].includes(proposal.name)) {
       if (
-        !(input.role.allowedWorkTools as readonly string[]).includes(proposal.name) ||
+        !(input.agent.allowedWorkTools as readonly string[]).includes(proposal.name) ||
         !view.externalTools
       )
-        return denied(`role may not use ${proposal.name}`);
-      if (input.role.webSourcesOnly) {
+        return denied(`agent may not use ${proposal.name}`);
+      if (input.agent.webSourcesOnly) {
         if (input.mode !== 'live' || !view.webAccess?.selected)
           return denied('select web research tools before use');
         if (proposal.name === 'search' && args.provider !== undefined)
@@ -590,8 +575,8 @@ const roleAllowlist: Gate<ToolGateView> = {
         !view.recall ||
         !input.sessionId ||
         input.meeting ||
-        input.role.externalAgentId ||
-        !input.role.allowedWorkTools.includes('recall') ||
+        input.agent.externalAgentId ||
+        !input.agent.allowedWorkTools.includes('recall') ||
         (view.descriptor && view.descriptor.source !== 'corral')
       )
         return denied('project recall is unavailable');
@@ -602,8 +587,8 @@ const roleAllowlist: Gate<ToolGateView> = {
     if (proposal.name === 'code_graph') {
       if (
         !view.fileTools ||
-        !input.role.allowedWorkTools.includes('read_file') ||
-        !input.role.allowedWorkTools.includes('code_graph') ||
+        !input.agent.allowedWorkTools.includes('read_file') ||
+        !input.agent.allowedWorkTools.includes('code_graph') ||
         input.meeting ||
         (harness && !harness.allowedTools.includes('read_file'))
       )
@@ -615,7 +600,7 @@ const roleAllowlist: Gate<ToolGateView> = {
       return allow;
     }
     if (proposal.name === 'read_batch') {
-      if (!view.fileTools || !input.role.allowedWorkTools.includes('read_batch') || input.meeting)
+      if (!view.fileTools || !input.agent.allowedWorkTools.includes('read_batch') || input.meeting)
         return denied('batch reading is unavailable');
       return ReadBatchArgs.safeParse(args).success
         ? allow
@@ -623,10 +608,10 @@ const roleAllowlist: Gate<ToolGateView> = {
     }
     if ((FILE_TOOLS as readonly string[]).includes(proposal.name)) {
       if (
-        !(input.role.allowedWorkTools as readonly string[]).includes(proposal.name) ||
+        !(input.agent.allowedWorkTools as readonly string[]).includes(proposal.name) ||
         !view.fileTools
       )
-        return denied(`role may not use ${proposal.name} here`);
+        return denied(`agent may not use ${proposal.name} here`);
       return fileArgsValid(proposal.name, args)
         ? allow
         : refuse('SCHEMA_INVALID', `invalid ${proposal.name} arguments`);
@@ -637,7 +622,7 @@ const roleAllowlist: Gate<ToolGateView> = {
           ['spawn_subagents', 'await_tasks', 'ask', 'reply', 'read_artifact', 'advise'].includes(
             proposal.name,
           )
-            ? `role may not use ${proposal.name}`
+            ? `agent may not use ${proposal.name}`
             : `unknown tool ${proposal.name}`,
         );
       }
@@ -653,16 +638,16 @@ const roleAllowlist: Gate<ToolGateView> = {
           ? allow
           : refuse('SCHEMA_INVALID', 'invalid user questions');
       case 'write_artifact': {
-        if (!input.role.allowedWorkTools.includes('write_artifact') && !hostPublishes) {
-          return denied('role may not write artifacts');
+        if (!hostPublishes) {
+          return denied('agent may not write artifacts');
         }
         return typeof args.text === 'string'
           ? allow
           : refuse('SCHEMA_INVALID', 'text must be a string');
       }
       case 'submit_result': {
-        if (!input.role.allowedCollaborationTools.includes('submit_result') && !hostPublishes) {
-          return denied('role may not submit results');
+        if (!hostPublishes) {
+          return denied('agent may not submit results');
         }
         if (view.pendingChildContinuation)
           return denied(
@@ -682,17 +667,16 @@ const roleAllowlist: Gate<ToolGateView> = {
         const tasks = args.tasks;
         if (args.mode !== undefined && args.mode !== 'items')
           return refuse('SCHEMA_INVALID', 'unknown delegation mode');
-        if (!Array.isArray(tasks) || tasks.length === 0 || tasks.length > 4) {
-          return refuse('SCHEMA_INVALID', 'tasks must list 1 to 4 tasks');
-        }
-        if (args.mode === 'items' && input.item)
-          return denied('nested item batches are not allowed');
-        if (args.mode === 'items' || input.item) {
-          if (input.item && tasks.length !== 1)
-            return denied('item descendants must run one at a time');
-        }
+        if (!input.canDelegate || input.purpose !== 'main' || input.item)
+          return denied('investigation is disabled for this execution');
+        if (
+          !Array.isArray(tasks) ||
+          tasks.length === 0 ||
+          tasks.length > 2 ||
+          Object.keys(args).some((k) => k !== 'tasks' && k !== 'mode')
+        )
+          return refuse('SCHEMA_INVALID', 'tasks must list 1 to 2 investigations');
         for (const task of tasks as {
-          targetNodeId?: unknown;
           brief?: unknown;
           title?: unknown;
         }[]) {
@@ -701,14 +685,8 @@ const roleAllowlist: Gate<ToolGateView> = {
           }
           if (task.title !== undefined && typeof task.title !== 'string')
             return refuse('SCHEMA_INVALID', 'a task title is text');
-          if (
-            typeof task.targetNodeId !== 'string' ||
-            !callables.delegate.includes(task.targetNodeId)
-          ) {
-            return denied(
-              `${input.nodeId} may not delegate to ${String(task?.targetNodeId)}: no capability link`,
-            );
-          }
+          if (Object.keys(task).some((key) => key !== 'brief' && key !== 'title'))
+            return refuse('SCHEMA_INVALID', 'investigations take a brief and optional title');
         }
         return allow;
       }
@@ -748,38 +726,16 @@ const roleAllowlist: Gate<ToolGateView> = {
         if (typeof args.body !== 'string' || !args.body.trim() || args.body.length > 12000) {
           return refuse('SCHEMA_INVALID', 'body must be 1 to 12000 characters');
         }
+        if (!input.canAskParent || input.purpose !== 'inspect')
+          return denied('only investigators may ask the parent');
         if (
-          input.capabilities.askTo.some(
-            (target) => target.delivery === 'parent' && target.nodeId === args.targetNodeId,
-          ) &&
-          !view.parentQuestionTarget?.(String(args.targetNodeId))
+          Object.keys(args).some((key) => key !== 'body' && key !== 'artifactRefs') ||
+          (args.artifactRefs !== undefined && !Array.isArray(args.artifactRefs))
         )
+          return refuse('SCHEMA_INVALID', 'questions take a body and optional references');
+        if (!view.parentQuestionTarget?.())
           return refuse('TARGET_TERMINAL', 'the parent question owner is no longer current');
-        if (
-          typeof args.targetNodeId !== 'string' ||
-          (!view.parentQuestionTarget?.(args.targetNodeId) &&
-            !callables.question.includes(args.targetNodeId))
-        ) {
-          return denied(
-            `${input.nodeId} may not ask ${String(args.targetNodeId)}: no capability link`,
-          );
-        }
-        if (args.reviewArtifactVersionId !== undefined) {
-          const versionId = args.reviewArtifactVersionId;
-          if (
-            !input.capabilities.askTo.some(
-              (t) => t.nodeId === args.targetNodeId && t.artifactReview,
-            )
-          )
-            return denied('this question target does not accept artifact reviews');
-          if (
-            typeof versionId !== 'string' ||
-            !p.artifacts[versionId] ||
-            !view.readable().has(versionId) ||
-            !canReadArtifactBody(p, versionId)
-          )
-            return denied('the reviewed artifact version must be readable by the asker');
-        }
+
         if (
           Array.isArray(args.artifactRefs) &&
           args.artifactRefs.some((id) => typeof id !== 'string' || !view.readable().has(id))
@@ -859,18 +815,23 @@ const roleAllowlist: Gate<ToolGateView> = {
   },
 };
 
+export function investigationCount(projection: RunProjection) {
+  return new Set(
+    Object.values(projection.executions)
+      .filter((item) => item.parentExecutionId !== null)
+      .map((item) => item.taskId),
+  ).size;
+}
+
 /** Run-wide and installation limits on what a call may start or write. */
 const limits: Gate<ToolGateView> = {
   id: 'limits',
   version: 1,
   check: (view) => {
-    const { input, proposal, projection: p, limits, policy, parentQuestionTarget } = view;
+    const { input, proposal, projection: p, limits, policy } = view;
     const { args } = proposal;
-    // Children and responders share one budget of dynamic executions.
     const capacity = (count: number): GateDecision => {
-      const spawned = Object.values(p.executions).filter(
-        (e) => e.parentExecutionId !== null,
-      ).length;
+      const spawned = (view.priorInvestigations ?? 0) + investigationCount(p);
       const live = Object.values(p.executions).filter(
         (e) => !TERMINAL_EXECUTION_STATUSES.has(e.status),
       ).length;
@@ -881,12 +842,13 @@ const limits: Gate<ToolGateView> = {
           { kind: 'depth', used: input.depth, max: limits.maxDelegationDepth },
         );
       }
-      if (spawned + (view.reservedSpawns ?? 0) + count > limits.maxSpawns) {
-        return refuse(
-          'LIMIT_REACHED',
-          `this run may start ${limits.maxSpawns} delegated or responding executions`,
-          { kind: 'spawns', used: spawned, max: limits.maxSpawns },
-        );
+      const maxSpawns = Math.min(2, limits.maxSpawns);
+      if (spawned + (view.reservedSpawns ?? 0) + count > maxSpawns) {
+        return refuse('LIMIT_REACHED', 'this request reached the investigation limit', {
+          kind: 'spawns',
+          used: spawned,
+          max: maxSpawns,
+        });
       }
       // Reserve resident capacity for the whole batch, or none of it.
       if (
@@ -920,9 +882,7 @@ const limits: Gate<ToolGateView> = {
             max: limits.maxQuestions,
           });
         }
-        return typeof args.targetNodeId === 'string' && parentQuestionTarget?.(args.targetNodeId)
-          ? { kind: 'allow' }
-          : capacity(1);
+        return { kind: 'allow' };
       }
     }
     return { kind: 'allow' };
@@ -933,8 +893,8 @@ const limits: Gate<ToolGateView> = {
 export const DEFAULT_GATES: AdmissionGates = {
   'model.request': [],
   'tool.pre_boundary': [questionOpen],
-  'tool.authorize': [roleAllowlist, limits],
-  'tool.execute': [roleAllowlist, limits],
+  'tool.authorize': [agentAllowlist, limits],
+  'tool.execute': [agentAllowlist, limits],
 };
 
 export function resolveGates(config: AdmissionConfig | undefined): AdmissionGates {

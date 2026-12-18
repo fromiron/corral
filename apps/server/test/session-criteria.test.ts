@@ -2,22 +2,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HttpSseTransport, RestCorralRepository } from '@corral/client';
-import {
-  CorralDefinition,
-  type MeetingHandoffReceipt,
-  type MeetingView,
-  type ReviewRecipeRevision,
-} from '@corral/contracts';
-import {
-  conversationDefinition,
-  definitionHash,
-  explainDefinition,
-  reviewCriteriaHash,
-  waitForProjection,
-} from '@corral/core';
+import type { MeetingHandoffReceipt, MeetingView, PlaybookSelection } from '@corral/contracts';
+import { builtinPlaybooks, waitForProjection } from '@corral/core';
 import { Gate, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
-import researchTeam from '../../../examples/research-team.corral.json' with { type: 'json' };
 import { type CorralServer, startCorralServer } from '../src/index.ts';
 
 // A work session's completion criteria: stored with the session under its revision, read by
@@ -57,7 +45,7 @@ async function setup() {
       appendNotes: false,
       beforeReply: () => hold?.wait() ?? Promise.resolve(),
       reply: (_turn, input) =>
-        input.role.name === 'Secretary'
+        input.agent.name === 'Secretary'
           ? JSON.stringify({
               issues: ['Report scope'],
               claims: [],
@@ -98,33 +86,30 @@ async function setup() {
   };
   const repository = new RestCorralRepository({ baseUrl: server.url, fetch: call });
   const transport = new HttpSseTransport({ baseUrl: server.url, fetch: call });
-  const session = async (criteria?: string[], corralId?: string) => {
+  const session = async (criteria?: string[], playbook?: PlaybookSelection) => {
     const created = await repository.createSession({
       projectId: 'default',
       title: 'Criteria',
       ...(criteria ? { criteria } : {}),
-      ...(corralId ? { corralId } : {}),
+      ...(playbook ? { playbook } : {}),
     });
     if (!created.ok) throw new Error(created.message);
     return created.session;
   };
-  const ask = (
-    sessionId: string,
-    commandId: string,
-    team?: 'none' | 'auto' | { corralId: string },
-  ) =>
-    transport.startAuto({
+  const ask = (sessionId: string, commandId: string, playbook?: PlaybookSelection) =>
+    transport.startRun({
+      schemaVersion: '0.1',
       commandId,
       sessionId,
       brief: 'Write the report.',
       choice: { modelProfile: 'model-a' },
       mode: 'mock',
-      ...(team ? { team } : {}),
+      ...(playbook ? { playbook } : {}),
     });
   const settled = (runId: string | null) =>
     waitForProjection(transport, runId ?? '', (p) => p.status === 'succeeded');
   const criteriaOf = async (runId: string | null) =>
-    (await transport.getRunDefinition(runId ?? ''))?.input.criteria;
+    (await transport.getRunSnapshot(runId ?? ''))?.input.criteria;
   return {
     server,
     repository,
@@ -221,67 +206,59 @@ it('stores criteria with the session, under its revision, and refuses malformed 
   expect(await s.repository.getSession(meetingId)).toMatchObject({ revision: 1, criteria: [] });
 });
 
-it.each([
-  ['none', 'none'],
-  ['auto', 'auto'],
-  ['a saved Corral', 'saved'],
-  ['the chooser', undefined],
-] as const)('a request with %s runs with the session criteria', async (_name, mode) => {
-  const s = await setup();
-  const saved = await s.repository.save({
-    definition: CorralDefinition.parse(researchTeam),
-    expectedDefinitionRevision: null,
-  });
-  if (!saved.ok) throw new Error(saved.message);
-  const team = mode === 'saved' ? { corralId: saved.record.corralId } : mode;
-  const session = await s.session(
-    ['Names its sources', 'Fits on one page'],
-    mode === 'saved' ? saved.record.corralId : undefined,
-  );
-  const started = await s.ask(session.sessionId, 'cmd_with_criteria', team);
-  expect(started.receipt.status).toBe('applied');
-  await s.settled(started.runId);
-  expect(await s.criteriaOf(started.runId)).toEqual(['Names its sources', 'Fits on one page']);
-  expect(saved.record.definition.input.criteria).not.toEqual([
-    'Names its sources',
-    'Fits on one page',
-  ]);
-});
+it.each(['ordinary', 'builtin', 'draft'] as const)(
+  'uses session criteria for %s requests',
+  async (mode) => {
+    const s = await setup();
+    const { content, ...ref } = builtinPlaybooks()[0]!;
+    const playbook: PlaybookSelection | undefined =
+      mode === 'ordinary'
+        ? undefined
+        : mode === 'builtin'
+          ? { kind: 'saved', ref }
+          : { kind: 'draft', content };
+    const criteria = ['Names its sources', 'Fits on one page'];
+    const session = await s.session(criteria, mode === 'builtin' ? playbook : undefined);
+    const started = await s.ask(session.sessionId, 'cmd_with_criteria', playbook);
+    expect(started.receipt.status).toBe('applied');
+    await s.settled(started.runId);
+    expect(await s.criteriaOf(started.runId)).toEqual(criteria);
+    const request = await s.transport.getWorkRequest(started.requestId!);
+    expect(request?.input.criteria).toEqual(criteria);
+    expect(request?.playbook?.content).toEqual(playbook ? content : undefined);
+  },
+);
 
-it('a session without criteria starts the same definition as before', async () => {
+it('uses the default request criterion when the session has none', async () => {
   const s = await setup();
   const session = await s.session();
-  const started = await s.ask(session.sessionId, 'cmd_plain', 'none');
+  const started = await s.ask(session.sessionId, 'cmd_plain');
   await s.settled(started.runId);
-  const expected = conversationDefinition({
-    id: `conversation_${session.sessionId.replace(/^session_/, '')}`,
+  const record = await s.transport.getRunSnapshot(started.runId!);
+  expect(record?.input).toMatchObject({
     brief: 'Write the report.',
-    choice: { modelProfile: 'model-a' },
-    fileTools: false,
-    workspace: { mode: 'none', reason: 'unlinked' },
+    criteria: ['Do what the request asks.'],
   });
-  const recorded = await s.transport.getRunDefinition(started.runId ?? '');
-  expect(recorded && definitionHash(recorded)).toBe(definitionHash(expected));
-  expect(recorded?.input.criteria).toEqual(expected.input.criteria);
+  expect(record?.playbook).toBeUndefined();
 });
 
 it('changing the criteria leaves started runs alone and applies to the next request', async () => {
   const s = await setup();
   const session = await s.session(['Old line']);
   const gate = s.holdAgents();
-  const first = await s.ask(session.sessionId, 'cmd_first', 'none');
+  const first = await s.ask(session.sessionId, 'cmd_first');
   expect(first.receipt.status).toBe('applied');
   const changed = await s.repository.updateSession(session.sessionId, {
     criteria: ['New line'],
     expectedRevision: session.revision,
   });
   expect(changed.ok).toBe(true);
-  expect(s.server.coordinator.getRunSnapshot(first.runId ?? '')?.definition.input.criteria).toEqual(
-    ['Old line'],
-  );
+  expect(s.server.coordinator.getRunSnapshot(first.runId ?? '')?.input.criteria).toEqual([
+    'Old line',
+  ]);
   gate.open();
   await s.settled(first.runId);
-  const second = await s.ask(session.sessionId, 'cmd_second', 'none');
+  const second = await s.ask(session.sessionId, 'cmd_second');
   await s.settled(second.runId);
   expect(await s.criteriaOf(second.runId)).toEqual(['New line']);
   expect(await s.criteriaOf(first.runId)).toEqual(['Old line']);
@@ -290,7 +267,7 @@ it('changing the criteria leaves started runs alone and applies to the next requ
 it('a resend of the same command after the criteria changed returns the first start', async () => {
   const s = await setup();
   const session = await s.session(['First line']);
-  const first = await s.ask(session.sessionId, 'cmd_resend', 'auto');
+  const first = await s.ask(session.sessionId, 'cmd_resend');
   await s.settled(first.runId);
   const changed = await s.repository.updateSession(session.sessionId, {
     criteria: ['Changed line'],
@@ -298,14 +275,13 @@ it('a resend of the same command after the criteria changed returns the first st
   });
   expect(changed.ok).toBe(true);
   const runs = (await s.transport.listRuns()).length;
-  const again = await s.send('POST', '/runs/auto', {
+  const again = await s.send('POST', '/runs', {
     schemaVersion: '0.1',
     commandId: 'cmd_resend',
     sessionId: session.sessionId,
     brief: 'Write the report.',
     choice: { modelProfile: 'model-a' },
     mode: 'mock',
-    team: 'auto',
   });
   expect(again.status).toBe(200);
   expect(again.body).toMatchObject({ runId: first.runId, receipt: first.receipt });
@@ -316,44 +292,31 @@ it('a resend of the same command after the criteria changed returns the first st
 it('a request never carries criteria itself', async () => {
   const s = await setup();
   const session = await s.session();
-  const sent = await s.send('POST', '/runs/auto', {
+  const sent = await s.send('POST', '/runs', {
     schemaVersion: '0.1',
     commandId: 'cmd_client_criteria',
     sessionId: session.sessionId,
     brief: 'Write the report.',
     choice: { modelProfile: 'model-a' },
     mode: 'mock',
-    team: 'none',
     criteria: ['From the client'],
   });
   expect(sent.status).toBe(400);
   expect(await s.transport.listRuns()).toHaveLength(0);
 });
 
-it('a team whose review recipe pins other criteria keeps the session criteria', async () => {
+it('keeps adopted criteria independent of completion instructions in a draft', async () => {
   const s = await setup();
-  const definition = CorralDefinition.parse(researchTeam);
-  const loop = definition.nodes.find((node) => node.type === 'loop');
-  if (!loop) throw new Error('missing loop');
-  const recipe: ReviewRecipeRevision = {
-    recipeId: 'quality',
-    revision: 1,
-    criteriaHash: reviewCriteriaHash(definition.input.criteria),
-    candidateNodeId: 'write',
-    evaluatorRoleId: 'reviewer',
-    checkIds: [],
-    criteriaFiles: [],
-    maxAttempts: 3,
-    maxRepairs: 2,
+  const session = await s.session(['Session line']);
+  const content = {
+    ...builtinPlaybooks()[0]!.content,
+    instructions: 'Use another criterion.',
+    userApproval: true,
   };
-  Object.assign(loop, { reviewRecipe: recipe });
-  const saved = await s.repository.save({ definition, expectedDefinitionRevision: null });
-  if (!saved.ok) throw new Error(saved.message);
-  const session = await s.session(['Session line'], saved.record.corralId);
-  const started = await s.ask(session.sessionId, 'cmd_recipe', {
-    corralId: saved.record.corralId,
-  });
-  if (started.runId) await s.settled(started.runId);
+  const started = await s.ask(session.sessionId, 'cmd_with_approval', { kind: 'draft', content });
+  expect(started.receipt.status).toBe('applied');
+  await s.settled(started.runId);
+  expect(await s.criteriaOf(started.runId)).toEqual(['Session line']);
   expect((await s.repository.getSession(session.sessionId))?.criteria).toEqual(['Session line']);
 });
 
@@ -409,7 +372,7 @@ it('a meeting handoff keeps its adopted criteria; an explain question ignores th
     decisionVersionId: view.decisions?.[0]?.versionId,
     target: { kind: 'existing', sessionId: target.sessionId },
     action: 'start',
-    execution: { kind: 'auto', choice: { modelProfile: 'model-a' } },
+    execution: { choice: { modelProfile: 'model-a' } },
     mode: 'mock',
     targetHasDraft: false,
   });
@@ -428,10 +391,9 @@ it('a meeting handoff keeps its adopted criteria; an explain question ignores th
     mode: 'mock',
   });
   await s.settled(explain.runId);
-  expect(await s.criteriaOf(explain.runId)).toEqual(
-    explainDefinition({ id: 'explain_x', question: 'Why this structure?', modelProfile: 'model-a' })
-      .input.criteria,
-  );
+  expect(await s.criteriaOf(explain.runId)).toEqual([
+    'Answer from the given result only and state what it does not cover.',
+  ]);
 });
 
 it('the criteria text never reaches the server logs', async () => {
@@ -458,7 +420,7 @@ it('the criteria text never reaches the server logs', async () => {
     criteria: [`${marker}${'x'.repeat(200)}`],
     expectedRevision: 2,
   });
-  const started = await s.ask(session.sessionId, 'cmd_logged', 'none');
+  const started = await s.ask(session.sessionId, 'cmd_logged');
   await s.settled(started.runId);
   expect(await s.criteriaOf(started.runId)).toEqual([`Still ${marker}`]);
   for (const line of written) expect(line).not.toContain(marker);

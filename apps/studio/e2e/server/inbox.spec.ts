@@ -1,17 +1,36 @@
-import { linearCorral } from '@corral/testkit';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { expect, type Harness, test } from './harness.ts';
 
 // docs/specs/features/inbox.md: answering in Needs you uses the run's own receipt, then real
 // keyboard focus moves to the next item rather than to a composer.
 
-/** Two sessions whose runs wait on an approval, and the rows and details Needs you shows them as. */
+test.use({
+  agentReply: {
+    reply: () => 'Confirmed.',
+    script: async (_input, host) => {
+      const response = await host.invokeTool({
+        name: 'ask_user',
+        args: {
+          key: 'details',
+          timeoutMs: 60000,
+          questions: [{ id: 'details', kind: 'text', prompt: 'What should we do next?' }],
+        },
+      });
+      if (!response.ok) throw new Error(response.error.message);
+      return null;
+    },
+  },
+});
+
+async function answer(item: Locator) {
+  const question = item.locator('[data-question]');
+  await question.getByRole('textbox', { name: 'Your answer' }).fill('Proceed.');
+  await question.locator('button[data-answer-submit]').click();
+}
+
 async function twoDecisions(page: Page, corral: Harness) {
   await corral.open('/');
-  const definition = linearCorral(['writer'], 'inbox_team');
-  const output = definition.nodes.find((node) => node.type === 'output');
-  if (output?.type === 'output') output.requireApproval = true;
-  const runs = await page.evaluate(async (definition) => {
+  const runs = await page.evaluate(async () => {
     const { csrfToken } = await (await fetch('/api/v1/session')).json();
     const call = async (path: string, body: unknown) => {
       const response = await fetch(`/api/v1${path}`, {
@@ -22,26 +41,24 @@ async function twoDecisions(page: Page, corral: Harness) {
       if (!response.ok) throw new Error(`setup ${path}: ${response.status}`);
       return response.json();
     };
-    const saved = await call('/corrals', { definition });
     const started: string[] = [];
     for (const title of ['First decision', 'Second decision']) {
       const session = await call('/sessions', {
         projectId: 'default',
-        corralId: saved.record.corralId,
         title,
       });
       const run = await call('/runs', {
         schemaVersion: '0.1',
         commandId: `start-${started.length}`,
-        corralId: saved.record.corralId,
-        definitionRevision: saved.record.definitionRevision,
+        brief: title,
+        choice: { modelProfile: 'model-a' },
         sessionId: session.session.sessionId,
         mode: 'mock',
       });
       started.push(run.runId);
     }
     return started;
-  }, definition);
+  });
   const status = () =>
     runs.map(
       (runId) => corral.server.coordinator.listRuns().find((run) => run.runId === runId)?.status,
@@ -91,7 +108,7 @@ test('answers a waiting run in Needs you and moves focus to the next item after 
   expect(status()).toEqual(['awaiting_user', 'awaiting_user']);
 
   await page.keyboard.press('Enter');
-  await detail(title).getByRole('button', { name: 'Confirm as final result', exact: true }).click();
+  await answer(detail(title));
   await expect(row(title)).toHaveCount(0);
   await expect(row(nextTitle)).toBeFocused();
   await expect(detail(title)).toContainText('This item was handled.');
@@ -102,9 +119,7 @@ test('answers a waiting run in Needs you and moves focus to the next item after 
 
   // The last answer leaves nothing after it: focus goes to the list's heading.
   await page.keyboard.press('Enter');
-  await detail(nextTitle)
-    .getByRole('button', { name: 'Confirm as final result', exact: true })
-    .click();
+  await answer(detail(nextTitle));
   await expect(row(nextTitle)).toHaveCount(0);
   await expect(page.getByRole('heading', { level: 1, name: 'Needs you' })).toBeFocused();
   await expect(page.getByText('All quiet in the Corral', { exact: true })).toBeVisible();
@@ -139,7 +154,7 @@ test('a narrow window shows the chosen item in the list’s place and leads back
 
   // After the receipt the list is back, with the notice above it and focus on the next item.
   await row(title).click();
-  await detail(title).getByRole('button', { name: 'Confirm as final result', exact: true }).click();
+  await answer(detail(title));
   await expect(detail(title)).toContainText('This item was handled.');
   await expect(row(title)).toHaveCount(0);
   await expect(row(nextTitle)).toBeFocused();

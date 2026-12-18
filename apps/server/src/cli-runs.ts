@@ -1,56 +1,58 @@
-import {
-  AutoModelChoice,
-  type Clock,
-  CorralDefinition,
-  Identifier,
-  type StartRunRequest,
-} from '@corral/contracts';
+import { type Clock, CreateRunRequest } from '@corral/contracts';
 import {
   type Coordinator,
-  createAutoStarter,
+  createWorkStarter,
   planSessionCreate,
   planSessionEntry,
   sha256Hex,
+  type WorkStarterDeps,
 } from '@corral/core';
 import type { Db, SqliteCorralRepository } from '@corral/storage-sqlite';
-import { z } from 'zod';
+import type { z } from 'zod';
 
-const base = { commandId: Identifier, mode: z.enum(['mock', 'live']) };
-export const CliStart = z.union([
-  z.strictObject({ ...base, definition: CorralDefinition }),
-  z.strictObject({ ...base, choice: AutoModelChoice, brief: z.string().min(1).max(20000) }),
-]);
+export const CliStart = CreateRunRequest.omit({
+  sessionId: true,
+  conversation: true,
+  goal: true,
+  startFrom: true,
+  references: true,
+});
 export function startCliRun(
   input: z.infer<typeof CliStart>,
   coordinator: Coordinator,
   sessions: SqliteCorralRepository,
   clock: Clock,
   db: Db,
+  admission: Pick<WorkStarterDeps, 'precheck' | 'resolvePlaybook'>,
 ) {
   const sessionId = 'session_cli_' + sha256Hex(input.commandId);
-  const start = (request: StartRunRequest) =>
+  const start: WorkStarterDeps['startRun'] = (request, _signal, models, options) =>
     db.transaction(() => {
       const fresh = !coordinator.hasStartCommand(input.commandId);
-      const brief = request.definition.input.brief;
+      const brief = request.input.brief;
       if (fresh && !sessions.session(sessionId)) {
         sessions.saveSession(
           planSessionCreate(
             {
               projectId: 'default',
-              title: brief.trim().split('\n')[0]?.slice(0, 60) || request.definition.name,
+              title: brief.split('\n', 1)[0]!.slice(0, 60),
             },
             { sessionId, now: clock.nowIso() },
           ),
         );
       }
-      const result = coordinator.startRun({ ...request, sessionId });
+      const result = coordinator.startRun(request, models, options);
       if (fresh && result.runId) {
         sessions.saveSession(
           planSessionEntry(
             sessions.session(sessionId),
             sessionId,
             {
-              text: brief || request.definition.name,
+              text: brief,
+              start: request.options,
+              ...(request.options.permissionMode
+                ? { permissionMode: request.options.permissionMode }
+                : {}),
               intent: 'next',
               state: 'started',
               commandId: input.commandId,
@@ -62,9 +64,10 @@ export function startCliRun(
       }
       return result;
     })();
-  if ('definition' in input) return start({ schemaVersion: '0.1', ...input });
-  return createAutoStarter({ startRun: start }).start(
-    { ...input, sessionId },
-    { fileTools: false },
-  );
+  return createWorkStarter({
+    ...admission,
+    prepareModels: (profiles, mode) => coordinator.prepareModels(profiles, mode),
+    previousStart: (id, hash, session) => coordinator.startResult(id, hash, session),
+    startRun: start,
+  }).start({ ...input, sessionId }, { newSession: { projectId: 'default', mode: 'none' } });
 }

@@ -2,14 +2,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import type { AgentStartInput, EffectiveHarnessSnapshot } from '@corral/contracts';
-import {
-  Coordinator,
-  InProcessTransport,
-  importMarkdownAgent,
-  parseMarkdownAgent,
-  waitForProjection,
-} from '@corral/core';
-import { FakeClock, linearCorral, SequentialIdFactory } from '@corral/testkit';
+import { builtinPlaybooks, Coordinator, InProcessTransport, waitForProjection } from '@corral/core';
+import { agentConfig, FakeClock, SequentialIdFactory } from '@corral/testkit';
 import {
   createFauxCore,
   type FauxResponseStep,
@@ -44,40 +38,31 @@ const harness: EffectiveHarnessSnapshot = {
   policyRevision: 1,
   policy: 'trusted-native',
   resources: [],
-  allowedTools: [
-    'write_artifact',
-    'submit_result',
-    'ask',
-    'reply',
-    'spawn_subagents',
-    'await_tasks',
-  ],
+  allowedTools: ['ask', 'reply', 'spawn_subagents', 'await_tasks'],
   tools: [],
   diagnostics: [],
 };
 
 function startInput(sdk: boolean): AgentStartInput {
-  const role = linearCorral(['writer']).roles[0];
-  if (!role) throw new Error('missing parent role');
   return {
     runId: 'run_parent',
     executionId: 'exec_parent',
     taskId: 'task_parent',
-    nodeId: 'writer',
+    purpose: 'main',
     attemptNo: 1,
-    role: {
-      ...role,
-      allowedCollaborationTools: ['reply', 'submit_result'],
+    agent: {
+      ...agentConfig(),
+      allowedCollaborationTools: ['reply'],
       ...(sdk ? { harness: harness.binding } : {}),
     },
     modelProfile: 'model-a',
     mode: 'live',
     model: { profile: 'model-a', provider: 'openai', modelId: 'faux-1', auth: 'mock' },
     depth: 0,
-    round: null,
+    round: 1,
     criteriaVersionId: 'criteria_parent',
-    assignment: { kind: 'scheduled' },
-    capabilities: { delegateTo: [], askTo: [], replyToChildren: true },
+    assignment: { kind: 'main' },
+    canDelegate: true,
     inputs: [
       { name: 'brief', kind: 'run_input', artifactVersionId: null, text: 'Help the child.' },
     ],
@@ -123,10 +108,8 @@ const sdkHost = {
   finishNativeTool: async () => {},
 };
 
-it('preserves the legacy question responder schema without parent-question opt-in', () => {
+it('binds a direct responder to its assigned question', () => {
   const schema = parametersOf('reply', {
-    delegateTo: [],
-    askTo: [],
     assignment: { kind: 'question', questionId: 'question_own', body: 'Answer this.' },
   });
   expect(schema).toMatchObject({
@@ -137,35 +120,34 @@ it('preserves the legacy question responder schema without parent-question opt-i
 });
 
 it.each([false, true])(
-  'exposes the enabled Outrider review target and forwards the chosen version (SDK=%s)',
+  'a delegated investigation asks only its parent and can cite a version (SDK=%s)',
   async (sdk) => {
     const input = startInput(sdk);
-    input.role.allowedCollaborationTools = ['ask', 'submit_result'];
-    input.capabilities = {
-      delegateTo: [],
-      askTo: [
-        { nodeId: 'specialist', label: 'Specialist' },
-        { nodeId: 'shared_consultant', label: 'Outrider', artifactReview: true },
-      ],
+    input.purpose = 'inspect';
+    input.assignment = {
+      kind: 'delegated',
+      brief: 'Verify the citations.',
+      parentExecutionId: 'exec_owner',
     };
+    delete input.canDelegate;
+    input.canAskParent = true;
+    input.agent.allowedCollaborationTools = ['ask'];
     const calls: { name: string; args: Record<string, unknown> }[] = [];
     const runtime = adapter([
       (context) => {
         const ask = getCurrentTools(context.messages).find((entry) => entry.name === 'ask');
         expect(ask?.parameters).toMatchObject({
           properties: {
-            reviewArtifactVersionId: { type: 'string' },
             artifactRefs: { type: 'array' },
           },
-          required: ['targetNodeId', 'body'],
+          required: ['body'],
         });
         return tool('ask', {
-          targetNodeId: 'shared_consultant',
           body: 'Check the citations on V1.',
-          reviewArtifactVersionId: 'v1',
+          artifactRefs: ['v1'],
         });
       },
-      () => tool('submit_result', { artifactVersionIds: ['v2'] }),
+      fauxAssistantMessage('Citations checked.'),
     ]);
     const { host } = recordingHost({
       ...sdkHost,
@@ -179,57 +161,7 @@ it.each([false, true])(
     });
     expect(calls[0]).toMatchObject({
       name: 'ask',
-      args: { targetNodeId: 'shared_consultant', reviewArtifactVersionId: 'v1' },
-    });
-  },
-);
-
-it('keeps the ordinary attachment schema when no target accepts artifact reviews', () => {
-  const ask = parametersOf('ask', {
-    delegateTo: [],
-    askTo: [{ nodeId: 'specialist', label: 'Outrider' }],
-  });
-  expect(ask).not.toHaveProperty('properties.reviewArtifactVersionId');
-  expect(ask).toHaveProperty('properties.artifactRefs');
-});
-
-it.each([false, true])(
-  'pins the named artifact review version in the responder assignment (SDK=%s)',
-  async (sdk) => {
-    const input = startInput(sdk);
-    input.assignment = {
-      kind: 'question',
-      questionId: 'q1',
-      body: 'Review my draft.',
-      askerExecutionId: 'writer',
-      reviewArtifactVersionId: 'v1',
-    };
-    input.inputs = [
-      {
-        name: 'reference',
-        kind: 'explicit_version',
-        artifactVersionId: 'background',
-        text: 'Background',
-      },
-      {
-        name: 'reference',
-        kind: 'explicit_version',
-        artifactVersionId: 'v1',
-        text: 'Candidate draft',
-      },
-    ];
-    const runtime = adapter([
-      (context) => {
-        expect(JSON.stringify(context.messages)).toContain('reviewArtifactVersionId');
-        return tool('reply', { body: 'Clarify the first paragraph.' });
-      },
-    ]);
-    const { host } = recordingHost({
-      ...sdkHost,
-      executeTool: async (toolCallId) => ({ ok: true, toolCallId, result: { questionId: 'q1' } }),
-    });
-    expect(await (await runtime.start(input, host)).waitForSettlement()).toMatchObject({
-      outcome: 'succeeded',
+      args: { body: 'Check the citations on V1.', artifactRefs: ['v1'] },
     });
   },
 );
@@ -254,7 +186,7 @@ it.each([false, true])(
         observedInbox = true;
         return tool('reply', { questionId: 'question_child', body: 'Use a table.' });
       },
-      () => tool('submit_result', { artifactVersionIds: ['artifact_parent'] }),
+      fauxAssistantMessage('I answered the question.'),
     ]);
     let calls = 0;
     const { host } = recordingHost({
@@ -292,7 +224,7 @@ it.each([false, true])(
       outcome: 'succeeded',
     });
     expect(observedInbox).toBe(true);
-    expect(proposals.map((proposal) => proposal.name)).toEqual(['reply', 'submit_result']);
+    expect(proposals.map((proposal) => proposal.name)).toEqual(['reply']);
     expect(proposals[0]?.args.questionId).toBe('question_child');
   },
 );
@@ -309,6 +241,7 @@ it.each([false, true])(
       },
     ]);
     const start = startInput(sdk);
+    start.purpose = 'reply';
     start.assignment = {
       kind: 'question',
       questionId: 'question_own',
@@ -327,11 +260,10 @@ it.each([false, true])(
             }
           : { ok: true, toolCallId: 'tool_own' };
       },
-      // The legacy successful own-question response did not include terminal.
       executeTool: async (toolCallId) => ({
         ok: true,
         toolCallId,
-        result: { questionId: 'question_own' },
+        result: { questionId: 'question_own', terminal: true },
       }),
     });
     expect(await (await runtime.start(start, host)).waitForSettlement()).toMatchObject({
@@ -342,66 +274,27 @@ it.each([false, true])(
 );
 
 it.each([
-  { sdk: false, mode: 'parallel', parentQuestion: false },
-  { sdk: true, mode: 'parallel', parentQuestion: false },
-  { sdk: false, mode: 'items', parentQuestion: false },
-  { sdk: true, mode: 'items', parentQuestion: false },
-  { sdk: false, mode: 'parallel', parentQuestion: true },
-  { sdk: true, mode: 'parallel', parentQuestion: true },
+  { sdk: false, mode: 'parallel' },
+  { sdk: true, mode: 'parallel' },
+  { sdk: false, mode: 'items' },
+  { sdk: true, mode: 'items' },
 ] as const)(
-  'imported children ask their existing parent and resume through Coordinator (SDK=$sdk, mode=$mode, question responder=$parentQuestion)',
-  async ({ sdk, mode, parentQuestion }) => {
-    const definition = linearCorral([parentQuestion ? 'requester' : 'writer']);
-    const requesterRole = definition.roles[0];
-    if (!requesterRole) throw new Error('missing initial role');
-    if (parentQuestion) {
-      requesterRole.allowedCollaborationTools.push('ask');
-      definition.roles.push({
-        ...requesterRole,
-        id: 'writer_role',
-        name: 'Writer',
-        prompt: 'Coordinate the child and answer the original question.',
-        allowedCollaborationTools: ['reply', 'submit_result'],
-      });
-      definition.nodes.push({
-        id: 'writer',
-        type: 'agent',
-        label: 'Writer',
-        roleId: 'writer_role',
-        invocation: 'callable',
-        inputBindings: [],
-        outputName: 'text',
-      });
-      definition.capabilityLinks.push({
-        id: 'ask_writer',
-        kind: 'question',
-        sourceNodeId: 'requester',
-        targetNodeId: 'writer',
-      });
-    }
-    const parentRole = definition.roles.find((role) => role.id === 'writer_role');
-    if (!parentRole) throw new Error('missing parent role');
-    if (sdk) for (const role of definition.roles) role.harness = harness.binding;
-    const imported = importMarkdownAgent({
-      draft: { definition },
-      candidate: parseMarkdownAgent(
-        '---\nname: clarifier\ndescription: Ask about the output format\ntools: []\n---\nAsk your parent for the output format and continue.',
-      ),
-      parentNodeId: 'writer',
-      modelProfile: 'model-a',
-      profiles: [{ profileId: 'model-a', available: true }],
-      mappings: {},
-      suffix: 'question_worker',
-      ...(sdk ? { parentHarness: harness } : {}),
-    });
+  'investigators ask their existing parent and resume through Coordinator (SDK=$sdk, mode=$mode)',
+  async ({ sdk, mode }) => {
+    const content = builtinPlaybooks().find((book) => book.id === 'investigate')!.content;
     let parentReplies = 0;
     let childResumed = false;
-    const childCount = mode === 'items' ? 2 : 1;
+    const childCount = 2;
     const respond: FauxResponseStep = (context) => {
       const tools = getCurrentTools(context.messages);
-      const isRequester =
-        parentQuestion && JSON.stringify(context.messages).includes('Act as requester.');
-      const isChild = !isRequester && !tools.some((entry) => entry.name === 'spawn_subagents');
+      const isChild = JSON.stringify(context.messages).includes('Another agent delegated a task');
+      if (
+        tools.some((entry) => entry.name === 'load_tools') &&
+        !tools.some((entry) => entry.name === (isChild ? 'ask' : 'spawn_subagents'))
+      )
+        return tool('load_tools', {
+          names: isChild ? ['ask'] : ['spawn_subagents', 'await_tasks', 'reply'],
+        });
       const results = (name: string) =>
         context.messages.flatMap((message) =>
           message.role === 'toolResult' && message.toolName === name
@@ -415,20 +308,9 @@ it.each([
               ]
             : [],
         );
-      if (isRequester) {
+      if (isChild) {
         const answer = results('ask').at(-1);
-        if (!answer)
-          return tool('ask', {
-            targetNodeId: 'writer',
-            body: 'Coordinate your child, then answer.',
-          });
-        expect(answer).toMatchObject({
-          outcome: 'answered',
-          body: 'Parent finished after child.',
-        });
-      } else if (isChild) {
-        const answer = results('ask').at(-1);
-        if (!answer) return tool('ask', { targetNodeId: 'writer', body: 'Which output format?' });
+        if (!answer) return tool('ask', { body: 'Which output format?' });
         expect(answer).toMatchObject({ outcome: 'answered', body: 'Use a table.' });
         childResumed = true;
       } else {
@@ -437,7 +319,6 @@ it.each([
           return tool('spawn_subagents', {
             ...(mode === 'items' ? { mode: 'items' } : {}),
             tasks: Array.from({ length: childCount }, (_, index) => ({
-              targetNodeId: 'import_question_worker',
               title: `Table ${index + 1}`,
               brief: `Ask then produce table ${index + 1}.`,
             })),
@@ -454,14 +335,8 @@ it.each([
         const tasks = awaited.at(-1)?.tasks as { status: string }[] | undefined;
         if (tasks?.length !== childCount || tasks.some((task) => task.status !== 'completed'))
           return tool('await_tasks', { taskIds: spawned.taskIds });
-        if (parentQuestion) return tool('reply', { body: 'Parent finished after child.' });
       }
-      const written = results('write_artifact').at(-1);
-      if (!written)
-        return tool('write_artifact', {
-          text: isChild ? '| Result |\n| Done |' : 'Child complete.',
-        });
-      return tool('submit_result', { artifactVersionIds: [written.artifactVersionId] });
+      return fauxAssistantMessage(isChild ? '| Result |\n| Done |' : 'Child complete.');
     };
     const coordinator = new Coordinator({
       clock: new FakeClock(),
@@ -474,7 +349,10 @@ it.each([
     const { runId, receipt } = await transport.startRun({
       schemaVersion: '0.1',
       commandId: 'cmd_parent_question',
-      definition: imported.definition,
+      brief: 'Investigate the two table questions.',
+      choice: { modelProfile: 'model-a' },
+      playbook: { kind: 'draft', content: { ...content, parallelInvestigation: true } },
+      ...(sdk ? { harness: harness.binding } : {}),
       mode: 'live',
     });
     if (!runId) throw new Error(JSON.stringify(receipt.error));
@@ -484,8 +362,8 @@ it.each([
     expect(final.status).toBe('succeeded');
     expect(parentReplies).toBe(childCount);
     expect(childResumed).toBe(true);
-    expect(Object.values(final.tasks)).toHaveLength(childCount + 1 + Number(parentQuestion));
-    expect(Object.values(final.executions)).toHaveLength(childCount + 1 + Number(parentQuestion));
+    expect(Object.values(final.tasks)).toHaveLength(childCount + 1);
+    expect(Object.values(final.executions)).toHaveLength(childCount + 1);
     expect(Object.values(final.tasks).every((task) => task.status === 'completed')).toBe(true);
     expect(
       Object.values(final.questions).filter((question) => question.delivery === 'parent'),
@@ -494,13 +372,9 @@ it.each([
         expect.objectContaining({ body: 'Which output format?', status: 'answered' }),
       ),
     );
-    if (parentQuestion)
-      expect(
-        Object.values(final.questions).find((question) => question.delivery !== 'parent'),
-      ).toMatchObject({
-        status: 'answered',
-        answer: { body: 'Parent finished after child.' },
-      });
+    const output = final.output?.artifactVersionIds[0];
+    if (!output) throw new Error('No final answer');
+    expect(await transport.getArtifactText(runId, output)).toBe('Child complete.');
   },
 );
 
@@ -516,6 +390,7 @@ it.each([false, true])(
       },
     ]);
     const start = startInput(sdk);
+    start.purpose = 'reply';
     start.assignment = {
       kind: 'question',
       questionId: 'question_own',

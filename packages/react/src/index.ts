@@ -2,13 +2,6 @@ export { BROWSER_IMAGE_TYPES, normalizeBrowserImage } from './answer-files.ts';
 export { type DiffLine, diffLines } from './artifacts/diff.ts';
 export { CriteriaBoard } from './components/CriteriaBoard.tsx';
 export { type ReadSkillBody, RequestCarried } from './components/RequestInputs.tsx';
-export { StudioStoresProvider, useStudioStores } from './context.tsx';
-export * from './editor/model.ts';
-export {
-  createEditorStore,
-  type EditorState,
-  type EditorStore,
-} from './editor/store.ts';
 export { type FailureSentence, failureSentence, useFailureText } from './failure-text.ts';
 export { forgetKeptInputs, keepInput, keptInput } from './keptInputs.ts';
 export { default as enMessages } from './messages/en.json' with { type: 'json' };
@@ -26,9 +19,9 @@ export {
   type DeliveredAdvice,
   deliveredAdvice,
   firstLine,
-  roleName,
   unreadAdviceOf,
   useAgentName,
+  useExecutionLabel,
   useSeverityName,
 } from './run/advisor.ts';
 export {
@@ -69,7 +62,6 @@ export {
   type TraceTiming,
   traceTiming,
 } from './run/critical-path.ts';
-export { type DefaultPath, defaultPaths } from './run/default-path.ts';
 export { type RunDelegation, runDelegations } from './run/delegations.ts';
 export {
   awaitsPerson,
@@ -90,16 +82,6 @@ export {
   useCancelWaits,
 } from './run/executionControl.ts';
 export {
-  type FlowEvidenceRef,
-  type RunFlowDecision,
-  type RunFlowIteration,
-  type RunFlowLoop,
-  runFlowDecisions,
-  runFlowExecutionIterationId,
-  runFlowExecutionLoopId,
-  selectRunFlowIterations,
-} from './run/flow.ts';
-export {
   type ExecutionInterval,
   type ExecutionSegment,
   eventsThrough,
@@ -112,6 +94,7 @@ export {
   reconstructRunHistory,
 } from './run/history.ts';
 export { type RunPast, useRunPast } from './run/past.ts';
+export { usePlaybookName } from './run/playbook-name.ts';
 export {
   type ExecutionAwaits,
   executionPresence,
@@ -149,20 +132,9 @@ export {
   runResults,
 } from './run/results.ts';
 export {
-  decisionRunStatus,
-  type NodeRunStatus,
-  type NodeRunSummary,
-  nodeExecutionCount,
-  nodeRunStatus,
-  nodeRunSummary,
-  type ObservedRunRelation,
-  observedRunRelations,
-} from './run/selectors.ts';
-export {
   createRunSession,
   type RunSessionState,
   type RunSessionStore,
-  type SavedRevision,
   type SessionCommand,
 } from './run/session.ts';
 export { takesInstruction, useSteerTarget } from './run/steer-target.ts';
@@ -207,25 +179,3 @@ export {
   type WorkPlanSnapshotInput,
   type WorkPlanStatus,
 } from './run/work-plan-snapshot.ts';
-export {
-  draftFromPlan,
-  type TeamDraft,
-  type TeamLabels,
-  type TeamWording,
-} from './team/draft.ts';
-export type { Pattern, TeamReference } from './team-editor/commands.ts';
-export {
-  addAgent,
-  firstSentence,
-  importableAgents,
-  setRequiredOutputReview,
-} from './team-editor/commands.ts';
-export { RoleForm } from './team-editor/NodeSettings.tsx';
-export { TeamAssistant, type TeamAssistantHost } from './team-editor/TeamAssistant.tsx';
-export {
-  TEAM_EDITOR_BESIDE_MIN,
-  TeamEditor,
-  type TeamEditorNavigation,
-  type TeamEditorProps,
-  type TeamEditorView,
-} from './team-editor/TeamEditor.tsx';

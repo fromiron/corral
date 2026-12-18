@@ -10,7 +10,8 @@ function running(mode: 'live' | 'mock' = 'live') {
   projection.executionOrder = ['exec_writer'];
   projection.executions.exec_writer = {
     executionId: 'exec_writer',
-    nodeId: 'writer',
+    purpose: 'main',
+    name: 'writer',
     taskId: 'task_writer',
     attemptNo: 2,
     status: 'active',
@@ -53,7 +54,8 @@ it('refuses a cancelling run and several unnamed executions', () => {
   many.executionOrder = ['exec_writer', 'exec_reviewer'];
   many.executions.exec_reviewer = {
     executionId: 'exec_reviewer',
-    nodeId: 'reviewer',
+    purpose: 'inspect',
+    name: 'reviewer',
     taskId: 'task_reviewer',
     attemptNo: 1,
     status: 'active',

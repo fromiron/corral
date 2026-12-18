@@ -1,7 +1,7 @@
 import {
-  type AutoModelChoice,
   type ExternalAgentView,
   inheritsProviderReasoning,
+  type ModelChoice,
 } from '@corral/contracts';
 
 import {
@@ -16,12 +16,12 @@ import {
 } from '@corral/react/components';
 import { Gauge } from '@corral/react/icons';
 import { useTranslations } from 'use-intl';
-import { reasoningFrom, reasoningValue } from './autoChoice.ts';
 import {
   externalModelOptionId,
   useAgentReasoning,
   useExternalModelOptions,
 } from './externalModelOptions.ts';
+import { reasoningFrom, reasoningValue } from './modelChoice.ts';
 import { useSettingsNavigation } from './navigation.ts';
 import type { ProfileInfo } from './useModels.ts';
 
@@ -38,7 +38,7 @@ export function AutoModelMenu({
   onChange,
   missingName,
 }: {
-  value: AutoModelChoice;
+  value: ModelChoice;
   profiles: ProfileInfo[];
   agents?: ExternalAgentView[];
   showReasoning: boolean;
@@ -47,7 +47,7 @@ export function AutoModelMenu({
   field?: { kind: 'meeting' | 'compare'; label: string };
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onChange: (value: AutoModelChoice) => void;
+  onChange: (value: ModelChoice) => void;
   /** What a profile no longer listed is called; by default its id. */
   missingName?: string;
 }) {
@@ -55,8 +55,7 @@ export function AutoModelMenu({
     tq = useTranslations('Reasoning'),
     tc = useTranslations('Composer'),
     tn = useTranslations('Connections'),
-    te = useTranslations('ExternalAgents'),
-    ti = useTranslations('Inspector');
+    te = useTranslations('ExternalAgents');
   const { showLimits } = useSettingsNavigation();
   const usage = useTranslations('WorkspaceUsage');
   const chosen = value.externalAgent;
@@ -141,7 +140,7 @@ export function AutoModelMenu({
         ? te('unavailable')
         : chosen.config
           ? te('modelUnavailable')
-          : ti('agentDefault'),
+          : te('agentDefault'),
       group: te('defaultGroup'),
       disabled: true,
     });

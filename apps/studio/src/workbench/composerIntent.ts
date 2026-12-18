@@ -1,10 +1,6 @@
-import {
-  type CorralDefinition,
-  TERMINAL_EXECUTION_STATUSES,
-  TERMINAL_RUN_STATUSES,
-} from '@corral/contracts';
+import { TERMINAL_EXECUTION_STATUSES, TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import type { ExecutionView, RunProjection, SessionIntent } from '@corral/core';
-import { awaitsPerson } from '@corral/react';
+import { awaitsPerson, takesInstruction } from '@corral/react';
 
 export interface IntentLock {
   intent: SessionIntent;
@@ -32,7 +28,7 @@ export type Situation = 'idle' | 'join' | 'joinOnly' | 'awaiting' | 'noTarget' |
 /** An execution of the session's run that can take an instruction now. */
 export interface SteerTarget {
   id: string;
-  /** Its role name; the run position follows when two open executions share a name. */
+  /** Its name; the run position follows when two open executions share a name. */
   label: string;
   /** A response it streams can be cut now. */
   interruptible: boolean;
@@ -134,27 +130,18 @@ export function intentOf(
 // An execution waiting on the person reads an instruction after the decision (@corral/react).
 export { awaitsPerson };
 
-/** The executions that can take an instruction now, in run order, with their role names. */
-function openExecutions(
-  projection: RunProjection,
-  definition: Pick<CorralDefinition, 'nodes'> | null,
-) {
+/** The executions that can take an instruction now, in run order, with their names. */
+function openExecutions(projection: RunProjection) {
   if (TERMINAL_RUN_STATUSES.has(projection.status) || projection.status === 'cancelling') return [];
-  const node = (id: string) => definition?.nodes.find((item) => item.id === id);
   return projection.executionOrder.flatMap((id, index) => {
     const execution = projection.executions[id];
-    // An advisor watches the roles and takes no instruction (features/advisor.md).
     if (
-      !execution ||
-      execution.advisor ||
+      !takesInstruction(execution) ||
       TERMINAL_EXECUTION_STATUSES.has(execution.status) ||
       execution.status === 'cancelling'
     )
       return [];
-    const step = node(execution.nodeId);
-    // A check step calls no model, so no instruction reaches it.
-    if (step?.type === 'decision' && step.mode === 'check') return [];
-    return [{ id, execution, name: step?.label ?? execution.nodeId, position: index + 1 }];
+    return [{ id, execution, name: execution.name, position: index + 1 }];
   });
 }
 
@@ -171,21 +158,14 @@ export function executionPlace(
 }
 
 /**
- * The name the send menu gives an execution: its role, and what tells it apart when another
- * execution of that role can take an instruction too. An instruction's meta line names its
+ * The name the send menu gives an execution: what tells it apart when another
+ * execution with the same name can take an instruction too. An instruction's meta line names its
  * target the same way, after the execution has ended as well.
  */
-export function targetLabel(
-  projection: RunProjection,
-  definition: Pick<CorralDefinition, 'nodes'> | null,
-  executionId: string,
-): string {
+export function targetLabel(projection: RunProjection, executionId: string): string {
   const execution = projection.executions[executionId];
-  const name =
-    definition?.nodes.find((item) => item.id === execution?.nodeId)?.label ??
-    execution?.nodeId ??
-    executionId;
-  const others = openExecutions(projection, definition).filter(
+  const name = execution?.name ?? executionId;
+  const others = openExecutions(projection).filter(
     (item) => item.id !== executionId && item.name === name,
   );
   return others.length > 0
@@ -201,21 +181,25 @@ export function targetLabel(
  * The executions of a run that can take an instruction, read from its projection
  * (features/composer-flow.md "계약"), and the one writing the conversation's answer.
  */
-export function targetsOf(
-  projection: RunProjection,
-  definition: Pick<CorralDefinition, 'nodes'> | null,
-): { targets: SteerTarget[]; lead: string | null } {
+export function targetsOf(projection: RunProjection): {
+  targets: SteerTarget[];
+  lead: string | null;
+} {
   if (TERMINAL_RUN_STATUSES.has(projection.status) || projection.status === 'cancelling')
     return { targets: [], lead: null };
-  const targets = openExecutions(projection, definition).map(({ id, execution }) => {
+  const targets = openExecutions(projection).map(({ id, execution }) => {
     const awaiting = awaitsPerson(execution);
     return {
       id,
-      label: targetLabel(projection, definition, id),
+      label: targetLabel(projection, id),
       // Only a working execution has a response to cut (features/reins.md "전달 방식").
       interruptible: execution.status === 'active' && !awaiting,
       awaiting,
     };
   });
-  return { targets, lead: projection.executionOrder[0] ?? null };
+  return {
+    targets,
+    lead:
+      projection.executionOrder.find((id) => projection.executions[id]?.purpose === 'main') ?? null,
+  };
 }

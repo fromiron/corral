@@ -1,5 +1,5 @@
 // pnpm builtin:generate — writes the bundled pack manifest and the core module of built-in
-// skills and agents from apps/server/resources/builtin.
+// skills from apps/server/resources/builtin.
 // pnpm builtin:check — fails when the committed files are stale.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';

@@ -1,16 +1,14 @@
-import type { AutoModelChoice, PermissionMode, TextAttachment } from '@corral/contracts';
-import { textAttachmentKey } from '@corral/contracts';
+import type { ModelChoice, PermissionMode, TextAttachment } from '@corral/contracts';
+import { type PlaybookSelection, textAttachmentKey } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import type { RegisteredRouter } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import type { StudioServices } from '../services.tsx';
 import {
   type ComposerDraft,
-  hasComposerDraftHistory,
+  initializeComposerDraft,
   parseComposerDraft,
-  readComposerDraft,
   serializeComposerDraft,
-  writeComposerDraft,
 } from './sessionDraft.ts';
 import type { ProfileInfo } from './useModels.ts';
 import type { FolderState } from './WorkFolderNotice.tsx';
@@ -48,7 +46,7 @@ export function firstCreation(services: StudioServices, projectId: string, title
   try {
     sessionStorage.setItem(creationKey(services, projectId), JSON.stringify(pending));
   } catch {}
-  return { projectId, autoTitle: true, corralId: null, ...pending };
+  return { projectId, autoTitle: true, ...pending };
 }
 
 export function forgetFirstCreation(
@@ -66,9 +64,17 @@ export function readFirstDraft(services: StudioServices, projectId: string) {
   try {
     const value = JSON.parse(localStorage.getItem(firstDraftKey(services, projectId)) ?? 'null');
     if (typeof value !== 'string') return null;
-    const { text, attachments } = parseComposerDraft(value);
-    return text || attachments?.length
-      ? { text, attachments, intent: null, target: null, targetLabel: null, references: [] }
+    const { text, attachments, playbook } = parseComposerDraft(value);
+    return text || attachments?.length || playbook
+      ? {
+          ...(playbook ? { playbook } : {}),
+          text,
+          attachments,
+          intent: null,
+          target: null,
+          targetLabel: null,
+          references: [],
+        }
       : null;
   } catch {
     return null;
@@ -81,13 +87,7 @@ export function transferFirstDraft(
   draft: ComposerDraft,
 ) {
   const snapshot = serializeComposerDraft(draft);
-  if (
-    hasComposerDraftHistory(session.sessionId) &&
-    serializeComposerDraft(readComposerDraft(session.sessionId)) !== snapshot
-  )
-    return false;
-  writeComposerDraft(session.sessionId, draft);
-  if (serializeComposerDraft(readComposerDraft(session.sessionId)) !== snapshot) return false;
+  if (!initializeComposerDraft(session.sessionId, draft)) return false;
   try {
     const key = firstDraftKey(services, session.projectId);
     if (localStorage.getItem(key) === JSON.stringify(snapshot)) localStorage.removeItem(key);
@@ -98,8 +98,9 @@ export function transferFirstDraft(
 }
 
 export interface RequestScope {
-  model: AutoModelChoice;
+  model: ModelChoice;
   profile: ProfileInfo | undefined;
+  playbook?: PlaybookSelection | undefined;
   folder: {
     bindingId: string | null;
     git: boolean;
@@ -125,6 +126,7 @@ function key(scope: RequestScope) {
     permission,
     text,
     attachments.map(textAttachmentKey),
+    scope.playbook,
   ]);
 }
 
@@ -202,7 +204,7 @@ export function useFirstSend({
       router.state.location.search.settings ||
       session.projectId !== request.projectId ||
       session.revision !== request.revision ||
-      session.corralId ||
+      session.playbook ||
       session.archivedAt ||
       session.entries.length ||
       request.key !== current

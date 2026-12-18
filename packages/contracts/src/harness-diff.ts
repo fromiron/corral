@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ResourcePath } from './harness.ts';
 import { Identifier } from './ids.ts';
+import { PlaybookFileId, PlaybookLocation, PlaybookVersion } from './playbook.ts';
 import { TreeHash } from './proof-brief.ts';
 import { SkillKey } from './skill-quality.ts';
 
@@ -25,21 +26,30 @@ export const ExperienceCandidate = z.strictObject({
 });
 export type ExperienceCandidate = z.infer<typeof ExperienceCandidate>;
 export const ProposalSource = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('feedback'),
+    runId: Identifier,
+    instruction: z.string().trim().min(1).max(10_000),
+  }),
   z.strictObject({ kind: z.literal('experience'), runId: Identifier, candidateId: Identifier }),
   z.strictObject({ kind: z.literal('intervention'), runId: Identifier, directiveId: Identifier }),
   z.strictObject({
     kind: z.literal('finding'),
     runId: Identifier,
-    reviewVersionId: Identifier,
-    criterionId: Identifier,
+    attemptId: Identifier,
+    criterion: z.int().positive(),
   }),
-  z.strictObject({ kind: z.literal('fork'), runId: Identifier, roleId: Identifier.optional() }),
 ]);
 export const ProposalTarget = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('playbook'),
+    location: PlaybookLocation,
+    id: PlaybookFileId,
+    expected: PlaybookVersion,
+  }),
   z.strictObject({ kind: z.literal('worktree'), path: ResourcePath }),
   z.strictObject({ kind: z.literal('shared_config'), path: ResourcePath }),
   z.strictObject({ kind: z.literal('skill'), key: SkillKey }),
-  z.strictObject({ kind: z.literal('crew'), corralId: Identifier, roleId: Identifier }),
 ]);
 export const CreateProposal = z.strictObject({ source: ProposalSource, target: ProposalTarget });
 export type CreateProposal = z.infer<typeof CreateProposal>;

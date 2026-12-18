@@ -68,8 +68,6 @@ export interface Awaiting {
   readonly newest: 'opening' | 'address' | 'trace' | null;
   /** Terminal tabs restored from memory, left for the terminal list's first answer. */
   readonly terminals: readonly string[];
-  /** 팀 그래프 tabs restored from memory, left for the project's team list. */
-  readonly graphs: readonly string[];
   /** 문서 tabs restored from memory, each left for its file's first read after entry. */
   readonly documents: readonly DocumentAwaited[];
   /** Preview browser tabs restored from memory (their IDs), left for the lease list's answer. */
@@ -96,7 +94,6 @@ function waiting(awaiting: Awaiting): Awaiting | null {
     awaiting.addressRun ||
     awaiting.newest ||
     awaiting.terminals.length > 0 ||
-    awaiting.graphs.length > 0 ||
     awaiting.documents.length > 0 ||
     (awaiting.leases?.length ?? 0) > 0
     ? awaiting
@@ -152,8 +149,6 @@ export function tabOf(tab: PanelTab): PanelTab {
     }
     case 'pr':
       return { kind: 'pr', repository: tab.repository.toLowerCase(), number: tab.number };
-    case 'graph':
-      return { kind: 'graph', corralId: tab.corralId };
     case 'tools':
       return { kind: 'tools', view: tab.view };
     case 'browser': {
@@ -594,7 +589,6 @@ function entered(event: PanelEvent & { type: 'enter' }, ctx: PanelContext): Pane
   if (address.bringForward) next = presented(next, byBringingForward(next.presentation, ctx.room));
   const restored = tabs.flatMap((tab) => (tab.kind === 'run' ? [tab.runId] : []));
   const terminals = tabs.flatMap((tab) => (tab.kind === 'terminal' ? [tab.terminalId] : []));
-  const graphs = tabs.flatMap((tab) => (tab.kind === 'graph' ? [tab.corralId] : []));
   const documents = tabs.flatMap((tab) =>
     tab.kind === 'document' ? [{ key: tabKey(tab), instance: tab.instance }] : [],
   );
@@ -603,7 +597,7 @@ function entered(event: PanelEvent & { type: 'enter' }, ctx: PanelContext): Pane
   );
   return {
     ...next,
-    awaiting: waiting({ restored, addressRun, newest, terminals, graphs, documents, leases }),
+    awaiting: waiting({ restored, addressRun, newest, terminals, documents, leases }),
   };
 }
 
@@ -718,29 +712,6 @@ function terminalsAnswered(state: PanelState, terminalIds: readonly string[]): P
   return next;
 }
 
-// The team list's clean-up, once: restored 팀 그래프 tabs of a team the project no longer has
-// are dropped (one the address or a way opened stays, showing why it cannot be read); a dropped
-// selection goes to the first tab left, or the panel closes.
-function graphsAnswered(state: PanelState, corralIds: readonly string[]): PanelState {
-  const awaiting = state.awaiting;
-  if (!awaiting || awaiting.graphs.length === 0) return state;
-  const listed = new Set(corralIds);
-  const gone = new Set(awaiting.graphs.filter((id) => !listed.has(id)));
-  const tabs = state.tabs.filter((tab) => !(tab.kind === 'graph' && gone.has(tab.corralId)));
-  let next: PanelState = {
-    ...state,
-    tabs: tabs.length === state.tabs.length ? state.tabs : tabs,
-    awaiting: waiting({ ...awaiting, graphs: [] }),
-  };
-  if (state.selected !== null && !hasTab(next, state.selected)) {
-    const first = tabs[0];
-    next = first
-      ? { ...next, selected: tabKey(first) }
-      : { ...next, selected: null, presentation: 'closed' };
-  }
-  return next;
-}
-
 // The preview lease list's clean-up, once, on its first answer after entry: restored preview tabs
 // whose lease it does not list as ready are dropped (browser-tab.md 계약 "되살리기의 정리"); a
 // dropped selection goes to the first tab left, or the panel closes.
@@ -808,7 +779,6 @@ function settle(state: PanelState, ctx: PanelContext): PanelState {
     next = { ...next, tabs, selected, presentation: selected ? next.presentation : 'closed' };
   }
   if (ctx.terminalIds) next = terminalsAnswered(next, ctx.terminalIds);
-  if (ctx.corralIds) next = graphsAnswered(next, ctx.corralIds);
   if (ctx.leaseIds) next = leasesAnswered(next, ctx.leaseIds);
   next = presented(next, byRoom(next.presentation, ctx.room));
   if (next.presentation === 'withdrawn' && next.tabs.length === 0) next = presented(next, 'closed');

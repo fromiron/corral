@@ -56,8 +56,8 @@ export function ExecutionSteering({
   const runId = useStore(session, (s) => s.runId);
   const projection = useStore(session, (s) => s.projection);
   const events = useStore(session, (s) => s.events);
-  const definition = useStore(session, (s) => s.definition);
-  const nameOf = useAgentName(definition);
+  const snapshot = useStore(session, (s) => s.snapshot);
+  const nameOf = useAgentName(snapshot);
   const execution = projection?.executions?.[target.executionId];
   const planRef =
     planSlot !== undefined
@@ -117,15 +117,15 @@ export function ExecutionSteering({
   /** An advice's directive names its advisor and severity; the person's names nobody. */
   const adviceFrom = (advice: (typeof directives)[number]['advice']) => {
     if (!advice) return null;
-    const nodeId = projection?.executions[advice.observerExecutionId]?.nodeId;
+    const purpose = projection?.executions[advice.observerExecutionId]?.purpose;
     // The advisor's name is isolated: a model-written override cannot turn the line around.
     return adviceText.rich('from', {
-      advisor: nodeId ? nameOf(nodeId) : adviceText('advisor'),
+      advisor: purpose ? nameOf(purpose) : adviceText('advisor'),
       severity: severityName(advice.severity),
       isolate: (chunks) => <bdi>{chunks}</bdi>,
     });
   };
-  const model = execution
+  const model = execution?.modelProfile
     ? (projection?.modelProfiles?.[execution.modelProfile]?.modelId ?? execution.modelProfile)
     : undefined;
   // What the screen says comes from the presence rule (features/presence.md), never the bare

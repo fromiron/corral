@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { PublicProofBriefView } from '@corral/contracts';
 import { openReadOnlyDatabase, SqliteRunStore } from '@corral/storage-sqlite';
 import { listEvals } from '../../../apps/server/src/harness-diff/evals.ts';
-import { inspectConfig } from '../../../apps/server/src/repo-config/inspect.ts';
+import { inspectConfig, inspectPlaybooks } from '../../../apps/server/src/repo-config/inspect.ts';
 import type { CliIO } from './index.ts';
 import { CliError } from './input.ts';
 
@@ -58,21 +58,25 @@ export async function headless(args: string[], options: Options, io: CliIO) {
   const root = resolve(io.cwd, (command === 'config' ? dir : target)!);
   const { files, ...view } = inspectConfig(root);
   if (command === 'config') {
+    const { documents, issues } = inspectPlaybooks(root, '.corral/playbooks', 'repository');
+    const playbooks = [...documents.values()].map(({ path, fileHash }) => ({ path, fileHash }));
+    const invalid = [...view.invalid, ...issues];
     const counts = {
-      files: Object.keys(files).length,
-      items: view.items.length,
-      invalid: view.invalid.length,
+      files: Object.keys(files).length + playbooks.length,
+      items: view.items.length + playbooks.length,
+      invalid: invalid.length,
       notLoaded: view.notLoaded.length,
     };
-    if (options.json) io.write(JSON.stringify({ ...view, counts }));
+    if (options.json) io.write(JSON.stringify({ ...view, playbooks, invalid, counts }));
     else {
       io.write(
         `${view.state}  ${view.diskHash ?? view.reason ?? ''}\n${counts.files} files, ${counts.items} definitions, ${counts.invalid} invalid, ${counts.notLoaded} not loaded`,
       );
-      for (const x of view.invalid) io.write(`${x.path}  ${x.reason}`);
+      for (const book of playbooks) io.write(`${book.path}  ${book.fileHash}`);
+      for (const x of invalid) io.write(`${x.path}  ${x.reason}`);
       for (const x of view.notLoaded) io.write(`${x.path}  Not loaded`);
     }
-    return view.invalid.length || view.state === 'unreadable' ? 1 : 0;
+    return invalid.length || view.state === 'unreadable' ? 1 : 0;
   }
   if (options.list) {
     io.write(

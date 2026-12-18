@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { processChannel } from '@corral/adapter-pi';
 import { InProcessTransport, waitForProjection } from '@corral/core';
-import { linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import { agentConfig, runRequest, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it } from 'vitest';
 import builtinManifest from '../resources/builtin/manifest.json' with { type: 'json' };
 import { type CorralServer, startCorralServer } from '../src/app.ts';
@@ -232,23 +232,18 @@ it.each(['bound', 'skills-only'])(
               name: 'Sample',
               policy: 'strict',
               resources: [],
-              allowedTools: ['write_artifact', 'submit_result'],
+              allowedTools: ['read_artifact', 'ask_user'],
               startupCommands: [],
             },
           }),
         })
       ).status,
     ).toBe(200);
-    const definition = linearCorral(['writer']);
-    if (style === 'bound') definition.roles[0]!.harness = { profileId: 'sample', revision: 1 };
-    else definition.roles[0]!.skills = [];
     const transport = new InProcessTransport(server.coordinator);
-    const started = await transport.startRun({
-      schemaVersion: '0.1',
-      commandId: 'simulate',
-      definition,
-      mode: 'mock',
-    });
+    const main = agentConfig(
+      style === 'bound' ? { harness: { profileId: 'sample', revision: 1 } } : { skills: [] },
+    );
+    const started = await transport.startRun(runRequest({ commandId: 'simulate', main }));
     expect(started.runId).toBeTruthy();
     const id = started.runId!;
     const events: string[] = [];
@@ -270,7 +265,7 @@ it.skipIf(process.platform !== 'linux')(
     const workspace = join(root, 'workspace');
     const worker = processChannel(
       join(import.meta.dirname, '../../../packages/adapter-pi/test/fixtures/orphan-worker.ts'),
-      { leaseDirectory: join(workspace, '.corral', 'sdk-workers') },
+      { leaseDirectory: join(workspace, '.corral-state', 'sdk-workers') },
     );
     let ended = false;
     const exited = new Promise<void>((resolve) =>
@@ -360,17 +355,6 @@ it.each(['check', 'lsp'] as const)(
     );
     expect(saved.status, JSON.stringify(saved.body)).toBe(200);
     expect(saved.body.revision).toBe(1);
-    const criteria = await call('/harness/projects/default/criteria-files', {
-      paths: ['check.mjs'],
-    });
-    expect(criteria.status).toBe(200);
-    expect(criteria.body).toEqual([
-      { path: 'check.mjs', sha256: expect.stringMatching(/^[a-f0-9]{64}$/) },
-    ]);
-    expect(JSON.stringify(criteria.body)).not.toContain(source);
-    expect(
-      (await call('/harness/projects/default/criteria-files', { paths: ['../check.mjs'] })).status,
-    ).toBe(400);
     expect(
       (await call('/harness/projects/default/tools', { expectedRevision: 0, config }, 'PUT'))
         .status,
@@ -472,7 +456,7 @@ it('resource API requires review and trust, pins revisions and protects local pa
         required: true,
       },
     ],
-    allowedTools: ['write_artifact', 'submit_result'],
+    allowedTools: ['read_artifact', 'ask_user'],
     startupCommands: [],
   };
   expect((await call('/profiles/writer', { expectedRevision: 0, profile }, 'PUT')).status).toBe(
@@ -510,33 +494,33 @@ it('resource API requires review and trust, pins revisions and protects local pa
   expect(preview.body.dynamic).toBe(true);
   expect(existsSync(marker)).toBe(false);
   const lost = { resourceHash: '0'.repeat(64), entry: 'skills/missing/SKILL.md' };
-  const rolePreview = await call('/preview', {
+  const agentPreview = await call('/preview', {
     projectId: 'default',
-    roleId: 'writer',
+    purpose: 'main',
     skills: [lost],
   });
-  expect(rolePreview.status).toBe(200);
-  expect(rolePreview.body).toEqual({
+  expect(agentPreview.status).toBe(200);
+  expect(agentPreview.body).toEqual({
     snapshot: null,
     problem: {
-      roleId: 'writer',
+      purpose: 'main',
       reason: 'unusable_skills',
       entries: [{ ...lost, reason: 'missing' }],
     },
   });
-  const minimal = await call('/preview', { projectId: 'default', roleId: 'writer', skills: [] });
-  expect(minimal.body.snapshot.binding).toEqual({ profileId: 'role-skills-minimal', revision: 2 });
+  const minimal = await call('/preview', { projectId: 'default', purpose: 'main', skills: [] });
+  expect(minimal.body.snapshot.binding).toEqual({ profileId: 'selected-skills', revision: 1 });
   const mcp = { serverId: 'docs', name: 'mcp__docs__echo' };
   const unavailable = await call('/preview', {
     projectId: 'default',
-    roleId: 'writer',
+    purpose: 'main',
     mcpTools: [mcp],
   });
   expect(unavailable.status).toBe(200);
   expect(unavailable.body).toEqual({
     snapshot: null,
     problem: null,
-    mcpProblem: { roleId: 'writer', tools: [{ ...mcp, reason: 'execution_policy_required' }] },
+    mcpProblem: { purpose: 'main', tools: [{ ...mcp, reason: 'execution_policy_required' }] },
   });
   expect((await call('/preview', { projectId: 'default', binding, mcpTools: [] })).status).toBe(
     400,

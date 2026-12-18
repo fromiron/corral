@@ -37,14 +37,13 @@ export function useSteerTargets(
     useShallow((state) => ({
       runId: state.runId,
       projection: state.projection,
-      definition: state.definition,
       failed: Boolean(state.streamError || state.missingRunId),
     })),
   );
   const current = Boolean(runId && view.runId === runId && view.projection?.runId === runId);
   const read = useMemo(
-    () => (current && view.projection ? targetsOf(view.projection, view.definition) : NO_TARGETS),
-    [current, view.projection, view.definition],
+    () => (current && view.projection ? targetsOf(view.projection) : NO_TARGETS),
+    [current, view.projection],
   );
   // Names of executions seen, so an instruction for one that ended still says whom it was for.
   const targetNames = useRef(
@@ -73,7 +72,6 @@ export function useSteerTargets(
 const EMPTY_STORE = createStore(() => ({
   runId: null,
   projection: null,
-  definition: null,
   streamError: null,
   missingRunId: null,
 })) as unknown as RunSessionStore;

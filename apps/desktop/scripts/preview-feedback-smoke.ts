@@ -175,20 +175,10 @@ try {
   }
 
   phase('isolated fixture setup');
-  const definition = JSON.parse(
-    readFileSync(resolve(desktop, '../../examples/eval/single-agent.corral.json'), 'utf8'),
-  );
-  definition.id = 'p20_feedback_team';
-  definition.name = 'Preview feedback fixture';
-  const team = await api<{ record: { corralId: string } }>('/corrals', 'POST', {
-    definition,
-    projectId: 'default',
-  });
   await api('/projects/default/workspace', 'PUT', { path: original });
   const created = await api<{ session: { sessionId: string } }>('/sessions', 'POST', {
     projectId: 'default',
     title: 'Preview feedback core',
-    corralId: team.record.corralId,
   });
   sessionId = created.session.sessionId;
   await api(`/sessions/${sessionId}/worktree`, 'POST');
@@ -307,8 +297,7 @@ try {
   phase('the note arrives with preview provenance');
   const sending = page.waitForResponse(
     (response) =>
-      response.request().method() === 'POST' &&
-      new URL(response.url()).pathname === '/api/v1/runs/auto',
+      response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/runs',
     { timeout: 15000 },
   );
   await overlay.getByRole('button', { name: 'Send', exact: true }).click();

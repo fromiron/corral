@@ -4,7 +4,7 @@ import { IntlProvider } from 'use-intl';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { RunCanvas } from '../src/components/RunCanvas.tsx';
 import messages from '../src/messages/en.json' with { type: 'json' };
-import { projectionWith, researchTeamDraft, sessionStore } from '../src/stories/fixtures.tsx';
+import { projectionWith, sessionStore } from '../src/stories/fixtures.tsx';
 
 beforeAll(() => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(900);
@@ -20,13 +20,13 @@ afterAll(() => vi.restoreAllMocks());
 function execution(id: string, nodeId: string, parentExecutionId: string | null): ExecutionView {
   return {
     executionId: id,
-    nodeId,
-    taskId: `task_${id}`,
+    name: nodeId,
+    taskId: nodeId,
+    purpose: id === 'responder' ? 'reply' : parentExecutionId ? 'inspect' : 'main',
     attemptNo: 1,
     parentExecutionId,
     previousExecutionId: null,
     depth: parentExecutionId ? 1 : 0,
-    iterationId: null,
     modelProfile: 'model-a',
     configRevision: 0,
     criteriaVersionId: null,
@@ -39,7 +39,6 @@ function execution(id: string, nodeId: string, parentExecutionId: string | null)
 }
 
 it('renders only observed directed relations with distinct accessible names', () => {
-  const { definition } = researchTeamDraft();
   const author = execution('author', 'research', null);
   const helper = execution('helper', 'helper', 'author');
   const responder = execution('responder', 'respond', 'author');
@@ -77,14 +76,12 @@ it('renders only observed directed relations with distinct accessible names', ()
   const projection = projectionWith({
     executions: { author, helper, responder },
     executionOrder: ['author', 'helper', 'responder'],
-    nodeExecutions: { research: ['author'], helper: ['helper'], respond: ['responder'] },
     questions: {
       q: {
         questionId: 'q',
-        taskId: 'task_responder',
+        taskId: 'respond',
         senderExecutionId: 'author',
-        targetNodeId: 'respond',
-        targetRoleId: 'researcher',
+        targetExecutionId: 'responder',
         body: 'Private question',
         artifactRefs: [],
         deadline: '2026-11-07T00:00:00.000Z',
@@ -99,8 +96,7 @@ it('renders only observed directed relations with distinct accessible names', ()
   render(
     <IntlProvider locale="en" messages={messages} timeZone="UTC">
       <RunCanvas
-        session={sessionStore({ runId: 'run_canvas', definition, projection })}
-        definition={definition}
+        session={sessionStore({ runId: 'run_canvas', projection })}
         selectedNodeId={null}
         onSelectNode={() => {}}
       />

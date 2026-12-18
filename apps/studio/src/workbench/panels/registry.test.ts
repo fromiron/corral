@@ -4,10 +4,12 @@ import { panelKey } from './registry.ts';
 it('view keys retain their target and isolate connected services and projects', () => {
   const host = {};
   const anotherConnection = {};
-  const graph = { kind: 'graph', projectId: 'project_a', corralId: 'team' } as const;
-  expect(panelKey(host, graph)).toBe(panelKey(host, { ...graph }));
-  expect(panelKey(host, graph)).not.toBe(panelKey(anotherConnection, graph));
-  expect(panelKey(host, graph)).not.toBe(panelKey(host, { ...graph, projectId: 'project_b' }));
+  const artifact = { kind: 'artifacts', projectId: 'project_a', sessionId: 'session' } as const;
+  expect(panelKey(host, artifact)).toBe(panelKey(host, { ...artifact }));
+  expect(panelKey(host, artifact)).not.toBe(panelKey(anotherConnection, artifact));
+  expect(panelKey(host, artifact)).not.toBe(
+    panelKey(host, { ...artifact, projectId: 'project_b' }),
+  );
   expect(panelKey(host, { kind: 'run', runId: 'run_a' })).not.toBe(
     panelKey(host, { kind: 'run', runId: 'run_b' }),
   );
@@ -18,11 +20,8 @@ it('view keys retain their target and isolate connected services and projects', 
 
 it('#86 every pane opened by name is defined once, has a URL panel and a palette entry', async () => {
   const { PANE_CATALOG, SESSION_PANELS } = await import('./registry.ts');
-  // A document and a team graph are opened with their file or team, never by name.
   expect(SESSION_PANELS).toContain('pr');
-  const named = SESSION_PANELS.filter(
-    (panel) => panel !== 'document' && panel !== 'graph' && panel !== 'pr',
-  );
+  const named = SESSION_PANELS.filter((panel) => panel !== 'document' && panel !== 'pr');
   expect(PANE_CATALOG.map((entry) => entry.view).sort()).toEqual([...named].sort());
   const slashes = PANE_CATALOG.map((entry) => entry.slash);
   expect(new Set(slashes).size).toBe(slashes.length);
@@ -52,7 +51,4 @@ it('#70 a pane is found by the words other screens and languages use for it', as
   expect(found('scripts')).toBe('tools');
   expect(found('git')).toBe('git');
   expect(found('staged')).toBe('git');
-  expect(found('plan')).toBe('plan');
-  expect(found('크루 계획')).toBe('plan');
-  expect(found('계획')).toBe('plan');
 });

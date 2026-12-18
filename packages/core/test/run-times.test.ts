@@ -1,9 +1,4 @@
-import {
-  FakeClock,
-  linearCorral,
-  ScriptedAgentAdapter,
-  SequentialIdFactory,
-} from '@corral/testkit';
+import { FakeClock, runRequest, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { expect, it } from 'vitest';
 import { Coordinator, InProcessTransport, waitForProjection } from '../src/index.ts';
 
@@ -17,12 +12,7 @@ it('records when the run started and when it ended; a running run has no end', a
     agents: new ScriptedAgentAdapter({ turns: 1 }),
   });
   const transport = new InProcessTransport(coordinator);
-  const { runId } = coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'cmd',
-    definition: linearCorral(['writer']),
-    mode: 'mock',
-  });
+  const { runId } = coordinator.startRun(runRequest({ commandId: 'cmd' }));
   const started = coordinator.getSnapshot(runId ?? '').projection;
   expect(started.startedAt).toBe(clock.nowIso());
   expect(started.endedAt).toBeNull();

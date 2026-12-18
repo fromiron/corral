@@ -9,7 +9,7 @@ node tools/local-intelligence/gold/extract.ts --out ~/.local/share/corral-traini
 node tools/local-intelligence/gold/label.ts ~/.local/share/corral-training/gold
 ```
 
-- `extract.ts`는 작업공간의 `.corral/corral.db`를 읽기 전용으로 읽고 건수만 출력한다. 같은 입력과 시드는 같은 항목을 만든다.
+- `extract.ts`는 작업공간의 `.corral-state/corral.db`를 읽기 전용으로 읽고 건수만 출력한다. 같은 입력과 시드는 같은 항목을 만든다.
 - `label.ts`는 `127.0.0.1:4179`에서 사람용 라벨링 화면을 연다. 라벨은 `labels.jsonl`에 추가 기록되며 중간에 멈췄다가 이어서 할 수 있다.
 - LLM 판정자의 라벨은 `labels.<모델 ID>.jsonl`에 `{id, label, at, rater}`로 따로 저장한다. 사람 라벨과 합치지 않는다.
 - 테스트: `node --test tools/local-intelligence/gold/*.test.ts`

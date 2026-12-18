@@ -1,15 +1,8 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson, ProjectToolConfig } from '@corral/contracts';
 import { FakeClock } from '@corral/testkit';
-import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  type Db,
-  MIGRATIONS,
-  migrate,
-  openDatabase,
-  SqliteProjectToolStore,
-} from '../src/index.ts';
+import { type Db, openDatabase, SqliteProjectToolStore } from '../src/index.ts';
 
 const databases: Db[] = [];
 afterEach(() => {
@@ -99,28 +92,6 @@ describe('pinned project execution configuration', () => {
       /immutable/,
     );
     expect(() => db.exec('DELETE FROM project_tool_revisions')).toThrow(/immutable/);
-    expect(store.latest('project')?.revision).toBe(1);
-  });
-
-  it('migrates existing check definitions into the first project tool revision', () => {
-    const db = new Database(':memory:');
-    databases.push(db);
-    for (const migration of MIGRATIONS.slice(0, 7)) db.exec(migration.sql);
-    db.pragma('user_version = 7');
-    db.prepare(
-      `INSERT INTO projects (id, name, description, revision, created_at, updated_at) VALUES ('project', 'Project', '', 1, ?, ?)`,
-    ).run('2026-10-18T00:00:00.000Z', '2026-10-18T00:00:00.000Z');
-    db.prepare(
-      `INSERT INTO workspace_bindings (id, project_id, root_path, is_git, trusted, verify_json, created_at, updated_at) VALUES ('binding', 'project', '/unread/project', 1, 1, ?, ?, ?)`,
-    ).run(JSON.stringify(config.checks), '2026-10-18T00:00:00.000Z', '2026-10-18T00:00:00.000Z');
-    migrate(db);
-    const store = new SqliteProjectToolStore(db, new FakeClock());
-    expect(store.latest('project')).toMatchObject({
-      revision: 1,
-      checks: config.checks,
-      lspServers: [],
-    });
-    migrate(db);
     expect(store.latest('project')?.revision).toBe(1);
   });
 });

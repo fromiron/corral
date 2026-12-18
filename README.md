@@ -32,7 +32,7 @@ When an agent says a bug is fixed, you can open the diff next to its answer, che
 
 ### Send a request
 
-Open **New conversation** and pick a model. A question can start without a folder or a team. For a code change, follow the [Quickstart](docs/guides/quickstart.md) or try this in a project with a checkout form.
+Open **New conversation** and pick a model. A question can start without a folder. For a code change, follow the [Quickstart](docs/guides/quickstart.md) or try this in a project with a checkout form.
 
 > A failed payment shows the same error twice. Remove duplicates, keep distinct errors in order, and add a regression test.
 
@@ -44,7 +44,7 @@ The conversation list marks unsent drafts on this device. Pin conversations acro
 
 ## Follow the work
 
-Keep an editor, a terminal or a browser beside the conversation. Open **Trace** to follow roles and tool calls on a timeline. Select a call to inspect the recorded inputs, results and file changes. For supported runs, use **Run controls** to steer, pause, resume or stop work. While an answer is in progress, choose **Join**, **Interrupt** or **Next request** to control when a message takes effect.
+Keep an editor, a terminal or a browser beside the conversation. Open **Trace** to follow executions and tool calls on a timeline. Select a call to inspect the recorded inputs, results and file changes. For supported runs, use **Run controls** to steer, pause, resume or stop work. While an answer is in progress, choose **Join**, **Interrupt** or **Next request** to control when a message takes effect.
 
 ### Compare approaches
 
@@ -64,15 +64,15 @@ With GitHub CLI (`gh`) signed in, open **Issues** or **Pull requests** to search
 
 Open a linked PR from **Session details**. **Brief** shows evidence for the comparison, **Summary** shows the description and reviewers, **Timeline** follows the discussion, and **Code** opens file diffs. Corral checks both the base and head trees before attributing local evidence to a PR. You can still review a complete text file when the same PR includes a binary file.
 
-## Bring in more agents
+## Playbooks and meetings
 
 In a **New meeting**, use **Blind round** to collect independent answers. Compare proposals and dissent on the whiteboard, adopt a decision and hand its criteria to a conversation as a draft or start work immediately.
 
-Save a **Crew** to reuse roles. Choose the skills and MCP tools each managed role can use. The assistant can call roles as needed. To set the order yourself, choose **Flow** and drag and drop steps in the graph editor to connect work and review loops.
+In the composer, open **+ → Playbooks** or type `/playbook`. Choose **Fix a bug**, **Review changes** or **Investigate a cause** for one request. To keep using it, select its name and choose **Pin to this conversation**.
 
-An **Advisor** can suggest changes as the team works. Turn on **Required review** if the work must pass review before submission.
+Open **Improve playbook** on the result to adjust instructions, skills and completion conditions. Choose **Preview changes** and save it for this project or all your projects. If you share a file in the repository, review it in the working copy where you want to use it.
 
-![A checkout Crew with a request, three completion criteria and a review loop in Team composition.](docs/assets/readme/team-composition.en.png)
+Add a registered check or independent review to see what was verified and what remains. Accepting a result leaves file approval in **Changes** up to you.
 
 ## What Corral can see
 
@@ -80,7 +80,7 @@ The desktop app runs a local server and stores conversation and run history in S
 
 | | Native execution | External agents |
 | --- | --- | --- |
-| Runtime | Corral runs the model through [Pi](https://github.com/earendil-works/pi) and manages tools, skills and extensions. | Agents such as Cursor, Codex ACP and Claude Code ACP can handle a conversation or a Crew role through the [Agent Client Protocol (ACP)](docs/specs/features/acp-adapter.md). |
+| Runtime | Corral runs the model through [Pi](https://github.com/earendil-works/pi) and manages tools, skills and extensions. | Agents such as Cursor, Codex ACP and Claude Code ACP can handle a conversation through the [Agent Client Protocol (ACP)](docs/specs/features/acp-adapter.md). |
 | Records | Compare the context sent in successive recorded requests. Inspect tool calls, permission decisions, reported tokens, cached input and cost estimates. | Distinguish agent-reported activity from file changes Corral observes through snapshots. Internal model requests and full context are unavailable. |
 | Permissions | Corral applies the selected policies to managed tools. | The agent uses its own policies. Corral handles supported permission requests the agent sends. |
 
@@ -92,8 +92,8 @@ Use **Export replay** to inspect recorded events offline without running the age
 
 - **Run** is one execution of a request. A conversation can contain many runs.
 - **Brief** brings together completion criteria, checks, visual comparisons and their sources.
-- **Crew** is a reusable team with saved roles and a flow.
-- **Harness** defines the tools, skills and extensions available to a role.
+- A **Playbook** stores instructions, skills and completion conditions for reuse.
+- **Harness** defines the tools, skills and extensions available to an execution.
 
 See the [Glossary](docs/specs/glossary.md).
 
@@ -144,7 +144,7 @@ Open the link printed in the terminal. `pnpm dev` runs Studio with simulated age
 | `pnpm dev --live` | Develop Studio with a local server and hot reload. |
 | `pnpm serve` | Build Studio and serve it from the local server. |
 
-Run `pnpm storybook` to work on UI components. From this checkout, `pnpm corral --help` lists commands to validate, run or inspect a Crew.
+Run `pnpm storybook` to work on UI components. See `pnpm corral --help` for running requests and inspecting results.
 
 ### Checks
 
@@ -178,10 +178,10 @@ The [specifications](docs/specs/README.md) define current behavior. Most are in 
 
 | Path | Role |
 | --- | --- |
-| `apps/studio`, `packages/react` | Workbench, conversations, meetings, teams, comparison and review |
+| `apps/studio`, `packages/react` | Workbench, conversations, meetings, Playbooks, comparison and review |
 | `apps/desktop` | Electron shell and packaged local runtime |
 | `apps/server`, `packages/client` | Local service, REST/SSE and client |
-| `packages/core`, `packages/contracts`, `packages/runner-langgraph` | Coordinator, graph compilation, contracts and flow execution |
+| `packages/core`, `packages/contracts` | Coordinator, request and execution contracts, run controls |
 | `packages/storage-sqlite`, `packages/adapter-pi`, `packages/adapter-acp`, `packages/pi-runtime-port`, `packages/local-intelligence`, `packages/code-intelligence` | Storage, execution adapters, shared runtime logic, optional local embeddings and code analysis |
 | `packages/cli`, `packages/testkit`, `tools/release`, `tests/live` | CLI, testing and release tooling |
 

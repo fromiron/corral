@@ -18,8 +18,8 @@ import {
   Skeleton,
   Tooltip,
 } from '@corral/react/components';
-import { ChevronRight, Pencil, Settings } from '@corral/react/icons';
-import { memo, type ReactNode } from 'react';
+import { BookOpen, ChevronRight, Pencil, Settings } from '@corral/react/icons';
+import { memo, type ReactNode, type RefObject } from 'react';
 import { useFormatter, useNow, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { anchorBrief } from '../briefAnchor.ts';
@@ -30,6 +30,7 @@ import { ImageAttachmentList } from '../ImageAttachments.tsx';
 import { MessageBranch } from '../MessageBranch.tsx';
 import type { SessionPanel } from '../panels/registry.ts';
 import type { SessionSearch } from '../panels/routes.ts';
+import { usePlaybookText } from '../playbook.ts';
 import { editRequest, RESEND_REQUEST } from '../RefusalHelp.tsx';
 import { SentQuotes } from '../ReplySelection.tsx';
 import { RunMessage } from '../RunMessage.tsx';
@@ -39,7 +40,9 @@ import { TextAttachmentList } from '../TextAttachments.tsx';
 import { DecisionBrief } from './DecisionBrief.tsx';
 import { EntryStatus } from './EntryStatus.tsx';
 import { type SteerRecord, steerMeta } from './entryMeta.ts';
+import { ReviewOnceAction } from './ReviewOnceAction.tsx';
 import { useRecordRead } from './runRecords.ts';
+import { pendingWork, type ResultActions, WorkOutcome } from './WorkResponse.tsx';
 
 // The conversation rows: each request, the run it started, and what became of an instruction.
 
@@ -48,6 +51,7 @@ export const EntryCard = memo(function EntryCard({
   entry,
   runs,
   artifactMetadataVersion,
+  resultRef,
   onPanel,
   record,
   carried,
@@ -64,6 +68,7 @@ export const EntryCard = memo(function EntryCard({
   entry: SessionEntry;
   runs: RunSummary[];
   artifactMetadataVersion: string;
+  resultRef?: RefObject<ResultActions | null> | undefined;
   onPanel: (panel: SessionPanel, run?: Partial<SessionSearch>) => void;
   /** An instruction's directive in its run's record: undefined while unread, null if absent. */
   record?: SteerRecord | null | undefined;
@@ -105,7 +110,9 @@ export const EntryCard = memo(function EntryCard({
     window.dispatchEvent(
       new CustomEvent(RESEND_REQUEST, { detail: { sessionId, entryId: entry.entryId } }),
     );
-  const canResend = !runs.some((item) => !TERMINAL_RUN_STATUSES.has(item.status));
+  const canResend = !runs.some(
+    (item) => !TERMINAL_RUN_STATUSES.has(item.status) || pendingWork(item),
+  );
   // Drawn, an instruction to an ended run has its run's record read (once while the app runs).
   useRecordRead(entry.intent === 'steer' ? entry.runId : null, runs, runsListed);
   const steer =
@@ -124,26 +131,17 @@ export const EntryCard = memo(function EntryCard({
   const day = (date: Date) => format.dateTime(date, { dateStyle: 'short' });
   const full = format.dateTime(created, { timeStyle: 'short', dateStyle: 'short' });
   const when = day(created) === day(now) ? format.dateTime(created, { timeStyle: 'short' }) : full;
-  // what an auto request ran with; not a team the person chose.
-  const auto = entry.auto
+  const { label } = usePlaybookText();
+  const playbook = entry.start?.playbook;
+  const choice = entry.start?.choice;
+  const details = choice
     ? [
-        `${t(`autoTemplate.${entry.auto.template}`)}${entry.auto.source === 'fallback' ? ` (${t('autoFallback')})` : ''}`,
-        entry.auto.fallback ? t(`autoFallbackReason.${entry.auto.fallback}`) : null,
-        entry.auto.modelProfile,
-        entry.auto.requestedReasoning?.mode === 'fixed'
-          ? tq(`level.${entry.auto.requestedReasoning.level}`)
-          : entry.auto.requestedReasoning?.mode === 'route'
-            ? t('reasoningRoute')
-            : entry.auto.requestedReasoning
-              ? tq(entry.auto.requestedReasoning.mode)
-              : entry.auto.modelProfile
-                ? tq('legacy')
-                : null,
-        // the level the start model picked for this request.
-        entry.auto.reasoning
-          ? `${t('reasoningPicked', { level: tq(`level.${entry.auto.reasoning}`) })}${entry.auto.reasoningSource ? ` (${t(`reasoningSource.${entry.auto.reasoningSource}`)})` : ''}`
-          : null,
-        entry.auto.reason,
+        choice.externalAgent?.agentId ?? choice.modelProfile,
+        choice.reasoning?.mode === 'fixed'
+          ? tq(`level.${choice.reasoning.level}`)
+          : choice.reasoning
+            ? tq(choice.reasoning.mode)
+            : null,
       ]
         .filter(Boolean)
         .join(' · ')
@@ -166,6 +164,7 @@ export const EntryCard = memo(function EntryCard({
   const runRow =
     run && entry.intent !== 'steer' ? (
       <RunCard
+        resultRef={resultRef}
         run={run}
         number={index + 1}
         nested
@@ -251,7 +250,7 @@ export const EntryCard = memo(function EntryCard({
                   directive={record.directive}
                 />
               ) : null}
-              {auto ? (
+              {details ? (
                 <Popover>
                   <PopoverTrigger
                     title={t('runSettings')}
@@ -260,8 +259,8 @@ export const EntryCard = memo(function EntryCard({
                     <Settings />
                   </PopoverTrigger>
                   <PopoverPopup align="end" width="md">
-                    <p data-testid="entry-auto" className="text-caption text-muted-foreground">
-                      {auto}
+                    <p data-testid="entry-model" className="text-caption text-muted-foreground">
+                      {details}
                     </p>
                   </PopoverPopup>
                 </Popover>
@@ -271,6 +270,15 @@ export const EntryCard = memo(function EntryCard({
           status={
             <EntryStatus
               sessionId={sessionId}
+              playbookName={
+                playbook
+                  ? playbook.kind === 'saved' &&
+                    playbook.ref.scope !== 'builtin' &&
+                    run?.playbookName
+                    ? run.playbookName
+                    : label(playbook)
+                  : undefined
+              }
               entry={entry}
               steer={steer}
               destinationNumber={destinationNumber}
@@ -354,6 +362,7 @@ export const RunCard = memo(function RunCard({
   run,
   number,
   artifactMetadataVersion,
+  resultRef,
   nested = false,
   runs = [],
   onPanel,
@@ -363,15 +372,21 @@ export const RunCard = memo(function RunCard({
   /** The run's place in its session, from 1; 0 when it is not known. */
   number: number;
   artifactMetadataVersion: string;
+  resultRef?: RefObject<ResultActions | null> | undefined;
   nested?: boolean;
   runs?: readonly RunSummary[];
   onPanel: (panel: SessionPanel, run?: Partial<SessionSearch>) => void;
   /** Retry and restore, for a request whose run did not finish. */
   endActions?: ReactNode;
 }) {
-  const { harnesses } = useServices();
+  const { harnesses, transport, mode, live } = useServices();
+  const tb = useTranslations('Playbooks');
+  const improveLabel = tb(
+    run.playbook ? 'improve' : mode === 'browser' ? 'tryInstructions' : 'saveFromAnswer',
+  );
   const t = useTranslations('Sessions');
   const ended = TERMINAL_RUN_STATUSES.has(run.status);
+  const revised = runs.some((item) => item.requestId === run.requestId && item.round > run.round);
   const sessionId = run.sessionId ?? null;
   const name = number > 0 ? t('runNumber', { number }) : run.runId;
   const result = useRunResult(ended ? (run.sessionId ?? null) : null, run.runId, run.status);
@@ -400,6 +415,39 @@ export const RunCard = memo(function RunCard({
             }
           : {})}
         endActions={endActions}
+        playbookAction={
+          resultRef &&
+          run.status === 'succeeded' &&
+          !pendingWork(run) &&
+          !revised &&
+          (transport?.savePlaybook || mode === 'browser') ? (
+            <>
+              {live && !run.aside && transport.reviewOnce && transport.reviewHistory ? (
+                <ReviewOnceAction
+                  run={run}
+                  onRevise={(work, feedback) => resultRef.current?.revise(work, feedback)}
+                />
+              ) : null}
+              {run.playbook ? (
+                <Button variant="ghost" onClick={() => resultRef.current?.improve(run.runId)}>
+                  <BookOpen />
+                  {improveLabel}
+                </Button>
+              ) : (
+                <Tooltip content={improveLabel}>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={improveLabel}
+                    onClick={() => resultRef.current?.improve(run.runId)}
+                  >
+                    <BookOpen />
+                  </Button>
+                </Tooltip>
+              )}
+            </>
+          ) : null
+        }
         runLine={
           <Tooltip content={t('openRun')}>
             <Button
@@ -415,8 +463,19 @@ export const RunCard = memo(function RunCard({
           </Tooltip>
         }
       />
+      {ended && run.work ? (
+        <WorkOutcome
+          run={run}
+          onRun={(id) => onPanel('run', { run: id, view: 'run' })}
+          onChecks={() => onPanel('checks')}
+          onRevise={
+            resultRef ? (work, feedback) => resultRef.current?.revise(work, feedback) : undefined
+          }
+        />
+      ) : null}
       {ended && sessionId ? (
         <RunResult
+          workRound={run.work || revised ? run.round : undefined}
           result={result}
           sessionId={sessionId}
           runId={run.runId}

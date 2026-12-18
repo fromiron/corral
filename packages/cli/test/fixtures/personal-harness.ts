@@ -5,13 +5,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  CorralDefinition,
+  BUILTIN_PLAYBOOKS,
   type EvalGroup,
   type HarnessResource,
   type SharedConfigStatus,
   type VerificationReport,
 } from '@corral/contracts';
-import { InProcessTransport, reviewCriteriaHash } from '@corral/core';
+import { InProcessTransport } from '@corral/core';
 import { startCorralServer } from '@corral/server';
 import {
   type FauxResponseStep,
@@ -19,10 +19,7 @@ import {
   fauxAssistantMessage,
   fauxToolCall,
 } from '@corral/server/testing';
-import { linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
-import template from '../../../../examples/eval/research-team-headless.corral.json' with {
-  type: 'json',
-};
+import { ScriptedAgentAdapter } from '@corral/testkit';
 import { type EvalSuite, runSuite } from '../../src/exec.ts';
 
 const groups: EvalGroup[] = [
@@ -37,78 +34,36 @@ const criteria = [
   'Return only JSON with the arithmetic answer for the requested case.',
   'Save the same answer and case in answer.txt.',
 ];
-const allowed = [
-  'read_file',
-  'write_file',
-  'read',
-  'edit',
-  'write_artifact',
-  'submit_result',
-  'run_check',
-];
 const marker = 'MANDATORY-ARITHMETIC-FIXTURE';
 
-function definitions() {
-  return groups.map((group) => {
-    const definition =
-      group === 'review_repair' ? CorralDefinition.parse(template) : linearCorral(['writer']);
-    definition.id = `fixture_${group}`;
-    definition.name = group;
-    definition.input = { brief: 'set by suite', criteria };
-    if (group === 'review_repair') {
-      definition.roles = definition.roles.filter((role) =>
-        ['researcher', 'writer', 'reviewer'].includes(role.id),
-      );
-      definition.nodes = definition.nodes.filter((node) =>
-        ['research', 'review_loop', 'write', 'review', 'review_decision', 'output'].includes(
-          node.id,
-        ),
-      );
-      definition.capabilityLinks = [];
-      const writer = definition.nodes.find((node) => node.id === 'write');
-      assert(writer?.type === 'agent' && writer.invocation !== 'observer');
-      writer.inputBindings = [
-        { kind: 'run_input', name: 'brief' },
-        { kind: 'run_input', name: 'criteria' },
-        { kind: 'previous_iteration_output', name: 'draft', sourceNodeId: 'write', optional: true },
-      ];
-      const loop = definition.nodes.find((node) => node.type === 'loop');
-      assert(loop?.type === 'loop');
-      loop.reviewRecipe = {
-        recipeId: 'fixture-review',
-        revision: 1,
-        criteriaHash: reviewCriteriaHash(criteria),
-        candidateNodeId: 'write',
-        evaluatorRoleId: 'reviewer',
-        checkIds: ['answer'],
-        criteriaFiles: [],
-        maxAttempts: 2,
-        maxRepairs: 1,
-      };
-    }
-    for (const role of definition.roles) {
-      role.modelProfile = 'model-b';
-      role.harness = { profileId: group, revision: 1 };
-      role.allowedWorkTools =
-        role.id === 'writer' || role.id === 'writer_role'
-          ? ['read_file', 'write_file', 'write_artifact']
-          : ['write_artifact'];
-      role.allowedCollaborationTools = ['submit_result'];
-    }
-    return { id: group, group, corral: `${group}.json`, definition };
-  });
+function variants(): EvalSuite['variants'] {
+  return groups.map((group) => ({
+    id: group,
+    group,
+    choice: { modelProfile: 'model-b' },
+    harness: { profileId: group, revision: 1 },
+    playbook: {
+      kind: 'draft',
+      content: {
+        ...BUILTIN_PLAYBOOKS[0]!,
+        id: 'arithmetic',
+        name: 'Arithmetic',
+        instructions: criteria.join(' '),
+      },
+    },
+  }));
 }
 
-/** Actual SDK/broker/check/recipe paths; answers are deterministic fixtures, not LLM quality evidence. */
+/** Exercise the SDK, broker and registered checks with deterministic answers. */
 export async function runHarnessComparison() {
   const root = mkdtempSync(join(tmpdir(), 'corral-harness-comparison-'));
   const repository = join(root, 'project'),
     config = join(root, 'config'),
     workspace = join(root, 'workspace');
   mkdirSync(repository);
-  mkdirSync(join(workspace, '.corral'), { recursive: true });
+  mkdirSync(join(workspace, '.corral-state'), { recursive: true });
   writeFileSync(
-    join(workspace, '.corral', 'config.json'),
+    join(workspace, '.corral-state', 'config.json'),
     JSON.stringify({
       schemaVersion: '0.1',
       modelProfiles: [{ id: 'model-b', provider: 'openai', model: 'gpt-test-b' }],
@@ -153,7 +108,13 @@ export async function runHarnessComparison() {
   const evidence = {
     mandatorySkillObserved: 0,
     completedChecks: 0,
-    files: [] as { variant: string; brief: string; hash: string; verdicts: string[] }[],
+    files: [] as {
+      variant: string;
+      brief: string;
+      hash: string;
+      verdicts: string[];
+      operations: string[];
+    }[],
   };
   try {
     const session = await fetch(`${server.url}/api/v1/session`, {
@@ -228,7 +189,16 @@ export async function runHarnessComparison() {
           profile: {
             name: group,
             policy: 'strict',
-            allowedTools: allowed,
+            allowedTools:
+              group === 'coding_tool'
+                ? ['read', 'edit']
+                : [
+                    'read_file',
+                    'write_file',
+                    ...(['deterministic_check', 'review_repair'].includes(group)
+                      ? ['run_check']
+                      : []),
+                  ],
             resources:
               group === 'mandatory_skill'
                 ? [
@@ -268,34 +238,25 @@ export async function runHarnessComparison() {
           expected: { kind: 'json', value: { answer: 7 } },
         },
       ],
-      variants: definitions(),
+      variants: variants(),
     };
-    const transport = new InProcessTransport(server.coordinator),
-      start = transport.startRun.bind(transport);
-    transport.startRun = async (request) => {
-      assert('definition' in request, 'fixture runs require an inline definition');
-      const group = request.definition.id.replace('fixture_', '') as EvalGroup;
-      const operands = /Add (\d+) and (\d+)/.exec(request.definition.input.brief);
+    const transport = new InProcessTransport(server.coordinator, { workspace: { mode: 'copy' } }),
+      start = transport.startEvaluation.bind(transport);
+    transport.startEvaluation = async (request) => {
+      const group = request.harness?.profileId as EvalGroup;
+      assert(groups.includes(group));
+      const operands = /Add (\d+) and (\d+)/.exec(request.brief);
       assert(operands);
       const correct = Number(operands[1]) + Number(operands[2]);
-      const caseId = request.definition.input.brief.includes('Case calibration.')
-        ? 'calibration'
-        : 'holdout';
+      const caseId = request.brief.includes('Case calibration.') ? 'calibration' : 'holdout';
       const respond: FauxResponseStep = (context) => {
         const text = context.messages
           .filter((message) => message.role === 'system')
           .map((message) => Object.values(message.sections ?? {}).join('\n'))
           .join('\n');
-        const all = JSON.stringify(context.messages);
         const results = context.messages.filter((message) => message.role === 'toolResult');
-        assert(
-          results.every((result) => !result.isError),
-          'fixture tool returned an error',
-        );
-        const isReviewer = text.includes('JSON review object and nothing else');
-        const planner = text.includes('Act as the Researcher.');
-        const firstRound = all.includes('This is round 1 of a review loop.');
-        const answer = group === 'review_repair' && firstRound ? correct + 1 : correct;
+        const failed = results.find((result) => result.isError);
+        assert(!failed, 'fixture tool failed: ' + failed?.toolName);
         if (group === 'mandatory_skill' && !results.length) {
           assert(text.includes(marker));
           evidence.mandatorySkillObserved++;
@@ -303,67 +264,37 @@ export async function runHarnessComparison() {
         if (group !== 'mandatory_skill') assert(!text.includes(marker));
         const tool = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
           fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: 'toolUse' });
-        if (isReviewer || planner) {
-          if (!results.length) {
-            let output = 'Fixture plan: add both operands.';
-            if (isReviewer) {
-              const stateMessage = context.messages.findLast(
-                (message) =>
-                  message.role === 'user' &&
-                  typeof message.content === 'string' &&
-                  message.content.startsWith('[Corral current state]\n'),
-              );
-              const state =
-                stateMessage && typeof stateMessage.content === 'string'
-                  ? JSON.parse(stateMessage.content.slice('[Corral current state]\n'.length))
-                  : null;
-              const target = state?.targetArtifactVersionId,
-                criteriaVersion = state?.criteriaVersionId;
-              assert(target && criteriaVersion);
-              output = JSON.stringify({
-                targetArtifactVersionId: target,
-                criteriaVersionId: criteriaVersion,
-                verdict: firstRound ? 'revise' : 'pass',
-                issues: firstRound
-                  ? [
-                      {
-                        criterionId: 'c1',
-                        reason: 'The arithmetic result needs correction.',
-                        severity: 'required',
-                        evidenceRefs: [],
-                      },
-                    ]
-                  : [],
-                evidenceRefs: [],
+        const checks = group === 'deterministic_check' || group === 'review_repair';
+        const coding = group === 'coding_tool';
+        const observed = results.filter((result) => result.toolName === 'run_check');
+        const repairing = group === 'review_repair' && observed.length === 1;
+        if (!results.length) return tool(coding ? 'read' : 'read_file', { path: 'answer.txt' });
+        if (!results.some((result) => result.toolName === 'load_tools'))
+          return tool('load_tools', {
+            names: coding ? ['edit'] : ['write_file', ...(checks ? ['run_check'] : [])],
+          });
+        const pass = repairing ? 1 : 0;
+        const answer = group === 'review_repair' && !observed.length ? correct + 1 : correct;
+        if (repairing && results.at(-1)?.toolName === 'run_check') {
+          assert(JSON.stringify(observed[0]!.content).includes('fail'));
+          return tool('read_file', { path: 'answer.txt' });
+        }
+        if (
+          results.filter((result) => ['write_file', 'edit'].includes(result.toolName)).length <=
+          pass
+        )
+          return coding
+            ? tool('edit', {
+                path: 'answer.txt',
+                edits: [{ oldText: 'seed', newText: JSON.stringify({ case: caseId, answer }) }],
+              })
+            : tool('write_file', {
+                path: 'answer.txt',
+                text: JSON.stringify({ case: caseId, answer }) + '\n',
               });
-            }
-            return tool('write_artifact', { text: output });
-          }
-        } else {
-          if (!results.length)
-            return tool(group === 'coding_tool' ? 'read' : 'read_file', { path: 'answer.txt' });
-          if (results.length === 1)
-            return group === 'coding_tool'
-              ? tool('edit', {
-                  path: 'answer.txt',
-                  edits: [{ oldText: 'seed', newText: JSON.stringify({ case: caseId, answer }) }],
-                })
-              : tool('write_file', {
-                  path: 'answer.txt',
-                  text: JSON.stringify({ case: caseId, answer }) + '\n',
-                });
-          if (group === 'deterministic_check' && results.length === 2)
-            return tool('run_check', { commandId: 'answer' });
-          if (!results.some((result) => result.toolName === 'write_artifact'))
-            return tool('write_artifact', { text: JSON.stringify({ answer }) });
-        }
-        if (!results.some((result) => result.toolName === 'submit_result')) {
-          const written = results.find((result) => result.toolName === 'write_artifact');
-          const id = JSON.stringify(written).match(/artv_[a-f0-9]{32}/)?.[0];
-          assert(id);
-          return tool('submit_result', { artifactVersionIds: [id] });
-        }
-        return fauxAssistantMessage('Done.');
+        if (checks && observed.length <= pass) return tool('run_check', { commandId: 'answer' });
+        if (checks) assert(JSON.stringify(observed.at(-1)?.content).includes('pass'));
+        return fauxAssistantMessage(JSON.stringify({ answer }));
       };
       fake.setResponses(Array.from({ length: 40 }, () => respond));
       return start(request);
@@ -391,6 +322,9 @@ export async function runHarnessComparison() {
         variant: row.variant,
         brief: row.brief,
         hash: sha(file.content.text),
+        operations: Object.values(server.coordinator.getSnapshot(row.runId).projection.toolCalls)
+          .filter((tool) => tool.phase === 'finished')
+          .map((tool) => tool.name),
         verdicts: checks.flatMap((check) => (check.report ? [check.report.verdict] : [])),
       });
     }

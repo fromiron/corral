@@ -7,12 +7,11 @@ import type {
 } from '@corral/contracts';
 import {
   Button,
-  CheckboxGroup,
-  CheckboxItem,
   Dialog,
   DialogContent,
   DialogTitle,
   Input,
+  Switch,
 } from '@corral/react/components';
 import { useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -23,33 +22,8 @@ import { useSettingsCommand, useSettingsTask } from '../SettingsLifecycle.tsx';
 import { useWorkspaceReading } from '../workspaceReading.ts';
 import { HarnessRefusal } from './HarnessRefusal.tsx';
 import { mcpDraft } from './McpEditor.tsx';
-import { assistant, parseMcpAddInput, type RoleTarget, roleKey } from './mcpAddInput.ts';
+import { assistant, parseMcpAddInput } from './mcpAddInput.ts';
 import { operationId } from './Target.tsx';
-
-export function useMcpRoles(projectId: string) {
-  const { repository } = useServices();
-  const t = useTranslations('CliImport.role');
-  const read = useWorkspaceReading(['project-mcp-roles', projectId], 0, async () => {
-    const teams = (await repository.list()).filter((team) => team.projectId === projectId);
-    const records = await Promise.all(teams.map((team) => repository.get(team.corralId)));
-    return records.flatMap((team) =>
-      team?.projectId === projectId
-        ? team.definition.roles.map((role) => ({
-            target: { kind: 'team_role', corralId: team.corralId, roleId: role.id } as const,
-            label: team.name + ' · ' + role.name,
-          }))
-        : [],
-    );
-  });
-  const choices: { target: RoleTarget; label: string }[] = [
-    { target: assistant, label: t('assistant') },
-    ...(read.value ?? []),
-  ];
-  const name = (target: RoleTarget) =>
-    choices.find((row) => roleKey(row.target) === roleKey(target))?.label ??
-    (target.kind === 'team_role' ? target.corralId + ' · ' + target.roleId : t('assistant'));
-  return { choices, name, failed: read.state === 'failed' };
-}
 
 export function useMcpSession(projectId: string, version = 0) {
   const { returnTo } = useSettingsNavigation(),
@@ -84,7 +58,7 @@ export function ProjectMcpAdd({
   const r = useTranslations('Resources'),
     h = useTranslations('Harness'),
     t = useTranslations('ProjectMcpAdd'),
-    c = useTranslations('Composer');
+    c = useTranslations('CliImport.role');
   const [originVersion, readOrigin] = useState(0);
   const origin = useMcpSession(projectId, originVersion);
   const sessionId = origin.value ?? undefined;
@@ -94,12 +68,10 @@ export function ProjectMcpAdd({
     'mcp-add:' + projectId + ':' + (resume?.receipt.commandId ?? 'new') + ':' + (sessionId ?? ''),
   );
   const [text, setText] = useState(pending.current?.text ?? '');
-  const [targets, setTargets] = useState<RoleTarget[]>(
-    () =>
-      pending.current?.request.roles.map((row) => row.target) ??
-      resume?.receipt.roles.map((row) => row.target) ?? [assistant],
+  const [enabled, setEnabled] = useState(() =>
+    Boolean((pending.current?.request.roles ?? resume?.receipt.roles ?? [assistant]).length),
   );
-  const rolesId = useId();
+  const lineId = useId();
   const [id, setId] = useState(() => pending.current?.request.commandId ?? operationId());
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
@@ -107,15 +79,6 @@ export function ProjectMcpAdd({
   const [line, setLine] = useState<'conflict' | 'failed' | 'retry' | 'folder' | null>(
     pending.current ? 'retry' : null,
   );
-  const roles = useMcpRoles(projectId);
-  const choices = [
-    ...roles.choices,
-    ...targets
-      .filter(
-        (target) => !roles.choices.some((choice) => roleKey(choice.target) === roleKey(target)),
-      )
-      .map((target) => ({ target, label: roles.name(target) })),
-  ];
   const parsed = resume
     ? { draft: { ...mcpDraft(resume.server), enabled: true } as McpServerDraft }
     : parseMcpAddInput(text);
@@ -124,7 +87,7 @@ export function ProjectMcpAdd({
     ? {
         commandId: id,
         draft,
-        roles: targets.map((target) => ({ target, allowTrustedNative: true })),
+        roles: enabled ? [{ target: assistant, allowTrustedNative: true }] : [],
         ...(sessionId ? { sessionId } : {}),
         ...(resume ? { resumeOperationId: resume.receipt.commandId } : {}),
       }
@@ -134,6 +97,7 @@ export function ProjectMcpAdd({
     0,
     async () => (request && !retry && origin.state === 'ready' ? api.preview(request) : null),
   );
+  const row = preview.value?.roles[0];
   const folder =
     (preview.state === 'failed' && preview.error?.code === 'REPOSITORY_TRUST_REQUIRED') ||
     line === 'folder';
@@ -213,63 +177,23 @@ export function ProjectMcpAdd({
               {t(parsed.problem)}
             </p>
           ) : null}
-          <div className="flex min-w-0 flex-col gap-1">
-            <span id={rolesId} className="text-caption text-muted-foreground">
-              {c('teamUseRoles')}
-            </span>
-            <CheckboxGroup
-              aria-labelledby={rolesId}
-              className="w-full"
-              checkedIndices={
-                new Set(
-                  choices.flatMap((choice, index) =>
-                    targets.some((target) => roleKey(target) === roleKey(choice.target))
-                      ? [index]
-                      : [],
-                  ),
-                )
-              }
-            >
-              {choices.map((choice, index) => {
-                const key = roleKey(choice.target),
-                  selected = targets.some((target) => roleKey(target) === key);
-                const row = preview.value?.roles.find((item) => roleKey(item.target) === key);
-                const lineId = `${rolesId}-${index}`;
-                const line = row?.reason ? (
-                  <p id={lineId} className="break-words pl-9 text-caption text-muted-foreground">
-                    {t('block.' + row.reason)}
-                  </p>
-                ) : row && row.policyBefore !== row.policyAfter ? (
-                  <p id={lineId} className="break-words pl-9 text-caption">
-                    {h(row.policyBefore)} → {h(row.policyAfter)}
-                  </p>
-                ) : null;
-                return (
-                  <div key={key} className="relative min-w-0">
-                    <CheckboxItem
-                      index={index}
-                      label={choice.label}
-                      checked={selected}
-                      disabled={busy || retry}
-                      aria-describedby={line ? lineId : undefined}
-                      onToggle={() => {
-                        setTargets(
-                          selected
-                            ? targets.filter((target) => roleKey(target) !== key)
-                            : [...targets, choice.target],
-                        );
-                        changed();
-                      }}
-                    />
-                    {line}
-                  </div>
-                );
-              })}
-            </CheckboxGroup>
-          </div>
-          {roles.failed ? (
-            <p role="alert" className="text-caption text-danger">
-              {t('rolesFailed')}
+          <Switch
+            label={c('assistant')}
+            disabled={busy || retry}
+            checked={enabled}
+            aria-describedby={row ? lineId : undefined}
+            onToggle={() => {
+              setEnabled(!enabled);
+              changed();
+            }}
+          />
+          {row ? (
+            <p id={lineId} className="break-words text-caption text-muted-foreground">
+              {row.reason
+                ? t('block.' + row.reason)
+                : row.policyBefore !== row.policyAfter
+                  ? `${h(row.policyBefore)} → ${h(row.policyAfter)}`
+                  : h(row.policyAfter)}
             </p>
           ) : null}
           {folder ? (
@@ -296,7 +220,7 @@ export function ProjectMcpAdd({
           ) : null}
           <div className="flex justify-end gap-2">
             <Button type="submit" disabled={busy || !canSave}>
-              {retry ? t('tryAgain') : targets.length ? r('add') : t('saveOnly')}
+              {retry ? t('tryAgain') : enabled ? r('add') : t('saveOnly')}
             </Button>
           </div>
         </form>

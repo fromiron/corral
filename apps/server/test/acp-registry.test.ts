@@ -19,14 +19,15 @@ import { ExternalAgentCatalogCache } from '../src/acp-registry/catalog.ts';
 import type { AgentProber } from '../src/acp-registry/probe.ts';
 import { AgentRegistry, type CatalogDiscoverer } from '../src/acp-registry/service.ts';
 
-test('registration takes no access fields, missing binary is observed and migration replays', async () => {
+test('persists checked and unchecked agent registrations on reopen and rejects access fields', async () => {
   const root = mkdtempSync(join(tmpdir(), 'registry-reopen-')),
     path = join(root, 'state.sqlite');
   let db = openDatabase(path);
+  let next = 0;
   try {
     const registry = new AgentRegistry(
       db,
-      () => 'agent_one',
+      () => `agent_${++next}`,
       () => new Date(0).toISOString(),
     );
     const input = { preset: 'custom', name: 'Test', command: ['corral-no-such-acp-binary'] };
@@ -36,34 +37,7 @@ test('registration takes no access fields, missing binary is observed and migrat
     expect(agent).not.toHaveProperty('accessLevel');
     expect(agent).not.toHaveProperty('writeCheckPassed');
     expect((await registry.check(agent.agentId)).probeState).toBe('not_found');
-    const stored = (agentId: string, preset: string, name: string) =>
-      db.prepare('INSERT INTO external_agents VALUES(?,?)').run(
-        agentId,
-        JSON.stringify({
-          agentId,
-          name,
-          preset,
-          command: ['fixture', 'acp'],
-          protocol: 'acp-v1',
-          accessLevel: 'brokered_write',
-          probeState: 'ready',
-          detectedVersion: '1.0',
-          authMethods: 'advertised',
-          writeCheckPassed: { version: '1.0', checkedAt: '2026-01-01T00:00:00Z' },
-          lastCheckedAt: '2026-01-01T00:00:00Z',
-          diagnostics: null,
-        }),
-      );
-    stored('agent_old', 'custom', 'Old');
-    stored('agent_agy', 'agy-acp', 'Antigravity ACP');
-    const dormantAgent = () =>
-      db
-        .prepare('SELECT agent_json FROM external_agents WHERE agent_id=?')
-        .pluck()
-        .get('agent_agy');
-    const previousAntigravity = dormantAgent();
-    expect(previousAntigravity).toEqual(expect.any(String));
-    db.pragma('user_version=57');
+    const agy = await registry.register({ preset: 'agy-acp' });
     db.close();
     db = openDatabase(path);
     const reopened = new AgentRegistry(
@@ -71,27 +45,21 @@ test('registration takes no access fields, missing binary is observed and migrat
       () => 'unused',
       () => new Date(0).toISOString(),
     );
-    expect(reopened.get(agent.agentId).probeState).toBe('not_checked');
-    expect(reopened.get('agent_old')).toEqual({
-      agentId: 'agent_old',
-      name: 'Old',
-      preset: 'custom',
-      command: ['fixture', 'acp'],
-      protocol: 'acp-v1',
-      probeState: 'not_checked',
-      detectedVersion: null,
-      authMethods: null,
-      lastCheckedAt: null,
-      diagnostics: null,
+    expect(reopened.get(agent.agentId)).toMatchObject({
+      agentId: agent.agentId,
+      command: input.command,
+      probeState: 'not_found',
     });
-    expect(reopened.get('agent_agy')).toMatchObject({
-      agentId: 'agent_agy',
+    expect(reopened.get(agy.agentId)).toMatchObject({
       preset: 'agy-acp',
-      command: ['fixture', 'acp'],
+      command: ['agy', 'acp'],
       probeState: 'not_checked',
     });
     const reopenedList = await reopened.list();
-    expect(reopenedList.agents.map(({ agentId }) => agentId)).toContain('agent_agy');
+    expect(reopenedList.agents.map(({ agentId }) => agentId).sort()).toEqual([
+      agent.agentId,
+      agy.agentId,
+    ]);
     expect(reopenedList.presets).toContainEqual({
       preset: 'agy-acp',
       name: 'Antigravity',
@@ -102,7 +70,7 @@ test('registration takes no access fields, missing binary is observed and migrat
     rmSync(root, { recursive: true, force: true });
   }
 });
-test('registry admission checks the registration only, not the check result or the role kind', async () => {
+test('admits a registered agent before its first check and refuses it after removal', async () => {
   const db = openDatabase(':memory:');
   try {
     const registry = new AgentRegistry(
@@ -112,12 +80,10 @@ test('registry admission checks the registration only, not the check result or t
       async () => ({ probeState: 'ready', detectedVersion: '1.2.3' }),
     );
     const agent = await registry.register({ preset: 'custom', command: ['fixture'] });
-    const role = { externalAgentId: agent.agentId, allowedWorkTools: ['read_file'] };
-    const writer = { ...role, allowedWorkTools: ['write_file'], outputContract: 'text' };
-    expect(registry.admit(role)?.agentId).toBe(agent.agentId);
-    expect(registry.admit(writer)?.agentId).toBe(agent.agentId);
+    const binding = { externalAgentId: agent.agentId };
+    expect(registry.admit(binding)?.agentId).toBe(agent.agentId);
     registry.remove(agent.agentId);
-    expect(() => registry.admit(role)).toThrow(/no such/i);
+    expect(() => registry.admit(binding)).toThrow(/no such/i);
   } finally {
     db.close();
   }
@@ -519,21 +485,19 @@ test('agents sharing a command share one discovery but each caller gets its own 
   }
 });
 
-test('a row stored before sign-in methods were recorded can still be checked and edited', async () => {
+test('invalidates the previous check when the command changes', async () => {
   const f = catalogFixture();
   try {
     const agent = await f.registry.register({ preset: 'custom', command: ['agy', 'acp'] });
-    const { authMethods: _dropped, ...legacy } = JSON.parse(f.row());
-    f.db
-      .prepare('UPDATE external_agents SET agent_json=? WHERE agent_id=?')
-      .run(JSON.stringify(legacy), agent.agentId);
     expect((await f.registry.check(agent.agentId)).probeState).toBe('ready');
-    f.db
-      .prepare('UPDATE external_agents SET agent_json=? WHERE agent_id=?')
-      .run(JSON.stringify(legacy), agent.agentId);
-    expect(
-      (await f.registry.update(agent.agentId, { command: ['agy', 'acp', '-v'] })).command,
-    ).toEqual(['agy', 'acp', '-v']);
+    expect(await f.registry.update(agent.agentId, { command: ['agy', 'acp', '-v'] })).toMatchObject(
+      {
+        command: ['agy', 'acp', '-v'],
+        probeState: 'not_checked',
+        lastCheckedAt: null,
+        authMethods: null,
+      },
+    );
   } finally {
     f.close();
   }
@@ -658,25 +622,17 @@ test('cache writes merge with what another process wrote and break a stale lock'
   }
 });
 
-test('admission takes agent settings on any role kind and refuses them without an agent', async () => {
+test('accepts bound settings and rejects ambiguous or unbound options', async () => {
   const f = catalogFixture();
   try {
     const agent = await f.registry.register({ preset: 'codex-acp' });
     const externalAgentConfig = { model: { configId: 'model', value: 'gemini-pro' } };
-    const review = {
-      externalAgentId: agent.agentId,
-      externalAgentConfig,
-      allowedWorkTools: ['read_file'],
-      outputContract: 'review',
-    };
-    const writer = { ...review, outputContract: 'text', allowedWorkTools: ['write_file'] };
-    expect(f.registry.admit(review)?.agentId).toBe(agent.agentId);
-    expect(f.registry.admit(writer)?.agentId).toBe(agent.agentId);
-    const { externalAgentId: _agent, ...unbound } = review;
-    expect(() => f.registry.admit(unbound)).toThrow(/external agent/i);
+    const binding = { externalAgentId: agent.agentId, externalAgentConfig };
+    expect(f.registry.admit(binding)?.agentId).toBe(agent.agentId);
+    expect(() => f.registry.admit({ externalAgentConfig })).toThrow(/external agent/i);
     expect(() =>
       f.registry.admit({
-        ...review,
+        ...binding,
         externalAgentConfig: {
           ...externalAgentConfig,
           reasoning: { configId: 'model', value: 'x' },

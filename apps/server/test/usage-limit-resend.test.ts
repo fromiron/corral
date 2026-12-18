@@ -19,7 +19,6 @@ const TOKEN = 'test-usage-limit-resend-0123456789ab';
 const START: SessionEntryStart = {
   choice: { modelProfile: 'model-a' },
   mode: 'mock',
-  team: 'none',
 };
 const resetAt = new Date(Math.ceil((Date.now() + 42 * 60_000) / 1000) * 1000).toISOString();
 
@@ -144,7 +143,8 @@ it('a sent request recorded after its run failed is copied, and another run endi
   if (!created.ok) throw new Error(created.message);
   const sessionId = created.session.sessionId;
   // As the composer sends a new request: start it, then record it with the run it started.
-  const started = await s.transport.startAuto({
+  const started = await s.transport.startRun({
+    schemaVersion: '0.1',
     commandId: 'cmd_sent',
     sessionId,
     brief: 'Summarize the report.',
@@ -174,7 +174,8 @@ it('a sent request recorded after its run failed is copied, and another run endi
   });
 
   // The person sends another request and its run ends: the copy is not wanted any more.
-  const other = await s.transport.startAuto({
+  const other = await s.transport.startRun({
+    schemaVersion: '0.1',
     commandId: 'cmd_other',
     sessionId,
     brief: 'Try with another model.',

@@ -9,7 +9,7 @@ import type { ModelProviderConfig } from '@corral/core';
 import type { ApiKeyAuth, MutableModels } from '@earendil-works/pi-ai';
 import type { EndpointModelSource, ModelValues } from './endpoint-models.ts';
 
-// OpenAI-compatible endpoints from `.corral/config.json`. A key entered for one is
+// OpenAI-compatible endpoints from `.corral-state/config.json`. A key entered for one is
 // stored with the origin it was entered for, and used only while the workspace still names
 // that origin: a workspace file cannot redirect a stored key to another host.
 

@@ -12,6 +12,7 @@ import type {
   ExternalToolUpdate,
   PermissionMode,
   UserInputRequest,
+  WorkTool,
 } from '@corral/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -72,24 +73,31 @@ function open(
 
 function startInput(
   text: string,
-  tools: string[] = ['write_file', 'run_command'],
+  tools: WorkTool[] = ['write_file', 'run_command'],
 ): AgentStartInput {
   return {
     runId: 'run1',
     executionId: 'exec1',
     taskId: 'task1',
-    nodeId: 'node1',
+    purpose: 'main',
     attemptNo: 1,
-    role: { id: 'lead', name: 'Lead', prompt: 'ROLE INSTRUCTION', allowedWorkTools: tools },
+    agent: {
+      name: 'Main',
+      prompt: 'STABLE INSTRUCTION',
+      allowedWorkTools: tools,
+      allowedCollaborationTools: [],
+      outputContract: 'text',
+      modelProfile: 'default',
+    },
+    model: { profile: 'default', provider: 'acp', modelId: 'fixture', auth: 'mock' },
     modelProfile: 'default',
     mode: 'live',
     depth: 0,
-    round: null,
+    round: 1,
     criteriaVersionId: 'criteria1',
-    assignment: { kind: 'scheduled' },
-    capabilities: { delegateTo: [], askTo: [] },
-    inputs: [{ name: 'request', text }],
-  } as unknown as AgentStartInput;
+    assignment: { kind: 'main' },
+    inputs: [{ kind: 'run_input', name: 'brief', text, artifactVersionId: null }],
+  };
 }
 
 function fakeHost(mode: PermissionMode = 'auto') {
@@ -173,7 +181,7 @@ async function ask(
   conversation: AcpConversation,
   text: string,
   mode: PermissionMode = 'auto',
-  tools?: string[],
+  tools?: WorkTool[],
 ) {
   const fake = fakeHost(mode);
   const handle = await conversation.adapter.start(startInput(text, tools), fake.host);
@@ -277,6 +285,22 @@ describe('acpConversation', () => {
     expect(result.permissions[0]?.request.rawInput).toBeUndefined();
   });
 
+  it.each(['v1', 'v2'] as const)(
+    'does not publish a partial %s turn as the final answer',
+    async (version) => {
+      const { conversation } = open({ caps: version, protocolPreference: version });
+      for (const reason of ['max_tokens', 'max_turn_requests', 'refusal', 'cancelled', 'unknown']) {
+        const result = await ask(conversation, '@say partial\n@stop ' + reason);
+        expect(result.streamed.join('')).not.toBe('');
+        expect(result.settlement.outcome, reason).toBe(
+          reason === 'cancelled' ? 'cancelled' : 'failed',
+        );
+        expect(result.settlement.finalTextModelCallId).toBeUndefined();
+        if (reason !== 'cancelled') expect(result.observed.at(-1)).toMatchObject({ failed: true });
+      }
+    },
+  );
+
   it('fails ACP v2 turns on a foreground error and on disconnect after prompt acknowledgement', async () => {
     const { conversation } = open({ caps: 'v2', protocolPreference: 'v2' });
     const error = await ask(conversation, '@v2-error');
@@ -329,7 +353,15 @@ describe('acpConversation', () => {
 
   it('keeps one process and one session for two requests', async () => {
     const { conversation, logFile, sessions } = open();
-    await ask(conversation, '@say one');
+    const first = startInput('@say one');
+    first.inputs.push({
+      kind: 'run_input',
+      name: 'playbook',
+      text: 'FIRST REQUEST ONLY',
+      artifactVersionId: null,
+    });
+    const handle = await conversation.adapter.start(first, fakeHost().host);
+    await handle.waitForSettlement();
     await ask(conversation, '@say two');
     const log = entries(logFile);
     expect(log.filter((entry) => entry.event === 'spawn')).toHaveLength(1);
@@ -339,8 +371,11 @@ describe('acpConversation', () => {
     expect(prompts[0]?.sessionId).toBe(prompts[1]?.sessionId);
     expect(conversation.sessionId).toBe(prompts[0]?.sessionId);
     expect(sessions).toHaveLength(1);
-    expect(String(prompts[0]?.text)).toContain('ROLE INSTRUCTION');
-    expect(String(prompts[1]?.text)).not.toContain('ROLE INSTRUCTION');
+    expect(String(prompts[0]?.text)).toContain('STABLE INSTRUCTION');
+    expect(String(prompts[1]?.text)).not.toContain('STABLE INSTRUCTION');
+    expect(String(prompts[0]?.text)).toContain('FIRST REQUEST ONLY');
+    expect(String(prompts[0]?.text)).toContain('current request only');
+    expect(String(prompts[1]?.text)).not.toContain('FIRST REQUEST ONLY');
   });
 
   it('answers permission requests by the mode and never cancels them unasked', async () => {
@@ -810,7 +845,7 @@ describe('acpConversation', () => {
     },
   );
 
-  it('opens a role without write tools in the read-only mode the agent advertises', async () => {
+  it('opens an agent without write tools in the read-only mode the agent advertises', async () => {
     const withMode = open({ modes: 'read-only' });
     await ask(withMode.conversation, '@say read', 'auto', ['read_file']);
     await ask(withMode.conversation, '@say write');

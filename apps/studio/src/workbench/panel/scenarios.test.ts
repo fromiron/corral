@@ -91,15 +91,6 @@ describe('탭', () => {
     expect(state.selected).toBe('files');
   });
 
-  it('폴더 없고 실행 없는 대화에서 "크루 설계 열기"로 팀 그래프 탭만 열었다 → 팀 그래프 탭을 닫는다 → 닫힘, 여닫기 버튼 없음', () => {
-    const none = { ...ctx({ folder: false, runIds: [] }), corralIds: ['team_a'] };
-    const opened = steps(EMPTY_PANEL, [way({ panel: 'graph', corral: 'team_a' })], none).state;
-    expect(opened.selected).toBe('graph:team_a');
-    const { state } = reducePanel(opened, { type: 'close', key: 'graph:team_a' }, none);
-    expect(state.presentation).toBe('closed');
-    expect(toggleAvailable(state, none)).toBe(false);
-  });
-
   it('폴더 있고 실행 있는 대화, 파일 · 실행 #1 → Delete를 두 번 → 열린 채 파일 · 변경 · 실행 기록 · 결과 목록', () => {
     const before = panel({
       tabs: [files, run('run_1')],
@@ -279,7 +270,7 @@ describe('실행 조작이 서는 곳', () => {
     expect(receiptsOnlyHead(beside, running)).toBeNull();
   });
 
-  it('옆, Crew 흐름인 진행 중인 실행 #1 선택 → 컴포저의 중지 → 컴포저가 묻고 실행 #1 탭은 묻지 않는다', () => {
+  it('옆, 병렬 조사 중인 진행 중인 실행 #1 선택 → 컴포저의 중지 → 컴포저가 묻고 실행 #1 탭은 묻지 않는다', () => {
     expect(runTabHeadRun(beside)).toBeNull();
     expect(stopCommandRoute(beside, running, 'run_1')).toEqual({
       at: 'composer',
@@ -296,11 +287,11 @@ describe('실행 조작이 서는 곳', () => {
     expect(back.dropHeadConfirmation).toBe(false);
   });
 
-  it('넓힘, Crew 흐름인 진행 중인 실행 #1 선택 → 탭 머리의 중지 → 머리가 묻는다', () => {
+  it('넓힘, 병렬 조사 중인 진행 중인 실행 #1 선택 → 탭 머리의 중지 → 머리가 묻는다', () => {
     expect(runControlPlace(maximized, running)).toEqual({ at: 'run-tab', runId: 'run_1' });
   });
 
-  it('넓힘, Crew 흐름인 진행 중인 실행 #1 선택 → 중지 단축키 → 탭 머리가 묻는다', () => {
+  it('넓힘, 병렬 조사 중인 진행 중인 실행 #1 선택 → 중지 단축키 → 탭 머리가 묻는다', () => {
     expect(stopCommandRoute(maximized, running, 'run_1')).toEqual({
       at: 'run-tab',
       runId: 'run_1',

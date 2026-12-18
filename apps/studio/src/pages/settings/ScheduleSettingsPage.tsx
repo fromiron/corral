@@ -21,8 +21,9 @@ import { type RefObject, useId, useRef, useState } from 'react';
 import { useFormatter, useTimeZone, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { newCommandId } from '../../sessionActions.ts';
-import { autoChoiceFor, sessionRunMode } from '../../workbench/autoChoice.ts';
+import { modelChoiceFor, sessionRunMode } from '../../workbench/modelChoice.ts';
 import { useSettingsNavigation } from '../../workbench/navigation.ts';
+import { usePlaybookSelect } from '../../workbench/PlaybookSelect.tsx';
 import { useScheduleOccurrences, useSchedules } from '../../workbench/scheduleData.ts';
 import { useModelProfiles } from '../../workbench/useModels.ts';
 import { useServerApi } from '../../workbench/useServerApi.ts';
@@ -609,15 +610,25 @@ function ScheduleDialog({
   const rule = ruleOf(form);
   const fresh = !form.where.startsWith('session:');
   const format = useFormatter();
-  const model = form.model || autoChoiceFor(null, profiles).modelProfile;
+  const books = usePlaybookSelect({
+    projectId,
+    sessionId: fresh ? undefined : form.where.slice('session:'.length),
+    active: true,
+    initial: schedule?.request,
+    profiles,
+    disabled: busy,
+    freshCopy: form.where === 'worktree',
+  });
+  const model = form.model || modelChoiceFor(null, profiles).modelProfile;
   const submit = async () => {
-    if (!rule) return;
+    if (!rule || books.unavailable) return;
     setBusy(true);
     setProblem(null);
     const choice =
       schedule && schedule.request.choice.modelProfile === model
         ? schedule.request.choice
         : { modelProfile: model };
+    const { playbook: _previous, reviewer: _model, ...settings } = schedule?.request ?? {};
     const draft: ScheduleDraft = {
       title: form.title.trim(),
       projectId,
@@ -627,7 +638,8 @@ function ScheduleDialog({
       timezone: zone,
       rule,
       request: {
-        ...(schedule?.request ?? {}),
+        ...settings,
+        ...books.execution,
         brief: form.brief.trim(),
         choice,
         mode: runMode,
@@ -657,7 +669,7 @@ function ScheduleDialog({
       error={problem ? t(`problem.${problem}`) : ''}
       cancelLabel={t('cancel')}
       submitLabel={schedule ? t('save') : t('create')}
-      submitDisabled={!form.title.trim() || !form.brief.trim() || !rule}
+      submitDisabled={!form.title.trim() || !form.brief.trim() || !rule || books.unavailable}
       returnFocus={returnFocus}
       onClose={onClose}
       onSubmit={() => void submit()}
@@ -782,6 +794,7 @@ function ScheduleDialog({
           />
         </div>
       ) : null}
+      {books.control}
     </SettingsFormDialog>
   );
 }

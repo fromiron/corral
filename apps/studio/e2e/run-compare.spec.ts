@@ -1,36 +1,27 @@
 import { expect, test } from '@playwright/test';
 import {
-  editorSettings,
-  openFlowGraph,
+  lastRunSucceeded,
+  newConversationFromSidebar,
   openProject,
-  saveTemplateCopy,
-  startTestRun,
+  requestBox,
 } from './workbench.ts';
-
-// Roadmap 16: runs of a Corral side by side, picked from the workspace's run list.
 
 test('compares runs with readable narrow figures and accessible identities', async ({ page }) => {
   await page.goto('/compare?delay=50');
   await page.getByRole('link', { name: 'Choose runs', exact: true }).click();
   await expect(page.getByRole('tab', { name: /^Runs/ })).toHaveAttribute('aria-selected', 'true');
-  await saveTemplateCopy(page);
-  await openFlowGraph(page);
-  for (const brief of ['Compare two pens.', 'Compare three pens.']) {
-    const settings = editorSettings(page);
-    if (!(await settings.getByRole('heading', { name: 'Team settings' }).isVisible()))
-      await page.getByRole('button', { name: 'Team settings', exact: true }).click();
-    await settings.getByRole('textbox', { name: 'Request', exact: true }).fill(brief);
-    await startTestRun(page);
-    await expect(page.getByTestId('run-status')).toContainText('Completed', { timeout: 20_000 });
+  await newConversationFromSidebar(page);
+  for (const [index, brief] of ['Compare two pens.', 'Compare three pens.'].entries()) {
+    await requestBox(page).fill(brief);
+    await requestBox(page).press('Enter');
+    await expect(page.locator('article[data-testid^="entry-"]')).toHaveCount(index + 1);
+    await expect(lastRunSucceeded(page)).toBeVisible({ timeout: 20_000 });
   }
-  // In-app navigation (in the browser runtime, runs last until a reload), after saving the
-  // edited brief so the editor lets the page go.
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
   await openProject(page);
   await page.getByRole('tab', { name: /^Runs/ }).click();
   const runs = page.getByRole('region', { name: 'Runs' });
-  await expect(runs.getByRole('link', { name: 'Compare two pens.', exact: true })).toBeVisible();
-  await expect(runs.getByRole('link', { name: 'Compare three pens.', exact: true })).toBeVisible();
+  await expect(runs.getByRole('link', { name: /Run #1 · Compare two pens\.$/ })).toBeVisible();
+  await expect(runs.getByRole('link', { name: /Run #2 · Compare three pens\.$/ })).toBeVisible();
   await runs.getByRole('checkbox').nth(0).check();
   await runs.getByRole('checkbox').nth(1).check();
   await runs.getByRole('button', { name: 'Compare 2 runs' }).click();

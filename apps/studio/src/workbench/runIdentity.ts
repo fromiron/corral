@@ -1,5 +1,5 @@
-import type { CorralDefinition } from '@corral/contracts';
-import type { RunSummary, WorkSession } from '@corral/core';
+import type { PlaybookRef, PlaybookSnapshot } from '@corral/contracts';
+import type { RunSnapshot, RunSummary, WorkSession } from '@corral/core';
 
 export interface RunIdentity {
   name: string | null;
@@ -15,13 +15,14 @@ const sessionFor = (run: RunSummary, sessions: readonly WorkSession[]) =>
 const requestFor = (run: RunSummary, session: WorkSession | undefined) =>
   session?.entries.find((entry) => entry.runId === run.runId && entry.intent !== 'steer');
 
-/** Session context is current; the request and run definition are immutable execution evidence. */
+/** Session context is current; the request and run snapshot are immutable execution evidence. */
 export function runIdentity(
   run: RunSummary,
   runs: readonly RunSummary[],
   sessions: readonly WorkSession[],
-  definition?: CorralDefinition | null,
+  snapshot?: RunSnapshot | null,
   includeRequest = true,
+  playbookName?: (book: PlaybookRef | PlaybookSnapshot) => string,
 ): RunIdentity {
   const session = sessionFor(run, sessions);
   const siblings = run.sessionId
@@ -30,14 +31,17 @@ export function runIdentity(
         .toReversed()
         .sort((a, b) => a.startedAt.localeCompare(b.startedAt))
     : [];
+  const book = snapshot?.playbook ?? run.playbook;
   const number = siblings.findIndex((item) => item.runId === run.runId) + 1;
   return {
     name:
       (includeRequest
-        ? (summary(requestFor(run, session)?.text) ?? summary(definition?.input.brief))
+        ? (summary(requestFor(run, session)?.text) ??
+          summary(snapshot?.authoredRequest ?? snapshot?.input.brief))
         : summary(session?.title)) ??
-      summary(definition?.sourceTeam?.name) ??
-      summary(definition?.name) ??
+      (book
+        ? summary(playbookName?.(book) ?? snapshot?.playbook?.content.name ?? book.id)
+        : null) ??
       summary(session?.title),
     sessionName: summary(session?.title),
     number: number || null,
@@ -58,13 +62,14 @@ export function runIdentityText(
     .join(' · ');
 }
 
-/** Only missing request labels need the pinned run definition, never the team's current revision. */
+/** Load the pinned snapshot only for labels missing from the session. */
 export async function loadRunIdentities(
   shown: readonly RunSummary[],
   all: readonly RunSummary[],
   sessions: readonly WorkSession[],
-  getDefinition: (runId: string) => Promise<CorralDefinition | null>,
+  getSnapshot: (runId: string) => Promise<RunSnapshot | null>,
   includeRequest = true,
+  playbookName?: (book: PlaybookRef | PlaybookSnapshot) => string,
 ): Promise<Record<string, RunIdentity>> {
   return Object.fromEntries(
     await Promise.all(
@@ -73,8 +78,8 @@ export async function loadRunIdentities(
         const knownName = includeRequest
           ? summary(requestFor(run, session)?.text)
           : summary(session?.title);
-        const definition = knownName ? null : await getDefinition(run.runId).catch(() => null);
-        return [run.runId, runIdentity(run, all, sessions, definition, includeRequest)];
+        const snapshot = knownName ? null : await getSnapshot(run.runId).catch(() => null);
+        return [run.runId, runIdentity(run, all, sessions, snapshot, includeRequest, playbookName)];
       }),
     ),
   );

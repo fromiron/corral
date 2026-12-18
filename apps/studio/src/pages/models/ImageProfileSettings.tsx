@@ -306,7 +306,7 @@ export function ImageProfileSettings({ modelProfiles }: { modelProfiles: ModelPr
         </Button>
       )}
       <p className="text-caption text-muted-foreground">{t('reasoningNote')}</p>
-      <p className="text-caption text-muted-foreground">{t('roleHint')}</p>
+      <p className="text-caption text-muted-foreground">{t('toolsHint')}</p>
     </section>
   );
 }

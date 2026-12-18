@@ -1,10 +1,5 @@
 import type { ConversationBranchDraft } from '@corral/contracts';
-import {
-  type CorralSummary,
-  queuedEntriesInStartOrder,
-  type RunSummary,
-  type WorkSession,
-} from '@corral/core';
+import { queuedEntriesInStartOrder, type RunSummary, type WorkSession } from '@corral/core';
 import { type AnswerAsRequest, Button, cn, fontWeights, useSize } from '@corral/react/components';
 import { ArrowLeft } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
@@ -34,6 +29,7 @@ import { inConversation, placeEntries, type SteerRecord } from './entryMeta.ts';
 import { PendingTray } from './PendingTray.tsx';
 import { useRunRecords } from './runRecords.ts';
 import { EntryCard, RunCard } from './SessionEntries.tsx';
+import type { ResultActions } from './WorkResponse.tsx';
 
 const NO_READS = { read: 0, started: () => 0 };
 
@@ -69,8 +65,6 @@ function useArrivingRuns(
 export function WorkTab({
   branch,
   session,
-  team,
-  corrals,
   runs,
   active,
   liveRunId,
@@ -91,8 +85,6 @@ export function WorkTab({
   branch?: ConversationBranchDraft | null | undefined;
   session: WorkSession;
   seenAtEntry?: SeenMemory | null;
-  team: CorralSummary | null;
-  corrals: CorralSummary[];
   runs: RunSummary[];
   active: RunSummary | null;
   /** The run the conversation presents while it goes: the conversation follows it. */
@@ -119,6 +111,7 @@ export function WorkTab({
   const turn = useTranslations('Turn');
   const tRefusal = useTranslations('Refusal');
   const answers = useRef<AnswerAsRequest>(null);
+  const resultRef = useRef<ResultActions>(null);
   const { runFor, sessionFor, retainRun, workspaces, workspaceId } = useServices();
   const { binding } = useBinding(session.projectId);
   const liveSession = liveRunId ? runFor(liveRunId) : sessionFor(session.sessionId);
@@ -158,9 +151,26 @@ export function WorkTab({
     void liveSession.getState().open(liveRunId);
     return release;
   }, [liveSession, liveRunId, retainRun]);
-  // Entries in order; runs that no entry names (started elsewhere) are shown after them.
-  const named = new Set(session.entries.flatMap((e) => (e.runId ? [e.runId] : [])));
-  const loose = runs.filter((r) => !named.has(r.runId));
+  const anchors = session.entries.filter(
+    (entry) => entry.intent !== 'steer' && inConversation(entry) && entry.runId,
+  );
+  const named = new Map(anchors.map((entry) => [entry.runId, entry.entryId]));
+  const anchorByRequest = new Map(
+    runs
+      .filter((run) => run.round === 1 && named.has(run.runId))
+      .map((run) => [run.requestId, named.get(run.runId)!]),
+  );
+  const loose = runs.filter((run) => !named.has(run.runId));
+  const followUps = new Map<string, RunSummary[]>();
+  const unplaced = loose.filter((run) => {
+    const anchor = run.round > 1 && anchorByRequest.get(run.requestId);
+    if (!anchor) return true;
+    const list = followUps.get(anchor) ?? [];
+    list.push(run);
+    followUps.set(anchor, list);
+    return false;
+  });
+  for (const rounds of followUps.values()) rounds.sort((a, b) => a.round - b.round);
   // In the order they start: carried requests first (features/composer-flow.md).
   const queued = queuedEntriesInStartOrder(session);
   const arriving = useArrivingRuns(session.entries, runs, sessionReads);
@@ -187,7 +197,7 @@ export function WorkTab({
   );
   const folderAccess = folder.access;
   const folderAction = folderAccess === 'unlinked' || folderAccess === 'missing';
-  const rowOf = (runId: string) => runRow(session.entries, loose, runId);
+  const rowOf = (runId: string) => runRow(anchors, loose, runId);
   const [landing, setLanding] = useState<string | null | undefined>(undefined);
   if (landing === undefined && runsListed && seenAtEntry !== undefined) {
     const runId = unseenAnswerRun(runs, seenAtEntry);
@@ -219,6 +229,19 @@ export function WorkTab({
     const held = seen && sessionReads.read <= seen.at ? { heldAs: seen.before } : {};
     return { record, ...held };
   };
+  const runItem = (run: RunSummary) => ({
+    id: run.runId,
+    content: (
+      <RunCard
+        resultRef={resultRef}
+        run={run}
+        number={runs.findIndex((item) => item.runId === run.runId) + 1}
+        runs={runs}
+        artifactMetadataVersion={artifactMetadataVersion}
+        onPanel={onPanel}
+      />
+    ),
+  });
   const groupItem = (reading: (typeof groups)[number]) => ({
     id: `attempts:${reading.group.groupId}`,
     content: <AttemptGroupRow sessionId={session.sessionId} reading={reading} />,
@@ -341,6 +364,7 @@ export function WorkTab({
                 id: entry.entryId,
                 content: (
                   <EntryCard
+                    resultRef={resultRef}
                     sessionId={session.sessionId}
                     entry={entry}
                     runs={runs}
@@ -358,19 +382,9 @@ export function WorkTab({
                   />
                 ),
               },
+              ...(followUps.get(entry.entryId) ?? []).map(runItem),
             ]),
-            ...loose.map((run) => ({
-              id: run.runId,
-              content: (
-                <RunCard
-                  run={run}
-                  number={runs.findIndex((item) => item.runId === run.runId) + 1}
-                  runs={runs}
-                  artifactMetadataVersion={artifactMetadataVersion}
-                  onPanel={onPanel}
-                />
-              ),
-            })),
+            ...unplaced.map(runItem),
             ...groups
               .filter(
                 ({ group }) =>
@@ -397,12 +411,14 @@ export function WorkTab({
               render={(response) => (
                 <Composer
                   response={response}
+                  openArtifact={(run, artifact) =>
+                    onPanel('run', { run, view: 'run', artifact, result: undefined })
+                  }
                   answerRef={answers}
+                  resultRef={resultRef}
                   {...(branch ? { branchDraft: branch } : {})}
                   conversationInoperable={conversationInoperable}
                   session={session}
-                  team={team}
-                  corrals={corrals}
                   runs={runs}
                   runsListed={runsListed}
                   active={active}
@@ -427,7 +443,6 @@ export function WorkTab({
                   onRunStarted={onRunStarted}
                   reference={reference}
                   onReferenceUsed={onReferenceUsed}
-                  home={home}
                   folder={folder}
                   {...(folderAction
                     ? { onFolderAction: () => onPanel('changes') }

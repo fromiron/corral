@@ -69,9 +69,6 @@ export const ReceiptStatus = z.enum([
 ]);
 export type ReceiptStatus = z.infer<typeof ReceiptStatus>;
 
-export const ReviewVerdict = z.enum(['pass', 'revise', 'inconclusive']);
-export type ReviewVerdict = z.infer<typeof ReviewVerdict>;
-
 export const TERMINAL_RUN_STATUSES = new Set<RunStatus>([
   'succeeded',
   'failed',

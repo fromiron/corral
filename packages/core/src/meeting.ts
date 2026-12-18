@@ -1,6 +1,6 @@
 import {
+  type AgentConfig,
   type Clock,
-  type CorralDefinition,
   canonicalJson,
   DEFAULT_LIMITS,
   type DecisionCancellation,
@@ -20,10 +20,12 @@ import {
   QueuedMeetingMessage,
   reviewWithoutAdditions,
   SECRETARY_ID,
+  type StartRunRequest,
   TERMINAL_RUN_STATUSES,
   WEB_RESEARCH_TOOLS,
 } from '@corral/contracts';
 import { validTextAttachments } from './attachments.ts';
+import type { StartRunResult } from './coordinator.ts';
 import { readMeetingAddress } from './meeting-address.ts';
 import {
   boardWithLiveNotes,
@@ -72,7 +74,12 @@ import { usageTotals } from './usage.ts';
 
 export interface MeetingServiceDeps {
   repository: Pick<CorralRepository, 'createSession' | 'getSession' | 'updateSession'>;
-  transport: RuntimeTransport;
+  transport: Pick<
+    RuntimeTransport,
+    'getSnapshot' | 'subscribe' | 'sendCommand' | 'getArtifactText' | 'getMeetingAnswer'
+  > & {
+    startRun(request: StartRunRequest): Promise<StartRunResult>;
+  };
   clock: Clock;
   newRoundId(): string;
   meetingReadsAllowed?(sessionId: string): boolean;
@@ -93,7 +100,7 @@ export interface MeetingServiceDeps {
     runId: string,
     sessionId: string,
     participantId: string,
-    definition: CorralDefinition,
+    agent: AgentConfig,
     mode: 'mock' | 'live',
   ): MeetingRunOrigin['contextSource'] | null;
 }
@@ -204,17 +211,17 @@ function nameOf(config: MeetingConfig, participantId: string) {
     : (config.participants.find((p) => p.participantId === participantId)?.name ?? participantId);
 }
 
-/** One answer's Run, as a single read-only role with only the meeting record as input. */
-export function meetingAnswerDefinition(
+/** One read-only answer with only the meeting record as input. */
+export function meetingAnswer(
   config: MeetingConfig,
   participantId: string,
-  roundId: string,
   brief: string,
   repositoryReads = false,
   images: readonly ImageAttachment[] = [],
   webSearch = false,
   stagePrompt?: string,
-): CorralDefinition {
+  mode: 'mock' | 'live' = 'mock',
+): Pick<StartRunRequest, 'input' | 'main' | 'limits' | 'options'> {
   const participant = config.participants.find((p) => p.participantId === participantId);
   const name = nameOf(config, participantId);
   const model = participant ?? config.secretary;
@@ -225,69 +232,47 @@ export function meetingAnswerDefinition(
       ? `Your display name: ${name}${participant.prompt ? `\nBackground role guidance (only for related topics): ${participant.prompt}` : ''}\n\n${participantRules(!!external)}\n\nFor a message unrelated to that role, ignore the role guidance for this reply and answer normally. Do not announce your role, invent an evaluation framework, or report who has not spoken unless the person asks.`
       : `${SECRETARY_RULES}${config.secretary.prompt ? `\n\n${config.secretary.prompt}` : ''}\n\n${SECRETARY_MINUTES_INSTRUCTIONS}`;
   return {
-    schemaVersion: '0.1',
-    id: `meeting_${roundId}`,
-    name: `Meeting · ${name}`,
-    entryNodeId: 'answer',
+    options: {
+      mode,
+      choice: {
+        modelProfile: model.modelProfile,
+        ...(external ? { externalAgent: external } : {}),
+        ...(model.reasoning ? { reasoning: model.reasoning } : {}),
+      },
+    },
     input: {
       brief,
       criteria: [`Reply as ${name} to the latest message using the conversation.`],
       ...(images.length ? { images: [...images] } : {}),
     },
-    roles: [
-      {
-        id: 'participant',
-        name,
-        prompt: external
-          ? [
-              prompt,
-              !participant
-                ? 'Use only the supplied meeting record. Do not use tools.'
-                : repositoryReads
-                  ? 'The project is your working directory. Inspect it with read-only tools before answering questions about this project.'
-                  : 'No project is linked. Do not inspect local files. Use read-only public sources when needed.',
-            ].join('\n\n')
-          : prompt,
-        modelProfile: model.modelProfile,
-        ...(external
-          ? {
-              externalAgentId: external.agentId,
-              ...(external.config ? { externalAgentConfig: external.config } : {}),
-            }
-          : {}),
-        ...(model.reasoning ? { reasoning: model.reasoning } : {}),
-        ...(participant && webSearch && !external ? { webSourcesOnly: true as const } : {}),
-        allowedWorkTools: [
-          ...(participant && repositoryReads ? (['list_files', 'read_file'] as const) : []),
-          ...(participant && webSearch && !external ? WEB_RESEARCH_TOOLS : []),
-          'write_artifact',
-        ],
-        allowedCollaborationTools: ['submit_result'],
-        outputContract: 'text',
-      },
-    ],
-    nodes: [
-      {
-        id: 'answer',
-        type: 'agent',
-        label: name,
-        roleId: 'participant',
-        invocation: 'scheduled',
-        inputBindings: [{ kind: 'run_input', name: 'brief' }],
-        outputName: 'answer',
-      },
-      {
-        id: 'output',
-        type: 'output',
-        label: 'Output',
-        inputBindings: [{ kind: 'task_output', name: 'answer', sourceNodeId: 'answer' }],
-        requireApproval: false,
-      },
-    ],
-    controlEdges: [
-      { id: 'e1', source: 'answer', sourcePort: 'out', target: 'output', targetPort: 'in' },
-    ],
-    capabilityLinks: [],
+    main: {
+      name,
+      prompt: external
+        ? [
+            prompt,
+            !participant
+              ? 'Use only the supplied meeting record. Do not use tools.'
+              : repositoryReads
+                ? 'The project is your working directory. Inspect it with read-only tools before answering questions about this project.'
+                : 'No project is linked. Do not inspect local files. Use read-only public sources when needed.',
+          ].join('\n\n')
+        : prompt,
+      modelProfile: model.modelProfile,
+      ...(external
+        ? {
+            externalAgentId: external.agentId,
+            ...(external.config ? { externalAgentConfig: external.config } : {}),
+          }
+        : {}),
+      ...(model.reasoning ? { reasoning: model.reasoning } : {}),
+      ...(participant && webSearch && !external ? { webSourcesOnly: true as const } : {}),
+      allowedWorkTools: [
+        ...(participant && repositoryReads ? (['list_files', 'read_file'] as const) : []),
+        ...(participant && webSearch && !external ? WEB_RESEARCH_TOOLS : []),
+      ],
+      allowedCollaborationTools: [],
+      outputContract: 'text',
+    },
     limits: DEFAULT_LIMITS,
   };
 }
@@ -1250,18 +1235,18 @@ export class MeetingService {
     for (const [index, next] of batch.entries()) {
       let answer: MeetingAnswer;
       try {
-        const definition = meetingAnswerDefinition(
+        const work = meetingAnswer(
           session.meeting.config,
           next.participantId,
-          roundId,
           brief.render(),
           this.deps.meetingReadsAllowed?.(sessionId),
           images,
           round.mode === 'live' && this.deps.webSearch,
           round.collaboration ? collaborationPrompt(round, index) : undefined,
+          round.mode,
         );
         let contextSource: MeetingRunOrigin['contextSource'];
-        if (!round.blind && !definition.roles[0]?.externalAgentId && this.deps.continuation) {
+        if (!round.blind && !work.main.externalAgentId && this.deps.continuation) {
           const previous = session.meeting.rounds
             .filter((item) => !item.blind)
             .flatMap((item) => item.answers)
@@ -1277,12 +1262,12 @@ export class MeetingService {
               candidate.runId!,
               sessionId,
               next.participantId,
-              definition,
+              work.main,
               round.mode,
             );
             if (!source) continue;
             contextSource = source;
-            definition.input.brief = brief.render(candidate.contextOrder, candidate);
+            work.input.brief = brief.render(candidate.contextOrder, candidate);
             break;
           }
         }
@@ -1290,12 +1275,12 @@ export class MeetingService {
           !round.blind &&
           round.mode === 'live' &&
           next.participantId !== SECRETARY_ID &&
-          definition.roles[0]?.externalAgentId;
+          work.main.externalAgentId;
         const prior = reuseAcp ? brief.lastOrdinary.get(next.participantId) : undefined;
         const result = await this.deps.transport.startRun({
           schemaVersion: '0.1',
           commandId: `meeting_${roundId}_${next.participantId}`,
-          definition,
+          ...work,
           mode: round.mode,
           sessionId,
           ...(reuseAcp

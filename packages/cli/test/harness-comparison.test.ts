@@ -13,7 +13,14 @@ it('runs five conditions through the actual SDK with fresh copies and separate h
     expect(row.metricsComplete).toBe(true);
     expect(row.harnessHashes.length).toBeGreaterThan(0);
     expect(row.workspace?.baseCommit).toBe(result.baseCommit);
-    if (row.group === 'review_repair') expect(row.repairRounds).toBe(1);
+    if (row.group === 'review_repair') {
+      const file = result.evidence.files.find(
+        (file) => file.variant === row.variant && file.brief === row.brief,
+      );
+      expect(file?.verdicts.sort()).toEqual(['fail', 'pass']);
+      expect(file?.operations.filter((name) => name === 'run_check')).toHaveLength(2);
+      expect(file?.operations.filter((name) => name === 'write_file')).toHaveLength(2);
+    }
     if (row.group === 'coding_tool') expect(row.toolsExecuted).toContain('edit');
     if (row.group === 'deterministic_check') expect(row.toolsExecuted).toContain('run_check');
   }

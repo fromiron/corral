@@ -1,20 +1,17 @@
-import { linearCorral } from '@corral/testkit';
-import { openLibraryTeams, startTestRun } from '../workbench.ts';
+import { defaultReply } from '@corral/testkit';
+import { newConversation } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
-test.use({ replyDelayMs: 1000 });
+const pending = Promise.withResolvers<void>();
+test.use({ agentReply: { reply: defaultReply, beforeReply: () => pending.promise } });
+test.afterEach(() => pending.resolve());
 
 test('a lost command response recovers its receipt without submitting another directive', async ({
   page,
   corral,
 }) => {
   await corral.open('/');
-  await openLibraryTeams(page);
-  await page.locator('input[type="file"]').setInputFiles({
-    name: 'receipt-recovery.corral.json',
-    mimeType: 'application/json',
-    buffer: Buffer.from(JSON.stringify(linearCorral(['writer']))),
-  });
+  await newConversation(page);
   const posted: string[] = [];
   // Every receipt the page reads, by its command ID.
   const checked: string[] = [];
@@ -36,7 +33,40 @@ test('a lost command response recovers its receipt without submitting another di
     }
     await route.continue();
   });
-  await startTestRun(page);
+  const sessionUrl = page.url();
+  const runId = await page.evaluate(async () => {
+    const { csrfToken } = await (await fetch('/api/v1/session')).json();
+    const sessionId = location.pathname.split('/').at(-1);
+    const response = await fetch('/api/v1/runs', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
+      body: JSON.stringify({
+        schemaVersion: '0.1',
+        sessionId,
+        commandId: 'start_reins',
+        mode: 'mock',
+        brief: 'Help with this task.',
+        choice: { modelProfile: 'model-a' },
+      }),
+    });
+    if (!response.ok) throw new Error('Could not start the request');
+    const { runId } = await response.json();
+    const saved = await fetch(`/api/v1/sessions/${sessionId}/entries`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
+      body: JSON.stringify({
+        intent: 'next',
+        state: 'started',
+        text: 'Help with this task.',
+        commandId: 'start_reins',
+        runId,
+      }),
+    });
+    if (!saved.ok) throw new Error('Could not save the request.');
+    return runId as string;
+  });
+  await page.goto(corral.server.url + '/runs/' + runId);
+  await page.getByRole('button', { name: 'Give instruction', exact: true }).click();
   const input = page.getByLabel('Instruction', { exact: true });
   await input.fill('Recover this instruction exactly once.');
   await input.press('Enter');
@@ -57,9 +87,15 @@ test('a lost command response recovers its receipt without submitting another di
   await expect(input).toHaveValue('');
   expect(checked.slice(before)).toContain(posted[0]);
   expect(new Set(checked)).toEqual(new Set(posted));
+  await reins.getByText('Instructions for this execution', { exact: true }).click();
   await expect(reins.getByRole('listitem')).toHaveCount(1);
   await expect(page.getByText(unconfirmed)).toHaveCount(0);
-  await expect(page.getByTestId('run-output')).toContainText(
+  pending.resolve();
+  await expect
+    .poll(() => corral.server.coordinator.getSnapshot(runId).projection.status)
+    .toBe('succeeded');
+  await page.goto(sessionUrl);
+  await expect(page.getByTestId('chat-timeline')).toContainText(
     'Recover this instruction exactly once.',
   );
   expect(posted).toHaveLength(1);

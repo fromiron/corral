@@ -4,7 +4,6 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
 import { usageTotals } from '@corral/core';
-import { linearCorral } from '@corral/testkit';
 import type { Page } from '@playwright/test';
 import { reportedInput } from '../../../../packages/react/src/run/usage-input.ts';
 import {
@@ -82,7 +81,6 @@ test('a completed run explains failed file steps and opens their reasons', async
   await expect(tools).toContainText('The run completed, but some tool steps failed.');
   await expect(activityLine(page)).not.toContainText('some tool steps failed');
   await expect(activityLine(page)).not.toContainText('A failure needs attention');
-  // Each helper's list_files failed the same way; the first one stands for them.
   const step = tools.getByRole('listitem').filter({ hasText: 'list_files' }).first();
   await expect(
     step.getByText('The requested file, folder, or target is unavailable.'),
@@ -94,11 +92,12 @@ test('a completed run explains failed file steps and opens their reasons', async
   await openPanelTab(page, 'Runs');
   const summaryFailures = page.locator('[data-trace-failures]:visible');
   const firstFailure = summaryFailures.getByRole('button', { name: 'Inspect first failed call' });
-  const failureText = `Completed · ${failedCalls.length} unresolved tool failures`;
+  const unresolved = `${failedCalls.length} unresolved tool failure${failedCalls.length === 1 ? '' : 's'}`;
+  const failureText = `Completed · ${unresolved}`;
   await expect(
     page.locator('[data-run-snapshot-row]').getByRole('img', { name: 'Completed', exact: true }),
   ).toBeVisible();
-  await expect(summaryFailures).toContainText(`${failedCalls.length} unresolved tool failures`);
+  await expect(summaryFailures).toContainText(unresolved);
   await expect(page.getByTestId('trace-context')).not.toBeVisible();
   await firstFailure.press('Enter');
   const callDetail = page.getByTestId('trace-call');
@@ -115,11 +114,11 @@ test('a completed run explains failed file steps and opens their reasons', async
   await expect(callDetail).toHaveAttribute('data-trace-call-detail', callId);
   await page.getByRole('button', { name: 'Close details', exact: true }).click();
   await expect(firstFailure).toBeFocused();
-  await page.getByRole('tab', { name: 'Workflow & graph', exact: true }).click();
+  await page.getByRole('tab', { name: 'Tasks and relationships', exact: true }).click();
   await page
     .getByTestId('run-monitor')
-    .getByRole('tablist', { name: 'Workflow & graph', exact: true })
-    .getByRole('tab', { name: 'Workflow', exact: true })
+    .getByRole('tablist', { name: 'Tasks and relationships', exact: true })
+    .getByRole('tab', { name: 'Executions', exact: true })
     .click();
   await page
     .getByTestId('run-work-flow')
@@ -302,14 +301,8 @@ test('a past run’s usage reads in its Run info while the conversation keeps th
   expect(corral.errors).toEqual([]);
 });
 
-/** A saved one-agent Corral run, without rebuilding an unrelated graph through the UI. */
 async function finishedRun(page: Page, corral: { open(path?: string): Promise<void> }) {
-  const definition = linearCorral(['agent_1']);
-  definition.roles = definition.roles.map((role) => ({ ...role, name: 'Agent 1' }));
-  definition.nodes = definition.nodes.map((node) =>
-    node.id === 'agent_1' ? { ...node, label: 'Agent 1' } : node,
-  );
-  const runId = await page.evaluate(async (definition) => {
+  const runId = await page.evaluate(async () => {
     const { csrfToken } = await (await fetch('/api/v1/session')).json();
     const call = async (path: string, body: unknown) => {
       const response = await fetch(`/api/v1${path}`, {
@@ -320,26 +313,22 @@ async function finishedRun(page: Page, corral: { open(path?: string): Promise<vo
       if (!response.ok) throw new Error(`setup ${path}: ${response.status}`);
       return response.json();
     };
-    const saved = await call('/corrals', {
-      definition,
-    });
     const session = (
       await call('/sessions', {
         projectId: 'default',
         title: 'Results fixture',
-        corralId: saved.record.corralId,
       })
     ).session;
     const started = await call('/runs', {
       schemaVersion: '0.1',
       commandId: 'results-fixture',
       sessionId: session.sessionId,
-      corralId: saved.record.corralId,
-      definitionRevision: saved.record.definitionRevision,
+      brief: 'Write a summary.',
+      choice: { modelProfile: 'model-a' },
       mode: 'mock',
     });
     return started.runId as string;
-  }, definition);
+  });
   await corral.open(`/runs/${runId}`);
   // Beside the conversation the record does not say the run's state; the conversation does.
   await expect(lastRunSucceeded(page)).toBeVisible({ timeout: 15_000 });
@@ -357,7 +346,7 @@ test('the Results view opens its result, and a reload keeps the chosen version',
   const selectedVersion = new URL(page.url()).searchParams.get('result');
   await expect(page.getByTestId('run-document')).toBeVisible();
   await expect(page.getByTestId('run-side')).toBeHidden();
-  await expect(page.getByTestId('result-body')).toContainText('Agent 1 (agent_1) turn 2');
+  await expect(page.getByTestId('result-body')).toContainText('Assistant (main) turn 2');
   const results = page.getByRole('navigation', { name: 'Results' });
   // One agent, one Output: a single final result.
   await expect(results.getByRole('button')).toHaveCount(1);
@@ -365,7 +354,7 @@ test('the Results view opens its result, and a reload keeps the chosen version',
   await expect(page).toHaveURL(new RegExp(`result=${selectedVersion}`));
   await page.reload();
   await expect(page).toHaveURL(new RegExp(`result=${selectedVersion}`));
-  await expect(page.getByTestId('result-body')).toContainText('Agent 1 (agent_1) turn 2');
+  await expect(page.getByTestId('result-body')).toContainText('Assistant (main) turn 2');
   expect(corral.errors).toEqual([]);
 });
 

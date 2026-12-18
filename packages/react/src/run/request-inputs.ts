@@ -1,11 +1,11 @@
 import type {
   ContextUsageSnapshot,
-  CorralDefinition,
   EventPayload,
   ExternalTurnView,
   NormalizedUsage,
   RunEvent,
 } from '@corral/contracts';
+import type { RunSnapshot } from '@corral/core';
 import { externalTurnViews, type RunProjection } from '@corral/core';
 
 export type SkillState = 'sent' | 'read_absent' | 'read' | 'listed' | 'unlisted';
@@ -100,7 +100,7 @@ const messagesOf = (measured: ReturnType<typeof usageOf>) =>
 export function requestInputs(
   events: readonly RunEvent[],
   projection: RunProjection | null,
-  definition: CorralDefinition | null,
+  snapshot: RunSnapshot | null,
   executionId: string,
 ): RequestInputs[] {
   let started: EventPayload<'run.started'> | null = null;
@@ -134,7 +134,8 @@ export function requestInputs(
           });
         break;
       case 'patch.committed':
-        if (event.payload.kind === 'node_future') patches.set(event.payload.patchId, event.payload);
+        if (event.payload.kind === 'execution_future')
+          patches.set(event.payload.patchId, event.payload);
         break;
       case 'patch.activated':
         if ('executionId' in event.payload && event.payload.executionId === executionId)
@@ -162,23 +163,20 @@ export function requestInputs(
     }
   }
   if (!created) return [];
-  const node = definition?.nodes.find((item) => item.id === created?.nodeId);
-  const roleId = node && 'roleId' in node ? node.roleId : null;
-  const role = definition?.roles.find((item) => item.id === roleId);
+  const role =
+    created.purpose === 'main'
+      ? snapshot?.main
+      : created.purpose === 'advisor'
+        ? snapshot?.advisor
+        : undefined;
   const patchedPrompt = applied
     .toReversed()
     .map((id) => patches.get(id)?.after.prompt)
     .find((value): value is string => typeof value === 'string');
   const prompt = patchedPrompt ?? role?.prompt ?? null;
-  const stepText = node && 'stepInstruction' in node ? (node.stepInstruction ?? null) : null;
-  const scheduled = !!node && 'invocation' in node && node.invocation === 'scheduled';
-  const readsBrief =
-    scheduled &&
-    'inputBindings' in node &&
-    !!node.inputBindings?.some(
-      (binding) => binding.kind === 'run_input' && binding.name === 'brief',
-    );
-  const skillRefs = ((roleId ? started?.harnesses?.[roleId]?.resources : undefined) ?? []).filter(
+  const readsBrief = created.purpose === 'main';
+  const stepText = readsBrief ? (snapshot?.playbook?.content.instructions ?? null) : null;
+  const skillRefs = (started?.harnesses?.[created.purpose]?.resources ?? []).filter(
     (resource) => resource.kind === 'skill' && resource.skillName,
   );
   const toolOf = new Map<string, { toolCallId: string; name: string }>();
@@ -254,8 +252,8 @@ export function requestInputs(
       purpose: record?.purpose ?? null,
       instructions: {
         request:
-          readsBrief && definition && record?.purpose !== 'compaction'
-            ? { text: definition.input.brief, bytes: bytesOf(definition.input.brief) }
+          readsBrief && snapshot && record?.purpose !== 'compaction'
+            ? { text: snapshot.input.brief, bytes: bytesOf(snapshot.input.brief) }
             : null,
         role:
           prompt === null || !section('corral_identity')
@@ -265,9 +263,9 @@ export function requestInputs(
           ? { text: stepText, bytes: stepText === null ? 0 : bytesOf(stepText) }
           : null,
         criteria:
-          created?.criteriaVersionId && definition && section('corral_state')
+          created?.criteriaVersionId && snapshot && section('corral_state')
             ? created.criteriaVersionId === started?.criteriaVersionId
-              ? { lines: definition.input.criteria, changed: false }
+              ? { lines: snapshot.input.criteria, changed: false }
               : { lines: [], changed: true }
             : null,
         directives: [...firstAt]

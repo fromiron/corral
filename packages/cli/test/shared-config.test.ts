@@ -40,6 +40,48 @@ test('headless verification rechecks entry bytes before running a reviewed repos
   }
 });
 
+test('config inspect validates shared playbooks separately and omits their instructions', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'playbook-inspect-'));
+  try {
+    const lines: string[] = [];
+    const inspect = (json: boolean) =>
+      runCli(['config', 'inspect', '.', ...(json ? ['--json'] : [])], {
+        cwd: root,
+        signal: new AbortController().signal,
+        write: (line) => lines.push(line),
+      });
+    const dir = join(root, '.corral', 'playbooks');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(root, '.corral', 'checks.json'),
+      JSON.stringify([
+        { id: 'smoke', name: 'Smoke', argv: ['node', '--version'], timeoutMs: 10000 },
+      ]),
+    );
+    expect(await inspect(true)).toBe(0);
+    const checkHash = JSON.parse(lines.at(-1)!).diskHash;
+    writeFileSync(join(dir, 'bad.md'), '---\nid: bad\n---\nPrivate note');
+    writeFileSync(join(dir, 'one.md'), '---\nversion: 1\nid: one\nname: One\n---\nPrivate note');
+    expect(await inspect(true)).toBe(1);
+    const result = JSON.parse(lines.at(-1)!);
+    expect(result).toMatchObject({
+      diskHash: checkHash,
+      counts: { invalid: 1 },
+      playbooks: [
+        { path: '.corral/playbooks/one.md', fileHash: expect.stringMatching(/^[a-f0-9]{64}$/) },
+      ],
+    });
+    expect(await inspect(false)).toBe(1);
+    expect(lines.join(' ')).toContain('bad.md');
+    expect(lines.join(' ')).not.toContain('Private note');
+    rmSync(join(dir, 'bad.md'));
+    expect(await inspect(false)).toBe(0);
+    expect(lines.at(-1)).toContain('one.md');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('inspect, explicit verify, eval list and missing proof use local headless paths', async () => {
   const root = mkdtempSync(join(tmpdir(), 'cli-config-'));
   try {
@@ -104,7 +146,7 @@ test('proof reads the recorded public projection from SQLite and preserves prove
     };
     try {
       db.prepare(
-        "INSERT INTO runs(id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at) VALUES('run','crew','h','{}','succeeded',1,'{}','2026')",
+        "INSERT INTO runs(id,request_id,spec_hash,snapshot_json,status,last_seq,projection_json,started_at) VALUES('run','request','h','{}','succeeded',1,'{}','2026')",
       ).run();
       db.prepare('INSERT INTO run_public_proofs(run_id,proof_json) VALUES(?,?)').run(
         'run',

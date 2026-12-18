@@ -1,6 +1,6 @@
 import type { ModelProfileSnapshot, NormalizedUsage } from '@corral/contracts';
 import { emptyProjection, type RunProjection } from '@corral/core';
-import { linearCorral } from '@corral/testkit';
+import { agentConfig, runSnapshot } from '@corral/testkit';
 import { describe, expect, it } from 'vitest';
 import type { RunTrace, TraceCall } from '../src/run/trace.ts';
 import { traceProviderMetrics } from '../src/run/trace-provider-usage.ts';
@@ -62,11 +62,11 @@ function trace(calls: TraceCall[]): RunTrace {
     steps: [
       {
         executionId: 'first',
-        nodeId: 'first',
+        purpose: 'main',
         taskId: 'task_first',
         label: null,
         attemptNo: 1,
-        iterationId: null,
+
         depth: 0,
         status: 'succeeded',
         finished: true,
@@ -83,7 +83,7 @@ function trace(calls: TraceCall[]): RunTrace {
   };
 }
 
-const definition = linearCorral(['first', 'external']);
+const snapshot = runSnapshot();
 
 describe('trace provider metrics', () => {
   it('groups by pinned provider and uses only reported tokens and recorded text intervals', () => {
@@ -121,7 +121,7 @@ describe('trace provider metrics', () => {
 
     const result = traceProviderMetrics(
       projection,
-      definition,
+      snapshot,
       trace([
         span('streamed', 100, 400),
         span('single', 700, 1000),
@@ -157,13 +157,14 @@ describe('trace provider metrics', () => {
     });
   });
 
-  it('does not attribute ACP prompt activity to the native profile it shares with a Pi role', () => {
+  it('does not attribute ACP prompt activity to the native profile it shares with a native execution', () => {
     const projection = emptyProjection('trace_external_metrics');
     projection.mode = 'live';
     projection.modelProfiles = { shared: profile('shared', 'openai') };
     projection.executions.external = {
       executionId: 'external',
-      nodeId: 'external',
+      purpose: 'main',
+      name: 'Assistant',
       taskId: 'task_external',
     } as RunProjection['executions'][string];
     projection.modelCalls = {
@@ -174,12 +175,9 @@ describe('trace provider metrics', () => {
         usage: { ...unreported, outputTokens: 200 },
       }),
     };
-    const mixed = {
-      ...definition,
-      roles: definition.roles.map((role) =>
-        role.id === 'external_role' ? { ...role, externalAgentId: 'registered-agent' } : role,
-      ),
-    };
+    const mixed = runSnapshot({
+      main: agentConfig({ externalAgentId: 'registered-agent', modelProfile: 'shared' }),
+    });
     expect(traceProviderMetrics(projection, mixed, null)).toMatchObject({
       rows: [{ provider: 'openai', calls: 1 }],
       externalUnobserved: true,

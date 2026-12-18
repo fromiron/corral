@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
-import { commandPalette, dispatchInPage, openFlowGraph } from './workbench.ts';
+import { commandPalette, dispatchInPage } from './workbench.ts';
 
-// Command palette, shortcut help and the workspace template gallery (roadmap UX-A5).
+// Command palette, shortcut help and the library.
 
 test('Ctrl+K opens the command palette; typing filters and Enter runs the command', async ({
   page,
@@ -17,22 +17,17 @@ test('Ctrl+K opens the command palette; typing filters and Enter runs the comman
   const { palette, input } = commandPalette(page);
   await expect(palette).toBeVisible();
   await expect(input).toBeFocused();
-  await input.fill('research team');
-  await expect(palette.getByRole('option').first()).toHaveText(/Research team/);
+  await input.fill('library');
+  await expect(palette.getByRole('option').first()).toHaveText(/Library/);
   await input.press('Enter');
-  await expect(page).toHaveURL(
-    (url) =>
-      url.pathname === '/corrals/new/edit' &&
-      url.searchParams.get('project') === 'default' &&
-      url.searchParams.get('template') === 'research-team',
-  );
-  await expect(page.getByRole('tab', { name: 'Team composition' })).toHaveAttribute(
+  await expect(page).toHaveURL(/\/library\/playbooks/);
+  await expect(page.getByRole('tab', { name: 'Playbooks' })).toHaveAttribute(
     'aria-selected',
     'true',
   );
-  await expect(page.getByRole('heading', { name: 'Research team', level: 1 })).toBeVisible();
-  await openFlowGraph(page);
-  await expect(page.locator('[data-team-canvas] [data-node]')).toHaveCount(8);
+  await expect(
+    page.getByRole('button', { name: 'Use Fix a bug in a new conversation' }),
+  ).toBeVisible();
 });
 
 test('the palette closes with Escape, and an IME composition Enter does not run a command', async ({
@@ -45,8 +40,8 @@ test('the palette closes with Escape, and an IME composition Enter does not run 
   const before = page.url();
   await page.keyboard.press('Control+k');
   const { palette, input } = commandPalette(page);
-  await input.fill('research team');
-  await expect(palette.getByRole('option').first()).toHaveText(/Research team/);
+  await input.fill('library');
+  await expect(palette.getByRole('option').first()).toHaveText(/Library/);
   await dispatchInPage(input, 'keydown', { key: 'Enter', isComposing: true, keyCode: 229 });
   await expect(page).toHaveURL(before);
   await expect(palette).toBeVisible();

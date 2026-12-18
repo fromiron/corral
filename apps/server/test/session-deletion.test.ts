@@ -174,7 +174,7 @@ it('deletes a session only after the confirmed copy generation, and a repeat is 
   const wrongGeneration = await remove({ expectedRevision: body.revision, copyGeneration: 9 });
   expect(wrongGeneration.status).toBe(409);
   expect(existsSync(join(copy, 'dirty.txt'))).toBe(true);
-  const db = new Database(join(root, 'workspace', '.corral', 'corral.db'));
+  const db = new Database(join(root, 'workspace', '.corral-state', 'corral.db'));
   db.prepare(
     `INSERT INTO workspace_access
        (owner_kind, owner_id, session_id, worktree_key, copy_generation, writer, state, tree)
@@ -185,7 +185,7 @@ it('deletes a session only after the confirmed copy generation, and a repeat is 
   expect(held.status, await held.clone().text()).toBe(409);
   expect((await repository.getSession(sessionId))?.sessionId).toBe(sessionId);
   expect(existsSync(join(copy, 'dirty.txt'))).toBe(true);
-  const release = new Database(join(root, 'workspace', '.corral', 'corral.db'));
+  const release = new Database(join(root, 'workspace', '.corral-state', 'corral.db'));
   release.prepare("DELETE FROM workspace_access WHERE owner_id='op_hold'").run();
   release.close();
   const removed = await remove({
@@ -236,12 +236,12 @@ it('refuses to delete a session while one of its runs is unfinished', async () =
   const repository = new RestCorralRepository({ baseUrl: server.url, fetch: call });
   const created = await repository.createSession({ projectId: 'default', title: 'Busy' });
   assert(created.ok);
-  const db = new Database(join(root, 'workspace', '.corral', 'corral.db'));
+  const db = new Database(join(root, 'workspace', '.corral-state', 'corral.db'));
   db.prepare(
     `INSERT INTO runs
-       (id, corral_id, definition_hash, snapshot_json, status, last_seq, projection_json,
+       (id, request_id, spec_hash, snapshot_json, status, last_seq, projection_json,
         started_at, project_id, session_id)
-     VALUES ('run_open', 'corral', 'hash', '{}', 'running', 0, '{}', ?, 'default', ?)`,
+     VALUES ('run_open', 'request_open', 'hash', '{}', 'running', 0, '{}', ?, 'default', ?)`,
   ).run('2026-11-12T00:00:00.000Z', created.session.sessionId);
   db.close();
   const refused = await call(`${server.url}/api/v1/sessions/${created.session.sessionId}`, {
@@ -287,12 +287,12 @@ it.each(['running', 'awaiting_user'])(
     });
     assert(created.ok);
     const { sessionId, revision } = created.session;
-    const db = new Database(join(root, 'workspace', '.corral', 'corral.db'));
+    const db = new Database(join(root, 'workspace', '.corral-state', 'corral.db'));
     try {
       db.prepare(
-        `INSERT INTO runs (id, corral_id, definition_hash, snapshot_json, status, last_seq,
+        `INSERT INTO runs (id, request_id, spec_hash, snapshot_json, status, last_seq,
         projection_json, started_at, project_id, session_id)
-       VALUES ('run_open', 'corral', 'hash', '{}', ?, 0, '{}', '2026-11-12', 'default', ?)`,
+       VALUES ('run_open', 'request_open', 'hash', '{}', ?, 0, '{}', '2026-11-12', 'default', ?)`,
       ).run(status, sessionId);
       const archive = (expectedRevision: number) =>
         call(`${server.url}/api/v1/sessions/${sessionId}`, {

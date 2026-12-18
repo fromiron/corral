@@ -7,7 +7,7 @@ import { SessionTriage } from '../src/session-triage.ts';
 async function fixture() {
   const db = openDatabase(':memory:');
   const clock = new FakeClock();
-  const repo = new SqliteCorralRepository(db, { clock, newCorralId: () => 'corral' });
+  const repo = new SqliteCorralRepository(db, { clock });
   const created = await repo.createSession({ projectId: 'default', title: 'Triage fixture' });
   if (!created.ok) throw new Error(created.message);
   const session = created.session;
@@ -18,8 +18,8 @@ async function fixture() {
     db.prepare("UPDATE runs SET last_seq=? WHERE id='run'").run(seq);
   };
   db.prepare(`INSERT INTO runs
-    (id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,session_id)
-    VALUES ('run','corral','hash','{}','running',0,?,?,?)`).run(
+    (id,request_id,spec_hash,snapshot_json,status,last_seq,projection_json,started_at,session_id)
+    VALUES ('run','request','hash','{}','running',0,?,?,?)`).run(
     JSON.stringify(emptyProjection('run')),
     clock.nowIso(),
     session.sessionId,

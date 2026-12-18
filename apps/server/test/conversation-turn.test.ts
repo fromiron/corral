@@ -1,9 +1,9 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HttpSseTransport } from '@corral/client';
+import { HttpSseTransport, RestCorralRepository } from '@corral/client';
 import { InProcessTransport, waitForProjection } from '@corral/core';
-import { Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import { Gate, runRequest, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
 
@@ -41,19 +41,18 @@ it('serves only the primary conversation turn after final-body release behind th
   const call: typeof fetch = (url, init = {}) => {
     const headers = new Headers(init.headers);
     headers.set('cookie', cookie);
+    headers.set('x-corral-csrf', login.headers.get('x-corral-csrf') ?? '');
     headers.set('origin', server.url);
     return fetch(url, { ...init, headers });
   };
+  const repository = new RestCorralRepository({ baseUrl: server.url, fetch: call });
+  const created = await repository.createSession({ projectId: 'default', title: 'Conversation' });
+  if (!created.ok) throw new Error(created.message);
+  const sessionId = created.session.sessionId;
   const start = (commandId: string, brief: string) => {
-    const definition = linearCorral(['writer', 'editor']);
-    definition.input.brief = brief;
-    const result = server.coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId,
-      definition,
-      mode: 'mock',
-      sessionId: 'session_conversation',
-    });
+    const result = server.coordinator.startRun(
+      runRequest({ commandId, sessionId, input: { brief, criteria: ['Answer directly.'] } }),
+    );
     if (!result.runId) throw new Error('fixture failed to start');
     return result.runId;
   };

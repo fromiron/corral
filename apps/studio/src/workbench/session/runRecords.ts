@@ -30,17 +30,14 @@ export const recordRetry = {
   },
 };
 
-type Transport = Pick<RuntimeTransport, 'getSnapshot' | 'getRunDefinition'>;
+type Transport = Pick<RuntimeTransport, 'getSnapshot'>;
 type Slot = { state: 'waiting' | 'reading' | 'failed' } | { state: 'read'; record: RunRecord };
 
 /**
  * What a meta line reads of an ended run: its instructions, the executions they went to, those
- * executions' model calls (an interrupt's cut) and role names. The rest is not kept.
+ * executions' model calls (an interrupt's cut) and names. The rest is not kept.
  */
-export function keptRecord(
-  projection: RunProjection,
-  definition: RunRecord['definition'],
-): RunRecord {
+export function keptRecord(projection: RunProjection): RunRecord {
   const kept = emptyProjection(projection.runId);
   kept.status = projection.status;
   kept.lastSeq = projection.lastSeq;
@@ -56,21 +53,7 @@ export function keptRecord(
   }
   for (const [id, call] of Object.entries(projection.modelCalls))
     if (targets.has(call.executionId)) kept.modelCalls[id] = call;
-  const nodes = new Set(Object.values(kept.executions).map((execution) => execution.nodeId));
-  return {
-    projection: kept,
-    definition: definition
-      ? {
-          nodes: definition.nodes
-            .filter((node) => nodes.has(node.id))
-            .map((node) => {
-              const { id, type, label } = node;
-              const mode = 'mode' in node ? node.mode : undefined;
-              return { id, type, label, ...(mode ? { mode } : {}) } as typeof node;
-            }),
-        }
-      : null,
-  };
+  return { projection: kept };
 }
 
 /** One transport's ended-run records, read through a small queue. */
@@ -131,15 +114,12 @@ class RecordCache {
       if (this.slots.get(runId)?.state !== 'waiting') continue;
       this.slots.set(runId, { state: 'reading' });
       this.reading += 1;
-      void Promise.all([
-        this.transport.getSnapshot(runId),
-        this.transport.getRunDefinition(runId),
-      ]).then(
-        ([{ projection }, definition]) => {
+      void this.transport.getSnapshot(runId).then(
+        ({ projection }) => {
           // Read as ended only once it has: a run still going is followed live instead.
           if (!TERMINAL_RUN_STATUSES.has(projection.status)) this.fail(runId);
           else if (this.slots.get(runId)?.state === 'reading')
-            this.slots.set(runId, { state: 'read', record: keptRecord(projection, definition) });
+            this.slots.set(runId, { state: 'read', record: keptRecord(projection) });
           this.settle();
         },
         () => {
@@ -255,7 +235,7 @@ export function useRunRecords(
       const take = () => {
         const state = store.getState();
         if (!current || state.runId !== runId || !state.projection) return;
-        const record = { projection: state.projection, definition: state.definition };
+        const record = { projection: state.projection };
         const expired: [string, WatchedExpiry][] = [];
         for (const directive of Object.values(record.projection.directives)) {
           const before = seen.current.get(directive.directiveId);

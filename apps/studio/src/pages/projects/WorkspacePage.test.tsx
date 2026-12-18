@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
+
 import type { SessionEvidenceView, WorkspaceBindingView, WorktreeView } from '@corral/client';
 import type { NeedsYouItem } from '@corral/contracts';
 import type { NewSession, ProjectSummary, RunSummary, WorkSession } from '@corral/core';
-import { createTextAttachment } from '@corral/core';
+import { builtinPlaybooks, createTextAttachment } from '@corral/core';
 import { tabStripItem, tabStripList } from '@corral/react/components';
 import {
   createMemoryHistory,
@@ -20,7 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import ko from '../../../../../packages/react/src/messages/ko.json' with { type: 'json' };
 import { SettingsNavigationContext } from '../../workbench/navigation.ts';
-import { chooseNewSessionTeam } from '../../workbench/newSessionDraft.ts';
+import { selectionOf } from '../../workbench/playbook.ts';
 import { readComposerDraft, writeComposerDraft } from '../../workbench/sessionDraft.ts';
 import { forgetSharedPresenceHolds } from '../../workbench/useSettledPresence.ts';
 import { WorkspacePage } from './WorkspacePage.tsx';
@@ -71,8 +72,7 @@ const project: ProjectSummary = {
 const session = (sessionId: string, title: string): WorkSession => ({
   sessionId,
   projectId: 'alpha',
-  corralId: null,
-  auto: null,
+  choice: null,
   title,
   objective: '',
   pinned: false,
@@ -119,10 +119,9 @@ beforeEach(() => {
   fixture.data = {
     project,
     projects: [project],
-    corrals: [],
     runs: [],
     sessions: [session('session_1', 'Fix the build'), session('session_2', 'Plan the release')],
-    totals: { corrals: 0, runs: 0 },
+    totals: { runs: 0 },
   };
   fixture.services = {
     mode: 'server',
@@ -188,7 +187,7 @@ async function render(entry = '/projects/alpha') {
         component: WorkspacePage,
       }),
       stub('/inbox'),
-      stub('/library/teams'),
+      stub('/library/playbooks'),
       stub('/sessions/$sessionId'),
     ]),
     history: createMemoryHistory({ initialEntries: [entry] }),
@@ -380,11 +379,7 @@ it('shows saved new-conversation details on the menu item that opens them', asyn
     addEventListener() {},
     removeEventListener() {},
   }));
-  fixture.data = {
-    ...fixture.data,
-    corrals: [{ corralId: 'team_1', name: 'Release crew', projectId: 'alpha' }],
-  };
-  const item = async (draft: { title: string; objective: string; corralId: string } | null) => {
+  const item = async (draft: { title: string; objective: string } | null) => {
     for (const dispose of disposals.splice(0)) await dispose();
     localStorage.clear();
     if (draft) localStorage.setItem('corral:new-session:v1:alpha', JSON.stringify(draft));
@@ -403,14 +398,12 @@ it('shows saved new-conversation details on the menu item that opens them', asyn
   };
   // Nothing saved: the item is its action alone.
   expect(await item(null)).toMatchObject({ hint: null });
-  // The saved name, else the purpose's first line, else the team.
-  const named = await item({ title: 'Visible name', objective: 'A purpose', corralId: '' });
+  const named = await item({ title: 'Visible name', objective: 'A purpose' });
   expect(named.hint).toBe('Visible name');
   expect(named.name).toContain('Visible name');
-  expect(
-    (await item({ title: '', objective: 'Objective-only summary\nmore lines', corralId: '' })).hint,
-  ).toBe('Objective-only summary');
-  expect((await item({ title: '', objective: '', corralId: 'team_1' })).hint).toBe('Release crew');
+  expect((await item({ title: '', objective: 'Objective-only summary\nmore lines' })).hint).toBe(
+    'Objective-only summary',
+  );
 });
 
 it('says the pending count once, in the header', async () => {
@@ -487,7 +480,7 @@ it('puts the setup actions beside the start and keeps the sample in an archived 
     (node) => node.getAttribute('aria-label') ?? node.textContent,
   );
   expect(names).toEqual([
-    messages.Composer.attachText,
+    messages.Composer.attachmentActions,
     messages.FirstRequest.open,
     messages.Sessions.send,
     'New conversation',
@@ -529,11 +522,10 @@ it('opens the newest empty conversation instead of making another', async () => 
     ...extra,
   });
   const later = '2026-11-12T00:00:00.000Z';
-  localStorage.setItem('corral:team-mode:session_auto', JSON.stringify('auto'));
   const listSessions = vi.fn(async () => [
     blank('session_old', '2026-11-11T00:00:00.000Z'),
     blank('session_empty', '2026-11-11T12:00:00.000Z'),
-    // Not empty: asked something, archived, a meeting, a sub-session, a purpose or a team.
+    // Not empty: asked something, archived, a meeting, a sub-session, a purpose or a pinned playbook.
     blank('session_asked', later, {
       entries: [{ entryId: 'e1' } as unknown as WorkSession['entries'][number]],
     }),
@@ -541,8 +533,7 @@ it('opens the newest empty conversation instead of making another', async () => 
     blank('session_meeting', later, { meeting: {} as WorkSession['meeting'] }),
     blank('session_child', later, { parentSessionId: 'session_old' }),
     blank('session_purpose', later, { objective: 'Ship it' }),
-    blank('session_team', later, { corralId: 'team_1' }),
-    blank('session_auto', later),
+    blank('session_pinned', later, { playbook: selectionOf(builtinPlaybooks()[0]!) }),
     blank('session_criteria', later, { criteria: ['Tests pass'] }),
     // A conversation someone named is not empty, even without a request.
     { ...session('session_named', 'Plan'), updatedAt: later },
@@ -710,7 +701,8 @@ const ran = (sessionId: string, status: RunSummary['status']): RunSummary => ({
   runId: `run_${sessionId}`,
   sessionId,
   projectId: 'alpha',
-  corralId: 'team',
+  requestId: `run_${sessionId}`,
+  round: 1,
   status,
   startedAt: at(9),
 });
@@ -1419,7 +1411,7 @@ function stubMedia() {
     removeEventListener() {},
   }));
 }
-/** Opens the New conversation menu's "name, purpose and team first" form. */
+/** Opens the New conversation menu's "name, purpose and criteria first" form. */
 async function openDetails(container: HTMLElement) {
   stubMedia();
   const more = container.querySelector<HTMLButtonElement>(
@@ -1457,33 +1449,6 @@ function creating(result?: () => Promise<unknown>) {
   };
   return createSession;
 }
-
-it('saves the suggested team when starting its conversation, not before', async () => {
-  const save = vi.fn(async () => ({ ok: true, record: { corralId: 'new_team' } }));
-  const createSession = vi.fn(async () => ({ ok: true, session: session('session_9', 'New') }));
-  fixture.services.repository = {
-    list: async () => [],
-    listSessions: async () => [],
-    save,
-    createSession,
-  };
-  chooseNewSessionTeam('alpha', 'template:bug-fix');
-  const { container, router } = await render();
-  const form = await openDetails(container);
-  expect(form?.querySelector('[role="combobox"]')?.textContent).toContain('Bug fix');
-  expect(save).not.toHaveBeenCalled();
-  expect(createSession).not.toHaveBeenCalled();
-  await act(async () => startChat()?.click());
-  await settle();
-  expect(save).toHaveBeenCalledOnce();
-  expect(save).toHaveBeenCalledWith(
-    expect.objectContaining({ projectId: 'alpha', expectedDefinitionRevision: null }),
-  );
-  expect(createSession).toHaveBeenCalledWith(
-    expect.objectContaining({ corralId: 'new_team', projectId: 'alpha' }),
-  );
-  expect(router.state.location.pathname).toBe('/sessions/session_9');
-});
 
 it('starts a conversation with its completion criteria, trimmed and without blank lines', async () => {
   const createSession = creating();
@@ -1625,52 +1590,6 @@ it('heads the form with its title only and lets the placeholders tell a note fro
   expect(criteriaField()?.placeholder).toBe(messages.Sessions.criteria.placeholder);
   for (const catalog of [messages, ko])
     expect(catalog.Sessions.criteria.placeholder).toMatch(/^(Example|예): /);
-});
-
-it('shows the default team choice by its own name when no team is chosen', async () => {
-  fixture.data = {
-    ...fixture.data,
-    corrals: [
-      {
-        corralId: 'corral_review',
-        projectId: 'alpha',
-        name: 'Review team',
-        definitionRevision: 1,
-        nodeCount: 2,
-        updatedAt: '2026-11-10T00:00:00.000Z',
-      },
-    ],
-  };
-  const { container } = await render();
-  await openDetails(container);
-  const team = () =>
-    document.querySelector<HTMLElement>(
-      `[role="combobox"][aria-label="${messages.Sessions.teamLabel}"]`,
-    );
-  expect(team()?.textContent).toContain(messages.Composer.teamNone);
-  expect(team()?.textContent).not.toContain(messages.Select.placeholder);
-  // Choosing a team and then the default again stores no team, as before.
-  const choose = async (label: string) => {
-    await act(async () => team()?.click());
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
-    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((row) =>
-      row.textContent?.includes(label),
-    );
-    expect(option, label).toBeTruthy();
-    await act(async () => option?.click());
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
-  };
-  const stored = () =>
-    JSON.parse(localStorage.getItem('corral:new-session:v1:alpha') ?? '{}').corralId;
-  await choose('Review team');
-  expect(stored()).toBe('corral_review');
-  expect(team()?.textContent).toContain('Review team');
-  await choose(messages.Composer.teamAuto);
-  expect(stored()).toBe('auto:');
-  expect(team()?.textContent).toContain(messages.Composer.teamAuto);
-  await choose(messages.Composer.teamNone);
-  expect(stored()).toBe('');
-  expect(team()?.textContent).toContain(messages.Composer.teamNone);
 });
 
 it('keeps the typed criteria when the conversation could not be created', async () => {

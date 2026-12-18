@@ -9,10 +9,9 @@ import {
   type RunEvent,
 } from '@corral/contracts';
 import {
-  collaborationCorral,
   FakeClock,
   Gate,
-  linearCorral,
+  runRequest,
   ScriptedAgentAdapter,
   SequentialIdFactory,
 } from '@corral/testkit';
@@ -25,6 +24,7 @@ import {
   sha256Hex,
   waitForProjection,
 } from '../src/index.ts';
+import { finishReply, investigationRequest } from './request-fixtures.ts';
 
 function setup() {
   const store = new InMemoryRunStore();
@@ -44,12 +44,7 @@ function setup() {
     agents,
   });
   const transport = new InProcessTransport(coordinator);
-  const result = coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'start',
-    mode: 'mock',
-    definition: linearCorral(['writer']),
-  });
+  const result = coordinator.startRun(runRequest({ commandId: 'start' }));
   const runId = result.runId;
   if (!runId) throw new Error('the Reins fixture run did not start');
   const send = (
@@ -151,22 +146,16 @@ describe('P6 Reins boundaries', () => {
   it('future patch commits revision, keeps the base immutable, and rejects stale controls', async () => {
     const s = setup();
     await waitForProjection(s.transport, s.runId, (p) => p.executionOrder.length === 1);
-    const payload = { kind: 'node_future', nodeId: 'writer', prompt: 'Use primary evidence' };
+    const payload = { kind: 'execution_future', purpose: 'main', prompt: 'Use primary evidence' };
     expect(s.send('patch', payload, 'patch', 0).status).toBe('applied');
     expect(s.coordinator.getSnapshot(s.runId).projection.controlRevision).toBe(1);
     expect(s.send('patch', payload, 'stale', 0).error?.code).toBe('STALE_CONTROL_REVISION');
-    expect(s.coordinator.getRunSnapshot(s.runId)?.definition.roles[0]?.prompt).not.toBe(
-      payload.prompt,
-    );
+    expect(s.coordinator.getRunSnapshot(s.runId)?.main.prompt).not.toBe(payload.prompt);
   });
 });
 
-it('node patches freeze active executions and apply only to a future activation of that node', async () => {
-  const definition = linearCorral(['first', 'second']);
-  const firstNode = definition.nodes.find((n) => n.id === 'first');
-  const secondNode = definition.nodes.find((n) => n.id === 'second');
-  if (firstNode?.type !== 'agent' || secondNode?.type !== 'agent') throw new Error('fixture');
-  secondNode.roleId = firstNode.roleId;
+it('a patch affects future investigations while the current execution stays frozen', async () => {
+  const definition = investigationRequest();
   const inputs: import('@corral/contracts').AgentStartInput[] = [];
   const hosts: AgentHost[] = [];
   const exits: ((s: AgentSettlement) => void)[] = [];
@@ -183,13 +172,8 @@ it('node patches freeze active executions and apply only to a future activation 
     },
   });
   const transport = new InProcessTransport(coordinator);
-  const { runId } = coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'start',
-    definition,
-    mode: 'mock',
-  });
-  if (!runId) throw new Error('the node patch fixture run did not start');
+  const { runId } = coordinator.startRun({ ...definition, commandId: 'start' });
+  if (!runId) throw new Error('the patch fixture run did not start');
   await waitForProjection(transport, runId, (p) => p.executionOrder.length === 1);
   const firstInput = inputs[0];
   const firstHost = hosts[0];
@@ -202,7 +186,11 @@ it('node patches freeze active executions and apply only to a future activation 
       runId,
       type: 'patch',
       expectedControlRevision: 0,
-      payload: { kind: 'node_future', nodeId: 'second', prompt: 'Changed future node only' },
+      payload: {
+        kind: 'execution_future',
+        purpose: 'inspect',
+        prompt: 'Changed investigator prompt',
+      },
     }).status,
   ).toBe('applied');
   expect(
@@ -212,11 +200,11 @@ it('node patches freeze active executions and apply only to a future activation 
       runId,
       type: 'patch',
       expectedControlRevision: 1,
-      payload: { kind: 'node_future', nodeId: 'first', prompt: 'Changed active node future' },
+      payload: { kind: 'execution_future', purpose: 'main', prompt: 'Changed main prompt' },
     }).status,
   ).toBe('applied');
-  expect(firstInput.role.prompt).not.toBe('Changed active node future');
-  expect(firstInput.role.prompt).not.toBe('Changed future node only');
+  expect(firstInput.agent.prompt).not.toBe('Changed main prompt');
+  expect(firstInput.agent.prompt).not.toBe('Changed investigator prompt');
   expect(coordinator.getSnapshot(runId).projection.patches.patch?.executionIds).toEqual([]);
   const first = await firstHost.prepareModelRequest();
   await firstHost.observe({
@@ -225,40 +213,46 @@ it('node patches freeze active executions and apply only to a future activation 
     text: 'draft',
     usage: { inputTokens: 1, outputTokens: 1 },
   });
-  const written = await firstHost.invokeTool({
-    name: 'write_artifact',
-    args: { text: 'first draft' },
+  const spawned = await firstHost.invokeTool({
+    name: 'spawn_subagents',
+    args: { tasks: [{ brief: 'Read evidence' }] },
   });
-  if (!written.ok) throw new Error('write');
-  await firstHost.invokeTool({
-    name: 'submit_result',
-    args: { artifactVersionIds: [written.result.artifactVersionId] },
-  });
-  finishFirst({ outcome: 'succeeded' });
+  expect(spawned.ok).toBe(true);
   await waitForProjection(transport, runId, (p) => p.executionOrder.length === 2);
   const secondInput = inputs[1];
   if (!secondInput) throw new Error('the second agent did not start');
-  expect(secondInput.role.prompt).toBe('Changed future node only');
+  expect(secondInput.agent.prompt).toBe('Changed investigator prompt');
   expect(
     coordinator.getSnapshot(runId).projection.modelCalls[first.modelCallId]?.configRevision,
   ).toBe(0);
   const projection = coordinator.getSnapshot(runId).projection;
   expect(projection.patches.patch?.executionIds).toEqual([secondInput.executionId]);
   expect(projection.executions[secondInput.executionId]?.configRevision).toBe(1);
+  exits[1]!(await finishReply(hosts[1]!, 'New evidence'));
+  if (!spawned.ok) throw new Error(spawned.error.message);
+  expect(
+    (await firstHost.invokeTool({ name: 'await_tasks', args: { taskIds: spawned.result.taskIds } }))
+      .ok,
+  ).toBe(true);
+  finishFirst(await finishReply(firstHost, 'Answer'));
+  expect(
+    (await waitForProjection(transport, runId, (p) => ['succeeded', 'failed'].includes(p.status)))
+      .status,
+  ).toBe('succeeded');
 });
 
-it('patch allows only a future prompt or profile and cannot change graph or permissions', async () => {
+it('patch allows only a future prompt or profile and cannot change permissions or identity', async () => {
   const s = setup();
   await waitForProjection(s.transport, s.runId, (p) => p.executionOrder.length === 1);
   for (const forbidden of [
     { allowedWorkTools: ['search'] },
-    { roleId: 'admin' },
-    { controlEdges: [] },
-    { nodeId: 'writer', allowedCollaborationTools: ['spawn_subagents'] },
+    { name: 'admin' },
+    { externalAgentId: 'app' },
+    { allowedCollaborationTools: ['spawn_subagents'] },
   ]) {
     const receipt = s.send(
       'patch',
-      { kind: 'node_future', nodeId: 'writer', prompt: 'new prompt', ...forbidden },
+      { kind: 'execution_future', purpose: 'main', prompt: 'new prompt', ...forbidden },
       `forbidden_${Object.keys(forbidden).join('_')}`,
       0,
     );
@@ -268,7 +262,7 @@ it('patch allows only a future prompt or profile and cannot change graph or perm
   expect(
     s.send(
       'patch',
-      { kind: 'node_future', nodeId: 'writer', prompt: 'allowed prompt' },
+      { kind: 'execution_future', purpose: 'main', prompt: 'allowed prompt' },
       'allowed',
       0,
     ).status,
@@ -283,18 +277,23 @@ it('a parent waiting for children holds no request slot and does not delay pause
     ids: new SequentialIdFactory(),
     agents: new ScriptedAgentAdapter({
       turns: 1,
-      beforeReply: async (_turn, input) => {
-        if (input.nodeId === 'helper') await reply.wait();
+      script: async (input, host) => {
+        if (input.purpose !== 'inspect') return null;
+        const { modelCallId } = await host.prepareModelRequest();
+        await host.modelRequestDispatched!(modelCallId);
+        await reply.wait();
+        await host.observe({
+          kind: 'model_completed',
+          modelCallId,
+          text: 'Findings',
+          usage: { inputTokens: 1, outputTokens: 1 },
+        });
+        return { outcome: 'succeeded', finalTextModelCallId: modelCallId };
       },
     }),
   });
   const transport = new InProcessTransport(coordinator);
-  const runId = coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'start',
-    mode: 'mock',
-    definition: collaborationCorral(),
-  }).runId;
+  const runId = coordinator.startRun({ ...investigationRequest(), commandId: 'start' }).runId;
   if (!runId) throw new Error('no run');
   await waitForProjection(
     transport,
@@ -334,7 +333,7 @@ it('a parent waiting for children holds no request slot and does not delay pause
 });
 
 describe('interrupt delivery', () => {
-  function interruptSetup(options: { interrupts: boolean; askUser?: boolean }) {
+  function interruptSetup(options: { interrupts: boolean }) {
     const store = new InMemoryRunStore();
     const hosts: AgentHost[] = [];
     const interrupts: DeliveredDirective[] = [];
@@ -360,14 +359,8 @@ describe('interrupt delivery', () => {
       agents,
     });
     const transport = new InProcessTransport(coordinator);
-    const definition = linearCorral(['writer']);
-    if (options.askUser) definition.roles[0]?.allowedCollaborationTools.push('ask_user');
-    const { runId } = coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId: 'start',
-      mode: 'mock',
-      definition,
-    });
+    const definition = runRequest();
+    const { runId } = coordinator.startRun({ ...definition, commandId: 'start' });
     if (!runId) throw new Error('the interrupt fixture run did not start');
     const steer = (targetExecutionId: string, commandId = 'interrupt') =>
       coordinator.submit({
@@ -495,7 +488,7 @@ describe('interrupt delivery', () => {
   });
 
   it('an interrupt for a target waiting on the person cuts nothing and rides the first request after', async () => {
-    const s = interruptSetup({ interrupts: true, askUser: true });
+    const s = interruptSetup({ interrupts: true });
     const { executionId, host } = await s.started();
     const answer = host.invokeTool({
       name: 'ask_user',
@@ -566,12 +559,7 @@ describe('a runtime checkpoint and newer directives', () => {
       },
     });
     const runId =
-      coordinator.startRun({
-        schemaVersion: '0.1',
-        commandId: 'start',
-        mode: 'live',
-        definition: linearCorral(['writer']),
-      }).runId ?? '';
+      coordinator.startRun(runRequest({ commandId: 'start', mode: 'live' })).runId ?? '';
     for (let i = 0; i < 100; i++) await Promise.resolve();
     const context = { messages: [{ role: 'user', content: 'Request', timestamp: 1 }] };
     const permit = await host?.prepareModelRequest();

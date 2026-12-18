@@ -4,11 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { SessionSearchResult } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
-import { linearCorral } from '@corral/testkit';
 import type { Page } from '@playwright/test';
 import en from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import ko from '../../../../packages/react/src/messages/ko.json' with { type: 'json' };
 import { runResults } from '../../../../packages/react/src/run/results.ts';
+import { investigation } from '../playbook.ts';
 import { openTextSearch } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
@@ -116,46 +116,6 @@ for (const locale of ['en', 'ko'] as const) {
       }
     });
 
-    test('new team timestamps never read as future against a stale browser clock', async ({
-      page,
-      corral,
-    }) => {
-      await corral.open('/');
-      const definition = linearCorral(['writer']);
-      const team = await api(page, '/corrals', {
-        definition,
-        projectId: 'default',
-      });
-      const staleNow = Date.now() - 120_000;
-      await page.clock.setFixedTime(new Date(staleNow));
-      // A project's teams are in the library (the old project address replaces itself there).
-      await page.goto(`${corral.server.url}/library/teams?project=default`);
-      await page.reload();
-      const teams = page.getByRole('table', { name: m.Library.teams.list, exact: true });
-      await teams.getByRole('button', { name: definition.name, exact: true }).click();
-      await page
-        .getByRole('region', { name: m.Library.teams.detail, exact: true })
-        .getByRole('button', { name: m.Workspace.duplicate, exact: true })
-        .click();
-      await expect.poll(async () => ((await api(page, '/corrals')) as unknown[]).length).toBe(2);
-      const corrals = (await api(page, '/corrals')) as {
-        corralId: string;
-        name: string;
-        updatedAt: string;
-      }[];
-      const copy = corrals.find((item) => item.corralId !== team.corralId);
-      expect(copy).toBeTruthy();
-      expect(Date.parse(copy?.updatedAt ?? '')).toBeGreaterThan(staleNow);
-      const row = teams
-        .getByRole('row')
-        .filter({ has: page.getByRole('button', { name: copy?.name ?? '', exact: true }) });
-      await expect(row).toContainText(m.Sessions.justNow);
-      await test.info().attach('timestamp-comparison', {
-        body: JSON.stringify({ staleNow, updatedAt: copy?.updatedAt }),
-        contentType: 'application/json',
-      });
-    });
-
     test('Files keeps setup guidance visible while browsing without a working copy', async ({
       page,
       corral,
@@ -223,7 +183,9 @@ for (const locale of ['en', 'ko'] as const) {
       test.use({
         agentReply: {
           reply: (_turn, input) =>
-            input.role.name === 'first'
+            input.purpose === 'inspect' &&
+            input.assignment.kind === 'delegated' &&
+            input.assignment.brief.includes('part 1')
               ? 'Original ﬃ ＮｅＥｄＬｅ CASE. No real model was called.'
               : 'Final control result without the searched text.',
         },
@@ -233,14 +195,10 @@ for (const locale of ['en', 'ko'] as const) {
         corral,
       }) => {
         await corral.open('/');
-        const team = await api(page, '/corrals', {
-          definition: linearCorral(['first', 'second']),
-          projectId: 'default',
-        });
         const session = await api(page, '/sessions', {
           projectId: 'default',
           title: 'Search fixture',
-          corralId: team.corralId,
+          playbook: investigation,
         });
         await page.goto(`${corral.server.url}/sessions/${session.sessionId}`);
         for (let i = 1; i <= 2; i++) {

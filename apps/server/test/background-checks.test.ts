@@ -101,7 +101,7 @@ async function setup(
       agents: agents(),
     });
   let server = await open();
-  const db = openDatabase(join(workspace, '.corral', 'corral.db'));
+  const db = openDatabase(join(workspace, '.corral-state', 'corral.db'));
   cleanups.push(async () => {
     db.close();
     await server.close();
@@ -142,7 +142,7 @@ async function setup(
   let serial = 0;
   const start = async (action: typeof during, sessionId = first.sessionId) => {
     during = action;
-    const response = await call(server.url + '/api/v1/runs/auto', {
+    const response = await call(server.url + '/api/v1/runs', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -152,7 +152,6 @@ async function setup(
         brief: 'request ' + serial,
         choice: { modelProfile: 'model-a' },
         mode: 'mock',
-        team: 'none',
         permissionMode: 'auto',
       }),
     });

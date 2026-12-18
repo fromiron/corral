@@ -2,7 +2,6 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HttpSseTransport, RestCorralRepository } from '@corral/client';
-import type { CorralDefinition } from '@corral/contracts';
 import { queuedSessionCommandId, type SessionEntryStart, waitForProjection } from '@corral/core';
 import { Gate, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it } from 'vitest';
@@ -19,7 +18,6 @@ afterEach(async () => {
 const START: SessionEntryStart = {
   choice: { modelProfile: 'model-a' },
   mode: 'mock',
-  team: 'none',
 };
 const TOKEN = 'test-session-advisor-0123456789abcdef';
 
@@ -84,15 +82,13 @@ async function setup() {
     return result.session;
   };
   const ask = (commandId: string, brief = 'A request.') =>
-    transport.startAuto({ commandId, sessionId, brief, ...START });
+    transport.startRun({ schemaVersion: '0.1', commandId, sessionId, brief, ...START });
   const ended = (runId: string | null) =>
     waitForProjection(transport, runId ?? '', (p) =>
       ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(p.status),
     );
-  const observers = async (runId: string | null) =>
-    ((await transport.getRunDefinition(runId ?? '')) as CorralDefinition | null)?.nodes
-      .filter((node) => node.type === 'agent' && node.invocation === 'observer')
-      .map((node) => node.id) ?? null;
+  const selectedAdvisor = async (runId: string | null) =>
+    (await transport.getRunSnapshot(runId ?? ''))?.advisor?.modelProfile ?? null;
   return {
     server,
     send,
@@ -102,7 +98,7 @@ async function setup() {
     advisor,
     ask,
     ended,
-    observers,
+    selectedAdvisor,
     hold() {
       const gate = new Gate();
       hold = gate;
@@ -152,19 +148,19 @@ it('a change reaches the runs started after it, never the one already running', 
   await s.advisor({ modelProfile: 'model-b' });
   gate.open();
   await s.ended(first.runId);
-  expect(await s.observers(first.runId)).toEqual([]);
+  expect(await s.selectedAdvisor(first.runId)).toBeNull();
   const second = await s.ask('cmd_second');
   await s.ended(second.runId);
-  expect(await s.observers(second.runId)).toEqual(['session_advisor']);
-  const definition = (await s.transport.getRunDefinition(second.runId ?? '')) as CorralDefinition;
-  expect(definition.roles.find((role) => role.id === 'session_advisor')).toMatchObject({
+  expect(await s.selectedAdvisor(second.runId)).toBe('model-b');
+  const record = await s.transport.getRunSnapshot(second.runId!);
+  expect(record?.advisor).toMatchObject({
     name: 'Advisor',
     modelProfile: 'model-b',
   });
   await s.advisor(null);
   const third = await s.ask('cmd_third');
   await s.ended(third.runId);
-  expect(await s.observers(third.runId)).toEqual([]);
+  expect(await s.selectedAdvisor(third.runId)).toBeNull();
 });
 
 it('a queued request starts with the advisor turned on after it was queued, once', async () => {
@@ -193,9 +189,10 @@ it('a queued request starts with the advisor turned on after it was queued, once
     );
   }
   expect(started?.state).toBe('started');
-  expect(await s.observers(started?.runId ?? null)).toEqual(['session_advisor']);
+  expect(await s.selectedAdvisor(started?.runId ?? null)).toBe('model-b');
   // The screen starting the same entry gets the same run, not a conflict.
-  const same = await s.transport.startAuto({
+  const same = await s.transport.startRun({
+    schemaVersion: '0.1',
     ...START,
     commandId: queuedSessionCommandId(s.sessionId, entry),
     sessionId: s.sessionId,
@@ -228,7 +225,8 @@ it('a person’s start racing the server’s start of the same entry is one run 
   gate.open();
   // The person sends the entry as the run ends, while the server starts it too.
   await s.ended(first.runId);
-  const person = await s.transport.startAuto({
+  const person = await s.transport.startRun({
+    schemaVersion: '0.1',
     ...START,
     commandId,
     sessionId: s.sessionId,
@@ -237,7 +235,7 @@ it('a person’s start racing the server’s start of the same entry is one run 
   });
   expect(person.receipt.error).toBeUndefined();
   await s.ended(person.runId);
-  expect(await s.observers(person.runId)).toEqual(['session_advisor']);
+  expect(await s.selectedAdvisor(person.runId)).toBe('model-b');
   let stored = (await s.repository.getSession(s.sessionId))?.entries.find(
     (e) => e.entryId === entry.entryId,
   );

@@ -1,50 +1,80 @@
-import { Gate, linearCorral } from '@corral/testkit';
+import { BUILTIN_PLAYBOOKS } from '@corral/contracts';
+import { Gate } from '@corral/testkit';
 import type { Page } from '@playwright/test';
 import { expect, type Harness, test } from './harness.ts';
 
+let lateTitle = '';
 let hold: Gate | null = null;
 let mobile: Gate | null = null;
 test.use({
   agentReply: {
-    beforeReply: (_, input) =>
-      (input.nodeId === 'mobile' ? mobile : hold)?.wait() ?? Promise.resolve(),
+    beforeReply: () => hold?.wait() ?? Promise.resolve(),
+    script: async (input, host) => {
+      if (!mobile) return null;
+      const request = async (gate: Gate | null) => {
+        const { modelCallId } = await host.prepareModelRequest();
+        await host.modelRequestDispatched?.(modelCallId);
+        await gate?.wait();
+        await host.observe({
+          kind: 'model_completed',
+          modelCallId,
+          text: 'Checked the recorded changes.',
+          usage: { inputTokens: 20, outputTokens: 10 },
+        });
+        return modelCallId;
+      };
+      if (input.purpose === 'inspect')
+        return { outcome: 'succeeded', finalTextModelCallId: await request(mobile) };
+      await request(hold);
+      const spawn = await host.invokeTool({
+        name: 'spawn_subagents',
+        args: { tasks: [{ title: lateTitle, brief: 'Check the requested viewport.' }] },
+      });
+      if (!spawn.ok) throw new Error(spawn.error.message);
+      const completed = await host.invokeTool({
+        name: 'await_tasks',
+        args: { taskIds: spawn.result.taskIds },
+      });
+      if (!completed.ok) throw new Error(completed.error.message);
+      return { outcome: 'succeeded', finalTextModelCallId: await request(null) };
+    },
     reply: () => 'Checked the recorded changes.',
   },
 });
 
-async function startTrace(
-  page: Page,
-  corral: Harness,
-  definition: ReturnType<typeof linearCorral>,
-) {
+async function startTrace(page: Page, corral: Harness, parallel = false) {
   await corral.open('/');
-  return page.evaluate(async (definition) => {
-    const { csrfToken } = await (await fetch('/api/v1/session')).json();
-    const create = async (path: string, body: object) => {
-      const res = await fetch(`/api/v1${path}`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
-        body: JSON.stringify(body),
+  const content = BUILTIN_PLAYBOOKS.find((book) => book.id === 'investigate');
+  if (!content) throw new Error('Missing investigation playbook');
+  return page.evaluate(
+    async (playbook) => {
+      const { csrfToken } = await (await fetch('/api/v1/session')).json();
+      const create = async (path: string, body: object) => {
+        const res = await fetch(`/api/v1${path}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
+          body: JSON.stringify(body),
+        });
+        if (!res.ok) throw new Error(`setup ${path}: ${res.status}`);
+        return res.json();
+      };
+      const { session } = await create('/sessions', {
+        projectId: 'default',
+        title: 'Review the release',
       });
-      if (!res.ok) throw new Error(`setup ${path}: ${res.status}`);
-      return res.json();
-    };
-    const { record } = await create('/corrals', { definition, projectId: 'default' });
-    const { session } = await create('/sessions', {
-      projectId: 'default',
-      corralId: record.corralId,
-      title: 'Review the release',
-    });
-    const { runId } = await create('/runs', {
-      schemaVersion: '0.1',
-      commandId: 'start-trace-gate',
-      sessionId: session.sessionId,
-      corralId: record.corralId,
-      definitionRevision: record.definitionRevision,
-      mode: 'mock',
-    });
-    return { runId: runId as string, sessionId: session.sessionId as string };
-  }, definition);
+      const { runId } = await create('/runs', {
+        schemaVersion: '0.1',
+        commandId: 'start-trace-gate',
+        sessionId: session.sessionId,
+        brief: 'Verify the release.',
+        choice: { modelProfile: 'model-a' },
+        ...(playbook ? { playbook } : {}),
+        mode: 'mock',
+      });
+      return { runId: runId as string, sessionId: session.sessionId as string };
+    },
+    parallel ? { kind: 'draft', content: { ...content, parallelInvestigation: true } } : null,
+  );
 }
 
 test('a dispatched call is selectable before completion and its Replay position never reads the next event', async ({
@@ -54,12 +84,7 @@ test('a dispatched call is selectable before completion and its Replay position 
   hold = new Gate();
   const coordinator = corral.server.coordinator;
   try {
-    const definition = linearCorral(['writer']);
-    definition.name = 'Release verification';
-    const writer = definition.roles[0];
-    if (!writer) throw new Error('Fixture writer missing');
-    writer.name = 'Release engineer';
-    const { runId, sessionId } = await startTrace(page, corral, definition);
+    const { runId, sessionId } = await startTrace(page, corral);
     await expect
       .poll(() =>
         Object.values(coordinator.getSnapshot(runId).projection.effects).some(
@@ -141,7 +166,7 @@ test('a dispatched call is selectable before completion and its Replay position 
 });
 
 for (const locale of ['en', 'ko'] as const) {
-  test(`keeps the first event and late role readable at both edges (${locale})`, async ({
+  test(`keeps the first event and late investigation readable at both edges (${locale})`, async ({
     page,
     corral,
   }) => {
@@ -149,12 +174,11 @@ for (const locale of ['en', 'ko'] as const) {
     hold = new Gate();
     mobile = new Gate();
     try {
-      const definition = linearCorral(['author', 'mobile']);
       const name = ko
         ? '모바일 화면 성능 검증 담당자 (최종 확인)'
         : 'Performance verification (mobile)';
-      definition.nodes[1]!.label = name;
-      const { runId } = await startTrace(page, corral, definition);
+      lateTitle = name;
+      const { runId } = await startTrace(page, corral, true);
       await page.evaluate((l) => localStorage.setItem('corral:locale', l), locale);
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await page.setViewportSize({ width: 390, height: 844 });

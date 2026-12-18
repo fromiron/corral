@@ -24,7 +24,7 @@ export {
   type AnnotationContentsProps,
 } from './AnnotationContents.tsx';
 export { ApprovalPanel, callLine, waitingToolPlan } from './ApprovalPanel.tsx';
-export { ArtifactViewer, GeneratedImage, ReviewSummary } from './ArtifactViewer.tsx';
+export { ArtifactViewer, GeneratedImage } from './ArtifactViewer.tsx';
 export { type Attempt, AttemptsTable } from './AttemptsTable.tsx';
 export {
   type AgentCheckpoint,
@@ -187,12 +187,6 @@ export { ContinueDecisions, isContinueDecision } from './ContinueDecisions.tsx';
 export { CopyTextButton } from './CopyTextButton.tsx';
 export { CorralSymbol, CorralWordmark } from './CorralLogo.tsx';
 export { chipClass } from './chip.ts';
-export {
-  DefaultPathEvidence,
-  DefaultPathLines,
-  DefaultPathSummary,
-  useDefaultPathText,
-} from './DefaultPathLine.tsx';
 export { EmptyView, type EmptyViewAction } from './EmptyView.tsx';
 export { CancelExecutionButton } from './ExecutionCancel.tsx';
 export { ExecutionSteering, type ExecutionSteeringProps } from './ExecutionSteering.tsx';
@@ -208,7 +202,6 @@ export {
   answeredExtensionNotices,
   InteractionPanel,
 } from './InteractionPanel.tsx';
-export type { JoinBranch, MergeInGit } from './JoinWorktreesCard.tsx';
 export { MessageBody } from './MessageBody.tsx';
 export {
   ModelSelect,
@@ -239,7 +232,6 @@ export {
 export { QuestionsPanel } from './QuestionsPanel.tsx';
 export { ReasoningSelect } from './ReasoningSelect.tsx';
 export { ReasoningLevelLabel, ReasoningSummary } from './ReasoningSummary.tsx';
-export { RecipeStatusPanel } from './RecipeStatusPanel.tsx';
 export { ReinsPanel, type SteerTarget } from './ReinsPanel.tsx';
 export {
   clipToCodePoints,
@@ -257,12 +249,6 @@ export {
   type ComparisonView,
   RunComparison,
 } from './RunComparison.tsx';
-export { RunControls } from './RunControls.tsx';
-export {
-  DecisionDetail,
-  type RunFlowCheck,
-  RunFlowDecisions,
-} from './RunFlowDecisions.tsx';
 export {
   ObservationCounts,
   ObservationLine,
@@ -276,10 +262,8 @@ export { isHtmlDocument, ResultReader, RunResults } from './RunResults.tsx';
 export { describeEvent, EventText, RunReason } from './RunText.tsx';
 export {
   ExecutionTree,
-  type RoundInspection,
   RunOutput,
   RunView,
-  useRoundInspection,
 } from './RunView.tsx';
 export { nextResponseTarget } from './responseFocus.ts';
 export { OpenMessageLinkContext, SafeMarkdown } from './SafeMarkdown.tsx';

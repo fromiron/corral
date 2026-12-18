@@ -129,14 +129,20 @@ test.describe('no connected models', () => {
         })
         .click();
       await expect(page).toHaveURL(corral.server.url + '/demo');
-      const mock = ko ? '모의 시험' : 'Mock test';
-      const start = page.getByRole('button', { name: mock, exact: true });
-      const step = page.locator('[data-step="start"]');
-      await expect(step).toHaveAttribute('data-state', 'current');
-      await expect(step).toContainText(mock);
+      const name = ko ? '버그 수정' : 'Fix a bug';
+      await expect(
+        page.getByRole('heading', {
+          name: ko ? '작업 방식 체험하기' : 'Try a playbook',
+          exact: true,
+        }),
+      ).toBeVisible();
+      const start = page.getByRole('button', {
+        name: ko ? '버그 수정 방식으로 새 대화 열기' : 'Use Fix a bug in a new conversation',
+        exact: true,
+      });
       await expect(start).toBeInViewport();
       await start.click();
-      await expect(step).toHaveAttribute('data-state', 'done');
+      await expect(page.getByTestId('playbook-selection')).toContainText(name);
       const leave = page.getByRole('button', {
         name: ko ? '데모: 작업공간으로 돌아가기' : 'Demo: back to the workspace',
       });

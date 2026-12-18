@@ -1,49 +1,53 @@
-import type { AdviceSeverity, CorralDefinition } from '@corral/contracts';
-import { isSessionAdvisor, type RunProjection, unreadAdvice } from '@corral/core';
+import type { AdviceSeverity } from '@corral/contracts';
+import { type RunProjection, type RunSnapshot, unreadAdvice } from '@corral/core';
 import { useCallback } from 'react';
 import { useTranslations } from 'use-intl';
 import { type DeliveryState, deliveryState } from './delivery.ts';
 
-// How the screen names an advisor and its advice (docs/specs/features/advisor.md, 보이는 곳).
-
-/**
- * A node's name: its label, or, for the advisor a conversation's session setting added, the one
- * word the screen calls it by (it has no name of its own).
- */
 export function agentName(
-  definition: CorralDefinition | Pick<CorralDefinition, 'nodes'> | null | undefined,
-  nodeId: string,
+  snapshot: RunSnapshot | null | undefined,
+  purpose: string,
   advisorWord: string,
 ): string {
-  if (definition && isSessionAdvisor(definition as CorralDefinition, nodeId)) return advisorWord;
-  return definition?.nodes.find((node) => node.id === nodeId)?.label ?? nodeId;
+  if (purpose === 'advisor') return advisorWord;
+  return purpose === 'main' ? (snapshot?.main.name ?? 'Assistant') : purpose;
 }
 
-/**
- * A role's name: its name, or, for the role of the advisor a conversation's session setting
- * added (its role shares the node's id), the one word the screen calls that advisor by.
- */
-export function roleName(
-  definition: Pick<CorralDefinition, 'nodes' | 'roles'> | null | undefined,
-  roleId: string,
-  advisorWord: string,
-): string {
-  if (definition && isSessionAdvisor(definition as CorralDefinition, roleId)) return advisorWord;
-  return definition?.roles.find((role) => role.id === roleId)?.name ?? roleId;
-}
-
-/** `agentName` in the reader's language. */
-export function useAgentName(
-  definition: CorralDefinition | Pick<CorralDefinition, 'nodes'> | null | undefined,
-) {
+export function useAgentName(snapshot: RunSnapshot | null | undefined) {
   const t = useTranslations('Advice');
   return useCallback(
-    (nodeId: string) => agentName(definition, nodeId, t('advisor')),
-    [definition, t],
+    (purpose: string, recorded?: string) => {
+      if (purpose === 'advisor') return t('advisor');
+      if (recorded && recorded !== 'Assistant' && recorded !== 'Investigator') return recorded;
+      if (purpose === 'main' && snapshot?.main.name && snapshot.main.name !== 'Assistant')
+        return snapshot.main.name;
+      return t.has(`purpose.${purpose}`) ? t(`purpose.${purpose}`) : purpose;
+    },
+    [snapshot, t],
   );
 }
 
-/** A severity's name; one this version has no name for is shown as it was recorded. */
+export function useExecutionLabel(projection: RunProjection | null, snapshot: RunSnapshot | null) {
+  const nameOf = useAgentName(snapshot);
+  const t = useTranslations('Run');
+  const usage = useTranslations('Usage');
+  return useCallback(
+    (id: string) => {
+      const execution = projection?.executions[id];
+      if (!execution) return usage('unknownRole');
+      const label = projection?.tasks[execution.taskId]?.label;
+      return [
+        nameOf(execution.purpose, execution.name),
+        label,
+        execution.attemptNo > 1 ? t('attempt', { no: execution.attemptNo }) : null,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+    },
+    [nameOf, t, usage, projection],
+  );
+}
+
 export function useSeverityName() {
   const t = useTranslations('Advice');
   return useCallback(

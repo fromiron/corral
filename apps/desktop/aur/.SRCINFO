@@ -1,5 +1,5 @@
 pkgbase = corral-desktop-bin
-	pkgdesc = Local-first AI workbench: design teams of agents as a graph and steer their runs
+	pkgdesc = Local-first AI workbench for conversations and reusable playbooks
 	pkgver = 0.0.1alpha.1
 	pkgrel = 1
 	url = https://github.com/fromiron/corral

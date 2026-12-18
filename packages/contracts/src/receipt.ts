@@ -9,13 +9,6 @@ import { ReceiptStatus } from './states.ts';
 export const Receipt = z.strictObject({
   queuedSteering: QueuedSteeringReceipt.optional(),
   secretResponse: SecretResponseRecord.optional(),
-  joinApply: z
-    .strictObject({
-      operationId: Identifier,
-      beforeCheckpointId: Identifier.nullable(),
-      state: z.enum(['applied', 'partial', 'uncertain', 'refused']),
-    })
-    .optional(),
   commandType: z.literal('cancel').optional(),
   commandId: Identifier,
   runId: Identifier,

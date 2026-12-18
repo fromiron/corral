@@ -7,12 +7,10 @@ import {
   panelTabNamed,
   requestBox,
   startSession,
-  teamFromTemplate,
 } from './workbench.ts';
 
 async function completedConversation(page: Page) {
   await page.goto('/?delay=50');
-  await teamFromTemplate(page);
   await startSession(page, 'Chat surface regression');
   const input = requestBox(page);
   await input.fill(
@@ -56,12 +54,12 @@ test('RESULT-03 the run snapshot opens its final result beside the conversation'
   await expect(snapshot).toBeVisible();
   await snapshot
     .getByRole('region', { name: 'Final results', exact: true })
-    .getByRole('button', { name: 'draft v1', exact: true })
+    .getByRole('button', { name: 'answer v1', exact: true })
     .click();
 
   const reader = monitor.getByTestId('run-document').getByTestId('run-results');
   const current = reader.getByRole('navigation', { name: 'Results', exact: true });
-  await expect(current.getByRole('button', { name: /^draft v1\b/ })).toHaveAttribute(
+  await expect(current.getByRole('button', { name: /^answer v1\b/ })).toHaveAttribute(
     'aria-current',
     'true',
   );

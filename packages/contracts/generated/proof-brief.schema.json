@@ -493,10 +493,6 @@
                       "type": "string",
                       "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
                     },
-                    "executionId": {
-                      "type": "string",
-                      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
-                    },
                     "round": {
                       "anyOf": [
                         {
@@ -512,6 +508,14 @@
                     "text": {
                       "type": "string"
                     },
+                    "attemptId": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                    },
+                    "artifactVersionId": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                    },
                     "severity": {
                       "type": "string",
                       "enum": [
@@ -522,9 +526,10 @@
                   },
                   "required": [
                     "runId",
-                    "executionId",
                     "round",
                     "text",
+                    "attemptId",
+                    "artifactVersionId",
                     "severity"
                   ],
                   "additionalProperties": false
@@ -539,10 +544,6 @@
                       "type": "string",
                       "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
                     },
-                    "executionId": {
-                      "type": "string",
-                      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
-                    },
                     "round": {
                       "anyOf": [
                         {
@@ -557,13 +558,17 @@
                     },
                     "text": {
                       "type": "string"
+                    },
+                    "executionId": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
                     }
                   },
                   "required": [
                     "runId",
-                    "executionId",
                     "round",
-                    "text"
+                    "text",
+                    "executionId"
                   ],
                   "additionalProperties": false
                 }

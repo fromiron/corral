@@ -39,7 +39,6 @@ import {
   type ReadSkillBody,
   RequestLine,
 } from './RequestInputs.tsx';
-import { ReviewVersion } from './ReviewVersion.tsx';
 import { useReleasedWords } from './RunObservation.tsx';
 import { SafeMarkdown } from './SafeMarkdown.tsx';
 import { useToolBasis } from './ToolBasis.tsx';
@@ -80,7 +79,7 @@ export function ExecutionTranscript({
   const events = useRunDisplay(session, (s) => s.events);
   const projection = useRunDisplay(session, (s) => s.projection);
   const streams = useRunDisplay(session, (s) => s.streams);
-  const definition = useStore(session, (s) => s.definition);
+  const snapshot = useStore(session, (s) => s.snapshot);
   const entries = useMemo(
     () => buildTranscript(events, projection, streams, executionId),
     [events, projection, streams, executionId],
@@ -88,18 +87,18 @@ export function ExecutionTranscript({
   const requests = useMemo(
     () =>
       new Map(
-        requestInputs(events, projection, definition, executionId).map((item) => [
+        requestInputs(events, projection, snapshot, executionId).map((item) => [
           item.modelCallId,
           item,
         ]),
       ),
-    [events, projection, definition, executionId],
+    [events, projection, snapshot, executionId],
   );
   const external = useMemo(
     () => externalTurnsOf(projection, executionId),
     [projection, executionId],
   );
-  const labelOf = useAgentName(definition);
+  const labelOf = useAgentName(snapshot);
   const released = useReleasedWords();
   const current = useStore(session, (s) => s.projection);
   const currentEvents = useStore(session, (s) => s.events);
@@ -111,10 +110,7 @@ export function ExecutionTranscript({
         : canReadArtifactBody(current, ref, currentEvents)
           ? null
           : undefined;
-  const criteria = useMemo(
-    () => criteriaVersions(projection, definition),
-    [projection, definition],
-  );
+  const criteria = useMemo(() => criteriaVersions(projection, snapshot), [projection, snapshot]);
   const tm = useTranslations('Sessions.meta');
   const ta = useTranslations('Advice');
   // The advice this execution was given: delivered or on its way, by its directive, and what it
@@ -138,7 +134,7 @@ export function ExecutionTranscript({
   );
   const adviserOf = (item: AdviceEntry) => {
     const observer = projection?.executions[item.observerExecutionId];
-    return observer ? labelOf(observer.nodeId) : item.observerExecutionId;
+    return observer ? labelOf(observer.purpose) : item.observerExecutionId;
   };
 
   // Follow new entries unless the reader scrolled up to look at something earlier.
@@ -453,7 +449,7 @@ function Entry({
 }: {
   session: RunSessionStore;
   entry: TranscriptEntry;
-  labelOf: (nodeId: string) => string;
+  labelOf: (purpose: string, recorded?: string) => string;
   requests: Map<string, RequestInputs>;
   readSkillBody?: ReadSkillBody | undefined;
   readContext?: ReadCheckpointContext | undefined;
@@ -470,7 +466,7 @@ function Entry({
     case 'started':
       return (
         <p className="text-center text-caption text-muted-foreground">
-          {t('started', { label: labelOf(entry.nodeId) })}
+          {t('started', { label: labelOf(entry.purpose, entry.name) })}
           {entry.round ? ` · ${t('round', { no: entry.round })}` : ''}
           {entry.attemptNo > 1 ? ` · ${t('attempt', { no: entry.attemptNo })}` : ''}
         </p>
@@ -526,20 +522,16 @@ function Entry({
     }
     case 'tool':
       return null;
-    case 'question':
+    case 'question': {
+      const target = projection?.executions[entry.targetExecutionId];
       return (
         <ChatMessage from="assistant">
           <p style={{ fontVariationSettings: fontWeights.semibold }}>
-            {t('asked', { target: labelOf(entry.targetNodeId) })}
+            {t('asked', {
+              target: target ? labelOf(target.purpose, target.name) : entry.targetExecutionId,
+            })}
           </p>
           <p className="whitespace-pre-wrap">{entry.body}</p>
-          {entry.reviewArtifactVersionId && (
-            <ReviewVersion
-              session={session}
-              versionId={entry.reviewArtifactVersionId}
-              onOpen={onOpenArtifact}
-            />
-          )}
           {entry.answer ? (
             <div className="mt-4 space-y-2">
               <p className="text-muted-foreground">{t('answer')}</p>
@@ -550,6 +542,7 @@ function Entry({
           )}
         </ChatMessage>
       );
+    }
     case 'version':
       return (
         <p className="text-caption text-muted-foreground">

@@ -129,8 +129,7 @@ function workspaceKeyOf(check: Check): string | null {
     const parsed = WorkspaceRef.safeParse(JSON.parse(check.checkWorkspace));
     if (!parsed.success) return null;
     const ref = parsed.data;
-    if (ref.kind === 'session_paddock' && ref.sessionId !== check.sessionId) return null;
-    if (ref.kind === 'run_arm_paddock' && ref.runId !== check.runId) return null;
+    if (ref.sessionId !== check.sessionId) return null;
     return canonicalJson(ref);
   } catch {
     return null;

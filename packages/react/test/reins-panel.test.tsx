@@ -1,5 +1,5 @@
 import { emptyProjection } from '@corral/core';
-import { linearCorral } from '@corral/testkit';
+import { runSnapshot } from '@corral/testkit';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
@@ -14,8 +14,8 @@ import type { RunSessionState, RunSessionStore } from '../src/run/session.ts';
 function fakeSession(steer = vi.fn(async () => ({}) as never)): RunSessionStore {
   return createStore<RunSessionState>(() => ({
     runId: 'run_0001',
-    definition: null,
-    definitionError: null,
+    snapshot: null,
+    snapshotError: null,
     projection: null,
     initialLoadSeq: undefined,
     events: [],
@@ -227,7 +227,7 @@ describe('ReinsPanel', () => {
     },
   );
 
-  it('compact entry identifies a particular execution of the same node, a later attempt by its number, and its scope', () => {
+  it('compact entry identifies a particular execution of the same task, a later attempt by its number, and its scope', () => {
     const session = fakeSession();
     const projection = emptyProjection('run_0001');
     projection.executionOrder = ['exec_first', 'exec_second'];
@@ -301,7 +301,7 @@ describe('ReinsPanel', () => {
   it('a missing compact instruction target never exposes run-wide settings as a substitute', () => {
     const session = fakeSession();
     session.setState({
-      definition: linearCorral(['worker']),
+      snapshot: runSnapshot(),
       projection: { ...emptyProjection('run_0001'), status: 'running' },
     });
     const { container } = render(

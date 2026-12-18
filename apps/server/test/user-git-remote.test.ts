@@ -51,7 +51,7 @@ async function setup() {
   git(original, 'config', 'user.email', 'person@example.test');
   const db = openDatabase(':memory:');
   db.prepare(
-    "INSERT INTO work_sessions(id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,entries_json) VALUES('s1','default',NULL,'t','',0,1,'x','x','[]')",
+    "INSERT INTO work_sessions(id,project_id,playbook_json,title,objective,pinned,revision,created_at,updated_at,entries_json) VALUES('s1','default',NULL,'t','',0,1,'x','x','[]')",
   ).run();
   const make = () =>
     new WorkspaceService({

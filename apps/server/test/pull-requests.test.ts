@@ -1726,7 +1726,6 @@ it('keeps the PR observation in the result on a passive read and clears its reas
   const db = openDatabase(':memory:');
   const repository = new SqliteCorralRepository(db, {
     clock: new FakeClock(),
-    newCorralId: () => 'corral_x',
   });
   const made = await repository.createSession({ projectId: 'default', title: 'Login fix' });
   if (!made.ok) throw new Error(made.message);
@@ -1768,7 +1767,6 @@ it('keeps watching the PR it opened after the server starts again, beside a newe
   const db = openDatabase(':memory:');
   const repository = new SqliteCorralRepository(db, {
     clock: new FakeClock(),
-    newCorralId: () => 'corral_x',
   });
   const made = await repository.createSession({ projectId: 'default', title: 'Login fix' });
   if (!made.ok) throw new Error(made.message);
@@ -1821,7 +1819,6 @@ it('ends the watch of an archived session through a server read', async () => {
   const db = openDatabase(':memory:');
   const repository = new SqliteCorralRepository(db, {
     clock: new FakeClock(),
-    newCorralId: () => 'corral_x',
   });
   const made = await repository.createSession({ projectId: 'default', title: 'Login fix' });
   if (!made.ok) throw new Error(made.message);
@@ -1868,7 +1865,6 @@ async function wired(options: { originHead?: boolean } = {}) {
   const db = openDatabase(':memory:');
   const repository = new SqliteCorralRepository(db, {
     clock: new FakeClock(),
-    newCorralId: () => 'corral_x',
   });
   const made = await repository.createSession({ projectId: 'default', title: 'Login fix' });
   if (!made.ok) throw new Error(made.message);
@@ -1977,7 +1973,6 @@ it('keeps watching PR #21 across restart when 20 other PRs crowd it off the bran
   const db = openDatabase(':memory:');
   const repository = new SqliteCorralRepository(db, {
     clock: new FakeClock(),
-    newCorralId: () => 'corral_x',
   });
   const made = await repository.createSession({ projectId: 'default', title: 'Login fix' });
   if (!made.ok) throw new Error(made.message);
@@ -2136,7 +2131,6 @@ it('returns read_failed instead of hiding a watched PR when direct lookup fails 
   const db = openDatabase(':memory:');
   const repository = new SqliteCorralRepository(db, {
     clock: new FakeClock(),
-    newCorralId: () => 'corral_x',
   });
   const made = await repository.createSession({ projectId: 'default', title: 'Login fix' });
   if (!made.ok) throw new Error(made.message);

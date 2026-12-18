@@ -1,5 +1,13 @@
-import { randomUUID } from 'node:crypto';
-import { linkSync, lstatSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
   CreateProposal,
@@ -7,9 +15,11 @@ import {
   type HarnessProposal,
   type SharedItem,
 } from '@corral/contracts';
-import type { CorralRepository } from '@corral/core';
+import { reviewForRun } from '@corral/core';
 import type { Db, SqliteRunStore } from '@corral/storage-sqlite';
 import type { HarnessService } from '../harness/service.ts';
+import { readPlaybook, writePlaybook } from '../playbooks/markdown.ts';
+import type { Playbooks } from '../playbooks/service.ts';
 import { digest } from '../repo-config/inspect.ts';
 import { decodeText, readBytes, scopedPath } from '../repo-config/paths.ts';
 import { conflict, FeatureError, missing } from '../repo-config/routes.ts';
@@ -23,10 +33,11 @@ type Deps = {
   sharedItem: (session: string, path: string) => SharedItem | null;
   assertWritable?: (id: string) => void;
   run: SqliteRunStore['getRun'];
+  work: SqliteRunStore['getWorkRequest'];
   id: () => string;
   now: () => string;
-  corrals: CorralRepository;
   harness: HarnessService;
+  playbooks?: Playbooks;
 };
 interface Document {
   view: HarnessProposal;
@@ -34,7 +45,42 @@ interface Document {
   scope: string | null;
   requestId: string | null;
 }
-function difference(label: string, before: string, after: string) {
+export function writeReviewedFile(
+  path: string,
+  text: string,
+  baseContentHash: string | null,
+  id: () => string,
+) {
+  mkdirSync(dirname(path), { recursive: true });
+  const temporary = join(dirname(path), `.corral-edit-${id()}`);
+  const fd = openSync(temporary, 'wx', lstatSync(path, { throwIfNoEntry: false })?.mode ?? 0o600);
+  try {
+    try {
+      writeFileSync(fd, text);
+    } finally {
+      closeSync(fd);
+    }
+    if (baseContentHash === null) {
+      try {
+        linkSync(temporary, path);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw conflict();
+        throw error;
+      }
+    } else {
+      if (
+        !lstatSync(path, { throwIfNoEntry: false })?.isFile() ||
+        digest(readBytes(path)) !== baseContentHash
+      )
+        throw conflict();
+      renameSync(temporary, path);
+    }
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
+export function difference(label: string, before: string, after: string) {
   if (before === after) return '';
   const lines = (s: string) => (s ? (s.match(/[^\n]*\n|[^\n]+$/g) ?? []) : []);
   const a = lines(before),
@@ -52,11 +98,11 @@ function difference(label: string, before: string, after: string) {
 function render(doc: Document, text: string) {
   const target = doc.view.target;
   const path =
-    target.kind === 'worktree' || target.kind === 'shared_config'
-      ? target.path
-      : target.kind === 'skill'
-        ? target.key.entry
-        : target.roleId;
+    target.kind === 'skill'
+      ? target.key.entry
+      : target.kind === 'playbook'
+        ? `playbooks/${target.id}.md`
+        : target.path;
   return {
     ...doc.view,
     text,
@@ -83,52 +129,21 @@ export class HarnessProposals {
     if (write) this.deps.assertWritable?.(session);
     return root;
   }
-  private instruction(
-    session: string,
-    source: CreateProposal['source'],
-    target: CreateProposal['target'],
-  ) {
+  private instruction(session: string, source: CreateProposal['source']) {
     const run = this.requireRun(session, source.runId);
-    if (source.kind === 'experience')
-      return { text: this.experience.instruction(session, source), replace: false };
+    if (source.kind === 'feedback') return source.instruction;
+    if (source.kind === 'experience') return this.experience.instruction(session, source);
     if (source.kind === 'intervention') {
       const d = run.projection.directives[source.directiveId];
-      if (d?.origin === 'user' && d.status === 'delivered') return { text: d.text, replace: false };
+      if (d?.origin === 'user' && d.status === 'delivered') return d.text;
     } else if (source.kind === 'finding') {
-      const issues = run.projection.reviews[source.reviewVersionId]?.issues.filter(
-        (i) => i.criterionId === source.criterionId,
-      );
-      if (issues?.length) return { text: issues.map((i) => i.reason).join('\n'), replace: false };
-    } else {
-      const parent =
-        run.projection.forkedFrom?.runId ??
-        run.projection.branchedFrom?.runId ??
-        run.projection.startedFrom?.runId;
-      const earlier = parent ? this.deps.run(parent) : null;
-      if (earlier) {
-        const previousById = new Map(
-          earlier.snapshot.definition.roles.map((role) => [role.id, role]),
-        );
-        const changed = run.snapshot.definition.roles.filter(
-          (role) => previousById.get(role.id)?.prompt !== role.prompt,
-        );
-        const chosenRoleId = source.roleId ?? (target.kind === 'crew' ? target.roleId : undefined);
-        if (chosenRoleId) {
-          const matched = changed.find((role) => role.id === chosenRoleId);
-          if (matched)
-            return {
-              text: matched.prompt,
-              replace: target.kind === 'crew' && target.roleId === matched.id,
-            };
-        } else if (changed.length > 0) {
-          return {
-            text: changed.map((role) => role.prompt).join('\n\n'),
-            replace: false,
-          };
-        }
+      const review = reviewForRun(run.projection, this.deps.work(run.snapshot.requestId));
+      if (review?.attemptId === source.attemptId) {
+        const issues = review.findings.filter((f) => f.criterion === source.criterion);
+        if (issues.length) return issues.map((i) => i.issue).join('\n');
       }
     }
-    throw missing('No matching delivered instruction, review finding or fork difference');
+    throw missing('No matching delivered instruction or review finding');
   }
   private worktreeTarget(session: string, relative: string) {
     const root = this.root(session);
@@ -164,31 +179,28 @@ export class HarnessProposals {
       scope: null,
     };
   }
-  private async read(session: string, target: CreateProposal['target']) {
+  private read(session: string, target: CreateProposal['target']) {
     switch (target.kind) {
+      case 'playbook': {
+        const base = this.deps.playbooks?.proposal(session, target);
+        if (!base) throw missing('No matching Playbook');
+        return {
+          text: base.text,
+          hash: target.expected.fileHash,
+          revision: target.expected.revision,
+          scope: target.location.key,
+        };
+      }
       case 'shared_config': {
         const item = this.deps.sharedItem(session, target.path);
-        if (!item || (item.kind !== 'skill' && item.kind !== 'crew'))
-          throw missing('No such pinned shared definition');
-        const text =
-          item.kind === 'skill' ? item.content : JSON.stringify(item.definition, null, 2);
+        if (item?.kind !== 'skill') throw missing('No such shared skill');
+        const text = item.content;
         return { text, hash: digest(text), scope: null, revision: null };
       }
       case 'worktree':
         return this.worktreeTarget(session, target.path);
       case 'skill':
         return this.skillTarget(target.key);
-      case 'crew': {
-        const crew = await this.deps.corrals.get(target.corralId);
-        const role = crew?.definition.roles.find((r) => r.id === target.roleId);
-        if (!crew || !role) throw missing('No such saved Crew role');
-        return {
-          text: role.prompt,
-          hash: digest(role.prompt),
-          revision: crew.definitionRevision,
-          scope: null,
-        };
-      }
     }
   }
   private load(session: string, id: string): Document {
@@ -213,13 +225,23 @@ export class HarnessProposals {
   }
   async create(session: string, raw: CreateProposal) {
     const input = CreateProposal.parse(raw);
-    const instruction = this.instruction(session, input.source, input.target);
-    const base = await this.read(session, input.target);
-    const text = instruction.replace
-      ? instruction.text
-      : base.text.includes(instruction.text)
+    if (
+      input.target.kind === 'playbook' &&
+      input.source.kind !== 'feedback' &&
+      input.source.kind !== 'experience'
+    )
+      throw new FeatureError(400, 'SCHEMA_INVALID', 'Enter the guidance to add to this Playbook');
+    const instruction = this.instruction(session, input.source);
+    const base = this.read(session, input.target);
+    const book =
+      input.target.kind === 'playbook' ? this.readBook(input.target.id, base.text) : null;
+    const text = book
+      ? book.instructions.includes(instruction)
         ? base.text
-        : base.text + (base.text && !base.text.endsWith('\n') ? '\n' : '') + instruction.text;
+        : writePlaybook({ ...book, instructions: `${book.instructions}\n${instruction}` })
+      : base.text.includes(instruction)
+        ? base.text
+        : base.text + (base.text && !base.text.endsWith('\n') ? '\n' : '') + instruction;
     EditProposal.parse({ text });
     const doc: Document = {
       baseText: base.text,
@@ -251,8 +273,17 @@ export class HarnessProposals {
       throw conflict('The proposal is no longer editable');
     return doc;
   }
+  private readBook(id: string, text: string) {
+    try {
+      const content = readPlaybook(text);
+      if (content.id === id) return content;
+    } catch {}
+    throw new FeatureError(400, 'SCHEMA_INVALID', 'Keep the same ID and use valid Playbook fields');
+  }
+
   edit(session: string, id: string, text: string) {
     const doc = this.draft(session, id);
+    if (doc.view.target.kind === 'playbook') this.readBook(doc.view.target.id, text);
     doc.view = render(doc, EditProposal.parse({ text }).text);
     return this.save(doc);
   }
@@ -305,25 +336,20 @@ export class HarnessProposals {
       check(this.worktreeTarget(session, target.path));
       const root = this.root(session),
         path = scopedPath(root, target.path);
-      mkdirSync(dirname(path), { recursive: true });
-      const temporary = join(dirname(path), `.corral-edit-${randomUUID()}`);
-      try {
-        writeFileSync(temporary, view.text, {
-          flag: 'wx',
-          mode: lstatSync(path, { throwIfNoEntry: false })?.mode ?? 0o600,
-        });
-        if (view.baseContentHash === null) {
-          try {
-            linkSync(temporary, path);
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw conflict();
-            throw error;
-          }
-        } else renameSync(temporary, path);
-      } finally {
-        rmSync(temporary, { force: true });
-      }
+      writeReviewedFile(path, view.text, view.baseContentHash, this.deps.id);
       view.resultRevision = digest(view.text);
+    } else if (target.kind === 'playbook') {
+      const library = this.deps.playbooks;
+      if (!library) throw missing('No matching Playbook');
+      const base = library.proposal(session, target);
+      const saved = library.save(base.projectId, {
+        sessionId: session,
+        target: target.location,
+        content: this.readBook(target.id, view.text),
+        expected: target.expected,
+        commandId: request,
+      });
+      view.resultRevision = saved.version.revision;
     } else if (target.kind === 'skill') {
       const entry = this.skillTarget(target.key);
       check(entry);
@@ -340,21 +366,6 @@ export class HarnessProposals {
       } finally {
         this.deps.harness.cancelReview(review.reviewId);
       }
-    } else if (target.kind === 'crew') {
-      const crew = await this.deps.corrals.get(target.corralId);
-      if (!crew || crew.definitionRevision !== view.baseRevision) throw conflict();
-      if (view.source.kind === 'experience') this.experience.requireActive(session, view.source);
-      const saved = await this.deps.corrals.save({
-        definition: {
-          ...crew.definition,
-          roles: crew.definition.roles.map((r) =>
-            r.id === target.roleId ? { ...r, prompt: view.text } : r,
-          ),
-        },
-        expectedDefinitionRevision: view.baseRevision,
-      });
-      if (!saved.ok) throw conflict('The Crew revision changed or the prompt is invalid');
-      view.resultRevision = saved.record.definitionRevision;
     }
     view.status = 'applied';
     doc.requestId = request;

@@ -1,30 +1,28 @@
+import type { PlaybookRef, PlaybookSnapshot } from '@corral/contracts';
 import {
-  type CorralDefinition,
   type ReasoningPolicy,
   type RunResultBundle,
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
-import type { RunProjection } from '@corral/core';
-import { Fragment, type ReactElement, type ReactNode, useId, useMemo, useState } from 'react';
+import type { RunProjection, RunSnapshot } from '@corral/core';
+import { type ReactElement, type ReactNode, useId, useMemo, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { diffLines } from '../artifacts/diff.ts';
 import { GitBranch } from '../icons.ts';
 import { fontWeights } from '../lib/font-weight.ts';
-import { agentName } from '../run/advisor.ts';
 import {
   attemptCost,
   attemptUsage,
   type CheckVerdict,
   type CompareKey,
   compareRuns,
-  comparisonDefinition,
   comparisonSlots,
-  definitionDifferences,
   externalAttemptUsage,
-  forkShape,
   type RunCheckLine,
+  snapshotDifferences,
 } from '../run/compare.ts';
 import { estimateRunCost, type ModelPrices } from '../run/cost.ts';
+import { usePlaybookName } from '../run/playbook-name.ts';
 import { requestOpen } from '../run/transcript.ts';
 import { type Attempt, AttemptsTable, type AttemptsView } from './AttemptsTable.tsx';
 import { ComparisonEvidenceBasis } from './ComparisonEvidenceBasis.tsx';
@@ -61,13 +59,12 @@ export interface ComparedRunEvidence {
 
 export interface ComparedRun {
   projection: RunProjection;
-  /** What the run is called here: its conversation and number, or its team. */
   name: string | null;
   request?: string | null;
   /** The final output text; null when the run produced none or its body is gone. */
   output: string | null;
   released?: boolean;
-  definition?: CorralDefinition | null;
+  snapshot?: RunSnapshot | null;
   evidence?: ComparedRunEvidence | undefined;
   bundle?: RunResultBundle | null | undefined;
   model?: string | null | undefined;
@@ -155,7 +152,9 @@ export function RunComparison({
   runs: readonly ComparedRun[];
   view?: ComparisonView;
   onViewChange?: (view: ComparisonView) => void;
-  members?: readonly Pick<Attempt, 'id' | 'runId' | 'model' | 'modelKey' | 'error'>[] | undefined;
+  members?:
+    | readonly Pick<Attempt, 'id' | 'runId' | 'model' | 'modelKey' | 'error' | 'rounds' | 'phase'>[]
+    | undefined;
 }) {
   const ta = useTranslations('Attempts');
   const permissions = useTranslations('Composer.permissionMode');
@@ -170,9 +169,11 @@ export function RunComparison({
   const request = sameValue(requests) ? requests[0] : null;
   const starts = runs.map(startOf);
   const known = starts.filter(Boolean);
-  const definitions = runs.map((run) =>
-    run.definition ? comparisonDefinition(run.definition) : null,
+  const playbookName = usePlaybookName();
+  const playbooks = runs.map((run) =>
+    run.snapshot ? (run.snapshot.playbook ?? 'conversation') : null,
   );
+  const book = runs[0]?.snapshot?.playbook;
   const mode = runs[0]?.projection.permissionMode;
   const differentPermissions = runs.some((run) => run.projection.permissionMode !== mode);
   const shared = [
@@ -180,8 +181,12 @@ export function RunComparison({
       ? `${permissions('fieldLabel')} · ${permissions(mode)}`
       : null,
     sameValue(starts) ? `${ta('shared.start')} ${String(starts[0]).slice(0, 7)}` : null,
-    sameValue(definitions) ? ta('shared.definition') : null,
-    sameValue(runs.map((run) => run.definition?.input ?? null)) ? ta('shared.inputs') : null,
+    sameValue(playbooks)
+      ? book
+        ? `${playbookName(book)} · ${book.hash.slice(0, 8)}`
+        : playbookName(null)
+      : null,
+    sameValue(runs.map((run) => run.snapshot?.input ?? null)) ? ta('shared.inputs') : null,
   ].filter(Boolean);
   const foreign = foreignEnvironments(runs);
   const started: Attempt[] = runs.map((run) => ({
@@ -210,13 +215,15 @@ export function RunComparison({
   }));
   const startedById = new Map(started.map((attempt) => [attempt.runId, attempt]));
   const attempts: Attempt[] = members
-    ? members.flatMap((member) => {
+    ? members.flatMap<Attempt>((member) => {
         if (member.runId) {
           const row = startedById.get(member.runId);
           return row
             ? [
                 {
                   ...row,
+                  phase: member.phase,
+                  rounds: member.rounds,
                   model: row.model ?? member.model,
                   modelKey: member.modelKey ?? row.modelKey,
                 },
@@ -348,7 +355,9 @@ function RunPair({
   const permissions = useTranslations('Composer.permissionMode');
   const tq = useTranslations('CheckQueue');
   const tr = useTranslations('Reasoning');
-  const ta = useTranslations('Advice');
+  const playbookName = usePlaybookName();
+  const playbookLabel = (playbook: PlaybookRef | PlaybookSnapshot | null) =>
+    playbook ? `${playbookName(playbook)} · ${playbook.hash.slice(0, 8)}` : playbookName(null);
   const to = useTranslations('Observation');
   const tStatus = usePresenceWord();
   const format = useFormatter();
@@ -358,23 +367,16 @@ function RunPair({
 
   const rerunOf = (run: ComparedRun) =>
     run.projection.branchedFrom?.artifactVersionId === null ? run.projection.branchedFrom : null;
-  const originOf = (run: ComparedRun) => run.projection.forkedFrom?.runId ?? rerunOf(run)?.runId;
+  const originOf = (run: ComparedRun) => rerunOf(run)?.runId;
   const [left, right] = [a, b];
   const runs = [left, right] as const;
   const [original, next] = originOf(a) === b.projection.runId ? [b, a] : [a, b];
-  const forked = next.projection.forkedFrom?.runId === original.projection.runId;
-  const rerun =
-    !forked && rerunOf(next)?.runId === original.projection.runId ? rerunOf(next) : null;
-  const derived = forked || !!rerun;
-  const shape = forked && next.definition ? forkShape(next.projection, next.definition) : null;
+  const rerun = rerunOf(next)?.runId === original.projection.runId ? rerunOf(next) : null;
+  const derived = !!rerun;
   const differences =
-    !rerun && original.definition && next.definition
-      ? definitionDifferences(original.definition, next.definition)
-      : null;
-  const stepName = (nodeId: string) => agentName(next.definition, nodeId, ta('advisor'));
+    original.snapshot && next.snapshot ? snapshotDifferences(original.snapshot, next.snapshot) : [];
   const nameOf = (run: ComparedRun) => run.name ?? t('unnamedRun');
-  const lineage = (run: ComparedRun) =>
-    t(run === original ? 'role.original' : forked ? 'role.fork' : 'role.again');
+  const lineage = (run: ComparedRun) => t(run === original ? 'role.original' : 'role.again');
   const tagOf = (run: ComparedRun) => (derived ? `${lineage(run)} · ${nameOf(run)}` : nameOf(run));
   const sharedRequest =
     !requestShown && left.request && left.request === right.request ? left.request : null;
@@ -464,38 +466,6 @@ function RunPair({
         <h3 id={evidenceId} className="sr-only">
           {t('evidence')}
         </h3>
-        {shape ? (
-          <div data-part="split" className={`${ROW} border-t-0 pt-0`}>
-            <div className={LABEL}>{t('split')}</div>
-            <div className="flex min-w-0 flex-col gap-2 md:col-span-2">
-              <p
-                className="flex flex-wrap items-center gap-x-2 gap-y-1 text-title"
-                style={{ fontVariationSettings: fontWeights.semibold }}
-              >
-                <GitBranch aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-                {t('forkedAt', { step: stepName(shape.at) })}
-                {shape.filesFromThen ? <Badge>{t('filesFromThen')}</Badge> : null}
-              </p>
-              {shape.carried.length || shape.after.length ? (
-                <dl className="flex flex-wrap gap-x-8 gap-y-1 text-body">
-                  {(
-                    [
-                      ['carried', shape.carried],
-                      ['after', shape.after],
-                    ] as const
-                  ).map(([key, steps]) =>
-                    steps.length ? (
-                      <div key={key} className="flex min-w-0 flex-col">
-                        <dt className={LABEL}>{t(key)}</dt>
-                        <dd className="break-words">{steps.map(stepName).join(' · ')}</dd>
-                      </div>
-                    ) : null,
-                  )}
-                </dl>
-              ) : null}
-            </div>
-          </div>
-        ) : null}
         {rerun ? (
           <div data-part="split" className={`${ROW} border-t-0 pt-0`}>
             <div className={LABEL}>{t('split')}</div>
@@ -509,65 +479,64 @@ function RunPair({
             </p>
           </div>
         ) : null}
-        {differences && (differences.roles.length || differences.other) ? (
-          <div data-part="definition" className={ROW}>
-            <div className={LABEL}>{t('definitionChanged')}</div>
+        {differences.length ? (
+          <div data-part="snapshot" className={ROW}>
+            <div className={LABEL}>{t('settingsChanged')}</div>
             <ul className="flex min-w-0 flex-col gap-1 text-body md:col-span-2">
-              {differences.roles.map((difference) => (
-                <Fragment key={difference.roleId}>
-                  {difference.instructions ? (
-                    <li>
+              {differences.map((difference) => {
+                const { field, before, after } = difference;
+                if (field === 'other')
+                  return (
+                    <li key={field} className="text-muted-foreground">
+                      {t('settingsOther')}
+                    </li>
+                  );
+                const label = t(`field.${field}`);
+                if (field === 'instructions' || field === 'prompt' || field === 'criteria') {
+                  return (
+                    <li key={field}>
                       <Accordion className="-mx-3 w-[calc(100%+1.5rem)]">
-                        <AccordionItem value={difference.roleId} highlight="trigger">
-                          <AccordionTrigger>
-                            {t('roleField', {
-                              role: difference.role,
-                              field: t('field.instructions'),
-                            })}
-                          </AccordionTrigger>
+                        <AccordionItem value={field} highlight="trigger">
+                          <AccordionTrigger>{label}</AccordionTrigger>
                           <AccordionContent>
-                            <DiffBlock {...difference.instructions} />
+                            <DiffBlock
+                              before={typeof before === 'string' ? before : before.join('\n')}
+                              after={typeof after === 'string' ? after : after.join('\n')}
+                            />
                           </AccordionContent>
                         </AccordionItem>
                       </Accordion>
                     </li>
-                  ) : null}
-                  {difference.model ? (
-                    <li>
-                      {t('fromTo', {
-                        role: difference.role,
-                        field: t('field.model'),
-                        ...difference.model,
-                      })}
-                    </li>
-                  ) : null}
-                  {difference.reasoning ? (
-                    <li>
-                      {t('fromTo', {
-                        role: difference.role,
-                        field: t('field.reasoning'),
-                        before: policy(difference.reasoning.before),
-                        after: policy(difference.reasoning.after),
-                      })}
-                    </li>
-                  ) : null}
-                </Fragment>
-              ))}
-              {differences.other ? (
-                <li className="text-muted-foreground">{t('definitionOther')}</li>
-              ) : null}
+                  );
+                }
+                const [from, to] =
+                  field === 'playbook'
+                    ? [playbookLabel(before), playbookLabel(after)]
+                    : field === 'reasoning'
+                      ? [policy(before), policy(after)]
+                      : [before, after].map((value) => {
+                          if (typeof value === 'boolean') return t(value ? 'enabled' : 'disabled');
+                          if (Array.isArray(value)) return value.join(', ') || t('unset');
+                          return value ?? t('unset');
+                        });
+                return (
+                  <li key={field} className="break-words">
+                    {t('fromTo', { field: label, before: String(from), after: String(to) })}
+                  </li>
+                );
+              })}
             </ul>
           </div>
         ) : null}
         {sharedRequest ? (
-          <div data-part="request" className={shape ? ROW : `${ROW} border-t-0 pt-0`}>
+          <div data-part="request" className={rerun ? ROW : `${ROW} border-t-0 pt-0`}>
             <div className={LABEL}>{t('request')}</div>
             <p className="line-clamp-3 whitespace-pre-line break-words text-body md:col-span-2">
               {sharedRequest}
             </p>
           </div>
         ) : null}
-        <div className={shape || sharedRequest ? ROW : `${ROW} border-t-0 pt-0`}>
+        <div className={rerun || sharedRequest ? ROW : `${ROW} border-t-0 pt-0`}>
           <div className="max-md:hidden" />
           {runs.map((run) => (
             <div
@@ -842,7 +811,7 @@ function RunPair({
                             {Object.values(run.projection.modelCalls).map((call) => (
                               <li key={call.modelCallId}>
                                 <span>
-                                  {run.projection.executions[call.executionId]?.nodeId} ·{' '}
+                                  {run.projection.executions[call.executionId]?.name} ·{' '}
                                   {call.modelCallId}{' '}
                                 </span>
                                 <ReasoningSummary

@@ -4,7 +4,6 @@ import {
   createDesktopPreviewChannel,
   createLiveModels,
   defaultLocalIntelligence,
-  isCrewFlow,
   ketchWebSearch,
   loadFff,
   startCorralServer,
@@ -192,17 +191,16 @@ process.on('message', (message) => {
         .listRuns()
         .filter((r) => !['succeeded', 'failed', 'cancelled', 'interrupted'].includes(r.status))
         .map((r) => {
-          const definition = server.coordinator.getRunSnapshot(r.runId)?.definition;
+          const snapshot = server.coordinator.getRunSnapshot(r.runId);
           return {
             runId: r.runId,
             sessionId: r.sessionId,
             status: r.status,
-            title: [...(definition?.input.brief ?? '')]
+            title: [...(snapshot?.input.brief ?? '')]
               .map((char) => (char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127 ? ' ' : char))
               .join('')
               .slice(0, 80),
             controlRevision: server.coordinator.getSnapshot(r.runId).projection.controlRevision,
-            crew: definition ? isCrewFlow(definition) : true,
           };
         }) ?? [];
     send({ type: 'status', id: message.id, active: runs.length, runs });

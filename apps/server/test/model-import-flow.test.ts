@@ -88,7 +88,9 @@ describe('import through the authenticated model settings API', () => {
     expect(JSON.stringify(saved.body)).not.toContain(secret);
     const config = await request('/model-config');
     expect(config.body.modelProfiles).toEqual(saved.body.modelProfiles);
-    expect(readFileSync(join(workspace, '.corral', 'config.json'), 'utf8')).not.toContain(secret);
+    expect(readFileSync(join(workspace, '.corral-state', 'config.json'), 'utf8')).not.toContain(
+      secret,
+    );
     const credentials = JSON.parse(readFileSync(join(configDir, 'credentials.json'), 'utf8'));
     const provider = preview.body.candidates[0].provider;
     expect(credentials.credentials[provider]).toMatchObject({
@@ -160,7 +162,7 @@ describe('stale configuration and untrusted metadata', () => {
         })
       ).status,
     ).toBe(200);
-    const before = readFileSync(join(workspace, '.corral', 'config.json'), 'utf8');
+    const before = readFileSync(join(workspace, '.corral-state', 'config.json'), 'utf8');
     expect(
       (
         await request('/model-imports/commit', {
@@ -170,7 +172,7 @@ describe('stale configuration and untrusted metadata', () => {
         })
       ).status,
     ).toBe(409);
-    expect(readFileSync(join(workspace, '.corral', 'config.json'), 'utf8')).toBe(before);
+    expect(readFileSync(join(workspace, '.corral-state', 'config.json'), 'utf8')).toBe(before);
     writeFileSync(
       path,
       JSON.stringify({ model: 'claude-unknown', env: { ANTHROPIC_AUTH_TOKEN: 'never-copy' } }),

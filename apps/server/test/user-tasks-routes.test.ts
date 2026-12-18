@@ -187,7 +187,7 @@ it('a task started over HTTP is previewed through its owned port, then stopped',
     return PreviewCandidateList.parse(JSON.parse(frame.slice(frame.indexOf('data: ') + 6)));
   };
   expect(await snapshot()).toEqual({ candidates: [] });
-  const db = openDatabase(join(root, 'workspace', '.corral', 'corral.db'));
+  const db = openDatabase(join(root, 'workspace', '.corral-state', 'corral.db'));
   try {
     const receipts = new WorkbenchOperations(db, new FakeClock());
     const terminalId = 'terminal_private_id';

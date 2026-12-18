@@ -79,7 +79,7 @@ function model(patch: Partial<ChatWidgetModel> = {}): ChatWidgetModel {
       executionId: 'exec',
       modelCallId: 'call',
       recordedAt: null,
-      roleLabel: null,
+      agentLabel: null,
       modelLabel: null,
       coverage: 'request',
       completeness: 'complete',

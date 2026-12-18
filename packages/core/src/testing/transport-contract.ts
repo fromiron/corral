@@ -1,23 +1,12 @@
-import type {
-  AgentAdapter,
-  CorralDefinition,
-  CreateRunRequest,
-  RunEvent,
-  StartRunRequest,
-  SteerCommand,
-} from '@corral/contracts';
-import { Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import type { AgentAdapter, CreateRunRequest, RunEvent, SteerCommand } from '@corral/contracts';
+import { Gate, ScriptedAgentAdapter } from '@corral/testkit';
 import { describe, expect, it } from 'vitest';
 import type { RunProjection } from '../projection.ts';
 import { type RuntimeTransport, waitForProjection } from '../transport.ts';
 
 export interface TransportHarness {
   transport: RuntimeTransport;
-  /** The start request this runtime accepts; the server starts runs from saved revisions. */
-  startRequest?(
-    definition: CorralDefinition,
-    commandId: string,
-  ): Promise<StartRunRequest | CreateRunRequest>;
+  sessionId?: string;
 }
 
 /**
@@ -30,20 +19,9 @@ export function describeTransportContract(
 ) {
   const settled = (p: RunProjection) => ['succeeded', 'failed', 'cancelled'].includes(p.status);
 
-  async function harness(agents: AgentAdapter): Promise<Required<TransportHarness>> {
+  async function harness(agents: AgentAdapter): Promise<TransportHarness> {
     const made = await make(agents);
-    const h: TransportHarness = 'transport' in made ? made : { transport: made };
-    return {
-      transport: h.transport,
-      startRequest:
-        h.startRequest ??
-        (async (definition, commandId) => ({
-          schemaVersion: '0.1',
-          commandId,
-          definition,
-          mode: 'mock',
-        })),
-    };
+    return 'transport' in made ? made : { transport: made };
   }
 
   async function steeredRun() {
@@ -55,7 +33,14 @@ export function describeTransportContract(
         beforeReply: () => gates[reply++]?.wait() ?? Promise.resolve(),
       }),
     );
-    const start = await h.startRequest(linearCorral(['writer'], 'contract'), 'cmd_contract_start');
+    const start: CreateRunRequest = {
+      schemaVersion: '0.1',
+      commandId: 'cmd_contract_start',
+      mode: 'mock',
+      ...(h.sessionId ? { sessionId: h.sessionId } : {}),
+      brief: 'Answer the question with evidence.',
+      choice: { modelProfile: 'custom-one' },
+    };
     return { transport: h.transport, gates, start };
   }
 
@@ -67,10 +52,7 @@ export function describeTransportContract(
     payload: { targetExecutionId, text: 'Primary sources only.', delivery: 'next_request' },
   });
 
-  async function firstRequestInFlight(
-    transport: RuntimeTransport,
-    start: StartRunRequest | CreateRunRequest,
-  ) {
+  async function firstRequestInFlight(transport: RuntimeTransport, start: CreateRunRequest) {
     const { runId } = await transport.startRun(start);
     if (!runId) throw new Error('run was not created');
     const projection = await waitForProjection(transport, runId, (p) =>
@@ -142,7 +124,7 @@ export function describeTransportContract(
       expect((await transport.getReceipt(runId, receipt.commandId))?.status).toBe('applied');
     });
 
-    it('lists the run and returns the definition it was started with', async () => {
+    it('lists the run with its original request and model snapshot', async () => {
       const { transport, gates, start } = await steeredRun();
       const { runId } = await firstRequestInFlight(transport, start);
       for (const gate of gates) gate.open();
@@ -150,9 +132,15 @@ export function describeTransportContract(
       expect((await transport.listRuns()).map((r) => [r.runId, r.status])).toEqual([
         [runId, 'succeeded'],
       ]);
-      const definition = await transport.getRunDefinition(runId);
-      expect(definition?.roles.map((r) => r.prompt)).toEqual(['Act as writer.']);
-      expect(await transport.getRunDefinition('run_missing')).toBeNull();
+      const snapshot = await transport.getRunSnapshot(runId);
+      expect(snapshot).toMatchObject({
+        round: 1,
+        input: { brief: start.brief },
+        main: { modelProfile: start.choice.modelProfile },
+      });
+      expect(snapshot?.requestId).toBeTruthy();
+      expect(snapshot).not.toHaveProperty('definition');
+      expect(await transport.getRunSnapshot('run_missing')).toBeNull();
     });
 
     it('a resent command returns the same receipt without a second effect', async () => {

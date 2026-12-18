@@ -1,117 +1,110 @@
-import Ajv2020 from 'ajv/dist/2020.js';
 import { describe, expect, it } from 'vitest';
-import seedSchema from '../../../contracts/corral-definition.schema.json' with { type: 'json' };
 import {
-  CorralDefinition,
-  CorralDefinitionDraft,
-  HarnessOverrides,
-  RoleRunOverrides,
+  AgentConfig,
+  BUILTIN_PLAYBOOKS,
+  DEFAULT_LIMITS,
+  PlaybookSnapshot,
+  StartRunRequest,
+  WorkRequest,
 } from '../src/index.ts';
-import { generateJsonSchemas } from '../src/json-schema.ts';
-import { manyNodeDefinition } from './fixtures/many-nodes.ts';
-import minimal from './fixtures/minimal.corral.json' with { type: 'json' };
 
-const seed = new Ajv2020({ allErrors: true, strict: false }).compile(seedSchema);
+const choice = { modelProfile: 'custom-one' };
+const options = { choice, mode: 'mock' };
+const main = {
+  ...choice,
+  name: 'Assistant',
+  prompt: 'Check the failing behavior',
+  allowedWorkTools: ['read_file'],
+  allowedCollaborationTools: ['ask_user'],
+  outputContract: 'text',
+};
+const request = {
+  schemaVersion: '0.1',
+  commandId: 'start_1',
+  mode: 'mock',
+  options,
+  input: { brief: 'Check login', criteria: ['Re-login works after signing out'] },
+  main,
+  limits: DEFAULT_LIMITS,
+};
 
-type Json = Record<string, unknown>;
-const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
-function mutate(base: Json, change: (doc: Json & { [k: string]: any }) => void): Json {
-  const doc = clone(base) as Json & { [k: string]: any };
-  change(doc);
-  return doc;
-}
-
-// The seed schema predates the team graph model (docs/specs/features/canvas.md): it is checked
-// only against the fixtures it shares with the current schema.
-const valid: [string, unknown][] = [['minimal Agent→Output', minimal]];
-
-const invalid: [string, Json][] = [
-  ['unknown node type', mutate(minimal, (d) => (d.nodes[0].type = 'shell'))],
-  ['canvas coordinates inside the definition', mutate(minimal, (d) => (d.nodes[0].x = 120))],
-  ['delegation depth 0', mutate(minimal, (d) => (d.limits.maxDelegationDepth = 0))],
-  ['role without prompt', mutate(minimal, (d) => delete d.roles[0].prompt)],
-  ['identifier starting with a digit', mutate(minimal, (d) => (d.entryNodeId = '1writer'))],
-  ['unsupported schema version', mutate(minimal, (d) => (d.schemaVersion = '0.2'))],
-  ['output without input binding', mutate(minimal, (d) => (d.nodes[1].inputBindings = []))],
-  ['unknown top-level field', mutate(minimal, (d) => (d.layout = {}))],
-  ['shell as a work tool', mutate(minimal, (d) => d.roles[0].allowedWorkTools.push('shell'))],
-];
-
-describe('CorralDefinition schema parity with the seed JSON Schema', () => {
-  it.each(valid)('accepts %s in both', (_name, doc) => {
-    expect(seed(doc)).toBe(true);
-    expect(CorralDefinition.safeParse(doc).success).toBe(true);
-  });
-
-  it.each(invalid)('rejects %s in both', (_name, doc) => {
-    expect(seed(doc)).toBe(false);
-    expect(CorralDefinition.safeParse(doc).success).toBe(false);
-  });
-});
-
-describe('CorralDefinition', () => {
-  it('accepts more than 64 connected nodes with unique roles in current schemas', () => {
-    const definition = manyNodeDefinition();
-    expect(definition.nodes).toHaveLength(66);
-    expect(definition.roles).toHaveLength(65);
-    expect(definition.controlEdges).toHaveLength(65);
-    expect(CorralDefinition.safeParse(definition).success).toBe(true);
-    expect(CorralDefinitionDraft.safeParse(definition).success).toBe(true);
-    const current = new Ajv2020({ allErrors: true, strict: false }).compile(
-      generateJsonSchemas()['corral-definition.schema.json'],
-    );
-    expect(current(definition)).toBe(true);
-  });
-
-  it('keeps item content and execution limits when a definition has many nodes', () => {
-    const definition = manyNodeDefinition();
-    const role = definition.roles[0];
-    if (!role) throw new Error('Missing fixture role.');
-    const cases = [
-      { ...definition, roles: [{ ...role, prompt: '' }, ...definition.roles.slice(1)] },
-      { ...definition, limits: { ...definition.limits, maxDelegationDepth: 0 } },
-    ];
-    for (const candidate of cases) {
-      expect(CorralDefinition.safeParse(candidate).success).toBe(false);
-      expect(CorralDefinitionDraft.safeParse(candidate).success).toBe(false);
+describe('prepared execution', () => {
+  it('requires one configured main agent and keeps the installation limits', () => {
+    expect(StartRunRequest.parse(request)).toEqual(request);
+    const reviewed = {
+      ...request,
+      advisor: { ...main, allowedCollaborationTools: ['advise'] },
+      advisorReview: { interval: 1, maxRequestsPerReview: 2 },
+    };
+    expect(StartRunRequest.parse(reviewed)).toEqual(reviewed);
+    expect(
+      StartRunRequest.safeParse({
+        ...reviewed,
+        advisorReview: { interval: 1, maxRequestsPerReview: 65 },
+      }).success,
+    ).toBe(false);
+    for (const change of [
+      { main: undefined },
+      { main: { ...main, prompt: '' } },
+      { main: { ...main, allowedWorkTools: ['shell'] } },
+      { limits: { ...DEFAULT_LIMITS, maxDelegationDepth: 0 } },
+      { limits: { ...DEFAULT_LIMITS, maxQuestions: 7 } },
+      { input: { ...request.input, criteria: [] } },
+      { schemaVersion: 'other' },
+      { rawCommand: 'do something' },
+    ]) {
+      expect(StartRunRequest.safeParse({ ...request, ...change }).success).toBe(false);
     }
   });
 
-  it('accepts settings for every authored role without weakening each setting', () => {
-    const roles = manyNodeDefinition().roles;
-    const harness = Object.fromEntries(
-      roles.map((role) => [role.id, { profileId: 'local', revision: 1 }]),
-    );
-    const models = Object.fromEntries(roles.map((role) => [role.id, { modelProfile: 'model-a' }]));
-    expect(HarnessOverrides.safeParse(harness).success).toBe(true);
-    expect(RoleRunOverrides.safeParse(models).success).toBe(true);
-    expect(
-      HarnessOverrides.safeParse({ ...harness, role_0: { profileId: 'local', revision: 0 } })
-        .success,
-    ).toBe(false);
-    expect(RoleRunOverrides.safeParse({ ...models, role_0: {} }).success).toBe(false);
+  it('binds exact MCP tools to their server and skills to a package version', () => {
+    const skill = { entry: 'skills/login/SKILL.md', resourceHash: 'a'.repeat(64) };
+    const tool = { serverId: 'docs', name: 'mcp__docs__lookup' };
+    const configured = { ...main, skills: [skill], mcpTools: [tool] };
+    expect(AgentConfig.parse(configured)).toEqual(configured);
+    for (const invalid of [
+      { skills: [{ ...skill, resourceHash: 'latest' }] },
+      { skills: [{ ...skill, entry: '../other/SKILL.md' }] },
+      { mcpTools: [{ ...tool, serverId: 'other' }] },
+      { mcpTools: [{ ...tool, name: 'run_command' }] },
+    ]) {
+      expect(AgentConfig.safeParse({ ...configured, ...invalid }).success).toBe(false);
+    }
   });
+});
 
-  it('keeps a role description of 1–2,000 characters and reads a role without one as before', () => {
-    const described = (description: string) =>
-      mutate(minimal, (d) => (d.roles[0].description = description));
-    const text = 'Writes a short answer. Use it when the brief needs one paragraph.';
-    expect(CorralDefinition.parse(described(text)).roles[0]?.description).toBe(text);
-    expect(CorralDefinitionDraft.parse(described(text)).roles[0]?.description).toBe(text);
-    expect(CorralDefinition.parse(minimal).roles[0]).not.toHaveProperty('description');
-    expect(CorralDefinition.safeParse(described('x'.repeat(2000))).success).toBe(true);
-    for (const wrong of ['', 'x'.repeat(2001)])
-      expect(CorralDefinition.safeParse(described(wrong)).success).toBe(false);
-    const current = new Ajv2020({ allErrors: true, strict: false }).compile(
-      generateJsonSchemas()['corral-definition.schema.json'],
+it('pins playbook identity and the active round on a stored work request', () => {
+  const content = BUILTIN_PLAYBOOKS.find((entry) => entry.id === 'investigate');
+  if (!content) throw new Error('Missing investigation playbook');
+  const ref = { scope: 'builtin', id: content.id, hash: 'b'.repeat(64) };
+  const playbook = { ...ref, content };
+  const work = {
+    requestId: 'work_1',
+    revision: 1,
+    commandId: request.commandId,
+    input: request.input,
+    options: { ...options, playbook: { kind: 'saved', ref } },
+    playbook,
+    round: 1,
+    runIds: ['run_1'],
+    currentRunId: 'run_1',
+    phase: 'working',
+    paused: false,
+    maxContinuations: 0,
+    remainingContinuations: 0,
+  };
+  expect(WorkRequest.parse(work)).toEqual(work);
+  expect(PlaybookSnapshot.safeParse({ ...playbook, id: 'other' }).success).toBe(false);
+  for (const change of [
+    { round: 0 },
+    { round: 2 },
+    { runIds: [] },
+    { currentRunId: 'run_other' },
+    { remainingContinuations: 1 },
+    { options: { ...options, playbook: { kind: 'saved', ref: { ...ref, hash: 'f'.repeat(64) } } } },
+  ]) {
+    expect(WorkRequest.safeParse({ ...work, ...change }).success, JSON.stringify(change)).toBe(
+      false,
     );
-    expect(current(described(text))).toBe(true);
-    expect(current(described(''))).toBe(false);
-  });
-
-  it('rejects canvas coordinates mixed into the execution definition', () => {
-    const result = CorralDefinition.safeParse(invalid[1]?.[1]);
-    expect(result.success).toBe(false);
-    expect(result.error?.issues.map((issue) => issue.path.join('.'))).toContain('nodes.0');
-  });
+  }
 });

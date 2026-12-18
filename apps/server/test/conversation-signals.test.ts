@@ -3,11 +3,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WorkspacesApi } from '@corral/client';
-import { MIGRATIONS, openDatabase } from '@corral/storage-sqlite';
+import { openDatabase } from '@corral/storage-sqlite';
 import {
   FakeClock,
   Gate,
-  linearCorral,
+  runRequest,
   ScriptedAgentAdapter,
   SequentialIdFactory,
   simulatedReply,
@@ -34,7 +34,17 @@ async function fixture(
     new ScriptedAgentAdapter({
       turns: 1,
       collaborate: false,
-      script: async (input) => {
+      script: async (input, host) => {
+        if (input.inputs.some((i) => i.text.startsWith('wait for person'))) {
+          await host.invokeTool({
+            name: 'ask_user',
+            args: {
+              key: 'decision',
+              questions: [{ id: 'confirm', kind: 'text', prompt: 'May I continue?' }],
+            },
+          });
+          return { outcome: 'cancelled' };
+        }
         if (input.inputs.some((i) => i.text.startsWith('failure')))
           return { outcome: 'failed', error: secretBody };
         return null;
@@ -87,28 +97,20 @@ async function fixture(
   };
   const session = async (title: string): Promise<string> =>
     (await ok('/sessions', 'POST', { projectId: 'default', title })).session.sessionId;
-  const run = async (sessionId: string, request: string, wait: true | 'approval' = true) => {
-    const definition = linearCorral(['writer']);
-    definition.input.brief = request + ' ' + secretBody;
-    if (wait === 'approval') {
-      const output = definition.nodes.at(-1);
-      assert(output?.type === 'output');
-      output.requireApproval = true;
-    }
-    const result = await server.coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId: 'cmd_' + ids.next('event'),
-      mode: 'mock',
-      sessionId,
-      definition,
-    });
-    assert(result.runId);
+  const run = async (sessionId: string, request: string, wait: true | 'decision' = true) => {
+    const result = server.coordinator.startRun(
+      runRequest({
+        commandId: 'cmd_' + ids.next('event'),
+        sessionId,
+        input: { brief: request + ' ' + secretBody, criteria: ['Answer the request.'] },
+      }),
+    );
+    assert(result.runId, result.receipt.error?.message);
     const runId = result.runId;
     await vi.waitFor(
       () => {
         const p = server.coordinator.getSnapshot(runId).projection;
-        if (wait === 'approval')
-          expect(Object.values(p.approvals).some((a) => a.status === 'pending')).toBe(true);
+        if (wait === 'decision') expect(p.status).toBe('awaiting_user');
         else expect(['succeeded', 'failed']).toContain(p.status);
       },
       { timeout: 10000 },
@@ -137,21 +139,9 @@ async function fixture(
       return server;
     },
     client,
-    database: join(root, '.corral', 'corral.db'),
-    async reopen(replay = false) {
+    database: join(root, '.corral-state', 'corral.db'),
+    async reopen() {
       await server.close();
-      if (replay) {
-        const db = openDatabase(join(root, '.corral', 'corral.db'));
-        try {
-          const version = MIGRATIONS.findIndex(
-            (step) => step.name === '0081_conversation_read_signals',
-          );
-          assert(version > 0);
-          db.pragma('user_version=' + version);
-        } finally {
-          db.close();
-        }
-      }
       server = await boot();
       access = await login();
     },
@@ -241,7 +231,7 @@ it('keeps a first unseen finish across restart and background reads, and acknowl
   expect(await s.read(a)).toMatchObject({ unread: true, latestRunId: next, seenRunId: runA });
   await s.opened(a, next);
   await s.opened(a, runA);
-  await s.reopen(true);
+  await s.reopen();
   expect(await s.read(a)).toMatchObject({ unread: false, seenRunId: next });
 });
 
@@ -316,11 +306,11 @@ it.each(['success', 'invalid report', 'failed analysis', 'stop', 'refused', 'bud
         script: async () =>
           scenario === 'failed analysis' ? { outcome: 'failed', error: 'offline' } : null,
         beforeReply: async (_turn, input) => {
-          if (input.role.prompt.includes('NO_CHANGE') && input.role.name === 'First')
+          if (input.agent.prompt.includes('NO_CHANGE') && input.agent.name === 'First')
             await gate.wait();
         },
         reply: (turn, input) =>
-          scenario === 'invalid report' && input.role.name === 'Secretary'
+          scenario === 'invalid report' && input.agent.name === 'Secretary'
             ? 'unreadable'
             : simulatedReply(turn, input),
       }),
@@ -449,11 +439,11 @@ it('keeps a later collaborative failure unread when the last participant in the 
       collaborate: false,
       appendNotes: false,
       script: async (input) => {
-        if (!input.role.prompt.includes('Analyze independently')) {
+        if (!input.agent.prompt.includes('Analyze independently')) {
           await normal.wait();
           return null;
         }
-        await participants.get(input.role.name.toLowerCase())!.wait();
+        await participants.get(input.agent.name.toLowerCase())!.wait();
         return { outcome: 'failed', error: 'offline' };
       },
     }),
@@ -533,7 +523,7 @@ it('gives web and desktop one private fact per success or failure and suppresses
   expect((await s.ok(feed)).facts).toEqual([]);
   const inbox = await s.ok('/projects/default/inbox');
   expect(inbox.some((i: { runId: string }) => [success, failed].includes(i.runId))).toBe(false);
-  await s.reopen(true);
+  await s.reopen();
   expect(await s.ok(path)).toEqual(active);
 });
 
@@ -629,10 +619,10 @@ it('accepts only a single inApp=1 on the completion feed', async () => {
   }
 });
 
-it('keeps a waiting approval in needs-you while completion notifications are off and excludes cancellation from unread and notification facts', async () => {
+it('keeps a pending user decision in needs-you while completion notifications are off and excludes cancellation from unread and notification facts', async () => {
   const s = await fixture(),
     id = await s.session('Waiting');
-  const run = await s.run(id, 'wait for person', 'approval');
+  const run = await s.run(id, 'wait for person', 'decision');
   expect(await s.ok('/projects/default/inbox')).toEqual(
     expect.arrayContaining([
       expect.objectContaining({ kind: 'decision', sessionId: id, runId: run }),
@@ -725,37 +715,33 @@ it('marks the selected completion unread across restart and keeps the previous v
   expect(await s.opened(id, last)).toMatchObject({ unread: false });
 });
 
-it.each(['pin', 'legacy'])(
-  'keeps %s resurfacing across restart, navigation, search, project reads and unpin',
-  async (mode) => {
-    const s = await fixture();
-    const id = await s.session('Resurface');
-    const path = '/sessions/' + id;
-    const db = openDatabase(s.database);
-    const at = s.clock.nowIso();
-    try {
-      db.prepare(
-        "INSERT INTO review_decisions (id,session_id,from_tree,to_tree,decision,note,created_at) VALUES ('first',?,'from','to','approved','',?)",
-      ).run(id, at);
-      const before = await s.ok(path);
-      expect(before.triage).toMatchObject({ settled: true, reason: 'proof_approved' });
-      s.clock.advance(1000);
-      if (mode === 'legacy') db.prepare('UPDATE work_sessions SET pinned=1 WHERE id=?').run(id);
-      else await s.ok(path, 'PATCH', { pinned: true, expectedRevision: before.revision });
-    } finally {
-      db.close();
-    }
-    await s.reopen();
-    const triage = { settled: false, reason: 'proof_approved', settledAt: at };
-    const pinned = { sessionId: id, pinned: true, triage };
-    expect(await s.ok('/sessions?view=navigation')).toMatchObject([pinned]);
-    expect((await s.client().searchSessions({ query: 'Resurface' })).hits).toMatchObject([
-      { sessionId: id, triage },
-    ]);
-    expect(await s.ok('/sessions?projectId=default')).toMatchObject([pinned]);
-    const current = await s.ok(path);
-    expect(current).toMatchObject(pinned);
-    await s.ok(path, 'PATCH', { pinned: false, expectedRevision: current.revision });
-    expect(await s.ok(path)).toMatchObject({ pinned: false, triage });
-  },
-);
+it('keeps pin resurfacing across restart, navigation, search, project reads and unpin', async () => {
+  const s = await fixture();
+  const id = await s.session('Resurface');
+  const path = '/sessions/' + id;
+  const db = openDatabase(s.database);
+  const at = s.clock.nowIso();
+  try {
+    db.prepare(
+      "INSERT INTO review_decisions (id,session_id,from_tree,to_tree,decision,note,created_at) VALUES ('first',?,'from','to','approved','',?)",
+    ).run(id, at);
+    const before = await s.ok(path);
+    expect(before.triage).toMatchObject({ settled: true, reason: 'proof_approved' });
+    s.clock.advance(1000);
+    await s.ok(path, 'PATCH', { pinned: true, expectedRevision: before.revision });
+  } finally {
+    db.close();
+  }
+  await s.reopen();
+  const triage = { settled: false, reason: 'proof_approved', settledAt: at };
+  const pinned = { sessionId: id, pinned: true, triage };
+  expect(await s.ok('/sessions?view=navigation')).toMatchObject([pinned]);
+  expect((await s.client().searchSessions({ query: 'Resurface' })).hits).toMatchObject([
+    { sessionId: id, triage },
+  ]);
+  expect(await s.ok('/sessions?projectId=default')).toMatchObject([pinned]);
+  const current = await s.ok(path);
+  expect(current).toMatchObject(pinned);
+  await s.ok(path, 'PATCH', { pinned: false, expectedRevision: current.revision });
+  expect(await s.ok(path)).toMatchObject({ pinned: false, triage });
+});

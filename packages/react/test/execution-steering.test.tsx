@@ -170,7 +170,7 @@ describe('ExecutionSteering', () => {
         ...state.projection,
         executions: {
           ...state.projection.executions,
-          exec_writer: { ...writer, status: 'waiting_message', advisor: true },
+          exec_writer: { ...writer, status: 'waiting_message', purpose: 'advisor' },
         },
       },
     });

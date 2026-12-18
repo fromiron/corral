@@ -7,7 +7,7 @@ import {
   type StoredConversationTurn,
 } from '@corral/core';
 import type { RunSessionStore } from '@corral/react';
-import { linearCorral } from '@corral/testkit';
+import { runSnapshot } from '@corral/testkit';
 import { act, type ComponentProps, type ReactNode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -112,13 +112,14 @@ afterEach(() => {
 
 const execution = (executionId: string, patch: Partial<ExecutionView> = {}): ExecutionView => ({
   executionId,
-  nodeId: 'writer',
+  purpose: 'main',
+  name: 'writer',
   taskId: `task_${executionId}`,
   attemptNo: 1,
   parentExecutionId: null,
   previousExecutionId: null,
   depth: 0,
-  iterationId: null,
+
   modelProfile: 'model-a',
   configRevision: 0,
   criteriaVersionId: null,
@@ -172,7 +173,7 @@ function answered(projection: RunProjection): RunProjection {
         inputArtifactVersionIds: [],
       },
     },
-    output: { nodeId: 'output', artifactVersionIds: ['answer'] },
+    output: { artifactVersionIds: ['answer'] },
   };
 }
 
@@ -181,7 +182,7 @@ function failed(projection: RunProjection): RunProjection {
     ...projection,
     status: 'failed',
     // The answering role (node `writer`) failed: what the head already says.
-    statusReason: 'execution_failed: writer',
+    statusReason: 'execution_failed: main',
     endedAt: '2026-11-13T00:00:09.000Z',
     executions: {
       lead: execution('lead', { status: 'failed', error: 'the model request failed: RATE_LIMIT' }),
@@ -198,7 +199,7 @@ async function show(
 ) {
   fixture.store = sessionStore({
     runId: RUN,
-    definition: linearCorral(['writer']),
+    snapshot: runSnapshot(),
     projection,
     artifactTexts: { answer: 'The answer body' },
   });
@@ -359,7 +360,11 @@ it.each([
   'a team turn whose answering role failed ends its body with that failure, %s next steps',
   async (_name, endActions) => {
     const projection = failed(running());
-    projection.executions.helper = execution('helper', { nodeId: 'reviewer', status: 'succeeded' });
+    projection.executions.helper = execution('helper', {
+      purpose: 'inspect',
+      name: 'reviewer',
+      status: 'succeeded',
+    });
     projection.executionOrder = ['lead', 'helper'];
     const f = await show(projection, endActions);
     const end = f.container.querySelector('[data-testid="turn-end"]');
@@ -485,7 +490,8 @@ function withArtifact(projection: RunProjection, id: string, name: string, execu
   const answer = projection.artifacts.answer;
   if (!answer) throw new Error('no answer');
   projection.executions[executionId] ??= execution(executionId, {
-    nodeId: 'writer',
+    purpose: 'main',
+    name: 'writer',
     status: 'succeeded',
   });
   if (!projection.executionOrder.includes(executionId)) projection.executionOrder.push(executionId);
@@ -499,16 +505,16 @@ function withArtifact(projection: RunProjection, id: string, name: string, execu
   return projection;
 }
 
-/** A recorded review of the answer, which the conversation folds as its own block. */
-function reviewed(projection: RunProjection, id: string) {
-  projection.reviews[id] = {
-    stale: false,
-    newCriteriaVersionId: null,
-    reviewVersionId: id,
-    targetVersionId: 'answer',
-    criteriaVersionId: 'criteria',
-    verdict: 'pass',
-    issues: [],
+function withImage(projection: RunProjection, id: string) {
+  projection.artifacts[id]!.media = {
+    version: 1,
+    kind: 'image',
+    mime: 'image/png',
+    width: 10,
+    height: 10,
+    bytes: 1024,
+    sha256: 'a'.repeat(64),
+    blobRef: 'image_' + id,
   };
   return projection;
 }
@@ -550,7 +556,7 @@ it.each([
     () => ({ ...answered(running()), status: 'cancelled' as const, output: null }),
     'Partial result',
   ],
-  ['final', () => reviewed(answered(running()), 'answer'), 'Result'],
+  ['final', () => withImage(answered(running()), 'answer'), 'Result'],
 ])('one %s result block stands under its kind’s name too', async (_kind, projection, name) => {
   const f = await show(projection());
   const list = f.container.querySelector('ul[aria-labelledby]');
@@ -566,7 +572,7 @@ it('a row whose answer is in its body has no kind name', async () => {
 });
 
 it('a block’s look comes from the row’s data alone, whether or not it was seen working', async () => {
-  const done = reviewed(answered(running()), 'answer');
+  const done = withImage(answered(running()), 'answer');
   const seen = await show({ ...done, status: 'running', endedAt: null });
   await seen.set(done);
   const seenLook = {
@@ -584,18 +590,18 @@ it('a block’s look comes from the row’s data alone, whether or not it was se
 it('a working run’s result blocks keep their place and their line as more arrive', async () => {
   // The first block comes with its kind's name; the second changes only that name's number, so
   // it neither pushes the first block down nor changes its line.
-  const first = reviewed(answered(running()), 'answer');
+  const first = withImage(answered(running()), 'answer');
   const working = { ...first, status: 'running' as const, endedAt: null };
   const f = await show(working);
   const label = () => kindLabel(f.container);
   const before = { label: label(), line: summaries(f.container)[0] };
   expect(before.label?.textContent).toBe('Result');
   expect(before.line).toBe('Answer v1 · writer #1');
-  const more = reviewed(
+  const more = withImage(
     withArtifact(structuredClone(working), 'second', 'Second', 'helper'),
     'second',
   );
-  more.output = { nodeId: 'output', artifactVersionIds: ['answer', 'second'] };
+  more.output = { artifactVersionIds: ['answer', 'second'] };
   await f.set(more);
   expect(label()).toBe(before.label);
   expect(summaries(f.container)[0]).toBe(before.line);
@@ -1200,7 +1206,7 @@ describe('an answer body read that fails while the turn’s record is read', () 
     );
     const own = sessionStore({
       runId: RUN,
-      definition: linearCorral(['writer']),
+      snapshot: runSnapshot(),
       projection,
       artifactTexts: {},
     });
@@ -1263,7 +1269,7 @@ describe('an answer body read that fails while the turn’s record is read', () 
         ...ended.artifacts,
         second: { ...first, artifactVersionId: 'second', version: 2, parentVersionId: 'answer' },
       },
-      output: { nodeId: 'output', artifactVersionIds: ['second'] },
+      output: { artifactVersionIds: ['second'] },
     };
     const failing = vi.fn(async () => {});
     await act(async () =>
@@ -1322,57 +1328,7 @@ it('a process the person opened stays open when its row mounts again', async () 
   expect(toggle(third.container)?.getAttribute('aria-expanded')).toBe('false');
 });
 
-// A review loop that runs out of rounds goes on with its last candidate; the run then ends
-// completed, and its head says why in the state's place (presence.md, composer-flow.md rule 3).
-const round = (no: number, outcome: RunProjection['iterations'][string]['outcome']) => ({
-  iterationId: `round_${no}`,
-  loopNodeId: 'review',
-  parentIterationId: null,
-  no,
-  criteriaVersionId: 'criteria',
-  outcome,
-});
-const loopEnded = (projection: RunProjection, outcome: 'cap_reached' | 'stalled' | 'pass') => ({
-  ...answered(projection),
-  loopIterations: { review: ['round_1', 'round_2'] },
-  iterations: { round_1: round(1, 'revise'), round_2: round(2, outcome) },
-});
-const done = messages.Presence.state.succeeded;
 const detail = messages.Presence.detail;
-
-it.each([
-  ['cap_reached', detail.round_limit],
-  ['stalled', detail.rounds_stalled],
-  ['pass', null],
-] as const)(
-  'a run whose review loop ended by %s says so beside its head state and in the head’s name',
-  async (outcome, beside) => {
-    const first = running();
-    const f = await show(first);
-    const head = part(f.container, 'head');
-    await f.set(loopEnded(first, outcome));
-    expect(part(f.container, 'head')).toBe(head);
-    expect(parts(f.container)).toEqual(['head', 'body', 'tail']);
-    const labels = f.container.querySelectorAll(`[data-presence-label="run:${RUN}"]`);
-    expect(labels).toHaveLength(1);
-    expect(head?.contains(labels[0] ?? null)).toBe(true);
-    // The label holds the state's name alone; the detail stands beside it.
-    expect(labels[0]?.textContent).toBe(done);
-    const said = beside ? `${done} · ${beside}` : done;
-    expect(head?.textContent).toContain(said);
-    if (!beside) expect(head?.textContent).not.toMatch(/Round limit|Rounds stalled/);
-    expect(toggle(f.container)?.getAttribute('aria-label')).toBe(logName('writer', said, '1 step'));
-  },
-);
-
-it('a failed run says nothing of the loop that ran out', async () => {
-  const first = running();
-  const f = await show(first);
-  await f.set({ ...loopEnded(first, 'cap_reached'), ...failed(first), status: 'failed' });
-  expect(part(f.container, 'head')?.textContent).not.toContain(detail.round_limit);
-  expect(toggle(f.container)?.getAttribute('aria-label')).not.toContain(detail.round_limit);
-});
-
 // A role's row names its state once by its execution, with what it waits for beside it.
 it.each([
   ['waiting_children', false, detail.waiting_agents],
@@ -1383,7 +1339,7 @@ it.each([
     const projection = running();
     projection.executions.helper = execution('helper', {
       status,
-      ...(advisor ? { advisor: true as const } : {}),
+      ...(advisor ? { purpose: 'advisor' as const } : {}),
     });
     projection.executionOrder = ['lead', 'helper'];
     const f = await show(projection);
@@ -1401,7 +1357,7 @@ it('a watching advisor has no role row in the run row', async () => {
   const projection = running();
   projection.executions.helper = execution('helper', {
     status: 'waiting_message',
-    advisor: true as const,
+    purpose: 'advisor' as const,
   });
   projection.executionOrder = ['lead', 'helper'];
   const f = await show(projection);
@@ -1427,7 +1383,7 @@ it('the log names the lead’s failure by its execution while the run goes on', 
   projection.executionOrder = ['lead', 'helper'];
   const f = await show(projection);
   await act(async () => toggle(f.container)?.click());
-  const team = f.container.querySelector('[data-testid="team-activity"]');
+  const team = f.container.querySelector('[data-testid="agent-activity"]');
   expect(team).not.toBeNull();
   const label = team?.querySelector('[data-presence-label]');
   expect(label?.getAttribute('data-presence-label')).toBe('execution:lead');
@@ -1438,12 +1394,13 @@ it('the log names the lead’s failure by its execution while the run goes on', 
 const delegated = (
   projection: RunProjection,
   executionId: string,
-  nodeId: string,
+  name: string,
   patch: Partial<ExecutionView> & { label?: string } = {},
 ) => {
   const { label, ...change } = patch;
   projection.executions[executionId] = execution(executionId, {
-    nodeId,
+    purpose: 'inspect',
+    name,
     parentExecutionId: 'lead',
     depth: 1,
     ...change,
@@ -1452,8 +1409,8 @@ const delegated = (
   const taskId = projection.executions[executionId]?.taskId ?? `task_${executionId}`;
   projection.tasks[taskId] = {
     taskId,
-    nodeId,
-    roleId: nodeId,
+    purpose: 'inspect',
+    name,
     contract: 'notes',
     status: 'in_progress',
     activeExecutionId: executionId,
@@ -1472,6 +1429,20 @@ const lineName = (giver: string, receiver: string, task: string | null, state: s
     messages.Turn.delegatedBy.replace('{giver}', giver),
     state,
   ].join(' · ');
+
+it('explains a failed investigation below its task even with the activity log closed', async () => {
+  const projection = running();
+  delegated(projection, 'd1', 'Helper', {
+    label: 'Find sources',
+    status: 'failed',
+    error: 'the model request failed: RATE_LIMIT',
+  });
+  const f = await show(projection);
+  const [line] = delegationLines(f.container);
+  expect(line?.textContent).toContain(messages.Failure.provider.RATE_LIMIT);
+  expect(line?.textContent).toContain(messages.Failure.recovery.RATE_LIMIT);
+  expect(toggle(f.container)?.getAttribute('aria-expanded')).toBe('false');
+});
 
 it('shows a line a delegated task under the head, in order, with the mark, the role and the task name', async () => {
   const projection = running();
@@ -1639,11 +1610,11 @@ it('names who gave the task when the receiving role passed it on', async () => {
 
 it('a run that delegated nothing keeps its row as it was', async () => {
   const projection = running();
-  projection.executions.helper = execution('helper', { nodeId: 'Helper' });
+  projection.executions.helper = execution('helper', { purpose: 'inspect', name: 'Helper' });
   projection.executions.watcher = execution('watcher', {
-    nodeId: 'Watcher',
+    name: 'Watcher',
     parentExecutionId: 'lead',
-    advisor: true as const,
+    purpose: 'advisor' as const,
     status: 'waiting_message',
   });
   projection.executionOrder = ['lead', 'helper', 'watcher'];
@@ -1894,4 +1865,12 @@ it('a tool row shows its kept output where it is, two clicks from the closed log
   expect(details?.textContent).toContain('"bytes": 12');
   expect(row?.textContent).toContain('"bytes": 12');
   expect(row?.textContent).not.toContain('result_edit_notes');
+});
+
+it('explains the request-wide investigation limit when no new investigation starts this round', async () => {
+  const projection = running();
+  projection.lastLimit = { limitKind: 'spawns', used: 2, max: 2, runSeq: 29 };
+  const f = await show(projection);
+  expect(delegationLines(f.container)).toHaveLength(0);
+  expect(f.container.textContent).toContain('This request allows up to 2 investigations.');
 });

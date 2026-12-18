@@ -248,6 +248,7 @@ const ORIGIN_WORDS: Record<PrAttempt['group']['origin'], string> = {
   rerun: 'rerun',
   fork: 'fork',
   goal_round: 'goal round',
+  request_round: 'revision',
   restart_continuation: 'restart continuation',
 };
 const HEAD_REASONS: Record<

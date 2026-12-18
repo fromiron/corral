@@ -152,12 +152,12 @@ it.each(['active', 'uncertain'] as const)(
     });
     const stop = vi.spyOn(PtyRuntime.prototype, 'stop');
     const transport = new HttpSseTransport(options);
-    const result = await transport.startAuto({
+    const result = await transport.startRun({
+      schemaVersion: '0.1',
       commandId: 'owner_refusal',
       sessionId,
       brief: 'Keep this draft',
       choice: { modelProfile: 'model-a' },
-      team: 'none',
       mode: 'mock',
     });
     expect(result.runId).toBeNull();

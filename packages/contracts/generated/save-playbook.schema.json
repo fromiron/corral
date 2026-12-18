@@ -1,0 +1,154 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "sessionId": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+    },
+    "target": {
+      "type": "object",
+      "properties": {
+        "scope": {
+          "type": "string",
+          "enum": [
+            "personal",
+            "project",
+            "repository"
+          ]
+        },
+        "key": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "scope",
+        "key"
+      ],
+      "additionalProperties": false
+    },
+    "expected": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "revision": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fileHash": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          },
+          "required": [
+            "revision",
+            "fileHash"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "content": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "number",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,119}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "pattern": "^[^\\0\\r\\n]*$"
+        },
+        "instructions": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000,
+          "pattern": "^[^\\0]*$"
+        },
+        "skills": {
+          "maxItems": 64,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "resourceHash": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "entry": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500,
+                "pattern": "^(?!\\/)(?![A-Za-z]:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\/\\/)[^\\\\\\p{Cc}]+$"
+              }
+            },
+            "required": [
+              "resourceHash",
+              "entry"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "checkIds": {
+          "maxItems": 64,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+          }
+        },
+        "independentReview": {
+          "type": "boolean"
+        },
+        "userApproval": {
+          "type": "boolean"
+        },
+        "maxContinuations": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 20
+        },
+        "parallelInvestigation": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "name",
+        "instructions",
+        "skills",
+        "checkIds",
+        "independentReview",
+        "userApproval",
+        "parallelInvestigation"
+      ],
+      "additionalProperties": false
+    },
+    "commandId": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+    }
+  },
+  "required": [
+    "target",
+    "expected",
+    "content",
+    "commandId"
+  ],
+  "additionalProperties": false,
+  "$id": "urn:corral:save-playbook:1",
+  "title": "SavePlaybook"
+}

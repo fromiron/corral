@@ -61,7 +61,7 @@ test('independent choices preserve effort and block conflicting saves or unsuppo
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
   expect(saved).toHaveLength(1);
   expect(saved[0]).toMatchObject({
-    auto: { modelProfile: 'model-b', reasoning: { mode: 'fixed', level: 'low' } },
+    choice: { modelProfile: 'model-b', reasoning: { mode: 'fixed', level: 'low' } },
   });
   release();
   await expect(chip).toBeEnabled();

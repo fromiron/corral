@@ -975,8 +975,7 @@ export const TabsClosable = forwardRef<TabsClosableHandle, TabsClosableProps>(
                             data-tab-id={tab.id}
                             data-selected={selected ? '' : undefined}
                             data-dragging={draggingId === tab.id ? '' : undefined}
-                            // Never an HTML5 drag: other drop targets (the team editor's canvas)
-                            // listen for those.
+                            // Other drop targets listen for HTML5 drags.
                             onDragStart={(event: React.DragEvent<HTMLElement>) =>
                               event.preventDefault()
                             }

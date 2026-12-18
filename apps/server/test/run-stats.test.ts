@@ -2,9 +2,9 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HttpSseTransport } from '@corral/client';
-import { emptyProjection, type StoredRun } from '@corral/core';
-import { openDatabase, SqliteCorralRepository, SqliteRunStore } from '@corral/storage-sqlite';
-import { linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import { builtinPlaybooks, emptyProjection, type StoredRun } from '@corral/core';
+import { openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
+import { runSnapshot, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type CorralServer, startCorralServer } from '../src/index.ts';
 
@@ -23,21 +23,23 @@ function tempDir() {
   return dir;
 }
 
-function finishedRun(runId: string, corralId: string, mode: 'mock' | 'live'): StoredRun {
+const book = builtinPlaybooks()[0]!;
+const ref = { scope: book.scope, id: book.id, hash: book.hash };
+function finishedRun(runId: string, mode: 'mock' | 'live'): StoredRun {
   const projection = emptyProjection(runId);
-  projection.corralId = corralId;
+  projection.requestId = 'request_' + mode;
   projection.status = 'succeeded';
   projection.startedAt = '2026-11-08T00:00:00.000Z';
   projection.endedAt = '2026-11-08T00:05:00.000Z';
   projection.executions.exec_1 = {
     executionId: 'exec_1',
-    nodeId: 'writer',
+    name: 'Assistant',
+    purpose: 'main',
     taskId: 'task_1',
     attemptNo: 1,
     parentExecutionId: null,
     previousExecutionId: null,
     depth: 0,
-    iterationId: null,
     modelProfile: 'local',
     configRevision: 0,
     criteriaVersionId: null,
@@ -48,37 +50,53 @@ function finishedRun(runId: string, corralId: string, mode: 'mock' | 'live'): St
     error: 'model error with private details',
   };
   projection.executionOrder.push('exec_1');
-  projection.nodeExecutions.writer = ['exec_1'];
   return {
     runId,
-    snapshot: {
-      permissionMode: 'legacy',
-      permissionModeSource: 'builtin',
-      definition: { ...linearCorral(['writer']), id: corralId },
-      definitionHash: 'hash',
-      source: { corralId, definitionRevision: 1 },
-      criteriaVersionId: 'criteria',
-      mode,
-      models: {},
-      startedAt: '2026-11-08T00:00:00.000Z',
-    },
     projection,
+    snapshot: runSnapshot({
+      requestId: projection.requestId,
+      playbook: book,
+      mode,
+      startedAt: projection.startedAt,
+      input: { brief: 'private details', criteria: ['return findings'] },
+    }),
   };
 }
 
-/** A workspace that already holds one saved team and one live and one mock run of it. */
-async function seededWorkspace() {
+async function seededWorkspace(deleted = false) {
   const workspace = tempDir();
-  mkdirSync(join(workspace, '.corral'), { recursive: true });
-  const db = openDatabase(join(workspace, '.corral', 'corral.db'));
-  const saved = await new SqliteCorralRepository(db, {
-    clock: { nowIso: () => '2026-11-08T00:00:00.000Z', monotonicMs: () => 0 },
-    newCorralId: () => 'corral_stats',
-  }).save({ definition: linearCorral(['writer']), expectedDefinitionRevision: null });
-  if (!saved.ok) throw new Error(saved.message);
+  mkdirSync(join(workspace, '.corral-state'), { recursive: true });
+  const db = openDatabase(join(workspace, '.corral-state', 'corral.db'));
   const runs = new SqliteRunStore(db);
-  runs.insertRun(finishedRun('run_live', 'corral_stats', 'live'));
-  runs.insertRun(finishedRun('run_mock', 'corral_stats', 'mock'));
+  for (const mode of ['mock', 'live'] as const) {
+    const run = finishedRun('run_' + mode, mode);
+    runs.insertRun(run);
+    runs.putWorkRequest({
+      requestId: run.snapshot.requestId,
+      revision: 1,
+      commandId: 'send_' + mode,
+      input: run.snapshot.input,
+      options: {
+        choice: { modelProfile: run.snapshot.main.modelProfile },
+        mode,
+        playbook: { kind: 'saved', ref },
+      },
+      playbook: book,
+      round: 1,
+      runIds: [run.runId],
+      currentRunId: run.runId,
+      phase: 'completed',
+      paused: false,
+      maxContinuations: 0,
+      remainingContinuations: 0,
+    });
+  }
+  if (deleted) {
+    db.prepare(
+      "INSERT INTO projects(id,name,description,revision,created_at,updated_at,deleted_at) VALUES ('deleted','Removed','',1,'2026-11-07','2026-11-09','2026-11-09')",
+    ).run();
+    db.prepare("UPDATE runs SET project_id='deleted' WHERE id='run_live'").run();
+  }
   db.close();
   return workspace;
 }
@@ -101,6 +119,24 @@ async function signedIn(server: CorralServer) {
 }
 
 describe('run stats API', () => {
+  it('omits deleted projects even for a built-in shared across projects', async () => {
+    const server = await startCorralServer({
+      workspace: await seededWorkspace(true),
+      port: 0,
+      agents: new ScriptedAgentAdapter({ turns: 1 }),
+      bootstrapToken: TOKEN,
+      worktreeRoot: join(tempDir(), 'copies'),
+    });
+    servers.push(server);
+    const transport = new HttpSseTransport({ baseUrl: server.url, fetch: await signedIn(server) });
+    expect(await transport.getRunStats(ref)).toEqual({
+      ref,
+      runs: [],
+      partial: false,
+      totalOutputTokens: null,
+    });
+  });
+
   it('serves the finished live runs of a saved revision without bodies', async () => {
     const server = await startCorralServer({
       workspace: await seededWorkspace(),
@@ -112,49 +148,35 @@ describe('run stats API', () => {
     servers.push(server);
     const call = await signedIn(server);
 
-    const response = await call(`${server.url}/api/v1/corrals/corral_stats/revisions/1/stats`);
+    const address = server.url + '/api/v1/playbooks/stats?' + new URLSearchParams(ref);
+    const response = await call(address);
     expect(response.status).toBe(200);
     const text = await response.text();
     expect(text).not.toContain('private details');
     expect(JSON.parse(text)).toEqual({
-      corralId: 'corral_stats',
-      definitionRevision: 1,
+      ref,
       runs: [
         {
+          requestId: 'request_live',
           runId: 'run_live',
-          status: 'succeeded',
+          rounds: 1,
+          status: 'completed',
           startedAt: '2026-11-08T00:00:00.000Z',
           endedAt: '2026-11-08T00:05:00.000Z',
+          outputTokens: null,
+          partial: false,
         },
       ],
-      totalOutputTokens: 0,
-      nodes: {
-        writer: {
-          perRun: [
-            {
-              runId: 'run_live',
-              executions: 1,
-              failures: 1,
-              retries: 0,
-              outputTokens: 0,
-              rounds: 0,
-              capReached: false,
-              branches: {},
-            },
-          ],
-        },
-      },
+      totalOutputTokens: null,
+      partial: false,
     });
 
-    for (const missing of ['corral_missing/revisions/1', 'corral_stats/revisions/99']) {
-      const refused = await call(`${server.url}/api/v1/corrals/${missing}/stats`);
-      expect(refused.status).toBe(404);
-    }
     expect(
-      (await fetch(`${server.url}/api/v1/corrals/corral_stats/revisions/1/stats`)).status,
-    ).toBe(401);
-
+      (await call(server.url + '/api/v1/playbooks/stats?scope=builtin&id=invalid')).status,
+    ).toBe(400);
+    expect((await fetch(address)).status).toBe(401);
     const transport = new HttpSseTransport({ baseUrl: server.url, fetch: call });
-    expect((await transport.getRunStats('corral_stats', 1)).runs).toHaveLength(1);
+    expect((await transport.getRunStats(ref)).runs).toHaveLength(1);
+    expect((await transport.getRunStats({ ...ref, hash: '0'.repeat(64) })).runs).toEqual([]);
   });
 });

@@ -13,22 +13,38 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
-import { BUILTIN_SKILLS, Coordinator, InProcessTransport, waitForProjection } from '@corral/core';
+import {
+  BUILTIN_SKILLS,
+  builtinPlaybooks,
+  Coordinator,
+  DEFAULT_GATES,
+  InProcessTransport,
+  planSessionCreate,
+  waitForProjection,
+} from '@corral/core';
 import { bundledManifest, runtimeTarget } from '@corral/local-intelligence';
 import { startCorralServer } from '@corral/server';
-import { openDatabase, openReadOnlyDatabase, SqliteRunStore } from '@corral/storage-sqlite';
+import { FAKE_PROFILES, fakeOpenAI, fauxAssistantMessage } from '@corral/server/testing';
 import {
-  collaborationCorral,
-  FakeClock,
-  Gate,
-  linearCorral,
-  ScriptedAgentAdapter,
-  SequentialIdFactory,
-} from '@corral/testkit';
+  openDatabase,
+  openReadOnlyDatabase,
+  SqliteCorralRepository,
+  SqliteRunStore,
+} from '@corral/storage-sqlite';
+import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { executeOnce } from '../src/exec.ts';
 import { runCli, watchRun } from '../src/index.ts';
 
+import { requireApproval } from './fixtures/approval.ts';
+
+const choice = { modelProfile: 'model-a' };
+const brief = 'Write a memo.';
+const normalGates = DEFAULT_GATES['model.request'];
+const draft = (fields: Partial<ReturnType<typeof builtinPlaybooks>[number]['content']>) => ({
+  kind: 'draft' as const,
+  content: { ...builtinPlaybooks()[0]!.content, ...fields },
+});
 const directories: string[] = [];
 function workspace() {
   const path = mkdtempSync(join(tmpdir(), 'corral-cli-'));
@@ -42,6 +58,7 @@ function studioFixture(cwd: string) {
   return directory;
 }
 afterEach(() => {
+  DEFAULT_GATES['model.request'] = normalGates;
   for (const path of directories.splice(0)) rmSync(path, { recursive: true, force: true });
 });
 function runtime(beforeReply?: () => Promise<void>) {
@@ -67,7 +84,7 @@ describe('CLI command/query parity', () => {
       agents: new ScriptedAgentAdapter({ turns: 1 }),
       port: 0,
     });
-    const id = readFileSync(join(cwd, '.corral', 'workspace-id'), 'utf8').trim();
+    const id = readFileSync(join(cwd, '.corral-state', 'workspace-id'), 'utf8').trim();
     const first = join(state, 'corral', id, 'server-runtime.json'),
       second = join(alternate, 'corral', id, 'server-runtime.json');
     try {
@@ -93,10 +110,8 @@ describe('CLI command/query parity', () => {
       expect(bound.status).toBe(201);
       expect(existsSync(first)).toBe(false);
       expect(statSync(second).mode & 0o777).toBe(0o600);
-      const file = join(cwd, 'workflow.json');
-      writeFileSync(file, JSON.stringify(linearCorral(['writer'])));
       expect(
-        await runCli(['exec', file, '--demo', '--json'], {
+        await runCli(['exec', '--text', brief, '--demo', '--json'], {
           cwd,
           signal: new AbortController().signal,
           write: () => {},
@@ -121,13 +136,11 @@ describe('CLI command/query parity', () => {
       agents: new ScriptedAgentAdapter({ turns: 1 }),
       port: 0,
     });
-    const id = readFileSync(join(cwd, '.corral', 'workspace-id'), 'utf8').trim();
+    const id = readFileSync(join(cwd, '.corral-state', 'workspace-id'), 'utf8').trim();
     const record = join(state, 'corral', id, 'server-runtime.json');
     const saved = readFileSync(record, 'utf8');
-    const file = join(cwd, 'team.json');
-    writeFileSync(file, JSON.stringify(linearCorral(['writer'])));
     const run = (root: string, link?: string) =>
-      runCli(['exec', file, '--demo', '--json', ...(link ? ['--studio', link] : [])], {
+      runCli(['exec', '--text', brief, '--demo', '--json', ...(link ? ['--studio', link] : [])], {
         cwd: root,
         signal: new AbortController().signal,
         write: (line) => lines.push(line),
@@ -161,10 +174,7 @@ describe('CLI command/query parity', () => {
       const cwd = workspace(),
         state = workspace();
       vi.stubEnv('XDG_RUNTIME_DIR', state);
-      const definition = linearCorral(['writer']);
-      const node = definition.nodes.find((n) => n.type === 'output');
-      if (node?.type === 'output') node.requireApproval = kind === 'approval';
-      if (kind === 'question') definition.roles[0]!.allowedCollaborationTools.push('ask_user');
+      if (kind === 'approval') DEFAULT_GATES['model.request'] = requireApproval;
       const question = {
         key: 'format',
         questions: [{ id: 'format', kind: 'text', prompt: 'Choose a format' }],
@@ -182,17 +192,16 @@ describe('CLI command/query parity', () => {
         agents,
         port: 0,
       });
-      const id = readFileSync(join(cwd, '.corral', 'workspace-id'), 'utf8').trim();
+      const id = readFileSync(join(cwd, '.corral-state', 'workspace-id'), 'utf8').trim();
       const record = join(state, 'corral', id, 'server-runtime.json');
       try {
-        const path = join(cwd, 'team.json');
-        writeFileSync(path, JSON.stringify(definition));
         const child = spawn(
           process.execPath,
           [
             fileURLToPath(new URL('../src/main.ts', import.meta.url)),
             'exec',
-            path,
+            '--text',
+            brief,
             '--demo',
             '--json',
             ...(kind === 'question' ? ['--studio', server.bootstrapUrl] : []),
@@ -276,7 +285,6 @@ describe('CLI command/query parity', () => {
       runCli(
         [
           'exec',
-          'auto',
           '--text',
           text,
           '--demo',
@@ -298,11 +306,7 @@ describe('CLI command/query parity', () => {
   }, 30000);
   it('rejects concurrent startup without corrupting the owner and permits history queries', async () => {
     const cwd = workspace();
-    const definition = linearCorral(['writer']);
-    const outputNode = definition.nodes.find((node) => node.type === 'output');
-    if (outputNode?.type === 'output') outputNode.requireApproval = true;
-    const path = join(cwd, 'workflow.json');
-    writeFileSync(path, JSON.stringify(definition));
+    DEFAULT_GATES['model.request'] = requireApproval;
     const staticDir = studioFixture(cwd);
     const owner = await startCorralServer({
       workspace: cwd,
@@ -313,12 +317,13 @@ describe('CLI command/query parity', () => {
     const { runId } = await transport.startRun({
       schemaVersion: '0.1',
       commandId: 'cli_owner',
-      definition,
+      brief,
+      choice,
       mode: 'mock',
     });
     if (!runId) throw new Error('expected run');
     const waiting = await waitForProjection(transport, runId, (p) => p.status === 'awaiting_user');
-    const db = openReadOnlyDatabase(join(cwd, '.corral', 'corral.db'));
+    const db = openReadOnlyDatabase(join(cwd, '.corral-state', 'corral.db'));
     const store = new SqliteRunStore(db);
     const before = store.getRun(runId);
     const events = store.readEvents(runId, 0);
@@ -331,7 +336,16 @@ describe('CLI command/query parity', () => {
     try {
       expect(
         await runCli(
-          ['run', path, '--demo', '--port', new URL(owner.url).port, '--static', staticDir],
+          [
+            'run',
+            '--text',
+            brief,
+            '--demo',
+            '--port',
+            new URL(owner.url).port,
+            '--static',
+            staticDir,
+          ],
           io,
         ),
       ).toBe(1);
@@ -364,22 +378,22 @@ describe('CLI command/query parity', () => {
     }
   }, 45_000);
 
-  it('validates without starting a server and runs mock to terminal', async () => {
+  it('runs a brief in mock mode to terminal and exports its history', async () => {
     const cwd = workspace();
-    const path = join(cwd, 'workflow.json');
-    writeFileSync(path, JSON.stringify(linearCorral(['writer'])));
     const output: string[] = [];
     const io = {
       cwd,
       write: (line: string) => output.push(line),
       signal: new AbortController().signal,
     };
-    expect(await runCli(['validate', path], io)).toBe(0);
     expect(
-      await runCli(['run', path, '--demo', '--port', '0', '--static', studioFixture(cwd)], io),
+      await runCli(
+        ['run', '--text', brief, '--demo', '--port', '0', '--static', studioFixture(cwd)],
+        io,
+      ),
     ).toBe(0);
     expect(output.some((line) => line.includes('succeeded'))).toBe(true);
-    const db = openReadOnlyDatabase(join(cwd, '.corral', 'corral.db'));
+    const db = openReadOnlyDatabase(join(cwd, '.corral-state', 'corral.db'));
     const run = new SqliteRunStore(db).listRuns()[0];
     expect(new SqliteRunStore(db).getRun(run!.runId)?.snapshot).toMatchObject({
       permissionMode: 'auto',
@@ -413,17 +427,13 @@ describe('CLI command/query parity', () => {
     'the executable handles POSIX SIGINT and persists cancellation before exiting',
     async () => {
       const cwd = workspace();
-      const definition = linearCorral(['writer']);
-      const output = definition.nodes.find((node) => node.type === 'output');
-      if (output?.type === 'output') output.requireApproval = true;
-      const path = join(cwd, 'workflow.json');
-      writeFileSync(path, JSON.stringify(definition));
       const child = spawn(
         process.execPath,
         [
-          fileURLToPath(new URL('../src/main.ts', import.meta.url)),
+          fileURLToPath(new URL('./fixtures/approval-entry.ts', import.meta.url)),
           'run',
-          path,
+          '--text',
+          brief,
           '--demo',
           '--watch',
           '--port',
@@ -448,7 +458,7 @@ describe('CLI command/query parity', () => {
       });
       expect(interrupted).toBe(true);
       expect(code).toBe(130);
-      const db = openReadOnlyDatabase(join(cwd, '.corral', 'corral.db'));
+      const db = openReadOnlyDatabase(join(cwd, '.corral-state', 'corral.db'));
       try {
         expect(new SqliteRunStore(db).listRuns().map((run) => run.status)).toEqual(['cancelled']);
       } finally {
@@ -464,7 +474,7 @@ describe('CLI command/query parity', () => {
     writeFileSync(path, '{secret-user-body');
     const output: string[] = [];
     expect(
-      await runCli(['validate', path], {
+      await runCli(['eval', path, '--demo'], {
         cwd,
         write: (line) => output.push(line),
         signal: new AbortController().signal,
@@ -475,14 +485,13 @@ describe('CLI command/query parity', () => {
   });
 
   it('terminal approval resolves the same approvalId without automatic approval', async () => {
+    DEFAULT_GATES['model.request'] = requireApproval;
     const transport = runtime();
-    const definition = linearCorral(['writer']);
-    const output = definition.nodes.find((n) => n.type === 'output');
-    if (output?.type === 'output') output.requireApproval = true;
     const { runId } = await transport.startRun({
       schemaVersion: '0.1',
       commandId: 'cmd_start',
-      definition,
+      brief,
+      choice,
       mode: 'mock',
     });
     if (!runId) throw new Error('expected run');
@@ -516,7 +525,8 @@ describe('CLI command/query parity', () => {
     const { runId } = await transport.startRun({
       schemaVersion: '0.1',
       commandId: 'cmd_start',
-      definition: linearCorral(['writer']),
+      brief,
+      choice,
       mode: 'mock',
     });
     if (!runId) throw new Error('expected run');
@@ -598,10 +608,7 @@ describe('headless exec and eval (roadmap Core-③)', () => {
     ]) {
       const output: string[] = [];
       expect(
-        await runCli(
-          ['exec', 'auto', ...flags, '--input', brief, '--demo', '--json'],
-          io(cwd, output),
-        ),
+        await runCli(['exec', ...flags, '--input', brief, '--demo', '--json'], io(cwd, output)),
       ).toBe(1);
       expect(output).toEqual([`Unknown option ${flags[0]}. See corral --help.`]);
     }
@@ -612,13 +619,84 @@ describe('headless exec and eval (roadmap Core-③)', () => {
     signal: new AbortController().signal,
   });
 
+  it.each(['exec', 'run'])(
+    'uses the saved criteria with --session in standalone %s',
+    async (command) => {
+      const cwd = workspace();
+      const sessionId = 'session_criteria';
+      const criteria = ['Keep this specific acceptance criterion.'];
+      mkdirSync(join(cwd, '.corral-state'));
+      const file = join(cwd, '.corral-state', 'corral.db');
+      const db = openDatabase(file);
+      const clock = new FakeClock();
+      try {
+        new SqliteCorralRepository(db, { clock }).saveSession(
+          planSessionCreate(
+            { projectId: 'default', title: 'Saved criteria', criteria },
+            { sessionId, now: clock.nowIso() },
+          ),
+        );
+      } finally {
+        db.close();
+      }
+      const args = command === 'run' ? ['--port', '0', '--static', studioFixture(cwd)] : ['--json'];
+      const lines: string[] = [];
+      expect(
+        await runCli(
+          [command, '--demo', '--text', brief, '--session', sessionId, ...args],
+          io(cwd, lines),
+        ),
+      ).toBe(0);
+      const reader = openReadOnlyDatabase(file);
+      try {
+        const runs = new SqliteRunStore(reader);
+        expect(runs.listRuns()).toHaveLength(1);
+        expect(runs.getRun(runs.listRuns()[0]!.runId)?.snapshot.input.criteria).toEqual(criteria);
+      } finally {
+        reader.close();
+      }
+    },
+    30000,
+  );
+
+  it.each(['exec', 'run'])(
+    'rejects an unknown --session before %s can start work',
+    async (command) => {
+      const cwd = workspace();
+      const lines: string[] = [];
+      const args = command === 'run' ? ['--port', '0', '--static', studioFixture(cwd)] : ['--json'];
+      expect(
+        await runCli(
+          [command, '--demo', '--text', brief, '--session', 'session_missing', ...args],
+          io(cwd, lines),
+        ),
+      ).toBe(1);
+      const db = openReadOnlyDatabase(join(cwd, '.corral-state', 'corral.db'));
+      try {
+        expect(new SqliteRunStore(db).listRuns()).toEqual([]);
+      } finally {
+        db.close();
+      }
+    },
+    30000,
+  );
+
+  it('writes exactly one JSON result when a standalone exec needs a decision', async () => {
+    DEFAULT_GATES['model.request'] = requireApproval;
+    const lines: string[] = [];
+    expect(
+      await runCli(['exec', '--text', brief, '--demo', '--json'], io(workspace(), lines)),
+    ).toBe(3);
+    expect(JSON.parse(lines.join('\n'))).toMatchObject({ status: 'cancelled', needsUser: true });
+  });
+
   it('exec does not start a run after interruption', async () => {
     const transport = runtime();
     const start = vi.spyOn(transport, 'startRun');
     const controller = new AbortController();
     controller.abort();
     await expect(
-      executeOnce(transport, linearCorral(['writer']), 'mock', { signal: controller.signal }),
+      executeOnce(transport, { brief, choice }, 'mock', { signal: controller.signal }),
     ).rejects.toMatchObject({ name: 'AbortError' });
     expect(start).not.toHaveBeenCalled();
   });
@@ -632,19 +710,172 @@ describe('headless exec and eval (roadmap Core-③)', () => {
       controller.abort();
       return result;
     });
-    const result = await executeOnce(transport, linearCorral(['writer']), 'mock', {
+    const result = await executeOnce(transport, { brief, choice }, 'mock', {
       signal: controller.signal,
     });
     expect(result.status).toBe('cancelled');
     expect((await transport.getSnapshot(result.runId)).projection.status).toBe('cancelled');
   });
 
-  it('exec runs one Corral without Studio and reports the result as JSON', async () => {
+  function approvalProfile() {
+    const profile = workspace();
+    vi.stubEnv('CORRAL_CONFIG_DIR', profile);
+    vi.stubEnv('XDG_RUNTIME_DIR', workspace());
+    mkdirSync(join(profile, 'playbooks'));
+    writeFileSync(
+      join(profile, 'playbooks', 'approve-me.md'),
+      [
+        '---',
+        'version: 1',
+        'id: approve-me',
+        'name: Review final text',
+        'userApproval: true',
+        '---',
+        'Check the wording.',
+      ].join('\n'),
+    );
+    return profile;
+  }
+  it('keeps the result in Studio when a met CLI goal still needs approval', async () => {
     const cwd = workspace();
-    const path = join(cwd, 'one.corral.json');
-    writeFileSync(path, JSON.stringify(linearCorral(['writer'])));
-    mkdirSync(join(cwd, '.corral'), { recursive: true });
-    const preferences = openDatabase(join(cwd, '.corral', 'corral.db'));
+    const profile = approvalProfile();
+    const fake = fakeOpenAI({ configDir: profile, codexLogin: {} });
+    fake.setResponses([
+      fauxAssistantMessage('A complete note.'),
+      fauxAssistantMessage(JSON.stringify({ verdict: 'met', summary: 'The note is complete.' })),
+    ]);
+    const server = await startCorralServer({
+      workspace: cwd,
+      port: 0,
+      staticDir: studioFixture(cwd),
+      agents: new ScriptedAgentAdapter({ turns: 1 }),
+      live: { ...fake.live, defaultProfiles: async () => FAKE_PROFILES },
+    });
+    try {
+      const output: string[] = [];
+      const exit = await runCli(
+        ['exec', '--text', '/goal Produce a note', '--playbook', 'personal:approve-me', '--json'],
+        io(cwd, output),
+      );
+      const result = JSON.parse(output.join('\n'));
+      expect(result.goal.stopReason).toBe('met');
+      expect(exit).toBe(3);
+      expect(result.runUrl).toBe(server.url + '/runs/' + result.goal.latestResultRunId);
+      const snapshot = server.coordinator.getRunSnapshot(result.goal.latestResultRunId)!;
+      expect(server.coordinator.getWorkRequest(snapshot.requestId)?.phase).toBe(
+        'awaiting_approval',
+      );
+    } finally {
+      await server.close();
+      vi.unstubAllEnvs();
+    }
+  }, 30000);
+
+  it('run watches a pending result in Studio and stops it on interruption', async () => {
+    const cwd = workspace();
+    approvalProfile();
+    const output: string[] = [];
+    const controller = new AbortController();
+    try {
+      const exit = await runCli(
+        [
+          'run',
+          '--text',
+          brief,
+          '--playbook',
+          'personal:approve-me',
+          '--demo',
+          '--watch',
+          '--port',
+          '0',
+          '--static',
+          studioFixture(cwd),
+        ],
+        {
+          cwd,
+          signal: controller.signal,
+          write(line) {
+            output.push(line);
+            if (line.includes('adopt or reject')) controller.abort();
+          },
+        },
+      );
+      expect(exit).toBe(130);
+      const db = openReadOnlyDatabase(join(cwd, '.corral-state', 'corral.db'));
+      try {
+        const store = new SqliteRunStore(db);
+        const run = store.getRun(store.listRuns()[0]!.runId)!;
+        expect(store.getWorkRequest(run.snapshot.requestId)?.phase).toBe('cancelled');
+      } finally {
+        db.close();
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }, 30000);
+
+  it.each([true, false])(
+    'exec respects saved result approval with Studio attached=%s',
+    async (attached) => {
+      const cwd = workspace();
+      approvalProfile();
+      const server = attached
+        ? await startCorralServer({
+            workspace: cwd,
+            staticDir: studioFixture(cwd),
+            port: 0,
+            agents: new ScriptedAgentAdapter({ turns: 1 }),
+          })
+        : null;
+      try {
+        const lines: string[] = [];
+        const code = await runCli(
+          ['exec', '--text', brief, '--demo', '--playbook', 'personal:approve-me', '--json'],
+          io(cwd, lines),
+        );
+        expect(code, lines.join('\n')).toBe(3);
+        const result = JSON.parse(lines.join('\n'));
+        expect(result).toMatchObject({
+          status: attached ? 'awaiting_approval' : 'cancelled',
+          needsUser: true,
+          humanRequests: 1,
+          playbook: { scope: 'personal', id: 'approve-me' },
+        });
+        if (server) {
+          expect(result.runUrl).toBe(server.url + '/runs/' + result.runId);
+          expect(server.coordinator.getWorkRequest(result.requestId)).toMatchObject({
+            phase: 'awaiting_approval',
+            currentRunId: result.runId,
+          });
+        } else expect(result.runUrl).toBeUndefined();
+      } finally {
+        await server?.close();
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
+  it('applies a built-in playbook to one request without creating a roster or a file', async () => {
+    const cwd = workspace();
+    const lines: string[] = [];
+    expect(
+      await runCli(
+        ['exec', '--text', 'Fix the example', '--playbook', 'fix-bug', '--demo', '--json'],
+        io(cwd, lines),
+      ),
+    ).toBe(0);
+    const result = JSON.parse(lines.at(-1) ?? '{}');
+    expect(result).toMatchObject({
+      status: 'succeeded',
+      executions: 1,
+      playbook: { scope: 'builtin', id: 'fix-bug' },
+    });
+    expect(existsSync(join(cwd, '.corral', 'playbooks', 'fix-bug.md'))).toBe(false);
+  });
+  it('exec runs one request without Studio and reports the result as JSON', async () => {
+    const cwd = workspace();
+    mkdirSync(join(cwd, '.corral-state'), { recursive: true });
+    const preferences = openDatabase(join(cwd, '.corral-state', 'corral.db'));
     try {
       preferences
         .prepare(
@@ -660,13 +891,13 @@ describe('headless exec and eval (roadmap Core-③)', () => {
       preferences.close();
     }
     const output: string[] = [];
-    expect(await runCli(['exec', path, '--demo', '--json'], io(cwd, output))).toBe(0);
+    expect(await runCli(['exec', '--text', brief, '--demo', '--json'], io(cwd, output))).toBe(0);
     expect(output.some((line) => line.includes('Building Studio'))).toBe(false);
     const result = JSON.parse(output.at(-1) ?? '{}');
     expect(result).toMatchObject({ status: 'succeeded', needsUser: false });
-    expect(result.output).toContain('writer');
+    expect(result.output).toContain('Simulated response from Assistant');
     expect(result.modelCalls).toBe(2);
-    const db = openReadOnlyDatabase(join(cwd, '.corral', 'corral.db'));
+    const db = openReadOnlyDatabase(join(cwd, '.corral-state', 'corral.db'));
     try {
       expect(new SqliteRunStore(db).getRun(result.runId)?.snapshot).toMatchObject({
         permissionMode: 'accept_edits',
@@ -681,15 +912,11 @@ describe('headless exec and eval (roadmap Core-③)', () => {
 
   it('exec never approves for a person: a run that needs a decision is cancelled with exit 3', async () => {
     const cwd = workspace();
-    const definition = linearCorral(['writer']);
-    const output = definition.nodes.find((n) => n.type === 'output');
-    if (output?.type === 'output') output.requireApproval = true;
-    const path = join(cwd, 'approval.corral.json');
-    writeFileSync(path, JSON.stringify(definition));
+    DEFAULT_GATES['model.request'] = requireApproval;
     const lines: string[] = [];
-    expect(await runCli(['exec', path, '--demo'], io(cwd, lines))).toBe(3);
+    expect(await runCli(['exec', '--text', brief, '--demo'], io(cwd, lines))).toBe(3);
     expect(lines.join('\n')).toContain('needs a person');
-    const db = openReadOnlyDatabase(join(cwd, '.corral', 'corral.db'));
+    const db = openReadOnlyDatabase(join(cwd, '.corral-state', 'corral.db'));
     const run = new SqliteRunStore(db).listRuns()[0];
     db.close();
     expect(run?.status).toBe('cancelled');
@@ -697,8 +924,6 @@ describe('headless exec and eval (roadmap Core-③)', () => {
 
   it('eval runs every variant on every brief and summarises calls, tokens and time', async () => {
     const cwd = workspace();
-    writeFileSync(join(cwd, 'single.corral.json'), JSON.stringify(linearCorral(['writer'])));
-    writeFileSync(join(cwd, 'team.corral.json'), JSON.stringify(collaborationCorral()));
     writeFileSync(
       join(cwd, 'suite.json'),
       JSON.stringify({
@@ -708,8 +933,8 @@ describe('headless exec and eval (roadmap Core-③)', () => {
           { id: 'explain', brief: 'Explain a cache.' },
         ],
         variants: [
-          { id: 'single', corral: 'single.corral.json' },
-          { id: 'team', corral: 'team.corral.json' },
+          { id: 'single', choice },
+          { id: 'parallel', choice, playbook: draft({ parallelInvestigation: true }) },
         ],
       }),
     );
@@ -721,39 +946,35 @@ describe('headless exec and eval (roadmap Core-③)', () => {
     expect(report.results).toHaveLength(4);
     expect(
       report.results.map((r: { variant: string; brief: string }) => `${r.variant}:${r.brief}`),
-    ).toEqual(['single:compare', 'team:compare', 'single:explain', 'team:explain']);
-    const team = report.summary.find((s: { variant: string }) => s.variant === 'team');
+    ).toEqual(['single:compare', 'parallel:compare', 'single:explain', 'parallel:explain']);
+    const parallel = report.summary.find((s: { variant: string }) => s.variant === 'parallel');
     const single = report.summary.find((s: { variant: string }) => s.variant === 'single');
-    expect(team.succeeded).toBe(2);
-    expect(team.meanModelCalls).toBeGreaterThan(single.meanModelCalls);
+    expect(parallel.succeeded).toBe(2);
+    expect(parallel.meanModelCalls).toBeGreaterThan(single.meanModelCalls);
     expect(lines.join('\n')).toMatch(/\| single \|/);
-    expect(lines.join('\n')).toMatch(/\| team \|/);
+    expect(lines.join('\n')).toMatch(/\| parallel \|/);
   });
 
   // harness-contract.md, "그 밖에 쓸 수 있는 스킬": a `corral eval` run uses only what its
-  // definition fixes, while an ordinary run of the same definition gets the bundled library.
+  // selected playbook specifies, while an ordinary request gets the bundled library.
   it('eval variants keep exactly the skills they define while bundled packs are installed', async () => {
     const cwd = workspace();
     const [picked] = BUILTIN_SKILLS;
     if (!picked) throw new Error('no bundled skill');
-    const variant = (skills: { resourceHash: string; entry: string }[]) => {
-      const definition = linearCorral(['writer']);
-      definition.roles[0]!.skills = skills;
-      return definition;
-    };
-    writeFileSync(join(cwd, 'none.corral.json'), JSON.stringify(variant([])));
-    writeFileSync(
-      join(cwd, 'one.corral.json'),
-      JSON.stringify(variant([{ resourceHash: picked.resourceHash, entry: picked.entry }])),
-    );
     writeFileSync(
       join(cwd, 'suite.json'),
       JSON.stringify({
         schemaVersion: '0.1',
         briefs: [{ id: 'answer', brief: 'Answer briefly.' }],
         variants: [
-          { id: 'none', corral: 'none.corral.json' },
-          { id: 'one', corral: 'one.corral.json' },
+          { id: 'none', choice, playbook: draft({ skills: [] }) },
+          {
+            id: 'one',
+            choice,
+            playbook: draft({
+              skills: [{ resourceHash: picked.resourceHash, entry: picked.entry }],
+            }),
+          },
         ],
       }),
     );
@@ -763,31 +984,47 @@ describe('headless exec and eval (roadmap Core-③)', () => {
       report.results.find((row: { variant: string }) => row.variant === id)?.skillEvidence.bound;
     expect(bound('none')).toEqual([]);
     expect(bound('one')).toEqual([picked.name]);
-    const output: string[] = [];
-    await runCli(['exec', join(cwd, 'none.corral.json'), '--demo', '--json'], io(cwd, output));
-    expect(JSON.parse(output.at(-1) ?? '{}').skillEvidence.bound).toEqual(
-      [...new Set(BUILTIN_SKILLS.map((skill) => skill.name))].sort(),
-    );
+    const ordinary = await startCorralServer({
+      workspace: cwd,
+      agents: new ScriptedAgentAdapter({ turns: 1 }),
+      port: 0,
+    });
+    try {
+      const result = await executeOnce(
+        new InProcessTransport(ordinary.coordinator),
+        {
+          brief,
+          choice,
+          playbook: draft({ skills: [{ resourceHash: picked.resourceHash, entry: picked.entry }] }),
+        },
+        'mock',
+        { signal: new AbortController().signal },
+      );
+      expect(result.skillEvidence.bound).toEqual(
+        [...new Set(BUILTIN_SKILLS.map((skill) => skill.name))].sort(),
+      );
+    } finally {
+      await ordinary.close();
+    }
   }, 60_000);
 
   it('an invalid suite is refused before any run starts', async () => {
     const cwd = workspace();
-    writeFileSync(join(cwd, 'single.corral.json'), JSON.stringify(linearCorral(['writer'])));
     writeFileSync(
       join(cwd, 'suite.json'),
       JSON.stringify({
         schemaVersion: '0.1',
         briefs: [{ id: 'a', brief: 'x' }],
         variants: [
-          { id: 'v', corral: 'single.corral.json' },
-          { id: 'v', corral: 'missing.corral.json' },
+          { id: 'v', choice },
+          { id: 'v', choice },
         ],
       }),
     );
     const lines: string[] = [];
     expect(await runCli(['eval', 'suite.json', '--demo'], io(cwd, lines))).toBe(1);
-    expect(lines.join('\n')).toMatch(/duplicate variant id v|missing\.corral\.json/);
-    expect(existsSync(join(cwd, '.corral', 'corral.db'))).toBe(false);
+    expect(lines.join('\n')).toMatch(/duplicate variant id v/);
+    expect(existsSync(join(cwd, '.corral-state', 'corral.db'))).toBe(false);
   });
 });
 
@@ -799,28 +1036,18 @@ it('headless questions return needs_input and only a schema-bound answer continu
   const coordinator = new Coordinator({
     clock: new FakeClock(),
     ids: new SequentialIdFactory(),
-    agents: {
-      start: async (_input, host) => {
-        const settlement = (async () => {
-          const answer = await host.invokeTool({ name: 'ask_user', args: question });
-          if (!answer.ok || answer.result.status !== 'answered')
-            return { outcome: 'cancelled' as const };
-          const written = await host.invokeTool({ name: 'write_artifact', args: { text: 'Done' } });
-          if (!written.ok) return { outcome: 'failed' as const };
-          await host.invokeTool({
-            name: 'submit_result',
-            args: { artifactVersionIds: [written.result.artifactVersionId] },
-          });
-          return { outcome: 'succeeded' as const };
-        })();
-        return { cancel: async () => {}, waitForSettlement: () => settlement };
+    agents: new ScriptedAgentAdapter({
+      turns: 1,
+      appendNotes: false,
+      reply: () => 'Done',
+      script: async (_input, host) => {
+        const answer = await host.invokeTool({ name: 'ask_user', args: question });
+        return answer.ok && answer.result.status === 'answered' ? null : { outcome: 'cancelled' };
       },
-    },
+    }),
   });
   const transport = new InProcessTransport(coordinator);
-  const definition = linearCorral(['writer']);
-  definition.roles[0]!.allowedCollaborationTools.push('ask_user');
-  const first = await executeOnce(transport, definition, 'mock', {
+  const first = await executeOnce(transport, { brief, choice }, 'mock', {
     signal: new AbortController().signal,
   });
   expect(first).toMatchObject({ status: 'needs_input', needsUser: true });
@@ -835,7 +1062,7 @@ it('headless questions return needs_input and only a schema-bound answer continu
     payload: { scope: { kind: 'run' }, reason: 'fixture' },
   });
   await waitForProjection(transport, first.runId, (p) => p.status === 'cancelled');
-  const second = await executeOnce(transport, definition, 'mock', {
+  const second = await executeOnce(transport, { brief, choice }, 'mock', {
     signal: new AbortController().signal,
     wallNow: () => Date.parse('2026-10-15T00:00:00Z'),
     answers: [

@@ -60,9 +60,9 @@ function idleHelper(dir: string) {
 
 async function serve(dataHome: string, helper?: string) {
   const workspace = temp();
-  mkdirSync(join(workspace, '.corral'));
+  mkdirSync(join(workspace, '.corral-state'));
   writeFileSync(
-    join(workspace, '.corral', 'config.json'),
+    join(workspace, '.corral-state', 'config.json'),
     JSON.stringify({ schemaVersion: '0.1' }),
   );
   const child = spawn(

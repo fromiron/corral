@@ -9,12 +9,7 @@ import {
   waitForProjection,
 } from '@corral/core';
 import { createRunSession, historyStops } from '@corral/react';
-import {
-  FakeClock,
-  linearCorral,
-  ScriptedAgentAdapter,
-  SequentialIdFactory,
-} from '@corral/testkit';
+import { FakeClock, runSnapshot, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { act, type ReactNode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -83,7 +78,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-const definition = linearCorral(['first', 'second']);
+import { parallelInvestigation } from '../../../../../packages/react/src/stories/fixtures.tsx';
 
 async function recorded() {
   const transport = new InProcessTransport(
@@ -96,8 +91,7 @@ async function recorded() {
   const { runId } = await transport.startRun({
     schemaVersion: '0.1',
     commandId: 'cmd_past',
-    definition,
-    mode: 'mock',
+    ...parallelInvestigation(),
   });
   if (!runId) throw new Error('run missing');
   const records: RunEvent[] = [];
@@ -105,14 +99,14 @@ async function recorded() {
   await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
   await Promise.resolve();
   stop();
-  const created = (nodeId: string) => {
+  const created = (purpose: 'main' | 'inspect') => {
     const event = records.find(
-      (item) => item.type === 'execution.created' && item.payload.nodeId === nodeId,
+      (item) => item.type === 'execution.created' && item.payload.purpose === purpose,
     );
-    if (event?.type !== 'execution.created') throw new Error(`no execution for ${nodeId}`);
+    if (event?.type !== 'execution.created') throw new Error(`no execution for ${purpose}`);
     return { seq: event.runSeq, id: event.payload.executionId };
   };
-  return { runId, records, first: created('first'), second: created('second') };
+  return { runId, records, first: created('main'), second: created('inspect') };
 }
 
 const projectionOf = (runId: string, events: readonly RunEvent[]) =>
@@ -131,7 +125,7 @@ async function mount(
   const run = createRunSession(transport);
   const feed = (next: readonly RunEvent[]) =>
     run.setState({ projection: projectionOf(runId, next), events: [...next] });
-  run.setState({ runId, definition, open: async () => {} });
+  run.setState({ runId, snapshot: runSnapshot(), open: async () => {} });
   feed(events);
   fixture.services = {
     runFor: () => run,
@@ -242,7 +236,7 @@ it('viewing the run at an event is the event’s own action and opens the work f
 
   await screen.press('View the run at this step');
   expect(screen.navigations).toEqual([{ patch: { atSeq: cut }, options: undefined }]);
-  expect(screen.tab('Workflow')?.getAttribute('aria-selected')).toBe('true');
+  expect(screen.tab('Tasks and relationships')?.getAttribute('aria-selected')).toBe('true');
   expect(screen.point()?.textContent).toContain(`Event ${cut} of`);
   // The kit lets a card that leaves the tree fade out first.
   await vi.waitFor(() => expect(screen.card(second.id)).toBeNull(), { timeout: 10_000 });
@@ -389,46 +383,16 @@ it('a step past the record so far, and the step before anything happened', async
   expect(previous?.disabled).toBe(true);
 });
 
-it('says a default path once in the run head and opens its record in the events view', async () => {
+it('an event address opens its record and choosing a different row clears the address', async () => {
   const { runId, records, second } = await recorded();
-  const last = records.at(-1) as RunEvent;
-  const taken = RunEvent.parse({
-    ...last,
-    eventId: 'evt_default',
-    runSeq: last.runSeq + 1,
-    causedByEventIds: [],
-    executionId: undefined,
-    type: 'workflow.default_selected',
-    payload: {
-      activationId: 'activation_second',
-      nodeId: 'second',
-      iterationId: null,
-      splitActivationId: null,
-      armIndex: null,
-      attemptNo: 1,
-      controlRevision: 0,
-      site: 'review',
-      reasonCode: 'review_recheck_once',
-      action: 'take_revise',
-      evidenceRefs: [],
-    },
-  });
-  const screen = await mount(runId, [...records, taken]);
-  const sentence = messages.Events.defaultPath.reviewRecheck;
-  const head = screen.container.querySelector<HTMLElement>('[data-testid="run-default-paths"]');
-  expect(head?.textContent).toContain(messages.DefaultPath.label);
-  expect(head?.textContent).toContain(sentence);
-  expect(head?.textContent).not.toContain('review_recheck_once');
+  const selected = records.find((entry) => entry.runSeq === second.seq);
+  if (!selected) throw new Error('Missing addressed execution');
+  const screen = await mount(runId, records, { event: selected.eventId });
   const detail = () =>
     screen.container.querySelector<HTMLElement>('[data-testid="timeline-selected"]');
-
-  await act(async () => head?.querySelector('button')?.click());
-  expect(screen.navigations.at(-1)?.patch.event).toBe('evt_default');
   expect(screen.tab('Events')?.getAttribute('aria-selected')).toBe('true');
-  expect(detail()?.textContent).toContain(sentence);
-  expect(head?.textContent).toContain(sentence);
-  expect(head?.querySelector('button')).toBeNull();
-
+  const before = detail()?.textContent;
+  expect(before).toBeTruthy();
   const other = Math.min(10, second.seq - 1);
   await act(async () =>
     screen.container
@@ -440,7 +404,7 @@ it('says a default path once in the run head and opens its record in the events 
     options: { replace: true },
   });
   expect('event' in (screen.navigations.at(-1)?.patch ?? {})).toBe(true);
-  expect(detail()?.textContent).not.toContain(sentence);
+  expect(detail()?.textContent).not.toBe(before);
 });
 
 it('shows a recovery decision only at or after its event in the historical record', async () => {

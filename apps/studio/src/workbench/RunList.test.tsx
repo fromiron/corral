@@ -26,7 +26,8 @@ it('shows the request and session run number, preserves exact identity in a clos
   const run: RunSummary = {
     runId: 'run_exact_identity',
     sessionId: 'session',
-    corralId: 'auto_internal',
+    requestId: 'request_1',
+    round: 1,
     projectId: 'project',
     status: 'succeeded',
     startedAt: '2026-10-30T01:00:00Z',

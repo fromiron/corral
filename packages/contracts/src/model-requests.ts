@@ -1,8 +1,9 @@
 import { z } from 'zod';
 import { Identifier } from './ids.ts';
 
+export const ModelAuth = z.enum(['oauth', 'api_key', 'mock', 'external_acp']);
 export const ModelRequestOwner = z.strictObject({
-  kind: z.enum(['execution', 'chooser', 'draft', 'image', 'evaluation', 'goal_judge']),
+  kind: z.enum(['execution', 'draft', 'image', 'evaluation', 'goal_judge', 'work_review']),
   id: z.string().min(1).max(256),
   runId: Identifier.optional(),
   sessionId: Identifier.optional(),
@@ -18,10 +19,10 @@ export const ModelRequestIntent = z.strictObject({
     'retry',
     'compaction',
     'extension',
-    'chooser',
     'draft',
     'image',
     'goal_judgement',
+    'independent_review',
   ]),
   revision: z.int().nonnegative(),
 });
@@ -45,7 +46,7 @@ export const RequestPolicySnapshotV2 = z.strictObject({
   endpointHash: z.string().optional(),
   configRevision: z.string().optional(),
   cacheSource: z.enum(['profile', 'endpoint', 'environment', 'product']).optional(),
-  auth: z.enum(['oauth', 'api_key', 'mock']).optional(),
+  auth: ModelAuth.optional(),
 });
 export type RequestPolicySnapshotV2 = z.infer<typeof RequestPolicySnapshotV2>;
 export const PreparedModelRequest = z.strictObject({

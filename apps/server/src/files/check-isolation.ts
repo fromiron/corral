@@ -35,33 +35,8 @@ export function isolatedChecksAvailable(): boolean {
   return !probe.error && probe.status === 0;
 }
 
-export async function detachArmHardlinks(root: string) {
-  const directories = [root];
-  for (const directory of directories) {
-    for (const entry of await readdir(directory, { withFileTypes: true })) {
-      if (directory === root && entry.name === '.git') continue;
-      const path = join(directory, entry.name);
-      if (entry.isDirectory()) directories.push(path);
-      if (!entry.isFile() || (await lstat(path)).nlink === 1) continue;
-      const staging = await mkdtemp(join(directory, '.corral-arm-'));
-      try {
-        const copy = join(staging, 'file');
-        await copyFile(path, copy, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL);
-        await rename(copy, path);
-      } finally {
-        await rm(staging, { force: true, recursive: true });
-      }
-    }
-  }
-}
-
 /** Same namespace boundary as the Pi sandbox; only the captured check copy is writable. */
-export async function isolatedCheckLaunch(
-  directory: string,
-  executable: string,
-  argv: string[],
-  commandOptions?: { cwd: string; environment?: Record<string, string> },
-) {
+export async function isolatedCheckLaunch(directory: string, executable: string, argv: string[]) {
   if (process.platform !== 'linux' || !existsSync('/usr/bin/bwrap'))
     throw new Error('Linux check isolation requires bubblewrap; no fallback was started');
   const source = await realpath(executable);
@@ -82,7 +57,8 @@ export async function isolatedCheckLaunch(
       'ALL',
       '--clearenv',
       '--as-pid-1',
-      ...(commandOptions ? [] : ['--json-status-fd', '3']),
+      '--json-status-fd',
+      '3',
       ...linuxSystemMounts(),
       '--tmpfs',
       '/usr/local',
@@ -136,13 +112,8 @@ export async function isolatedCheckLaunch(
       '--setenv',
       'NPM_CONFIG_GLOBALCONFIG',
       '/home/check/global-npmrc',
-      ...Object.entries(commandOptions?.environment ?? {}).flatMap(([name, value]) => [
-        '--setenv',
-        name,
-        value,
-      ]),
       '--chdir',
-      resolve('/workspace', commandOptions?.cwd ?? '.'),
+      '/workspace',
       '--',
       command,
       ...argv,

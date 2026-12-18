@@ -4,7 +4,28 @@ import { join } from 'node:path';
 import { openDatabase } from '@corral/storage-sqlite';
 import { expect, test } from 'vitest';
 import { listEvals, saveEval } from '../src/harness-diff/evals.ts';
-import { HarnessProposals } from '../src/harness-diff/service.ts';
+import { HarnessProposals, writeReviewedFile } from '../src/harness-diff/service.ts';
+import { digest } from '../src/repo-config/content.ts';
+
+test('saving a reviewed file preserves another edit and an occupied staging file', () => {
+  const root = mkdtempSync(join(tmpdir(), 'proposal-'));
+  try {
+    const file = join(root, 'rules.md');
+    writeFileSync(file, 'edited outside Studio');
+    expect(() => writeReviewedFile(file, 'replace', digest('old text'), () => 'save')).toThrow(
+      /changed/i,
+    );
+    expect(readFileSync(file, 'utf8')).toBe('edited outside Studio');
+    const occupied = join(root, '.corral-edit-save');
+    writeFileSync(occupied, 'in progress');
+    expect(() =>
+      writeReviewedFile(file, 'replace', digest('edited outside Studio'), () => 'save'),
+    ).toThrow();
+    expect(readFileSync(occupied, 'utf8')).toBe('in progress');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test('worktree proposals check actual target at apply and retain past evidence and receipts', async () => {
   const root = mkdtempSync(join(tmpdir(), 'proposal-'));
@@ -23,6 +44,7 @@ test('worktree proposals check actual target at apply and retain past evidence a
     const before = JSON.stringify(record);
     let counter = 0;
     const service = new HarnessProposals({
+      work: () => null,
       folderIdentity: () => 'original',
       db,
       worktree: () => root,
@@ -37,7 +59,6 @@ test('worktree proposals check actual target at apply and retain past evidence a
       id: () => 'proposal_' + ++counter,
       now: () => new Date(0).toISOString(),
       harness: null as never,
-      corrals: null as never,
     });
     const draft = (path: string) =>
       service.create('session_one', { source, target: { kind: 'worktree', path } });
@@ -99,77 +120,7 @@ test('eval fixtures start unrun, reject traversal, symlinked parents and duplica
   }
 });
 
-test('fork proposals draft only the changed role prompt rather than raw crew JSON diffs', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'proposal-fork-'));
-  const db = openDatabase(':memory:');
-  try {
-    db.prepare(
-      "INSERT INTO work_sessions(id,project_id,title,objective,pinned,revision,created_at,updated_at,entries_json) VALUES('session_fork','default','','',0,1,'2026','2026','[]')",
-    ).run();
-    const baseRun = {
-      sessionId: 'session_fork',
-      projection: {},
-      snapshot: {
-        definition: {
-          roles: [
-            { id: 'worker', prompt: 'Old worker prompt' },
-            { id: 'reviewer', prompt: 'Unchanged reviewer prompt' },
-          ],
-        },
-      },
-    };
-    const forkedRun = {
-      sessionId: 'session_fork',
-      projection: { forkedFrom: { runId: 'run_base' } },
-      snapshot: {
-        definition: {
-          roles: [
-            { id: 'worker', prompt: 'Check edge cases before editing.' },
-            { id: 'reviewer', prompt: 'Unchanged reviewer prompt' },
-          ],
-        },
-      },
-    };
-    const crew = {
-      corralId: 'crew_one',
-      revision: 3,
-      definition: {
-        roles: [{ id: 'worker', prompt: 'Old worker prompt' }],
-      },
-    };
-    let counter = 0;
-    const service = new HarnessProposals({
-      folderIdentity: () => 'original',
-      db,
-      worktree: () => root,
-      sharedItem: () => null,
-      run: (id) => (id === 'run_base' ? baseRun : id === 'run_fork' ? forkedRun : null) as never,
-      id: () => 'fork_proposal_' + ++counter,
-      now: () => new Date(0).toISOString(),
-      harness: null as never,
-      corrals: { get: () => crew } as never,
-    });
-    const crewDraft = await service.create('session_fork', {
-      source: { kind: 'fork', runId: 'run_fork', roleId: 'worker' },
-      target: { kind: 'crew', corralId: 'crew_one', roleId: 'worker' },
-    });
-    expect(crewDraft.text).toBe('Check edge cases before editing.');
-    expect(crewDraft.diff).not.toContain('crew.json');
-    expect(crewDraft.alreadyPresent).toBe(false);
-
-    const worktreeDraft = await service.create('session_fork', {
-      source: { kind: 'fork', runId: 'run_fork', roleId: 'worker' },
-      target: { kind: 'worktree', path: '.corral/skills/review/SKILL.md' },
-    });
-    expect(worktreeDraft.text).toBe('Check edge cases before editing.');
-    expect(worktreeDraft.diff).not.toContain('crew.json');
-  } finally {
-    db.close();
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('experience candidates block credential/prose check names, reject cross-arm/unconfirmed/equal-time pairs, and recheck active state before async apply', async () => {
+test('experience candidates block credential/prose check names, reject cross-session/unconfirmed/equal-time pairs, and recheck active state before async apply', async () => {
   const db = openDatabase(':memory:');
   try {
     db.prepare(
@@ -180,8 +131,8 @@ test('experience candidates block credential/prose check names, reject cross-arm
         "INSERT INTO work_sessions(id,project_id,title,objective,pinned,revision,created_at,updated_at,entries_json) VALUES(?,'default','','',0,1,'2026','2026','[]')",
       ).run(sessionId);
       db.prepare(
-        "INSERT INTO runs(id,corral_id,definition_hash,status,last_seq,started_at,project_id,session_id,snapshot_json,projection_json) VALUES(?,'corral_1','0000000000000000000000000000000000000000000000000000000000000000','succeeded',1,'2026','default',?,'{}','{}')",
-      ).run(runId, sessionId);
+        "INSERT INTO runs(id,request_id,spec_hash,status,last_seq,started_at,project_id,session_id,snapshot_json,projection_json) VALUES(?,?,'0000000000000000000000000000000000000000000000000000000000000000','succeeded',1,'2026','default',?,'{}','{}')",
+      ).run(runId, `request_${runId}`, sessionId);
       db.prepare(
         "INSERT INTO result_run_targets(run_id,session_id,source,target_json,lineage_json,project_id,observation_id,original_id,copy_identity,owner_unconfirmed) VALUES(?,?,'worktree',?,'[]','default',?,'orig_1','copy_1',?)",
       ).run(
@@ -264,7 +215,12 @@ test('experience candidates block credential/prose check names, reject cross-arm
       argv: ['node', '-v'],
       timeoutMs: 1000,
     };
-    const armCmd = { id: 'arm-check', name: 'Arm check', argv: ['node', '-v'], timeoutMs: 1000 };
+    const mismatchCmd = {
+      id: 'mismatch-check',
+      name: 'Mismatch check',
+      argv: ['node', '-v'],
+      timeoutMs: 1000,
+    };
     const eqCmd = { id: 'eq-check', name: 'Equal check', argv: ['node', '-v'], timeoutMs: 1000 };
     const unconfCmd = {
       id: 'unconf-check',
@@ -313,28 +269,28 @@ test('experience candidates block credential/prose check names, reject cross-arm
         started: '2026-01-01T00:00:13.000Z',
         ended: '2026-01-01T00:00:14.000Z',
       });
-      // Different isolated arms must NOT pair into one recovery
+      // A check attributed to another session must not establish a recovery
       insertCheck({
-        id: `v_arm_f_${sid}`,
+        id: `v_mismatch_f_${sid}`,
         sessionId: sid,
         runId: rid,
-        command: armCmd,
+        command: mismatchCmd,
         state: 'failed',
         started: '2026-01-01T00:00:21.000Z',
         ended: '2026-01-01T00:00:22.000Z',
         ownerKind: 'execution',
-        workspace: { kind: 'branch_arm', sessionId: sid, arm: 0 },
+        workspace: { kind: 'session_paddock', sessionId: sid },
       });
       insertCheck({
-        id: `v_arm_p_${sid}`,
+        id: `v_mismatch_p_${sid}`,
         sessionId: sid,
         runId: rid,
-        command: armCmd,
+        command: mismatchCmd,
         state: 'passed',
         started: '2026-01-01T00:00:23.000Z',
         ended: '2026-01-01T00:00:24.000Z',
         ownerKind: 'execution',
-        workspace: { kind: 'branch_arm', sessionId: sid, arm: 1 },
+        workspace: { kind: 'session_paddock', sessionId: `${sid}_other` },
       });
     }
 
@@ -414,6 +370,7 @@ test('experience candidates block credential/prose check names, reject cross-arm
     };
     let seq = 0;
     const service = new HarnessProposals({
+      work: () => null,
       folderIdentity: () => 'orig_1',
       db,
       worktree: () => null,
@@ -421,7 +378,6 @@ test('experience candidates block credential/prose check names, reject cross-arm
       run: (id) => ({ sessionId: id === 'r1' ? 's1' : 's2', projection: {} }) as never,
       id: () => `p_${++seq}`,
       now: () => '2026-01-01T01:00:00.000Z',
-      corrals: null as never,
       harness: {
         entries: () => [
           {
@@ -450,7 +406,7 @@ test('experience candidates block credential/prose check names, reject cross-arm
     });
 
     const candidates = service.experience.listExperienceCandidates('default');
-    expect(candidates.map((c) => c.commandId)).not.toContain('arm-check');
+    expect(candidates.map((c) => c.commandId)).not.toContain('mismatch-check');
     expect(candidates.map((c) => c.commandId)).not.toContain('eq-check');
     expect(candidates.map((c) => c.commandId)).not.toContain('unconf-check');
 
@@ -502,8 +458,8 @@ test('experience candidates accept production 32-hex IDs, redact short imperativ
     };
     const seedRun = (sessionId: string, runId: string, copyIdentity: string | null) => {
       db.prepare(
-        "INSERT INTO runs(id,corral_id,definition_hash,status,last_seq,started_at,project_id,session_id,snapshot_json,projection_json) VALUES(?,'corral_1','0000000000000000000000000000000000000000000000000000000000000000','succeeded',1,'2026','default',?,'{}','{}')",
-      ).run(runId, sessionId);
+        "INSERT INTO runs(id,request_id,spec_hash,status,last_seq,started_at,project_id,session_id,snapshot_json,projection_json) VALUES(?,?,'0000000000000000000000000000000000000000000000000000000000000000','succeeded',1,'2026','default',?,'{}','{}')",
+      ).run(runId, `request_${runId}`, sessionId);
       db.prepare(
         "INSERT INTO result_run_targets(run_id,session_id,source,target_json,lineage_json,project_id,observation_id,original_id,copy_identity,owner_unconfirmed) VALUES(?,?,'worktree',?,'[]','default',?,'orig_1',?,0)",
       ).run(
@@ -744,6 +700,7 @@ test('experience candidates accept production 32-hex IDs, redact short imperativ
     }
 
     const service = new HarnessProposals({
+      work: () => null,
       folderIdentity: () => 'orig_1',
       db,
       worktree: () => null,
@@ -751,7 +708,6 @@ test('experience candidates accept production 32-hex IDs, redact short imperativ
       run: () => null,
       id: () => 'prop_1',
       now: () => '2026-01-02T00:00:00.000Z',
-      corrals: null as never,
       harness: null as never,
     });
 

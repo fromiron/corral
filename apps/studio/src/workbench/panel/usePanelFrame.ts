@@ -81,11 +81,8 @@ export interface PanelFrameInput {
   currentRunId?: string | undefined;
   /** Server mode with a Paddock: the "+" list has 터미널. */
   paddock?: boolean;
-  plan?: boolean;
   /** The conversation's terminals once the list asked since the entry answered; null until. */
   terminalIds?: readonly string[] | null;
-  /** The project's teams; null until read. */
-  corralIds?: readonly string[] | null;
   /** The desktop app's browser tab is here: the "+" list has 브라우저, `panel=browser` opens. */
   browser?: boolean;
   /** The conversation's ready preview leases once a listing after the entry answered. */
@@ -141,9 +138,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
     runIds,
     currentRunId,
     paddock = false,
-    plan = false,
     terminalIds = null,
-    corralIds = null,
     browser = false,
     leaseIds = null,
     endedRun = null,
@@ -184,9 +179,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
     runIds,
     currentRunId,
     paddock,
-    plan,
     terminalIds,
-    corralIds,
     browser,
     leaseIds,
     front: fronts.current,
@@ -409,12 +402,11 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
   const wide = Boolean(ctx.wide);
   const runKey = runIds === null ? null : runIds.join(',');
   const terminalKey = terminalIds === null ? null : terminalIds.join(',');
-  const corralKey = corralIds === null ? null : corralIds.join(',');
   const leaseKey = leaseIds === null ? null : leaseIds.join(',');
   const contextSeen = useRef<string | null>(null);
   const markRead = input.markRead;
   useEffect(() => {
-    const key = `${originRepository}|${sessionId}|${room}|${folder}|${runKey}|${currentRunId}|${paddock}|${plan}|${terminalKey}|${corralKey}|${leaseKey}|${browser}|${wide}`;
+    const key = `${originRepository}|${sessionId}|${room}|${folder}|${runKey}|${currentRunId}|${paddock}|${terminalKey}|${leaseKey}|${browser}|${wide}`;
     if (!entered || room === null) {
       contextSeen.current = null;
       return;
@@ -423,8 +415,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
     if (contextSeen.current === null) {
       contextSeen.current = key;
       // A listing may have answered before the entry: let its clean-up run.
-      if (runKey === null && terminalKey === null && corralKey === null && leaseKey === null)
-        return;
+      if (runKey === null && terminalKey === null && leaseKey === null) return;
     } else if (contextSeen.current === key) return;
     contextSeen.current = key;
     dispatch({ type: 'context' });
@@ -437,9 +428,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
     runKey,
     currentRunId,
     paddock,
-    plan,
     terminalKey,
-    corralKey,
     leaseKey,
     browser,
     wide,

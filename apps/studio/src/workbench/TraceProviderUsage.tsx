@@ -1,5 +1,4 @@
-import type { CorralDefinition } from '@corral/contracts';
-import type { RunProjection } from '@corral/core';
+import type { RunProjection, RunSnapshot } from '@corral/core';
 import { type RunTrace, traceProviderMetrics } from '@corral/react';
 import {
   Accordion,
@@ -13,19 +12,19 @@ import { useFormatter, useTranslations } from 'use-intl';
 
 export function TraceProviderUsage({
   projection,
-  definition,
+  snapshot,
   trace,
 }: {
   projection: RunProjection;
-  definition: CorralDefinition;
+  snapshot: RunSnapshot;
   trace: RunTrace | null;
 }) {
   const t = useTranslations('TraceProviderUsage');
   const format = useFormatter();
   const heading = useId();
   const { rows, externalUnobserved, simulated } = useMemo(
-    () => traceProviderMetrics(projection, definition, trace),
-    [projection, definition, trace],
+    () => traceProviderMetrics(projection, snapshot, trace),
+    [projection, snapshot, trace],
   );
   if (rows.length === 0 && !externalUnobserved && !simulated) return null;
   const metrics = [

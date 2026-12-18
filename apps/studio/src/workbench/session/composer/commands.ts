@@ -1,5 +1,5 @@
 import { ApiError, type ModelsApi } from '@corral/client';
-import type { CorralSummary, RunSummary } from '@corral/core';
+import type { RunSummary } from '@corral/core';
 import {
   Gauge,
   ListEnd,
@@ -9,7 +9,6 @@ import {
   Send,
   Sparkles,
   Square,
-  Users,
   Zap,
 } from '@corral/react/icons';
 import type { AppCommand } from '../../../commandRegistry.ts';
@@ -21,7 +20,7 @@ import { parseContextWindow } from '../../contextWindowText.ts';
 import { withProfileWindow } from '../../profileWindow.ts';
 
 // The composer's slash commands (`/next`, `/steer`, `/interrupt`, `/pause`, `/resume`,
-// `/compact`, `/stop`, `/team`, `/model`, `/autocompaction`) and the commands they send.
+// `/compact`, `/stop`, `/playbook`, `/model`, `/autocompaction`) and the commands they send.
 
 type Say = (key: string, values?: Record<string, string | number>) => string;
 
@@ -195,39 +194,40 @@ export async function autoCompaction(
 
 /** The composer's commands for the command menu and the slash list. */
 export function composerCommands({
-  t,
   tc,
   tr,
   tStatus,
   available,
   ownActive,
-  corrals,
+  postRun,
   chooseIntent,
   focus,
   run,
   compact,
   autocompaction,
   requestStop,
-  openTeam,
+  playbooks,
   openModels,
 }: {
-  t: Say;
   tc: Say;
   tr: Say;
   tStatus: Say;
   /** The sends that can be picked now. */
   available: Record<SendChoice, boolean>;
   ownActive: RunSummary | null;
-  corrals: CorralSummary[];
+  postRun?: { paused: boolean; disabled: boolean } | null;
   chooseIntent: (value: SendChoice) => void;
   focus: () => void;
   run: (type: 'pause' | 'resume') => void;
   compact: () => void;
   autocompaction: (value?: string) => void;
   requestStop: () => void;
-  openTeam: () => void;
+  playbooks: AppCommand[];
   openModels: () => void;
 }): AppCommand[] {
+  const canPause = postRun ? !postRun.paused && !postRun.disabled : ownActive?.status === 'running';
+  const canResume = postRun ? postRun.paused && !postRun.disabled : ownActive?.status === 'paused';
+  const canStop = postRun ? !postRun.disabled : !!ownActive;
   return [
     // Each picks its send for the next send only (features/composer-flow.md "전송").
     ...(
@@ -260,8 +260,8 @@ export function composerCommands({
       group: tc('groupRun'),
       slash: 'pause',
       icon: Pause,
-      disabled: ownActive?.status !== 'running',
-      hint: ownActive?.status === 'running' ? undefined : tc('needsRunning'),
+      disabled: !canPause,
+      hint: canPause ? undefined : tc('needsRunning'),
       run: () => run('pause'),
     },
     {
@@ -270,8 +270,8 @@ export function composerCommands({
       group: tc('groupRun'),
       slash: 'resume',
       icon: Play,
-      disabled: ownActive?.status !== 'paused',
-      hint: ownActive?.status === 'paused' ? undefined : tc('needsPaused'),
+      disabled: !canResume,
+      hint: canResume ? undefined : tc('needsPaused'),
       run: () => run('resume'),
     },
     {
@@ -293,19 +293,11 @@ export function composerCommands({
       keywords: ['stop', '중지', 'cancel', '취소'],
       shortcutId: 'run.stop',
       shortcut: shortcutLabel('run.stop'),
-      disabled: !ownActive,
-      hint: ownActive ? undefined : tc('needsActive'),
+      disabled: !canStop,
+      hint: canStop ? undefined : tc('needsActive'),
       run: requestStop,
     },
-    {
-      id: 'composer:team',
-      title: t('chooseTeam'),
-      group: tc('groupRequest'),
-      slash: 'team',
-      icon: Users,
-      keywords: [tc('teamNone'), tc('teamAuto'), ...corrals.map((c) => c.name)],
-      run: openTeam,
-    },
+    ...playbooks,
     {
       id: 'composer:models',
       title: tc('models.title'),

@@ -60,7 +60,11 @@ export interface PanelResponse {
   details: boolean;
   showDetails: () => void;
   runId: string;
-  kind: Item['kind'] | 'notice';
+  kind: Item['kind'] | 'notice' | 'work';
+  work?: {
+    phase: import('@corral/contracts').WorkPhase;
+    line: import('@corral/react/components').ActivityBarLine;
+  };
   expanded: boolean;
   setExpanded: (value: boolean) => void;
   navigation: ReactNode;
@@ -423,7 +427,6 @@ export function PendingTray({
                 ) : (
                   <RunResponseArea
                     session={runFor(runId)}
-                    sessionId={sessionId}
                     onOpenArtifact={(artifactVersionId) => onOpenArtifact(runId, artifactVersionId)}
                     policySettingsAction={
                       // A way out of a tool card, quieter than its decisions.

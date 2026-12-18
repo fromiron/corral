@@ -15,11 +15,18 @@ const projection = (status: string, delegated: boolean): RunProjection =>
     tasks: { task_child: { taskId: 'task_child', label: 'Find sources' } },
     executionOrder: delegated ? ['exec_root', 'exec_child'] : ['exec_root'],
     executions: {
-      exec_root: { executionId: 'exec_root', taskId: 'task_root', nodeId: 'lead', attempt: 1 },
+      exec_root: {
+        executionId: 'exec_root',
+        taskId: 'task_root',
+        purpose: 'main',
+        name: 'lead',
+        attempt: 1,
+      },
       exec_child: {
         executionId: 'exec_child',
         taskId: 'task_child',
-        nodeId: 'helper',
+        purpose: 'inspect',
+        name: 'helper',
         attempt: 1,
         parentExecutionId: 'exec_root',
       },

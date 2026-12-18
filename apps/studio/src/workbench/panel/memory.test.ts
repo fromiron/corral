@@ -207,7 +207,7 @@ describe('an automatic opening turned down (features/delegation-view.md)', () =>
   });
 });
 
-describe('remembering documents, team graphs and 작업', () => {
+describe('remembering documents and 작업', () => {
   const copyDoc: PanelTab = {
     kind: 'document',
     source: 'copy',
@@ -215,18 +215,17 @@ describe('remembering documents, team graphs and 작업', () => {
     copy: { bindingId: 'binding_1', generation: 2 },
   };
   const original: PanelTab = { kind: 'document', source: 'original', path: 'README.md' };
-  const graph: PanelTab = { kind: 'graph', corralId: 'team_a' };
   const tools: PanelTab = { kind: 'tools', view: 'preview' };
   const opened = panel({
-    tabs: [files, copyDoc, original, graph, tools],
+    tabs: [files, copyDoc, original, tools],
     selected: 'document:copy:src/a.ts',
     presentation: 'beside',
   });
 
-  it('remembers a document’s source, relative path and worktree, a team, and 작업’s inner tab', () => {
+  it('remembers a document’s source, relative path and worktree and 작업’s inner tab', () => {
     const memory = parsePanelMemory(serializePanelMemory(rememberedPanel(opened)));
     expect(memory).toEqual({
-      tabs: [files, copyDoc, original, graph, tools],
+      tabs: [files, copyDoc, original, tools],
       selected: 'document:copy:src/a.ts',
       open: true,
     });
@@ -238,7 +237,6 @@ describe('remembering documents, team graphs and 작업', () => {
       'files',
       { document: 'src/a.ts', source: 'copy', binding: 'binding_1', generation: 2 },
       { document: 'README.md', source: 'original' },
-      'graph:team_a',
       'tools:preview',
     ]);
     const unpicked = panel({ tabs: [{ kind: 'tools', view: null }] });
@@ -262,7 +260,6 @@ describe('remembering documents, team graphs and 작업', () => {
         { document: 'd.ts', source: 'copy', binding: '9 bad', generation: 1 },
         { document: 'e.ts', source: 'copy' },
         'tools:elsewhere',
-        'graph:',
         'document:copy:e.ts',
       ],
       selected: null,

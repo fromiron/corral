@@ -130,7 +130,6 @@ export function CommandReceipts({
   const receipts = useStore(session, (s) => s.receipts);
   const types = useStore(session, (s) => s.commandTypes);
   const projection = useStore(session, (s) => s.projection);
-  const definition = useStore(session, (s) => s.definition);
   const cancelName = (target: string) => {
     const [kind, id = ''] = target.split(/:(.*)/s);
     const execution =
@@ -139,9 +138,7 @@ export function CommandReceipts({
         : Object.values(projection?.executions ?? {})
             .filter((item) => item.taskId === id)
             .at(-1);
-    const role = execution
-      ? (definition?.nodes.find((node) => node.id === execution.nodeId)?.label ?? execution.nodeId)
-      : null;
+    const role = execution?.name;
     const task = projection?.tasks[kind === 'task' ? id : (execution?.taskId ?? '')]?.label;
     const name = [role, task].filter(Boolean).join(' · ');
     return name ? t('cancelExecutionNamed', { name }) : t('cancelExecution');

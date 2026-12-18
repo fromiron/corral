@@ -906,6 +906,7 @@ export function ReviewContent({
                   key={`comments:${session.sessionId}`}
                   session={session}
                   runs={runs}
+                  sourceRunId={thisRun}
                   runsReady={loadedRuns.sessionId === session.sessionId && !runsLost}
                   comments={comments}
                   current={changes}

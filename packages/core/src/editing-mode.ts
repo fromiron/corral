@@ -1,6 +1,4 @@
-import type { CorralDefinition } from '@corral/contracts';
-
-type Role = CorralDefinition['roles'][number];
+import type { AgentConfig } from '@corral/contracts';
 
 const REPLACE_FAMILIES = [
   /kimi/,
@@ -23,8 +21,10 @@ export function defaultEditingMode(model: {
 }
 
 export function withEditingMode(
-  role: Role,
+  agent: AgentConfig,
   model: { provider: string | null; modelId: string | null },
-): Role {
-  return role.editingMode === 'model' ? { ...role, editingMode: defaultEditingMode(model) } : role;
+): AgentConfig {
+  return agent.editingMode === 'model'
+    ? { ...agent, editingMode: defaultEditingMode(model) }
+    : agent;
 }

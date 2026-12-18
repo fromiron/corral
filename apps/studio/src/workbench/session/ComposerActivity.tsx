@@ -454,7 +454,7 @@ export function ComposerActivity({
       : null;
   const approvalShown = response?.kind === 'approval' && response.expanded && !open;
   const responseLine: ActivityBarLine | null = response
-    ? {
+    ? (response.work?.line ?? {
         glyph: response.kind === 'recover' ? 'failed' : 'waiting',
         tone: response.kind === 'notice' ? 'neutral' : 'warning',
         text:
@@ -469,7 +469,7 @@ export function ComposerActivity({
                 : response.kind === 'notice'
                   ? harness('extensionNotice')
                   : session('neededNow'),
-      }
+      })
     : null;
   const shownLine =
     responseLine ??
@@ -494,8 +494,8 @@ export function ComposerActivity({
     <div
       ref={barRef}
       data-testid="activity-bar"
-      data-run={run ? run.presence.kind : 'none'}
-      data-live={run?.live ? '' : undefined}
+      data-run={response?.work?.phase ?? (run ? run.presence.kind : 'none')}
+      data-live={run?.live || response?.work ? '' : undefined}
       data-line={line.kind}
       data-panel-run={shownId}
       data-panel-request={response?.kind}

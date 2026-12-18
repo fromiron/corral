@@ -1,9 +1,9 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HttpSseTransport } from '@corral/client';
+import { HttpSseTransport, RestCorralRepository } from '@corral/client';
 import { InProcessTransport, waitForProjection } from '@corral/core';
-import { Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import { Gate, runRequest, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
 
@@ -38,16 +38,15 @@ it("keeps a run's response readable after it settles and after a newer success i
   const call: typeof fetch = (url, init = {}) => {
     const headers = new Headers(init.headers);
     headers.set('cookie', cookie);
+    headers.set('x-corral-csrf', login.headers.get('x-corral-csrf') ?? '');
     headers.set('origin', server.url);
     return fetch(url, { ...init, headers });
   };
-  const started = server.coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'cmd_lifetime',
-    definition: linearCorral(['writer']),
-    mode: 'mock',
-    sessionId: 'session_lifetime',
-  });
+  const repository = new RestCorralRepository({ baseUrl: server.url, fetch: call });
+  const created = await repository.createSession({ projectId: 'default', title: 'Conversation' });
+  if (!created.ok) throw new Error(created.message);
+  const sessionId = created.session.sessionId;
+  const started = server.coordinator.startRun(runRequest({ commandId: 'cmd_lifetime', sessionId }));
   if (!started.runId) throw new Error('fixture failed to start');
   const runId = started.runId;
   const transport = new InProcessTransport(server.coordinator);
@@ -69,13 +68,9 @@ it("keeps a run's response readable after it settles and after a newer success i
   const kept = await call(address);
   expect(kept.status).toBe(200);
   expect(await kept.json()).toEqual({ text });
-  const newer = server.coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'cmd_lifetime_newer',
-    definition: linearCorral(['writer']),
-    mode: 'mock',
-    sessionId: 'session_lifetime',
-  });
+  const newer = server.coordinator.startRun(
+    runRequest({ commandId: 'cmd_lifetime_newer', sessionId }),
+  );
   if (!newer.runId) throw new Error('fixture failed to start the newer run');
   await waitForProjection(transport, newer.runId, (p) => p.status === 'succeeded');
   expect(await (await call(address)).json()).toEqual({ text });

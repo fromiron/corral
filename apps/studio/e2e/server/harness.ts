@@ -112,10 +112,10 @@ async function serve(
     throw new Error('Studio is not built: run `pnpm build` before the server E2E tests.');
   }
   // Only the first start lays the fake models; a restart keeps what the test saved since.
-  if (fake && !existsSync(join(workspace, '.corral', 'config.json'))) {
-    mkdirSync(join(workspace, '.corral'), { recursive: true });
+  if (fake && !existsSync(join(workspace, '.corral-state', 'config.json'))) {
+    mkdirSync(join(workspace, '.corral-state'), { recursive: true });
     writeFileSync(
-      join(workspace, '.corral', 'config.json'),
+      join(workspace, '.corral-state', 'config.json'),
       JSON.stringify(
         endpoint
           ? {

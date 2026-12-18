@@ -7,7 +7,7 @@ import { ApprovalPanel } from '../src/components/ApprovalPanel.tsx';
 import { AgentStatusIcon } from '../src/components/agent/agent-primitives.tsx';
 import { SecretRequestCard } from '../src/components/SecretRequestCard.tsx';
 import messages from '../src/messages/en.json' with { type: 'json' };
-import { createRunSession, type RunSessionState } from '../src/run/session.ts';
+import { createRunSession } from '../src/run/session.ts';
 import { projectionWith, sessionStore } from '../src/stories/fixtures.tsx';
 
 // features/secret-requests.md: a command's secret value is asked for on its own card, passed to
@@ -81,16 +81,13 @@ function setup(
       status: 'awaiting_user',
       approvals: Object.fromEntries([shown, ...alsoWaiting].map((item) => [item.approvalId, item])),
       ...(role
-        ? { executions: { exec_1: { nodeId: 'coder' } } as unknown as RunProjection['executions'] }
+        ? {
+            executions: {
+              exec_1: { purpose: 'main', name: role },
+            } as unknown as RunProjection['executions'],
+          }
         : {}),
     }),
-    ...(role
-      ? {
-          definition: {
-            nodes: [{ id: 'coder', type: 'agent', label: role }],
-          } as unknown as RunSessionState['definition'],
-        }
-      : {}),
     respondToSecret,
   });
   const view = () => (

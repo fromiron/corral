@@ -7,10 +7,10 @@ import type {
 
 /** User-facing fixtures; diagnostic echoes remain the scripted adapter's test default. */
 export function simulatedReply(_turn: number, input: AgentStartInput): string {
-  if (input.role.id === 'participant' && input.role.name === 'Secretary') {
-    if (input.role.prompt.includes('Synthesize one answer')) {
+  if (input.meeting && input.agent.name === 'Secretary') {
+    if (input.agent.prompt.includes('Synthesize one answer')) {
       const conclusion = 'Simulation: no model was called. This is not a verified answer.';
-      return input.role.prompt.includes('"unverified"')
+      return input.agent.prompt.includes('"unverified"')
         ? JSON.stringify({ conclusion, evidence: [], dissent: [], unverified: ['All claims'] })
         : conclusion;
     }
@@ -39,7 +39,7 @@ export function simulatedReply(_turn: number, input: AgentStartInput): string {
     };
     return JSON.stringify(minutes);
   }
-  return `Simulated response from ${input.role.name}. No model was called. This example demonstrates the conversation flow; connect a model for an answer to your request.`;
+  return `Simulated response from ${input.agent.name}. No model was called. This example demonstrates the conversation flow; connect a model for an answer to your request.`;
 }
 
 export function simulatedMeetingNotes(request: {

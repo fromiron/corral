@@ -1,6 +1,6 @@
 // What a conversation remembers of its panel on this device (features/session-panel.md
 // "주소와 기억"): tab kinds and order (a run's or a terminal's ID, a document's source and
-// relative path with its Paddock's binding and generation, a team's ID, 작업's inner tab), the
+// relative path with its Paddock's binding and generation, 작업's inner tab), the
 // selection and whether the panel was open. Nothing else: no titles, bodies or local paths.
 // Storage is passed in; this module never reaches for it.
 import { Identifier } from '@corral/contracts';
@@ -166,8 +166,7 @@ function parseBrowser(entry: Record<string, unknown>): PanelTab | null {
 }
 
 function parseTab(entry: unknown): PanelTab | null {
-  if (entry === 'files' || entry === 'changes' || entry === 'artifacts' || entry === 'plan')
-    return { kind: entry };
+  if (entry === 'files' || entry === 'changes' || entry === 'artifacts') return { kind: entry };
   if (entry === 'tools') return { kind: 'tools', view: null };
   if (entry && typeof entry === 'object' && 'repository' in entry && 'number' in entry)
     return prTab(entry.repository, entry.number);
@@ -179,10 +178,6 @@ function parseTab(entry: unknown): PanelTab | null {
   if (entry.startsWith('tools:')) {
     const view = TOOLS_VIEWS.find((value) => `tools:${value}` === entry);
     return view ? { kind: 'tools', view } : null;
-  }
-  if (entry.startsWith('graph:')) {
-    const corralId = entry.slice('graph:'.length);
-    return Identifier.safeParse(corralId).success ? { kind: 'graph', corralId } : null;
   }
   if (entry.startsWith('terminal:')) {
     const terminalId = entry.slice('terminal:'.length);

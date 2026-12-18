@@ -1,19 +1,13 @@
 import {
   type AgentHost,
   type AgentStartInput,
-  type CorralDefinition,
   canonicalJson,
   type EffectiveHarnessSnapshot,
+  ROLE_SKILLS_MINIMAL_BINDING,
   type StartRunRequest,
   type ToolDescriptor,
 } from '@corral/contracts';
-import {
-  FakeClock,
-  Gate,
-  linearCorral,
-  ScriptedAgentAdapter,
-  SequentialIdFactory,
-} from '@corral/testkit';
+import { agentConfig, FakeClock, Gate, runRequest, SequentialIdFactory } from '@corral/testkit';
 import { describe, expect, it, vi } from 'vitest';
 import { checkpointReferences } from '../src/context-checkpoint.ts';
 import {
@@ -28,7 +22,7 @@ import {
 } from '../src/index.ts';
 import { roleSkillCases } from './harness-role-skill-cases.ts';
 
-const minimal = { profileId: 'role-skills-minimal', revision: 2 };
+const minimal: { profileId: string; revision: number } = ROLE_SKILLS_MINIMAL_BINDING;
 const bound = { profileId: 'writer-style', revision: 2 };
 const sessionId = 'session_1';
 const denied = { runId: null, receipt: { error: { code: 'CAPABILITY_DENIED' } } };
@@ -54,14 +48,14 @@ function snapshot(keys: string[], binding = minimal): EffectiveHarnessSnapshot {
       version: '1.0.0',
       required: key === 'required',
     })),
-    allowedTools: ['read', 'write_artifact', 'submit_result'],
+    allowedTools: ['read'],
     tools: [],
     diagnostics: [],
   };
 }
 function writer(keys?: string[]) {
-  const definition = linearCorral(['writer']);
-  if (keys !== undefined) definition.roles[0]!.skills = keys.map(ref);
+  const definition = runRequest();
+  if (keys !== undefined) definition.main.skills = keys.map(ref);
   return definition;
 }
 
@@ -96,14 +90,13 @@ function setup(harnesses?: HarnessResolver, deps: Partial<CoordinatorDeps> = {})
     ...deps,
   });
   return {
-    start: (definition: CorralDefinition, options: Partial<StartRunRequest> = {}) =>
+    start: (definition: StartRunRequest, options: Partial<StartRunRequest> = {}) =>
       coordinator.startRun({
-        schemaVersion: '0.1',
+        ...definition,
         commandId: 'start',
         sessionId,
-        definition,
-        mode: 'mock',
         ...options,
+        options: { ...definition.options, mode: options.mode ?? definition.mode },
       }),
     execution: async () => {
       await started.wait();
@@ -136,13 +129,13 @@ const fixtureModel = (isolated = false): NonNullable<CoordinatorDeps['models']> 
   }),
 });
 
-describe('role-selected skills at the Coordinator boundary', () => {
+describe('selected skills at the Coordinator boundary', () => {
   it.each(roleSkillCases)('$title', async (row) => {
     const definition = writer(row.skills);
-    const role = definition.roles[0]!;
+    const role = definition.main;
     if (row.bound) role.harness = bound;
     // Resource lookup/merge belongs to the resolver; the Coordinator must pass exactly this
-    // role's authored refs and pin (or reject) the answer, without doing its own selection.
+    // agent’s authored refs and pin (or reject) the answer, without doing its own selection.
     const effective = snapshot(row.expected ?? [], row.bound ? bound : minimal);
     if (row.defaults)
       effective.layers!.unshift({
@@ -155,12 +148,10 @@ describe('role-selected skills at the Coordinator boundary', () => {
     if (!row.bound && row.skills === undefined) {
       expect(resolve).not.toHaveBeenCalled();
     } else {
-      expect(resolve).toHaveBeenCalledExactlyOnceWith(
-        role.harness,
-        expect.objectContaining({ roles: [role] }),
-        role.id,
-        { sessionId },
-      );
+      expect(resolve).toHaveBeenCalledExactlyOnceWith(role.harness, role, {
+        sessionId,
+        ...(role.harness ? { projectLead: true } : {}),
+      });
     }
     if (row.problem) {
       expect(result).toMatchObject(denied);
@@ -173,38 +164,36 @@ describe('role-selected skills at the Coordinator boundary', () => {
     if (!row.bound && row.skills === undefined) {
       expect(input).not.toHaveProperty('harness');
       expect(pinned).not.toHaveProperty('harnesses');
-      expect(canonicalJson(input.role)).toBe(canonicalJson(role));
-      const legacy = setup();
-      expect(legacy.start(definition)).toEqual(result);
-      const baseline = await legacy.execution();
+      expect(canonicalJson(input.agent)).toBe(canonicalJson(role));
+      const withoutResolver = setup();
+      expect(withoutResolver.start(definition)).toEqual(result);
+      const baseline = await withoutResolver.execution();
       expect(canonicalJson(input)).toBe(canonicalJson(baseline.input));
-      expect(canonicalJson(pinned)).toBe(canonicalJson(legacy.store.getRun(input.runId)!.snapshot));
-      expect(canonicalJson(s.store.readEvents(input.runId, 0))).toBe(
-        canonicalJson(legacy.store.readEvents(input.runId, 0)),
+      expect(canonicalJson(pinned)).toBe(
+        canonicalJson(withoutResolver.store.getRun(input.runId)!.snapshot),
       );
-      legacy.stop.open();
+      expect(canonicalJson(s.store.readEvents(input.runId, 0))).toBe(
+        canonicalJson(withoutResolver.store.readEvents(input.runId, 0)),
+      );
+      withoutResolver.stop.open();
     } else {
       expect(input.harness).toEqual(effective);
-      expect(pinned.harnesses).toEqual({ [role.id]: effective });
-      expect(input.role.harness).toEqual(role.harness);
+      expect(pinned.harnesses).toEqual({ main: effective });
+      expect(input.agent.harness).toEqual(role.harness);
     }
     s.stop.open();
   });
 
   it.each([{ keys: [] }, { keys: ['first'] }])(
-    'a mock run with no resolver runs a skills-only role without skills ($keys)',
+    'refuses a mock run when the chosen skills cannot be resolved ($keys)',
     async ({ keys }) => {
       const s = setup();
-      const definition = writer(keys);
-      expect(s.start(definition).receipt.error).toBeUndefined();
-      const { input } = await s.execution();
-      expect(input).not.toHaveProperty('harness');
-      expect(s.store.getRun(input.runId)!.snapshot).not.toHaveProperty('harnesses');
-      s.stop.open();
+      expect(s.start(writer(keys))).toMatchObject(denied);
+      expect(s.store.listRuns()).toEqual([]);
     },
   );
 
-  it('a live run with no resolver refuses a skills-only role before a Run exists', () => {
+  it('a live run with no resolver refuses a skills-only agent before a Run exists', () => {
     const s = setup(undefined, { models: fixtureModel() });
     expect(s.start(writer(['first']), { mode: 'live' })).toMatchObject(denied);
     expect(s.start(writer([]), { mode: 'live', commandId: 'start_empty' })).toMatchObject(denied);
@@ -216,10 +205,10 @@ describe('role-selected skills at the Coordinator boundary', () => {
     (mode) => {
       const s = setup(undefined, { models: fixtureModel() });
       const definition = writer(['first']);
-      definition.roles[0]!.harness = bound;
+      definition.main.harness = bound;
       expect(s.start(definition, { mode })).toMatchObject(denied);
       const pinnedOnly = writer();
-      pinnedOnly.roles[0]!.harness = bound;
+      pinnedOnly.main.harness = bound;
       expect(s.start(pinnedOnly, { mode, commandId: 'start_pinned' })).toMatchObject(denied);
       expect(s.store.listRuns()).toEqual([]);
     },
@@ -232,18 +221,6 @@ describe('role-selected skills at the Coordinator boundary', () => {
   ])('refuses a resolver snapshot that substitutes the minimal $tag', ({ changed }) => {
     const s = setup({ resolve: () => ({ ...snapshot([]), ...changed }) });
     expect(s.start(writer([]))).toMatchObject(denied);
-  });
-
-  it('does not permit a run override on a role with only skills', () => {
-    const resolve = vi.fn(() => snapshot([]));
-    const s = setup({ resolve });
-    expect(s.start(writer([]), { harnessOverrides: { writer_role: bound } })).toMatchObject({
-      runId: null,
-      receipt: {
-        error: { code: 'CAPABILITY_DENIED', message: expect.stringContaining('bound harness') },
-      },
-    });
-    expect(resolve).not.toHaveBeenCalled();
   });
 
   it.each(['review_only', 'isolated'])(
@@ -269,22 +246,22 @@ describe('role-selected skills at the Coordinator boundary', () => {
     },
   );
 
-  it('cannot use meeting answer privileges for a skill-only role', () => {
+  it('cannot use meeting answer privileges for a skill-only agent', () => {
     const resolve = vi.fn(() => snapshot([]));
     const s = setup({ resolve });
     const meeting = { sessionId, roundId: 'round_1', participantId: 'writer' };
-    expect(s.start(writer([]), { meeting })).toMatchObject(denied);
+    const selected = writer([]);
+    selected.main.allowedCollaborationTools = [];
+    expect(s.start(selected, { meeting })).toMatchObject(denied);
     expect(resolve).not.toHaveBeenCalled();
   });
 
-  it('checks a selection against both the role and the pinned harness before recording it', async () => {
+  it('checks a selection against both the agent and the pinned harness before recording it', async () => {
     const effective = snapshot(['first']);
     effective.allowedTools = ['read', 'read_file', 'write_file', 'ask_user'];
     const s = setup({ resolve: () => effective }, { models: fixtureModel() });
     const definition = writer(['first']);
-    const [role] = definition.roles;
-    if (!role) throw new Error('missing role');
-    role.answer = 'final_reply';
+    const role = definition.main;
     role.allowedWorkTools = ['read_file', 'list_files'];
     role.allowedCollaborationTools = ['ask_user'];
     expect(s.start(definition, { mode: 'live' }).receipt.error).toBeUndefined();
@@ -314,47 +291,27 @@ describe('role-selected skills at the Coordinator boundary', () => {
     }
   });
 
-  it('cannot silently discard an observer’s selected skills or activate the SDK for it', () => {
-    const definition = writer();
-    definition.roles.push({
-      ...definition.roles[0]!,
-      id: 'advisor_role',
+  it('refuses advisor-selected skills before any worker starts', () => {
+    const resolve = vi.fn(() => snapshot(['first']));
+    const s = setup({ resolve });
+    const request = writer();
+    request.advisor = agentConfig({
+      name: 'Advisor',
       skills: [ref('first')],
-      allowedWorkTools: [],
       allowedCollaborationTools: [],
     });
-    definition.nodes.push({
-      id: 'advisor',
-      type: 'agent',
-      label: 'advisor',
-      roleId: 'advisor_role',
-      invocation: 'observer',
-      outputName: 'notes',
-      review: { interval: 1, maxRequestsPerReview: 8 },
-    });
-    definition.capabilityLinks.push({
-      id: 'watch',
-      kind: 'advise',
-      sourceNodeId: 'advisor',
-      targetNodeId: 'writer',
-    });
-    const s = setup({ resolve: () => snapshot(['first']) });
-    expect(s.start(definition)).toMatchObject(denied);
+    expect(s.start(request)).toMatchObject(denied);
+    expect(resolve).not.toHaveBeenCalled();
+    expect(s.store.listRuns()).toEqual([]);
   });
-
-  it.each([false, true])('shared consultations use the pinned ask permission (%s)', async (ask) => {
+  it('requires simulated harness acknowledgment before a mock request', async () => {
     const definition = writer(['first']);
-    definition.sharedOutrider = {
-      modelProfile: 'model-a',
-      principles: 'Review answers.',
-      targets: { kind: 'all' },
-    };
     const effective = snapshot(['first']);
-    if (ask) effective.allowedTools.push('ask');
+
     const s = setup({ resolve: () => effective });
     expect(s.start(definition).receipt.error).toBeUndefined();
     const { input, host } = await s.execution();
-    expect(input.capabilities.askTo).toHaveLength(ask ? 1 : 0);
+
     expect(input.harness).toEqual(effective);
     await expect(host.prepareModelRequest()).rejects.toThrow('harness not loaded');
     await host.simulateHarness!();
@@ -366,7 +323,7 @@ describe('role-selected skills at the Coordinator boundary', () => {
     s.stop.open();
   });
 
-  it('reads only this role’s pinned skill; neither listing it nor reading it proves payload delivery', async () => {
+  it('reads only only the agent’s pinned skill and requires evidence of model delivery', async () => {
     const effective = snapshot(['first']);
     const body = 'private fixture skill bytes';
     const readSkill = vi.fn((_snapshot: EffectiveHarnessSnapshot, path: string) => ({
@@ -414,43 +371,22 @@ describe('role-selected skills at the Coordinator boundary', () => {
     s.stop.open();
   });
 
-  it('pins distinct worker inputs before launch and never re-resolves in-flight work', async () => {
-    const definition = linearCorral(['writer', 'editor', 'publisher']);
-    definition.roles[0]!.skills = [ref('first')];
-    definition.roles[1]!.skills = [ref('second')];
-    const resolve = vi.fn<HarnessResolver['resolve']>((_binding, team, id) => {
-      const selected = team.roles.find((role) => role.id === id)!.skills!;
-      return snapshot(selected.map((skill) => skill.entry.split('/')[1]!));
-    });
-    const inputs: AgentStartInput[] = [];
-    const mock = new ScriptedAgentAdapter({ turns: 1 });
-    const s = setup(
-      { resolve },
-      {
-        agents: {
-          async start(input, host) {
-            inputs.push(input);
-            if (input.harness) await host.simulateHarness!();
-            return mock.start(input, host);
-          },
-        },
-      },
-    );
-    const result = s.start(definition);
+  it('pins the selected resources at admission and never re-resolves in-flight work', async () => {
+    const effective = snapshot(['first']);
+    const resolve = vi.fn<HarnessResolver['resolve']>(() => effective);
+    const s = setup({ resolve });
+    const body = writer(['first']);
+    const result = s.start(body);
     expect(result.receipt.error).toBeUndefined();
+    body.main.skills = [ref('second')];
     resolve.mockImplementation(() => null);
-    await s.ended.wait();
-    expect(s.store.getRun(result.runId!)!.projection.status).toBe('succeeded');
-    const delivered = inputs.map((input) => [
-      input.nodeId,
-      input.harness?.resources.map((r) => r.hash),
-    ]);
-    expect(delivered).toEqual([
-      ['writer', [ref('first').resourceHash]],
-      ['editor', [ref('second').resourceHash]],
-      ['publisher', undefined],
-    ]);
-    expect(resolve).toHaveBeenCalledTimes(2);
+    const { input, host } = await s.execution();
+    expect(input.agent.skills).toEqual([ref('first')]);
+    expect(input.harness?.resources.map((item) => item.hash)).toEqual([ref('first').resourceHash]);
+    await host.simulateHarness!();
+    expect((await host.prepareModelRequest()).modelCallId).toBeTruthy();
+    expect(resolve).toHaveBeenCalledTimes(1);
+    s.stop.open();
   });
 
   it('rechecks pinned skills for checkpoint preview without making released context resumable', async () => {
@@ -603,12 +539,14 @@ describe('role-selected skills at the Coordinator boundary', () => {
   it('recovers a readable stopped checkpoint with its run override, session and permission mode', async () => {
     const override = { profileId: 'check-style', revision: 3 };
     const definition = writer(['first']);
-    definition.roles[0]!.harness = bound;
+    definition.main.harness = bound;
     const effective = snapshot(['first'], bound);
     effective.layers!.push({ scope: 'run', binding: override });
     const resolver: HarnessResolver = {
-      resolve: (_binding, _definition, _role, opts) =>
-        opts?.sessionId === sessionId && opts.runOverride?.profileId === override.profileId
+      resolve: (binding, _agent, opts) =>
+        opts?.sessionId === sessionId &&
+        binding?.profileId === bound.profileId &&
+        (!opts.runOverride || opts.runOverride.profileId === override.profileId)
           ? effective
           : null,
     };
@@ -619,7 +557,6 @@ describe('role-selected skills at the Coordinator boundary', () => {
     });
     const result = source.start(definition, {
       mode: 'live',
-      harnessOverrides: { writer_role: override },
     });
     expect(result.receipt.error).toBeUndefined();
     const { input, host } = await source.execution();
@@ -648,7 +585,9 @@ describe('role-selected skills at the Coordinator boundary', () => {
     source.stop.open();
     await source.ended.wait();
     const recovered = setup(resolver, { ...deps, ids: new SequentialIdFactory('resume') });
-    recovered.store.insertRun(source.store.getRun(input.runId)!);
+    const run = source.store.getRun(input.runId)!;
+    recovered.store.insertRun(run);
+    recovered.store.putWorkRequest(source.store.getWorkRequest(run.snapshot.requestId)!);
     recovered.store.appendEvents(input.runId, source.store.readEvents(input.runId, 0));
     for (const [id, text] of new Map(bodies))
       recovered.store.putArtifactText(input.runId, id, text);
@@ -667,7 +606,7 @@ describe('role-selected skills at the Coordinator boundary', () => {
       snapshot: {
         permissionMode: 'accept_checks',
         permissionModeSource: 'project',
-        harnesses: { writer_role: effective },
+        harnesses: { main: effective },
       },
     });
     expect((await recovered.execution()).input.sessionId).toBe(sessionId);
@@ -711,7 +650,7 @@ describe('role-selected skills at the Coordinator boundary', () => {
       snapshot: {
         permissionMode: 'accept_checks',
         permissionModeSource: 'request',
-        harnesses: { writer_role: effective },
+        harnesses: { main: effective },
       },
     });
   });
@@ -736,7 +675,7 @@ describe('role-selected skills at the Coordinator boundary', () => {
       prepare,
     );
     expect(branch.receipt.error).toBeUndefined();
-    expect(s.store.getRun(branch.runId!)!.snapshot.harnesses).toEqual({ writer_role: later });
+    expect(s.store.getRun(branch.runId!)!.snapshot.harnesses).toEqual({ main: later });
     await waitForProjection(new InProcessTransport(s.coordinator), branch.runId!, (run) =>
       ['succeeded', 'failed', 'cancelled'].includes(run.status),
     );

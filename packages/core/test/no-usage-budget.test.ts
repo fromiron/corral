@@ -1,34 +1,23 @@
 import {
-  CorralDefinition,
+  BUILTIN_PLAYBOOKS,
   ImageGenerationProfile,
   LimitReached,
-  LoopIterationFinished,
   PatchPayload,
-  RecipeStopReason,
-  ReviewRecipeRevision,
+  PlaybookContent,
   RunEvent,
   RunLimits,
+  StartRunRequest,
   TaskBrief,
 } from '@corral/contracts';
-import {
-  FakeClock,
-  linearCorral,
-  ScriptedAgentAdapter,
-  SequentialIdFactory,
-} from '@corral/testkit';
+import { FakeClock, runRequest, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { describe, expect, it } from 'vitest';
 import {
-  applyEvent,
   Coordinator,
-  emptyProjection,
   InMemoryRunStore,
   InProcessTransport,
   SPEC_HARD_CAPS,
   waitForProjection,
 } from '../src/index.ts';
-
-// Runs have no usage budget (docs/specs/product-contract.md §9). What stops a run is a Loop's
-// round cap, a stall, a failure path, a person's approval or cancel.
 
 it.each([1, 3, 6])(
   'calls and tokens do not stop a run with %i host model slots',
@@ -41,12 +30,7 @@ it.each([1, 3, 6])(
       agents: new ScriptedAgentAdapter({ turns: 105 }),
       policy: { ...SPEC_HARD_CAPS, maxModelConcurrency },
     });
-    const result = coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId: 'start',
-      mode: 'mock',
-      definition: linearCorral(['writer']),
-    });
+    const result = coordinator.startRun(runRequest({ commandId: 'start' }));
     expect(result.runId).not.toBeNull();
     // Replies without progress leave a warning; nothing counts calls or tokens against a cap.
     const projection = await waitForProjection(
@@ -73,18 +57,13 @@ it('usage is recorded on each model call', async () => {
     ids: new SequentialIdFactory(),
     agents: new ScriptedAgentAdapter({ turns: 2 }),
   });
-  const started = coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'start_usage',
-    mode: 'mock',
-    definition: linearCorral(['writer', 'reviewer']),
-  });
+  const started = coordinator.startRun(runRequest({ commandId: 'start_usage' }));
   const final = await waitForProjection(new InProcessTransport(coordinator), started.runId!, (p) =>
     ['succeeded', 'failed'].includes(p.status),
   );
   expect(final.status).toBe('succeeded');
   const calls = Object.values(final.modelCalls);
-  expect(calls.length).toBeGreaterThan(0);
+  expect(calls).toHaveLength(2);
   for (const call of calls) {
     expect(call.finished).toBe(true);
     expect(call.usage).not.toBeNull();
@@ -97,19 +76,14 @@ it('a spawn patch still applies', async () => {
     ids: new SequentialIdFactory(),
     agents: new ScriptedAgentAdapter({ turns: 3 }),
   });
-  const started = coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'start_spawn_patch',
-    mode: 'mock',
-    definition: linearCorral(['writer']),
-  });
+  const started = coordinator.startRun(runRequest({ commandId: 'start_spawn_patch' }));
   const receipt = await coordinator.submit({
     schemaVersion: '0.1',
     commandId: 'spawn_patch',
     runId: started.runId!,
     type: 'patch',
     expectedControlRevision: 0,
-    payload: { kind: 'run_limits', changes: { maxSpawns: 20 } },
+    payload: { kind: 'run_limits', changes: { maxSpawns: 1 } },
   });
   expect(receipt.status).toBe('applied');
   const projection = await waitForProjection(
@@ -117,11 +91,11 @@ it('a spawn patch still applies', async () => {
     started.runId!,
     (p) => ['succeeded', 'failed'].includes(p.status),
   );
-  expect(projection.limits?.maxSpawns).toBe(20);
+  expect(projection.limits?.maxSpawns).toBe(1);
 });
 
 describe('the schemas carry no usage budget', () => {
-  const definition = () => linearCorral(['writer']);
+  const definition = () => runRequest();
 
   it.each([
     ['maxModelCalls', 40],
@@ -132,31 +106,17 @@ describe('the schemas carry no usage budget', () => {
   ])('run limits refuse %s', (key, value) => {
     expect(RunLimits.safeParse({ ...definition().limits, [key]: value }).success).toBe(false);
     expect(
-      CorralDefinition.safeParse({
+      StartRunRequest.safeParse({
         ...definition(),
         limits: { ...definition().limits, [key]: value },
       }).success,
     ).toBe(false);
   });
 
-  it('a definition refuses an execution policy', () => {
+  it('a request refuses an execution policy', () => {
     expect(
-      CorralDefinition.safeParse({ ...definition(), executionPolicy: { version: 2 } }).success,
+      StartRunRequest.safeParse({ ...definition(), executionPolicy: { version: 2 } }).success,
     ).toBe(false);
-  });
-
-  it('a Loop refuses a budget', () => {
-    const base = definition();
-    const loop = {
-      id: 'loop',
-      type: 'loop',
-      label: 'Loop',
-      maxIterations: 2,
-      budget: { maxModelCalls: 1 },
-    };
-    expect(CorralDefinition.safeParse({ ...base, nodes: [...base.nodes, loop] }).success).toBe(
-      false,
-    );
   });
 
   it('a run_limits patch takes only spawns', () => {
@@ -169,27 +129,12 @@ describe('the schemas carry no usage budget', () => {
       );
   });
 
-  it('a review recipe keeps attempt and repair counts and no usage caps', () => {
-    const recipe = {
-      recipeId: 'recipe',
-      revision: 1,
-      criteriaHash: 'a'.repeat(64),
-      candidateNodeId: 'writer',
-      evaluatorRoleId: 'reviewer',
-      checkIds: [],
-      criteriaFiles: [],
-      maxAttempts: 3,
-      maxRepairs: 2,
-    };
-    expect(ReviewRecipeRevision.safeParse(recipe).success).toBe(true);
-    for (const [key, value] of [
-      ['maxWallMs', 60000],
-      ['maxModelCalls', 10],
-      ['maxOutputTokens', 1000],
-    ] as const)
-      expect(ReviewRecipeRevision.safeParse({ ...recipe, [key]: value }).success).toBe(false);
-    for (const reason of ['call_limit', 'token_limit', 'deadline'])
-      expect(RecipeStopReason.safeParse(reason).success).toBe(false);
+  it('a playbook accepts an explicit revision count and refuses usage caps', () => {
+    const content = { ...BUILTIN_PLAYBOOKS[0]!, maxContinuations: 2 };
+    expect(PlaybookContent.safeParse(content).success).toBe(true);
+    for (const key of ['maxWallMs', 'maxModelCalls', 'maxOutputTokens']) {
+      expect(PlaybookContent.safeParse({ ...content, [key]: 10 }).success).toBe(false);
+    }
   });
 
   it('an image profile has no call or price cap', () => {
@@ -236,9 +181,6 @@ describe('the schemas carry no usage budget', () => {
     expect(
       LimitReached.shape.payload.safeParse({ limitKind: 'spawns', used: 1, max: 1 }).success,
     ).toBe(true);
-    expect(
-      LoopIterationFinished.shape.payload.shape.outcome.safeParse('budget_exhausted').success,
-    ).toBe(false);
   });
 
   it('usage outside model calls is one usage record', () => {
@@ -256,8 +198,8 @@ describe('the schemas carry no usage budget', () => {
         ...envelope,
         type: 'usage.recorded',
         payload: {
-          usageId: 'auto_route:attempt_1',
-          kind: 'auto_route',
+          usageId: 'image_1',
+          kind: 'image',
           profileId: 'model-a',
           inputTokens: null,
           outputTokens: 12,
@@ -269,47 +211,5 @@ describe('the schemas carry no usage budget', () => {
 
   it('a task brief has no unlimited marker', () => {
     expect('usageLimits' in TaskBrief.shape).toBe(false);
-  });
-});
-
-describe('runs recorded before the budget was removed', () => {
-  it('a stored log with retired budget events still replays, and those events change nothing', () => {
-    const store = new InMemoryRunStore();
-    const coordinator = new Coordinator({
-      store,
-      clock: new FakeClock(),
-      ids: new SequentialIdFactory(),
-      agents: new ScriptedAgentAdapter({ turns: 1 }),
-    });
-    const { runId } = coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId: 'start_old',
-      definition: linearCorral(['writer']),
-      mode: 'mock',
-    });
-    const events = store.readEvents(runId ?? '', 0);
-    const [first] = events;
-    if (!first) throw new Error('the run recorded nothing');
-    // Retired events kept in an old log, between the run start and everything after it.
-    const retired = [
-      {
-        ...first,
-        type: 'budget.reserved',
-        payload: { reservationId: 'r', modelCallId: null, scope: 'run', amount: {} },
-      },
-      {
-        ...first,
-        type: 'budget.settled',
-        payload: { reservationId: 'r', actual: null, unknownOutstanding: 0 },
-      },
-    ] as unknown as RunEvent[];
-    const old = [first, ...retired, ...events.slice(1)].map((event, index) => ({
-      ...event,
-      runSeq: index + 1,
-    }));
-    const replayed = old.reduce(applyEvent, emptyProjection(runId ?? ''));
-    const current = events.reduce(applyEvent, emptyProjection(runId ?? ''));
-    expect(replayed.lastSeq).toBe(old.length);
-    expect({ ...replayed, lastSeq: 0 }).toEqual({ ...current, lastSeq: 0 });
   });
 });

@@ -1,13 +1,10 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
-import { defaultReply } from '@corral/testkit';
 import type { Page } from '@playwright/test';
-import approvalDefinition from '../../../../examples/research-team.corral.json' with {
-  type: 'json',
-};
 import { expect, loadTools, test } from '../server/harness.ts';
 import { newConversation, requestBox, runGoing } from '../workbench.ts';
+import { commandSession } from './command-session.ts';
 import {
   type ChromeMeasure,
   createProbe,
@@ -202,72 +199,43 @@ test.describe('conversation', () => {
   });
 });
 
-// The reviewer's first reply in the last review round is held; releasing it leads straight to
-// the approval (the scripted reviewer passes from round 2 on).
-const approvalHold = { point: hold(), used: false };
-
 test.describe('approval', () => {
-  test.use({
-    agentReply: {
-      reply: defaultReply,
-      beforeReply: async (_turn, input) => {
-        if (approvalHold.used || input.nodeId !== 'review' || input.round !== 2) return;
-        approvalHold.used = true;
-        approvalHold.point.reach();
-        await approvalHold.point.opened;
-      },
-    },
-  });
-
+  test.use({ live: true, codexLogin: true });
   test('a working run enters a waiting approval', async ({ page, corral }) => {
-    test.setTimeout(60_000);
-    await corral.open('/');
-    const { sessionId } = await page.evaluate(async (definition) => {
-      const { csrfToken } = await (await fetch('/api/v1/session')).json();
-      const call = async (path: string, body: unknown) => {
-        const response = await fetch(`/api/v1${path}`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
-          body: JSON.stringify(body),
+    test.setTimeout(60000);
+    const session = await commandSession(page, corral);
+    const point = hold();
+    corral.fake?.setResponses([
+      async () => {
+        point.reach();
+        await point.opened;
+        return fauxAssistantMessage([fauxToolCall('run_command', { command: 'echo baseline' })], {
+          stopReason: 'toolUse',
         });
-        if (!response.ok) throw new Error(`setup ${path}: ${response.status}`);
-        return response.json();
-      };
-      const saved = await call('/corrals', { definition });
-      const session = (
-        await call('/sessions', {
-          projectId: 'default',
-          title: 'Approval baseline',
-          corralId: saved.record.corralId,
-        })
-      ).session;
-      await call('/runs', {
-        schemaVersion: '0.1',
-        commandId: 'flow-baseline-approval',
-        sessionId: session.sessionId,
-        corralId: saved.record.corralId,
-        definitionRevision: saved.record.definitionRevision,
-        mode: 'mock',
+      },
+      fauxAssistantMessage('Done.'),
+      fauxAssistantMessage('Done.'),
+    ]);
+    try {
+      await requestBox(page).fill('Check the folder.');
+      await requestBox(page).press('Enter');
+      await point.reached;
+      const decide = page
+        .locator('[data-pending-tray] [data-approval]')
+        .getByRole('button', { name: 'Allow once', exact: true });
+      await expect(page.locator('[data-chat-item]').first()).toBeVisible();
+      await waitForStill(page);
+      await expect(decide).toHaveCount(0);
+      await measure(page, 'working-to-approval', async () => {
+        point.open();
+        await expect(decide).toBeVisible({ timeout: 30000 });
       });
-      return { sessionId: session.sessionId as string };
-    }, approvalDefinition);
-    await approvalHold.point.reached;
-    await corral.open(`/sessions/${sessionId}`);
-    const decide = page
-      .locator('[data-testid^="approval-"]')
-      .getByRole('button', { name: 'Continue with this version' });
-    await expect(page.locator('[data-chat-item]').first()).toBeVisible();
-    await waitForStill(page);
-    await expect(decide).toHaveCount(0);
-
-    // (3) Working (the review is held), then the approval card arrives.
-    await measure(page, 'working-to-approval', async () => {
-      approvalHold.point.open();
-      await expect(decide).toBeVisible({ timeout: 30_000 });
-    });
-    // Decided, so nothing is left waiting past the scene.
-    await decide.click();
-    await expect(decide).toHaveCount(0, { timeout: 30_000 });
-    expect(corral.errors).toEqual([]);
+      await decide.click();
+      await expect(decide).toHaveCount(0, { timeout: 30000 });
+      expect(corral.errors).toEqual([]);
+    } finally {
+      point.open();
+      await session.cleanup();
+    }
   });
 });

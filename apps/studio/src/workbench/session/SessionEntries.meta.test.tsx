@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { CorralDefinition, DirectiveStatus } from '@corral/contracts';
+import type { DirectiveStatus } from '@corral/contracts';
 import {
   createTextAttachment,
   type DirectiveView,
@@ -132,20 +132,19 @@ const entry = (patch: Partial<SessionEntry> = {}): SessionEntry => ({
 const summary = (runId: string, status: RunSummary['status']): RunSummary => ({
   runId,
   status,
-  corralId: 'team',
+  requestId: runId,
+  round: 1,
   projectId: 'project',
   sessionId: 'session_meta',
   startedAt: '2026-11-09T09:00:00Z',
 });
 const ended: RunSummary[] = [summary('run_live', 'succeeded'), summary('run_next', 'succeeded')];
-const definition = {
-  nodes: [{ id: 'writer', type: 'agent', label: 'Writer' }],
-} as unknown as Pick<CorralDefinition, 'nodes'>;
 
 function execution(patch: Partial<ExecutionView> = {}): ExecutionView {
   return {
     executionId: 'exec_writer',
-    nodeId: 'writer',
+    purpose: 'main',
+    name: 'Writer',
     status: 'active',
     waitingOn: null,
     ...patch,
@@ -194,7 +193,7 @@ function record(
   } as DirectiveView;
   projection.directives[directive.directiveId] = directive;
   shape(projection);
-  return { directive, projection, definition };
+  return { directive, projection };
 }
 
 async function show(
@@ -561,8 +560,12 @@ it('a request refused for the advisor’s model offers the advisor control on it
     request({
       state: 'refused',
       runId: null,
-      detail: 'Advisor model model-a: sign in to OpenAI',
-      refusal: { code: 'GRAPH_INVALID', message: 'Advisor model model-a: sign in to OpenAI' },
+      detail: 'model-a: sign in to OpenAI',
+      refusal: {
+        code: 'SCHEMA_INVALID',
+        reason: 'advisor_model',
+        message: 'model-a: sign in to OpenAI',
+      },
     }),
   );
   expect(f.status()?.textContent?.startsWith(messages.Refusal.advisor)).toBe(true);

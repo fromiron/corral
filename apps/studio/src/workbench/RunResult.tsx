@@ -88,6 +88,7 @@ export function countsChangedFiles(result: ReturnType<typeof useRunResult>): boo
 }
 
 export function RunResult({
+  workRound,
   result,
   sessionId,
   runId,
@@ -99,6 +100,7 @@ export function RunResult({
   onOpenChanges,
   onInspect,
 }: {
+  workRound?: number | undefined;
   result: ReturnType<typeof useRunResult>;
   sessionId: string;
   runId: string;
@@ -177,7 +179,7 @@ export function RunResult({
           {quietInterruption ? (
             identity('details')
           ) : bundle.verdict ? (
-            <RunVerdictLine verdict={bundle.verdict} bundle={bundle} />
+            <RunVerdictLine verdict={bundle.verdict} bundle={bundle} workRound={workRound} />
           ) : (
             <Summary bundle={bundle} />
           )}

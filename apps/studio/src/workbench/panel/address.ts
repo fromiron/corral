@@ -33,7 +33,6 @@ export type PanelAddress =
       readonly terminal?: string;
       readonly file?: string;
       readonly target?: 'original';
-      readonly corral?: string;
       readonly browser?: string;
       readonly trace?: true;
       readonly followRun?: true;
@@ -64,7 +63,6 @@ export const FRAME_PARAMS = [
   'compare',
   'file',
   'target',
-  'corral',
   'browser',
   'message',
   'delegationRun',
@@ -108,7 +106,6 @@ export function panelTarget(search: SessionSearch): PanelTarget | null {
       file: search.file,
       ...(search.target === 'original' ? { source: 'original' as const } : {}),
     };
-  if (panel === 'graph' && search.corral) return { panel, corral: search.corral };
   if (panel === 'browser' && search.browser) return { panel, browser: search.browser };
   return { panel };
 }
@@ -136,7 +133,6 @@ export function panelAddress(state: PanelState, fronts?: PanelFronts): PanelAddr
       file: tab.path,
       ...(tab.source === 'original' ? { target: 'original' as const } : {}),
     };
-  if (tab.kind === 'graph') return { panel: 'graph', corral: tab.corralId };
   if (tab.kind === 'browser') return { panel: 'browser', browser: tab.browserId };
   const front: SessionPanel | undefined =
     tab.kind === 'files' ? fronts?.files : tab.kind === 'changes' ? fronts?.changes : undefined;

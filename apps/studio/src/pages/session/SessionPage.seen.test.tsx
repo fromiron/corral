@@ -399,11 +399,12 @@ it('distinguishes tied demo completions from attention for the same run and skip
       projectId,
       runId,
       status,
-      corralId: 'team',
+      requestId: runId,
+      round: 1,
       startedAt: clock.nowIso(),
     });
   add('old', 'succeeded');
-  const shell = await open(world, '/library/teams');
+  const shell = await open(world, '/library/playbooks');
   const alerts = () =>
     [...document.querySelectorAll('[role="group"][data-type]:not([hidden])')]
       .map((node) => node.getAttribute('data-type'))
@@ -448,5 +449,5 @@ it('distinguishes tied demo completions from attention for the same run and skip
   });
   await settle();
   expect(alerts()).toEqual(['attention', 'error']);
-  expect(shell.router.state.location.pathname).toBe('/library/teams');
+  expect(shell.router.state.location.pathname).toBe('/library/playbooks');
 });

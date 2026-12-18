@@ -3,8 +3,9 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentAdapter, AgentHost, ImageGenerationProfile } from '@corral/contracts';
+import { buildRunRequest } from '@corral/core';
 import { openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
-import { FakeClock, Gate, linearCorral } from '@corral/testkit';
+import { FakeClock, Gate } from '@corral/testkit';
 import { PNG } from 'pngjs';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ImageProfileStore } from '../src/images-generation/profiles.ts';
@@ -62,15 +63,22 @@ async function start(mode: 'mock' | 'live', options?: InputOptions, webOnly = fa
     live: { ...fake.live, defaultProfiles: async () => FAKE_PROFILES },
     inputs: options,
   });
-  const db = openDatabase(join(root, 'workspace', '.corral', 'corral.db'));
+  const db = openDatabase(join(root, 'workspace', '.corral-state', 'corral.db'));
   cleanups.push(async () => {
     done.open();
     await server.close();
     db.close();
   });
   const store = new SqliteRunStore(db);
-  const definition = linearCorral(['writer']);
-  const role = definition.roles[0]!;
+  const request = buildRunRequest({
+    schemaVersion: '0.1',
+    commandId: 'broker_request',
+    brief: 'Test the broker.',
+    choice: { modelProfile: 'model-a' },
+    mode,
+    permissionMode: 'auto',
+  });
+  const role = request.main;
   if (mode === 'mock') {
     role.imageProfile = profile.profileId;
     role.allowedWorkTools.push('generate_image');
@@ -78,16 +86,9 @@ async function start(mode: 'mock' | 'live', options?: InputOptions, webOnly = fa
     role.allowedWorkTools.push('read_document', 'search');
     if (webOnly) {
       role.webSourcesOnly = true;
-      role.answer = 'final_reply';
     }
   }
-  const { runId, receipt } = server.coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'broker_request',
-    mode,
-    definition,
-    permissionMode: 'auto',
-  });
+  const { runId, receipt } = server.coordinator.startRun(request);
   if (!runId) throw new Error(receipt.error?.message);
   await ready.wait();
   const events = () => store.readEvents(runId, 0);

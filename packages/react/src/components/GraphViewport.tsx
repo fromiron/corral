@@ -10,8 +10,7 @@ import {
 import { Maximize2, Minus, Plus } from '../icons.ts';
 import { Button } from './index.ts';
 
-// The pan and zoom stage shared by the run canvas and the team editor: wheel zooms at the
-// pointer, dragging the empty stage pans, and the view fits its content once it has a size.
+// The initial view fits the canvas. Wheel zoom follows the pointer, dragging empty space pans.
 
 export interface Viewport {
   x: number;

@@ -1,10 +1,9 @@
 import {
-  type CorralDefinition,
   type RunEvent,
   TERMINAL_EXECUTION_STATUSES,
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
-import type { RunProjection } from '@corral/core';
+import type { RunProjection, RunSnapshot } from '@corral/core';
 import { executionIntervals, executionToolEntries, useAgentName } from '@corral/react';
 import {
   AgentLanes,
@@ -45,7 +44,7 @@ function gapsOf(row: ReturnType<typeof executionIntervals>[number], open: boolea
 interface TimeChartProps {
   events: RunEvent[];
   projection: RunProjection | null;
-  definition: CorralDefinition;
+  snapshot: RunSnapshot;
   selected: string | undefined;
   onSelect: (executionId: string) => void;
   replayAt?: number;
@@ -56,7 +55,7 @@ interface TimeChartProps {
 export function RunTimeChart(props: TimeChartProps) {
   const t = useTranslations('RunMonitor');
   const [view, setView] = useState('agents');
-  const nameOf = useAgentName(props.definition);
+  const nameOf = useAgentName(props.snapshot);
   const titles = useMemo(() => timelineTaskTitles(props.events, nameOf), [props.events, nameOf]);
   if (props.group === 'agents') return <AgentTimeline {...props} titles={titles} />;
   if (props.group === 'tasks')
@@ -99,7 +98,7 @@ export function RunTimeChart(props: TimeChartProps) {
 
 /**
  * The run's observed time as the kit's swimlanes: one lane per agent node, every execution
- * (each retry and Loop round) its own span named by what it created and marked with the tools
+ * (each retry and round) its own span named by what it created and marked with the tools
  * it used, broken where it waited on another agent, answers and approvals tinted inside it, and
  * observed delegations linked. While the run is live the open spans grow to the present; once it
  * ended the window stops at the last record.
@@ -107,7 +106,7 @@ export function RunTimeChart(props: TimeChartProps) {
 function AgentTimeline({
   events,
   projection,
-  definition,
+  snapshot,
   selected,
   onSelect,
   replayAt,
@@ -116,7 +115,7 @@ function AgentTimeline({
   const t = useTranslations('RunMonitor');
   const lanesText = useTranslations('RunMonitor.lanes');
   const status = usePresenceWord();
-  const nameOf = useAgentName(definition);
+  const nameOf = useAgentName(snapshot);
   const format = useFormatter();
   const live = projection ? !TERMINAL_RUN_STATUSES.has(projection.status) : false;
   const previewControls = projection?.previewControlIntervals;
@@ -171,59 +170,60 @@ function AgentTimeline({
       ...rows.map((row) => Date.parse(row.endedAt)),
       ...(previewControls?.length && Number.isFinite(latest) ? [latest] : []),
     );
-    const order = [
-      ...definition.nodes.map((node) => node.id),
-      ...rows.map((row) => row.nodeId),
-    ].filter((id, i, all) => all.indexOf(id) === i && rows.some((row) => row.nodeId === id));
-    const agents: LaneAgent[] = order.map((nodeId) => {
-      const lane = rows.filter((row) => row.nodeId === nodeId);
-      const name = nameOf(nodeId);
-      const profile = projection?.executions[lane[0]?.executionId ?? '']?.modelProfile;
-      const model = profile ? (projection?.modelProfiles[profile]?.modelId ?? profile) : undefined;
-      return {
-        id: nodeId,
-        name,
-        ...(model ? { model } : {}),
-        tasks: lane.map((row) => {
-          const title = titles.get(row.taskId);
-          const output = created.get(row.executionId)?.join(', ');
-          const round = row.iterationId ? projection?.iterations[row.iterationId]?.no : null;
-          const used = [...new Set((tools.get(row.executionId) ?? []).map((tool) => tool.name))];
-          const marks = toolMarks(used).slice(0, 3);
-          const state = executionAgentStatus(row.status);
-          const statusLabel = status(row.status);
-          const open = live && !TERMINAL_EXECUTION_STATUSES.has(row.status);
-          return {
-            id: row.executionId,
-            label: [
-              title,
-              round ? t('iteration', { number: round }) : null,
-              output === title ? null : output,
-              !title && !output ? name : null,
-              row.attemptNo > 1 ? t('attempt', { number: row.attemptNo }) : null,
-            ]
-              .filter(Boolean)
-              .join(' · '),
-            status: state,
-            statusLabel,
-            startedAt: Date.parse(row.startedAt),
-            ...(open ? {} : { endedAt: Date.parse(row.endedAt) }),
-            ...(marks.length ? { tools: marks } : {}),
-            ...(used.length ? { details: used } : {}),
-            ...(state === 'waiting' ? { ask: { title: statusLabel } } : {}),
-            // Waiting on another agent leaves the span; waiting on an answer or approval stays in it.
-            waits: row.segments
-              .filter((segment) => ASKS.has(segment.status))
-              .map((segment) => ({
-                startedAt: Date.parse(segment.startedAt),
-                endedAt: Date.parse(segment.endedAt),
-              })),
-            gaps: gapsOf(row, open),
-            buttonProps: { 'data-execution-id': row.executionId },
-          };
-        }),
-      };
-    });
+    const agents: LaneAgent[] = [...Map.groupBy(rows, (row) => row.taskId)].map(
+      ([taskId, lane]) => {
+        const first = lane[0];
+        const execution = first ? projection?.executions[first.executionId] : undefined;
+        const name = nameOf(first?.purpose ?? 'main', execution?.name);
+        const profile = projection?.executions[lane[0]?.executionId ?? '']?.modelProfile;
+        const model = profile
+          ? (projection?.modelProfiles[profile]?.modelId ?? profile)
+          : undefined;
+        return {
+          id: taskId,
+          name,
+          ...(model ? { model } : {}),
+          tasks: lane.map((row) => {
+            const title = titles.get(row.taskId);
+            const output = created.get(row.executionId)?.join(', ');
+            const round = projection?.round;
+            const used = [...new Set((tools.get(row.executionId) ?? []).map((tool) => tool.name))];
+            const marks = toolMarks(used).slice(0, 3);
+            const state = executionAgentStatus(row.status);
+            const statusLabel = status(row.status);
+            const open = live && !TERMINAL_EXECUTION_STATUSES.has(row.status);
+            return {
+              id: row.executionId,
+              label: [
+                title,
+                round && round > 1 ? t('iteration', { number: round }) : null,
+                output === title ? null : output,
+                !title && !output ? name : null,
+                row.attemptNo > 1 ? t('attempt', { number: row.attemptNo }) : null,
+              ]
+                .filter(Boolean)
+                .join(' · '),
+              status: state,
+              statusLabel,
+              startedAt: Date.parse(row.startedAt),
+              ...(open ? {} : { endedAt: Date.parse(row.endedAt) }),
+              ...(marks.length ? { tools: marks } : {}),
+              ...(used.length ? { details: used } : {}),
+              ...(state === 'waiting' ? { ask: { title: statusLabel } } : {}),
+              // Waiting on another agent leaves the span; waiting on an answer or approval stays in it.
+              waits: row.segments
+                .filter((segment) => ASKS.has(segment.status))
+                .map((segment) => ({
+                  startedAt: Date.parse(segment.startedAt),
+                  endedAt: Date.parse(segment.endedAt),
+                })),
+              gaps: gapsOf(row, open),
+              buttonProps: { 'data-execution-id': row.executionId },
+            };
+          }),
+        };
+      },
+    );
     const known = new Set(rows.map((row) => row.executionId));
     if (previewControls?.length) {
       const label = t('humanPreviewControl');
@@ -292,7 +292,6 @@ function AgentTimeline({
     events,
     projection,
     previewControls,
-    definition,
     live,
     replayAt,
     t,
@@ -362,12 +361,15 @@ function AgentTimeline({
   );
 }
 
-function timelineTaskTitles(events: readonly RunEvent[], nameOf: (id: string) => string) {
+function timelineTaskTitles(
+  events: readonly RunEvent[],
+  nameOf: (purpose: string, recorded?: string) => string,
+) {
   const groups = new Map<string, { taskId: string; label?: string | undefined }[]>();
   for (const event of events) {
     if (event.type !== 'task.created') continue;
     const task = event.payload;
-    const name = task.label?.trim() ? task.label : nameOf(task.nodeId);
+    const name = task.label?.trim() ? task.label : nameOf(task.purpose, task.name);
     const siblings = groups.get(name);
     if (siblings) siblings.push(task);
     else groups.set(name, [task]);

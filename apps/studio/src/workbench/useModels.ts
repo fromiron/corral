@@ -1,6 +1,6 @@
 import type { ModelProfileView } from '@corral/client';
 import type { HarnessBindingRef, ReasoningCapabilities, ReasoningPolicy } from '@corral/contracts';
-import { type CorralSummary, modelProfileLabel } from '@corral/core';
+import { modelProfileLabel } from '@corral/core';
 import { useEffect, useState } from 'react';
 import { useServices } from '../services.tsx';
 import { profileReady } from './modelReadiness.ts';
@@ -79,42 +79,4 @@ export function useModelProfileRead(): ProfileInfo[] | null | 'failed' {
     };
   }, [models, tick]);
   return profiles;
-}
-
-export interface RoleModel {
-  roleId: string;
-  name: string;
-  profileId: string;
-  harness?: HarnessBindingRef;
-  reasoning?: ReasoningPolicy;
-}
-
-/** The roles of a team and the model profile each one uses (saved revision). */
-export function useTeamRoles(team: CorralSummary | null): RoleModel[] {
-  const { repository } = useServices();
-  const [roles, setRoles] = useState<RoleModel[]>([]);
-  const revision = team ? `${team.corralId}:${team.definitionRevision}` : '';
-  useEffect(() => {
-    void revision;
-    if (!team) return setRoles([]);
-    let live = true;
-    void repository.get(team.corralId).then(
-      (record) =>
-        live &&
-        setRoles(
-          record?.definition.roles.map((r) => ({
-            roleId: r.id,
-            name: r.name,
-            profileId: r.modelProfile,
-            ...(r.reasoning ? { reasoning: r.reasoning } : {}),
-            ...(r.harness ? { harness: r.harness } : {}),
-          })) ?? [],
-        ),
-      () => live && setRoles([]),
-    );
-    return () => {
-      live = false;
-    };
-  }, [repository, team, revision]);
-  return roles;
 }

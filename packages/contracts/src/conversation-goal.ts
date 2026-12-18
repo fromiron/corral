@@ -27,7 +27,6 @@ export type GoalStopReason =
   | 'stopped'
   | 'cleared';
 export interface GoalJudge {
-  roleId: string;
   modelProfile: string;
 }
 export interface ConversationGoalHead {

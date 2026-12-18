@@ -36,9 +36,9 @@ it("drafts with the session's chosen model and reads a fenced answer", async () 
   git(original, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
   git(original, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
   const workspace = join(root, 'workspace');
-  mkdirSync(join(workspace, '.corral'), { recursive: true });
+  mkdirSync(join(workspace, '.corral-state'), { recursive: true });
   writeFileSync(
-    join(workspace, '.corral', 'config.json'),
+    join(workspace, '.corral-state', 'config.json'),
     JSON.stringify({ schemaVersion: '0.1', modelProfiles: FAKE_PROFILES }),
   );
   const fake = fakeOpenAI({
@@ -79,7 +79,7 @@ it("drafts with the session's chosen model and reads a fenced answer", async () 
   const made = await repository.createSession({ projectId: 'default', title: 'Login fix' });
   assert(made.ok);
   const chosen = await repository.updateSession(made.session.sessionId, {
-    auto: { modelProfile: 'model-b' },
+    choice: { modelProfile: 'model-b' },
     expectedRevision: made.session.revision,
   });
   assert(chosen.ok);

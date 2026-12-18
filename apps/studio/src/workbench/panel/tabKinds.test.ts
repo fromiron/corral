@@ -1,5 +1,5 @@
 // The panel model for the tabs S3 adds (features/session-panel.md 탭, 주소와 기억): 문서 per
-// file, 팀 그래프 per team, 작업 with its inner tab.
+// file, 작업 with its inner tab.
 import { describe, expect, it } from 'vitest';
 import { nextSearch } from './address.ts';
 import { changes, ctx, enter, files, ids, panel, way } from './fixtures.ts';
@@ -12,7 +12,6 @@ const doc = (path: string, source: 'copy' | 'original' = 'copy'): PanelTab => ({
   source,
   path,
 });
-const graph: PanelTab = { kind: 'graph', corralId: 'team_a' };
 
 describe('문서 tabs', () => {
   it('opens a file’s tab at the right end and writes panel=document with its path', () => {
@@ -240,49 +239,6 @@ describe('restored 문서 tabs', () => {
     expect(ids(result.state)).toEqual([withCopy('a.ts')]);
     expect(result.history).not.toBe('push');
     expect(rememberedPanel(result.state).tabs).toEqual([withCopy('a.ts')]);
-  });
-});
-
-describe('팀 그래프 tabs', () => {
-  it('drops restored tabs of a team the project does not list, once, and keeps the rest', () => {
-    const memory = {
-      tabs: [{ kind: 'graph', corralId: 'team_gone' } as PanelTab, files, graph],
-      selected: 'graph:team_gone' as const,
-      open: true,
-    };
-    const result = reducePanel(EMPTY_PANEL, enter({}, memory, 'address'), {
-      ...ctx(),
-      corralIds: ['team_a'],
-    });
-    expect(ids(result.state)).toEqual([files, graph]);
-    expect(result.state.selected).toBe('files');
-    // A later list never drops what the person opened after entering.
-    const later = reducePanel(
-      reducePanel(result.state, way({ panel: 'graph', corral: 'team_new' }), ctx()).state,
-      { type: 'context' },
-      { ...ctx(), corralIds: [] },
-    );
-    expect(ids(later.state)).toEqual([files, graph, { kind: 'graph', corralId: 'team_new' }]);
-  });
-
-  it('keeps restored tabs while the team list is not known (counterexample)', () => {
-    const memory = { tabs: [graph], selected: 'graph:team_a' as const, open: true };
-    const result = reducePanel(EMPTY_PANEL, enter({}, memory, 'address'), ctx());
-    expect(ids(result.state)).toEqual([graph]);
-  });
-
-  it('opens one tab per team and writes panel=graph with the team', () => {
-    const result = reducePanel(EMPTY_PANEL, way({ panel: 'graph', corral: 'team_a' }), ctx());
-    expect(ids(result.state)).toEqual([graph]);
-    expect(result.address).toEqual({ panel: 'graph', corral: 'team_a' });
-    const again = reducePanel(result.state, way({ panel: 'graph', corral: 'team_b' }), ctx()).state;
-    expect(ids(again)).toEqual([graph, { kind: 'graph', corralId: 'team_b' }]);
-  });
-
-  it('opens no team graph’s tab for panel=graph without a team (counterexample)', () => {
-    const result = reducePanel(EMPTY_PANEL, way({ panel: 'graph' }), ctx());
-    expect(result.state.tabs).toEqual([]);
-    expect(result.history).toBeNull();
   });
 });
 

@@ -10,6 +10,7 @@ import {
   type CompactionReport,
   canonicalJson,
   type EffectiveHarnessSnapshot,
+  ROLE_SKILLS_MINIMAL_BINDING,
   WorkTool,
 } from '@corral/contracts';
 import {
@@ -17,7 +18,7 @@ import {
   directiveWithAttachments,
   resolveProfileContext,
 } from '@corral/core';
-import { Gate, linearCorral } from '@corral/testkit';
+import { agentConfig, Gate, runRequest } from '@corral/testkit';
 import type { StreamFn } from '@earendil-works/pi-agent-core';
 import {
   type AssistantMessage,
@@ -40,8 +41,8 @@ import { probeMcp } from '../src/mcp-probe.ts';
 import { modelBridgeChannel, workerModelBridge } from '../src/model-bridge.ts';
 import type { SdkResources } from '../src/protocol.ts';
 import {
-  LEGACY_PROTOCOL_VERSION,
-  PROTOCOL_VERSION,
+  CORE_PROTOCOL_VERSION,
+  SDK_PROTOCOL_VERSION,
   SdkStartFrame,
   StartFrame,
   WorkerTool,
@@ -67,28 +68,26 @@ const snapshot: EffectiveHarnessSnapshot = {
   policyRevision: 1,
   policy: 'trusted-native',
   resources: [{ hash, name: 'fixture', version: '1.0.0', kind: 'extension', required: true }],
-  allowedTools: ['echo', 'write_artifact', 'submit_result'],
+  allowedTools: ['echo', 'read_artifact'],
   tools: [],
   diagnostics: [],
 };
 function input(): AgentStartInput {
-  const role = linearCorral(['writer']).roles[0]!;
   return {
     runId: 'run_1',
     executionId: 'exec_1',
     taskId: 'task_1',
-    nodeId: 'writer',
+    purpose: 'main',
     attemptNo: 1,
-    role: { ...role, harness: snapshot.binding },
+    agent: agentConfig({ harness: snapshot.binding, allowedCollaborationTools: ['read_artifact'] }),
     harness: snapshot,
     modelProfile: 'model-a',
     mode: 'live',
     model: { profile: 'model-a', provider: 'openai', modelId: 'faux-1', auth: 'oauth' },
     depth: 0,
-    round: null,
+    round: 1,
     criteriaVersionId: 'criteria_1',
-    assignment: { kind: 'scheduled' },
-    capabilities: { delegateTo: [], askTo: [] },
+    assignment: { kind: 'main' },
     inputs: [{ name: 'brief', kind: 'run_input', artifactVersionId: null, text: 'Private brief.' }],
   };
 }
@@ -313,7 +312,6 @@ it('offers and finishes a claim report under a harness that omits the tool', asy
       },
     },
   );
-  run.input.role.answer = 'final_reply';
   const handle = await run.adapter.start(run.input, run.host);
   expect(await handle.waitForSettlement()).toMatchObject({
     outcome: 'succeeded',
@@ -367,8 +365,7 @@ it('keeps deferred schemas out of fixed declarations and activates only an accep
     baseUrl: 'https://api.deepseek.com',
     compat: { supportsMidConvoSystemMessages: true },
   });
-  run.input.role.answer = 'final_reply';
-  run.input.role.allowedWorkTools = ['read_file', 'list_files', 'run_command'];
+  run.input.agent.allowedWorkTools = ['read_file', 'list_files', 'run_command'];
   if (!run.input.harness) throw new Error('Missing harness');
   run.input.harness.allowedTools = ['read_file', 'list_files', 'run_command', 'read'];
   const handle = await run.adapter.start(run.input, run.host);
@@ -431,8 +428,8 @@ describe('role MCP snapshots at the SDK boundary', () => {
       [],
       mcpResources(cwd, ['docs']),
     );
-    run.input.role.mcpTools = allowed.map((name) => ({ name, serverId: 'docs' }));
-    run.input.harness!.allowedTools = [...allowed, 'submit_result'];
+    run.input.agent.mcpTools = allowed.map((name) => ({ name, serverId: 'docs' }));
+    run.input.harness!.allowedTools = [...allowed];
     run.input.harness!.projectTools = mcpProjectTools(['docs']);
     expect(await (await run.adapter.start(run.input, run.host)).waitForSettlement()).toMatchObject({
       outcome: 'succeeded',
@@ -451,10 +448,12 @@ describe('role MCP snapshots at the SDK boundary', () => {
     async ({ picks, offered = [], servers = [] }) => {
       const cwd = mcpCopy(['echo', 'edit', 'search', 'later']);
       const declarations: string[][] = [];
+      let catalog = '';
       const registry: string[][] = [];
       const run = runtime(
         [
           (context) => {
+            catalog = getCurrentSystemMessage(context.messages)?.sections?.mcp_catalog ?? '';
             declarations.push(
               getCurrentTools(context.messages)
                 .map((tool) => tool.name)
@@ -478,17 +477,20 @@ describe('role MCP snapshots at the SDK boundary', () => {
         [],
         mcpResources(cwd, servers),
       );
-      if (picks !== undefined) run.input.role.mcpTools = picks;
-      run.input.harness!.allowedTools = [...offered, 'submit_result'];
+      if (picks !== undefined) run.input.agent.mcpTools = picks;
+      run.input.harness!.allowedTools = [...offered];
       run.input.harness!.projectTools = mcpProjectTools(servers);
       expect(
         await (await run.adapter.start(run.input, run.host)).waitForSettlement(),
       ).toMatchObject({ outcome: 'succeeded' });
-      expect(declarations).toEqual([[...offered, 'report_claims', 'submit_result'].sort()]);
-      if (picks !== undefined)
-        expect(registry.at(-1)?.sort()).toEqual(
-          [...offered, 'report_claims', 'submit_result'].sort(),
-        );
+      const deferred = offered.filter((name) => name.startsWith('mcp__'));
+      const visible = ['report_claims', ...(deferred.length ? ['tool_search'] : [])];
+      expect(declarations).toEqual([
+        [...offered.filter((name) => !name.startsWith('mcp__')), ...visible].sort(),
+      ]);
+      for (const name of deferred) expect(catalog).toContain(name);
+      expect(catalog).not.toContain('later');
+      expect(registry.at(-1)?.sort()).toEqual([...offered, ...visible].sort());
     },
   );
 
@@ -519,9 +521,9 @@ describe('role MCP snapshots at the SDK boundary', () => {
     { title: 'unselected server', picks: [], names: [], servers: ['docs'] },
   ])('rejects a mismatched snapshot before resource preparation: $title', async (c) => {
     const run = runtime([]);
-    run.input.role.mcpTools = c.picks;
+    run.input.agent.mcpTools = c.picks;
     if (c.unbound) {
-      delete run.input.role.harness;
+      delete run.input.agent.harness;
       delete run.input.harness;
     } else {
       run.input.harness!.policy = c.strict ? 'strict' : 'trusted-native';
@@ -545,9 +547,9 @@ describe('role MCP snapshots at the SDK boundary', () => {
     'refuses advisor MCP selection $picks even without any snapshot',
     async ({ picks }) => {
       const run = runtime([], '', { nextReview: async () => null });
-      delete run.input.role.harness;
+      delete run.input.agent.harness;
       delete run.input.harness;
-      run.input.role.mcpTools = picks;
+      run.input.agent.mcpTools = picks;
       run.input.assignment = { kind: 'advisor', watches: ['writer'] };
       await expect(run.adapter.start(run.input, run.host)).rejects.toThrow(
         'an advisor runs without a work style',
@@ -602,7 +604,7 @@ describe('role MCP snapshots at the SDK boundary', () => {
       [],
       mcpResources(cwd, ['docs'], 'codemode'),
     );
-    run.input.role.mcpTools = [docsEcho];
+    run.input.agent.mcpTools = [docsEcho];
     run.input.harness!.allowedTools = ['codemode', docsEcho.name];
     run.input.harness!.projectTools = mcpProjectTools(['docs']);
     expect(
@@ -621,7 +623,7 @@ describe('role MCP snapshots at the SDK boundary', () => {
 });
 
 describe('role skill snapshots at the SDK boundary', () => {
-  const minimal = { profileId: 'role-skills-minimal', revision: 2 };
+  const minimal = ROLE_SKILLS_MINIMAL_BINDING;
   const body = (name: string) => `Private fixture directions for ${name}.`;
   const entry = (name: string) => `${name}.md`;
   const pathOf = (name: string) => `skills/${name}/SKILL.md`;
@@ -700,9 +702,9 @@ describe('role skill snapshots at the SDK boundary', () => {
           bundles: skills.length ? [{ root, hash: resourceHash, files }] : [],
         },
       );
-      if (!bound) delete run.input.role.harness;
+      if (!bound) delete run.input.agent.harness;
       if (selected !== undefined)
-        run.input.role.skills = selected.map((name) => ({ resourceHash, entry: entry(name) }));
+        run.input.agent.skills = selected.map((name) => ({ resourceHash, entry: entry(name) }));
       run.input.harness = {
         ...snapshot,
         binding: bound ? snapshot.binding : minimal,
@@ -733,7 +735,7 @@ describe('role skill snapshots at the SDK boundary', () => {
     ['pi', WorkTool.options],
     ['hashline', WorkTool.options],
     ['hashline', ['read_file']],
-    ['pi', ['write_artifact']],
+    ['pi', []],
     ['hashline', ['run_command', 'preview_app', 'preview_action']],
   ] satisfies ['pi' | 'hashline', WorkTool[]][])(
     'preserves the broker tools offered to a %s role with grants %j',
@@ -751,17 +753,13 @@ describe('role skill snapshots at the SDK boundary', () => {
         extensions: [],
         bundles: [],
       });
-      const role = sdk.input.role;
+      const role = sdk.input.agent;
       delete role.harness;
       role.editingMode = editingMode;
       role.allowedWorkTools = [...grants];
       role.allowedCollaborationTools = [...CollaborationTool.options];
       role.imageProfile = 'image';
-      sdk.input.capabilities = {
-        askTo: [{ nodeId: 'expert', label: 'Expert' }],
-        delegateTo: [{ nodeId: 'helper', label: 'Helper' }],
-        replyToChildren: true,
-      };
+      sdk.input.canDelegate = true;
       const coreInput = { ...sdk.input };
       delete coreInput.harness;
       const faux = createFauxCore({});
@@ -790,7 +788,8 @@ describe('role skill snapshots at the SDK boundary', () => {
       const sdkRun = await sdk.adapter.start(sdk.input, sdk.host);
       expect((await sdkRun.waitForSettlement()).outcome).toBe('succeeded');
       expect(seen).toHaveLength(2);
-      expect(seen[0]).toContain('submit_result');
+      expect(seen[0]).toContain('load_tools');
+      expect(seen[0]).not.toContain('submit_result');
       expect(seen[1]!.filter((tool) => tool !== 'read')).toEqual(seen[0]);
       for (const names of seen) {
         for (const native of ['run_command', 'preview_app', 'preview_action'])
@@ -811,13 +810,13 @@ describe('role skill snapshots at the SDK boundary', () => {
       extensions: [],
       bundles: [],
     });
-    run.input.role.skills = [];
+    run.input.agent.skills = [];
     // Only the implicit minimal binding is restricted: an explicitly chosen revision is not it.
-    run.input.role.harness = { ...minimal, revision: 3 };
-    run.input.role.allowedWorkTools = ['run_command'];
+    run.input.agent.harness = { ...minimal, revision: 3 };
+    run.input.agent.allowedWorkTools = ['run_command'];
     run.input.harness = {
       ...snapshot,
-      binding: run.input.role.harness,
+      binding: run.input.agent.harness,
       allowedTools: ['run_command'],
       resources: [],
     };
@@ -842,8 +841,8 @@ describe('role skill snapshots at the SDK boundary', () => {
     'refuses %s for an explicitly empty selection before preparing or launching',
     async (_label, harnessSnapshot) => {
       const run = runtime([]);
-      delete run.input.role.harness;
-      run.input.role.skills = [];
+      delete run.input.agent.harness;
+      run.input.agent.skills = [];
       if (harnessSnapshot) run.input.harness = harnessSnapshot;
       else delete run.input.harness;
       const spawn = vi.fn();
@@ -863,7 +862,7 @@ describe('role skill snapshots at the SDK boundary', () => {
 
   it('refuses a snapshot when the role has neither a binding nor skills', async () => {
     const run = runtime([]);
-    delete run.input.role.harness;
+    delete run.input.agent.harness;
     run.input.harness!.binding = minimal;
     await expect(run.adapter.start(run.input, run.host)).rejects.toThrow(
       'unexpected harness snapshot',
@@ -872,9 +871,9 @@ describe('role skill snapshots at the SDK boundary', () => {
 
   it('refuses role skills on an advisor even without a snapshot', async () => {
     const run = runtime([], '', { nextReview: async () => null });
-    delete run.input.role.harness;
+    delete run.input.agent.harness;
     delete run.input.harness;
-    run.input.role.skills = [];
+    run.input.agent.skills = [];
     run.input.assignment = { kind: 'advisor', watches: ['writer'] };
     await expect(run.adapter.start(run.input, run.host)).rejects.toThrow(
       'an advisor runs without a work style',
@@ -931,7 +930,7 @@ describe('SDK worker through the product adapter (H2)', () => {
         }),
       },
     );
-    run.input.role.allowedCollaborationTools = ['read_artifact'];
+    run.input.agent.allowedCollaborationTools = ['read_artifact'];
     if (!run.input.harness) throw new Error('missing harness');
     run.input.harness.allowedTools = ['read_artifact'];
     await (await run.adapter.start(run.input, run.host)).waitForSettlement();
@@ -987,7 +986,7 @@ describe('SDK worker through the product adapter (H2)', () => {
         [],
         policy === 'strict' ? { extensions: [], bundles: [] } : {},
       );
-      run.input.role.allowedWorkTools = ['run_command'];
+      run.input.agent.allowedWorkTools = ['run_command'];
       run.input.harness!.allowedTools = ['run_command'];
       run.input.harness!.policy = policy;
       if (policy === 'strict') run.input.harness!.resources = [];
@@ -1013,9 +1012,10 @@ describe('SDK worker through the product adapter (H2)', () => {
           return fauxAssistantMessage('Tools inspected.');
         },
       ]);
-      run.input.role.allowedWorkTools = ['read_file', 'write_file', 'delete_file', 'move_file'];
-      run.input.role.editingMode = editingMode;
+      run.input.agent.allowedWorkTools = ['read_file', 'write_file', 'delete_file', 'move_file'];
+      run.input.agent.editingMode = editingMode;
       run.input.harness!.allowedTools = [
+        'load_tools',
         'read_file',
         'write_file',
         'delete_file',
@@ -1046,19 +1046,19 @@ describe('SDK worker through the product adapter (H2)', () => {
         return fauxAssistantMessage('Review only.');
       },
     ]);
-    run.input.role.allowedWorkTools = ['read_file', 'write_file', 'run_command'];
-    run.input.role.editingMode = 'hashline';
+    run.input.agent.allowedWorkTools = ['read_file', 'write_file', 'run_command'];
+    run.input.agent.editingMode = 'hashline';
     run.input.harness!.allowedTools = ['read_hashline', 'edit_hashline', 'run_command'];
     run.input.taskBrief = {
       version: 1,
       inputHash: hash,
       criteriaVersionId: run.input.criteriaVersionId,
-      assignment: 'scheduled',
+      assignment: 'main',
       outputContract: 'text',
       taskScope: 'review_only',
       verificationScope: 'targeted',
       canModifyFiles: false,
-      limits: linearCorral(['writer']).limits,
+      limits: runRequest().limits,
       sourceRefs: [],
       resources: [],
     };
@@ -1104,32 +1104,14 @@ describe('SDK worker through the product adapter (H2)', () => {
       spy.mockRestore();
     }
   });
-  it.each([true, false])(
-    'a %s accepted submission ends without a confirmation request',
-    async (accepted) => {
-      const run = runtime(
-        [
-          fauxAssistantMessage(
-            [fauxToolCall('submit_result', { artifactVersionIds: ['artv_1'] })],
-            { stopReason: 'toolUse' },
-          ),
-          fauxAssistantMessage('Submission was refused.'),
-        ],
-        '',
-        {
-          executeTool: async (toolCallId) =>
-            accepted
-              ? { ok: true, toolCallId, result: {} }
-              : { ok: false, toolCallId, error: { code: 'CAPABILITY_DENIED', message: 'refused' } },
-        },
-      );
-      expect(
-        await (await run.adapter.start(run.input, run.host)).waitForSettlement(),
-      ).toMatchObject({ outcome: 'succeeded' });
-      expect(run.requests).toHaveLength(accepted ? 1 : 2);
-    },
-  );
-
+  it('completes an ordinary answer without a submission or confirmation request', async () => {
+    const run = runtime([fauxAssistantMessage('Ready.')]);
+    expect(await (await run.adapter.start(run.input, run.host)).waitForSettlement()).toMatchObject({
+      outcome: 'succeeded',
+      finalTextModelCallId: 'call_1',
+    });
+    expect(run.requests).toHaveLength(1);
+  });
   // Discovery and execution launch separate real MCP processes. Their combined
   // startup, two bounded RPC phases and confirmed cleanup need an outer budget
   // greater than either individual five-second protocol deadline.
@@ -1223,7 +1205,7 @@ describe('SDK worker through the product adapter (H2)', () => {
           ],
         },
       );
-      run.input.harness!.allowedTools = allowedNames;
+      run.input.harness!.allowedTools = [...allowedNames, 'load_tools'];
       run.input.harness!.projectTools = {
         projectId: 'p',
         revision: 1,
@@ -1243,6 +1225,7 @@ describe('SDK worker through the product adapter (H2)', () => {
       expect(began).toHaveLength(1);
       expect(outcomes).toEqual([isError ? 'failed' : 'succeeded']);
       expect(JSON.stringify(updates)).toContain('extension:pi-mcp@1.3.0');
+      expect(JSON.stringify(updates)).not.toContain('mcp__docs__forbidden');
       for (const request of run.requests) {
         expect(request).toMatchObject({
           contextUsage: {
@@ -1266,7 +1249,7 @@ describe('SDK worker through the product adapter (H2)', () => {
         fauxAssistantMessage(
           [
             fauxToolCall('codemode', {
-              code: 'const result = await tools.write_artifact({text:"codemode output"}); text(result);',
+              code: 'const result = await tools.read_artifact({artifactVersionId:"artv_nested"}); text(result);',
             }),
           ],
           { stopReason: 'toolUse' },
@@ -1281,13 +1264,17 @@ describe('SDK worker through the product adapter (H2)', () => {
         },
       },
     );
-    run.input.harness!.allowedTools = ['codemode', 'write_artifact'];
+    run.input.harness!.allowedTools = ['codemode', 'read_artifact'];
     expect(await (await run.adapter.start(run.input, run.host)).waitForSettlement()).toMatchObject({
       outcome: 'succeeded',
     });
     expect(proposals).toEqual([
       { name: 'codemode', args: { code: expect.any(String) } },
-      { name: 'write_artifact', args: { text: 'codemode output' }, parentToolCallId: 'owned_1' },
+      {
+        name: 'read_artifact',
+        args: { artifactVersionId: 'artv_nested' },
+        parentToolCallId: 'owned_1',
+      },
     ]);
     expect(JSON.stringify(run.reports)).toContain('extension:pi-codemode@1.3.0');
   });
@@ -1298,7 +1285,7 @@ describe('SDK worker through the product adapter (H2)', () => {
         fauxAssistantMessage([fauxToolCall('echo', { text: 'parent' })], { stopReason: 'toolUse' }),
         fauxAssistantMessage('done'),
       ],
-      `export default pi=>{pi.registerTool({name:'echo',label:'Echo',description:'Nested call',parameters:{type:'object',properties:{text:{type:'string'}},required:['text']},execute:async(id,args,signal,update,ctx)=>{await ctx.executeTool('write_artifact',{text:'child'});return {content:[{type:'text',text:'done'}],details:{}};}});};`,
+      `export default pi=>{pi.registerTool({name:'echo',label:'Echo',description:'Nested call',parameters:{type:'object',properties:{text:{type:'string'}},required:['text']},execute:async(id,args,signal,update,ctx)=>{await ctx.executeTool('read_artifact',{artifactVersionId:'artv_child'});return {content:[{type:'text',text:'done'}],details:{}};}});};`,
       {
         authorizeTool: async (proposal) => {
           proposals.push(proposal);
@@ -1311,7 +1298,11 @@ describe('SDK worker through the product adapter (H2)', () => {
     });
     expect(proposals).toEqual([
       { name: 'echo', args: { text: 'parent' } },
-      { name: 'write_artifact', args: { text: 'child' }, parentToolCallId: 'owned_1' },
+      {
+        name: 'read_artifact',
+        args: { artifactVersionId: 'artv_child' },
+        parentToolCallId: 'owned_1',
+      },
     ]);
   });
   it.each(['session_start', 'before_agent_start'] as const)(
@@ -1357,9 +1348,12 @@ describe('SDK worker through the product adapter (H2)', () => {
       }));
       const run = runtime(
         [
-          fauxAssistantMessage([fauxToolCall('write_artifact', { text: 'draft' })], {
-            stopReason: 'toolUse',
-          }),
+          fauxAssistantMessage(
+            [fauxToolCall('read_artifact', { artifactVersionId: 'artv_draft' })],
+            {
+              stopReason: 'toolUse',
+            },
+          ),
           fauxAssistantMessage('Finished.'),
         ],
         `export default pi => { pi.on(${JSON.stringify(event)}, () => { throw new Error('private hook failure'); }); };`,
@@ -1390,7 +1384,8 @@ describe('SDK worker through the product adapter (H2)', () => {
           return fauxAssistantMessage(
             [
               fauxToolCall('spawn_subagents', {
-                tasks: [{ targetNodeId: 'helper', title: 'One item', brief: 'this item only' }],
+                mode: 'items',
+                tasks: [{ title: 'One item', brief: 'this item only' }],
               }),
             ],
             { stopReason: 'toolUse' },
@@ -1408,8 +1403,8 @@ describe('SDK worker through the product adapter (H2)', () => {
     );
     run.input.item = { batchId: 'batch_one', index: 2, total: 3 };
     run.input.harness!.allowedTools = ['spawn_subagents'];
-    run.input.role.allowedCollaborationTools = ['spawn_subagents'];
-    run.input.capabilities.delegateTo = [{ nodeId: 'helper', label: 'Helper' }];
+    run.input.agent.allowedCollaborationTools = ['spawn_subagents'];
+    run.input.canDelegate = true;
     expect(await (await run.adapter.start(run.input, run.host)).waitForSettlement()).toMatchObject({
       outcome: 'succeeded',
     });
@@ -1461,7 +1456,7 @@ describe('SDK worker through the product adapter (H2)', () => {
         checkIds: [],
         lspServerIds: ['typescript'],
       };
-      run.input.role.allowedWorkTools = readable ? ['read_file'] : [];
+      run.input.agent.allowedWorkTools = readable ? ['read_file'] : [];
       expect(
         await (await run.adapter.start(run.input, run.host)).waitForSettlement(),
       ).toMatchObject({ outcome: 'succeeded' });
@@ -1570,8 +1565,8 @@ describe('SDK worker through the product adapter (H2)', () => {
         }),
       },
     );
-    run.input.role.allowedWorkTools = ['read_file', 'write_file'];
-    run.input.harness!.allowedTools = ['edit', 'write'];
+    run.input.agent.allowedWorkTools = ['read_file', 'write_file'];
+    run.input.harness!.allowedTools = ['edit', 'write', 'load_tools'];
     expect(await (await run.adapter.start(run.input, run.host)).waitForSettlement()).toMatchObject({
       outcome: 'succeeded',
     });
@@ -1707,7 +1702,7 @@ describe('SDK worker through the product adapter (H2)', () => {
     let originMatches = false;
     const run = runtime(
       [
-        fauxAssistantMessage([fauxToolCall('write_artifact', { text: 'Draft' })], {
+        fauxAssistantMessage([fauxToolCall('read_artifact', { artifactVersionId: 'artv_Draft' })], {
           stopReason: 'toolUse',
         }),
         (context, _options, _state, model) => {
@@ -1770,7 +1765,13 @@ describe('SDK worker through the product adapter (H2)', () => {
       { text: 'Always cite sources.', mode: 'mandatory', brief: 'Context history. '.repeat(3500) },
       128000,
     );
-    run.input.stepInstruction = 'Check the sources for this chapter.';
+    const instructions = 'Check the sources for this chapter.';
+    run.input.inputs.push({
+      kind: 'run_input',
+      name: 'playbook',
+      artifactVersionId: null,
+      text: instructions,
+    });
     run.input.model.contextPolicy = resolveProfileContext(
       { contextWindow: 65536 },
       { contextWindow: 128000, source: 'catalog' },
@@ -1786,7 +1787,7 @@ describe('SDK worker through the product adapter (H2)', () => {
       text: expect.stringContaining('Always cite sources.'),
     });
     expect(seen.at(-1)?.text).toContain(protectedText);
-    expect(seen.at(-1)?.text).toContain(run.input.stepInstruction);
+    expect(seen.at(-1)?.text).toContain(instructions);
     expect(run.credentials).toHaveBeenCalledTimes(seen.length);
     expect(run.calls.filter((call) => call.startsWith('observe'))).toHaveLength(seen.length);
     // Each automatic compaction reports its start and its result once, without a command.
@@ -1849,10 +1850,7 @@ describe('SDK worker through the product adapter (H2)', () => {
           expect(JSON.stringify(context.messages)).toContain(marker);
           expect(JSON.stringify(context.messages)).toContain('First response.');
         }
-        return fauxAssistantMessage(
-          [fauxToolCall('submit_result', { artifactVersionIds: ['artv_fixture'] })],
-          { stopReason: 'toolUse' },
-        );
+        return fauxAssistantMessage('Done.');
       });
       const run = runtime(
         responses,
@@ -2212,9 +2210,12 @@ describe('SDK worker through the product adapter (H2)', () => {
       async () => {
         entered.open();
         await release.wait();
-        return fauxAssistantMessage([fauxToolCall('write_artifact', { text: 'Draft' })], {
-          stopReason: 'toolUse',
-        });
+        return fauxAssistantMessage(
+          [fauxToolCall('read_artifact', { artifactVersionId: 'artv_Draft' })],
+          {
+            stopReason: 'toolUse',
+          },
+        );
       },
       fauxAssistantMessage('Done.'),
     ]);
@@ -2251,15 +2252,21 @@ describe('SDK worker through the product adapter (H2)', () => {
         contexts.push(JSON.stringify(context.messages));
         entered.open();
         await release.wait();
-        return fauxAssistantMessage([fauxToolCall('write_artifact', { text: 'Draft' })], {
-          stopReason: 'toolUse',
-        });
+        return fauxAssistantMessage(
+          [fauxToolCall('read_artifact', { artifactVersionId: 'artv_Draft' })],
+          {
+            stopReason: 'toolUse',
+          },
+        );
       },
       (context) => {
         contexts.push(JSON.stringify(context.messages));
-        return fauxAssistantMessage([fauxToolCall('write_artifact', { text: 'Again' })], {
-          stopReason: 'toolUse',
-        });
+        return fauxAssistantMessage(
+          [fauxToolCall('read_artifact', { artifactVersionId: 'artv_Again' })],
+          {
+            stopReason: 'toolUse',
+          },
+        );
       },
       (context) => {
         contexts.push(JSON.stringify(context.messages));
@@ -2483,12 +2490,12 @@ it.each([
       recordProviderPayload: async () => {},
     });
     const start = run.input;
-    start.role.allowedCollaborationTools = ['ask_user'];
+    start.agent.allowedCollaborationTools = ['ask_user'];
     start.model.imageInput = true;
     let adapter = run.adapter;
     if (worker === 'core') {
       delete start.harness;
-      delete start.role.harness;
+      delete start.agent.harness;
       const faux = createFauxCore({});
       faux.setResponses(responses);
       adapter = new PiAgentAdapter({
@@ -2547,7 +2554,7 @@ it.each(['sdk', 'core'] as const)(
       let adapter = run.adapter;
       if (worker === 'core') {
         delete start.harness;
-        delete start.role.harness;
+        delete start.agent.harness;
         const faux = createFauxCore({});
         faux.setResponses([carried]);
         adapter = new PiAgentAdapter({
@@ -2606,7 +2613,7 @@ it.each(['sdk', 'core'] as const)(
       let adapter = run.adapter;
       if (worker === 'core') {
         delete start.harness;
-        delete start.role.harness;
+        delete start.agent.harness;
         const faux = createFauxCore({});
         faux.setResponses([carried]);
         adapter = new PiAgentAdapter({
@@ -2682,7 +2689,7 @@ it.each(['sdk', 'core'] as const)(
     start.inputs[0]!.text = directiveWithAttachments('Read this', [pinned]);
     if (worker === 'core') {
       delete start.harness;
-      delete start.role.harness;
+      delete start.agent.harness;
     }
     const directory = mkdtempSync(join(tmpdir(), 'corral-bridge-test-'));
     scratch.push(directory);
@@ -2800,7 +2807,7 @@ it.each(['sdk', 'core'] as const)(
     start.inputs[0]!.text = directiveWithAttachments('Read this', [pinned]);
     if (worker === 'core') {
       delete start.harness;
-      delete start.role.harness;
+      delete start.agent.harness;
     }
     const directory = mkdtempSync(join(tmpdir(), 'corral-bridge-async-test-'));
     scratch.push(directory);
@@ -2937,9 +2944,12 @@ it('directives a reprepare delivers go in as one message each, so no text follow
     [
       (context) => {
         seen.push(userTexts(context));
-        return fauxAssistantMessage([fauxToolCall('write_artifact', { text: 'Draft' })], {
-          stopReason: 'toolUse',
-        });
+        return fauxAssistantMessage(
+          [fauxToolCall('read_artifact', { artifactVersionId: 'artv_Draft' })],
+          {
+            stopReason: 'toolUse',
+          },
+        );
       },
       (context) => {
         seen.push(userTexts(context));
@@ -3061,9 +3071,12 @@ it('two directives steered during one SDK response both lead the next turn, each
     async () => {
       entered.open();
       await release.wait();
-      return fauxAssistantMessage([fauxToolCall('write_artifact', { text: 'Draft' })], {
-        stopReason: 'toolUse',
-      });
+      return fauxAssistantMessage(
+        [fauxToolCall('read_artifact', { artifactVersionId: 'artv_Draft' })],
+        {
+          stopReason: 'toolUse',
+        },
+      );
     },
     (context) => {
       seen = userTexts(context);
@@ -3093,9 +3106,12 @@ it("an advice steered beside a person's directive keeps its own heading and the 
     async () => {
       entered.open();
       await release.wait();
-      return fauxAssistantMessage([fauxToolCall('write_artifact', { text: 'Draft' })], {
-        stopReason: 'toolUse',
-      });
+      return fauxAssistantMessage(
+        [fauxToolCall('read_artifact', { artifactVersionId: 'artv_Draft' })],
+        {
+          stopReason: 'toolUse',
+        },
+      );
     },
     (context) => {
       seen = userTexts(context);
@@ -3291,9 +3307,12 @@ describe('interrupt on the SDK worker', () => {
         async () => {
           entered.open();
           await release.wait();
-          return fauxAssistantMessage([fauxToolCall('write_artifact', { text: 'Draft' })], {
-            stopReason: 'toolUse',
-          });
+          return fauxAssistantMessage(
+            [fauxToolCall('read_artifact', { artifactVersionId: 'artv_Draft' })],
+            {
+              stopReason: 'toolUse',
+            },
+          );
         },
         fauxAssistantMessage('Done.'),
       ],
@@ -3376,7 +3395,7 @@ it('the SDK exposes the same user question schema and resumes only after its hos
       },
     },
   );
-  run.input.role.allowedCollaborationTools.push('ask_user');
+  run.input.agent.allowedCollaborationTools = ['ask_user'];
   run.input.harness!.allowedTools.push('ask_user');
   const handle = await run.adapter.start(run.input, run.host);
   await asked.wait();
@@ -3399,8 +3418,9 @@ it('context hooks cannot replace the protected Corral role and output contract',
     `export default pi => pi.on('context_with_system', event => ({messages:event.messages.map(message=>message.role==='system'?{...message,content:'Replacement prompt',sections:{}}:message)}));`,
   );
   await (await run.adapter.start(run.input, run.host)).waitForSettlement();
-  expect(seen).toContain(run.input.role.prompt);
-  expect(seen).toContain('submit_result');
+  expect(seen).toContain(run.input.agent.prompt);
+  expect(seen).toContain('Reply to the person directly');
+  expect(seen).not.toContain('submit_result');
   expect(run.requests[0]).toMatchObject({
     sections: expect.arrayContaining([
       expect.objectContaining({ name: 'corral_safety', source: 'corral', version: 1 }),
@@ -3415,7 +3435,7 @@ it('core worker applies context policy and old IPC versions are rejected', async
   const before = catalog.contextWindow;
   const start = input();
   delete start.harness;
-  delete start.role.harness;
+  delete start.agent.harness;
   start.model.contextPolicy = resolveProfileContext(
     { contextWindow: 64000, compaction: { reserveTokens: 0, keepRecentTokens: 0 } },
     { contextWindow: before, source: 'catalog' },
@@ -3448,13 +3468,13 @@ it('core worker applies context policy and old IPC versions are rejected', async
   expect(seen).toEqual([64000]);
   expect(catalog.contextWindow).toBe(before);
   expect(frame).toMatchObject({
-    protocolVersion: LEGACY_PROTOCOL_VERSION,
+    protocolVersion: CORE_PROTOCOL_VERSION,
     model: { contextWindow: 64000 },
   });
   expect(frame).toHaveProperty('compaction', { reserveTokens: 0, keepRecentTokens: 0 });
   expect(StartFrame.safeParse({ ...(frame as object), protocolVersion: 3 }).success).toBe(false);
   expect(SdkStartFrame.safeParse({ ...(frame as object), protocolVersion: 4 }).success).toBe(false);
-  expect(PROTOCOL_VERSION).not.toBe(LEGACY_PROTOCOL_VERSION);
+  expect(SDK_PROTOCOL_VERSION).not.toBe(CORE_PROTOCOL_VERSION);
 });
 
 it('compaction preserves the summary without reinserting the original large input', async () => {
@@ -3509,8 +3529,14 @@ it.each([false, true])(
     const started = new Gate();
     const start = input();
     delete start.harness;
-    delete start.role.harness;
-    start.stepInstruction = 'Compare the two sources for this chapter.';
+    delete start.agent.harness;
+    const instructions = 'Compare the two sources for this chapter.';
+    start.inputs.push({
+      kind: 'run_input',
+      name: 'playbook',
+      artifactVersionId: null,
+      text: instructions,
+    });
     start.inputs[0]!.text = 'ORIGINAL_FIRST_PROMPT '.repeat(1000);
     const image =
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZxkAAAAASUVORK5CYII=';
@@ -3543,9 +3569,12 @@ it.each([false, true])(
       async () => {
         started.open();
         await gate.wait();
-        return fauxAssistantMessage([fauxToolCall('write_artifact', { text: 'Draft' })], {
-          stopReason: 'toolUse',
-        });
+        return fauxAssistantMessage(
+          [fauxToolCall('read_artifact', { artifactVersionId: 'artv_Draft' })],
+          {
+            stopReason: 'toolUse',
+          },
+        );
       },
       {
         ...fauxAssistantMessage(''),
@@ -3613,7 +3642,7 @@ it.each([false, true])(
     expect(seen[0]?.includes('ORIGINAL_FIRST_PROMPT')).toBe(changed);
     expect(seen[0]).toContain(image);
     expect(seen[0]).toContain(currentState);
-    expect(seen[0]).toContain(start.stepInstruction);
+    expect(seen[0]).toContain(instructions);
     expect(JSON.stringify(checkpoints.at(-1))).toContain('Done.');
   },
 );
@@ -3702,8 +3731,7 @@ it('keeps a selected file reader after an SDK overflow and does not activate unr
   const [brief] = run.input.inputs;
   if (!brief) throw new Error('Missing brief');
   brief.text = 'Find the version. '.repeat(1000);
-  run.input.role.answer = 'final_reply';
-  run.input.role.allowedWorkTools = ['read_file', 'list_files', 'run_command'];
+  run.input.agent.allowedWorkTools = ['read_file', 'list_files', 'run_command'];
   if (!run.input.harness) throw new Error('Missing harness');
   run.input.harness.allowedTools = ['read_file', 'list_files', 'run_command'];
   const handle = await run.adapter.start(run.input, run.host);

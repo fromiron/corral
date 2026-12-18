@@ -47,14 +47,10 @@ export const HarnessBindingRef = z.strictObject({
   revision: z.int().min(1),
 });
 export type HarnessBindingRef = z.infer<typeof HarnessBindingRef>;
-/** The immutable strict role layer for roles with a skill selection and no bound profile. */
 export const ROLE_SKILLS_MINIMAL_BINDING = Object.freeze({
-  profileId: 'role-skills-minimal',
-  revision: 2,
+  profileId: 'selected-skills',
+  revision: 1,
 });
-export const HarnessOverrides = z.record(Identifier, HarnessBindingRef);
-export type HarnessOverrides = z.infer<typeof HarnessOverrides>;
-
 export const ContentHash = z.string().regex(/^[a-f0-9]{64}$/);
 export const PinnedPackageSource = z
   .string()
@@ -398,16 +394,12 @@ export const HarnessProfile = z.strictObject({
   mcpServerIds: z.array(Identifier).max(16).optional(),
 });
 export type HarnessProfile = z.infer<typeof HarnessProfile>;
-export const ProjectMcpRoleTarget = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('conversation_lead') }),
-  z.strictObject({ kind: z.literal('team_role'), corralId: Identifier, roleId: Identifier }),
-]);
+export const ProjectMcpRoleTarget = z.strictObject({ kind: z.literal('conversation_lead') });
 export type ProjectMcpRoleTarget = z.infer<typeof ProjectMcpRoleTarget>;
 export const ProjectMcpRoleBinding = z.strictObject({
   target: ProjectMcpRoleTarget,
   sourceBinding: HarnessBindingRef.nullable(),
   binding: HarnessBindingRef,
-  sourcePicks: ContentHash,
   selectionRevision: z.int().positive(),
   grants: z
     .array(

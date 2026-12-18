@@ -281,7 +281,7 @@ function host(at: Awaited<ReturnType<typeof world>>) {
   const answers: (() => Promise<unknown>)[] = [];
   /** The server refuses the next uploads, as the images route does past its checks. */
   const refuseUploads = { current: false as false | 'format' | 'limit' };
-  at.services.startAuto = (async (request: Started) => {
+  at.services.transport.startRun = (async (request: Started) => {
     started.push(structuredClone(request));
     const next = answers.shift();
     if (next) return next();

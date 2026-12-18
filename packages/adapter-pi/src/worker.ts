@@ -29,15 +29,14 @@ import type { EndpointSpec } from './endpoint.ts';
 import { modelDispatch } from './model-dispatch.ts';
 import {
   ContextMeter,
-  measureContext,
   pruneToolResults,
   selectCompactableRange,
   summarizeRegion,
 } from './ported/dsh/context.ts';
 import { presentQuestionIds } from './present-questions.ts';
 import {
+  CORE_PROTOCOL_VERSION,
   HostFrame,
-  LEGACY_PROTOCOL_VERSION as PROTOCOL_VERSION,
   type StartFrame,
   unavailableMcpProposal,
 } from './protocol.ts';
@@ -74,7 +73,6 @@ import {
   parametersOf,
   parentQuestionsText,
   promptSections,
-  replyCompletesAssignment,
   settledFailure,
   systemPrompt,
   textOf,
@@ -169,7 +167,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
       for (const [requestId, resolve] of waiting)
         resolve({
           type: 'refused',
-          protocolVersion: PROTOCOL_VERSION,
+          protocolVersion: CORE_PROTOCOL_VERSION,
           executionId,
           requestId,
           reason: 'cancelled',
@@ -202,11 +200,11 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
     waiting.get(frame.requestId)?.(frame);
     waiting.delete(frame.requestId);
   });
-  port.send({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+  port.send({ type: 'ready', protocolVersion: CORE_PROTOCOL_VERSION });
 
   async function execute(start: StartFrame) {
     executionId = start.executionId;
-    const head = { protocolVersion: PROTOCOL_VERSION, executionId: start.executionId };
+    const head = { protocolVersion: CORE_PROTOCOL_VERSION, executionId: start.executionId };
     const advisor = start.assignment.kind === 'advisor';
     const sessionHistory = new SessionHistory(start.conversation);
     const settle = (
@@ -279,7 +277,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
       return;
     }
     let completionAccepted = false;
-    let attemptedTools = false;
+    let invalidMeetingCall = false;
     let finalTextModelCallId: string | undefined;
     let claimReplyModelCallId: string | undefined;
     const meter = new ContextMeter();
@@ -321,8 +319,9 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
         }
         // Only the Coordinator's successful tool reply establishes completion.
         if (
-          name === 'submit_result' ||
-          (name === 'reply' && replyCompletesAssignment(start.assignment, reply.result ?? {}))
+          name === 'reply' &&
+          start.assignment.kind === 'question' &&
+          reply.result?.terminal === true
         )
           completionAccepted = true;
         sessionHistory.observeResult(name, reply.result ?? {});
@@ -952,7 +951,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
           delete (toolCall.arguments as Record<string, unknown>).i;
         const intent =
           declared && typeof said === 'string' && said.trim() ? said.slice(0, 2000) : undefined;
-        // Only the omitted legacy ID defaults to the assigned question. Explicit
+        // Only an omitted question ID defaults to the assigned question. Explicit
         // child IDs remain subject to the Coordinator's current-execution check.
         if (
           toolCall.name === 'reply' &&
@@ -989,24 +988,21 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
         const message = event.message as AssistantMessage;
         text?.end(!unfinished(message));
         if (lastPrepared) meter.observe(lastPrepared, model, message);
-        attemptedTools ||= message.content.some(
-          (part) =>
-            part.type === 'toolCall' &&
-            !(
-              start.meeting &&
-              (start.tools.some((name) => name === part.name) ||
-                (part.name === 'load_tools' && deferred.length > 0))
-            ),
-        );
-        const finalReply = start.role.answer === 'final_reply';
-        const hasText = Boolean(textOf(message).trim());
+        if (
+          start.meeting &&
+          message.content.some(
+            (part) => part.type === 'toolCall' && !tools.some((tool) => tool.name === part.name),
+          )
+        )
+          invalidMeetingCall = true;
+        const finalReply = start.assignment.kind !== 'question' && !advisor && !invalidMeetingCall;
         finalTextModelCallId =
-          message.stopReason === 'stop' && (finalReply || !attemptedTools)
-            ? hasText
+          finalReply &&
+          message.stopReason === 'stop' &&
+          !message.content.some((part) => part.type === 'toolCall')
+            ? textOf(message).trim()
               ? permit.modelCallId
-              : finalReply && !message.content.some((part) => part.type === 'toolCall')
-                ? claimReplyModelCallId
-                : undefined
+              : claimReplyModelCallId
             : undefined;
         claimReplyModelCallId =
           finalReply && isClaimReportReply(message) ? permit.modelCallId : undefined;

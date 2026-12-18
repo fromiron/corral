@@ -3,14 +3,14 @@ import {
   type AgentHost,
   type AgentSettlement,
   type AgentStartInput,
-  type CorralDefinition,
   canonicalJson,
   type DeliveredDirective,
   type EffectiveHarnessSnapshot,
   type RunCommand,
+  type StartRunRequest,
   type ToolDescriptor,
 } from '@corral/contracts';
-import { FakeClock, Gate, linearCorral, SequentialIdFactory } from '@corral/testkit';
+import { FakeClock, Gate, runRequest, SequentialIdFactory } from '@corral/testkit';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { describe, expect, it, vi } from 'vitest';
@@ -26,6 +26,7 @@ import {
   waitForProjection,
 } from '../src/index.ts';
 import { readPartialOutputs } from '../src/partial-output.ts';
+import { investigationRequest } from './request-fixtures.ts';
 
 // Directive delivery paths no other test pins (docs/specs/features/reins.md §2 and §5): a target
 // that has not started, one waiting on the person, one that ends or is stopped before it reads
@@ -48,10 +49,6 @@ const descriptor = (name: string, sideEffect: ToolDescriptor['sideEffect']): Too
   sideEffect,
 });
 const writeFile = descriptor('write_file', 'workspace');
-const bookkeeping = [
-  descriptor('write_artifact', 'workspace'),
-  descriptor('submit_result', 'workspace'),
-];
 /** A harness under which every file write asks the person first. */
 const askingHarness = (): EffectiveHarnessSnapshot => ({
   binding: { profileId: 'writing', revision: 1 },
@@ -60,17 +57,13 @@ const askingHarness = (): EffectiveHarnessSnapshot => ({
   policyRevision: 1,
   policy: 'trusted-native',
   resources: [],
-  allowedTools: ['write_file', 'write_artifact', 'submit_result'],
+  allowedTools: ['write_file'],
   tools: [],
   diagnostics: [],
   permissionPolicies: [
     {
       default: 'ask',
-      rules: bookkeeping.map((tool) => ({
-        tool: tool.name,
-        action: 'allow' as const,
-        descriptorHash: hash(tool),
-      })),
+      rules: [],
     },
   ],
 });
@@ -83,7 +76,7 @@ function setup(
     interrupts?: boolean;
     /** Roles bound to a harness that asks before each file write. */
     approvals?: boolean;
-    definition?: () => CorralDefinition;
+    definition?: () => StartRunRequest;
   } = {},
 ) {
   const store = new InMemoryRunStore();
@@ -125,18 +118,13 @@ function setup(
       : {}),
   });
   const transport = new InProcessTransport(coordinator);
-  const definition = options.definition?.() ?? linearCorral(['writer']);
-  if (options.approvals)
-    for (const role of definition.roles) {
-      role.harness = askingHarness().binding;
-      role.allowedWorkTools = ['write_artifact', 'write_file'];
-    }
-  const { runId, receipt } = coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'start',
-    mode: 'mock',
-    definition,
-  });
+  const definition = options.definition?.() ?? runRequest();
+  if (options.approvals) {
+    const role = definition.main;
+    role.harness = askingHarness().binding;
+    role.allowedWorkTools = ['write_file'];
+  }
+  const { runId, receipt } = coordinator.startRun({ ...definition, commandId: 'start' });
   if (!runId) throw new Error(receipt.error?.message ?? 'the run did not start');
   const send = (type: RunCommand['type'], payload: unknown, commandId: string = type) =>
     coordinator.submit({
@@ -192,20 +180,6 @@ function setup(
     });
     return permit;
   };
-  /** The agent writes and submits a result and ends. */
-  const succeed = async (agent: Started) => {
-    const written = await agent.host.invokeTool({
-      name: 'write_artifact',
-      args: { text: 'Result' },
-    });
-    if (!written.ok) throw new Error(written.error.message);
-    const submitted = await agent.host.invokeTool({
-      name: 'submit_result',
-      args: { artifactVersionIds: [written.result.artifactVersionId] },
-    });
-    if (!submitted.ok) throw new Error(submitted.error.message);
-    agent.settle({ outcome: 'succeeded' });
-  };
   return {
     coordinator,
     transport,
@@ -222,7 +196,6 @@ function setup(
     agent,
     firstExecution,
     request,
-    succeed,
   };
 }
 
@@ -278,7 +251,7 @@ describe('a target waiting on the person', () => {
     await writer.host.reportHarness?.({
       ok: true,
       snapshotHash: writer.input.harness?.snapshotHash ?? '',
-      tools: [writeFile, ...bookkeeping],
+      tools: [writeFile],
       diagnostics: [],
     });
     const executionId = writer.input.executionId;
@@ -542,11 +515,25 @@ describe("a cut call's usage", () => {
 
 describe('a target that has finished', () => {
   it('a steer to a finished execution is refused and reaches no other target or request', async () => {
-    const s = setup({ definition: () => linearCorral(['research', 'writer']) });
-    const research = await s.agent(0);
-    await s.request(research.host);
-    await s.succeed(research);
-    const writer = await s.agent(1);
+    const s = setup({ definition: investigationRequest });
+    const writer = await s.agent(0);
+    const spawn = await writer.host.invokeTool({
+      name: 'spawn_subagents',
+      args: { tasks: [{ brief: 'Research' }] },
+    });
+    if (!spawn.ok) throw new Error(spawn.error.message);
+    const research = await s.agent(1);
+    const { modelCallId } = await s.request(research.host);
+    research.settle({ outcome: 'succeeded', finalTextModelCallId: modelCallId });
+    expect(
+      (
+        await writer.host.invokeTool({
+          name: 'await_tasks',
+          args: { taskIds: spawn.result.taskIds },
+        })
+      ).ok,
+    ).toBe(true);
+    expect(s.projection().executions[research.input.executionId]?.status).toBe('succeeded');
     const receipt = s.steer(research.input.executionId, 'Keep the API.', 'late');
     expect(receipt.status).toBe('rejected');
     expect(receipt.error?.code).toBe('TARGET_TERMINAL');

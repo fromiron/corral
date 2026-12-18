@@ -365,19 +365,16 @@ export function InteractionPanel({
 
 /**
  * Who asks, under a request card's title: the role and run where the place names them
- * (`useRequestOwner`), the Loop round, and the attempt once it is not the first.
+ * (`useRequestOwner`), the request round, and the attempt once it is not the first.
  */
 function useAskedBy(session: RunSessionStore, executionId: string, attemptNo: number) {
   const t = useTranslations('Harness');
   const owner = useRequestOwner(session);
-  const round = useStore(session, (s) => {
-    const iterationId = s.projection?.executions[executionId]?.iterationId;
-    return iterationId ? s.projection?.iterations[iterationId]?.no : undefined;
-  });
+  const round = useStore(session, (s) => s.projection?.round);
   return (extra?: string | null) =>
     [
       owner({ executionId }),
-      round ? t('round', { round }) : null,
+      round && round > 1 ? t('round', { round }) : null,
       attemptNo > 1 ? t('attempt', { attempt: attemptNo }) : null,
       extra ?? null,
     ]

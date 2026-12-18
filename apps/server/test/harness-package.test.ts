@@ -4,13 +4,13 @@ import { join, resolve } from 'node:path';
 import { PiAgentAdapter, processChannel, sdkProcessChannel } from '@corral/adapter-pi';
 import { Coordinator, InMemoryRunStore, InProcessTransport, waitForProjection } from '@corral/core';
 import { openDatabase } from '@corral/storage-sqlite';
-import { FakeClock, linearCorral, SequentialIdFactory } from '@corral/testkit';
+import { FakeClock, SequentialIdFactory } from '@corral/testkit';
 import { expect, it } from 'vitest';
 import { HarnessService } from '../src/harness/service.ts';
 
 // Explicit registry opt-in; models are local fake providers, never paid calls.
 it.skipIf(process.env.CORRAL_HARNESS_NETWORK !== '1')(
-  'the original Ponytail package affects only the role bound to its immutable revision',
+  'the original Ponytail package affects only the request bound to its immutable revision',
   async () => {
     const root = mkdtempSync(join(tmpdir(), 'corral-ponytail-e2e-'));
     const db = openDatabase(':memory:');
@@ -24,7 +24,7 @@ it.skipIf(process.env.CORRAL_HARNESS_NETWORK !== '1')(
       const profile = harnesses.saveProfile('ponytail', 0, {
         name: 'Ponytail',
         policy: 'trusted-native',
-        allowedTools: ['write_artifact', 'submit_result'],
+        allowedTools: ['read_artifact', 'ask_user'],
         startupCommands: ['/ponytail ultra'],
         resources: resource.extensions.map((entry) => ({
           resourceHash: resource.hash,
@@ -58,33 +58,38 @@ it.skipIf(process.env.CORRAL_HARNESS_NETWORK !== '1')(
           }),
         }),
       );
-      const definition = linearCorral(['a', 'b']);
-      definition.roles[0]!.harness = { profileId: profile.profileId, revision: profile.revision };
-      const start = await transport.startRun({
-        schemaVersion: '0.1',
-        commandId: 'start',
-        definition,
-        mode: 'live',
-      });
-      expect(start.receipt.status).toBe('applied');
-      const runId = start.runId!;
-      const projection = await waitForProjection(transport, runId, (p) =>
-        ['succeeded', 'failed', 'cancelled'].includes(p.status),
-      );
-      expect(projection.status).toBe('succeeded');
-      const artifacts = Object.values(projection.artifacts).filter(
-        (artifact) => artifact.authorExecutionId,
-      );
-      const results = artifacts.map((artifact) =>
-        JSON.parse(store.getArtifactText(runId, artifact.artifactVersionId) ?? '{}'),
-      );
+      const results = [];
+      let calls = 0;
+      for (const withHarness of [true, false]) {
+        const start = await transport.startRun({
+          schemaVersion: '0.1',
+          choice: { modelProfile: 'model-a' },
+          brief: 'Is Ponytail available?',
+          commandId: withHarness ? 'with' : 'without',
+          mode: 'live',
+          ...(withHarness
+            ? { harness: { profileId: profile.profileId, revision: profile.revision } }
+            : {}),
+        });
+        expect(start.receipt.status).toBe('applied');
+        const runId = start.runId!;
+        const projection = await waitForProjection(transport, runId, (p) =>
+          ['succeeded', 'failed', 'cancelled'].includes(p.status),
+        );
+        expect(projection.status).toBe('succeeded');
+        const result = projection.output?.artifactVersionIds[0];
+        if (!result) throw new Error('The reply has no output artifact');
+        results.push(JSON.parse(store.getArtifactText(runId, result) ?? '{}'));
+        const events = store.readEvents(runId, 0);
+        expect(events.filter((event) => event.type === 'harness.loaded')).toHaveLength(
+          withHarness ? 1 : 0,
+        );
+        calls += Object.values(projection.modelCalls).length;
+        expect(JSON.stringify(events)).not.toContain(root);
+        expect(JSON.stringify(events)).not.toContain('fixture-access-token');
+      }
       expect(results).toEqual([{ hasPonytail: true }, { hasPonytail: false }]);
-      expect(
-        store.readEvents(runId, 0).filter((event) => event.type === 'harness.loaded'),
-      ).toHaveLength(1);
-      expect(Object.values(projection.modelCalls)).toHaveLength(6);
-      expect(JSON.stringify(store.readEvents(runId, 0))).not.toContain(root);
-      expect(JSON.stringify(store.readEvents(runId, 0))).not.toContain('fixture-access-token');
+      expect(calls).toBe(2);
     } finally {
       harnesses.dispose();
       db.close();

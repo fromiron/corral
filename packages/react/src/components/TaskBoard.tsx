@@ -1,6 +1,6 @@
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import { roleName, useAgentName } from '../run/advisor.ts';
+import { useAgentName } from '../run/advisor.ts';
 import { useRunDisplay } from '../run/display.tsx';
 import type { RunSessionStore } from '../run/session.ts';
 import {
@@ -19,7 +19,7 @@ import {
 import { StatusBadge } from './StatusBadge.tsx';
 
 /**
- * Every Task of the run: one owner role each, its attempts, who started it,
+ * Every Task of the run: one owner each, its attempts, who started it,
  * and the versions it submitted. Submitted versions are what moves on; drafts are not listed.
  */
 export function TaskBoard({
@@ -30,12 +30,10 @@ export function TaskBoard({
   onOpenArtifact: (artifactVersionId: string) => void;
 }) {
   const t = useTranslations('Tasks');
-  const advisorWord = useTranslations('Advice')('advisor');
   const projection = useRunDisplay(session, (s) => s.projection);
-  const definition = useStore(session, (s) => s.definition);
-  const labelOf = useAgentName(definition);
+  const snapshot = useStore(session, (s) => s.snapshot);
+  const labelOf = useAgentName(snapshot);
   if (!projection) return null;
-  const roleOf = (roleId: string) => roleName(definition, roleId, advisorWord);
   const executionOfTask = (taskId: string) =>
     Object.values(projection.executions).find((e) => e.taskId === taskId);
   const tasks = Object.values(projection.tasks);
@@ -75,7 +73,7 @@ export function TaskBoard({
                     data-testid={`task-${task.taskId}`}
                   >
                     <TableCell>
-                      {labelOf(task.nodeId)}
+                      {task.label ?? labelOf(task.purpose)}
                       {execution?.item ? (
                         <span className="block text-muted-foreground">
                           {t('item', execution.item)}
@@ -84,7 +82,7 @@ export function TaskBoard({
                       <span className="block font-mono text-muted-foreground">{task.taskId}</span>
                     </TableCell>
                     <TableCell>
-                      {roleOf(task.roleId)}
+                      {labelOf(task.purpose, task.name)}
                       {task.attemptCount > 1 ? (
                         <span className="block text-muted-foreground">
                           {t('attempts', { count: task.attemptCount })}
@@ -94,10 +92,10 @@ export function TaskBoard({
                     <TableCell>
                       {parent ? (
                         <a href={`#execution-${parent.executionId}`} className="underline">
-                          {labelOf(parent.nodeId)}
+                          {labelOf(parent.purpose, parent.name)}
                         </a>
                       ) : (
-                        <span className="text-muted-foreground">{t('graph')}</span>
+                        <span className="text-muted-foreground">{t('request')}</span>
                       )}
                     </TableCell>
                     <TableCell>

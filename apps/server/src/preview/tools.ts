@@ -215,11 +215,6 @@ export class PreviewToolsBroker {
     const sessionId = this.options.sessionOfRun(input.runId);
     if (!sessionId || cancellation.aborted)
       throw new ToolRefusal('TARGET_TERMINAL', 'preview requires a live session execution');
-    if (input.workspaceRef?.kind === 'run_arm_paddock' && input.name === 'preview_app')
-      throw new ToolRefusal(
-        'CAPABILITY_DENIED',
-        'branch worktrees have no confined service launcher',
-      );
     if (input.name === 'preview_file' || input.name === 'preview_app') {
       const lease = await this.previews.start(
         sessionId,

@@ -59,11 +59,13 @@ it('says what is wrong with the arguments in one line', async () => {
 
 it('names a damaged config.json instead of printing a stack', async () => {
   const workspace = temp();
-  mkdirSync(join(workspace, '.corral'));
-  writeFileSync(join(workspace, '.corral', 'config.json'), '{"schemaVer');
+  mkdirSync(join(workspace, '.corral-state'));
+  writeFileSync(join(workspace, '.corral-state', 'config.json'), '{"schemaVer');
   const result = await server(['--workspace', workspace, '--port', '0']);
   expect(result.code).toBe(1);
-  expect(result.stderr).toMatch(/^\.corral\/config\.json cannot be read \(not valid JSON\)\./);
+  expect(result.stderr).toMatch(
+    /^\.corral-state\/config\.json cannot be read \(not valid JSON\)\./,
+  );
   expect(result.stderr.trim().split('\n')).toHaveLength(1);
 }, 30_000);
 

@@ -2,12 +2,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PiAgentAdapter, processChannel, sdkProcessChannel, WorkerTool } from '@corral/adapter-pi';
-import type { HarnessProfile, RoleSkillRef } from '@corral/contracts';
+import type { HarnessProfile, SkillRef } from '@corral/contracts';
 import { Coordinator, InMemoryRunStore, InProcessTransport, waitForProjection } from '@corral/core';
 import { openDatabase } from '@corral/storage-sqlite';
 import {
+  agentConfig,
   FakeClock,
-  linearCorral,
+  runRequest,
   ScriptedAgentAdapter,
   SequentialIdFactory,
 } from '@corral/testkit';
@@ -18,10 +19,10 @@ import { HarnessService } from '../src/harness/service.ts';
 const root = mkdtempSync(join(tmpdir(), 'corral-role-skills-'));
 const db = openDatabase(':memory:');
 const service = new HarnessService({ root: join(root, 'data'), db, clock: new FakeClock() });
-const refs: Record<string, RoleSkillRef> = {
+const refs: Record<string, SkillRef> = {
   missing: { resourceHash: '0'.repeat(64), entry: 'SKILL.md' },
 };
-const minimal = { profileId: 'role-skills-minimal', revision: 2 };
+const minimal = { profileId: 'selected-skills', revision: 1 };
 const bound = { profileId: 'writer', revision: 1 };
 const profile: HarnessProfile = {
   name: 'Writer',
@@ -98,6 +99,66 @@ function defaults() {
   service.setDefault('project', 'default', 0, { profileId: 'project', revision: 1 });
 }
 
+it('previews a playbook skill without creating a profile or changing the defaults', () => {
+  const profiles = service.store.listProfiles();
+  const result = service.preview({ purpose: 'main', skills: [refs.first!] }, 'default');
+  expect(result.snapshot?.resources).toContainEqual(
+    expect.objectContaining({ skillName: 'first', selectedByRole: true }),
+  );
+  expect(service.store.listProfiles()).toEqual(profiles);
+  for (const scope of ['personal', 'project'] as const)
+    expect(service.store.getDefault(scope, 'default').revision).toBe(0);
+});
+
+it('stops a pending playbook when the selected skill bytes change after preflight', async () => {
+  const hash = await install('pending', ['pending']);
+  const skill = refs.pending!;
+  const selected = { purpose: 'main' as const, skills: [skill] };
+  expect(service.preview(selected, 'default').snapshot).not.toBeNull();
+  writeFileSync(
+    join(root, 'data', 'resources', `sha256-${hash}`, 'skills/pending/SKILL.md'),
+    '---\nname: pending\ndescription: Fixture skill.\n---\nstale bytes',
+  );
+  expect(service.preview(selected, 'default')).toMatchObject({
+    snapshot: null,
+    problem: {
+      purpose: 'main',
+      reason: 'unusable_skills',
+      entries: [{ ...skill, reason: 'skill_changed' }],
+    },
+  });
+});
+
+it('refuses changed selected bytes at worker startup and on demand after admission', async () => {
+  const hash = await install('changed', ['changed']);
+  const snapshot = service.preview(
+    { purpose: 'main', harness: bound, skills: [refs.changed!] },
+    'default',
+  ).snapshot!;
+  writeFileSync(
+    join(root, 'data', 'resources', `sha256-${hash}`, 'skills/changed/SKILL.md'),
+    '---\nname: changed\ndescription: Fixture skill.\n---\nstale bytes',
+  );
+  await expect(service.runtimeResources({ harness: snapshot, inputs: [] })).rejects.toThrow(
+    'skill_changed',
+  );
+  expect(() => service.readSkill(snapshot, 'skills/changed/SKILL.md')).toThrow('skill_changed');
+});
+it('does not persist a conversation default during readiness', () => {
+  const initial = service.store.listProfiles();
+  const binding = service.previewSessionDefault()!;
+  const preview = service.preview(
+    { purpose: 'main', harness: binding, skills: [refs.first!] },
+    'default',
+  );
+  expect(preview.snapshot?.binding).toEqual(binding);
+  expect(service.store.listProfiles()).toEqual(initial);
+  expect(service.sessionDefault()).toEqual(binding);
+  expect(
+    service.preview({ purpose: 'main', harness: binding, skills: [refs.first!] }, 'default'),
+  ).toEqual(preview);
+});
+
 it.each(roleSkillCases)('$title', (row) => {
   if (row.defaults) defaults();
   if (row.problem === 'execution_policy_required') {
@@ -114,17 +175,16 @@ it.each(roleSkillCases)('$title', (row) => {
     });
     service.setDefault('personal', 'default', 0, { profileId: 'native', revision: 1 });
   }
-  const definition = linearCorral(['writer']);
-  const role = definition.roles[0]!;
-  if (row.bound) role.harness = bound;
-  if (row.skills) role.skills = row.skills.map((key) => refs[key]!);
-  const result = service.preview(role, 'default');
-  const resolve = () => service.resolve(role.harness, definition, role.id);
+  const agent = agentConfig();
+  if (row.bound) agent.harness = bound;
+  if (row.skills) agent.skills = row.skills.map((key) => refs[key]!);
+  const result = service.preview({ ...agent, purpose: 'main' }, 'default');
+  const resolve = () => service.resolve(agent.harness, agent);
   if (row.problem) {
     const problem = {
-      roleId: role.id,
+      purpose: 'main',
       reason: row.problem === 'execution_policy_required' ? row.problem : 'unusable_skills',
-      entries: (role.skills ?? []).map((ref) => ({ ...ref, reason: row.problem })),
+      entries: (agent.skills ?? []).map((ref) => ({ ...ref, reason: row.problem })),
     };
     expect(result).toEqual({ snapshot: null, problem });
     expect(resolve).toThrow(expect.objectContaining({ problem }));
@@ -140,9 +200,9 @@ it.each(roleSkillCases)('$title', (row) => {
   expect(snapshot.binding).toEqual(row.bound ? bound : minimal);
   const others = row.others ?? [];
   expect(snapshot.resources).toHaveLength(row.expected.length + others.length);
-  if (role.harness && !role.skills) {
-    // A binding preview and the bound role's run resolve the same way, library skills included.
-    expect(result).toEqual(service.preview(role.harness, 'default'));
+  if (agent.harness && !agent.skills) {
+    // A binding preview and the bound agent's run resolve the same way, library skills included.
+    expect(result).toEqual(service.preview(agent.harness, 'default'));
     for (const resource of snapshot.resources)
       expect(resource).not.toHaveProperty('selectedByRole');
   }
@@ -173,33 +233,27 @@ it.each(roleSkillCases)('$title', (row) => {
   }
 });
 
-it('pins separate skill selections per role, creates only one immutable minimal base and no defaults', async () => {
-  const definition = linearCorral(['writer', 'editor']);
-  const [writer, editor] = definition.roles;
-  writer!.skills = [refs.first!, refs.first!];
-  editor!.skills = [refs.second!];
-  const snapshots = definition.roles.map((role) => service.preview(role, 'default').snapshot!);
+it('keeps selections independent across requests with no saved defaults', async () => {
+  const snapshots = [[refs.first!, refs.first!], [refs.second!]].map(
+    (skills) => service.preview({ purpose: 'main', skills }, 'default').snapshot!,
+  );
   expect(
     snapshots.map((s) => s.resources.filter((r) => r.selectedByRole).map((r) => r.skillName)),
   ).toEqual([['first'], ['second']]);
   expect(snapshots[0]!.resources.filter((r) => r.skillName === 'first')).toHaveLength(1);
   expect(snapshots[0]!.snapshotHash).not.toBe(snapshots[1]!.snapshotHash);
-  expect(service.store.listProfiles().map((p) => p.profileId)).toEqual([
-    minimal.profileId,
+  expect(service.store.listProfiles().map((profile) => profile.profileId)).toEqual([
     bound.profileId,
   ]);
-  expect(
-    service.store.getProfile(minimal)?.allowedTools.toSorted(),
-    'If configurable broker tools change, preserve existing revisions and add a new policy revision.',
-  ).toEqual([...WorkerTool.options.filter((tool) => tool !== 'report_claims'), 'read'].sort());
-  expect(service.store.getProfile(minimal)).toMatchObject({
+  expect(snapshots[0]!.allowedTools.toSorted()).toEqual(
+    [...WorkerTool.options.filter((tool) => tool !== 'report_claims'), 'read'].sort(),
+  );
+  expect(snapshots[0]).toMatchObject({
     policy: 'strict',
-    startupCommands: [],
-    resources: [],
-    checkIds: [],
-    lspServerIds: [],
-    mcpServerIds: [],
+    startupCommandPolicy: 'none',
+    binding: minimal,
   });
+  expect(snapshots[0]!.projectTools).toBeUndefined();
   for (const scope of ['personal', 'project'] as const)
     expect(service.store.getDefault(scope, 'default').revision).toBe(0);
   const runtime = await service.runtimeResources({ harness: snapshots[0]!, inputs: [] });
@@ -210,7 +264,7 @@ it('pins separate skill selections per role, creates only one immutable minimal 
   expect(service.readSkill(snapshots[0]!, 'skills/first/SKILL.md').resourceHash).toBe(
     refs.first!.resourceHash,
   );
-  // A library skill the role did not pick is bound in its snapshot, so it can be read.
+  // A library skill the agent did not pick is bound in its snapshot, so it can be read.
   expect(service.readSkill(snapshots[0]!, 'skills/second/SKILL.md').resourceHash).toBe(
     refs.second!.resourceHash,
   );
@@ -220,14 +274,14 @@ it('pins separate skill selections per role, creates only one immutable minimal 
 it('returns each unusable exact ref once and never reports unselected optional entries', () => {
   defaults();
   const gone = { ...refs.first!, entry: 'skills/lost/SKILL.md' };
-  const role = {
-    id: 'writer',
+  const agent = {
+    purpose: 'main' as const,
     skills: [refs.untrusted!, refs.disabled!, gone, refs.conflict!, gone],
   };
-  expect(service.preview(role, 'default')).toEqual({
+  expect(service.preview(agent, 'default')).toEqual({
     snapshot: null,
     problem: {
-      roleId: 'writer',
+      purpose: 'main',
       reason: 'unusable_skills',
       entries: [
         { ...refs.untrusted, reason: 'untrusted' },
@@ -239,28 +293,16 @@ it('returns each unusable exact ref once and never reports unselected optional e
   });
 });
 
-it('keeps the original minimal policy pinned when a role resolves with the new tools', () => {
-  const role = { id: 'writer', skills: [] };
-  const latest = service.preview(role, 'default').snapshot!;
-  const legacy = { profileId: minimal.profileId, revision: 1 };
-  const pinned = service.preview({ ...role, harness: legacy }, 'default').snapshot!;
-  expect(pinned.binding).toEqual(legacy);
-  expect(latest.binding).toEqual(minimal);
-  for (const tool of ['code_graph', 'read_batch', 'recall']) {
-    expect(pinned.allowedTools).not.toContain(tool);
-    expect(latest.allowedTools).toContain(tool);
-  }
-});
-
 it('never uses an unrelated preexisting profile with the reserved ID as a minimal policy', () => {
   service.store.saveProfile(minimal.profileId, 0, profile);
-  expect(() => service.preview({ id: 'writer', skills: [] }, 'default')).toThrow();
+  expect(() => service.preview({ purpose: 'main' as const, skills: [] }, 'default')).toThrow();
 });
 
 it('records the selection even when an inherited required skill was already effective', () => {
   defaults();
-  const first = service.preview({ id: 'writer', skills: [] }, 'default').snapshot!;
-  const picked = service.preview({ id: 'writer', skills: [refs.required!] }, 'default').snapshot!;
+  const first = service.preview({ purpose: 'main' as const, skills: [] }, 'default').snapshot!;
+  const picked = service.preview({ purpose: 'main' as const, skills: [refs.required!] }, 'default')
+    .snapshot!;
   expect(picked.resources).toHaveLength(first.resources.length);
   expect(
     picked.resources.find((resource) => resource.entry === refs.required!.entry)?.selectedByRole,
@@ -276,13 +318,13 @@ it('does not accept an inherited extension as a selected skill with the same has
   });
   expect(
     service.preview(
-      { id: 'writer', harness: { profileId: 'native', revision: 1 }, skills: [ref] },
+      { purpose: 'main' as const, harness: { profileId: 'native', revision: 1 }, skills: [ref] },
       'default',
     ),
   ).toEqual({
     snapshot: null,
     problem: {
-      roleId: 'writer',
+      purpose: 'main',
       reason: 'unusable_skills',
       entries: [{ ...ref, reason: 'missing' }],
     },
@@ -290,13 +332,13 @@ it('does not accept an inherited extension as a selected skill with the same has
 });
 
 it('refuses a removed selected package without invalidating a previous snapshot', async () => {
-  const role = { id: 'writer', skills: [refs.first!] };
-  const pinned = service.preview(role, 'default').snapshot!;
+  const agent = { purpose: 'main' as const, skills: [refs.first!] };
+  const pinned = service.preview(agent, 'default').snapshot!;
   await service.managePackage(refs.first!.resourceHash, 0, 'removed', 'remove-package');
-  expect(service.preview(role, 'default')).toEqual({
+  expect(service.preview(agent, 'default')).toEqual({
     snapshot: null,
     problem: {
-      roleId: 'writer',
+      purpose: 'main',
       reason: 'unusable_skills',
       entries: [{ ...refs.first, reason: 'missing' }],
     },
@@ -319,21 +361,23 @@ it('reports unusable entries even when a default also requires an explicit execu
     ],
   });
   service.setDefault('personal', 'default', 0, { profileId: 'native', revision: 1 });
-  expect(service.preview({ id: 'writer', skills: [refs.missing!] }, 'default')).toEqual({
-    snapshot: null,
-    problem: {
-      roleId: 'writer',
-      reason: 'execution_policy_required',
-      entries: [{ ...refs.missing, reason: 'missing' }],
+  expect(service.preview({ purpose: 'main' as const, skills: [refs.missing!] }, 'default')).toEqual(
+    {
+      snapshot: null,
+      problem: {
+        purpose: 'main',
+        reason: 'execution_policy_required',
+        entries: [{ ...refs.missing, reason: 'missing' }],
+      },
     },
-  });
+  );
 });
 
-it('starts the SDK role without the optional default extension or its startup command', async () => {
+it('starts the SDK agent without the optional default extension or its startup command', async () => {
   service.saveProfile('native', 0, {
     ...profile,
     startupCommands: ['/e:init'],
-    allowedTools: ['read', 'write_artifact', 'submit_result'],
+    allowedTools: ['read', 'read_artifact'],
     resources: [
       {
         resourceHash: refs.first!.resourceHash,
@@ -344,10 +388,9 @@ it('starts the SDK role without the optional default extension or its startup co
     ],
   });
   service.setDefault('project', 'default', 0, { profileId: 'native', revision: 1 });
-  const definition = linearCorral(['writer']);
-  const role = definition.roles[0]!;
-  role.skills = [refs.first!];
-  const preview = service.preview(role, 'default').snapshot!;
+  const agent = agentConfig();
+  agent.skills = [refs.first!];
+  const preview = service.preview({ ...agent, purpose: 'main' }, 'default').snapshot!;
   expect(preview.resources.some((ref) => ref.kind === 'extension')).toBe(false);
   expect(preview.resources.filter((ref) => ref.selectedByRole)).toHaveLength(1);
   expect(await service.runtimeResources({ harness: preview, inputs: [] })).toMatchObject({
@@ -355,8 +398,9 @@ it('starts the SDK role without the optional default extension or its startup co
     startupCommands: [],
   });
   expect(preview.startupCommandPolicy).toBe('none');
-  expect(service.resolve(undefined, definition, role.id)).toEqual(preview);
-  const pinned = service.preview({ ...role, harness: bound }, 'default').snapshot!;
+  expect(service.resolve(undefined, agent)).toEqual(preview);
+  const pinned = service.preview({ ...agent, purpose: 'main', harness: bound }, 'default')
+    .snapshot!;
   expect(pinned.resources.filter((ref) => ref.kind === 'extension')).toHaveLength(1);
   expect(pinned).not.toHaveProperty('startupCommandPolicy');
   expect((await service.runtimeResources({ harness: pinned, inputs: [] })).startupCommands).toEqual(
@@ -387,12 +431,9 @@ it('starts the SDK role without the optional default extension or its startup co
       }),
     }),
   );
-  const { runId } = await transport.startRun({
-    schemaVersion: '0.1',
-    commandId: 'launch',
-    definition,
-    mode: 'live',
-  });
+  const { runId } = await transport.startRun(
+    runRequest({ commandId: 'launch', mode: 'live', main: agent }),
+  );
   expect(runId).toBeTruthy();
   const final = await waitForProjection(transport, runId!, (run) =>
     ['succeeded', 'failed', 'cancelled'].includes(run.status),
@@ -410,12 +451,12 @@ it('one unusable library skill neither blocks a start nor enters the snapshot', 
   service.archiveEntry({ ...refs.retired!, kind: 'skill' }, 0, true, 'archive-retired');
   await service.managePackage(off, 0, 'disabled', 'disable-off');
   service.trust(revoked, false);
-  for (const role of [
-    { id: 'writer', skills: [refs.second!] },
-    { id: 'writer', skills: [] },
-    { id: 'writer', harness: bound },
+  for (const agent of [
+    { purpose: 'main' as const, skills: [refs.second!] },
+    { purpose: 'main' as const, skills: [] },
+    { purpose: 'main' as const, harness: bound },
   ]) {
-    const snapshot = service.preview(role, 'default').snapshot!;
+    const snapshot = service.preview(agent, 'default').snapshot!;
     const hashes = snapshot.resources.map((resource) => resource.hash);
     for (const hash of [broken, retired, off, revoked, refs.untrusted!.resourceHash])
       expect(hashes).not.toContain(hash);
@@ -424,14 +465,18 @@ it('one unusable library skill neither blocks a start nor enters the snapshot', 
   expect(service.store.getResource(retired)?.trustedAt).not.toBeNull();
 });
 
-it('a pack whose files changed after install starts with its current files and records skillChanged; a revoked one stays refused', async () => {
+it('records changes to a non-selected library package and respects later trust revocation', async () => {
   const hash = await install('tampered', ['tampered']);
-  const role = { id: 'writer', skills: [refs.tampered!] };
+  service.saveProfile('tampered', 0, {
+    ...profile,
+    resources: [{ ...refs.tampered!, kind: 'skill', required: false, skillMode: 'auto' }],
+  });
+  const binding = { profileId: 'tampered', revision: 1 };
   writeFileSync(
     join(root, 'data', 'resources', `sha256-${hash}`, 'skills/tampered/SKILL.md'),
     '---\nname: tampered\ndescription: Fixture skill.\n---\nchanged after install',
   );
-  const snapshot = service.preview(role, 'default').snapshot!;
+  const snapshot = service.preview(binding, 'default').snapshot;
   const ref = snapshot.resources.find((resource) => resource.skillName === 'tampered');
   expect(ref).toMatchObject({ hash, skillChanged: { installedHash: hash } });
   expect(ref?.skillChanged?.currentHash).toMatch(/^[a-f0-9]{64}$/);
@@ -448,34 +493,30 @@ it('a pack whose files changed after install starts with its current files and r
     text: expect.stringContaining('changed after install'),
   });
   service.trust(hash, false);
-  expect(service.preview(role, 'default')).toEqual({
-    snapshot: null,
-    problem: {
-      roleId: 'writer',
-      reason: 'unusable_skills',
-      entries: [{ ...refs.tampered, reason: 'untrusted' }],
-    },
-  });
+  const after = service.preview(binding, 'default');
+  expect(after.snapshot.resources.some((r) => r.hash === hash)).toBe(false);
+  expect(after.snapshot.diagnostics).toContain('optional_skill_skipped');
 });
 
 it('two installed versions of a pack yield one entry per name and no refusal', async () => {
   await install('copy', ['first', 'second']);
-  const snapshot = service.preview({ id: 'writer', skills: [refs.second!] }, 'default').snapshot!;
+  const snapshot = service.preview({ purpose: 'main' as const, skills: [refs.second!] }, 'default')
+    .snapshot!;
   const named = (name: string) => snapshot.resources.filter((r) => r.skillName === name);
   expect(named('second')).toEqual([expect.objectContaining({ hash: refs.second!.resourceHash })]);
   // The picked name wins; among the others, the most recently installed copy is bound.
   expect(named('first')).toEqual([expect.objectContaining({ hash: refs.copy!.resourceHash })]);
 });
 
-it('installing another usable skill changes the snapshot hash of every resolved role', async () => {
+it('installing another usable skill changes the snapshot hash of every request', async () => {
   const roles = [
-    { id: 'writer', skills: [refs.second!] },
-    { id: 'writer', harness: bound },
+    { purpose: 'main' as const, skills: [refs.second!] },
+    { purpose: 'main' as const, harness: bound },
   ];
-  const before = roles.map((role) => service.preview(role, 'default').snapshot!.snapshotHash);
+  const before = roles.map((agent) => service.preview(agent, 'default').snapshot!.snapshotHash);
   const added = await install('added', ['added']);
-  roles.forEach((role, index) => {
-    const after = service.preview(role, 'default').snapshot!;
+  roles.forEach((agent, index) => {
+    const after = service.preview(agent, 'default').snapshot!;
     expect(after.snapshotHash).not.toBe(before[index]);
     expect(after.resources).toContainEqual(
       expect.objectContaining({ hash: added, skillName: 'added', skillMode: 'auto' }),
@@ -483,7 +524,7 @@ it('installing another usable skill changes the snapshot hash of every resolved 
   });
 });
 
-it('a skill marked disable-model-invocation is explicit unless the role picks it', async () => {
+it('a skill marked disable-model-invocation is explicit unless the agent picks it', async () => {
   const source = join(root, 'marked');
   mkdirSync(join(source, 'skills', 'manual'), { recursive: true });
   writeFileSync(
@@ -496,14 +537,14 @@ it('a skill marked disable-model-invocation is explicit unless the role picks it
   );
   const resource = service.install((await service.reviewPackage('local', source)).reviewId);
   const ref = { resourceHash: resource.hash, entry: 'skills/manual/SKILL.md' };
-  const bind = (skills: RoleSkillRef[]) =>
+  const bind = (skills: SkillRef[]) =>
     service
-      .preview({ id: 'writer', skills }, 'default')
+      .preview({ purpose: 'main' as const, skills }, 'default')
       .snapshot!.resources.find((r) => r.hash === resource.hash);
   expect(bind([refs.second!])).toMatchObject({ skillName: 'manual', skillMode: 'explicit' });
   expect(bind([ref])).toMatchObject({ skillMode: 'auto', selectedByRole: true });
   const runtime = await service.runtimeResources({
-    harness: service.preview({ id: 'writer', skills: [] }, 'default').snapshot!,
+    harness: service.preview({ purpose: 'main' as const, skills: [] }, 'default').snapshot!,
     inputs: [],
   });
   expect(runtime.skills.find((skill) => skill.name === 'manual')?.mode).toBe('explicit');
@@ -513,28 +554,27 @@ it('an evaluation run keeps exactly its fixed profile and receives no library sk
   service.saveProfile('evaluation', 0, {
     name: 'Evaluation',
     policy: 'strict',
-    allowedTools: ['read', 'read_artifact', 'write_artifact', 'submit_result'],
+    allowedTools: ['read', 'read_artifact'],
     startupCommands: [],
     resources: [{ ...refs.first!, kind: 'skill', required: true, skillMode: 'auto' }],
   });
-  const definition = linearCorral(['writer']);
-  const role = definition.roles[0]!;
-  role.harness = { profileId: 'evaluation', revision: 1 };
-  const release = service.sealEvaluationDefinition(definition);
+  const agent = agentConfig();
+  agent.harness = { profileId: 'evaluation', revision: 1 };
+  const release = service.sealEvaluation(agent.harness);
   try {
-    const snapshot = service.resolve(role.harness, definition, role.id)!;
+    const snapshot = service.resolve(agent.harness, agent, { library: false })!;
     expect(snapshot.resources.map((resource) => resource.skillName)).toEqual(['first']);
   } finally {
     release();
   }
-  expect(service.resolve(role.harness, definition, role.id)!.resources.length).toBeGreaterThan(1);
+  expect(service.resolve(agent.harness, agent)!.resources.length).toBeGreaterThan(1);
 });
 
 it('an evaluation run in a workspace session also receives no library skills', () => {
   service.saveProfile('evaluation', 0, {
     name: 'Evaluation',
     policy: 'strict',
-    allowedTools: ['read', 'read_artifact', 'write_artifact', 'submit_result'],
+    allowedTools: ['read', 'read_artifact'],
     startupCommands: [],
     resources: [{ ...refs.first!, kind: 'skill', required: true, skillMode: 'auto' }],
   });
@@ -542,13 +582,13 @@ it('an evaluation run in a workspace session also receives no library skills', (
     `INSERT INTO work_sessions (id, project_id, title, objective, pinned, revision, created_at, updated_at, entries_json)
      VALUES ('evaluation_session', 'default', 'Evaluation', 'Evaluate', 0, 1, ?, ?, '[]')`,
   ).run(new Date(0).toISOString(), new Date(0).toISOString());
-  const definition = linearCorral(['writer']);
-  const role = definition.roles[0]!;
-  role.harness = { profileId: 'evaluation', revision: 1 };
-  const release = service.sealEvaluationDefinition(definition);
+  const agent = agentConfig();
+  agent.harness = { profileId: 'evaluation', revision: 1 };
+  const release = service.sealEvaluation(agent.harness);
   try {
-    const snapshot = service.resolve(role.harness, definition, role.id, {
+    const snapshot = service.resolve(agent.harness, agent, {
       sessionId: 'evaluation_session',
+      library: false,
     })!;
     expect(snapshot.resources.map((resource) => resource.skillName)).toEqual(['first']);
   } finally {
@@ -557,7 +597,8 @@ it('an evaluation run in a workspace session also receives no library skills', (
 });
 
 it('a library skill revoked after a run started is left out of a later worker start', async () => {
-  const pinned = service.preview({ id: 'writer', skills: [refs.second!] }, 'default').snapshot!;
+  const pinned = service.preview({ purpose: 'main' as const, skills: [refs.second!] }, 'default')
+    .snapshot!;
   expect(pinned.resources).toContainEqual(
     expect.objectContaining({ hash: refs.conflict!.resourceHash, skillName: 'required' }),
   );
@@ -589,18 +630,16 @@ it('library skills are marked, and a library change alone does not refuse a bran
     waitForProjection(transport, runId, (run) =>
       ['succeeded', 'failed', 'cancelled'].includes(run.status),
     );
-  const definition = linearCorral(['writer']);
-  definition.roles[0]!.skills = [refs.second!];
-  const source = coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'source',
-    definition,
-    mode: 'mock',
-    sessionId: 'source_session',
-  });
+  const source = coordinator.startRun(
+    runRequest({
+      commandId: 'source',
+      main: agentConfig({ skills: [refs.second!] }),
+      sessionId: 'source_session',
+    }),
+  );
   expect(source.receipt.error).toBeUndefined();
   await ended(source.runId!);
-  const before = store.getRun(source.runId!)!.snapshot.harnesses!.writer_role!;
+  const before = store.getRun(source.runId!)!.snapshot.harnesses!.main!;
   const picked = before.resources.find((resource) => resource.selectedByRole);
   expect(picked).toMatchObject({ skillName: 'second' });
   expect(picked).not.toHaveProperty('library');
@@ -616,7 +655,7 @@ it('library skills are marked, and a library change alone does not refuse a bran
     prepare,
   );
   expect(branch.receipt.error).toBeUndefined();
-  const after = store.getRun(branch.runId!)!.snapshot.harnesses!.writer_role!;
+  const after = store.getRun(branch.runId!)!.snapshot.harnesses!.main!;
   expect(after.snapshotHash).not.toBe(before.snapshotHash);
   expect(after.resources).toContainEqual(
     expect.objectContaining({ hash: added, skillName: 'later', library: true }),
@@ -647,7 +686,8 @@ it('a skill read lists no explicit skill, which a request can still read by name
     '---\nname: manual\ndescription: Run only on request.\ndisable-model-invocation: true\n---\nBody',
   );
   service.install((await service.reviewPackage('local', source)).reviewId);
-  const snapshot = service.preview({ id: 'writer', skills: [refs.second!] }, 'default').snapshot!;
+  const snapshot = service.preview({ purpose: 'main' as const, skills: [refs.second!] }, 'default')
+    .snapshot!;
   expect(snapshot.resources).toContainEqual(
     expect.objectContaining({ skillName: 'manual', skillMode: 'explicit' }),
   );
@@ -659,17 +699,19 @@ it('a skill read lists no explicit skill, which a request can still read by name
 });
 
 it('a pinned harness that leaves out an optional skill says so; unusable library skills do not', async () => {
-  const optional = (ref: RoleSkillRef) => ({
+  const optional = (ref: SkillRef) => ({
     ...ref,
     kind: 'skill' as const,
     required: false,
     skillMode: 'auto' as const,
   });
-  const pinned = (resources: RoleSkillRef[]) => {
+  const pinned = (resources: SkillRef[]) => {
     const profileId = `optional-${resources.length}`;
     service.saveProfile(profileId, 0, { ...profile, resources: resources.map(optional) });
-    return service.preview({ id: 'writer', harness: { profileId, revision: 1 } }, 'default')
-      .snapshot!;
+    return service.preview(
+      { purpose: 'main' as const, harness: { profileId, revision: 1 } },
+      'default',
+    ).snapshot!;
   };
   expect(pinned([refs.first!]).diagnostics).not.toContain('optional_skill_skipped');
   for (const unusable of [refs.untrusted!, refs.missing!, refs.disabled!, refs.conflict!]) {
@@ -684,7 +726,7 @@ it('a pinned harness that leaves out an optional skill says so; unusable library
   expect(several.diagnostics.filter((code) => code === 'optional_skill_skipped')).toHaveLength(1);
   // The library already holds an untrusted and a disabled package, and they add nothing.
   expect(
-    service.preview({ id: 'writer', harness: bound }, 'default').snapshot!.diagnostics,
+    service.preview({ purpose: 'main' as const, harness: bound }, 'default').snapshot!.diagnostics,
   ).not.toContain('optional_skill_skipped');
 });
 
@@ -697,7 +739,7 @@ it('a superseded entry loses to an older one no version follows, though it was i
     entry,
     kind: 'skill',
   });
-  const snapshot = service.preview({ id: 'writer', skills: [] }, 'default').snapshot!;
+  const snapshot = service.preview({ purpose: 'main' as const, skills: [] }, 'default').snapshot!;
   expect(snapshot.resources.filter((r) => r.skillName === 'solo')).toEqual([
     expect.objectContaining({ hash: older, library: true }),
   ]);

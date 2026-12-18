@@ -1,5 +1,5 @@
-import { type CorralDefinition, ExecutionStatus, type RunEvent } from '@corral/contracts';
-import { pendingInteractions, type RunProjection } from '@corral/core';
+import { ExecutionStatus, type RunEvent } from '@corral/contracts';
+import { pendingInteractions, type RunProjection, type RunSnapshot } from '@corral/core';
 import {
   buildTurnProcess,
   type CriteriaVersion,
@@ -376,7 +376,7 @@ function AdviceStep({
 export function TurnProcess({
   events,
   projection,
-  definition = null,
+  snapshot = null,
   readSkillBody,
   onOpenArtifact,
   onTimePoint,
@@ -400,7 +400,7 @@ export function TurnProcess({
 }: {
   events: readonly RunEvent[];
   projection: RunProjection;
-  definition?: CorralDefinition | null;
+  snapshot?: RunSnapshot | null;
   readSkillBody?: ReadSkillBody | undefined;
   onOpenArtifact?: ((artifactVersionId: string) => void) | undefined;
   onTimePoint?: ((seq: number) => void) | undefined;
@@ -412,7 +412,7 @@ export function TurnProcess({
   /** The process the host already built from these events, so it is not built twice. */
   process?: TurnProcessModel;
   streams: RunSessionState['streams'];
-  label: (nodeId: string) => string;
+  label: (purpose: string, recorded?: string) => string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** What ends the head line: the run's number, which opens its record. */
@@ -450,7 +450,7 @@ export function TurnProcess({
     return executionViewPresence(
       {
         status: parsed.data,
-        ...(execution?.advisor ? { advisor: execution.advisor } : {}),
+        purpose: execution?.purpose ?? 'main',
         ...(execution?.status === parsed.data ? { waitingOn: execution.waitingOn } : {}),
       },
       projection,
@@ -473,22 +473,19 @@ export function TurnProcess({
     [given, events, projection, label],
   );
   const summary = events.length ? process : { ...process, ...turnSummary(projection) };
-  const criteria = useMemo(
-    () => criteriaVersions(projection, definition),
-    [projection, definition],
-  );
+  const criteria = useMemo(() => criteriaVersions(projection, snapshot), [projection, snapshot]);
   // The lead's open ask waits on the person, not on the tool. The composer's notice and the top
   // bar's pill say so; its row names no tool state that would read as work going on.
   const lead = projection.executionOrder[0];
   const carried = useMemo(
     () =>
       new Map(
-        (lead ? requestInputs(events, projection, definition, lead) : []).map((item) => [
+        (lead ? requestInputs(events, projection, snapshot, lead) : []).map((item) => [
           item.modelCallId,
           item,
         ]),
       ),
-    [events, projection, definition, lead],
+    [events, projection, snapshot, lead],
   );
   const asking = useMemo(
     () =>
@@ -626,7 +623,7 @@ export function TurnProcess({
         <AdviceStep
           key={`advice:${row.id}`}
           row={row}
-          name={observer ? label(observer.nodeId) : row.observerExecutionId}
+          name={observer ? label(observer.purpose, observer.name) : row.observerExecutionId}
           isLast={last}
           criteria={criteria}
         />
@@ -767,7 +764,7 @@ export function TurnProcess({
         </CompactStep>
       );
     }
-    // A team role's row says its own state once, by its execution, and keeps its failure.
+    // An agent's row says its own state once, by its execution, and keeps its failure.
     const rowPresence = presenceOf(row.status, row.id);
     const state = rowPresence ? tp(rowPresence.labelKey) : row.status;
     const rowDetail = rowPresence?.detailKey ? tp(rowPresence.detailKey) : undefined;

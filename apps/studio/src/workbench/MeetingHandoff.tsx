@@ -1,16 +1,16 @@
 import { ApiError } from '@corral/client';
 import {
-  type AutoModelChoice,
   type MeetingHandoffReceipt,
   MeetingHandoffRequest,
   type MeetingView,
-  RunStatus,
-  TERMINAL_RUN_STATUSES,
+  type ModelChoice,
+  TERMINAL_WORK_PHASES,
 } from '@corral/contracts';
 import {
   activeMeetingDecision,
-  type CorralSummary,
   meetingDecisionCriteria,
+  planCriteriaLimit,
+  resolveBuiltinPlaybook,
   type WorkSession,
 } from '@corral/core';
 import { failureSentence, useFailureText } from '@corral/react';
@@ -28,16 +28,17 @@ import { useFormatter, useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { newCommandId } from '../sessionActions.ts';
 import { AutoModelMenu } from './AutoModelMenu.tsx';
-import {
-  autoChoiceFor,
-  autoNotReady,
-  autoReasoningUnsupported,
-  sessionRunMode,
-} from './autoChoice.ts';
 import { MeetingDiagnostics } from './MeetingDiagnostics.tsx';
+import {
+  modelChoiceFor,
+  modelNotReady,
+  reasoningUnsupported,
+  sessionRunMode,
+} from './modelChoice.ts';
 import { PermissionModePicker } from './PermissionModePicker.tsx';
+import { usePlaybookSelect } from './PlaybookSelect.tsx';
 import { PlanOptionsPanel, type PlanState } from './plan/PlanOptionsPanel.tsx';
-import { CRITERIA_MAX } from './plan/planOptions.ts';
+import { usePlaybookText } from './playbook.ts';
 import { watchRefresh } from './refresh.ts';
 import { reveal } from './reviewNavigation.ts';
 import { readComposerDraft, serializeComposerDraft } from './sessionDraft.ts';
@@ -113,7 +114,6 @@ export function MeetingHandoff({
   const format = useFormatter();
   const lastActive = (iso: string) =>
     format.dateTime(new Date(iso), { dateStyle: 'short', timeStyle: 'short' });
-  const [corrals, setCorrals] = useState<CorralSummary[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [target, setTarget] = useState(
     pending?.target.kind === 'existing' ? pending.target.sessionId : 'new',
@@ -121,17 +121,12 @@ export function MeetingHandoff({
   const [title, setTitle] = useState(
     pending?.target.kind === 'new' ? pending.target.title : decision.content.goal.slice(0, 120),
   );
-  const [execution, setExecution] = useState(
-    pending?.execution.kind === 'corral' ? pending.execution.corralId : 'auto',
-  );
-  const [savedChoice, setChoice] = useState<AutoModelChoice | null>(
-    pending?.execution.kind === 'auto' ? pending.execution.choice : null,
-  );
-  const choice = autoChoiceFor(savedChoice, profiles);
+  const [savedChoice, setChoice] = useState<ModelChoice | null>(pending?.execution.choice ?? null);
+  const choice = modelChoiceFor(savedChoice, profiles);
   const mode = sessionRunMode(services.mode, services.live);
   const [modelMenu, setModelMenu] = useState(false);
   const [outrider, setOutrider] = useState<{ modelProfile: string } | null>(
-    pending?.execution.kind === 'auto' ? (pending.execution.advisor ?? null) : null,
+    pending?.execution.advisor ?? null,
   );
   const [outriderMenu, setOutriderMenu] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -140,17 +135,16 @@ export function MeetingHandoff({
   const [planShown, setPlanShown] = useState(Boolean(pending?.planOptions));
   const [scenarios, setScenarios] = useState<{ id: string; name: string }[]>([]);
   const criteria = useMemo(() => meetingDecisionCriteria(decision), [decision]);
-  const planSource = useMemo(
-    () => ({
-      corralId: `plan_${decision.versionId}`,
-      name: decision.content.goal.slice(0, 80),
-      brief: decision.content.goal,
-      criteria,
-    }),
-    [decision, criteria],
-  );
-  const planForced = criteria.length > CRITERIA_MAX;
-  const planned = execution === 'auto' && (planShown || planForced);
+  const planForced = Boolean(planCriteriaLimit(criteria.map((c) => c.text)));
+  const books = usePlaybookSelect({
+    projectId: session.projectId,
+    sessionId: target === 'new' ? undefined : target,
+    active: !!api && open,
+    initial: pending?.execution,
+    profiles,
+    disabled: busy || !!pending,
+  });
+  const planned = planShown || planForced;
   // Opened from its button, the form comes into view with focus on its first field. A handoff
   // reopened from a saved command takes no focus.
   const form = useRef<HTMLDivElement>(null);
@@ -179,11 +173,10 @@ export function MeetingHandoff({
         : (profiles ?? []),
     [mode, profiles],
   );
-  const autoBlocked =
-    execution === 'auto' &&
-    (autoNotReady(choice, profiles, mode) ||
-      autoReasoningUnsupported(choice, profiles, mode) ||
-      (outrider !== null && autoNotReady(outrider, profiles, mode)));
+  const modelBlocked =
+    modelNotReady(choice, profiles, mode) ||
+    reasoningUnsupported(choice, profiles, mode) ||
+    (outrider !== null && modelNotReady(outrider, profiles, mode));
   useEffect(() => {
     if (!open || !api) return;
     let active = true;
@@ -196,18 +189,14 @@ export function MeetingHandoff({
       },
       () => {},
     );
-    void Promise.all([
-      services.repository.listSessions(session.projectId),
-      services.repository.list(),
-    ]).then(
-      ([sessions, teams]) => {
+    void services.repository.listSessions(session.projectId).then(
+      (sessions) => {
         if (!active) return;
         setTargets(
           sessions.filter(
             (item) => item.projectId === session.projectId && !item.meeting && !item.archivedAt,
           ),
         );
-        setCorrals(teams.filter((team) => team.projectId === session.projectId));
         setLoaded(true);
       },
       (failure) => {
@@ -248,11 +237,12 @@ export function MeetingHandoff({
           ? { kind: 'new', title: title.trim() }
           : { kind: 'existing', sessionId: target },
       action,
-      execution:
-        execution === 'auto'
-          ? { kind: 'auto', choice, ...(outrider ? { advisor: outrider } : {}) }
-          : { kind: 'corral', corralId: execution },
-      ...(plan && execution === 'auto' ? { planOptions: plan.options } : {}),
+      execution: {
+        choice,
+        ...books.execution,
+        ...(outrider ? { advisor: outrider } : {}),
+      },
+      ...(plan ? { planOptions: plan.options } : {}),
       mode,
       ...(permissionMode ? { permissionMode } : {}),
       targetHasDraft: target !== 'new' && hasUnsentInput(target),
@@ -313,12 +303,13 @@ export function MeetingHandoff({
     busy ||
     !loaded ||
     (target === 'new' && !title.trim()) ||
-    autoBlocked ||
+    modelBlocked ||
+    (books.unavailable && !pending) ||
     (plan !== null && !plan.launchable);
   const footer = (plan: PlanState | null) => (
     <>
       <p className="text-muted-foreground">{t('draftHint')}</p>
-      {autoBlocked ? (
+      {modelBlocked ? (
         <p className="text-warning" role="status">
           {t('modelUnavailable')}
         </p>
@@ -398,58 +389,39 @@ export function MeetingHandoff({
                 />
               </label>
             ) : null}
-            <div className="flex flex-col gap-1">
-              <span>{t('execution')}</span>
-              <Select
-                label={t('execution')}
-                value={execution}
+            {books.control}
+            <AutoModelMenu
+              value={choice}
+              profiles={menuProfiles}
+              showReasoning
+              disabled={busy || !!pending}
+              open={modelMenu}
+              onOpenChange={setModelMenu}
+              onChange={setChoice}
+            />
+            <div data-slot="handoff-outrider" className="flex min-w-0 flex-wrap items-center gap-2">
+              <Switch
+                label={tc('advisor.name')}
+                checked={outrider !== null}
                 disabled={busy || !!pending}
-                onValueChange={setExecution}
-                options={[
-                  { value: 'auto', label: t('auto') },
-                  ...corrals.map((team) => ({ value: team.corralId, label: team.name })),
-                ]}
+                onToggle={() =>
+                  setOutrider(outrider ? null : { modelProfile: choice.modelProfile })
+                }
               />
-            </div>
-            {execution === 'auto' ? (
-              <AutoModelMenu
-                value={choice}
-                profiles={menuProfiles}
-                showReasoning
-                disabled={busy || !!pending}
-                open={modelMenu}
-                onOpenChange={setModelMenu}
-                onChange={setChoice}
-              />
-            ) : null}
-            {execution === 'auto' && !planned ? (
-              <div
-                data-slot="handoff-outrider"
-                className="flex min-w-0 flex-wrap items-center gap-2"
-              >
-                <Switch
-                  label={tc('advisor.name')}
-                  checked={outrider !== null}
+              {outrider ? (
+                <AutoModelMenu
+                  value={outrider}
+                  profiles={menuProfiles}
+                  showReasoning={false}
+                  missingName={tc('advisor.unavailable')}
                   disabled={busy || !!pending}
-                  onToggle={() =>
-                    setOutrider(outrider ? null : { modelProfile: choice.modelProfile })
-                  }
+                  open={outriderMenu}
+                  onOpenChange={setOutriderMenu}
+                  onChange={(next) => setOutrider({ modelProfile: next.modelProfile })}
                 />
-                {outrider ? (
-                  <AutoModelMenu
-                    value={outrider}
-                    profiles={menuProfiles}
-                    showReasoning={false}
-                    missingName={tc('advisor.unavailable')}
-                    disabled={busy || !!pending}
-                    open={outriderMenu}
-                    onOpenChange={setOutriderMenu}
-                    onChange={(next) => setOutrider({ modelProfile: next.modelProfile })}
-                  />
-                ) : null}
-              </div>
-            ) : null}
-            {execution === 'auto' && !planForced ? (
+              ) : null}
+            </div>
+            {!planForced ? (
               <div>
                 <Button
                   variant="tertiary"
@@ -464,17 +436,11 @@ export function MeetingHandoff({
           </fieldset>
           {planned ? (
             <PlanOptionsPanel
-              source={planSource}
+              criteria={criteria}
               initial={pending?.planOptions}
-              models={menuProfiles.map((profile) => ({
-                id: profile.profileId,
-                name: profile.label,
-                description: '',
-              }))}
               scenarios={scenarios}
               disabled={busy || !!pending}
               permission={permissionPicker}
-              titled
             >
               {(plan) => footer(plan)}
             </PlanOptionsPanel>
@@ -522,9 +488,11 @@ export function MeetingHandoffLinks({
 }) {
   const services = useServices();
   const api = services.meetingHandoffs;
+  const books = usePlaybookText();
   const t = useTranslations('MeetingsHandoff');
   const failureText = useFailureText();
   const status = usePresenceWord();
+  const phase = useTranslations('WorkResult');
   const [receipts, setReceipts] = useState<MeetingHandoffReceipt[]>([]);
   const [error, setError] = useState('');
   const [readError, setReadError] = useState('');
@@ -617,11 +585,9 @@ export function MeetingHandoffLinks({
               {t(`state.${receipt.state}`)}
             </span>
             <span className="text-caption text-muted-foreground">
-              {receipt.execution.kind === 'auto'
-                ? t('auto')
-                : receipt.definitionRevision
-                  ? t('teamVersion', { version: receipt.definitionRevision })
-                  : t('execution')}
+              {receipt.execution.playbook
+                ? books.label(receipt.execution.playbook)
+                : books.title(null)}
             </span>
           </div>
           {receipt.detail ? <p className="wrap-anywhere">{receipt.detail}</p> : null}
@@ -654,15 +620,21 @@ export function MeetingHandoffLinks({
               </Link>
             )}
             {receipt.runId && !receipt.targetDeleted ? (
-              <Link to="/runs/$runId" params={{ runId: receipt.runId }} className="underline">
+              <Link
+                to="/runs/$runId"
+                params={{ runId: receipt.result?.runId ?? receipt.runId }}
+                className="underline"
+              >
                 {t('runLink')}
-                {receipt.result ? ` · ${status(receipt.result.status)}` : ''}
+                {receipt.result
+                  ? ` · ${receipt.result.phase === 'working' ? status(receipt.result.status) : phase(receipt.result.phase)}`
+                  : ''}
               </Link>
             ) : null}
             {receipt.runId && !receipt.targetDeleted && receipt.result?.artifactVersionId ? (
               <Link
                 to="/runs/$runId"
-                params={{ runId: receipt.runId }}
+                params={{ runId: receipt.result.runId }}
                 search={{ view: 'results', result: receipt.result.artifactVersionId }}
                 className="underline"
               >
@@ -688,9 +660,7 @@ export function MeetingHandoffLinks({
           !receipt.targetDeleted &&
           receipt.sourceSessionId === sessionId &&
           receipt.result &&
-          TERMINAL_RUN_STATUSES.has(
-            RunStatus.safeParse(receipt.result.status).data ?? 'created',
-          ) ? (
+          TERMINAL_WORK_PHASES.has(receipt.result.phase) ? (
             <div>
               <Button
                 variant="tertiary"
@@ -705,9 +675,7 @@ export function MeetingHandoffLinks({
           !receipt.targetDeleted &&
           (['starting', 'uncertain'].includes(receipt.state) ||
             (receipt.state === 'started' &&
-              !TERMINAL_RUN_STATUSES.has(
-                RunStatus.safeParse(receipt.result?.status).data ?? 'created',
-              ))) ? (
+              (!receipt.result || !TERMINAL_WORK_PHASES.has(receipt.result.phase)))) ? (
             <div>
               <Button
                 variant="ghost"
@@ -722,11 +690,19 @@ export function MeetingHandoffLinks({
           <MeetingDiagnostics
             text={[
               t('decisionVersion') + ' · ' + receipt.decisionVersionId,
-              t('execution') +
-                ' · ' +
-                (receipt.execution.kind === 'auto'
-                  ? receipt.execution.choice.modelProfile
-                  : [receipt.execution.corralId, receipt.definitionRevision].join(' · ')),
+              t('execution') + ' · ' + receipt.execution.choice.modelProfile,
+              ...(receipt.execution.playbook
+                ? [
+                    (() => {
+                      const selected = receipt.execution.playbook;
+                      const book =
+                        selected.kind === 'saved' ? selected.ref : resolveBuiltinPlaybook(selected);
+                      return book
+                        ? [book.scope, book.source, book.id, book.hash].filter(Boolean).join(' · ')
+                        : books.label(selected);
+                    })(),
+                  ]
+                : []),
             ].join('\n')}
           />
         </article>

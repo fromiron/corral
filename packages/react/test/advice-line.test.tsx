@@ -15,9 +15,9 @@ import { buildTurnProcess, turnSummary } from '../src/run/turn-process.ts';
 import {
   ADVICE_TEXT,
   ADVISOR_RUN,
-  advisorDefinition,
   advisorRunProjection,
   advisorRunSession,
+  advisorSnapshot,
   endedRun,
   withAdvice,
 } from '../src/stories/advisorRunFixture.ts';
@@ -524,7 +524,7 @@ describe('seeing it', () => {
     const { container } = record(async () => {});
     const blocks = container.querySelectorAll('[data-advice]');
     expect(blocks[blocks.length - 1]?.getAttribute('data-advice')).toBe('unread');
-    expect(blocks[blocks.length - 1]?.textContent).toContain('Reviewer·Concern·Late concern.');
+    expect(blocks[blocks.length - 1]?.textContent).toContain('Advisor·Concern·Late concern.');
   });
 
   it('tells nothing while the words are folded, even on screen', () => {
@@ -603,7 +603,7 @@ describe('seeing it', () => {
     render(wrap(<ExecutionTranscript session={store} executionId="impl_1" />));
     const block = document.querySelector('[data-advice="delivered"]');
     expect(block?.textContent).toContain(
-      'Reviewer·Concern·The brief asks for two sources; the answer cites one.·Waiting to join · read at the next step',
+      'Advisor·Concern·The brief asks for two sources; the answer cites one.·Waiting to join · read at the next step',
     );
     expect(screen.queryByText('with your instruction')).toBeNull();
   });
@@ -629,30 +629,22 @@ describe('seeing it', () => {
 });
 
 it('the advisor a conversation adds is named once, by the one word, on its line', () => {
-  const store = advisorRunSession({ session: true });
+  const store = advisorRunSession();
   const projection = endedRun(
     withAdvice(store.getState().projection as RunProjection, [
       { adviceId: 'a_late', severity: 'blocker', text: 'Late blocker.', status: 'expired' },
     ]),
   );
-  store.setState({ projection, definition: advisorDefinition({ session: true }) });
+  store.setState({ projection });
   render(wrap(<ExecutionTranscript session={store} executionId="impl_1" />, 'ko'));
   const unread = document.querySelector('[data-advice="unread"] [data-advice-line]');
   expect(unread?.textContent).toBe('어드바이저·중단 권고·Late blocker.');
 });
 
-it('calls only an observer the conversation added “Advisor”; a step that merely shares its id keeps its name', () => {
-  const definition = advisorDefinition({ session: true });
-  const advisor = definition.nodes.find((node) => node.id.startsWith('session_advisor'));
-  if (!advisor) throw new Error('no session advisor');
-  expect(agentName(definition, advisor.id, 'Advisor')).toBe('Advisor');
-  const step = {
-    ...definition,
-    nodes: definition.nodes.map((node) =>
-      node.id === advisor.id ? { ...node, label: 'Planner', invocation: 'call' } : node,
-    ),
-  } as typeof definition;
-  expect(agentName(step, advisor.id, 'Advisor')).toBe('Planner');
+it('uses the local advisor name and preserves a custom name on the main execution', () => {
+  const snapshot = advisorSnapshot();
+  expect(agentName(snapshot, 'advisor', '어드바이저')).toBe('어드바이저');
+  expect(agentName(snapshot, 'main', '어드바이저')).toBe('Implementer');
 });
 
 it('tells nothing when a delivered advice is opened: only advice no target read leaves Needs you', () => {

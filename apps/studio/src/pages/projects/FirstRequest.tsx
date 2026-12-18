@@ -1,8 +1,16 @@
 import type { WorkspaceBindingView } from '@corral/client';
-import type { AutoModelChoice, TextAttachment } from '@corral/contracts';
+import type { ModelChoice, TextAttachment } from '@corral/contracts';
 import { REQUEST_TEXT_MAX } from '@corral/core';
-import { Button, fontWeights, Tooltip } from '@corral/react/components';
-import { MessagesSquare, Paperclip, Shield } from '@corral/react/icons';
+import {
+  Button,
+  fontWeights,
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuTrigger,
+  Tooltip,
+} from '@corral/react/components';
+import { BookOpen, MessagesSquare, Paperclip, Plus, Shield } from '@corral/react/icons';
 import { useRouter } from '@tanstack/react-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -11,20 +19,21 @@ import { useServices } from '../../services.tsx';
 import { prepareSessionScreen } from '../../sessionPageEntry.ts';
 import { AutoModelMenu } from '../../workbench/AutoModelMenu.tsx';
 import {
-  autoChoiceFor,
-  autoNotReady,
-  autoReasoningUnsupported,
-  sessionRunMode,
-} from '../../workbench/autoChoice.ts';
-import {
   beginFirstSend,
   firstCreation,
   firstDraftKey,
   forgetFirstCreation,
   transferFirstDraft,
 } from '../../workbench/firstRequest.ts';
+import {
+  modelChoiceFor,
+  modelNotReady,
+  reasoningUnsupported,
+  sessionRunMode,
+} from '../../workbench/modelChoice.ts';
 import { usePreferences } from '../../workbench/preferences.ts';
 import { ComposerCard } from '../../workbench/session/composer/ComposerCard.tsx';
+import { usePlaybookPicker } from '../../workbench/session/composer/PlaybookPicker.tsx';
 import { parseComposerDraft, serializeComposerDraft } from '../../workbench/sessionDraft.ts';
 import { TextAttachmentPicker } from '../../workbench/TextAttachments.tsx';
 import type { ProfileInfo } from '../../workbench/useModels.ts';
@@ -46,6 +55,7 @@ export function FirstRequest({
   const router = useRouter();
   const t = useTranslations('FirstRequest');
   const tc = useTranslations('Composer');
+  const tp = useTranslations('Playbooks');
   const ts = useTranslations('Sessions');
   const policy = useTranslations('Composer.permissionMode');
   const { sendKey } = usePreferences();
@@ -53,7 +63,7 @@ export function FirstRequest({
   const [raw, remember] = useRemembered<string | null>(firstDraftKey(services, projectId), null);
   const draft = useMemo(() => parseComposerDraft(typeof raw === 'string' ? raw : null), [raw]);
   const { text, attachments = [] } = draft;
-  const [selected, choose] = useState<AutoModelChoice | null>(null);
+  const [selected, choose] = useState<ModelChoice | null>(null);
   const [picking, pick] = useState(false);
   const [reading, read] = useState(false);
   const [stage, working] = useState<'busy' | 'savingModel' | 'opening' | null>(null);
@@ -75,13 +85,39 @@ export function FirstRequest({
       : (permission.value.permissionMode ?? permission.value.inherited.mode)
     : null;
   const runMode = sessionRunMode(mode, live);
-  const choice = autoChoiceFor(selected, profiles);
+  const choice = modelChoiceFor(selected, profiles);
   const profile = profiles?.find((p) => p.profileId === choice.modelProfile);
   const blocked =
-    autoNotReady(choice, profiles, runMode) || autoReasoningUnsupported(choice, profiles, runMode);
+    modelNotReady(choice, profiles, runMode) || reasoningUnsupported(choice, profiles, runMode);
   const command = text.trimStart().startsWith('/');
   const tooLong = text.length > REQUEST_TEXT_MAX;
   const disabled = busy || reading;
+  const playbook = usePlaybookPicker({
+    projectId,
+    transport: services.transport,
+    context: {
+      profiles,
+      external: !!choice.externalAgent,
+      loadSkills: services.harnesses?.entries ? () => services.harnesses!.entries() : undefined,
+    },
+    ...(services.harnesses
+      ? {
+          loadChecks: async () => (await services.harnesses?.projectTools(projectId))?.checks ?? [],
+        }
+      : {}),
+    draft: draft.playbook,
+    pinned: null,
+    disabled,
+    error: failure,
+    returnTo: input,
+    setDraft: (value) => {
+      const next = { ...draft };
+      if (value) next.playbook = value;
+      else delete next.playbook;
+      remember(serializeComposerDraft(next));
+    },
+    onChoose: () => fail(null),
+  });
   const canSend =
     !disabled && text.trim().length > 0 && !tooLong && !blocked && binding !== undefined && !!level;
   const attached = useCallback(
@@ -98,6 +134,7 @@ export function FirstRequest({
     fail(null);
     remember(
       serializeComposerDraft({
+        ...(draft.playbook ? { playbook: draft.playbook } : {}),
         text: body,
         attachments: files,
         intent: null,
@@ -149,7 +186,7 @@ export function FirstRequest({
       if (selected && current()) {
         working('savingModel');
         const saved = await repository.updateSession(session.sessionId, {
-          auto: selected,
+          choice: selected,
           expectedRevision: session.revision,
         });
         if (!saved.ok) throw new Error();
@@ -168,6 +205,7 @@ export function FirstRequest({
       if (deliver && !command)
         cancel = beginFirstSend(router, session, {
           model: choice,
+          playbook: playbook.current,
           profile,
           permission: level,
           text,
@@ -208,6 +246,7 @@ export function FirstRequest({
       >
         {t('heading')}
       </div>
+      {playbook.dialog}
       <fieldset disabled={busy} className="min-w-0">
         <ComposerCard
           label={t('label')}
@@ -230,6 +269,7 @@ export function FirstRequest({
           menus={null}
           above={
             <div className="px-3 pt-3 text-left [&_button]:max-w-full [&_button]:whitespace-normal [&_button]:[overflow-wrap:anywhere]">
+              {playbook.chip}
               <TextAttachmentPicker
                 enabled
                 disabled={busy}
@@ -241,17 +281,30 @@ export function FirstRequest({
             </div>
           }
           attach={
-            <Tooltip content={tc('attachText')}>
-              <Button
-                size="icon-compact"
-                variant="ghost"
-                disabled={disabled}
-                aria-label={tc('attachText')}
-                onClick={() => picker.current?.click()}
-              >
-                <Paperclip aria-hidden="true" />
-              </Button>
-            </Tooltip>
+            <Menu>
+              <Tooltip content={tc('attachmentActions')}>
+                <MenuTrigger
+                  render={
+                    <Button
+                      size="icon-compact"
+                      variant="ghost"
+                      disabled={disabled}
+                      aria-label={tc('attachmentActions')}
+                    />
+                  }
+                >
+                  <Plus />
+                </MenuTrigger>
+              </Tooltip>
+              <MenuPopup align="start">
+                <MenuItem icon={Paperclip} onClick={() => picker.current?.click()}>
+                  {tc('attachText')}
+                </MenuItem>
+                <MenuItem icon={BookOpen} onClick={playbook.open}>
+                  {tp('title')}
+                </MenuItem>
+              </MenuPopup>
+            </Menu>
           }
           beforeTarget={
             <Tooltip content={t('openHint')}>

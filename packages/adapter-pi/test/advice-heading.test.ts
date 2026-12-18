@@ -1,9 +1,9 @@
 import { adviceSender } from '@corral/core';
 import { describe, expect, it } from 'vitest';
 import {
+  CORE_PROTOCOL_VERSION,
   HostFrame,
-  LEGACY_PROTOCOL_VERSION,
-  PROTOCOL_VERSION,
+  SDK_PROTOCOL_VERSION,
   SdkHostFrame,
 } from '../src/protocol.ts';
 import {
@@ -89,11 +89,11 @@ describe('an advice as the target reads it', () => {
         advice: { ...named.advice, criterionId: 'c2' },
       };
       expect(
-        HostFrame.safeParse({ ...frame, protocolVersion: LEGACY_PROTOCOL_VERSION }).success,
+        HostFrame.safeParse({ ...frame, protocolVersion: CORE_PROTOCOL_VERSION }).success,
       ).toBe(true);
-      expect(SdkHostFrame.safeParse({ ...frame, protocolVersion: PROTOCOL_VERSION }).success).toBe(
-        true,
-      );
+      expect(
+        SdkHostFrame.safeParse({ ...frame, protocolVersion: SDK_PROTOCOL_VERSION }).success,
+      ).toBe(true);
     }
   });
 });

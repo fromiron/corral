@@ -141,7 +141,3 @@ export function parseMcpAddInput(value: string): Result {
 
 export type RoleTarget = ProjectMcpRoleChange['target'];
 export const assistant: RoleTarget = { kind: 'conversation_lead' };
-export const roleKey = (target: RoleTarget) =>
-  target.kind === 'conversation_lead'
-    ? 'assistant'
-    : JSON.stringify([target.corralId, target.roleId]);

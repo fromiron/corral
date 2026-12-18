@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { startTestRun } from './workbench.ts';
+import { openBrowserRun } from './playbook.ts';
 
 // The Run page on a phone-width screen: one primary area at a time, nothing off-screen.
 
@@ -9,17 +9,12 @@ const graph = (page: import('@playwright/test').Page) =>
   page.getByRole('group', { name: 'Run graph' });
 
 async function finishedRun(page: import('@playwright/test').Page) {
-  await page.goto('/demo?template=starter&delay=100');
-  await startTestRun(page);
-  await expect(page.getByTestId('run-status')).toContainText('Completed', { timeout: 20_000 });
-  await page.getByRole('link', { name: 'Open run page' }).click();
-  await expect(page).toHaveURL(/\/runs\//);
-  await expect(page.getByTestId('run-work-flow')).toBeVisible();
+  await openBrowserRun(page);
 }
 
 async function showGraph(page: import('@playwright/test').Page) {
   await page
-    .getByRole('tablist', { name: 'Workflow & graph', exact: true })
+    .getByRole('tablist', { name: 'Tasks and relationships', exact: true })
     .getByRole('tab', { name: 'Graph', exact: true })
     .click();
   await expect(graph(page)).toBeVisible();
@@ -28,10 +23,10 @@ async function showGraph(page: import('@playwright/test').Page) {
 test('a narrow Run page shows one panel at a time and never scrolls sideways', async ({ page }) => {
   await finishedRun(page);
   const monitor = page.getByTestId('run-monitor');
-  const views = monitor.getByRole('tablist', { name: 'Workflow & graph', exact: true });
+  const views = monitor.getByRole('tablist', { name: 'Tasks and relationships', exact: true });
   await expect(views).toBeVisible();
   const activity = monitor.getByTestId('run-work-flow');
-  const flow = monitor.getByRole('tabpanel', { name: 'Workflow', exact: true });
+  const flow = monitor.getByRole('tabpanel', { name: 'Executions', exact: true });
   // The run opens on its work flow; the graph is drawn only once it is chosen.
   await expect(flow).toBeVisible();
   await expect(activity).toBeVisible();
@@ -42,10 +37,10 @@ test('a narrow Run page shows one panel at a time and never scrolls sideways', a
   await views.getByRole('tab', { name: 'Graph', exact: true }).click();
   await expect(graph(page)).toBeVisible();
   await expect(activity).toBeHidden();
-  await views.getByRole('tab', { name: 'Workflow', exact: true }).click();
+  await views.getByRole('tab', { name: 'Executions', exact: true }).click();
   await expect(flow).toBeVisible();
   await expect(graph(page)).toBeHidden();
-  await views.getByRole('tab', { name: 'Workflow', exact: true }).click();
+  await views.getByRole('tab', { name: 'Executions', exact: true }).click();
   await expect(flow).toBeVisible();
 
   const selected = activity.getByRole('button', { name: / · exec_/ }).first();
@@ -74,7 +69,7 @@ test('the primary graph fits a short window and keeps its zoom across view and s
   await finishedRun(page);
   await showGraph(page);
   const monitor = page.getByTestId('run-monitor');
-  const views = monitor.getByRole('tablist', { name: 'Workflow & graph', exact: true });
+  const views = monitor.getByRole('tablist', { name: 'Tasks and relationships', exact: true });
   // First opening must fit the graph to a real canvas, not to a hidden zero-size panel.
   await expect
     .poll(() =>
@@ -108,7 +103,7 @@ test('the primary graph fits a short window and keeps its zoom across view and s
     .click();
   await expect(viewport).not.toHaveAttribute('style', initial ?? '');
   const preferred = await viewport.getAttribute('style');
-  await views.getByRole('tab', { name: 'Workflow', exact: true }).click();
+  await views.getByRole('tab', { name: 'Executions', exact: true }).click();
   await expect(graph(page)).toBeHidden();
   await views.getByRole('tab', { name: 'Graph', exact: true }).click();
   await expect(viewport).toHaveAttribute('style', preferred ?? '');
@@ -138,7 +133,7 @@ test('the primary graph fits a short window and keeps its zoom across view and s
   await expect(viewport).toHaveAttribute('style', preferred ?? '');
   await views.getByRole('tab', { name: 'Graph', exact: true }).focus();
   await page.keyboard.press('ArrowLeft');
-  await expect(views.getByRole('tab', { name: 'Workflow', exact: true })).toHaveAttribute(
+  await expect(views.getByRole('tab', { name: 'Executions', exact: true })).toHaveAttribute(
     'aria-selected',
     'true',
   );
