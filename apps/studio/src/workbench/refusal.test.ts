@@ -11,10 +11,10 @@ describe('refused start (UX-04)', () => {
         message: 'model-a: sign in to OpenAI under Settings → Models',
       }),
     ).toBe('signin');
-    expect(refusalKind({ code: 'GRAPH_INVALID', message: 'model-x: no such model profile' })).toBe(
+    expect(refusalKind({ code: 'SCHEMA_INVALID', message: 'model-x: no such model profile' })).toBe(
       'profile',
     );
-    expect(refusalKind({ code: 'GRAPH_INVALID', message: 'openai has no model gpt-x' })).toBe(
+    expect(refusalKind({ code: 'SCHEMA_INVALID', message: 'openai has no model gpt-x' })).toBe(
       'profile',
     );
     expect(refusalKind({ code: 'RUN_ALREADY_ACTIVE', message: 'a run is active' })).toBe('busy');
@@ -29,7 +29,7 @@ describe('refused start (UX-04)', () => {
     expect(refusalKind({ message: 'model-a: sign in to OpenAI under Settings → Models' })).toBe(
       'signin',
     );
-    expect(refusalKind({ message: 'Choose a Crew before continuing.' })).toBe('other');
+    expect(refusalKind({ message: 'Choose an item before continuing.' })).toBe('other');
   });
 
   it('calls a lost answer a network failure, not a refusal', () => {
@@ -104,7 +104,7 @@ it("tells the advisor's model apart from the conversation's", () => {
     'Advisor model model-a: sign in to OpenAI under Settings → Models',
     'Advisor model openai: has no model gpt-x',
   ])
-    for (const code of ['GRAPH_INVALID', 'CAPABILITY_DENIED', undefined])
+    for (const code of ['SCHEMA_INVALID', 'CAPABILITY_DENIED', undefined])
       expect(refusalKind({ code, message })).toBe('advisor');
   // A lost answer stays a lost answer.
   expect(

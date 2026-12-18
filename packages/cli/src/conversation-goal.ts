@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import type { AutoModelChoice, ConversationGoalHead, ParsedGoalCommand } from '@corral/contracts';
+import type { ConversationGoalHead, ParsedGoalCommand, WorkOptions } from '@corral/contracts';
 import type { StudioConnection } from '@corral/server';
 import type { CliIO } from './index.ts';
 import { CliError } from './input.ts';
@@ -15,8 +15,7 @@ export async function runGoal(
   attached: boolean,
   command: ParsedGoalCommand,
   sessionId: string | undefined,
-  choice: AutoModelChoice,
-  mode: 'mock' | 'live',
+  options: Pick<WorkOptions, 'choice' | 'mode' | 'playbook'>,
   newId: () => string,
   io: CliIO,
 ): Promise<number> {
@@ -49,14 +48,12 @@ export async function runGoal(
     await control('clear_goal', session);
     session = await read();
   } else if (command.kind === 'set') {
-    const started = await request<{ runId: string }>('/runs/auto', {
+    const started = await request<{ runId: string }>('/runs', {
       schemaVersion: '0.1',
       commandId: newId(),
       sessionId: id,
       brief: command.criteria.join('\n'),
-      team: 'none',
-      choice,
-      mode,
+      ...options,
       goal: { criteria: command.criteria, expectedGoalRevision: session.goalRevision },
     });
     session = await read();

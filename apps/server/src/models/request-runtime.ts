@@ -32,7 +32,6 @@ export function cancellationFromSignal(signal: AbortSignal): DecisionCancellatio
 }
 export interface RequestRuntimeOptions {
   store: ModelAttemptStore;
-  onUsage?(intent: ModelRequestIntent): void;
   quotaRevision?(providerId: string): string | undefined;
   onResponseHeaders?(
     providerId: string,
@@ -65,25 +64,6 @@ export class ModelRequestRuntime {
       (this.cooldowns.get(provider) ?? 0) - (this.options.now?.() ?? new Date()).getTime();
     if (remaining <= 0) this.cooldowns.delete(provider);
     return Math.max(0, remaining);
-  }
-  chooserUsage(requestId: string) {
-    const attempts = this.options.store
-      .list(requestId)
-      .filter(
-        (attempt) =>
-          attempt.intent.owner.kind === 'chooser' &&
-          attempt.intent.requestId === requestId &&
-          attempt.prepared,
-      );
-    if (!attempts.length) return null;
-    const usage = { inputTokens: 0, outputTokens: 0 };
-    for (const attempt of attempts) {
-      const { inputTokens, outputTokens } = attempt.usage;
-      if (inputTokens === null || outputTokens === null) return null;
-      usage.inputTokens += inputTokens;
-      usage.outputTokens += outputTokens;
-    }
-    return usage;
   }
   stream(
     models: Pick<Models, 'streamSimple'>,
@@ -196,7 +176,6 @@ export class ModelRequestRuntime {
             Math.max(this.retryAfterMs(model.provider), attempt.failure.retryAfterMs),
         );
       save();
-      this.options.onUsage?.(intent);
       meter.observe(normalizedContext, model, message);
       if (signal.aborted && reported)
         await lease?.lateUsage(

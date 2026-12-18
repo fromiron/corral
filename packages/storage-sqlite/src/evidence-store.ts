@@ -108,8 +108,7 @@ export class SqliteEvidenceStore {
           interrupted: number;
         }
       >(`SELECT status, session_id AS sessionId, json_extract(snapshot_json,'$.mode') AS mode,
-        EXISTS (SELECT 1 FROM json_each(snapshot_json,'$.definition.roles') role
-          WHERE json_extract(role.value,'$.externalAgentId') IS NOT NULL) AS external,
+        json_extract(snapshot_json,'$.main.externalAgentId') IS NOT NULL AS external,
         (SELECT count(*) FROM command_operations c
           WHERE c.session_id=runs.session_id AND c.run_id=runs.id) AS commands,
         EXISTS (SELECT 1 FROM run_events e

@@ -15,7 +15,14 @@ import type { StreamText } from './session.ts';
 // reached, never on an earlier one.
 
 export type TranscriptEntry =
-  | { kind: 'started'; seq: number; nodeId: string; attemptNo: number; round: number | null }
+  | {
+      kind: 'started';
+      seq: number;
+      purpose: string;
+      name: string;
+      attemptNo: number;
+      round: number | null;
+    }
   | {
       kind: 'instruction';
       seq: number;
@@ -77,8 +84,7 @@ export type TranscriptEntry =
       kind: 'question';
       seq: number;
       questionId: string;
-      reviewArtifactVersionId?: string;
-      targetNodeId: string;
+      targetExecutionId: string;
       body: string;
       status: RunProjection['questions'][string]['status'];
       answer: string | null;
@@ -130,11 +136,10 @@ export function buildTranscript(
         entries.push({
           kind: 'started',
           seq: event.runSeq,
-          nodeId: event.payload.nodeId,
+          purpose: event.payload.purpose,
+          name: event.payload.name,
           attemptNo: event.payload.attemptNo,
-          round: event.payload.iterationId
-            ? (projection.iterations[event.payload.iterationId]?.no ?? null)
-            : null,
+          round: projection.round > 1 ? projection.round : null,
         });
         break;
       case 'directive.accepted': {
@@ -217,10 +222,7 @@ export function buildTranscript(
           kind: 'question',
           seq: event.runSeq,
           questionId: event.payload.questionId,
-          ...(event.payload.reviewArtifactVersionId
-            ? { reviewArtifactVersionId: event.payload.reviewArtifactVersionId }
-            : {}),
-          targetNodeId: event.payload.targetNodeId,
+          targetExecutionId: event.payload.targetExecutionId,
           body: event.payload.body,
           status: q?.status ?? 'open',
           answer: q?.answer?.body ?? null,

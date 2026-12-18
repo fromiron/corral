@@ -1,16 +1,16 @@
 import {
-  type CorralDefinition,
+  type CreateRunRequest,
   canonicalJson,
   type EvalExpectation,
   type EvalSuiteDocument,
   type EvalSuiteGroup,
   type EventOf,
+  type PlaybookRef,
   UserAnswerFile,
   UserInputRequest,
   validUserAnswers,
 } from '@corral/contracts';
-import { type AutoStart, createAutoStarter } from './auto-team.ts';
-import type { Coordinator } from './coordinator.ts';
+import type { StartRunResult } from './coordinator.ts';
 import type { RunProjection } from './projection.ts';
 import { type RuntimeTransport, waitForProjection } from './transport.ts';
 import { usageTotals } from './usage.ts';
@@ -52,14 +52,15 @@ export interface ExecResult {
   unknownCalls: number;
   executions: number;
   candidateOutput: string | null;
-  definitionHash: string | null;
+  requestId: string | null;
+  specHash: string | null;
+  playbook?: PlaybookRef;
   metricsComplete: boolean;
   modelRetries: number | null;
   executionRestarts: number;
   repairRounds: number;
   humanRequests: number | null;
   harnessHashes: string[];
-  recipeHashes: string[];
   toolsExecuted: string[];
   inputTokens: number | null;
   skillEvidence: {
@@ -75,31 +76,32 @@ export interface ExecResult {
 let commands = 0;
 const commandId = () => `cmd_exec_${Date.now().toString(36)}_${++commands}`;
 
+export interface EvaluationTransport extends RuntimeTransport {
+  startEvaluation(request: CreateRunRequest): Promise<StartRunResult>;
+}
+
 export async function executeOnce(
   transport: RuntimeTransport,
-  definition: CorralDefinition,
+  request: Pick<CreateRunRequest, 'brief' | 'choice' | 'playbook' | 'harness'>,
   mode: 'mock' | 'live',
   {
     signal,
     sessionId,
     answers = [],
-    auto,
     stopOnInput = false,
     keepWaiting = false,
     newCommandId = commandId,
     onStart,
     wallNow = Date.now,
     now = Date.now,
-    evaluation = false,
+    start = (input) => transport.startRun(input),
   }: {
     signal: EvaluationSignal;
     stopOnInput?: boolean;
     keepWaiting?: boolean;
     newCommandId?: () => string;
-    /** An evaluation run keeps exactly the skills its definition fixes (`runSuite` sets it). */
-    evaluation?: boolean;
+    start?: (request: CreateRunRequest) => Promise<StartRunResult>;
     onStart?: (runId: string) => void;
-    auto?: Pick<AutoStart, 'choice'>;
     sessionId?: string;
     now?: () => number;
     wallNow?: () => number;
@@ -109,29 +111,13 @@ export async function executeOnce(
   signal.throwIfAborted();
   const supplied = UserAnswerFile.parse(answers);
   const started = now();
-  const start = {
-    schemaVersion: '0.1' as const,
+  const { runId, receipt } = await start({
+    ...request,
+    schemaVersion: '0.1',
     commandId: newCommandId(),
-    definition,
     mode,
     ...(sessionId ? { sessionId } : {}),
-    ...(evaluation ? { evaluation: true as const } : {}),
-  };
-  const { runId, receipt } = auto
-    ? await createAutoStarter({
-        startRun: (request) => transport.startRun(request),
-      }).start(
-        {
-          ...auto,
-          commandId: start.commandId,
-          brief: definition.input.brief,
-          criteria: definition.input.criteria,
-          mode,
-          ...(sessionId ? { sessionId } : {}),
-        },
-        { fileTools: false, signal },
-      )
-    : await transport.startRun(start);
+  });
   if (!runId)
     throw new Error(
       `run refused: ${receipt.error?.code ?? 'UNKNOWN'} ${receipt.error?.message ?? ''}`,
@@ -158,7 +144,6 @@ export async function executeOnce(
   let modelRetries = 0,
     humanRequests = 0;
   const harnessHashes = new Set<string>(),
-    recipeHashes = new Set<string>(),
     toolsExecuted = new Set<string>(),
     toolNames = new Map<string, string>();
   const boundSkills = new Set<string>(),
@@ -199,8 +184,6 @@ export async function executeOnce(
           for (const skill of event.payload.skills) deliveredSkills.add(skill.name);
         }
       }
-      if (event.type === 'recipe.evaluated' || event.type === 'recipe.stopped')
-        recipeHashes.add(event.payload.recipeHash);
       if (event.type === 'tool.requested')
         toolNames.set(event.payload.toolCallId, event.payload.name);
       if (event.type === 'tool.started') {
@@ -288,7 +271,9 @@ export async function executeOnce(
         wake = resolve;
       });
   } catch (error) {
-    await cancel('evaluation could not record its evidence');
+    const receipt = await cancel('evaluation could not record its evidence');
+    if (receipt.status !== 'rejected')
+      await waitForProjection(transport, runId, (p) => ENDED.has(p.status));
     throw error;
   } finally {
     signal.removeEventListener('abort', onAbort);
@@ -297,37 +282,17 @@ export async function executeOnce(
   const texts = await Promise.all(
     (projection.output?.artifactVersionIds ?? []).map((id) => transport.getArtifactText(runId, id)),
   );
-  const recipeNode = definition.nodes.find((node) => node.type === 'loop' && node.reviewRecipe);
-  const candidates =
-    recipeNode?.type === 'loop' && recipeNode.reviewRecipe
-      ? [recipeNode.reviewRecipe.candidateNodeId]
-      : definition.nodes.flatMap((node) =>
-          node.type === 'output'
-            ? node.inputBindings.flatMap((binding) =>
-                binding.kind === 'task_output' && binding.sourceNodeId
-                  ? [binding.sourceNodeId]
-                  : [],
-              )
-            : [],
-        );
-  const candidateIds = [
-    ...new Set(
-      candidates.flatMap((nodeId) => {
-        const executionId = projection.nodeExecutions[nodeId]?.at(-1);
-        if (!executionId) return [];
-        const execution = projection.executions[executionId];
-        const submitted = execution
-          ? projection.tasks[execution.taskId]?.submittedArtifactVersionIds
-          : undefined;
-        return submitted?.length
-          ? submitted
-          : Object.values(projection.artifacts)
-              .filter((artifact) => artifact.authorExecutionId === executionId)
-              .slice(-1)
-              .map((artifact) => artifact.artifactVersionId);
-      }),
-    ),
-  ];
+  const mainId = projection.executionOrder.findLast(
+    (id) => projection.executions[id]?.purpose === 'main',
+  );
+  const main = mainId ? projection.executions[mainId] : undefined;
+  const submitted = main && projection.tasks[main.taskId]?.submittedArtifactVersionIds;
+  const candidateIds = submitted?.length
+    ? submitted
+    : Object.values(projection.artifacts)
+        .filter((artifact) => artifact.authorExecutionId === mainId)
+        .slice(-1)
+        .map((artifact) => artifact.artifactVersionId);
   const candidateTexts = await Promise.all(
     candidateIds.map((id) => transport.getArtifactText(runId, id)),
   );
@@ -347,19 +312,17 @@ export async function executeOnce(
     candidateOutput: candidateTexts.some((text) => text !== null)
       ? candidateTexts.filter((text) => text !== null).join('\n\n')
       : null,
-    definitionHash: projection.definitionHash,
+    requestId: projection.requestId,
+    specHash: projection.specHash,
+    ...(projection.playbook ? { playbook: projection.playbook } : {}),
     metricsComplete: !metricsFailed && observedSeq >= targetSeq,
     modelRetries: metricsFailed ? null : modelRetries,
     executionRestarts: Object.values(projection.executions).filter(
       (execution) => execution.attemptNo > 1,
     ).length,
-    repairRounds: Object.values(projection.loopIterations).reduce(
-      (count, iterations) => count + Math.max(0, iterations.length - 1),
-      0,
-    ),
+    repairRounds: projection.round - 1,
     humanRequests: metricsFailed ? null : humanRequests,
     harnessHashes: [...harnessHashes],
-    recipeHashes: [...recipeHashes],
     toolsExecuted: [...toolsExecuted],
     inputTokens:
       Object.values(projection.modelCalls).length &&
@@ -388,13 +351,7 @@ export async function executeOnce(
   };
 }
 
-export interface EvalSuite {
-  comparison?: EvalSuiteDocument['comparison'];
-  repetitions?: EvalSuiteDocument['repetitions'];
-  workspace?: EvalSuiteDocument['workspace'];
-  briefs: EvalSuiteDocument['briefs'];
-  variants: (EvalSuiteDocument['variants'][number] & { definition: CorralDefinition })[];
-}
+export type EvalSuite = Omit<EvalSuiteDocument, 'schemaVersion'>;
 
 export interface QualityResult {
   finalCorrect: boolean;
@@ -422,9 +379,7 @@ function qualityOf(
     matchesExpected(result.output, expected);
   const candidateCorrect =
     result.candidateOutput === null ? null : matchesExpected(result.candidateOutput, expected);
-  const rejected = ['attempt_limit', 'repair_limit', 'repeated_output', 'repeated_failure'].some(
-    (reason) => result.reason === `review_recipe:${reason}`,
-  );
+  const rejected = result.status === 'needs_revision';
   return {
     finalCorrect,
     candidateCorrect,
@@ -482,7 +437,7 @@ const mean = (values: number[]) =>
 
 /** Every variant on every brief, one run at a time (one active run per workspace). */
 export async function runSuite(
-  transport: RuntimeTransport,
+  transport: EvaluationTransport,
   suite: EvalSuite,
   mode: 'mock' | 'live',
   options: {
@@ -506,18 +461,26 @@ export async function runSuite(
     for (const variant of suite.variants) {
       for (let repetition = 1; repetition <= repetitions; repetition += 1) {
         if (options.signal.aborted) break cases;
-        const definition = JSON.parse(canonicalJson(variant.definition)) as CorralDefinition;
-        definition.input = { ...definition.input, brief: brief.brief };
         const workspace = suite.workspace
           ? await options.prepareWorkspace!(suite.workspace)
           : undefined;
         if (workspace && workspace.baseCommit !== suite.workspace?.baseCommit)
           throw new Error('evaluation workspace does not match the pinned commit');
-        const result = await executeOnce(transport, definition, mode, {
-          ...options,
-          evaluation: true,
-          ...(workspace ? { sessionId: workspace.sessionId } : {}),
-        });
+        const result = await executeOnce(
+          transport,
+          {
+            brief: brief.brief,
+            choice: variant.choice,
+            ...(variant.playbook ? { playbook: variant.playbook } : {}),
+            ...(variant.harness ? { harness: variant.harness } : {}),
+          },
+          mode,
+          {
+            ...options,
+            start: (request) => transport.startEvaluation(request),
+            ...(workspace ? { sessionId: workspace.sessionId } : {}),
+          },
+        );
         const delivered = result.skillEvidence.delivered;
         const missing =
           brief.skillExpectation && delivered

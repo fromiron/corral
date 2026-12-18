@@ -13,7 +13,7 @@ import {
   type AcpProtocolPreference,
   type AcpProtocolVersion,
   type AgentAdapter,
-  type AgentRole,
+  type AgentConfig,
   type AgentStartInput,
   type CommandError,
   type MeetingRunOrigin,
@@ -38,7 +38,7 @@ interface StoredSession {
   agentId: string;
   acpSessionId: string;
   lastRunId: string | null;
-  processKey?: string;
+  processKey: string;
   protocolPreference: AcpProtocolPreference;
   protocolVersion: AcpProtocolVersion;
 }
@@ -111,14 +111,17 @@ export function acpSessionStore(db: Db, now: () => string) {
         )
         .get(sessionId);
       if (!row) return null;
-      const caps = JSON.parse(row.caps_json) as Partial<StoredSession>;
+      const caps = JSON.parse(row.caps_json) as Pick<
+        StoredSession,
+        'lastRunId' | 'protocolPreference' | 'protocolVersion' | 'processKey'
+      >;
       return {
         agentId: row.agent_id,
         acpSessionId: row.acp_session_id,
-        lastRunId: caps.lastRunId ?? null,
-        protocolPreference: caps.protocolPreference ?? 'v1',
-        protocolVersion: caps.protocolVersion ?? 1,
-        ...(caps.processKey ? { processKey: caps.processKey } : {}),
+        lastRunId: caps.lastRunId,
+        protocolPreference: caps.protocolPreference,
+        protocolVersion: caps.protocolVersion,
+        processKey: caps.processKey,
       };
     },
     write(
@@ -126,8 +129,8 @@ export function acpSessionStore(db: Db, now: () => string) {
       agentId: string,
       session: AcpSessionRecord,
       lastRunId: string | null,
-      processKey?: string,
-      protocolPreference?: StoredSession['protocolPreference'],
+      processKey: string,
+      protocolPreference: StoredSession['protocolPreference'],
     ) {
       db.prepare(
         `INSERT INTO acp_sessions (session_id,agent_id,acp_session_id,caps_json,updated_at)
@@ -145,7 +148,7 @@ export function acpSessionStore(db: Db, now: () => string) {
           lastRunId,
           processKey,
           protocolPreference,
-          protocolVersion: session.protocolVersion,
+          protocolVersion: session.protocolVersion ?? 1,
         }),
         now(),
         sessionId,
@@ -192,16 +195,16 @@ export function externalAgentBinder(
   let shutdown = false;
 
   function admit(
-    roles: readonly AgentRole[],
+    agents: readonly AgentConfig[],
     _sessionId: string | undefined,
     mode: 'mock' | 'live',
   ): { writer: boolean } | { error: CommandError } {
     let writer = false;
     try {
-      for (const role of roles) {
-        if (!registry.admit(role)) continue;
+      for (const agent of agents) {
+        if (!registry.admit(agent)) continue;
         if (mode === 'mock') throw denied('External ACP processes require live mode');
-        if (role.harness || role.skills !== undefined)
+        if (agent.harness || agent.skills !== undefined)
           throw denied('External ACP agents cannot load a Pi harness');
         writer = true;
       }
@@ -260,7 +263,7 @@ export function externalAgentBinder(
 
   const adapter: AgentAdapter = {
     async start(input, host) {
-      const agent = registry.admit(input.role);
+      const agent = registry.admit(input.agent);
       if (!agent || input.mode !== 'live' || input.harness)
         throw denied('External ACP binding unavailable');
       const { executable, executableId, command, catalogKey } = await registry.resolveLaunch(agent);
@@ -269,11 +272,11 @@ export function externalAgentBinder(
       const inProject =
         !input.meeting ||
         (input.meeting.participantId !== SECRETARY_ID &&
-          input.role.allowedWorkTools.includes('read_file') &&
+          input.agent.allowedWorkTools.includes('read_file') &&
           files.meetingReadsAllowed(input.meeting.sessionId));
       const cwd = inProject ? workFolder(input) : undefined;
-      const config = input.role.externalAgentConfig;
-      const sessionId = input.workspaceRef || input.meeting ? undefined : input.sessionId;
+      const config = input.agent.externalAgentConfig;
+      const sessionId = input.meeting ? undefined : input.sessionId;
       const seat =
         input.meetingAcp &&
         input.meeting &&
@@ -291,7 +294,7 @@ export function externalAgentBinder(
       const protocolPreference = agent.protocolPreference ?? 'auto';
       const signature = createHash('sha256')
         .update(
-          JSON.stringify([processKey, seat ? input.role : (config ?? null), protocolPreference]),
+          JSON.stringify([processKey, seat ? input.agent : (config ?? null), protocolPreference]),
         )
         .digest('hex');
       const previous = input.conversation?.turns.at(-1)?.runId ?? null;
@@ -322,7 +325,7 @@ export function externalAgentBinder(
           (stored &&
           stored.agentId === agent.agentId &&
           stored.protocolPreference === protocolPreference &&
-          (stored.processKey ? stored.processKey === processKey : !agent.environment?.length)
+          stored.processKey === processKey
             ? stored
             : undefined);
         const opened: Slot = {

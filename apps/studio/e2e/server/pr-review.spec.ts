@@ -2,7 +2,6 @@ import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
-import researchTeam from '../../../../examples/research-team.corral.json' with { type: 'json' };
 import { expect, type Harness, test } from './harness.ts';
 
 const git = (cwd: string, ...args: string[]) =>
@@ -47,7 +46,7 @@ test.use({
   },
 });
 
-async function sourceSession(page: Page, corral: Harness, withReview = false) {
+async function sourceSession(page: Page, corral: Harness) {
   const repo = join(corral.workspace, 'repo');
   git(corral.workspace, 'init', '-q', '-b', 'main', repo);
   git(repo, 'config', 'user.name', 'Tester');
@@ -73,13 +72,9 @@ async function sourceSession(page: Page, corral: Harness, withReview = false) {
     return response.json();
   };
   await send('/projects/default/workspace', 'PUT', { path: repo });
-  const team = withReview
-    ? (await send('/corrals', 'POST', { definition: researchTeam })).record
-    : null;
   const { session } = await send('/sessions', 'POST', {
     projectId: 'default',
     title: 'File review',
-    corralId: team?.corralId,
   });
   const path = '/sessions/' + session.sessionId;
   const makeCopy = async () => {
@@ -89,7 +84,7 @@ async function sourceSession(page: Page, corral: Harness, withReview = false) {
       .filter((l) => l.startsWith('worktree '))[1]!
       .slice(9);
   };
-  return { url: url + path, path, makeCopy, send, team, sessionId: session.sessionId };
+  return { url: url + path, path, makeCopy, send, sessionId: session.sessionId };
 }
 
 async function linkedReview(page: Page, corral: Harness) {
@@ -254,40 +249,21 @@ test.describe('current workspace and next request', () => {
 });
 
 for (const locale of ['ko', 'en'] as const) {
-  test(`keeps the agent verdict distinct from waiting, changes, approval and an older decision (${locale})`, async ({
+  test(`keeps the decision tied to the reviewed working copy (${locale})`, async ({
     page,
     corral,
   }) => {
     const ko = locale === 'ko';
-    const { url, path, sessionId, team, send, makeCopy } = await sourceSession(page, corral, true);
+    const { url, makeCopy } = await sourceSession(page, corral);
     const copy = await makeCopy();
     writeFileSync(join(copy, 'README.md'), 'Version under review\n');
-    const { runId } = await send('/runs', 'POST', {
-      schemaVersion: '0.1',
-      commandId: 'start-review',
-      corralId: team.corralId,
-      definitionRevision: team.definitionRevision,
-      sessionId,
-      mode: 'mock',
-    });
-    const status = () =>
-      corral.server.coordinator.listRuns().find((r) => r.runId === runId)?.status;
-    await expect.poll(status, { timeout: 15000 }).toBe('awaiting_user');
-    expect(await send(path + '/proof-brief', 'GET')).toMatchObject({ latestVerdict: 'pass' });
     await page.evaluate((l) => localStorage.setItem('corral:locale', l), locale);
     await page.goto(url);
     const card = await openDetails(page);
-    const passed = ko ? '에이전트 검토: 통과' : 'Agent review: Passed';
     const approved = ko ? '사용자 결정: 승인됨' : 'Your decision: Approved';
     const wait = ko ? '사용자 응답 대기 중' : 'Waiting for your response';
-    await expect(card).toContainText(passed);
-    await expect(card).toContainText(wait);
     await expect(card).not.toContainText(ko ? '승인됨' : 'Approved');
     await page.keyboard.press('Escape');
-    await page
-      .getByRole('button', { name: ko ? '반려하고 멈춤' : 'Reject and stop', exact: true })
-      .click({ timeout: 5000 });
-    await expect.poll(status).toBe('cancelled');
     await page.goto(url + '?panel=changes&brief=true');
     const bar = page.getByTestId('review-decision').filter({ visible: true });
     await bar
@@ -297,14 +273,12 @@ for (const locale of ['ko', 'en'] as const) {
     await expect(await openDetails(page)).toContainText(
       ko ? '사용자 결정: 수정 요청' : 'Your decision: Changes requested',
     );
-    await expect(card).toContainText(passed);
     await expect(card).not.toContainText(approved);
     await expect(card).not.toContainText(wait);
     await page.keyboard.press('Escape');
     await bar.getByRole('button', { name: ko ? '이 변경 승인' : 'Approve these changes' }).click();
     await expect(bar.getByTestId('decision')).toHaveText(ko ? '승인' : 'Approved');
     await expect(await openDetails(page)).toContainText(approved);
-    await expect(card).toContainText(passed);
     await page.keyboard.press('Escape');
     writeFileSync(join(copy, 'README.md'), 'Newer version\n');
     await page.reload();
@@ -317,7 +291,6 @@ for (const locale of ['ko', 'en'] as const) {
         : 'Your decision applies to a different version',
     );
     await expect(card).not.toContainText(approved);
-    await expect(card).toContainText(passed);
     expect(corral.errors).toEqual([]);
   });
 }

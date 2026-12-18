@@ -121,7 +121,6 @@ import {
 } from '../../workbench/panel/width.ts';
 import { useGivenWorkAreaWidth } from '../../workbench/panel/workAreaWidth.ts';
 import { sessionRunViews } from '../../workbench/panelRun.ts';
-import { SessionPlanPanel } from '../../workbench/plan/SessionPlanPanel.tsx';
 import { PullRequestPanel } from '../../workbench/pr/PullRequestPanel.tsx';
 import { ReadError as PrReadError } from '../../workbench/pr/ReadError.tsx';
 import { pullRepository } from '../../workbench/pullRequestSettlementData.ts';
@@ -163,7 +162,6 @@ import { useSessionRuns } from '../../workbench/useSessionRuns.ts';
 import { WorkbenchToolsPanel } from '../../workbench/WorkbenchToolsPanel.tsx';
 import { ChatWidgetProvider } from '../../workbench/widgets/useChatWidgets.tsx';
 import { useWorkspaceVersion, WORKSPACE_CHANGED } from '../../workbench/workspaceEvents.ts';
-import { TeamDesign } from '../editor/EditorPage.tsx';
 import { useBinding } from '../FilesViews.tsx';
 import { MeetingPage } from '../meeting/MeetingPage.tsx';
 
@@ -189,7 +187,7 @@ function namesSelected(
   if (kind === null) return false;
   if (kind === 'terminal') return target.terminal ? key === `terminal:${target.terminal}` : false;
   // A 문서 or 팀 그래프 tab is named by its file or its design, not by its kind alone.
-  if (kind === 'document' || kind === 'graph' || kind === 'pr') {
+  if (kind === 'document' || kind === 'pr') {
     const source = target.source ?? (target.target === 'original' ? 'original' : undefined);
     const tab = targetTab({ ...target, panel: target.panel, ...(source ? { source } : {}) }, null);
     return tab ? key === tabKey(tab) : false;
@@ -305,7 +303,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     services.mode === 'server' && services.workspaces
       ? documentStore(services.workspaces)
       : undefined;
-  const { session, corrals } = sessionRoute.useLoaderData();
+  const { session } = sessionRoute.useLoaderData();
   const search = sessionRoute.useSearch();
   const router = useRouter();
   const { runs, active, refresh, lost, listed, sessionReads } = useSessionRuns(
@@ -316,8 +314,6 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     session.goalRevision,
   );
   useEffect(() => setCurrentProject(session.projectId), [session.projectId]);
-  const team = corrals.find((c) => c.corralId === session.corralId) ?? null;
-  const teamNames = Object.fromEntries(corrals.map((corral) => [corral.corralId, corral.name]));
   const { binding, failed: folderFailed } = useBinding(session.projectId);
   const [pendingReference, setReference] = useState<{
     sessionId: string;
@@ -439,9 +435,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     readState: session.readState,
     markRead,
     paddock: Boolean(terminals && terminalList.value?.list?.target),
-    plan: Boolean(session.criteria?.length),
     terminalIds: terminalList.answer.kind === 'answered' ? terminalList.answer.ids : null,
-    corralIds: corrals.map((corral) => corral.corralId),
     browser: Boolean(services.browser),
     leaseIds: previews?.state === 'ready' ? previews.leases.map((lease) => lease.leaseId) : null,
     browserId: newBrowserId,
@@ -465,7 +459,6 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
   const unsavedTabs = useUnsavedTabs({
     tabs: state.tabs,
     documents,
-    repository: services.repository,
     hostId: services.workspaceId,
     projectId: session.projectId,
     sessionId: session.sessionId,
@@ -531,7 +524,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     },
     composer: composerAnnotate,
   });
-  // Each run's name in the "+" list's run history: its request, else its team.
+  // Each run's name in the "+" list's run history: its request, else its playbook.
   const runNames = useRunNames(runs, session.entries);
 
   // Focus: an opened tab takes it; a panel or drawer leaving with it gives it back.
@@ -604,8 +597,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     place?: 'tree',
   ): boolean => {
     if (heldByConfirmation()) return false;
-    const { panel, run, terminal, corral, lease, trace, followRun, repository, pr, ...rest } =
-      target;
+    const { panel, run, terminal, lease, trace, followRun, repository, pr, ...rest } = target;
     // A 문서 tab is named by its file (and its source): they are its identity, not its state.
     const tabTarget =
       panel === 'pr'
@@ -629,7 +621,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     }
     rememberOpener();
     const tab = targetTab(
-      { panel, run, terminal, corral, followRun, ...tabTarget },
+      { panel, run, terminal, followRun, ...tabTarget },
       ctx.runIds,
       ctx.currentRunId,
     );
@@ -650,7 +642,6 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
           ...(trace && panel === 'run' ? { trace } : {}),
           ...(followRun && panel === 'run' ? { followRun } : {}),
           ...(terminal ? { terminal } : {}),
-          ...(corral ? { corral } : {}),
           ...(lease && panel === 'browser' ? { lease } : {}),
           ...tabTarget,
         },
@@ -685,7 +676,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
       if (key) setOpened((last) => ({ sessionId: session.sessionId, key, n: (last?.n ?? 0) + 1 }));
       return leaseTab;
     }
-    focusOpened({ panel, terminal, corral, ...tabTarget }, next, before);
+    focusOpened({ panel, terminal, ...tabTarget }, next, before);
     return leaseTab;
   };
   // The 작업 tab's previews open in a preview tab where the desktop's browser tab is: one value
@@ -1384,13 +1375,6 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
       return changesView(
         changesWindow(selected ? (changesFront ?? fronts.changes) : fronts.changes),
       );
-    // The team editor's own screen, without its trial run (features/canvas.md).
-    if (tab.kind === 'graph')
-      return (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <TeamDesign corralId={tab.corralId} sessionId={session.sessionId} />
-        </div>
-      );
     if (tab.kind === 'tools')
       return (
         <div className="min-h-0 flex-1 overflow-auto">
@@ -1410,12 +1394,6 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
             onOpen={(runId, result) => open({ panel: 'run', run: runId, view: 'results', result })}
             onOpenRun={(runId) => open({ panel: 'run', run: runId, view: 'run' })}
           />
-        </div>
-      );
-    if (tab.kind === 'plan')
-      return (
-        <div className="min-h-0 flex-1 overflow-auto">
-          <SessionPlanPanel session={session} />
         </div>
       );
     if (tab.kind !== 'run') return null;
@@ -1538,8 +1516,6 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
         <SessionActions
           session={session}
           liveRunId={liveRunId}
-          corrals={corrals}
-          team={team}
           // No changes chip in the bar: changes are reached by the activity bar's chip and the 변경 tab.
           changes={null}
           panel={search.panel}
@@ -1568,10 +1544,6 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
           canOpenSubSession={Boolean(copyNow.copy)}
           activeCopy={copyNow.copy}
           previews={livePreviews}
-          onEditTeam={(corralId) => {
-            open({ panel: 'graph', corral: corralId });
-            return true;
-          }}
         />
         {state.noRun && runIds?.length === 0 ? (
           <div className="flex flex-wrap items-center gap-x-2 px-4 py-1 text-caption">
@@ -1748,8 +1720,6 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                                 openBrowserLink={browserTabs?.openMessageLink}
                                 connection={connection}
                                 session={session}
-                                team={team}
-                                corrals={corrals}
                                 runs={runs}
                                 active={active}
                                 liveRunId={liveRunId}
@@ -1776,7 +1746,6 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                           <PreviewTabsContext.Provider value={previewTabs}>
                             <SessionPanelSide
                               sessionId={session.sessionId}
-                              teamNames={teamNames}
                               unsaved={unsavedTabs}
                               notice={
                                 limited === session.sessionId &&

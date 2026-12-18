@@ -3,11 +3,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentHost, AgentStartInput } from '@corral/contracts';
+import { BUILTIN_PLAYBOOKS } from '@corral/contracts';
 import { SPEC_HARD_CAPS, usageTotals } from '@corral/core';
 import {
   FakeClock,
   Gate,
-  linearCorral,
   ScriptedAgentAdapter,
   type ScriptedAgentOptions,
   SequentialIdFactory,
@@ -85,7 +85,6 @@ async function setup(
     turns: 1,
     collaborate: false,
     appendNotes: false,
-    review: () => 'pass',
     reply: (_turn, input) => 'Submitted result for ' + input.runId,
     script: async (input, host) => {
       inputs.push(input);
@@ -149,13 +148,12 @@ async function setup(
   }
   const read = async (id: string) => (await send('GET', '/sessions/' + id)).body;
   const work = (id: string, commandId: string, brief: string, extra = {}) =>
-    send('POST', '/runs/auto', {
+    send('POST', '/runs', {
       schemaVersion: '0.1',
       commandId,
       sessionId: id,
       brief,
       choice: { modelProfile: 'model-a' },
-      team: 'none',
       mode: 'live',
       ...extra,
     });
@@ -274,9 +272,9 @@ it.each([
   [undefined, 6],
   [0, 1],
 ] as const)(
-  'bounds valid undetermined results at allowance %s without calling a person',
+  'bounds valid unmet results at allowance %s without calling a person',
   async (limit, total) => {
-    const s = await setup({ reply: () => assessment('undetermined') }),
+    const s = await setup({ reply: () => assessment('unmet') }),
       id = await s.session();
     await admitted(s, id, limit);
     const head = await s.phase(id, 'stopped');
@@ -292,7 +290,7 @@ it.each([
       Array.from({ length: total }, (_, i) => i + 1),
     );
     expect(finished.at(-1)?.payload).toMatchObject({
-      verdict: 'undetermined',
+      verdict: 'unmet',
       stopReason: 'continuation_limit',
     });
     expect(s.calls).toHaveLength(total);
@@ -302,17 +300,15 @@ it.each([
       ).toHaveLength(0);
   },
 );
-it('uses the review model in a fresh tool-less host call, records usage and stops on met', async () => {
+it('uses the selected model in a fresh tool-less host call, records usage and stops on met', async () => {
   const s = await setup(),
     id = await s.session();
-  const def = linearCorral(['writer', 'reviewer'], 'goal_crew');
-  def.roles[0]!.prompt = 'private-worker-only-instruction';
-  def.roles[1]!.outputContract = 'review';
-  def.roles[1]!.modelProfile = 'model-b';
-  const team = await s.send('POST', '/corrals', { definition: def });
-  expect(team.status).toBe(201);
   const run = await admitted(s, id, 5, {
-    team: { corralId: team.body.record.corralId, flow: true },
+    choice: { modelProfile: 'model-b' },
+    playbook: {
+      kind: 'draft',
+      content: { ...BUILTIN_PLAYBOOKS[0], instructions: 'private-worker-only-instruction' },
+    },
   });
   const head = await s.phase(id, 'stopped');
   expect(head).toMatchObject({
@@ -323,7 +319,7 @@ it('uses the review model in a fresh tool-less host call, records usage and stop
       roundNo: 1,
       runId: run,
       verdict: 'met',
-      judgedBy: { roleId: 'reviewer_role', modelProfile: 'model-b' },
+      judgedBy: { modelProfile: 'model-b' },
     },
   });
   expect(s.calls).toMatchObject([{ model: 'gpt-test-b', tools: [] }]);
@@ -430,7 +426,7 @@ it('puts the next round ahead of ordinary queued requests and resolves settings 
       intent: 'queue',
       state: 'queued',
       text,
-      start: { team: 'none', mode: 'mock', choice: { modelProfile: 'model-a' } },
+      start: { mode: 'mock', choice: { modelProfile: 'model-a' } },
     });
   expect((await queue('Later A')).ok).toBe(true);
   expect((await queue('Later B')).ok).toBe(true);
@@ -469,14 +465,12 @@ it('puts the next round ahead of ordinary queued requests and resolves settings 
   expect(s.server.coordinator.getRunSnapshot(end.latestResultRunId)).toMatchObject({
     permissionMode: 'ask',
     permissionModeSource: 'conversation',
-    definition: { input: { criteria } },
+    input: { criteria },
   });
   await vi.waitFor(() => expect(s.runs(id)).toHaveLength(5), wait);
   const order = s.inputs.map((i) => i.runId);
   expect(order.indexOf(inFlight.body.runId)).toBeLessThan(order.indexOf(end.latestResultRunId));
-  const briefs = s.inputs.map(
-    (i) => s.server.coordinator.getRunSnapshot(i.runId)?.definition.input.brief,
-  );
+  const briefs = s.inputs.map((i) => s.server.coordinator.getRunSnapshot(i.runId)?.input.brief);
   expect(briefs.slice(-2)).toEqual(['Later A', 'Later B']);
   expect(s.calls).toHaveLength(2);
 });

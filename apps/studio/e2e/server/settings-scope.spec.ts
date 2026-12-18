@@ -50,7 +50,7 @@ test('defaults have independent routes and save only their explicit scope', asyn
           name: 'Settings test',
           policy: 'strict',
           resources: [],
-          allowedTools: ['submit_result'],
+          allowedTools: ['read_file'],
           startupCommands: [],
         },
       }),

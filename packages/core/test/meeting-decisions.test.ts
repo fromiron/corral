@@ -70,7 +70,7 @@ async function setup(text = JSON.stringify(document), failedParticipant = false)
         data.delete(key);
       },
     },
-    { clock, newCorralId: () => 'corral', newSessionId: () => 'meeting' },
+    { clock, newSessionId: () => 'meeting' },
   );
   const created = await repository.createSession({
     projectId: 'default',

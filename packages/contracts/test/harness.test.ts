@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { AgentRole } from '../src/definition.ts';
+import { AgentConfig } from '../src/definition.ts';
 import { type EffectiveHarnessSnapshot, HarnessProfile, ResourcePath } from '../src/harness.ts';
 import { matchesRoleMcpSelection } from '../src/harness-management.ts';
+import { piExecutionTools } from '../src/pi-tools.ts';
+import type { AgentStartInput } from '../src/ports.ts';
 
-const role = {
-  id: 'writer',
+const agent = {
   name: 'Writer',
   prompt: 'Write clearly.',
   modelProfile: 'model-a',
@@ -14,10 +15,10 @@ const role = {
 };
 
 describe('optional harness binding', () => {
-  it('leaves old roles byte-for-byte unchanged and accepts an immutable binding', () => {
-    expect(JSON.stringify(AgentRole.parse(role))).toBe(JSON.stringify(role));
-    const bound = { ...role, harness: { profileId: 'writing', revision: 2 } };
-    expect(AgentRole.parse(bound)).toEqual(bound);
+  it('accepts a plain agent config and an immutable binding', () => {
+    expect(JSON.stringify(AgentConfig.parse(agent))).toBe(JSON.stringify(agent));
+    const bound = { ...agent, harness: { profileId: 'writing', revision: 2 } };
+    expect(AgentConfig.parse(bound)).toEqual(bound);
   });
 
   it('rejects mutable or malformed bindings instead of dropping them', () => {
@@ -27,7 +28,7 @@ describe('optional harness binding', () => {
       { profileId: '../writing', revision: 1 },
       { profileId: 'writing', revision: 1, path: '/private/resource' },
     ])
-      expect(AgentRole.safeParse({ ...role, harness }).success).toBe(false);
+      expect(AgentConfig.safeParse({ ...agent, harness }).success).toBe(false);
   });
 });
 
@@ -138,4 +139,60 @@ it('a payload record names as many skills as a snapshot can hold', () => {
   });
   expect(ProviderPayloadRecord.safeParse(record(MAX_SNAPSHOT_RESOURCES)).success).toBe(true);
   expect(ProviderPayloadRecord.safeParse(record(MAX_SNAPSHOT_RESOURCES + 1)).success).toBe(false);
+});
+
+describe('model-visible tools', () => {
+  const input: AgentStartInput = {
+    sessionId: 'chat_1',
+    runId: 'run_1',
+    executionId: 'execution_1',
+    taskId: 'task_1',
+    attemptNo: 1,
+    purpose: 'main',
+    agent: AgentConfig.parse({
+      ...agent,
+      allowedWorkTools: ['read_file', 'write_file', 'write_artifact'],
+      allowedCollaborationTools: [
+        'submit_result',
+        'spawn_subagents',
+        'await_tasks',
+        'ask',
+        'reply',
+      ],
+    }),
+    modelProfile: 'custom-one',
+    model: { profile: 'custom-one', provider: null, modelId: null, auth: 'mock' },
+    mode: 'mock',
+    depth: 0,
+    round: 1,
+    criteriaVersionId: 'criteria_1',
+    assignment: { kind: 'main' },
+    inputs: [],
+  };
+  it('keeps the final answer protocol private and enables delegation only by request', () => {
+    expect(piExecutionTools(input)).toEqual(['read_file', 'write_file', 'report_claims']);
+    expect(piExecutionTools({ ...input, canDelegate: true })).toEqual(
+      expect.arrayContaining(['spawn_subagents', 'await_tasks', 'reply']),
+    );
+  });
+
+  it('keeps investigation read-only and prevents delegating again', () => {
+    const tools = piExecutionTools({
+      ...input,
+      purpose: 'inspect',
+      assignment: { kind: 'delegated', brief: 'Find the failure', parentExecutionId: 'main' },
+      depth: 1,
+      canAskParent: true,
+    });
+    expect(tools).toEqual(expect.arrayContaining(['read_file', 'ask']));
+    for (const tool of [
+      'write_file',
+      'write_artifact',
+      'submit_result',
+      'spawn_subagents',
+      'await_tasks',
+    ]) {
+      expect(tools).not.toContain(tool);
+    }
+  });
 });

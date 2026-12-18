@@ -4,8 +4,9 @@ import type { RunSummary, WorkSession } from '@corral/core';
 import { describe, expect, it, vi } from 'vitest';
 import { createPendingSessionCommands } from '../../../pendingCommands.ts';
 import {
-  type AutoRequest,
+  cancelPendingStart,
   type PendingCommand,
+  type PendingStart,
   type SendDeps,
   type SendInput,
   sendRequest,
@@ -17,8 +18,7 @@ import {
 const session: WorkSession = {
   sessionId: 'session',
   projectId: 'project',
-  corralId: null,
-  auto: null,
+  choice: null,
   title: 'Session',
   objective: '',
   pinned: false,
@@ -32,7 +32,8 @@ const session: WorkSession = {
 const running: RunSummary = {
   runId: 'run_live',
   status: 'running',
-  corralId: 'team',
+  requestId: 'request_1',
+  round: 1,
   projectId: 'project',
   sessionId: 'session',
   startedAt: '2026-10-21T00:00:00Z',
@@ -72,10 +73,9 @@ const quote: TextAttachment = {
 };
 
 function harness(overrides: Partial<SendDeps> = {}) {
-  const startAuto = vi.fn(async (_request: unknown, _signal?: AbortSignal) => ({
+  const startRun = vi.fn(async (_request: unknown, _signal?: AbortSignal) => ({
     runId: 'run_new',
     receipt: { commandId: 'cmd_fixed', accepted: true },
-    autoRoute: null,
   }));
   const sendCommand = vi.fn(async (_command: unknown) => ({ commandId: 'cmd_fixed' }));
   const addSessionEntry = vi.fn(async (_sessionId: string, _entry: unknown) => ({
@@ -91,17 +91,17 @@ function harness(overrides: Partial<SendDeps> = {}) {
     services: {
       mode: 'server',
       live: true,
-      startAuto,
-      transport: { sendCommand },
+      transport: {
+        startRun,
+        prepareRun: vi.fn(async () => ({ ready: true, problems: [] })),
+        sendCommand,
+      },
       repository: { addSessionEntry, getSession },
     },
     session,
     choice: { modelProfile: 'model-a' },
-    teamMode: 'none',
     throughRunId: 'run_old',
-    missingTeam: false,
     messages: {
-      selectedTeamMissing: 'team missing',
       failed: (message: string) => `failed: ${message}`,
     },
     commands: {
@@ -111,10 +111,9 @@ function harness(overrides: Partial<SendDeps> = {}) {
       newId: () => ids.shift() ?? 'cmd_more',
       sending: { current: false },
     },
-    autoRequest: { current: null as AutoRequest | null },
-    onChoosingAuto: vi.fn(),
+    pendingStart: { current: null as PendingStart | null },
+    onStarting: vi.fn(),
     onTitleChange: vi.fn(),
-    team: null,
     ownActive: null,
     runMode: 'live',
     setBusy: vi.fn(),
@@ -125,7 +124,7 @@ function harness(overrides: Partial<SendDeps> = {}) {
     clearDraft: vi.fn(),
     ...overrides,
   } as unknown as SendDeps;
-  return { deps, startAuto, sendCommand, addSessionEntry, getSession, landed, store, pending };
+  return { deps, startRun, sendCommand, addSessionEntry, getSession, landed, store, pending };
 }
 
 const input = (overrides: Partial<SendInput> = {}): SendInput => ({
@@ -142,10 +141,64 @@ const input = (overrides: Partial<SendInput> = {}): SendInput => ({
 });
 
 describe('composer send paths', () => {
+  it.each(['next', 'queue'] as const)(
+    'pins the chosen playbook and model on the %s request',
+    async (intent) => {
+      const playbook = {
+        kind: 'saved' as const,
+        ref: { scope: 'builtin' as const, id: 'fix-bug', hash: '1'.repeat(64) },
+      };
+      const choice = { modelProfile: 'custom-only' };
+      const h = harness({ playbook, choice });
+      const outcome = await sendRequest(h.deps, input({ intent }));
+      expect(outcome.sent).toBe(true);
+      const entry = h.addSessionEntry.mock.calls[0]?.[1];
+      expect(entry).toMatchObject({ start: { playbook, choice } });
+      if (intent === 'next')
+        expect(h.startRun.mock.calls[0]?.[0]).toMatchObject({ playbook, choice });
+      else expect(h.startRun).not.toHaveBeenCalled();
+    },
+  );
+  it.each(['next', 'queue'] as const)(
+    'keeps one-time tool settings with the %s request',
+    async (intent) => {
+      const tools = {
+        editingMode: 'hashline' as const,
+        imageProfile: 'studio-images',
+        harness: { profileId: 'local', revision: 2 },
+      };
+      const h = harness({ tools });
+      expect((await sendRequest(h.deps, input({ intent }))).sent).toBe(true);
+      expect(h.addSessionEntry.mock.calls[0]?.[1]).toMatchObject({ start: tools });
+      if (intent === 'next') expect(h.startRun.mock.calls[0]?.[0]).toMatchObject(tools);
+      else expect(h.startRun).not.toHaveBeenCalled();
+    },
+  );
+  it('does not start or clear the draft when a selected condition is unavailable', async () => {
+    const h = harness();
+    const prepareRun = async () => ({
+      ready: false,
+      problems: [{ code: 'TARGET_NOT_FOUND', field: 'checkIds', message: 'Check missing' }],
+    });
+    Object.assign(h.deps.services.transport, { prepareRun });
+    const outcome = await sendRequest(h.deps, input());
+    expect(outcome.sent).toBe(false);
+    expect(h.deps.clearDraft).not.toHaveBeenCalled();
+    expect(h.startRun).not.toHaveBeenCalled();
+    expect(h.addSessionEntry).not.toHaveBeenCalled();
+  });
+  it('discards late readiness if stopped while preparing a send', async () => {
+    const h = harness();
+    const sending = sendRequest(h.deps, input());
+    cancelPendingStart(h.deps.services, 'session', h.deps.pendingStart.current, () => 'stop');
+    expect((await sending).sent).toBe(false);
+    expect(h.startRun).not.toHaveBeenCalled();
+    expect(h.deps.clearDraft).not.toHaveBeenCalled();
+  });
   it('sends the typed goal on an explicit new request and keeps it out of replayable entry starts', async () => {
     const h = harness({ session: { ...session, goalRevision: 7 } });
     await sendRequest(h.deps, input({ body: '/goal Finish the report' }));
-    expect(h.startAuto.mock.calls[0]?.[0]).toMatchObject({
+    expect(h.startRun.mock.calls[0]?.[0]).toMatchObject({
       brief: 'Finish the report',
       goal: { criteria: ['Finish the report'], expectedGoalRevision: 7 },
     });
@@ -163,23 +216,23 @@ describe('composer send paths', () => {
       await sendRequest(h.deps, input({ body, intent, answerLayout }));
       expect(h.addSessionEntry.mock.calls[0]?.[1]).toMatchObject({ text: body, answerLayout });
       if (intent === 'next') {
-        expect(h.startAuto.mock.calls[0]?.[0]).toMatchObject({ brief: body });
-        expect(h.startAuto.mock.calls[0]?.[0]).not.toHaveProperty('goal');
-        expect(h.startAuto.mock.calls[0]?.[0]).not.toHaveProperty('answerLayout');
-      } else expect(h.startAuto).not.toHaveBeenCalled();
+        expect(h.startRun.mock.calls[0]?.[0]).toMatchObject({ brief: body });
+        expect(h.startRun.mock.calls[0]?.[0]).not.toHaveProperty('goal');
+        expect(h.startRun.mock.calls[0]?.[0]).not.toHaveProperty('answerLayout');
+      } else expect(h.startRun).not.toHaveBeenCalled();
     }
   });
   it('keeps an attached quote and a queued goal-shaped message literal', async () => {
     const attached = harness(),
       queued = harness();
     await sendRequest(attached.deps, input({ body: '/goal clear', attachments: [quote] }));
-    expect(attached.startAuto.mock.calls[0]?.[0]).toMatchObject({
+    expect(attached.startRun.mock.calls[0]?.[0]).toMatchObject({
       brief: '/goal clear',
       references: [quote],
     });
-    expect(attached.startAuto.mock.calls[0]?.[0]).not.toHaveProperty('goal');
+    expect(attached.startRun.mock.calls[0]?.[0]).not.toHaveProperty('goal');
     await sendRequest(queued.deps, input({ body: '/goal clear', intent: 'queue' }));
-    expect(queued.startAuto).not.toHaveBeenCalled();
+    expect(queued.startRun).not.toHaveBeenCalled();
     expect(queued.addSessionEntry.mock.calls[0]?.[1]).toMatchObject({
       text: '/goal clear',
       state: 'queued',
@@ -199,7 +252,7 @@ describe('composer send paths', () => {
       latestResultRunId: null,
       lastJudgement: null,
       stopReason: null,
-      judge: { roleId: 'writer', modelProfile: 'model-a' },
+      judge: { modelProfile: 'model-a' },
     };
     h.getSession.mockResolvedValue({ ...session, goal, goalRevision: 3 });
     await sendRequest(h.deps, input({ body: '/goal' }));
@@ -220,24 +273,24 @@ describe('composer send paths', () => {
       expectedGoalRevision: 3,
       commandId: 'cmd_fixed',
     });
-    expect(h.startAuto).not.toHaveBeenCalled();
+    expect(h.startRun).not.toHaveBeenCalled();
     expect(h.addSessionEntry).not.toHaveBeenCalled();
   });
-  it('starts a new request through the auto start with the conversation so far', async () => {
+  it('starts a new request using the selected model with the conversation so far', async () => {
     const h = harness();
     await sendRequest(h.deps, input());
 
-    expect(h.startAuto).toHaveBeenCalledTimes(1);
-    expect(h.startAuto.mock.calls[0]?.[0]).toEqual({
+    expect(h.startRun).toHaveBeenCalledTimes(1);
+    expect(h.startRun.mock.calls[0]?.[0]).toEqual({
+      schemaVersion: '0.1',
       commandId: 'cmd_fixed',
       brief: 'Write the plan',
       choice: { modelProfile: 'model-a' },
       sessionId: 'session',
-      team: 'none',
       mode: 'live',
       conversation: { throughRunId: 'run_old' },
     });
-    expect(h.startAuto.mock.calls[0]?.[1]).toBeInstanceOf(AbortSignal);
+    expect(h.startRun.mock.calls[0]?.[1]).toBeInstanceOf(AbortSignal);
     expect(h.addSessionEntry).toHaveBeenCalledWith('session', {
       intent: 'next',
       text: 'Write the plan',
@@ -246,7 +299,7 @@ describe('composer send paths', () => {
       detail: null,
       refusal: null,
       commandId: 'cmd_fixed',
-      start: { choice: { modelProfile: 'model-a' }, team: 'none', mode: 'live' },
+      start: { choice: { modelProfile: 'model-a' }, mode: 'live' },
     });
     expect(h.sendCommand).not.toHaveBeenCalled();
     expect(h.deps.clearDraft).toHaveBeenCalledWith(7, false, false);
@@ -255,33 +308,23 @@ describe('composer send paths', () => {
     expect(h.deps.setBusy).toHaveBeenLastCalledWith(false);
   });
 
-  it('sends a request as the saved team’s flow when that is chosen', async () => {
-    const h = harness({ session: { ...session, corralId: 'team' } } as Partial<SendDeps>);
-    const team = { corralId: 'team' } as SendDeps['team'];
-    await sendRequest({ ...h.deps, team, teamFlow: true }, input({}));
-    expect(h.startAuto.mock.calls[0]?.[0]).toMatchObject({
-      team: { corralId: 'team', flow: true },
-    });
-    expect(h.addSessionEntry.mock.calls[0]?.[1]).toMatchObject({
-      start: { team: { corralId: 'team', flow: true } },
-    });
-  });
+  it('carries the permission mode, a playbook and the attachments of a new request', async () => {
+    const playbook = {
+      kind: 'saved' as const,
+      ref: { scope: 'builtin' as const, id: 'investigate', hash: 'a'.repeat(64) },
+    };
+    const h = harness({ playbook });
+    await sendRequest(h.deps, input({ attachments: [attachment], permissionMode: 'accept_edits' }));
 
-  it('carries the permission mode, a saved team and the attachments of a new request', async () => {
-    const h = harness({ session: { ...session, corralId: 'team' } } as Partial<SendDeps>);
-    await sendRequest(
-      { ...h.deps, team: { corralId: 'team' } as SendDeps['team'] },
-      input({ attachments: [attachment], permissionMode: 'accept_edits' }),
-    );
-
-    expect(h.startAuto.mock.calls[0]?.[0]).toEqual({
+    expect(h.startRun.mock.calls[0]?.[0]).toEqual({
+      schemaVersion: '0.1',
       permissionMode: 'accept_edits',
       commandId: 'cmd_fixed',
       brief: 'Write the plan',
       choice: { modelProfile: 'model-a' },
       references: [attachment],
       sessionId: 'session',
-      team: { corralId: 'team' },
+      playbook,
       mode: 'live',
       conversation: { throughRunId: 'run_old' },
     });
@@ -298,7 +341,7 @@ describe('composer send paths', () => {
       start: {
         permissionMode: 'accept_edits',
         choice: { modelProfile: 'model-a' },
-        team: { corralId: 'team' },
+        playbook,
         mode: 'live',
       },
     });
@@ -306,14 +349,13 @@ describe('composer send paths', () => {
 
   it('a refused new request is recorded with its reason, and the refusal says so', async () => {
     const h = harness();
-    h.startAuto.mockResolvedValueOnce({
+    h.startRun.mockResolvedValueOnce({
       runId: null,
       receipt: {
         commandId: 'cmd_fixed',
         accepted: false,
         error: { code: 'TARGET_NOT_FOUND', message: 'no such model profile: writer' },
       },
-      autoRoute: null,
     } as never);
     await sendRequest(h.deps, input());
     expect(h.addSessionEntry).toHaveBeenCalledWith(
@@ -327,7 +369,7 @@ describe('composer send paths', () => {
 
   it('retries a lost new request with the same command and the same start body', async () => {
     const h = harness();
-    h.startAuto.mockRejectedValueOnce(new Error('connection reset'));
+    h.startRun.mockRejectedValueOnce(new Error('connection reset'));
     await sendRequest(h.deps, input());
     expect(h.deps.setRefusal).toHaveBeenLastCalledWith({
       message: 'connection reset',
@@ -337,8 +379,8 @@ describe('composer send paths', () => {
     expect(h.store.get('session')?.commandId).toBe('cmd_fixed');
 
     await sendRequest({ ...h.deps, throughRunId: 'run_newer' }, input());
-    expect(h.startAuto).toHaveBeenCalledTimes(2);
-    expect(h.startAuto.mock.calls[1]?.[0]).toEqual(h.startAuto.mock.calls[0]?.[0]);
+    expect(h.startRun).toHaveBeenCalledTimes(2);
+    expect(h.startRun.mock.calls[1]?.[0]).toEqual(h.startRun.mock.calls[0]?.[0]);
     expect(h.addSessionEntry).toHaveBeenCalledWith(
       'session',
       expect.objectContaining({ commandId: 'cmd_fixed', state: 'started' }),
@@ -351,26 +393,25 @@ describe('composer send paths', () => {
     const queued = harness();
     expect((await sendRequest(queued.deps, input({ intent: 'queue' }))).startedRunId).toBeNull();
     const refusedStart = harness();
-    refusedStart.startAuto.mockResolvedValueOnce({
+    refusedStart.startRun.mockResolvedValueOnce({
       runId: null as unknown as string,
       receipt: {
         commandId: 'cmd_fixed',
         accepted: false,
         error: { code: 'NOT_READY', message: 'no model' },
       } as never,
-      autoRoute: null,
     });
     expect((await sendRequest(refusedStart.deps, input())).startedRunId).toBeNull();
   });
 
   it('names the same run when a lost answer is recovered, by the retry or by the saved entry', async () => {
     const h = harness();
-    h.startAuto.mockRejectedValueOnce(new Error('connection reset'));
+    h.startRun.mockRejectedValueOnce(new Error('connection reset'));
     expect((await sendRequest(h.deps, input())).startedRunId).toBeNull();
     expect((await sendRequest(h.deps, input())).startedRunId).toBe('run_new');
 
     const saved = harness();
-    saved.startAuto.mockRejectedValueOnce(new Error('connection reset'));
+    saved.startRun.mockRejectedValueOnce(new Error('connection reset'));
     await sendRequest(saved.deps, input());
     saved.landed.entries = [
       {
@@ -388,12 +429,12 @@ describe('composer send paths', () => {
     const outcome = await sendRequest(saved.deps, input());
     expect(outcome.sent).toBe(true);
     expect(outcome.startedRunId).toBe('run_first');
-    expect(saved.startAuto).toHaveBeenCalledTimes(1);
+    expect(saved.startRun).toHaveBeenCalledTimes(1);
   });
 
   it('a new request refused while the worktree is set up waits for the setup instead', async () => {
     const h = harness();
-    h.startAuto.mockRejectedValueOnce(
+    h.startRun.mockRejectedValueOnce(
       new ApiError(409, 'RUN_ALREADY_ACTIVE', 'this working copy is being set up', {
         owner: {
           kind: 'operation',
@@ -422,7 +463,6 @@ describe('composer send paths', () => {
       start: {
         permissionMode: 'ask',
         choice: { modelProfile: 'model-a' },
-        team: 'none',
         mode: 'live',
       },
     });
@@ -436,7 +476,7 @@ describe('composer send paths', () => {
 
   it('a request refused for another holder of the worktree is not saved as waiting', async () => {
     const h = harness();
-    h.startAuto.mockRejectedValueOnce(
+    h.startRun.mockRejectedValueOnce(
       new ApiError(409, 'RUN_ALREADY_ACTIVE', 'busy', {
         owner: { kind: 'task', id: 'task_1', sessionId: 'session', state: 'active' },
       }),
@@ -474,11 +514,10 @@ describe('composer send paths', () => {
       start: {
         permissionMode: 'ask',
         choice: { modelProfile: 'model-a' },
-        team: 'none',
         mode: 'live',
       },
     });
-    expect(h.startAuto).not.toHaveBeenCalled();
+    expect(h.startRun).not.toHaveBeenCalled();
     expect(h.sendCommand).not.toHaveBeenCalled();
     // Sent with the request, its images leave the box (features/composer-flow.md "합류 대상").
     expect(h.deps.clearDraft).toHaveBeenCalledWith(7, false, false);
@@ -526,7 +565,7 @@ describe('composer send paths', () => {
           operationKind: 'setup',
         },
       });
-    h.startAuto.mockRejectedValueOnce(refusal()).mockRejectedValueOnce(refusal());
+    h.startRun.mockRejectedValueOnce(refusal()).mockRejectedValueOnce(refusal());
     h.addSessionEntry.mockRejectedValueOnce(new Error('connection reset'));
     await sendRequest(h.deps, input());
     expect(h.addSessionEntry).toHaveBeenCalledWith(
@@ -551,7 +590,7 @@ describe('composer send paths', () => {
     expect(outcome.sent).toBe(true);
     expect(outcome.startedRunId).toBeNull();
     expect(h.addSessionEntry).toHaveBeenCalledTimes(1);
-    expect(h.startAuto).toHaveBeenCalledTimes(1);
+    expect(h.startRun).toHaveBeenCalledTimes(1);
   });
 
   it('sends an instruction to the chosen execution for its next request boundary', async () => {
@@ -579,7 +618,7 @@ describe('composer send paths', () => {
       refusal: null,
       commandId: 'cmd_fixed',
     });
-    expect(h.startAuto).not.toHaveBeenCalled();
+    expect(h.startRun).not.toHaveBeenCalled();
     // Text attachments ride an instruction; images only a new or next request.
     expect(h.deps.clearDraft).toHaveBeenCalledWith(7, false, true);
   });
@@ -587,7 +626,7 @@ describe('composer send paths', () => {
   it('sends a reply quote the way it sends any text attachment, to a new or a queued request', async () => {
     const fresh = harness();
     await sendRequest(fresh.deps, input({ attachments: [quote] }));
-    expect(fresh.startAuto.mock.calls[0]?.[0]).toMatchObject({ references: [quote] });
+    expect(fresh.startRun.mock.calls[0]?.[0]).toMatchObject({ references: [quote] });
     expect(fresh.addSessionEntry).toHaveBeenCalledWith(
       'session',
       expect.objectContaining({ state: 'started', attachments: [quote] }),

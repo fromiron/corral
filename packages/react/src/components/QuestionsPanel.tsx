@@ -1,10 +1,10 @@
 import { useId } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
+import { useAgentName } from '../run/advisor.ts';
 import { useRunDisplay } from '../run/display.tsx';
 import type { RunSessionStore } from '../run/session.ts';
 import { Button, fontWeights } from './index.ts';
-import { ReviewVersion } from './ReviewVersion.tsx';
 import { SafeMarkdown } from './SafeMarkdown.tsx';
 import { StatusBadge } from './StatusBadge.tsx';
 
@@ -21,12 +21,10 @@ export function QuestionsPanel({
 }) {
   const t = useTranslations('Questions');
   const headingId = useId();
-  const advice = useTranslations('Advice');
   const projection = useRunDisplay(session, (s) => s.projection);
-  const definition = useStore(session, (s) => s.definition);
+  const snapshot = useStore(session, (s) => s.snapshot);
+  const labelOf = useAgentName(snapshot);
   if (!projection) return null;
-  const labelOf = (nodeId: string) =>
-    definition?.nodes.find((n) => n.id === nodeId)?.label ?? nodeId;
   const questions = Object.values(projection.questions);
   if (questions.length === 0) return null;
 
@@ -42,16 +40,11 @@ export function QuestionsPanel({
       <ul className="flex flex-col gap-2">
         {questions.map((question) => {
           const asker = projection.executions[question.senderExecutionId];
-          const target = question.sharedOutrider
-            ? advice('advisor')
-            : labelOf(question.targetNodeId);
-          const reviewId = question.reviewArtifactVersionId;
-          const about = question.artifactRefs.filter((id) => id !== reviewId);
-          const evidence = question.answer?.evidenceRefs.filter((id) => id !== reviewId) ?? [];
-          const responderId =
-            question.answer?.responderExecutionId ??
-            Object.values(projection.executions).find((e) => e.taskId === question.taskId)
-              ?.executionId;
+          const asked = projection.executions[question.targetExecutionId];
+          const target = asked ? labelOf(asked.purpose, asked.name) : question.targetExecutionId;
+          const about = question.artifactRefs;
+          const evidence = question.answer?.evidenceRefs ?? [];
+          const responderId = question.answer?.responderExecutionId ?? asked?.executionId;
           const versions = (ids: string[]) =>
             ids.map((id) => (
               <Button
@@ -76,7 +69,7 @@ export function QuestionsPanel({
                   className="underline"
                   style={{ fontVariationSettings: fontWeights.semibold }}
                 >
-                  {labelOf(asker?.nodeId ?? '')}
+                  {asker ? labelOf(asker.purpose, asker.name) : question.senderExecutionId}
                 </a>
                 <span aria-hidden="true">→</span>
                 {responderId ? (
@@ -92,16 +85,13 @@ export function QuestionsPanel({
                 )}
                 <StatusBadge
                   status={question.status}
-                  {...(question.sharedOutrider &&
+                  {...(asked?.purpose === 'advisor' &&
                   (question.status === 'open' || question.status === 'answered')
                     ? { label: t(`consultation.${question.status}`) }
                     : {})}
                 />
               </div>
               <p className="whitespace-pre-wrap">{question.body}</p>
-              {reviewId && (
-                <ReviewVersion session={session} versionId={reviewId} onOpen={onOpenArtifact} />
-              )}
               {about.length > 0 ? (
                 <div className="flex flex-wrap items-center gap-1 text-muted-foreground">
                   {t('about')} {versions(about)}

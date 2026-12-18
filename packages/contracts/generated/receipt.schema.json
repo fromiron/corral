@@ -77,41 +77,6 @@
       ],
       "additionalProperties": false
     },
-    "joinApply": {
-      "type": "object",
-      "properties": {
-        "operationId": {
-          "type": "string",
-          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
-        },
-        "beforeCheckpointId": {
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "state": {
-          "type": "string",
-          "enum": [
-            "applied",
-            "partial",
-            "uncertain",
-            "refused"
-          ]
-        }
-      },
-      "required": [
-        "operationId",
-        "beforeCheckpointId",
-        "state"
-      ],
-      "additionalProperties": false
-    },
     "commandType": {
       "type": "string",
       "const": "cancel"
@@ -176,7 +141,6 @@
           "enum": [
             "SCHEMA_INVALID",
             "ARCHIVE_FORMAT_RETIRED",
-            "GRAPH_INVALID",
             "CAPABILITY_DENIED",
             "REPOSITORY_TRUST_REQUIRED",
             "MCP_TRUSTED_NATIVE_REQUIRED",

@@ -1,5 +1,4 @@
 import {
-  type AutoRoute,
   type CommandError,
   type RunReference,
   type RunStatus,
@@ -17,7 +16,6 @@ import {
   type RunProjection,
   resendEntry,
   resendStep,
-  type SessionEntryAuto,
   type SessionEntryStart,
   type WorkSession,
 } from '@corral/core';
@@ -43,7 +41,6 @@ export type QueuedStartOutcome =
       ok: true;
       runId: string | null;
       error: CommandError | null;
-      autoRoute: AutoRoute | null;
     };
 
 export interface QueueRun {
@@ -174,13 +171,11 @@ export function createSessionQueue(deps: SessionQueueDeps) {
     const startedAnyway = saved?.state === 'dismissed' && Boolean(outcome.runId);
     if (!saved || (saved.state !== 'queued' && !startedAnyway)) return;
     if (queuedSessionCommandId(sessionId, saved) !== commandId) return;
-    const auto = outcome.autoRoute ? entryAuto(outcome.autoRoute) : null;
     const result = await deps.repository.updateSessionEntry(sessionId, entry.entryId, {
       state: outcome.runId ? 'started' : 'refused',
       runId: outcome.runId,
       detail: outcome.error?.message ?? null,
       refusal: outcome.error,
-      ...(auto ? { auto } : {}),
     });
     if (!result.ok) deps.log(sessionId, result.error);
   };
@@ -269,22 +264,6 @@ export function createSessionQueue(deps: SessionQueueDeps) {
       closed = true;
       for (const sessionId of [...timers.keys()]) disarm(sessionId);
     },
-  };
-}
-
-/** The same record a screen keeps for an auto request's template and reasoning. */
-function entryAuto(route: AutoRoute): SessionEntryAuto {
-  return {
-    template: route.template,
-    ...(route.harness ? { harness: route.harness } : {}),
-    source: route.source,
-    reason: route.reason,
-    modelProfile: route.modelProfile,
-    ...(route.fallback ? { fallback: route.fallback } : {}),
-    ...(route.reasoning ? { requestedReasoning: route.reasoning } : {}),
-    ...(route.reasoningChoice
-      ? { reasoning: route.reasoningChoice.level, reasoningSource: route.reasoningChoice.source }
-      : {}),
   };
 }
 

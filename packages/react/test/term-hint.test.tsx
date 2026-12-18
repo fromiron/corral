@@ -10,24 +10,24 @@ import ko from '../src/messages/ko.json' with { type: 'json' };
 // features/term-hints.md: a coined name explains itself in one sentence where it stands as a name,
 // by an info icon after a title or in the tooltip a control already has.
 
-const corral = en.Terms.corral;
+const execution = en.Terms.execution;
 
 function show(node: React.ReactNode, locale: 'en' | 'ko' = 'en') {
   return render(
     <IntlProvider locale={locale} messages={locale === 'en' ? en : ko} timeZone="UTC">
-      <h2>Crews {node}</h2>
+      <h2>Executions {node}</h2>
       <p>Below the title</p>
     </IntlProvider>,
   );
 }
 
-const hint = () => screen.getByRole('button', { name: 'About Crew' });
-const shown = () => screen.queryByText(corral.meaning, { selector: '[data-term-meaning]' });
+const hint = () => screen.getByRole('button', { name: 'About Execution' });
+const shown = () => screen.queryByText(execution.meaning, { selector: '[data-term-meaning]' });
 
 it('names the icon after its term and reads the meaning as its description while closed', () => {
-  show(<TermHint term="corral" />);
-  expect(hint()).toHaveAccessibleName('About Crew');
-  expect(hint()).toHaveAccessibleDescription(corral.meaning);
+  show(<TermHint term="execution" />);
+  expect(hint()).toHaveAccessibleName('About Execution');
+  expect(hint()).toHaveAccessibleDescription(execution.meaning);
   // Drawn only when open.
   expect(shown()).toBeNull();
   expect(screen.queryByRole('dialog')).toBeNull();
@@ -37,20 +37,20 @@ it('names the icon after its term and reads the meaning as its description while
 // carries the title's line height and aligns to its start), so it stays on the first line. On one
 // line that is where it stood centred.
 it('stands on the first line of a title that may wrap', () => {
-  const { unmount } = show(<TermHint term="corral" />);
+  const { unmount } = show(<TermHint term="execution" />);
   expect(hint()).toHaveClass('-my-1');
   unmount();
-  show(<TermHint term="corral" firstLine />);
+  show(<TermHint term="execution" firstLine />);
   expect(hint()).toHaveClass('my-[calc((1lh-1.5rem)/2)]');
   expect(hint()).not.toHaveClass('-my-1');
 });
 
 it('opens on a press, showing the name and its one sentence, and closes on a press outside', async () => {
   const user = userEvent.setup();
-  show(<TermHint term="corral" />);
+  show(<TermHint term="execution" />);
   await user.click(hint());
   await waitFor(() => expect(shown()).not.toBeNull());
-  const name = screen.getByText(corral.name, { selector: '[data-term-name]' });
+  const name = screen.getByText(execution.name, { selector: '[data-term-name]' });
   expect(name).toBeVisible();
   await user.click(screen.getByText('Below the title'));
   await waitFor(() => expect(shown()).toBeNull());
@@ -58,7 +58,7 @@ it('opens on a press, showing the name and its one sentence, and closes on a pre
 
 it('opens on keyboard focus; Escape closes it and leaves the focus on the icon', async () => {
   const user = userEvent.setup();
-  show(<TermHint term="corral" />);
+  show(<TermHint term="execution" />);
   await user.tab();
   expect(hint()).toHaveFocus();
   await waitFor(() => expect(shown()).not.toBeNull());
@@ -77,7 +77,7 @@ it('centres the icon on the first line when a title wraps', () => {
 
 it('opens when the pointer rests on the icon', async () => {
   const user = userEvent.setup();
-  show(<TermHint term="corral" />);
+  show(<TermHint term="execution" />);
   await user.hover(hint());
   await waitFor(() => expect(shown()).not.toBeNull());
 });
@@ -150,7 +150,7 @@ it('stays closed while the control says so, as while its own menu is open', asyn
   const user = userEvent.setup();
   render(
     <IntlProvider locale="en" messages={en} timeZone="UTC">
-      <TermTooltip term="corral" closed>
+      <TermTooltip term="execution" closed>
         <Button variant="ghost">Team</Button>
       </TermTooltip>
     </IntlProvider>,
@@ -164,7 +164,7 @@ it('keeps the description a control already had, before the term’s', () => {
   render(
     <IntlProvider locale="en" messages={en} timeZone="UTC">
       <span id="own-note">Saved per project</span>
-      <TermTooltip term="corral">
+      <TermTooltip term="execution">
         <Button variant="ghost" aria-label="Team" aria-describedby="own-note">
           Team
         </Button>
@@ -172,7 +172,7 @@ it('keeps the description a control already had, before the term’s', () => {
     </IntlProvider>,
   );
   expect(screen.getByRole('button', { name: 'Team' })).toHaveAccessibleDescription(
-    `Saved per project ${corral.meaning}`,
+    `Saved per project ${execution.meaning}`,
   );
 });
 
@@ -186,8 +186,8 @@ it('keeps a wrapped tab in its tab list’s order, wherever it stands', async ()
       <Tabs onSelect={(index) => chosen.push(index)}>
         <TabsList aria-label="Views">
           <TabItem value="templates" label="Templates" />
-          <TermTooltip term="corral" value="teams">
-            <TabItem value="teams" label="Crews" />
+          <TermTooltip term="execution" value="teams">
+            <TabItem value="teams" label="Executions" />
           </TermTooltip>
           <TabItem value="resources" label="Resources" />
         </TabsList>
@@ -198,7 +198,7 @@ it('keeps a wrapped tab in its tab list’s order, wherever it stands', async ()
   // Uncontrolled, the first tab is the one chosen.
   expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
   expect(tabs.map((tab) => tab.dataset.fluidHoverIndex)).toEqual(['0', '1', '2']);
-  await user.click(screen.getByRole('tab', { name: /Crews/ }));
+  await user.click(screen.getByRole('tab', { name: /Executions/ }));
   await user.click(screen.getByRole('tab', { name: /Resources/ }));
   expect(chosen).toEqual([1, 2]);
   expect(screen.getByRole('tab', { name: /Resources/ })).toHaveAttribute('aria-selected', 'true');

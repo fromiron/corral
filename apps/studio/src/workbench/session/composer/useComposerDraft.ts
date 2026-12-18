@@ -6,7 +6,7 @@ import {
   TEXT_ATTACHMENT_MAX_COUNT,
   textAttachmentKey,
 } from '@corral/contracts';
-import type { CorralSummary, RunSummary, SessionEntry, WorkSession } from '@corral/core';
+import type { RunSummary, SessionEntry, WorkSession } from '@corral/core';
 import { validTextAttachments } from '@corral/core';
 import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -32,6 +32,7 @@ import {
   type ComposerDraft,
   joinCarriedAnswer,
   mergeTakenBack,
+  requestTools,
   trackDraftSelection,
   writeComposerDraft,
 } from '../../sessionDraft.ts';
@@ -52,7 +53,6 @@ const validReferences = (value: unknown): value is RunReference[] =>
 
 export function useComposerDraft({
   session,
-  team,
   runs = [],
   restored,
   branchDraft,
@@ -62,7 +62,6 @@ export function useComposerDraft({
   onEditRequest,
 }: {
   session: WorkSession;
-  team: CorralSummary | null;
   /** The session's runs in list order; a run's `@` name is its number among them. */
   runs?: readonly RunSummary[];
   /** The stored draft read when the composer mounted. */
@@ -75,8 +74,10 @@ export function useComposerDraft({
   onEditRequest: () => void;
 }) {
   const services = useServices();
-  const { repository, transport } = services;
+  const { transport } = services;
   const [text, setText] = useState(restored.text);
+  const [tools, setTools] = useState(() => requestTools(restored));
+  const [playbook, setPlaybook] = useState(restored.playbook);
   const [skill, setSkill] = useState(restored.skill);
   const [attachments, setAttachmentsState] = useState<TextAttachment[]>(restored.attachments ?? []);
   const attachmentsRef = useRef<TextAttachment[]>(restored.attachments ?? []);
@@ -101,39 +102,12 @@ export function useComposerDraft({
   const [unavailable, setMissing] = useState<Set<string>>(new Set());
   const tw = useTranslations('Workbench');
   const shared = useTranslations();
-  // The team's role names, as the `@` menu names roles; null while they are read.
-  const [roleNames, setRoleNames] = useState<Map<string, string> | null>(team ? null : new Map());
-  const teamKey = team ? `${team.corralId}:${team.definitionRevision}` : '';
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the team is read again when its key changes
-  useEffect(() => {
-    if (!team) {
-      setRoleNames(new Map());
-      return;
-    }
-    let live = true;
-    setRoleNames(null);
-    void repository.get(team.corralId).then(
-      (record) => {
-        if (live)
-          setRoleNames(new Map(record?.definition.roles.map((role) => [role.id, role.name]) ?? []));
-      },
-      () => {
-        if (live) setRoleNames(new Map());
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [teamKey]);
   const names: MentionNames = {
     run: (runId) => {
       const number = runs.findIndex((run) => run.runId === runId) + 1;
       return number ? tw('runNumber', { number }) : null;
     },
-    role: (roleId) => roleNames?.get(roleId) ?? null,
   };
-  // Chips of a request taken back before the role names were read, bound once they are.
-  const waitingChips = useRef<{ text: string; references: RunReference[] } | null>(null);
   const restoreChips = (value: string, references: RunReference[], kept: MentionItem[] = []) => {
     const items = restoredMentions(value, references, names);
     const held = new Set(kept.flatMap((item) => [item.id, JSON.stringify(item.reference)]));
@@ -141,19 +115,7 @@ export function useComposerDraft({
       ...kept,
       ...items.filter((item) => !held.has(item.id) && !held.has(JSON.stringify(item.reference))),
     ]);
-    waitingChips.current =
-      roleNames === null && references.some((reference) => reference.kind === 'role')
-        ? { text: value, references }
-        : null;
   };
-  // biome-ignore lint/correctness/useExhaustiveDependencies: bound again only when the names arrive
-  useEffect(() => {
-    const waiting = waitingChips.current;
-    if (!roleNames || !waiting) return;
-    waitingChips.current = null;
-    const items = restoredMentions(waiting.text, waiting.references, names);
-    setPicked((list) => [...items, ...list.filter((item) => !items.some((x) => x.id === item.id))]);
-  }, [roleNames]);
 
   /** A new set of attachment pickers: nothing is loading any more. */
   const resetAttachments = () => {
@@ -177,11 +139,13 @@ export function useComposerDraft({
       targetLabel: lock?.target ? targetLabel(lock.target) : null,
       references: [],
       ...(skill ? { skill } : {}),
+      ...tools,
+      ...(playbook !== undefined ? { playbook } : {}),
       ...(attachments.length ? { attachments } : {}),
       ...(Object.keys(activePinTokens).length ? { pinTokens: activePinTokens } : {}),
       ...(images.length ? { images } : {}),
     };
-  }, [text, lock, chosen, joinRunId, attachments, pinTokens, images, skill]);
+  }, [text, lock, chosen, joinRunId, attachments, pinTokens, images, skill, playbook, tools]);
   const composerDraft = useMemo(
     () => ({
       ...inputDraft,
@@ -321,7 +285,11 @@ export function useComposerDraft({
         pinTokensRef.current = {};
         setPinTokensState({});
       }
-      if (!detail.preserveImages) setImages([]);
+      if (!detail.preserveImages) {
+        setImages([]);
+        setPlaybook(undefined);
+        setTools(undefined);
+      }
       setAttachmentEpoch((epoch) => epoch + 1);
       setAttachmentsBusy(false);
       setImagesBusy(false);
@@ -343,7 +311,7 @@ export function useComposerDraft({
     };
   }, [session.sessionId, input]);
 
-  // References restored from a draft are checked once: a result version, run or role that is
+  // References restored from a draft are checked once: a result version or run that is
   // gone is marked, never swapped for another with the same name.
   // biome-ignore lint/correctness/useExhaustiveDependencies: only the restored references
   useEffect(() => {
@@ -351,9 +319,6 @@ export function useComposerDraft({
     let live = true;
     void (async () => {
       const gone = new Set<string>();
-      const roles = team
-        ? ((await repository.get(team.corralId))?.definition.roles.map((r) => r.id) ?? [])
-        : [];
       for (const item of restored.references) {
         const ref = item.reference;
         try {
@@ -361,7 +326,6 @@ export function useComposerDraft({
             const { projection } = await transport.getSnapshot(ref.runId);
             if (!projection.artifacts[ref.artifactVersionId]) gone.add(item.id);
           } else if (ref.kind === 'run') await transport.getSnapshot(ref.runId);
-          else if (ref.kind === 'role' && !roles.includes(ref.roleId)) gone.add(item.id);
         } catch {
           gone.add(item.id);
         }
@@ -441,11 +405,9 @@ export function useComposerDraft({
         const label =
           ref.kind === 'file' || ref.kind === 'folder'
             ? ref.path
-            : ref.kind === 'role'
-              ? (names.role(ref.roleId) ?? shared('Harness.role'))
-              : ref.kind === 'run'
-                ? (names.run(ref.runId) ?? shared('Composer.groupRun'))
-                : shared('Desktop.result');
+            : ref.kind === 'run'
+              ? (names.run(ref.runId) ?? shared('Composer.groupRun'))
+              : shared('Desktop.result');
         return { id: `${ref.kind}:${key}`, kind: ref.kind, reference: ref, inline: false, label };
       }),
     );
@@ -477,6 +439,8 @@ export function useComposerDraft({
   /** Editing a queued task takes it back into the box; sending again records a new version. */
   const takeBack = (entry: SessionEntry) => {
     bringBack(entry);
+    setTools(requestTools(entry.start));
+    setPlaybook(entry.start?.playbook ?? (session.playbook ? null : undefined));
     // Sent again, it is a next request: it waits while a run is going, else it starts. The send
     // key sends it as one, never as a join that would drop its permission mode and images.
     setChosen('queue');
@@ -502,6 +466,10 @@ export function useComposerDraft({
 
   return {
     takeBack,
+    playbook,
+    setPlaybook,
+    tools,
+    setTools,
     restoreBranch,
     skill,
     setSkill,

@@ -17,7 +17,7 @@ You choose between subscription sign-in and an API key. Whether a subscription m
 
 ## Profiles
 
-A profile is a name given to a model (`model-a`, `model-b` and so on). Each profile can set its own context and compaction values. Other models of a connected provider can be picked without a profile, so make a profile only when you need the name or per-model settings. There is no limit on the number of profiles. Pick them on the **Profiles** tab of the Models settings, or edit the workspace's `.corral/config.json` directly. Saving from the screen changes only two keys (`modelProfiles`, `modelProviders`), and the next run uses them without restarting the server.
+A profile is a name given to a model (`model-a`, `model-b` and so on). Each profile can set its own context and compaction values. Other models of a connected provider can be picked without a profile, so make a profile only when you need the name or per-model settings. There is no limit on the number of profiles. Pick them on the **Profiles** tab of the Models settings, or edit the workspace's `.corral-state/config.json` directly. Saving from the screen changes only two keys (`modelProfiles`, `modelProviders`), and the next run uses them without restarting the server.
 
 ```json
 {
@@ -87,7 +87,7 @@ Add the endpoint and a profile. This connection uses a Hive service API key, not
 
 Choosing API key access shows a key field. Saving stores the settings first and keeps the key in the separate credential store. If only the key fails to save, the input stays so you can save again. A blank key keeps the existing key, and a stored key is never loaded back into the field.
 
-`hive` is the connection ID that profiles refer to, and `Hive` is an optional display name; the display name may be left blank. Keep the existing OpenAI profiles and add the new one. Never put the key in a chat or in `.corral/config.json`. VA1 accounts use `https://api-va1.thehive.ai/api/v3`; when the origin changes, enter the key for that address again.
+`hive` is the connection ID that profiles refer to, and `Hive` is an optional display name; the display name may be left blank. Keep the existing OpenAI profiles and add the new one. Never put the key in a chat or in `.corral-state/config.json`. VA1 accounts use `https://api-va1.thehive.ai/api/v3`; when the origin changes, enter the key for that address again.
 
 These are the entries to add to each array of the existing settings. Do not overwrite the existing arrays.
 

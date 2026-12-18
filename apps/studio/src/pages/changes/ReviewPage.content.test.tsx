@@ -72,8 +72,7 @@ async function mount({
   const session: WorkSession = {
     sessionId: 'session_embedded',
     projectId: 'project',
-    corralId: null,
-    auto: null,
+    choice: null,
     title: 'Current session',
     objective: '',
     pinned: false,

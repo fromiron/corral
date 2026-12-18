@@ -529,7 +529,7 @@ function DecisionResponse({
   }, [session, runId, retainRun]);
   const ready = useStore(session, (s) => s.runId === runId && s.projection !== null);
   const missing = useStore(session, (s) => s.missingRunId === runId);
-  const error = useStore(session, (s) => s.streamError ?? s.definitionError);
+  const error = useStore(session, (s) => s.streamError ?? s.snapshotError);
   const events = useStore(session, (s) => s.events);
   const projection = useStore(session, (s) => s.projection);
   const receipts = useStore(session, (s) => s.receipts);
@@ -579,7 +579,6 @@ function DecisionResponse({
       <AnswerDraftTarget.Provider value={sessionId}>
         <RunResponseArea
           session={session}
-          sessionId={sessionId}
           receipts
           onOpenArtifact={(artifact) =>
             void navigate({

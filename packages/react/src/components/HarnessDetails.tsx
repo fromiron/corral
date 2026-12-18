@@ -1,8 +1,8 @@
-import type { EffectiveHarnessSnapshot, RoleSkillRef } from '@corral/contracts';
+import type { EffectiveHarnessSnapshot, SkillRef } from '@corral/contracts';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import { Bot } from '../icons.ts';
-import { roleName } from '../run/advisor.ts';
+import { agentName } from '../run/advisor.ts';
 import { useRunDisplay } from '../run/display.tsx';
 import type { RunSessionStore } from '../run/session.ts';
 import { fontWeights } from './index.ts';
@@ -17,12 +17,12 @@ export function HarnessDetails({
   skillLabel,
 }: {
   session: RunSessionStore;
-  skillLabel?: ((ref: RoleSkillRef) => string | null) | undefined;
+  skillLabel?: ((ref: SkillRef) => string | null) | undefined;
 }) {
   const t = useTranslations('Harness');
   const advisorWord = useTranslations('Advice')('advisor');
   const events = useRunDisplay(session, (s) => s.events);
-  const definition = useStore(session, (s) => s.definition);
+  const runSettings = useStore(session, (s) => s.snapshot);
   const harnesses = events.find((event) => event.type === 'run.started')?.payload.harnesses;
   const tools = new Map(
     events
@@ -68,7 +68,6 @@ export function HarnessDetails({
       </details>
     );
   };
-  // Skills nothing bound are one fold per role, so the rows above stay the role's own.
   const library = (resources: Resource[]) => {
     const others = resources.filter((resource) => resource.library);
     if (!others.length) return null;
@@ -103,10 +102,10 @@ export function HarnessDetails({
             </ul>
           </details>
         ) : null}
-        {Object.entries(harnesses ?? {}).map(([roleId, snapshot]) => (
-          <section key={roleId} className="flex flex-col gap-1 border-b border-border pb-3">
+        {Object.entries(harnesses ?? {}).map(([purpose, snapshot]) => (
+          <section key={purpose} className="flex flex-col gap-1 border-b border-border pb-3">
             <h3 className="text-subtitle" style={{ fontVariationSettings: fontWeights.semibold }}>
-              {roleName(definition, roleId, advisorWord)} · {snapshot.binding.profileId} · r
+              {agentName(runSettings, purpose, advisorWord)} · {snapshot.binding.profileId} · r
               {snapshot.binding.revision}
             </h3>
             <p className="text-caption">{t(snapshot.policy)}</p>

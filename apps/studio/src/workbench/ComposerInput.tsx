@@ -4,7 +4,6 @@ import { fontWeights, type InputMessageInputProps, Kbd } from '@corral/react/com
 import {
   Archive,
   ArchiveRestore,
-  Bot,
   CircleDashed,
   Command,
   File,
@@ -61,7 +60,6 @@ const ICON: Record<MentionKind | PinItem['kind'], LucideIcon> = {
   folder: Folder,
   result: FileText,
   run: History,
-  role: Bot,
   thread: MessagesSquare,
   github_number: CircleDashed,
 };
@@ -90,7 +88,7 @@ interface RetryRow {
   id: 'retry';
   message: string;
 }
-const SOURCES: MentionSource[] = ['files', 'results', 'roles'];
+const SOURCES: MentionSource[] = ['files', 'results'];
 
 export function ComposerInput({
   value,

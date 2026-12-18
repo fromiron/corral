@@ -1,5 +1,5 @@
-import { definitionHash, emptyProjection, InMemoryRunStore } from '@corral/core';
-import { linearCorral } from '@corral/testkit';
+import { emptyProjection, InMemoryRunStore } from '@corral/core';
+import { runSnapshot } from '@corral/testkit';
 import { describe, expect, it } from 'vitest';
 import { applyCommand } from '../workbench/runResult.ts';
 import { DemoWorkspace } from './workspace.ts';
@@ -8,23 +8,12 @@ const cancellation = { aborted: false, onCancel: () => () => {} };
 
 function workspace() {
   const store = new InMemoryRunStore();
-  const definition = linearCorral(['writer']);
   const projection = { ...emptyProjection('run_1'), status: 'running' as const };
   store.insertRun({
     runId: 'run_1',
     sessionId: 'session_1',
     projection,
-    snapshot: {
-      definition,
-      definitionHash: definitionHash(definition),
-      criteriaVersionId: 'crit_1',
-      source: null,
-      mode: 'mock',
-      models: {},
-      permissionMode: 'auto',
-      permissionModeSource: 'builtin',
-      startedAt: '2026-01-01T00:00:00.000Z',
-    },
+    snapshot: runSnapshot({ criteriaVersionId: 'crit_1', startedAt: '2026-01-01T00:00:00.000Z' }),
   });
   const demo = new DemoWorkspace(store);
   demo.bind('default', 'demo://example-repo');

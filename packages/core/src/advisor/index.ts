@@ -35,7 +35,6 @@ export {
   type AdvisorAction,
   type AdvisorPhase,
   type AdvisorSchedule,
-  type AdvisorSlot,
   type AdvisorStep,
   advisorSchedule,
   advisorsSettled,
@@ -45,5 +44,4 @@ export {
   onModelFinished,
   onReviewEnded,
 } from './service.ts';
-export { advisorRoleIds } from './tools.ts';
 export { type UnreadAdvice, unreadAdvice } from './unread.ts';

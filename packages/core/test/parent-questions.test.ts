@@ -5,60 +5,10 @@ import type {
   ParentQuestionMessage,
   ToolOutcome,
 } from '@corral/contracts';
-import {
-  FakeClock,
-  Gate,
-  linearCorral,
-  ScriptedAgentAdapter,
-  SequentialIdFactory,
-} from '@corral/testkit';
+import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { describe, expect, it } from 'vitest';
 import { Coordinator, InProcessTransport, waitForProjection } from '../src/index.ts';
-
-function definition() {
-  const value = linearCorral(['parent']);
-  value.roles[0]!.allowedCollaborationTools.push(
-    'spawn_subagents',
-    'await_tasks',
-    'reply',
-    'read_artifact',
-  );
-  value.roles.push({
-    ...value.roles[0]!,
-    id: 'child_role',
-    name: 'Child',
-    allowedCollaborationTools: ['ask', 'submit_result'],
-  });
-  value.nodes.push({
-    id: 'child',
-    type: 'agent',
-    label: 'Child',
-    roleId: 'child_role',
-    invocation: 'callable',
-    inputBindings: [],
-    outputName: 'text',
-  });
-  value.capabilityLinks.push({
-    id: 'delegate_child',
-    kind: 'delegate',
-    sourceNodeId: 'parent',
-    targetNodeId: 'child',
-    parentQuestions: true,
-  });
-  value.limits = { ...value.limits, maxModelConcurrency: 1, maxSpawns: 2 };
-  return value;
-}
-
-async function finish(host: AgentHost, text: string) {
-  const written = await host.invokeTool({ name: 'write_artifact', args: { text } });
-  if (!written.ok) throw new Error(written.error.message);
-  const submitted = await host.invokeTool({
-    name: 'submit_result',
-    args: { artifactVersionIds: [written.result.artifactVersionId] },
-  });
-  if (!submitted.ok) throw new Error(submitted.error.message);
-  return { outcome: 'succeeded' as const };
-}
+import { finishReply as finish, investigationRequest } from './request-fixtures.ts';
 
 function questions(result: ToolOutcome) {
   if (!result.ok) throw new Error(result.error.message);
@@ -68,6 +18,7 @@ function questions(result: ToolOutcome) {
 async function setup(
   script: (input: AgentStartInput, host: AgentHost) => Promise<AgentSettlement>,
   maxSpawns = 2,
+  mode: 'mock' | 'live' = 'mock',
 ) {
   const clock = new FakeClock();
   const started: AgentStartInput[] = [];
@@ -75,6 +26,12 @@ async function setup(
     clock,
     timers: clock,
     ids: new SequentialIdFactory(),
+    models: {
+      resolve: (profile) => ({
+        ok: true,
+        snapshot: { profile, provider: 'fixture', modelId: 'fixture', auth: 'api_key' },
+      }),
+    },
     agents: new ScriptedAgentAdapter({
       turns: 1,
       script: (input, host) => {
@@ -84,14 +41,10 @@ async function setup(
     }),
   });
   const transport = new InProcessTransport(coordinator);
-  const planned = definition();
+  const planned = investigationRequest({ mode });
   planned.limits.maxSpawns = maxSpawns;
-  const begun = await transport.startRun({
-    schemaVersion: '0.1',
-    commandId: 'parent_question_start',
-    mode: 'mock',
-    definition: planned,
-  });
+  planned.limits.maxModelConcurrency = 1;
+  const begun = await transport.startRun(planned);
   if (!begun.runId) throw new Error(JSON.stringify(begun.receipt.error));
   return { clock, started, coordinator, transport, runId: begun.runId };
 }
@@ -103,11 +56,10 @@ describe('existing parent questions (ABS-11)', () => {
       const interrupted = new Gate();
       const resumeParent = new Gate();
       const state = await setup(async (input, host) => {
-        if (input.nodeId === 'child') {
+        if (input.purpose === 'inspect') {
           const answer = await host.invokeTool({
             name: 'ask',
             args: {
-              targetNodeId: 'parent',
               body: `item ${input.item?.index}, attempt ${input.attemptNo}`,
             },
           });
@@ -118,10 +70,7 @@ describe('existing parent questions (ABS-11)', () => {
           name: 'spawn_subagents',
           args: {
             mode: 'items',
-            tasks: [
-              { targetNodeId: 'child', brief: 'first item' },
-              { targetNodeId: 'child', brief: 'reserved second item' },
-            ],
+            tasks: [{ brief: 'first item' }, { brief: 'reserved second item' }],
           },
         });
         if (!batch.ok) throw new Error(batch.error.message);
@@ -146,7 +95,7 @@ describe('existing parent questions (ABS-11)', () => {
         return finish(host, 'first item stopped');
       }, maxSpawns);
       await interrupted.wait();
-      const child = state.started.find((input) => input.nodeId === 'child')!;
+      const child = state.started.find((input) => input.purpose === 'inspect')!;
       await state.transport.sendCommand({
         schemaVersion: '0.1',
         runId: state.runId,
@@ -167,7 +116,9 @@ describe('existing parent questions (ABS-11)', () => {
         ['failed', 'succeeded', 'cancelled'].includes(p.status),
       );
       expect(
-        state.started.filter((i) => i.nodeId === 'child').map((i) => [i.item?.index, i.attemptNo]),
+        state.started
+          .filter((i) => i.purpose === 'inspect')
+          .map((i) => [i.item?.index, i.attemptNo]),
       ).toEqual([[1, 1]]);
       expect(state.coordinator.getReceipt(state.runId, 'cancel_reserved_item')).toMatchObject({
         status: 'applied',
@@ -175,72 +126,95 @@ describe('existing parent questions (ABS-11)', () => {
       });
     },
   );
-  it('active parent receives both scoped questions and reads referenced child drafts', async () => {
+  it('a parent sees both scoped questions and reads each answer after the child finishes', async () => {
     const resumeParent = new Gate();
     const observed: ParentQuestionMessage[] = [];
-    const state = await setup(async (input, host) => {
-      if (input.nodeId === 'child') {
-        const other = await host.invokeTool({
-          name: 'ask',
-          args: { targetNodeId: 'child', body: 'Not my parent' },
-        });
-        expect(other.ok).toBe(false);
-        const draft = await host.invokeTool({
-          name: 'write_artifact',
-          args: { text: `private draft ${input.executionId}` },
-        });
-        if (!draft.ok) throw new Error(draft.error.message);
-        const answer = await host.invokeTool({
-          name: 'ask',
+    const state = await setup(
+      async (input, host) => {
+        if (input.purpose === 'inspect') {
+          const other = await host.invokeTool({
+            name: 'ask',
+            args: { body: 'Not my parent', targetExecutionId: input.executionId },
+          });
+          expect(other).toMatchObject({ ok: false, error: { code: 'SCHEMA_INVALID' } });
+          const unauthorized = await host.invokeTool({
+            name: 'ask',
+            args: { body: 'Read unrelated work', artifactRefs: ['other_execution'] },
+          });
+          expect(unauthorized).toMatchObject({ ok: false, error: { code: 'CAPABILITY_DENIED' } });
+          const answer = await host.invokeTool({
+            name: 'ask',
+            args: {
+              body: `Review these findings ${input.executionId}`,
+            },
+          });
+          if (!answer.ok || answer.result.outcome !== 'answered') throw new Error('no answer');
+          return finish(host, `used answer ${answer.result.body}`);
+        }
+        const spawned = await host.invokeTool({
+          name: 'spawn_subagents',
           args: {
-            targetNodeId: 'parent',
-            body: 'Review this draft',
-            artifactRefs: [draft.result.artifactVersionId],
+            tasks: [{ brief: 'first' }, { brief: 'second' }],
           },
         });
-        if (!answer.ok || answer.result.outcome !== 'answered') throw new Error('no answer');
-        return finish(host, `used answer ${answer.result.body}`);
-      }
-      const spawned = await host.invokeTool({
-        name: 'spawn_subagents',
-        args: {
-          tasks: [
-            { targetNodeId: 'child', brief: 'first' },
-            { targetNodeId: 'child', brief: 'second' },
+        if (!spawned.ok) throw new Error(spawned.error.message);
+        await resumeParent.wait();
+        const permit = await host.prepareModelRequest();
+        observed.push(...(permit.parentQuestions ?? []));
+        await host.observe({
+          kind: 'model_completed',
+          modelCallId: permit.modelCallId,
+          text: 'I will answer both children.',
+          usage: { inputTokens: 10, outputTokens: 10 },
+        });
+        const protectedState = JSON.parse(host.protectedContext!().text);
+        expect(protectedState.questions).toHaveLength(2);
+        for (const question of observed) {
+          expect(question.artifactRefs).toEqual([]);
+          const reply = await host.invokeTool({
+            name: 'reply',
+            args: {
+              questionId: question.questionId,
+              body: 'Reviewed',
+              evidenceRefs: question.artifactRefs,
+            },
+          });
+          expect(reply.ok).toBe(true);
+        }
+        const result = await host.invokeTool({
+          name: 'await_tasks',
+          args: { taskIds: spawned.result.taskIds },
+        });
+        if (!result.ok) throw new Error(result.error.message);
+        const versions = (result.result.tasks as { artifactVersionIds: string[] }[]).flatMap(
+          (task) => task.artifactVersionIds,
+        );
+        expect(new Set(versions).size).toBe(2);
+        for (const artifactVersionId of versions) {
+          expect(
+            await host.invokeTool({ name: 'read_artifact', args: { artifactVersionId } }),
+          ).toMatchObject({ ok: true, result: { text: 'used answer Reviewed' } });
+        }
+        const context = host.protectedContext!();
+        return finish(host, 'both answered', {
+          purpose: 'turn',
+          runtime: 'pi-core',
+          contextHash: context.hash,
+          contextBytes: context.text.length,
+          directiveIds: [],
+          sections: [
+            {
+              name: 'corral_state',
+              source: 'corral',
+              hash: context.hash,
+              bytes: context.text.length,
+            },
           ],
-        },
-      });
-      if (!spawned.ok) throw new Error(spawned.error.message);
-      await resumeParent.wait();
-      const permit = await host.prepareModelRequest();
-      observed.push(...(permit.parentQuestions ?? []));
-      await host.observe({
-        kind: 'model_completed',
-        modelCallId: permit.modelCallId,
-        text: 'I will answer both children.',
-        usage: { inputTokens: 10, outputTokens: 10 },
-      });
-      const protectedState = JSON.parse(host.protectedContext!().text);
-      expect(protectedState.questions).toHaveLength(2);
-      for (const question of observed) {
-        const read = await host.invokeTool({
-          name: 'read_artifact',
-          args: { artifactVersionId: question.artifactRefs[0] },
         });
-        expect(read.ok).toBe(true);
-        const reply = await host.invokeTool({
-          name: 'reply',
-          args: {
-            questionId: question.questionId,
-            body: 'Reviewed',
-            evidenceRefs: question.artifactRefs,
-          },
-        });
-        expect(reply.ok).toBe(true);
-      }
-      await host.invokeTool({ name: 'await_tasks', args: { taskIds: spawned.result.taskIds } });
-      return finish(host, 'both answered');
-    });
+      },
+      2,
+      'live',
+    );
     await waitForProjection(
       state.transport,
       state.runId,
@@ -259,17 +233,14 @@ describe('existing parent questions (ABS-11)', () => {
   it('run cancellation closes every question and leaves no waiting execution', async () => {
     const releaseParent = new Gate();
     const state = await setup(async (input, host) => {
-      if (input.nodeId === 'child') {
-        await host.invokeTool({ name: 'ask', args: { targetNodeId: 'parent', body: 'Pending' } });
+      if (input.purpose === 'inspect') {
+        await host.invokeTool({ name: 'ask', args: { body: 'Pending' } });
         return { outcome: 'cancelled' };
       }
       await host.invokeTool({
         name: 'spawn_subagents',
         args: {
-          tasks: [
-            { targetNodeId: 'child', brief: 'first' },
-            { targetNodeId: 'child', brief: 'second' },
-          ],
+          tasks: [{ brief: 'first' }, { brief: 'second' }],
         },
       });
       await releaseParent.wait();
@@ -303,17 +274,17 @@ describe('existing parent questions (ABS-11)', () => {
     let originalQuestion = '';
     let staleReply: ToolOutcome | undefined;
     const state = await setup(async (input, host) => {
-      if (input.nodeId === 'child') {
+      if (input.purpose === 'inspect') {
         const answer = await host.invokeTool({
           name: 'ask',
-          args: { targetNodeId: 'parent', body: `attempt ${input.attemptNo}` },
+          args: { body: `attempt ${input.attemptNo}` },
         });
         if (!answer.ok || answer.result.outcome !== 'answered') return { outcome: 'cancelled' };
         return finish(host, `completed attempt ${input.attemptNo}`);
       }
       const spawned = await host.invokeTool({
         name: 'spawn_subagents',
-        args: { tasks: [{ targetNodeId: 'child', brief: 'work' }] },
+        args: { tasks: [{ brief: 'work' }] },
       });
       if (!spawned.ok) throw new Error(spawned.error.message);
       const first = await host.invokeTool({
@@ -340,7 +311,7 @@ describe('existing parent questions (ABS-11)', () => {
       return finish(host, 'parent remained the same');
     });
     await interrupted.wait();
-    const child = state.started.find((s) => s.nodeId === 'child')!;
+    const child = state.started.find((s) => s.purpose === 'inspect')!;
     await state.transport.sendCommand({
       schemaVersion: '0.1',
       commandId: 'cancel_child',
@@ -363,24 +334,26 @@ describe('existing parent questions (ABS-11)', () => {
     expect(final.status, JSON.stringify(final.executions)).toBe('succeeded');
     expect(staleReply?.ok).toBe(false);
     expect(final.questions[originalQuestion]?.status).toBe('cancelled');
-    expect(state.started.filter((s) => s.nodeId === 'parent')).toHaveLength(1);
-    expect(state.started.filter((s) => s.nodeId === 'child').map((s) => s.attemptNo)).toEqual([1]);
+    expect(state.started.filter((s) => s.purpose === 'main')).toHaveLength(1);
+    expect(state.started.filter((s) => s.purpose === 'inspect').map((s) => s.attemptNo)).toEqual([
+      1,
+    ]);
   });
 
   it('a child ending with a pending question closes it before draining tools', async () => {
     const crash = new Gate();
     const state = await setup(async (input, host) => {
-      if (input.nodeId === 'child') {
+      if (input.purpose === 'inspect') {
         void host.invokeTool({
           name: 'ask',
-          args: { targetNodeId: 'parent', body: 'Before crash' },
+          args: { body: 'Before crash' },
         });
         await crash.wait();
         return { outcome: 'failed', error: 'worker exited' };
       }
       const spawned = await host.invokeTool({
         name: 'spawn_subagents',
-        args: { tasks: [{ targetNodeId: 'child', brief: 'work' }] },
+        args: { tasks: [{ brief: 'work' }] },
       });
       if (!spawned.ok) throw new Error(spawned.error.message);
       const pending = await host.invokeTool({
@@ -409,10 +382,10 @@ describe('existing parent questions (ABS-11)', () => {
     const answers: unknown[] = [];
     const parentReplies: ToolOutcome[] = [];
     const state = await setup(async (input, host) => {
-      if (input.nodeId === 'child') {
+      if (input.purpose === 'inspect') {
         const answer = await host.invokeTool({
           name: 'ask',
-          args: { targetNodeId: 'parent', body: `Which option for ${input.item?.index ?? 1}?` },
+          args: { body: `Which option for ${input.item?.index ?? 1}?` },
         });
         if (!answer.ok) throw new Error(answer.error.message);
         answers.push(answer.result);
@@ -423,7 +396,6 @@ describe('existing parent questions (ABS-11)', () => {
         args: {
           ...(items ? { mode: 'items' } : {}),
           tasks: Array.from({ length: items ? 2 : 1 }, (_, i) => ({
-            targetNodeId: 'child',
             brief: `item ${i + 1}`,
           })),
         },
@@ -433,17 +405,18 @@ describe('existing parent questions (ABS-11)', () => {
       if (items) {
         const stealsCapacity = await host.invokeTool({
           name: 'spawn_subagents',
-          args: { tasks: [{ targetNodeId: 'child', brief: 'extra' }] },
+          args: { tasks: [{ brief: 'extra' }] },
         });
         expect(stealsCapacity.ok).toBe(false);
-        const draft = await host.invokeTool({
-          name: 'write_artifact',
-          args: { text: 'premature parent result' },
-        });
-        if (!draft.ok) throw new Error(draft.error.message);
+        expect(
+          await host.invokeTool({
+            name: 'write_artifact',
+            args: { text: 'premature parent result' },
+          }),
+        ).toMatchObject({ ok: false });
         const premature = await host.invokeTool({
           name: 'submit_result',
-          args: { artifactVersionIds: [draft.result.artifactVersionId] },
+          args: { artifactVersionIds: ['unpublished'] },
         });
         expect(premature.ok).toBe(false);
       }
@@ -484,7 +457,7 @@ describe('existing parent questions (ABS-11)', () => {
     expect(answers).toHaveLength(items ? 2 : 1);
     expect(answers.every((a) => (a as { outcome: string }).outcome === 'answered')).toBe(true);
     expect(parentReplies.every((reply) => reply.ok && reply.result.terminal === false)).toBe(true);
-    expect(state.started.filter((s) => s.nodeId === 'parent')).toHaveLength(1);
+    expect(state.started.filter((s) => s.purpose === 'main')).toHaveLength(1);
     expect(state.started).toHaveLength(items ? 3 : 2);
     expect(
       Object.values(final.questions).every(
@@ -500,10 +473,10 @@ describe('existing parent questions (ABS-11)', () => {
     let late: ToolOutcome | undefined;
     let childResult: Record<string, unknown> | undefined;
     const state = await setup(async (input, host) => {
-      if (input.nodeId === 'child') {
+      if (input.purpose === 'inspect') {
         const result = await host.invokeTool({
           name: 'ask',
-          args: { targetNodeId: 'parent', body: 'Need input' },
+          args: { body: 'Need input' },
         });
         if (!result.ok) throw new Error(result.error.message);
         childResult = result.result;
@@ -511,7 +484,7 @@ describe('existing parent questions (ABS-11)', () => {
       }
       const spawned = await host.invokeTool({
         name: 'spawn_subagents',
-        args: { tasks: [{ targetNodeId: 'child', brief: 'work' }] },
+        args: { tasks: [{ brief: 'work' }] },
       });
       if (!spawned.ok) throw new Error(spawned.error.message);
       const awaiting = await host.invokeTool({
@@ -527,7 +500,7 @@ describe('existing parent questions (ABS-11)', () => {
     });
     await parentReady.wait();
     expect(questionId).not.toBe('');
-    state.clock.advance(definition().limits.questionTimeoutMs);
+    state.clock.advance(investigationRequest().limits.questionTimeoutMs);
     releaseParent.open();
     const final = await waitForProjection(state.transport, state.runId, (p) =>
       ['succeeded', 'failed'].includes(p.status),

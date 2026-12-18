@@ -12,7 +12,7 @@ const PREFIX: Record<IdKind, string> = {
   artifact: 'art',
   artifact_version: 'artv',
   criteria_version: 'crit',
-  iteration: 'iter',
+  request: 'request',
   effect: 'eff',
   question: 'q',
   approval: 'appr',

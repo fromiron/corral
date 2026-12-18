@@ -1,146 +1,107 @@
-import { type RunStatus, TERMINAL_RUN_STATUSES } from '@corral/contracts';
-import type { RunSummary, StoredRun } from './store/run-store.ts';
+import {
+  type PlaybookRef,
+  TERMINAL_RUN_STATUSES,
+  TERMINAL_WORK_PHASES,
+  type WorkRequest,
+} from '@corral/contracts';
+import type { StoredRun } from './store/run-store.ts';
+import { usageTotals } from './usage.ts';
 
-/** How many finished live runs of one revision the stats count, newest first. */
 export const RUN_STATS_LIMIT = 20;
 
 export interface RunStatsRun {
+  requestId: string;
   runId: string;
-  status: RunStatus;
+  rounds: number;
+  status: WorkRequest['phase'];
   startedAt: string;
   endedAt: string | null;
+  outputTokens: number | null;
+  partial: boolean;
 }
 
-/** What one step did in one counted run. */
-export interface NodeRunFacts {
-  runId: string;
-  executions: number;
-  failures: number;
-  /** Executions that were another attempt of the same task. */
-  retries: number;
-  /** Reported output tokens of the step's model calls; unreported calls add nothing. */
-  outputTokens: number;
-  /** Loop rounds started; 0 for other steps. */
-  rounds: number;
-  /** Whether the Loop's last round ended at its round cap. */
-  capReached: boolean;
-  /** Times each port of a decision was selected. */
-  branches: Record<string, number>;
-}
-
-export interface NodeRunStats {
-  /** Counted runs in which the step did anything, newest first. */
-  perRun: NodeRunFacts[];
-}
-
-/**
- * Recent finished live runs of one saved revision, step by step. No live state, no bodies:
- * ids, statuses, times and counts only.
- */
 export interface RunStats {
-  corralId: string;
-  definitionRevision: number;
-  /** The counted runs, newest first. */
+  ref: PlaybookRef;
   runs: RunStatsRun[];
-  /** Reported output tokens of every counted run, for each step's share. */
-  totalOutputTokens: number;
-  /** Only steps that did anything in a counted run. */
-  nodes: Record<string, NodeRunStats>;
+  totalOutputTokens: number | null;
+  partial: boolean;
 }
 
-const facts = (runId: string): NodeRunFacts => ({
-  runId,
-  executions: 0,
-  failures: 0,
-  retries: 0,
-  outputTokens: 0,
-  rounds: 0,
-  capReached: false,
-  branches: {},
-});
-
-/** Reads one counted run into per-step facts. */
-function factsOf(run: StoredRun): { byNode: Map<string, NodeRunFacts>; outputTokens: number } {
-  const { projection } = run;
-  const byNode = new Map<string, NodeRunFacts>();
-  const of = (nodeId: string) => {
-    let entry = byNode.get(nodeId);
-    if (!entry) {
-      entry = facts(run.runId);
-      byNode.set(nodeId, entry);
-    }
-    return entry;
-  };
-  let outputTokens = 0;
-  for (const executionId of projection.executionOrder) {
-    const execution = projection.executions[executionId];
-    if (!execution) continue;
-    const entry = of(execution.nodeId);
-    entry.executions += 1;
-    if (execution.status === 'failed') entry.failures += 1;
-    if (execution.attemptNo > 1) entry.retries += 1;
-    for (const modelCallId of execution.modelCallIds) {
-      const tokens = projection.modelCalls[modelCallId]?.usage?.outputTokens ?? 0;
-      entry.outputTokens += tokens;
-      outputTokens += tokens;
-    }
-  }
-  for (const [loopNodeId, iterationIds] of Object.entries(projection.loopIterations)) {
-    if (iterationIds.length === 0) continue;
-    const entry = of(loopNodeId);
-    entry.rounds = iterationIds.length;
-    const last = iterationIds.at(-1);
-    entry.capReached = last !== undefined && projection.iterations[last]?.outcome === 'cap_reached';
-  }
-  for (const selected of Object.values(projection.workflowBranches ?? {})) {
-    const entry = of(selected.nodeId);
-    entry.branches[selected.selectedPort] = (entry.branches[selected.selectedPort] ?? 0) + 1;
-  }
-  return { byNode, outputTokens };
-}
-
-/**
- * Aggregates the latest finished live runs started from one saved revision. `summaries` may be
- * in any order; only runs of the team that have ended are loaded, newest first, until `limit`
- * of them came from that revision in live mode.
- */
 export function runStats(
-  target: { corralId: string; definitionRevision: number },
-  summaries: readonly RunSummary[],
+  ref: PlaybookRef,
+  requests: readonly WorkRequest[],
   load: (runId: string) => StoredRun | null,
   limit = RUN_STATS_LIMIT,
 ): RunStats {
-  const candidates = summaries
-    .filter(
-      (summary) =>
-        summary.corralId === target.corralId && TERMINAL_RUN_STATUSES.has(summary.status),
-    )
-    .sort((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0));
-  const stats: RunStats = { ...target, runs: [], totalOutputTokens: 0, nodes: {} };
-  for (const summary of candidates) {
-    if (stats.runs.length >= limit) break;
-    const run = load(summary.runId);
-    if (!run) continue;
-    const source = run.snapshot.source;
+  const stats: RunStats = {
+    ref: { scope: ref.scope, id: ref.id, hash: ref.hash },
+    runs: [],
+    totalOutputTokens: null,
+    partial: false,
+  };
+  if (ref.scope === 'draft') return stats;
+  const seen = new Set<string>();
+  const matches = (tag: PlaybookRef | undefined) =>
+    tag?.scope === ref.scope && tag.id === ref.id && tag.hash === ref.hash;
+  const candidates = requests
+    .flatMap((request) => {
+      if (
+        !TERMINAL_WORK_PHASES.has(request.phase) ||
+        request.options.mode !== 'live' ||
+        !matches(request.playbook) ||
+        seen.has(request.requestId)
+      )
+        return [];
+      const first = load(request.runIds[0] ?? '');
+      if (!first) return [];
+      seen.add(request.requestId);
+      return [{ request, first }];
+    })
+    .sort((a, b) => b.first.snapshot.startedAt.localeCompare(a.first.snapshot.startedAt));
+  for (const { request, first } of candidates) {
+    if (stats.runs.length >= Math.min(limit, RUN_STATS_LIMIT)) break;
+    const rounds = request.runIds.map((id, index) => (index === 0 ? first : load(id)));
+    const last = rounds.at(-1);
     if (
-      run.snapshot.mode !== 'live' ||
-      source?.corralId !== target.corralId ||
-      source.definitionRevision !== target.definitionRevision ||
-      !TERMINAL_RUN_STATUSES.has(run.projection.status)
+      !last ||
+      last.runId !== request.currentRunId ||
+      rounds.some(
+        (run, index) =>
+          !run ||
+          run.snapshot.requestId !== request.requestId ||
+          run.snapshot.round !== index + 1 ||
+          run.snapshot.mode !== 'live' ||
+          !matches(run.snapshot.playbook) ||
+          !TERMINAL_RUN_STATUSES.has(run.projection.status),
+      )
     )
       continue;
-    stats.runs.push({
-      runId: run.runId,
-      status: run.projection.status,
-      startedAt: run.snapshot.startedAt,
-      endedAt: run.projection.endedAt,
-    });
-    const { byNode, outputTokens } = factsOf(run);
-    stats.totalOutputTokens += outputTokens;
-    for (const [nodeId, entry] of byNode) {
-      stats.nodes[nodeId] ??= { perRun: [] };
-      stats.nodes[nodeId].perRun.push(entry);
+    let outputTokens: number | null = null;
+    let partial = false;
+    for (const run of rounds) {
+      if (!run) continue;
+      const usage = usageTotals(run.projection);
+      if (usage.unknown || usage.inFlight) partial = true;
+      const observed =
+        Object.values(run.projection.modelCalls).some((c) => c.usage?.outputTokens != null) ||
+        Object.values(run.projection.usage).some(
+          (record) => record.kind !== 'image' && record.outputTokens !== null,
+        );
+      if (observed) outputTokens = (outputTokens ?? 0) + usage.outputTokens;
     }
+    stats.runs.push({
+      requestId: request.requestId,
+      runId: last.runId,
+      rounds: rounds.length,
+      status: request.phase,
+      startedAt: first.snapshot.startedAt,
+      endedAt: last.projection.endedAt,
+      outputTokens,
+      partial,
+    });
+    if (outputTokens !== null)
+      stats.totalOutputTokens = (stats.totalOutputTokens ?? 0) + outputTokens;
+    stats.partial ||= partial;
   }
   return stats;
 }

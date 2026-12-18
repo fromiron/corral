@@ -1,5 +1,5 @@
 import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
-import { agentName, type RunSessionStore } from '@corral/react';
+import { type RunSessionStore, useAgentName } from '@corral/react';
 import {
   AccordionContent,
   AccordionItem,
@@ -14,10 +14,10 @@ import { useStore } from 'zustand';
 import { useServices } from '../services.tsx';
 import { useSettingsNavigation } from './navigation.ts';
 import { ProfileContextDetails } from './ProfileContextDetails.tsx';
-import { useSkillLabel } from './RoleSkills.tsx';
 import { RunChanges } from './RunChanges.tsx';
 import { RecoveryRunLink } from './RunRecoveryRecord.tsx';
 import { RuntimeRecovery } from './RuntimeRecovery.tsx';
+import { useSkillLabel } from './useSkillLabel.ts';
 
 /**
  * Run info's environment, context, connections and changes, as rows of Run info's one kit
@@ -36,7 +36,6 @@ export function RunStatusCards({
   const t = useTranslations('RunStatus');
   const noInformation = useTranslations('Usage')('noInformation');
   const branchText = useTranslations('MessageBranch');
-  const advisorWord = useTranslations('Advice')('advisor');
   const { mode, workspaces } = useServices();
   const skillLabel = useSkillLabel();
   const state = useStore(session);
@@ -55,13 +54,11 @@ export function RunStatusCards({
       current = false;
     };
   }, [sessionId, workspaces]);
-  const { projection, events, definition } = state;
+  const { projection, events, snapshot } = state;
+  const nameOf = useAgentName(snapshot);
   if (!projection) return null;
   const selected = executionId ?? projection.executionOrder.at(-1);
   const execution = selected ? projection.executions[selected] : null;
-  const node = definition?.nodes.find((item) => item.id === execution?.nodeId);
-  const role =
-    node?.type === 'agent' ? definition?.roles.find((item) => item.id === node.roleId) : null;
   const request = events
     .filter(
       (event) =>
@@ -72,8 +69,8 @@ export function RunStatusCards({
   const record = request?.type === 'model.request_recorded' ? request.payload : null;
   const model = record
     ? projection.modelProfiles[projection.modelCalls[record.modelCallId]?.profile ?? '']
-    : role
-      ? projection.modelProfiles[role.modelProfile]
+    : execution?.modelProfile
+      ? projection.modelProfiles[execution.modelProfile]
       : null;
   const harnesses = events.find((event) => event.type === 'run.started')?.payload.harnesses;
   const lineage = events.find((event) => event.type === 'run.started')?.payload;
@@ -113,9 +110,7 @@ export function RunStatusCards({
         <AccordionContent>
           <div className="space-y-1 text-caption text-muted-foreground">
             <p>{t(mode === 'browser' ? 'browser' : 'local')}</p>
-            <p>
-              {t(definition?.input.taskScope === 'review_only' ? 'readOnly' : 'rolePermissions')}
-            </p>
+            <p>{t(snapshot?.input.taskScope === 'review_only' ? 'readOnly' : 'permissions')}</p>
             <p>
               {t(
                 Object.values(projection.modelProfiles).some(
@@ -149,9 +144,7 @@ export function RunStatusCards({
         <AccordionContent>
           <div className="space-y-2 text-caption">
             <p>
-              {node && execution
-                ? agentName(definition, execution.nodeId, advisorWord)
-                : (selected ?? noInformation)}{' '}
+              {execution ? nameOf(execution.purpose, execution.name) : (selected ?? noInformation)}{' '}
               · {t('lastRequest')}
             </p>
             <p>
@@ -164,7 +157,8 @@ export function RunStatusCards({
               runtime={
                 projection.mode === 'mock'
                   ? 'mock'
-                  : (record?.runtime ?? (role?.harness ? 'pi-sdk' : 'pi-core'))
+                  : (record?.runtime ??
+                    (execution && harnesses?.[execution.purpose] ? 'pi-sdk' : 'pi-core'))
               }
             />
             <p className="text-muted-foreground">{t('estimateNote')}</p>

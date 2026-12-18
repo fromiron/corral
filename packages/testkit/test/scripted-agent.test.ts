@@ -16,23 +16,21 @@ const input: AgentStartInput = {
   runId: 'run_0001',
   executionId: 'exec_0001',
   taskId: 'task_0001',
-  nodeId: 'writer',
+  purpose: 'main',
   attemptNo: 1,
   modelProfile: 'model-a',
   mode: 'mock',
   model: { profile: 'model-a', provider: null, modelId: null, auth: 'mock' },
   depth: 0,
-  round: null,
+  round: 1,
   criteriaVersionId: 'crit_0001',
-  assignment: { kind: 'scheduled' },
-  capabilities: { delegateTo: [], askTo: [] },
-  role: {
-    id: 'writer_role',
+  assignment: { kind: 'main' },
+  agent: {
     name: 'Writer',
     prompt: 'Write.',
     modelProfile: 'model-a',
-    allowedWorkTools: ['write_artifact'],
-    allowedCollaborationTools: ['submit_result'],
+    allowedWorkTools: [],
+    allowedCollaborationTools: [],
     outputContract: 'text',
   },
   inputs: [{ name: 'notes', kind: 'task_output', artifactVersionId: 'artv_0001', text: 'Notes.' }],
@@ -69,9 +67,6 @@ class RecordingHost implements AgentHost {
     if (proposal.name === this.denyTool) {
       return { ok: false, toolCallId: 'tc_1', error: { code: 'CAPABILITY_DENIED', message: 'no' } };
     }
-    if (proposal.name === 'write_artifact') {
-      return { ok: true, toolCallId: 'tc_1', result: { artifactVersionId: 'artv_0009' } };
-    }
     return { ok: true, toolCallId: 'tc_2', result: {} };
   }
 
@@ -96,10 +91,13 @@ class RecordingHost implements AgentHost {
 }
 
 describe('ScriptedAgentAdapter', () => {
-  it('runs each turn through the host, then writes and submits the final text', async () => {
+  it('runs each turn through the host, then identifies the final reply without publishing it', async () => {
     const host = new RecordingHost();
     const handle = await new ScriptedAgentAdapter({ turns: 2 }).start(input, host);
-    await expect(handle.waitForSettlement()).resolves.toEqual({ outcome: 'succeeded' });
+    await expect(handle.waitForSettlement()).resolves.toEqual({
+      outcome: 'succeeded',
+      finalTextModelCallId: 'call_0002',
+    });
     expect(host.calls).toEqual([
       'prepare',
       'dispatch:call_0001',
@@ -113,8 +111,6 @@ describe('ScriptedAgentAdapter', () => {
       'stream:1',
       'stream:2',
       'observe',
-      'tool:write_artifact',
-      'tool:submit_result',
     ]);
   });
 
@@ -155,6 +151,7 @@ describe('ScriptedAgentAdapter', () => {
     await expect(simulation.waitForSettlement()).resolves.toEqual({
       outcome: 'succeeded',
       simulated: true,
+      finalTextModelCallId: 'call_0001',
     });
     const standIn = await new ScriptedAgentAdapter({ turns: 1 }).start(input, new RecordingHost());
     await expect(standIn.waitForSettlement()).resolves.not.toHaveProperty('simulated');
@@ -162,8 +159,15 @@ describe('ScriptedAgentAdapter', () => {
 
   it('settles as failed when the host refuses a tool', async () => {
     const host = new RecordingHost();
-    host.denyTool = 'write_artifact';
-    const handle = await new ScriptedAgentAdapter({ turns: 1 }).start(input, host);
+    host.denyTool = 'spawn_subagents';
+    const handle = await new ScriptedAgentAdapter({ turns: 1 }).start(
+      {
+        ...input,
+        canDelegate: true,
+        agent: { ...input.agent, allowedCollaborationTools: ['spawn_subagents'] },
+      },
+      host,
+    );
     const settlement = await handle.waitForSettlement();
     expect(settlement.outcome).toBe('failed');
     expect(settlement.error).toContain('CAPABILITY_DENIED');
@@ -175,8 +179,10 @@ describe('ScriptedAgentAdapter', () => {
     const handle = await new ScriptedAgentAdapter({ turns: 1 }).start(
       {
         ...input,
-        capabilities: { delegateTo: [], askTo: [{ nodeId: 'respond', label: 'Outrider' }] },
-        role: { ...input.role, allowedCollaborationTools: ['ask', 'submit_result'] },
+        canAskParent: true,
+        purpose: 'inspect',
+        assignment: { kind: 'delegated', brief: 'Find the source', parentExecutionId: 'exec_0002' },
+        agent: { ...input.agent, allowedCollaborationTools: ['ask'] },
       },
       host,
     );
@@ -192,13 +198,14 @@ describe('ScriptedAgentAdapter', () => {
     const seen: (readonly string[])[] = [];
     const responder: AgentStartInput = {
       ...input,
+      purpose: 'reply',
       assignment: {
         kind: 'question',
         questionId: 'q_0001',
         body: 'Which source?',
         askerExecutionId: 'exec_0002',
       },
-      role: { ...input.role, allowedCollaborationTools: ['reply'] },
+      agent: { ...input.agent, allowedCollaborationTools: ['reply'] },
     };
     const handle = await new ScriptedAgentAdapter({
       turns: 1,
@@ -217,13 +224,14 @@ describe('ScriptedAgentAdapter', () => {
     const host = new RecordingHost();
     const responder: AgentStartInput = {
       ...input,
+      purpose: 'reply',
       assignment: {
         kind: 'question',
         questionId: 'q_0001',
         body: 'Which source?',
         askerExecutionId: 'exec_0002',
       },
-      role: { ...input.role, allowedCollaborationTools: ['reply'] },
+      agent: { ...input.agent, allowedCollaborationTools: ['reply'] },
     };
     const handle = await new ScriptedAgentAdapter({ turns: 1, reply: () => 'Answer.' }).start(
       responder,
@@ -246,7 +254,11 @@ it('demo replies avoid internal input dumps and produce adoptable, explicitly si
   expect(ordinary).not.toContain('brief@run_input');
   expect(ordinary).not.toContain('Private request');
   const minutes = JSON.parse(
-    simulatedReply(1, { ...input, role: { ...input.role, id: 'participant', name: 'Secretary' } }),
+    simulatedReply(1, {
+      ...input,
+      meeting: { sessionId: 'session_1', roundId: 'round_1', participantId: 'secretary' },
+      agent: { ...input.agent, name: 'Secretary' },
+    }),
   );
   const { MeetingMinutesDocument } = await import('@corral/contracts');
   expect(MeetingMinutesDocument.safeParse(minutes).success).toBe(true);

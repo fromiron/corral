@@ -73,7 +73,7 @@ beforeEach(() => {
     inputArtifactVersionIds: [],
     bodyAvailable: false,
   };
-  projection.output = { nodeId: 'output', artifactVersionIds: ['primary'] };
+  projection.output = { artifactVersionIds: ['primary'] };
   fixture.store = sessionStore({
     runId: 'run_chat',
     projection,
@@ -206,7 +206,8 @@ it('a failed turn says so once, with its readable cause and the next action', as
       executions: {
         exec: {
           executionId: 'exec',
-          nodeId: 'lead',
+          purpose: 'main',
+          name: 'lead',
           taskId: 'task_exec',
           status: 'failed',
           modelCallIds: [],
@@ -234,7 +235,7 @@ it('a failed turn says so once, with its readable cause and the next action', as
   expect(notice?.querySelector('button')?.textContent).toBe('Retry request');
   expect(container.querySelectorAll('button')).toHaveLength(1);
   expect((container.textContent ?? '').match(/Failed/g)).toHaveLength(1);
-  expect(container.querySelector('[data-testid="team-activity"]')).toBeNull();
+  expect(container.querySelector('[data-testid="agent-activity"]')).toBeNull();
   // It made nothing, so its tail counts no results.
   expect(container.querySelector('[data-chat-part="tail"]')?.textContent).toBe('');
 });

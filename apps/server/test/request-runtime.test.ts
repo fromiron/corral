@@ -1,13 +1,14 @@
 import { once } from 'node:events';
 import { ModelAttempt } from '@corral/contracts';
 import {
+  buildRunRequest,
   Coordinator,
   InProcessTransport,
   SPEC_HARD_CAPS,
   usageTotals,
   waitForProjection,
 } from '@corral/core';
-import { FakeClock, linearCorral, SequentialIdFactory } from '@corral/testkit';
+import { FakeClock, SequentialIdFactory } from '@corral/testkit';
 import {
   createAssistantMessageEventStream,
   createFauxCore,
@@ -443,14 +444,15 @@ it('a cancelled execution retains its physical slot and late usage reconciles th
     acquire: (signal) => coordinator.acquireAuxiliaryModelSlot(signal),
     adopt: (intent) => coordinator.adoptModelSlot(intent),
   });
-  const definition = linearCorral(['writer']);
-  definition.limits.maxModelConcurrency = 1;
-  const started = coordinator.startRun({
+  const request = buildRunRequest({
     schemaVersion: '0.1',
     commandId: 'start_late_usage',
-    definition,
     mode: 'mock',
+    brief: 'Report usage.',
+    choice: { modelProfile: 'model-a' },
   });
+  request.limits.maxModelConcurrency = 1;
+  const started = coordinator.startRun(request);
   expect(started.runId, JSON.stringify(started.receipt)).not.toBeNull();
   const transport = new InProcessTransport(coordinator);
   await expect

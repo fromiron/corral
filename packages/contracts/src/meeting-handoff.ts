@@ -1,19 +1,19 @@
 import { z } from 'zod';
-import { AutoModelChoice, AutoRoute } from './auto-team.ts';
-import { PermissionMode } from './harness.ts';
+import { HarnessBindingRef, PermissionMode } from './harness.ts';
 import { Identifier } from './ids.ts';
 import { MeetingAnswerReference } from './meeting.ts';
+import { ModelChoice } from './model-choice.ts';
 import { PlanExecutionOptions } from './plan-options.ts';
+import { PlaybookSelection } from './playbook.ts';
 import { SESSION_TITLE_MAX } from './session-continuity.ts';
 
-export const MeetingHandoffExecution = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('corral'), corralId: Identifier }),
-  z.strictObject({
-    kind: z.literal('auto'),
-    choice: AutoModelChoice,
-    advisor: z.strictObject({ modelProfile: Identifier }).optional(),
-  }),
-]);
+export const MeetingHandoffExecution = z.strictObject({
+  choice: ModelChoice,
+  advisor: ModelChoice.pick({ modelProfile: true }).optional(),
+  playbook: PlaybookSelection.optional(),
+  harness: HarnessBindingRef.optional(),
+  reviewer: ModelChoice.optional(),
+});
 export type MeetingHandoffExecution = z.infer<typeof MeetingHandoffExecution>;
 
 const Lineage = {
@@ -37,6 +37,7 @@ const Lineage = {
 export const MeetingHandoffOrigin = z.strictObject({
   ...Lineage,
   sourceSessionId: Identifier,
+  targetSessionId: Identifier,
   commandId: Identifier,
   decisionVersionId: Identifier,
 });
@@ -79,9 +80,7 @@ export const MeetingHandoffReceipt = z.strictObject({
   action: z.enum(['draft', 'start']),
   execution: MeetingHandoffExecution,
   planOptions: PlanExecutionOptions.optional(),
-  autoRoute: AutoRoute.nullable().optional(),
-  /** The exact saved Corral revision selected for this request, never the session default. */
-  definitionRevision: z.int().min(1).nullable(),
+  requestId: Identifier.optional(),
   permissionMode: PermissionMode.optional(),
   mode: z.enum(['mock', 'live']),
   brief: z.string().min(1).max(20000),

@@ -1,10 +1,11 @@
 import {
-  AutoModelChoice,
   type CompareLaunchResult,
   ContentHash,
   canonicalJson,
   Identifier,
+  ModelChoice,
   type PermissionMode,
+  type PlaybookSelection,
   type RunReference,
 } from '@corral/contracts';
 import { sha256Hex } from '@corral/core';
@@ -38,13 +39,10 @@ import { newCommandId } from './send.ts';
 
 const pendingFields = { commandId: Identifier, digest: ContentHash };
 const PendingComparisons = z.array(
-  z.union([
-    z.strictObject({ ...pendingFields, modelProfiles: z.array(Identifier).min(2) }),
-    z.strictObject({ ...pendingFields, choices: z.array(AutoModelChoice).min(2) }),
-  ]),
+  z.strictObject({ ...pendingFields, choices: z.array(ModelChoice).min(2) }),
 );
 type PendingComparison = z.infer<typeof PendingComparisons>[number];
-type ComparisonSelection = { modelProfiles: string[] } | { choices: AutoModelChoice[] };
+type ComparisonSelection = { choices: ModelChoice[] };
 
 function readPendingComparisons(key: string | undefined): PendingComparison[] {
   const stored = key ? window.localStorage.getItem(key) : null;
@@ -56,26 +54,17 @@ const modelKey = (choice: ProfileInfo) =>
     ? canonicalJson([choice.provider, choice.modelId])
     : choice.profileId;
 
-const choiceId = ({ modelProfile, externalAgent }: AutoModelChoice) =>
+const choiceId = ({ modelProfile, externalAgent }: ModelChoice) =>
   externalAgent
     ? externalModelOptionId(externalAgent.agentId, externalAgent.config?.model.value)
     : modelProfile;
-
-const selectionOf = (choices: AutoModelChoice[]): ComparisonSelection =>
-  choices.some(({ reasoning, externalAgent }) => reasoning || externalAgent)
-    ? { choices }
-    : { modelProfiles: choices.map(({ modelProfile }) => modelProfile) };
-
-const choicesFrom = (selection: ComparisonSelection): AutoModelChoice[] =>
-  'choices' in selection
-    ? selection.choices
-    : selection.modelProfiles.map((modelProfile) => ({ modelProfile }));
 
 export function CompareLaunch({
   sessionId,
   prompt,
   references,
   unresolved,
+  playbook,
   profiles,
   preferred,
   permissionMode,
@@ -85,6 +74,7 @@ export function CompareLaunch({
   prompt: string;
   references: RunReference[];
   unresolved: boolean;
+  playbook?: PlaybookSelection | undefined;
   profiles: ProfileInfo[] | null;
   preferred: string;
   permissionMode: PermissionMode | undefined;
@@ -113,33 +103,33 @@ export function CompareLaunch({
   const selectable = new Set(choices.map(({ id }) => id));
   const [openField, setOpenField] = useState<number | null>(null);
   const [open, setOpen] = useState(false);
-  const [selected, setSelected] = useState<AutoModelChoice[]>([]);
+  const [selected, setSelected] = useState<ModelChoice[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<{ key: string; result: CompareLaunchResult } | null>(null);
   const sending = useRef(false);
   const recoveryKey = workspaceId
-    ? `corral:compare-recovery:v1:${encodeURIComponent(workspaceId)}:${encodeURIComponent(sessionId)}`
+    ? `corral:compare-recovery:v2:${encodeURIComponent(workspaceId)}:${encodeURIComponent(sessionId)}`
     : undefined;
-  const sendable = references.filter((reference) => reference.kind !== 'role');
   const requestFor = (selection: ComparisonSelection) => ({
     prompt,
     ...selection,
     mode: 'live' as const,
     ...(permissionMode ? { permissionMode } : {}),
-    ...(sendable.length ? { references: sendable } : {}),
+    ...(references.length ? { references } : {}),
+    ...(playbook ? { playbook } : {}),
   });
   const digestFor = (selection: ComparisonSelection) =>
     sha256Hex(canonicalJson(requestFor(selection)));
   let pending: PendingComparison | undefined;
   try {
     pending = readPendingComparisons(recoveryKey).findLast(
-      (record) => digestFor(selectionOf(choicesFrom(record))) === record.digest,
+      (record) => digestFor({ choices: record.choices }) === record.digest,
     );
   } catch {
     pending = undefined;
   }
-  const selection = selectionOf(selected);
+  const selection = { choices: selected };
   const key = digestFor(selection);
   const result = receipt?.key === key ? receipt.result : null;
   const unstarted = result?.sides.filter((side) => !side.runId).length;
@@ -152,14 +142,11 @@ export function CompareLaunch({
       : incompleteEntry
         ? t(allStarted ? 'launchRetryEntries' : 'launchRetryIncomplete')
         : t('launchRetryUnstarted', { count: unstarted ?? 0 });
-  const problem =
-    sendable.length < references.length
-      ? t('launchRoleReference')
-      : unresolved
-        ? t('launchUnresolved')
-        : prompt.length > 20_000
-          ? t('launchPromptLimit')
-          : null;
+  const problem = unresolved
+    ? t('launchUnresolved')
+    : prompt.length > 20_000
+      ? t('launchPromptLimit')
+      : null;
   const ready =
     !problem &&
     (pending?.digest === key ||
@@ -220,7 +207,7 @@ export function CompareLaunch({
         if (next && !selected.length)
           setSelected(
             pending
-              ? choicesFrom(pending)
+              ? pending.choices
               : fallback
                 ? [fallback.choice, second?.choice ?? fallback.choice]
                 : [],

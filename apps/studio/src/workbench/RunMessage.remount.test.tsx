@@ -91,10 +91,24 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+function primary() {
+  return {
+    executionId: 'lead',
+    taskId: 'task_lead',
+    attemptNo: 1,
+    purpose: 'main',
+    name: 'Assistant',
+    status: 'succeeded',
+    parentExecutionId: null,
+    modelCallIds: [],
+  } as unknown as RunProjection['executions'][string];
+}
+
 function finished(bodyAvailable: boolean): RunProjection {
   const value = emptyProjection('run');
   value.status = 'failed';
   value.executionOrder = ['lead'];
+  value.executions.lead = primary();
   value.artifacts.result = {
     artifactVersionId: 'result',
     artifactId: 'answer',
@@ -113,7 +127,7 @@ function finished(bodyAvailable: boolean): RunProjection {
     inputArtifactVersionIds: [],
     bodyAvailable,
   } as RunProjection['artifacts'][string];
-  value.output = { nodeId: 'output', artifactVersionIds: ['result'] };
+  value.output = { artifactVersionIds: ['result'] };
   return value;
 }
 
@@ -122,6 +136,7 @@ function recordedWords(): RunProjection {
   const value = emptyProjection('run');
   value.status = 'failed';
   value.executionOrder = ['lead'];
+  value.executions.lead = primary();
   value.modelCalls.recorded = {
     modelCallId: 'recorded',
     executionId: 'lead',
@@ -136,6 +151,7 @@ function interruptedWords(): RunProjection {
   const value = emptyProjection('run');
   value.status = 'cancelled';
   value.executionOrder = ['lead'];
+  value.executions.lead = primary();
   value.modelCalls.partial = {
     modelCallId: 'partial',
     executionId: 'lead',
@@ -149,7 +165,7 @@ const TURN = { runId: 'run', artifactVersionId: 'result', answer: BODY };
 const view = (projection: RunProjection, more: Record<string, unknown> = {}) => ({
   runId: 'run',
   projection,
-  definition: null,
+  snapshot: null,
   events: [],
   streams: {},
   artifactTexts: {},
@@ -312,6 +328,7 @@ function cutThenEnded(): RunProjection {
   const value = emptyProjection('run');
   value.status = 'succeeded';
   value.executionOrder = ['lead'];
+  value.executions.lead = primary();
   value.modelCalls.cut = {
     modelCallId: 'cut',
     executionId: 'lead',
@@ -385,6 +402,7 @@ it('a row that left while its run worked is read again, never drawn as still wor
   const running = emptyProjection('run');
   running.status = 'running';
   running.executionOrder = ['lead'];
+  running.executions.lead = primary();
   const first = await mount({ live: true });
   await act(async () => fixture.live?.setState({ runId: 'run', projection: running }));
   expect(first.container.querySelector('[data-presence-label="run:run"]')?.textContent).toBe(

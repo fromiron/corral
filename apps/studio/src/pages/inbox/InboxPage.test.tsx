@@ -118,7 +118,8 @@ const runSummary = (runId: string, sessionId: string, startedAt: string): RunSum
   runId,
   sessionId,
   projectId: 'alpha',
-  corralId: 'team',
+  requestId: runId,
+  round: 1,
   status: 'awaiting_user',
   startedAt,
 });
@@ -1065,13 +1066,14 @@ function questionBeside(
   const projection = waitingOn(runId, 'approval');
   projection.executions[executionId] = {
     executionId,
-    nodeId: 'writer',
+    purpose: 'main',
+    name: 'writer',
     taskId: `task_${executionId}`,
     attemptNo: 1,
     parentExecutionId: null,
     previousExecutionId: null,
     depth: 0,
-    iterationId: null,
+
     modelProfile: 'model-a',
     configRevision: 0,
     criteriaVersionId: null,

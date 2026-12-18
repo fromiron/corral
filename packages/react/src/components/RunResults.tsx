@@ -174,11 +174,8 @@ function useExecutionLabel(
   number: number | null,
 ): string {
   const t = useTranslations('Results');
-  const nodeId = useRunDisplay(session, (s) =>
-    executionId ? s.projection?.executions[executionId]?.nodeId : undefined,
-  );
-  const name = useStore(session, (s) =>
-    nodeId ? (s.definition?.nodes.find((n) => n.id === nodeId)?.label ?? nodeId) : '',
+  const name = useRunDisplay(session, (s) =>
+    executionId ? s.projection?.executions[executionId]?.name : undefined,
   );
   return [name, number ? t('authorExecution', { number }) : null].filter(Boolean).join(' · ');
 }

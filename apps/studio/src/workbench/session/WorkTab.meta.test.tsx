@@ -122,8 +122,7 @@ afterEach(() => {
 const session = (entries: SessionEntry[]): WorkSession => ({
   sessionId: 'session_meta',
   projectId: 'project',
-  corralId: null,
-  auto: null,
+  choice: null,
   title: 'Session',
   objective: '',
   pinned: false,
@@ -151,7 +150,7 @@ const directive = (directiveId: string, commandId: string, status: DirectiveView
 function record(runId: string, directives: DirectiveView[]) {
   const projection = emptyProjection(runId);
   for (const item of directives) projection.directives[item.directiveId] = item;
-  fixture.records.set(runId, { projection, definition: null });
+  fixture.records.set(runId, { projection });
 }
 
 async function show(
@@ -172,8 +171,6 @@ async function show(
         <IntlProvider locale="en" messages={messages} timeZone="UTC">
           <WorkTab
             session={session(entries)}
-            team={null}
-            corrals={[]}
             runs={[]}
             active={null}
             liveRunId={null}
@@ -395,8 +392,6 @@ it('a request’s run missing from the run list is on its way until two later re
         <IntlProvider locale="en" messages={messages} timeZone="UTC">
           <WorkTab
             session={session([request])}
-            team={null}
-            corrals={[]}
             runs={runs}
             active={null}
             liveRunId={null}
@@ -424,7 +419,8 @@ it('a request’s run missing from the run list is on its way until two later re
     {
       runId: 'run_new',
       status: 'succeeded',
-      corralId: null,
+      requestId: 'request_new',
+      round: 1,
       projectId: 'project',
       sessionId: 'session_meta',
       startedAt: '2026-11-09T00:00:00Z',
@@ -461,7 +457,8 @@ it('draws one attempt group row, a row per model, where a three-model send was m
     runId,
     sessionId,
     status,
-    corralId: 'team',
+    requestId: runId,
+    round: 1,
     projectId: 'project',
     startedAt: '2026-11-09T00:01:00Z',
   });
@@ -541,7 +538,8 @@ it('keeps the ACP side apart from repeats of its fallback Pi profile in the pare
         runId,
         sessionId,
         status: 'running',
-        corralId: 'team',
+        requestId: runId,
+        round: 1,
         projectId: 'project',
         startedAt: start,
       })),

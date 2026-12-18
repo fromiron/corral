@@ -1,5 +1,5 @@
-import type { AdviceSeverity, CorralDefinition } from '@corral/contracts';
-import type { RunProjection } from '@corral/core';
+import type { AdviceSeverity } from '@corral/contracts';
+import type { RunProjection, RunSnapshot } from '@corral/core';
 
 export interface CriteriaVersion {
   criteriaVersionId: string;
@@ -66,7 +66,7 @@ const criteriaPatches = (projection: RunProjection) =>
       ? [
           {
             before: patch.before.criteriaVersionId,
-            active: patch.iterationIds.length + patch.executionIds.length > 0,
+            active: patch.executionIds.length > 0,
             criteriaVersionId,
             criteria: criteria as string[],
           },
@@ -82,12 +82,12 @@ const startCriteriaVersionId = (projection: RunProjection): string | null => {
 
 export function criteriaVersions(
   projection: RunProjection | null,
-  definition: CorralDefinition | null,
+  snapshot: RunSnapshot | null,
 ): Map<string, CriteriaVersion> {
   const versions = new Map<string, CriteriaVersion>();
   if (!projection) return versions;
   const startId = startCriteriaVersionId(projection);
-  if (startId && definition) versions.set(startId, version(startId, definition.input.criteria));
+  if (startId && snapshot) versions.set(startId, version(startId, snapshot.input.criteria));
   for (const patch of criteriaPatches(projection))
     versions.set(patch.criteriaVersionId, version(patch.criteriaVersionId, patch.criteria));
   return versions;
@@ -110,22 +110,19 @@ export function criterionRef(
 
 export function criteriaBoard(
   projection: RunProjection | null,
-  definition: CorralDefinition | null,
+  snapshot: RunSnapshot | null,
   handoff: HandoffCriteria | null,
 ): CriteriaBoard | null {
-  if (!projection || !definition) return null;
-  const versions = criteriaVersions(projection, definition);
+  if (!projection || !snapshot) return null;
+  const versions = criteriaVersions(projection, snapshot);
   const startId = startCriteriaVersionId(projection);
   const running =
     criteriaPatches(projection).findLast((patch) => patch.active)?.criteriaVersionId ?? startId;
   const current = versions.get(running ?? '');
   if (!current) return null;
   const start = versions.get(startId ?? '');
-  const roundOf = (reviewVersionId: string) => {
-    const author = projection.artifacts[reviewVersionId]?.authorExecutionId;
-    const iterationId = author ? projection.executions[author]?.iterationId : null;
-    return iterationId ? (projection.iterations[iterationId]?.no ?? null) : null;
-  };
+  const roundOf = (reviewVersionId: string) =>
+    projection.artifacts[reviewVersionId] ? projection.round : null;
   const lines = current.lines.map((text, index) => ({
     no: index + 1,
     text,
@@ -175,7 +172,6 @@ export function criteriaBoard(
       placed,
     );
   }
-  const roles = new Map(definition.roles.map((role) => [role.id, role]));
   const same =
     handoff?.criteria &&
     start &&
@@ -195,11 +191,7 @@ export function criteriaBoard(
     earlier: reviews.length - inForce.length,
     changed: current.criteriaVersionId !== startId,
     pending: projection.currentCriteriaVersionId !== current.criteriaVersionId,
-    judged: definition.nodes.some(
-      (node) =>
-        (node.type === 'agent' && roles.get(node.roleId)?.outputContract === 'review') ||
-        (node.type === 'loop' && node.reviewRecipe !== undefined),
-    ),
+    judged: snapshot.playbook?.content.independentReview === true,
     decision:
       handoff && same
         ? {

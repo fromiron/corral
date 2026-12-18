@@ -18,7 +18,7 @@ import {
 // The queue pass with fake dependencies: one pass at a time per session, and the conversation
 // run chosen by the screen's rule.
 
-const START = { choice: { modelProfile: 'model-a' }, mode: 'mock' as const, team: 'none' as const };
+const START = { choice: { modelProfile: 'model-a' }, mode: 'mock' as const };
 const entry = (entryId: string, extra: Partial<SessionEntry> = {}): SessionEntry => ({
   entryId,
   intent: 'queue',
@@ -61,8 +61,8 @@ function harness(
   const session: WorkSession = {
     sessionId: 's1',
     projectId: 'default',
-    corralId: null,
-    auto: null,
+    playbook: null,
+    choice: null,
     title: 't',
     objective: '',
     pinned: false,
@@ -126,12 +126,11 @@ function harness(
       starts.push(request);
       if (options.owned && options.owned.request.commandId === request.commandId)
         return canonicalJson(options.owned.request) === canonicalJson(request)
-          ? { ok: true, runId: options.owned.runId, error: null, autoRoute: null }
+          ? { ok: true, runId: options.owned.runId, error: null }
           : {
               ok: true,
               runId: null,
               error: { code: 'IDEMPOTENCY_CONFLICT', message: 'another body' },
-              autoRoute: null,
             };
       if (options.startDelayMs) await new Promise((r) => setTimeout(r, options.startDelayMs));
       if (fail) throw new Error('/home/someone/secret path and body text');
@@ -140,11 +139,10 @@ function harness(
           ok: true,
           runId: null,
           error: { code: 'TARGET_NOT_FOUND', message: 'no such team' },
-          autoRoute: null,
         };
       const runId = `run_new_${starts.length}`;
       runs.push(run(runId, `2026-01-01T00:01:0${starts.length}Z`, 'running'));
-      return { ok: true, runId, error: null, autoRoute: null };
+      return { ok: true, runId, error: null };
     },
     log: (sessionId, code) => logs.push([sessionId, code]),
   });
@@ -340,7 +338,7 @@ it('continues through the ended run that started last, as the screen does', asyn
   await h.queue.onRunEnded('run_a');
   expect(h.starts[0]?.conversation).toEqual({ throughRunId: 'run_b' });
   expect(Object.keys(h.starts[0] ?? {}).sort()).toEqual(
-    ['brief', 'choice', 'commandId', 'conversation', 'mode', 'sessionId', 'team'].sort(),
+    ['brief', 'choice', 'commandId', 'conversation', 'mode', 'sessionId'].sort(),
   );
 });
 
@@ -433,7 +431,6 @@ it('starts a carried entry saved after the run end was already reported', async 
 });
 
 it('a carried entry waits for an open run to end', async () => {
-  // One role of a team ended first; the run is still going.
   const h = harness({ entries: [source()] });
   const open = h.runs.find((item) => item.runId === 'run_b');
   if (open) open.status = 'running';

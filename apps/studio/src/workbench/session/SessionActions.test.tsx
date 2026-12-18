@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { ApiError, RestCorralRepository } from '@corral/client';
-import type { CorralSummary, WorkSession } from '@corral/core';
+import type { WorkSession } from '@corral/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -46,87 +46,18 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-const team: CorralSummary = {
-  corralId: 'team_brief',
-  projectId: 'project',
-  name: 'Research brief',
-  definitionRevision: 3,
-  nodeCount: 2,
-  updatedAt: '2026-11-10T00:00:00.000Z',
-};
 const session = {
   sessionId: 'session',
   projectId: 'project',
   title: 'Brief',
-  corralId: 'team_brief',
+  choice: null,
   revision: 1,
   pinned: false,
   archivedAt: null,
   entries: [],
 } as unknown as WorkSession;
 
-it("leaves the team's name and revision to the session menu, not the top bar", async () => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('matchMedia', () => ({
-    matches: false,
-    addEventListener() {},
-    removeEventListener() {},
-  }));
-  const bar = document.createElement('div');
-  const container = document.createElement('div');
-  document.body.append(bar, container);
-  const root = createRoot(container);
-  cleanup.push(async () => {
-    await act(async () => root.unmount());
-    bar.remove();
-    container.remove();
-  });
-  await act(async () =>
-    root.render(
-      <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <TopbarSlotContext.Provider value={{ actions: bar, crumbs: null }}>
-          <SessionActions
-            session={session}
-            corrals={[team]}
-            team={team}
-            changes={null}
-            panel={undefined}
-            onPanel={vi.fn()}
-            panelToggle={{ pressed: false, onToggle: vi.fn() }}
-            onEditTeam={() => true}
-          />
-        </TopbarSlotContext.Provider>
-      </IntlProvider>,
-    ),
-  );
-  expect(bar.textContent).not.toContain('Research brief');
-  expect(bar.textContent).not.toContain('r3');
-  const menu = bar.querySelector<HTMLElement>(
-    `[aria-label="${messages.Desktop.sessionActions.replace('{title}', 'Brief')}"]`,
-  );
-  expect(menu).not.toBeNull();
-  await act(async () => menu?.click());
-  const line = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((row) =>
-    row.textContent?.startsWith(messages.Sessions.chooseTeam),
-  );
-  expect(line?.textContent).toContain('Research brief · r3');
-});
-
-it('shows the remembered automatic Crew in the header when there is no saved Crew', async () => {
-  localStorage.setItem('corral:team-mode:session', JSON.stringify('auto'));
-  try {
-    const { actionsMenu } = await mountCriteria({ corralId: null });
-    await act(async () => actionsMenu?.click());
-    const choice = menuItems().find((row) =>
-      row.textContent?.startsWith(messages.Sessions.chooseTeam),
-    );
-    expect(choice?.textContent).toContain(messages.Composer.teamAuto);
-  } finally {
-    localStorage.removeItem('corral:team-mode:session');
-  }
-});
-
-it('offers /plan to open the Crew plan tab by name, and marks each pane’s `/` command with an icon', async () => {
+it('marks each pane’s `/` command with an icon', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
@@ -149,26 +80,17 @@ it('offers /plan to open the Crew plan tab by name, and marks each pane’s `/` 
         <TopbarSlotContext.Provider value={{ actions: bar, crumbs: null }}>
           <SessionActions
             session={{ ...session, criteria: [] }}
-            corrals={[team]}
-            team={team}
             changes={null}
             panel={undefined}
             onPanel={onPanel}
             panelToggle={null}
-            onEditTeam={() => true}
           />
         </TopbarSlotContext.Provider>
       </IntlProvider>,
     ),
   );
   const commands = registeredCommands();
-  const plan = commands.find((command) => command.slash === 'plan');
-  expect(plan?.title).toBe(
-    messages.Commands.openPanel.replace('{panel}', messages.PlanPanel.heading),
-  );
-  expect(plan?.keywords).toEqual(expect.arrayContaining(['크루 계획']));
-  await act(async () => plan?.run());
-  expect(onPanel).toHaveBeenLastCalledWith('plan');
+  expect(commands.some((command) => command.slash === 'plan')).toBe(false);
   const panes = commands.filter((command) => command.id.startsWith('panel:') && command.slash);
   expect(panes.length).toBeGreaterThan(1);
   expect(panes.filter((command) => !command.icon)).toEqual([]);
@@ -216,13 +138,10 @@ it('offers each local app a terminal or run serves as a palette command that ope
           <TopbarSlotContext.Provider value={{ actions: bar, crumbs: null }}>
             <SessionActions
               session={{ ...session, criteria: [] }}
-              corrals={[team]}
-              team={team}
               changes={null}
               panel={undefined}
               onPanel={() => {}}
               panelToggle={null}
-              onEditTeam={() => true}
               previews={previews}
             />
           </TopbarSlotContext.Provider>
@@ -276,14 +195,11 @@ it('the changes, the panel and the dock toggles sit in the bar, never in the ses
         <TopbarSlotContext.Provider value={{ actions: bar, crumbs: null }}>
           <SessionActions
             session={session}
-            corrals={[team]}
-            team={team}
             changes={[{ path: 'README.md' } as never]}
             panel={undefined}
             onPanel={onPanel}
             panelToggle={{ pressed: false, onToggle }}
             dockToggle={{ pressed: false, dot: null, onToggle: onDock }}
-            onEditTeam={() => true}
           />
         </TopbarSlotContext.Provider>
       </IntlProvider>,
@@ -358,13 +274,10 @@ async function mountCriteria(change: Partial<WorkSession> = {}) {
           <SessionActions
             session={current}
             liveRunId={liveRunId}
-            corrals={[team]}
-            team={current.corralId ? team : null}
             changes={null}
             panel={undefined}
             onPanel={vi.fn()}
             panelToggle={{ pressed: false, onToggle: vi.fn() }}
-            onEditTeam={() => true}
           />
         </TopbarSlotContext.Provider>
       </IntlProvider>,

@@ -19,7 +19,7 @@ vi.mock('../readRunView.ts', () => ({
   readRunView: async (_transport: unknown, _history: unknown, runId: string) => ({
     runId,
     projection: fixture.archived,
-    definition: null,
+    snapshot: null,
     events: [],
     artifactTexts: {},
   }),
@@ -58,7 +58,8 @@ async function projection(status: RunProjection['status']): Promise<RunProjectio
   value.executionOrder = ['exec_plan'];
   value.executions.exec_plan = {
     executionId: 'exec_plan',
-    nodeId: 'assistant',
+    purpose: 'main',
+    name: 'assistant',
     taskId: 'task_plan',
     status: status === 'running' ? 'active' : 'succeeded',
     attemptNo: 1,
@@ -82,7 +83,7 @@ function runStore(state: Record<string, unknown>) {
   return createStore(() => ({
     runId: null as string | null,
     projection: null as RunProjection | null,
-    definition: null,
+    snapshot: null,
     events: [],
     artifactTexts: {},
     streamError: null,

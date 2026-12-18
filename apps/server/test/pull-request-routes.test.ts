@@ -12,7 +12,7 @@ import {
 } from '@corral/contracts';
 import { InProcessTransport, waitForProjection } from '@corral/core';
 import { openReadOnlyDatabase } from '@corral/storage-sqlite';
-import { linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import { runRequest, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
 import type { GhResult } from '../src/pull-requests/gh.ts';
@@ -334,13 +334,13 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
     kind: 'open',
     evidenceBlock: { state: 'written', headSha: head },
   });
-  const recording = await server.coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'proof_export',
-    mode: 'mock',
-    definition: linearCorral(['writer']),
-    sessionId,
-  });
+  const recording = await server.coordinator.startRun(
+    runRequest({
+      commandId: 'proof_export',
+      mode: 'mock',
+      sessionId,
+    }),
+  );
   assert(recording.runId);
   const captured = await workspaces.proofBrief(sessionId);
   const exported = await workspaces.exportRunArchive(recording.runId);
@@ -354,7 +354,7 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
   const comparisonGroup = await workspaces.compareLaunch(sessionId, {
     commandId: 'compare_for_pr',
     prompt: 'Compare this change without publishing the request.',
-    modelProfiles: ['model-a', 'model-b', 'model-a'],
+    choices: ['model-a', 'model-b', 'model-a'].map((modelProfile) => ({ modelProfile })),
     mode: 'mock',
   });
   const comparisonSide = comparisonGroup.sides[2];
@@ -381,7 +381,7 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
       changes: { kind: 'snapshot', to: comparisonTree },
     }),
   );
-  const db = openReadOnlyDatabase(join(root, 'workspace', '.corral', 'corral.db'));
+  const db = openReadOnlyDatabase(join(root, 'workspace', '.corral-state', 'corral.db'));
   try {
     await vi.waitFor(() =>
       expect(

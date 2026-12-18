@@ -109,7 +109,6 @@ test.describe('ordinary chat entry', () => {
     );
     expect(await stored.json()).toMatchObject({
       projectId: 'default',
-      corralId: null,
       entries: [{ text: 'Check the release notes.', attachments: [{ name: 'notes.txt' }] }],
     });
     await page.reload();
@@ -148,7 +147,7 @@ test.describe('ordinary chat entry', () => {
     expect(corral.errors).toEqual([]);
   });
 
-  test('a fresh project starts a conversation without creating a Crew', async ({
+  test('a fresh project starts a conversation with no pinned playbook', async ({
     page,
     corral,
   }) => {
@@ -158,14 +157,14 @@ test.describe('ordinary chat entry', () => {
       'true',
     );
     await expect(page.getByTestId('step-corral')).toHaveCount(0);
-    await expect(page.getByRole('combobox', { name: 'Crew', exact: true })).toBeHidden();
+    await expect(page.getByTestId('playbook-selection')).toHaveCount(0);
     await expect(page.getByRole('textbox', { name: 'Purpose', exact: true })).toBeHidden();
     await newConversation(page);
     await expect(page).toHaveURL(/\/sessions\/session_/);
     const sessionId = new URL(page.url()).pathname.split('/').at(-1);
     expect(corral.server.coordinator.listRuns()).toHaveLength(0);
     const session = await page.request.get(`${corral.server.url}/api/v1/sessions/${sessionId}`);
-    expect((await session.json()).corralId).toBeNull();
+    expect((await session.json()).playbook ?? null).toBeNull();
 
     corral.fake?.answerWith('Here is your answer.');
     await requestBox(page).fill('Answer my first question.');
@@ -178,8 +177,6 @@ test.describe('ordinary chat entry', () => {
       text: 'Answer my first question.',
       state: 'started',
     });
-    const corrals = await page.request.get(`${corral.server.url}/api/v1/corrals`);
-    expect(await corrals.json()).toEqual([]);
     expect(corral.errors).toEqual([]);
   });
 });
@@ -262,7 +259,7 @@ test('a late first request creation cannot redirect or dispatch after the user s
   expect(corral.errors).toEqual([]);
 });
 
-test('an explicit optional Crew choice and draft survive project navigation', async ({
+test('a playbook can start a separate conversation without consuming a project draft', async ({
   page,
   corral,
 }) => {
@@ -273,43 +270,22 @@ test('an explicit optional Crew choice and draft survive project navigation', as
     .fill('Keep the optional purpose.');
   await page.keyboard.press('Escape');
   await expect(details).toBeHidden();
-  // Templates are in the library; the view survives a reload.
-  await openLibrary(page, 'Templates');
+  await openLibrary(page, 'Playbooks');
   await page.reload();
-  await expect(
-    page
-      .getByRole('tablist', { name: 'Library views' })
-      .getByRole('tab', { name: 'Templates', exact: true }),
-  ).toHaveAttribute('aria-selected', 'true');
-  await page
-    .getByRole('button', { name: 'New conversation with Single agent', exact: true })
-    .click();
-  // The project's new conversation opens with the team chosen and the saved purpose, unstarted.
-  await expect(details.getByRole('combobox', { name: 'Crew', exact: true })).toContainText(
-    'Single agent',
+  await expect(page.getByRole('tab', { name: 'Playbooks' })).toHaveAttribute(
+    'aria-selected',
+    'true',
   );
-  await expect(details.getByRole('textbox', { name: 'Purpose', exact: true })).toHaveValue(
-    'Keep the optional purpose.',
-  );
-  await page.keyboard.press('Escape');
-  // The project's old link to its teams opens the library's teams of that project.
-  await page.goto(`${corral.server.url}/projects/default#corrals`);
-  await expect(page).toHaveURL(/\/library\/teams\?project=default$/);
-  await expect(
-    page.getByRole('tablist', { name: 'Library views' }).getByRole('tab', { name: 'Crews' }),
-  ).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('button', { name: 'Use Fix a bug in a new conversation' }).click();
+  await expect(page.getByTestId('playbook-selection')).toContainText('Fix a bug');
+  await expect(requestBox(page)).toHaveValue('');
   await openProject(page, 'My project');
-  // Saved details are shown before the conversation starts with them.
-  await page.getByRole('button', { name: 'New conversation', exact: true }).click();
-  await expect(details.getByRole('combobox', { name: 'Crew', exact: true })).toContainText(
-    'Single agent',
-  );
+  await openConversationDetails(page);
+  await expect(details.getByLabel('Purpose')).toHaveValue('Keep the optional purpose.');
   await details.getByRole('button', { name: 'Start chat', exact: true }).click();
   await expect(page).toHaveURL(/\/sessions\/session_/);
   await expect(requestBox(page)).toHaveValue('Keep the optional purpose.');
-  const sessionId = new URL(page.url()).pathname.split('/').at(-1);
-  const session = await page.request.get(`${corral.server.url}/api/v1/sessions/${sessionId}`);
-  expect((await session.json()).corralId).toBeTruthy();
+  await expect(page.getByTestId('playbook-selection')).toHaveCount(0);
   expect(corral.server.coordinator.listRuns()).toHaveLength(0);
   expect(corral.errors).toEqual([]);
 });
@@ -332,17 +308,16 @@ test.describe('model readiness guidance', () => {
   });
 });
 
-test('a direct Crew library link still lets the user return to conversations', async ({
+test('a direct playbook library link still lets the user return to conversations', async ({
   page,
   corral,
 }) => {
   await corral.open('/');
-  await page.goto(`${corral.server.url}/projects/default#corrals`);
-  // library.md: the old link replaces itself with the library's teams of that project.
-  await expect(page).toHaveURL(/\/library\/teams\?project=default$/);
-  await expect(
-    page.getByRole('tablist', { name: 'Library views' }).getByRole('tab', { name: 'Crews' }),
-  ).toHaveAttribute('aria-selected', 'true');
+  await page.goto(`${corral.server.url}/library/playbooks?project=default`);
+  await expect(page.getByRole('tab', { name: 'Playbooks' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
   // Back returns to the work screen before it.
   await page.goBack();
   await expect(page).toHaveURL(/\/projects\/default$/);

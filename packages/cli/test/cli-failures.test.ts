@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startCorralServer } from '@corral/server';
 import { openReadOnlyDatabase } from '@corral/storage-sqlite';
-import { linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import { ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type CliIO, runCli } from '../src/index.ts';
 
@@ -24,11 +24,6 @@ function studioFixture(cwd: string) {
   mkdirSync(directory, { recursive: true });
   writeFileSync(join(directory, 'index.html'), '<head></head>');
   return directory;
-}
-function teamFile(cwd: string) {
-  const path = join(cwd, 'team.json');
-  writeFileSync(path, JSON.stringify(linearCorral(['writer'])));
-  return path;
 }
 function holdPort(): Promise<number> {
   const holder = createServer();
@@ -55,7 +50,7 @@ describe('argument failures say what was wrong', () => {
       code: 1,
       output: ['Unknown option --bogus. See corral --help.'],
     });
-    expect(await cli(['run', 'team.json', '--port'], cwd)).toEqual({
+    expect(await cli(['run', '--port'], cwd)).toEqual({
       code: 1,
       output: ['--port needs a value. See corral --help.'],
     });
@@ -76,14 +71,14 @@ describe('argument failures say what was wrong', () => {
 
   it('says which file is missing or not JSON without echoing its path', async () => {
     const cwd = workspace();
-    expect(await cli(['validate', join(cwd, 'missing.json')], cwd)).toEqual({
+    expect(await cli(['eval', join(cwd, 'missing.json'), '--demo'], cwd)).toEqual({
       code: 1,
-      output: ['The Corral file does not exist.'],
+      output: ['Suite: The suite does not exist.'],
     });
     writeFileSync(join(cwd, 'broken.json'), '{');
-    expect(await cli(['validate', join(cwd, 'broken.json')], cwd)).toEqual({
+    expect(await cli(['eval', join(cwd, 'broken.json'), '--demo'], cwd)).toEqual({
       code: 1,
-      output: ['The Corral file is not valid JSON.'],
+      output: ['Suite: The suite is not valid JSON.'],
     });
   });
 
@@ -108,38 +103,29 @@ describe('argument failures say what was wrong', () => {
 describe('the brief is a file with --input and text with --text', () => {
   it('points a missing --input file to --text', async () => {
     const cwd = workspace();
-    expect(await cli(['run', teamFile(cwd), '--input', 'hello', '--demo'], cwd)).toEqual({
+    expect(await cli(['run', '--input', 'hello', '--demo'], cwd)).toEqual({
       code: 1,
       output: ['The --input file does not exist. To pass the brief as text, use --text <brief>.'],
     });
-    expect(
-      await cli(['run', teamFile(cwd), '--input', 'a.txt', '--text', 'hello', '--demo'], cwd),
-    ).toEqual({ code: 1, output: ['Use --input <file> or --text <brief>, not both.'] });
+    expect(await cli(['run', '--input', 'a.txt', '--text', 'hello', '--demo'], cwd)).toEqual({
+      code: 1,
+      output: ['Use --input <file> or --text <brief>, not both.'],
+    });
   });
 
   it('runs with the --text brief as given', async () => {
     const cwd = workspace();
     const { code } = await cli(
-      [
-        'run',
-        teamFile(cwd),
-        '--text',
-        'hello from text',
-        '--demo',
-        '--port',
-        '0',
-        '--static',
-        studioFixture(cwd),
-      ],
+      ['run', '--text', 'hello from text', '--demo', '--port', '0', '--static', studioFixture(cwd)],
       cwd,
     );
     expect(code).toBe(0);
-    const db = openReadOnlyDatabase(join(cwd, '.corral', 'corral.db'));
+    const db = openReadOnlyDatabase(join(cwd, '.corral-state', 'corral.db'));
     try {
       const rows = db.prepare('SELECT snapshot_json FROM runs').all() as {
         snapshot_json: string;
       }[];
-      expect(rows.map((row) => JSON.parse(row.snapshot_json).definition.input.brief)).toEqual([
+      expect(rows.map((row) => JSON.parse(row.snapshot_json).input.brief)).toEqual([
         'hello from text',
       ]);
     } finally {
@@ -153,7 +139,7 @@ describe('ports', () => {
     const cwd = workspace();
     const busy = await holdPort();
     const { code, output } = await cli(
-      ['run', teamFile(cwd), '--demo', '--static', studioFixture(cwd)],
+      ['run', '--text', 'Write a memo.', '--demo', '--static', studioFixture(cwd)],
       cwd,
       { defaultPort: busy },
     );
@@ -166,7 +152,7 @@ describe('ports', () => {
     const cwd = workspace();
     const busy = await holdPort();
     const { code, output } = await cli(
-      ['run', teamFile(cwd), '--demo', '--port', String(busy)],
+      ['run', '--text', 'Write a memo.', '--demo', '--port', String(busy)],
       cwd,
     );
     expect(code).toBe(1);
@@ -179,14 +165,14 @@ describe('ports', () => {
 describe('start-up failures name their cause', () => {
   it('names a damaged config.json', async () => {
     const cwd = workspace();
-    mkdirSync(join(cwd, '.corral'));
-    writeFileSync(join(cwd, '.corral', 'config.json'), '{"schemaVer');
+    mkdirSync(join(cwd, '.corral-state'));
+    writeFileSync(join(cwd, '.corral-state', 'config.json'), '{"schemaVer');
     const { code, output } = await cli(
-      ['run', teamFile(cwd), '--demo', '--port', '0', '--static', studioFixture(cwd)],
+      ['run', '--text', 'Write a memo.', '--demo', '--port', '0', '--static', studioFixture(cwd)],
       cwd,
     );
     expect(code).toBe(1);
-    expect(output).toEqual([expect.stringMatching(/^\.corral\/config\.json cannot be read/)]);
+    expect(output).toEqual([expect.stringMatching(/^\.corral-state\/config\.json cannot be read/)]);
   });
 
   it('says when another server has the workspace open', async () => {
@@ -198,7 +184,7 @@ describe('start-up failures name their cause', () => {
     });
     try {
       const { code, output } = await cli(
-        ['run', teamFile(cwd), '--demo', '--port', '0', '--static', studioFixture(cwd)],
+        ['run', '--text', 'Write a memo.', '--demo', '--port', '0', '--static', studioFixture(cwd)],
         cwd,
       );
       expect(code).toBe(1);
@@ -229,13 +215,12 @@ it('dev says it stopped when it is interrupted', async () => {
 
 it('does not blame the workspace for a file error after start-up', async () => {
   const cwd = workspace();
-  writeFileSync(join(cwd, 'single.corral.json'), JSON.stringify(linearCorral(['writer'])));
   writeFileSync(
     join(cwd, 'suite.json'),
     JSON.stringify({
       schemaVersion: '0.1',
       briefs: [{ id: 'answer', brief: 'Answer briefly.' }],
-      variants: [{ id: 'single', corral: 'single.corral.json' }],
+      variants: [{ id: 'single', choice: { modelProfile: 'model-a' } }],
     }),
   );
   writeFileSync(join(cwd, 'blocker'), 'a file, not a folder');

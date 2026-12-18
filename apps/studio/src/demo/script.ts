@@ -1,7 +1,7 @@
 import type { AgentStartInput, DeliveredDirective, RequestPermit } from '@corral/contracts';
 import { simulatedReply } from '@corral/testkit';
 
-// Simulated replies for the demo team. They are fixed text, marked as simulated, and
+// Simulated replies for the demo. They are fixed text, marked as simulated, and
 // built only from what the runtime handed the execution: its inputs, its assignment, the
 // collaboration results (notes) and the directives delivered to its requests. A directive
 // shows up from the request it was delivered in onward, never before.
@@ -16,25 +16,17 @@ export type DemoReply = (
   notes: readonly string[],
 ) => string;
 
-const TEAM_ROLES = new Set(['researcher', 'helper', 'writer', 'reviewer']);
-const SESSION_PLAN_ROLES = new Set(['worker', 'planner']);
-
 export function createDemoReply(): DemoReply {
   // Directives already delivered to each execution stay in its later requests' context.
   const delivered = new Map<string, DeliveredDirective[]>();
-  return (turn, input, permit, notes) => {
-    if (input.role.id === 'participant') return simulatedReply(turn, input);
+  return (turn, input, permit) => {
+    if (input.meeting) return simulatedReply(turn, input);
     const directives = [...(delivered.get(input.executionId) ?? []), ...permit.directives];
     delivered.set(input.executionId, directives);
     // A responder answers in its one request (ScriptedAgentAdapter); others use DEMO_TURNS.
     const last = input.assignment.kind === 'question' ? 1 : DEMO_TURNS;
-    const header = `> Simulated ${input.role.name} reply, request ${turn} of ${last}. No model was called.`;
-    const body =
-      turn < last
-        ? progress(input)
-        : TEAM_ROLES.has(input.role.id) || input.assignment.kind === 'question'
-          ? final(input, notes)
-          : workerAnswer(input);
+    const header = `> Simulated ${input.agent.name} reply, request ${turn} of ${last}. No model was called.`;
+    const body = turn < last ? progress(input) : final(input);
     return [header, instructions(directives), body].filter(Boolean).join('\n\n');
   };
 }
@@ -64,8 +56,8 @@ const DEMO_PLAN_TITLES = [
 const DEMO_PLAN_STEPS = [0, 1, 2, 3, 4, 5, 6, 7] as const;
 
 export function demoPlansFor(input: AgentStartInput): boolean {
-  if (!SESSION_PLAN_ROLES.has(input.role.id)) return false;
-  if (!input.role.allowedCollaborationTools.includes('update_plan')) return false;
+  if (input.purpose !== 'main') return false;
+  if (!input.agent.allowedCollaborationTools.includes('update_plan')) return false;
   const raw = input.inputs.find((item) => item.name === 'brief')?.text ?? '';
   const at = raw.indexOf(START_FROM);
   const request = (at === -1 ? raw : raw.slice(0, at)).trim();
@@ -121,11 +113,6 @@ function workerAnswer(input: AgentStartInput): string {
   return request || 'No request text was given.';
 }
 
-const brief = (input: AgentStartInput) => workerAnswer(input);
-
-const versionOf = (input: AgentStartInput, name: string) =>
-  input.inputs.find((i) => i.name === name)?.artifactVersionId ?? null;
-
 function progress(input: AgentStartInput): string {
   const read = input.inputs.map((i) =>
     i.artifactVersionId ? `${i.name}@${i.artifactVersionId}` : i.name,
@@ -133,7 +120,7 @@ function progress(input: AgentStartInput): string {
   return `Reading ${read.join(', ') || 'the assignment'} and planning the answer.`;
 }
 
-function final(input: AgentStartInput, notes: readonly string[]): string {
+function final(input: AgentStartInput): string {
   const { assignment } = input;
   if (assignment.kind === 'question') {
     return [
@@ -152,80 +139,5 @@ function final(input: AgentStartInput, notes: readonly string[]): string {
       ].join('\n'),
     ].join('\n\n');
   }
-  switch (input.role.id) {
-    case 'researcher':
-      return researchNotes(input, notes);
-    case 'writer':
-      return draft(input, notes);
-    default:
-      return `Checked ${versionOf(input, 'draft') ?? 'the draft'} against the criteria.`;
-  }
-}
-
-function researchNotes(input: AgentStartInput, notes: readonly string[]): string {
-  const merged = notes.flatMap((n) => (n.startsWith('read ') ? [n.slice('read '.length)] : []));
-  return [
-    '## Research notes',
-    `Brief: ${brief(input)}`,
-    merged.length
-      ? `Two helpers split the work. Their notes (${merged.join(', ')}) are merged below.`
-      : 'No helper notes were available, so these notes cover the brief alone.',
-    [
-      '- Part 1: setup, day-to-day operations and cost.',
-      '- Part 2: concurrent writes, data size and known limits.',
-      '- Cite: the official documentation of each option, and its published limits.',
-    ].join('\n'),
-  ].join('\n\n');
-}
-
-function draft(input: AgentStartInput, notes: readonly string[]): string {
-  const round = input.round ?? 1;
-  const answer = notes.flatMap((n) =>
-    n.startsWith('answer: ') ? [n.slice('answer: '.length)] : [],
-  );
-  const review = versionOf(input, 'review');
-  const sources = [
-    `- Research notes ${versionOf(input, 'notes') ?? ''}`.trimEnd(),
-    ...(round > 1 ? ['- Official documentation of each option, cited for the main claim.'] : []),
-  ];
-  const sections = [
-    `# Draft ${round}`,
-    `**Brief:** ${input.inputs.find((i) => i.name === 'notes') ? briefFromNotes(input) : brief(input)}`,
-    '## Recommendation',
-    'Start with the simpler option while one service writes to the data, and move to the server database when several services need to write at once.',
-    '## Strengths and limits',
-    [
-      '- **Embedded database:** no server to run and a single file to back up. Limit: one writer at a time.',
-      '- **Server database:** many concurrent writers, roles and replication. Limit: a service to operate and upgrade.',
-    ].join('\n'),
-    '## Sources',
-    sources.join('\n'),
-  ];
-  if (answer.length) {
-    sections.push(
-      '## What the Source Responder said',
-      answer.map((a) => `> ${firstLine(a)}`).join('\n'),
-    );
-  }
-  if (review) {
-    sections.push(
-      '## Changes since the last draft',
-      `- Named the source behind the main claim, as review ${review} asked.`,
-    );
-  }
-  return sections.join('\n\n');
-}
-
-function briefFromNotes(input: AgentStartInput): string {
-  const notes = input.inputs.find((i) => i.name === 'notes')?.text ?? '';
-  return /^Brief: (.+)$/m.exec(notes)?.[1] ?? 'see the research notes';
-}
-
-/** The answer's own text, without the simulated-reply header. */
-function firstLine(text: string): string {
-  const lines = text
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line && !line.startsWith('>') && !line.startsWith('**Question:**'));
-  return lines[0] ?? text;
+  return workerAnswer(input);
 }

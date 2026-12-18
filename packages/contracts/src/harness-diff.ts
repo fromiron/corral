@@ -33,13 +33,11 @@ export const ProposalSource = z.discriminatedUnion('kind', [
     reviewVersionId: Identifier,
     criterionId: Identifier,
   }),
-  z.strictObject({ kind: z.literal('fork'), runId: Identifier, roleId: Identifier.optional() }),
 ]);
 export const ProposalTarget = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('worktree'), path: ResourcePath }),
   z.strictObject({ kind: z.literal('shared_config'), path: ResourcePath }),
   z.strictObject({ kind: z.literal('skill'), key: SkillKey }),
-  z.strictObject({ kind: z.literal('crew'), corralId: Identifier, roleId: Identifier }),
 ]);
 export const CreateProposal = z.strictObject({ source: ProposalSource, target: ProposalTarget });
 export type CreateProposal = z.infer<typeof CreateProposal>;

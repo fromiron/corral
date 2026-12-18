@@ -54,7 +54,8 @@ function relativePath(path: string) {
   const parts = path.split('/');
   if (
     parts.some((part) => !part || part === '.' || part === '..' || part.toLowerCase() === '.git') ||
-    parts[0]?.toLowerCase() === '.corral'
+    parts[0]?.toLowerCase() === '.corral' ||
+    parts.some((part) => part.toLowerCase() === '.corral-state')
   )
     invalid('Hashline path must name an ordinary file within the working copy');
   return path;

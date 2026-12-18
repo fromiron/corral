@@ -1,5 +1,5 @@
 export { FakeClock } from './clock.ts';
-export { collaborationCorral, linearCorral } from './fixtures.ts';
+export { agentConfig, runRequest, runSnapshot } from './fixtures.ts';
 export { Gate } from './gate.ts';
 export { SequentialIdFactory } from './ids.ts';
 export {

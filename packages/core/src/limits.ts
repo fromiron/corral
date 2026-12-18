@@ -125,7 +125,7 @@ export function applyProgressEvent(
       if (event.payload.interrupted || state.observedCalls.includes(event.payload.modelCallId))
         return state;
       // An advisor's reply is not the run's work: it never brings the run nearer the pause.
-      if (projection.executions[event.payload.executionId]?.advisor) return state;
+      if (projection.executions[event.payload.executionId]?.purpose === 'advisor') return state;
       return {
         ...state,
         turns: state.turns + 1,

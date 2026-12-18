@@ -35,7 +35,7 @@ async function setup() {
   git('commit', '-qm', 'base');
   const db = openDatabase(':memory:');
   db.prepare(
-    "INSERT INTO work_sessions(id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,entries_json) VALUES('s1','default',NULL,'t','',0,1,'x','x','[]'),('s_direct','default',NULL,'direct','',0,1,'x','x','[]')",
+    "INSERT INTO work_sessions(id,project_id,playbook_json,title,objective,pinned,revision,created_at,updated_at,entries_json) VALUES('s1','default',NULL,'t','',0,1,'x','x','[]'),('s_direct','default',NULL,'direct','',0,1,'x','x','[]')",
   ).run();
   const service = new WorkspaceService({
     db,
@@ -74,6 +74,8 @@ it('searches literal disk text with UTF-16 positions and byte hashes while exclu
   writeFileSync(join(s.path, 'large.txt'), 'A.b' + 'x'.repeat(1024 * 1024));
   mkdirSync(join(s.path, '.corral'));
   writeFileSync(join(s.path, '.corral', 'private.txt'), 'A.b');
+  mkdirSync(join(s.path, '.corral-state'));
+  writeFileSync(join(s.path, '.corral-state', 'config.json'), 'A.b');
   symlinkSync(join(s.path, 'source.ts'), join(s.path, 'link.ts'));
   const before = execFileSync('git', ['status', '--porcelain'], { cwd: s.path }).toString();
   const result = await s.service.searchContents('s1', s.input);
@@ -157,6 +159,8 @@ it('searches only the chosen direct folder with the same exclusions, refusing ch
   writeFileSync(join(s.original, 'ignored.txt'), 'A.b');
   mkdirSync(join(s.original, '.corral'));
   writeFileSync(join(s.original, '.corral', 'hidden.txt'), 'A.b');
+  mkdirSync(join(s.original, '.corral-state'));
+  writeFileSync(join(s.original, '.corral-state', 'config.json'), 'A.b');
   symlinkSync(join(s.path, 'only-copy.txt'), join(s.original, 'outside.txt'));
   expect(s.service.sessionFiles('s_direct')).toEqual({ mode: 'direct' });
   const result = await s.service.searchContents('s_direct', request);

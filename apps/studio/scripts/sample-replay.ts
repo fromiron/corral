@@ -1,9 +1,9 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { CorralDefinition, ProofBriefView, ProofProvenance } from '@corral/contracts';
+import type { ProofBriefView, ProofProvenance } from '@corral/contracts';
 import {
+  builtinPlaybooks,
   Coordinator,
-  draftFromPlan,
   exportRunArchive,
   InMemoryRunStore,
   InProcessTransport,
@@ -11,35 +11,26 @@ import {
   type RunProjection,
   waitForProjection,
 } from '@corral/core';
-import { FakeClock, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
+import { FakeClock, runRequest, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 
-const TEAM = 'sample_retry_budget';
 const SESSION = 'session_sample';
 const BASE = '4b1d8e0c2a6f9b3e5d7c1a0f8e6d4c2b9a7f5e3d';
 const HEAD = '9c2e4a6b8d0f1e3c5a7b9d1f3e5c7a9b2d4f6e8a';
 const RECORDED = '2026-12-01T09:30:00.000Z';
 const finished = (p: RunProjection) => ['succeeded', 'failed', 'cancelled'].includes(p.status);
 
-const { definition } = draftFromPlan(
-  {
-    name: 'Retry budget',
-    pattern: 'write_review',
+const request = runRequest({
+  commandId: 'sample_meeting_handoff',
+  sessionId: SESSION,
+  input: {
     brief: 'Give the HTTP client a retry budget so a failing upstream cannot stall a request.',
     criteria: [
       'Retries stop once the budget for the request is spent.',
       'A 429 response waits for its Retry-After before the next attempt.',
     ],
-    roles: [
-      { slot: 'planner', name: 'Planner', duty: 'Turn the meeting decision into steps.' },
-      { slot: 'writer', name: 'Builder', duty: 'Make the change the steps describe.' },
-      { slot: 'reviewer', name: 'Breaker', duty: 'Try to break the change against the criteria.' },
-    ],
-    reviewRounds: 2,
-    finalApproval: false,
   },
-  TEAM,
-);
-const saved = new Map<string, CorralDefinition>([[`${TEAM}@1`, definition]]);
+  playbook: builtinPlaybooks().find((book) => book.id === 'fix-bug')!,
+});
 const store = new InMemoryRunStore();
 const clock = new FakeClock();
 const coordinator = new Coordinator({
@@ -47,51 +38,25 @@ const coordinator = new Coordinator({
   clock,
   timers: clock,
   ids: new SequentialIdFactory(),
-  corrals: { getDefinition: (id, revision) => saved.get(`${id}@${revision}`) ?? null },
   agents: new ScriptedAgentAdapter({ turns: 1, appendNotes: false }),
 });
 const transport = new InProcessTransport(coordinator);
-const start = {
-  schemaVersion: '0.1' as const,
-  mode: 'mock' as const,
-  corralId: TEAM,
-  definitionRevision: 1,
-  sessionId: SESSION,
-};
-
-const first = coordinator.startRun(
-  { ...start, commandId: 'sample_meeting_handoff' },
-  undefined,
-  undefined,
-  {
-    meetingHandoff: {
-      sourceSessionId: 'meeting_sample',
-      commandId: 'sample_handoff',
-      decisionVersionId: 'decision_retry_budget_v2',
-      criteriaItemMap: [
-        { position: 1, itemId: 'item_budget' },
-        { position: 2, itemId: 'item_retry_after' },
-      ],
-      leftOutCriteria: [{ itemId: 'item_jitter', text: 'Add jitter to every backoff.' }],
-    },
+const first = coordinator.startRun(request, undefined, {
+  meetingHandoff: {
+    sourceSessionId: 'meeting_sample',
+    targetSessionId: SESSION,
+    commandId: 'sample_handoff',
+    decisionVersionId: 'decision_retry_budget_v2',
+    criteriaItemMap: [
+      { position: 1, itemId: 'item_budget' },
+      { position: 2, itemId: 'item_retry_after' },
+    ],
+    leftOutCriteria: [{ itemId: 'item_jitter', text: 'Add jitter to every backoff.' }],
   },
-);
+});
 if (!first.runId) throw new Error(JSON.stringify(first.receipt.error));
-await waitForProjection(transport, first.runId, finished);
-const loop = definition.nodes.find((node) => node.type === 'loop');
-const builder = definition.nodes.find(
-  (node) =>
-    node.type === 'agent' &&
-    definition.roles.find((role) => role.id === node.roleId)?.name === 'Builder',
-);
-if (!loop || !builder) throw new Error('no review loop');
-const fork = await transport.startRun({
-  ...start,
-  commandId: 'sample_fork',
-  forkFrom: { runId: first.runId, nodeId: loop.id },
-} as Parameters<InProcessTransport['startRun']>[0]);
-if (!fork.runId) throw new Error(JSON.stringify(fork.receipt.error));
-const forked = await waitForProjection(transport, fork.runId, finished);
+const run = await waitForProjection(transport, first.runId, finished);
+if (run.status !== 'succeeded') throw new Error(run.statusReason ?? run.status);
 
 const observed = (
   sourceKind: 'verification_report' | 'review_record',
@@ -104,8 +69,8 @@ const observed = (
   sourceId,
   recordedAt: RECORDED,
 });
-const writer =
-  forked.executionOrder.find((id) => forked.executions[id]?.nodeId === builder.id) ?? 'execution';
+const writer = run.executionOrder.find((id) => run.executions[id]?.purpose === 'main');
+if (!writer) throw new Error('Missing execution');
 const proof: ProofBriefView = {
   sessionId: SESSION,
   baseTree: BASE,
@@ -121,7 +86,7 @@ const proof: ProofBriefView = {
         meetingItemId: 'item_budget',
         reviewFindings: [
           {
-            runId: fork.runId,
+            runId: first.runId,
             executionId: writer,
             round: 1,
             text: 'The budget resets on every redirect, so a redirect loop retries forever.',
@@ -225,7 +190,7 @@ const proof: ProofBriefView = {
   ],
 };
 
-const exported = exportRunArchive(store, fork.runId);
+const exported = exportRunArchive(store, first.runId);
 if (exported.visibility !== 'public') throw new Error('expected a public archive');
 const archive = openRunArchive({ ...exported, proofBrief: proof });
 const out = join(import.meta.dirname, '..', 'src', 'demo', 'sample-replay.json');

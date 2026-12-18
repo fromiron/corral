@@ -8,7 +8,6 @@ import { formatClock } from '../lib/agent-format.ts';
 import { useAgentName } from '../run/advisor.ts';
 import { useRunDisplay } from '../run/display.tsx';
 import type { RunSessionStore } from '../run/session.ts';
-import { DefaultPathEvidence } from './DefaultPathLine.tsx';
 import {
   Button,
   Card,
@@ -44,7 +43,6 @@ export function Timeline({
   fill = false,
   headed = true,
   onOpenExecution,
-  onOpenArtifact,
 }: {
   session: RunSessionStore;
   selectedSeq?: number | undefined;
@@ -53,7 +51,6 @@ export function Timeline({
   onViewAt?: (seq: number) => void;
   /** Opens the execution an event belongs to. */
   onOpenExecution?: (executionId: string) => void;
-  onOpenArtifact?: (artifactVersionId: string) => void;
   /** Fill the parent's height (the run workspace) instead of a fixed list height. */
   fill?: boolean;
   /**
@@ -67,20 +64,18 @@ export function Timeline({
   const startedAt = useRunDisplay(session, (s) => s.projection?.startedAt ?? null);
   const events = useRunDisplay(session, (s) => s.events);
   const executionViews = useRunDisplay(session, (s) => s.projection?.executions);
-  const iterations = useRunDisplay(session, (s) => s.projection?.iterations);
+  const round = useRunDisplay(session, (s) => s.projection?.round);
   const directives = useRunDisplay(session, (s) => s.projection?.directives);
-  const shownProjection = useRunDisplay(session, (s) => s.projection);
-  const currentProjection = useStore(session, (s) => s.projection);
   const context = {
     directiveOrigin: (directiveId: string) => directives?.[directiveId]?.origin,
-    advisor: (executionId: string) => executionViews?.[executionId]?.advisor === true,
+    advisor: (executionId: string) => executionViews?.[executionId]?.purpose === 'advisor',
   };
-  const definition = useStore(session, (s) => s.definition);
+  const snapshot = useStore(session, (s) => s.snapshot);
   // A conversation's advisor is called "advisor", in the reader's language.
-  const nodeLabel = useAgentName(definition);
+  const nodeLabel = useAgentName(snapshot);
   const labelOf = (executionId: string | undefined) => {
-    const nodeId = executionId ? executionViews?.[executionId]?.nodeId : undefined;
-    return nodeId ? nodeLabel(nodeId) : (executionId ?? '');
+    const view = executionId ? executionViews?.[executionId] : undefined;
+    return view ? nodeLabel(view.purpose, view.name) : (executionId ?? '');
   };
   const [actor, setActor] = useState<ActorFilter>('all');
   const [kind, setKind] = useState('all');
@@ -98,11 +93,9 @@ export function Timeline({
     const seen = new Map<string, number>();
     return executions.map((id): [string, string] => {
       const view = executionViews?.[id];
-      const round = view?.iterationId ? iterations?.[view.iterationId]?.no : null;
-      const nodeId = view?.nodeId;
       const base = [
-        (nodeId && nodeLabel(nodeId)) || id,
-        round ? t('round', { no: round }) : null,
+        view ? nodeLabel(view.purpose, view.name) : id,
+        round && round > 1 ? t('round', { no: round }) : null,
         view && view.attemptNo > 1 ? t('attempt', { no: view.attemptNo }) : null,
       ]
         .filter(Boolean)
@@ -111,7 +104,7 @@ export function Timeline({
       seen.set(base, count);
       return [id, count > 1 ? `${base} (${count})` : base];
     });
-  }, [executions, executionViews, iterations, nodeLabel, t]);
+  }, [executions, executionViews, round, nodeLabel, t]);
   const origin = useMemo(() => {
     const first = startedAt ?? events[0]?.recordedAt;
     return first ? Date.parse(first) : null;
@@ -399,15 +392,6 @@ export function Timeline({
                   ))}
                 </ul>
               </section>
-            ) : null}
-            {selected.type === 'workflow.default_selected' &&
-            selected.payload.evidenceRefs.length ? (
-              <DefaultPathEvidence
-                refs={selected.payload.evidenceRefs}
-                projection={shownProjection}
-                current={currentProjection}
-                onOpenArtifact={onOpenArtifact}
-              />
             ) : null}
             {selected.executionId ? (
               <section aria-label={t('execution')} className="grid gap-1">

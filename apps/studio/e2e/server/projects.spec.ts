@@ -1,15 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  addAgentAndOutput,
-  chooseTeam,
-  newTeam,
-  openLibraryTeams,
-  openProject,
-  projectTab,
-  savedTeams,
-  startTestRun,
-} from '../workbench.ts';
+import { newConversation, projectTab, requestBox, selectPlaybook } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 for (const locale of ['en', 'ko'] as const) {
@@ -84,7 +75,10 @@ for (const locale of ['en', 'ko'] as const) {
 // Projects against the local server: saved in the
 // workspace database, so they survive reloads, and a run stays where it started.
 
-test('a run stays in the project it started in when its Crew moves', async ({ page, corral }) => {
+test('a playbook run stays in its project after reloading and switching projects', async ({
+  page,
+  corral,
+}) => {
   await corral.open('/projects');
   await expect(page.getByRole('banner').getByTestId('sidebar-connection')).toHaveText('Simulated');
   await expect(page.getByRole('separator', { name: 'Sidebar width' })).toHaveCount(0);
@@ -94,33 +88,23 @@ test('a run stays in the project it started in when its Crew moves', async ({ pa
   await expect(page).toHaveURL(/\/projects\/project_[a-z0-9]+$/);
   const projectPath = new URL(page.url()).pathname;
 
-  // Teams are kept per project in the library (library.md).
-  await openLibraryTeams(page, 'Client A');
-  await newTeam(page);
-  await addAgentAndOutput(page);
-  await startTestRun(page);
-  await expect(page.getByTestId('run-status')).toContainText('Completed', { timeout: 15_000 });
-  await openProject(page, 'Client A');
-  await expect(page).toHaveURL(new RegExp(`${projectPath}$`));
+  await newConversation(page);
+  await selectPlaybook(page, 'Fix a bug');
+  await requestBox(page).fill('Investigate the problem.');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(page.getByTestId('chat-timeline').getByTestId('entry-playbook')).toHaveText(
+    /Fix a bug/,
+  );
+  await page.goto(corral.server.url + projectPath);
   const runs = page.getByRole('region', { name: 'Runs' });
   await projectTab(page, 'Runs');
   await expect(runs.getByRole('listitem')).toHaveCount(1);
 
-  // Move the Corral to the default project: it goes, its finished run stays.
-  await openLibraryTeams(page, 'Client A');
-  const detail = await chooseTeam(page, 'Untitled Crew');
-  await detail.getByRole('button', { name: 'Move to…', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'My project', exact: true }).click();
-  await expect(savedTeams(page)).toHaveCount(0);
-  await expect(page.getByText('No Crews yet', { exact: true })).toBeVisible();
-  await page.goto(`${corral.server.url}${projectPath}`);
   await page.reload();
   await expect(page.getByRole('heading', { level: 1, name: 'Client A' })).toBeVisible();
   await projectTab(page, 'Runs');
   await expect(runs.getByRole('listitem')).toHaveCount(1);
-  await openLibraryTeams(page, 'My project');
-  await expect(savedTeams(page)).toHaveCount(1);
-  await openProject(page, 'My project');
+  await page.goto(corral.server.url + '/projects/default');
   await projectTab(page, 'Runs');
   await expect(page.getByText('No runs yet.')).toBeVisible();
 
@@ -131,6 +115,6 @@ test('a run stays in the project it started in when its Crew moves', async ({ pa
   await expect(page.getByRole('navigation', { name: 'Current location' })).toContainText(
     'Client A',
   );
-  await expect(page.getByRole('banner').getByTestId('sidebar-connection')).toHaveText('Simulated');
+  await expect(page.getByRole('button', { name: /Corral menu · Local · simulated/ })).toBeVisible();
   expect(corral.errors).toEqual([]);
 });

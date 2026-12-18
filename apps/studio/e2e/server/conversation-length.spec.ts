@@ -12,7 +12,7 @@ test('a long conversation restores the request anchor without mounting the whole
   await newConversation(page);
   await expect(page).toHaveURL(/\/sessions\/session_/);
   const sessionId = new URL(page.url()).pathname.split('/').at(-1)!;
-  const db = new DatabaseSync(join(corral.workspace, '.corral', 'corral.db'));
+  const db = new DatabaseSync(join(corral.workspace, '.corral-state', 'corral.db'));
   try {
     const entries = Array.from({ length: 1000 }, (_, i) => ({
       entryId: `entry_fixture${i}`,
@@ -125,7 +125,7 @@ test('sidebar restores the Changes panel and Chats returns from Library without 
     .getByRole('navigation', { name: 'Workspace navigation' })
     .getByRole('link', { name: 'Library' })
     .click();
-  await expect(page).toHaveURL(/\/library\/teams$/);
+  await expect(page).toHaveURL(/\/library\/playbooks$/);
   await expect(page.getByRole('navigation', { name: 'Session tabs' })).toHaveCount(0);
   await page
     .getByRole('navigation', { name: 'Workspace navigation' })

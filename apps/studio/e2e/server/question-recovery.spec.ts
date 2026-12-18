@@ -42,17 +42,16 @@ for (const early of [true, false]) {
     if (early) {
       // Delay the start receipt, not the user. An already running agent may ask before
       // the composer records the message that started it.
-      await page.route(
-        '**/api/v1/runs/auto',
-        async (route) => {
-          const response = await route.fetch();
-          await expect
-            .poll(() => corral.server.coordinator.listRuns()[0]?.status)
-            .toBe('awaiting_user');
-          await route.fulfill({ response });
-        },
-        { times: 1 },
-      );
+      let delayed = false;
+      await page.route('**/api/v1/runs', async (route) => {
+        if (delayed || route.request().method() !== 'POST') return route.continue();
+        delayed = true;
+        const response = await route.fetch();
+        await expect
+          .poll(() => corral.server.coordinator.listRuns()[0]?.status)
+          .toBe('awaiting_user');
+        await route.fulfill({ response });
+      });
     }
     try {
       await requestBox(page).fill('Help me decide a layout option.');

@@ -15,15 +15,15 @@ export function contextCalls(
     if (event.type === 'model.payload_recorded' && event.payload.contextUsage)
       sentUsage.set(event.payload.modelCallId, event.payload.contextUsage);
   const calls: ContextCall[] = [];
-  const roles = new Map(executions.map((execution) => [execution.executionId, execution.roleName]));
-  const nodeModels = new Map<string, ModelProfileSnapshot>();
+  const agents = new Map(executions.map((execution) => [execution.executionId, execution.name]));
+  const purposeModels = new Map<string, ModelProfileSnapshot>();
   const patchModels = new Map<string, ModelProfileSnapshot>();
   const executionModels = new Map<string, ModelProfileSnapshot>();
   for (const event of events) {
-    if (event.type === 'patch.committed' && event.payload.kind === 'node_future') {
+    if (event.type === 'patch.committed' && event.payload.kind === 'execution_future') {
       const { patchId, scope, after } = event.payload;
       const parsed = ModelProfileSnapshot.safeParse(after.modelSnapshot);
-      const inherited = scope.nodeId ? nodeModels.get(scope.nodeId) : undefined;
+      const inherited = scope.purpose ? purposeModels.get(scope.purpose) : undefined;
       const profile = typeof after.modelProfile === 'string' ? after.modelProfile : undefined;
       const model = parsed.success
         ? parsed.data
@@ -34,7 +34,7 @@ export function contextCalls(
             : undefined;
       if (model) {
         patchModels.set(patchId, model);
-        if (scope.nodeId) nodeModels.set(scope.nodeId, model);
+        if (scope.purpose) purposeModels.set(scope.purpose, model);
       }
       continue;
     }
@@ -77,7 +77,7 @@ export function contextCalls(
       providerInput: call.usage?.inputTokens ?? null,
       providerCacheRead: call.usage?.cachedInputTokens ?? null,
       providerOutput: call.usage?.outputTokens ?? null,
-      roleLabel: roles.get(call.executionId),
+      agentLabel: agents.get(call.executionId),
       certainty: call.certainty,
       ...(model && event.payload.purpose === 'turn'
         ? {

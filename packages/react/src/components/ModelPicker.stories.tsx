@@ -1,4 +1,4 @@
-import type { AutoModelChoice } from '@corral/contracts';
+import type { ModelChoice } from '@corral/contracts';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useEffect, useState } from 'react';
 import { expect, fn, waitFor, within } from 'storybook/test';
@@ -53,7 +53,7 @@ const meta = {
     onOpenChange: fn(),
   },
   render: function ControlledPicker(args) {
-    const [value, setValue] = useState<AutoModelChoice>(args.value);
+    const [value, setValue] = useState<ModelChoice>(args.value);
     const [open, setOpen] = useState(args.open);
     return (
       <div className="h-24 w-80 max-w-full overflow-hidden p-3" data-testid="composer-scroll">
@@ -237,7 +237,7 @@ export const LongNameSingleToolbar: Story = {
           leftSlot={
             <>
               <button type="button" className="h-7 px-1.5" data-testid="sibling-chip">
-                Team
+                Worktree
               </button>
               <span className="ml-auto flex min-w-0 items-center gap-1.5">
                 <AutoModelMenu {...args} />

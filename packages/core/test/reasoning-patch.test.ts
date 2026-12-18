@@ -1,11 +1,5 @@
 import type { AgentStartInput, RequestPermit } from '@corral/contracts';
-import {
-  FakeClock,
-  Gate,
-  linearCorral,
-  ScriptedAgentAdapter,
-  SequentialIdFactory,
-} from '@corral/testkit';
+import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { expect, it } from 'vitest';
 import {
   Coordinator,
@@ -15,6 +9,7 @@ import {
   openRunArchive,
   waitForProjection,
 } from '../src/index.ts';
+import { investigationRequest } from './request-fixtures.ts';
 
 it('atomic model/effort patch applies to future executions and survives history replay', async () => {
   const first = new Gate(),
@@ -28,16 +23,36 @@ it('atomic model/effort patch applies to future executions and survives history 
     store,
     agents: new ScriptedAgentAdapter({
       turns: 1,
-      beforeReply: async (_turn, input) => {
+      collaborate: false,
+      script: async (input, host) => {
         inputs.push(input);
-        if (input.nodeId === 'first') {
+        const permit = await host.prepareModelRequest();
+        permits.push(permit);
+        await host.modelRequestDispatched!(permit.modelCallId);
+        if (input.purpose === 'main') {
           first.open();
           await release.wait();
         }
-      },
-      reply: (_turn, _input, permit) => {
-        permits.push(permit);
-        return 'done';
+        await host.observe({
+          kind: 'model_completed',
+          modelCallId: permit.modelCallId,
+          text: 'done',
+          usage: { inputTokens: 1, outputTokens: 1 },
+        });
+        if (input.purpose === 'main') {
+          const spawn = await host.invokeTool({
+            name: 'spawn_subagents',
+            args: { tasks: [{ brief: 'Check the evidence' }] },
+          });
+          if (!spawn.ok) throw new Error(spawn.error.message);
+          const waited = await host.invokeTool({
+            name: 'await_tasks',
+            args: { taskIds: spawn.result.taskIds },
+          });
+          if (!waited.ok) throw new Error(waited.error.message);
+          return null;
+        }
+        return { outcome: 'succeeded', finalTextModelCallId: permit.modelCallId };
       },
     }),
     models: {
@@ -53,27 +68,25 @@ it('atomic model/effort patch applies to future executions and survives history 
       }),
     },
   });
-  const team = linearCorral(['first', 'second']);
-  for (const role of team.roles) role.reasoning = { mode: 'fixed', level: 'low' };
-  const result = coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'start',
-    definition: team,
-    mode: 'live',
-  });
+  const result = coordinator.startRun(
+    investigationRequest({
+      mode: 'live',
+      choice: { modelProfile: 'model-a', reasoning: { mode: 'fixed', level: 'low' } },
+    }),
+  );
   if (!result.runId) throw new Error('start failed');
   await first.wait();
-  for (const [index, nodeId] of ['first', 'second'].entries()) {
+  for (const [index, purpose] of (['main', 'inspect'] as const).entries()) {
     expect(
       coordinator.submit({
         schemaVersion: '0.1',
-        commandId: `patch-${nodeId}`,
+        commandId: `patch-${purpose}`,
         runId: result.runId,
         type: 'patch',
         expectedControlRevision: index,
         payload: {
-          kind: 'node_future',
-          nodeId,
+          kind: 'execution_future',
+          purpose,
           modelProfile: 'model-b',
           reasoning: { mode: 'fixed', level: 'high' },
         },
@@ -88,8 +101,8 @@ it('atomic model/effort patch applies to future executions and survives history 
       type: 'patch',
       expectedControlRevision: 2,
       payload: {
-        kind: 'node_future',
-        nodeId: 'second',
+        kind: 'execution_future',
+        purpose: 'inspect',
         reasoning: { mode: 'fixed', level: 'max' },
       },
     }).error?.message,

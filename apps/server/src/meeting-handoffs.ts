@@ -1,13 +1,9 @@
 import { createHash } from 'node:crypto';
 import {
-  type AutoRoute,
   type Clock,
-  type CorralDefinition,
   type CriteriaMatrixBlock,
   canonicalJson,
-  currentAutoModelChoice,
   Identifier,
-  legacyRoutedChoice,
   type MeetingCriteriaSource,
   type MeetingHandoffOrigin,
   type MeetingHandoffReceipt,
@@ -20,7 +16,6 @@ import {
 } from '@corral/contracts';
 import {
   activeMeetingDecision,
-  compilePlanOptions,
   decisionBrief,
   type MeetingResult,
   meetingDecisionCriteria,
@@ -28,14 +23,14 @@ import {
   planSessionCreate,
   planSessionEntry,
   type SessionResult,
+  selectMeetingCriteria,
 } from '@corral/core';
 import type { Db, SqliteCorralRepository } from '@corral/storage-sqlite';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 
 export interface MeetingHandoffStart {
-  meetingHandoff?: MeetingHandoffOrigin;
-  breakpoints?: string[];
+  meetingHandoff: MeetingHandoffOrigin;
   commandId: string;
   sessionId: string;
   brief: string;
@@ -43,10 +38,8 @@ export interface MeetingHandoffStart {
   mode: 'mock' | 'live';
   permissionMode?: MeetingHandoffRequest['permissionMode'];
   execution: MeetingHandoffRequest['execution'];
-  definition?: CorralDefinition;
-  definitionRevision: number | null;
 }
-type StartResult = { runId: string | null; receipt: Receipt; autoRoute?: AutoRoute | null };
+type StartResult = { runId: string | null; receipt: Receipt; requestId?: string };
 export interface MeetingHandoffDeps {
   registeredScenarioIds?(projectId: string): string[];
   clock: Clock;
@@ -68,20 +61,16 @@ type Stored = {
 };
 
 function readHandoff(json: string): Stored {
-  const stored: Stored = JSON.parse(json);
-  for (const { execution } of [stored.start, stored.receipt]) {
-    if (execution.kind === 'auto') execution.choice = currentAutoModelChoice(execution.choice);
-  }
-  return stored;
+  return JSON.parse(json);
 }
 
 export function meetingCriteriaSource(
   db: Db,
-  target: string,
   origin: MeetingHandoffOrigin | undefined,
   rows: CriteriaMatrixBlock['rows'],
 ): MeetingCriteriaSource | undefined {
   if (!origin || !rows.some((row) => row.meetingItemId)) return;
+  const target = origin.targetSessionId;
   const stored = db
     .prepare<[string, string, string], { payload: string; title: string | null }>(`
      SELECT h.payload_json AS payload,s.title FROM meeting_handoffs h
@@ -114,15 +103,14 @@ export function meetingCriteriaSource(
     items,
   };
 }
-const ULTRA_REMOVED = 'Ultra was removed; send the handoff again with auto or a Corral.';
 
 export class MeetingHandoffError extends Error {
   readonly status: number;
-  readonly conflict?: Extract<ReturnType<typeof compilePlanOptions>, { ok: false }>;
+  readonly conflict?: Extract<ReturnType<typeof selectMeetingCriteria>, { ok: false }>;
   constructor(
     message: string,
     status = 400,
-    conflict?: Extract<ReturnType<typeof compilePlanOptions>, { ok: false }>,
+    conflict?: Extract<ReturnType<typeof selectMeetingCriteria>, { ok: false }>,
   ) {
     super(message);
     this.conflict = conflict;
@@ -152,23 +140,17 @@ export class MeetingHandoffService {
     if (!parsed.success) return Promise.reject(new MeetingHandoffError('Invalid handoff fields.'));
     const request = parsed.data;
     const key = `${sourceSessionId}:${request.commandId}`;
-    const digest = (value: unknown) =>
-      createHash('sha256')
-        .update(canonicalJson({ sourceSessionId, request: value }))
-        .digest('hex');
-    const hashes: [string, ...string[]] = [digest(request)];
-    if (request.execution.kind === 'auto') {
-      const choice = legacyRoutedChoice(request.execution.choice);
-      if (choice) hashes.push(digest({ ...request, execution: { ...request.execution, choice } }));
-    }
+    const hash = createHash('sha256')
+      .update(canonicalJson({ sourceSessionId, request }))
+      .digest('hex');
     const ongoing = this.pending.get(key);
     if (ongoing)
       return ongoing.then((receipt) => {
-        if (!hashes.includes(this.stored(sourceSessionId, request.commandId)?.hash ?? ''))
+        if (hash !== this.stored(sourceSessionId, request.commandId)?.hash)
           throw new MeetingHandoffError('This handoff command already has different content.', 409);
         return receipt;
       });
-    const work = this.sendOnce(sourceSessionId, request, hashes);
+    const work = this.sendOnce(sourceSessionId, request, hash);
     this.pending.set(key, work);
     const clear = () => {
       if (this.pending.get(key) === work) this.pending.delete(key);
@@ -177,15 +159,11 @@ export class MeetingHandoffService {
     return work;
   }
 
-  private async sendOnce(
-    sourceSessionId: string,
-    request: MeetingHandoffRequest,
-    hashes: [string, ...string[]],
-  ) {
+  private async sendOnce(sourceSessionId: string, request: MeetingHandoffRequest, hash: string) {
     let stored = this.stored(sourceSessionId, request.commandId);
-    if (stored && !hashes.includes(stored.hash))
+    if (stored && hash !== stored.hash)
       throw new MeetingHandoffError('This handoff command already has different content.', 409);
-    if (!stored) stored = await this.prepare(sourceSessionId, request, hashes);
+    if (!stored) stored = await this.prepare(sourceSessionId, request, hash);
     stored = this.reconcile(stored);
     if (stored.cancelRequested && stored.receipt.state !== 'cancelled')
       return this.cancel(sourceSessionId, request.commandId);
@@ -244,22 +222,12 @@ export class MeetingHandoffService {
 
   private async dispatch(stored: Stored): Promise<MeetingHandoffReceipt> {
     const { sourceSessionId, commandId, entryId } = stored.receipt;
-    // a handoff saved with the removed Ultra is refused, not started as plain auto.
-    const { execution } = stored.start;
-    if ('qualityPreset' in execution || 'ultra' in execution) {
+    const limit = planCriteriaLimit(stored.start.criteria);
+    if (limit) {
       stored.receipt.state = 'refused';
-      stored.receipt.detail = ULTRA_REMOVED;
+      stored.receipt.detail = limit.code;
       this.save(stored);
-      throw new MeetingHandoffError(ULTRA_REMOVED);
-    }
-    if (execution.kind === 'auto') {
-      const limit = planCriteriaLimit(stored.start.criteria);
-      if (limit) {
-        stored.receipt.state = 'refused';
-        stored.receipt.detail = limit.code;
-        this.save(stored);
-        throw new MeetingHandoffError(limit.code, 400, limit);
-      }
+      throw new MeetingHandoffError(limit.code, 400, limit);
     }
     const source = this.repository.session(sourceSessionId);
     if (
@@ -289,16 +257,7 @@ export class MeetingHandoffService {
     }
     let result: StartResult | null;
     try {
-      result =
-        this.deps.previous(stored.start.commandId) ??
-        (await this.deps.start({
-          ...stored.start,
-          meetingHandoff: stored.start.meetingHandoff ?? {
-            sourceSessionId,
-            commandId,
-            decisionVersionId: stored.receipt.decisionVersionId,
-          },
-        }));
+      result = this.deps.previous(stored.start.commandId) ?? (await this.deps.start(stored.start));
     } catch {
       result = this.deps.previous(stored.start.commandId);
     }
@@ -323,17 +282,13 @@ export class MeetingHandoffService {
   private async prepare(
     sourceSessionId: string,
     request: MeetingHandoffRequest,
-    hashes: [string, ...string[]],
+    hash: string,
   ): Promise<Stored> {
-    const corral =
-      request.execution.kind === 'corral'
-        ? await this.repository.get(request.execution.corralId)
-        : null;
     return this.db
       .transaction(() => {
         const existing = this.stored(sourceSessionId, request.commandId);
         if (existing) {
-          if (!hashes.includes(existing.hash))
+          if (hash !== existing.hash)
             throw new MeetingHandoffError(
               'This handoff command already has different content.',
               409,
@@ -357,20 +312,7 @@ export class MeetingHandoffService {
             .get(source.projectId)
         )
           throw new MeetingHandoffError('The project is archived.', 409);
-        if (
-          request.execution.kind === 'corral' &&
-          (!corral || corral.projectId !== source.projectId)
-        )
-          throw new MeetingHandoffError('Choose a Corral from this project.');
         const options = request.planOptions;
-        if (options && (options.savedCorral?.corralId ?? null) !== (corral?.corralId ?? null))
-          throw new MeetingHandoffError('The plan must pin the selected saved Corral.');
-        const revision = options?.savedCorral?.revision ?? corral?.definitionRevision;
-        const definition = corral
-          ? this.repository.getDefinition(corral.corralId, revision!)
-          : null;
-        if (corral && !definition)
-          throw new MeetingHandoffError('The selected Corral is not runnable.');
         const now = this.deps.clock.nowIso();
         const key = createHash('sha256')
           .update(`${sourceSessionId}:${request.commandId}`)
@@ -390,21 +332,18 @@ export class MeetingHandoffService {
             'The target must be an unarchived work session in this project.',
           );
         const sourceCriteria = meetingDecisionCriteria(decision);
-        const compiled =
+        const selection =
           options &&
-          compilePlanOptions({
+          selectMeetingCriteria({
             options,
             criteria: sourceCriteria,
-            corralId: `plan_${key}`,
-            name: 'Meeting plan',
-            brief: decision.content.goal,
-            ...(definition && revision ? { savedDefinition: { revision, definition } } : {}),
             registeredScenarioIds: this.deps.registeredScenarioIds?.(source.projectId) ?? [],
           });
-        if (compiled && !compiled.ok) throw new MeetingHandoffError(compiled.code, 400, compiled);
-        const selected = compiled?.selectedCriteria ?? sourceCriteria;
+        if (selection && !selection.ok)
+          throw new MeetingHandoffError(selection.code, 400, selection);
+        const selected = selection?.selectedCriteria ?? sourceCriteria;
         const criteria = selected.map((c) => c.text);
-        if (!compiled && request.execution.kind === 'auto') {
+        if (!selection) {
           const limit = planCriteriaLimit(criteria);
           if (limit) throw new MeetingHandoffError(limit.code, 400, limit);
         }
@@ -412,7 +351,7 @@ export class MeetingHandoffService {
         const board = source.meeting.board;
         const criteriaItemMap = selected.flatMap(({ itemId }, index) => {
           const meta = decision.itemMetadata?.find((m) => m.itemId === itemId);
-          if (!meta && !compiled) return [];
+          if (!meta && !selection) return [];
           const cardId = meta?.boardCardId;
           const alternatives = cardId
             ? board?.alternativeGroups
@@ -437,10 +376,11 @@ export class MeetingHandoffService {
         });
         const lineage = {
           ...(criteriaItemMap.length ? { criteriaItemMap } : {}),
-          ...(compiled ? { leftOutCriteria: compiled.leftOutCriteria } : {}),
+          ...(selection ? { leftOutCriteria: selection.leftOutCriteria } : {}),
         };
         const meetingHandoff = {
           sourceSessionId,
+          targetSessionId: target.sessionId,
           commandId: request.commandId,
           decisionVersionId: request.decisionVersionId,
           ...lineage,
@@ -457,6 +397,7 @@ export class MeetingHandoffService {
         const permissions = request.permissionMode
           ? { permissionMode: request.permissionMode }
           : {};
+        const { advisor: _advisor, ...execution } = request.execution;
         const saved = planSessionEntry(
           target,
           target.sessionId,
@@ -465,6 +406,7 @@ export class MeetingHandoffService {
             intent: 'next',
             text: brief,
             state: 'undelivered',
+            start: { mode: request.mode, ...execution, ...permissions },
             commandId: startCommandId,
             meetingHandoff,
           },
@@ -483,7 +425,6 @@ export class MeetingHandoffService {
           entryId,
           action: request.action,
           execution: request.execution,
-          definitionRevision: revision ?? null,
           mode: request.mode,
           brief,
           state: draft ? 'drafted' : 'starting',
@@ -500,7 +441,7 @@ export class MeetingHandoffService {
         };
         const stored: Stored = {
           receipt,
-          hash: hashes[0],
+          hash,
           start: {
             ...permissions,
             commandId: startCommandId,
@@ -508,15 +449,8 @@ export class MeetingHandoffService {
             brief,
             criteria,
             meetingHandoff,
-            ...(compiled ? { breakpoints: compiled.breakpoints } : {}),
             mode: request.mode,
             execution: request.execution,
-            definitionRevision: receipt.definitionRevision,
-            ...(compiled
-              ? { definition: compiled.draft.definition }
-              : definition
-                ? { definition }
-                : {}),
           },
         };
         this.db
@@ -617,7 +551,7 @@ export class MeetingHandoffService {
     this.db
       .transaction(() => {
         stored.receipt.runId = result.runId;
-        if (result.autoRoute) stored.receipt.autoRoute = result.autoRoute;
+        if (result.requestId) stored.receipt.requestId = result.requestId;
         if (!stored.cancelRequested && stored.receipt.state !== 'cancelled') {
           stored.receipt.state =
             result.receipt.status === 'cancelled'

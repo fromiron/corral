@@ -14,7 +14,6 @@ import {
   RunNotificationSettings,
   SessionReadState,
 } from './conversation-signals.ts';
-import { CorralDefinition } from './definition.ts';
 import { RunEvent } from './events.ts';
 import { GitHubWorkDetail, GitHubWorkList } from './github-work.ts';
 import { CreateProposal, ExperienceCandidate } from './harness-diff.ts';
@@ -22,6 +21,7 @@ import { InteractiveCanvas } from './interactive-canvas.ts';
 import { PreparedInput } from './model-requests.ts';
 import { CompareReturnEnvelope } from './navigation.ts';
 import { PlanExecutionOptions } from './plan-options.ts';
+import { PlaybookContent, PlaybookSelection } from './playbook.ts';
 import { OpenPreviewCandidate, PreviewCandidateList } from './preview-candidates.ts';
 import {
   PreviewControlError,
@@ -72,6 +72,7 @@ import {
 import { WholeCopyApply } from './run-result.ts';
 import { Schedule, ScheduleDraft, ScheduledOccurrence } from './schedules.ts';
 import { CreateSessionWorktree, WorktreeSourceReason } from './user-git.ts';
+import { WorkRequest } from './work-request.ts';
 
 // JSON Schema is generated from the Zod source. The files under
 // packages/contracts/generated are build output: regenerate with `pnpm contracts:generate`.
@@ -349,11 +350,13 @@ const SOURCES = {
     'urn:corral:visual-scenario:0.1',
     'VisualScenarioConfig',
   ],
-  'corral-definition.schema.json': [
-    CorralDefinition,
-    'urn:corral:definition:0.1',
-    'CorralDefinition',
+  'playbook.schema.json': [PlaybookContent, 'urn:corral:playbook:1', 'PlaybookContent'],
+  'playbook-selection.schema.json': [
+    PlaybookSelection,
+    'urn:corral:playbook-selection:1',
+    'PlaybookSelection',
   ],
+  'work-request.schema.json': [WorkRequest, 'urn:corral:work-request:1', 'WorkRequest'],
   'command.schema.json': [RunCommand, 'urn:corral:command:0.1', 'RunCommand'],
   'create-run.schema.json': [CreateRunRequest, 'urn:corral:create-run:0.1', 'CreateRunRequest'],
   'run-event.schema.json': [RunEvent, 'urn:corral:run-event:0.1', 'RunEvent'],

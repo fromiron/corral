@@ -11,7 +11,6 @@ import {
   ShieldCheck,
   Terminal,
   TriangleAlert,
-  Users,
 } from '@corral/react/icons';
 
 // Every pane a session can show, defined once (#86): the URL `?panel=`, the panel, the command
@@ -25,9 +24,7 @@ export const SESSION_PANELS = [
   'files',
   'document',
   'pr',
-  'graph',
   'artifacts',
-  'plan',
   'checks',
   'problems',
   'run',
@@ -39,9 +36,9 @@ export const SESSION_PANELS = [
 export type SessionPanel = (typeof SESSION_PANELS)[number];
 /**
  * The panes opened by name (the palette's "{tab} 열기", the composer's `/` name). A document and
- * a team graph are opened with their file or team, never by name.
+ * a pull request each need a specific target.
  */
-export type NamedPanel = Exclude<SessionPanel, 'document' | 'graph' | 'pr'>;
+export type NamedPanel = Exclude<SessionPanel, 'document' | 'pr'>;
 
 /** What a person is doing when they open the pane; headings in pane lists (#70 IA-04/11). */
 export type PaneGroup = 'develop' | 'verify' | 'run';
@@ -158,13 +155,6 @@ export const PANE_CATALOG: readonly PaneEntry[] = [
     icon: History,
     aliases: ['run', 'execution', 'progress', '실행', '진행'],
   },
-  {
-    view: 'plan',
-    group: 'run',
-    slash: 'plan',
-    icon: Users,
-    aliases: ['plan', 'crew plan', 'planning', '계획', '크루 계획', '플랜'],
-  },
 ];
 
 /** View references only; document, process and Run owners stay in their existing stores. */
@@ -174,7 +164,6 @@ export type PanelDescriptor =
       projectId: string;
       sessionId: string;
     }
-  | { kind: 'graph'; projectId: string; corralId: string }
   | { kind: 'run'; runId: string }
   | { kind: 'file-preview'; sessionId: string; path: string }
   | { kind: 'service-preview'; sessionId: string }
@@ -201,8 +190,6 @@ export function panelKey(services: object, panel: PanelDescriptor): string {
     case 'problems':
     case 'review':
       return key(panel.projectId, panel.sessionId);
-    case 'graph':
-      return key(panel.projectId, panel.corralId);
     case 'run':
       return key(panel.runId);
     case 'file-preview':

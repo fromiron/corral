@@ -1,301 +1,182 @@
-import type { RunStatus } from '@corral/contracts';
-import {
-  FakeClock,
-  linearCorral,
-  ScriptedAgentAdapter,
-  SequentialIdFactory,
-} from '@corral/testkit';
+import type { PlaybookSnapshot, WorkRequest } from '@corral/contracts';
+import { FakeClock, runSnapshot, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { describe, expect, it } from 'vitest';
-import {
-  Coordinator,
-  emptyProjection,
-  InMemoryRunStore,
-  InProcessTransport,
-  type RunProjection,
-  type RunSummary,
-  runStats,
-  type StoredRun,
-} from '../src/index.ts';
+import { Coordinator } from '../src/coordinator.ts';
+import { builtinPlaybooks } from '../src/playbooks.ts';
+import { emptyProjection } from '../src/projection.ts';
+import { runStats } from '../src/run-stats.ts';
+import { InMemoryRunStore, type StoredRun } from '../src/store/run-store.ts';
+import { InProcessTransport } from '../src/transport.ts';
 
-const corral = linearCorral(['researcher', 'writer'], 'team');
-
-interface Shape {
-  runId: string;
-  startedAt: string;
-  status?: RunStatus;
-  mode?: 'mock' | 'live';
-  revision?: number;
-  corralId?: string;
-  build?: (projection: RunProjection) => void;
-}
-
-function stored({
-  runId,
-  startedAt,
-  status = 'succeeded',
-  mode = 'live',
-  revision = 3,
-  corralId = corral.id,
-  build,
-}: Shape): StoredRun {
-  const projection = emptyProjection(runId);
-  projection.status = status;
-  projection.startedAt = startedAt;
-  projection.endedAt = status === 'running' ? null : startedAt.replace('T00', 'T01');
-  projection.corralId = corralId;
-  build?.(projection);
-  return {
-    runId,
-    snapshot: {
-      permissionMode: 'legacy',
-      permissionModeSource: 'builtin',
-      definition: { ...corral, id: corralId },
-      definitionHash: 'hash',
-      source: { corralId, definitionRevision: revision },
-      criteriaVersionId: 'criteria',
-      mode,
-      models: {},
-      startedAt,
-    },
-    projection,
-  };
-}
-
+const book = builtinPlaybooks()[0]!;
+const ref = { scope: book.scope, id: book.id, hash: book.hash };
 const day = (n: number) => `2026-11-${String(n).padStart(2, '0')}T00:00:00.000Z`;
 
-function summaries(runs: StoredRun[]): RunSummary[] {
-  return runs.map((run) => ({
-    runId: run.runId,
-    status: run.projection.status,
-    corralId: run.snapshot.definition.id,
-    startedAt: run.snapshot.startedAt,
-    projectId: null,
-    sessionId: null,
-  }));
-}
-
-function statsOf(runs: StoredRun[], target = { corralId: corral.id, definitionRevision: 3 }) {
-  const byId = new Map(runs.map((run) => [run.runId, run]));
-  return runStats(target, summaries(runs), (runId) => byId.get(runId) ?? null);
-}
-
-/** Adds one execution of `nodeId` with the given facts to the projection. */
-function execute(
-  projection: RunProjection,
-  nodeId: string,
-  facts: { status?: 'succeeded' | 'failed'; attemptNo?: number; outputTokens?: number | null },
+function sample(
+  id: number,
+  counts: (number | null)[][] = [[1]],
+  playbook: PlaybookSnapshot = book,
+  mode: 'mock' | 'live' = 'live',
 ) {
-  const executionId = `exec_${Object.keys(projection.executions).length + 1}`;
-  const modelCallId = `call_${executionId}`;
-  projection.executions[executionId] = {
-    executionId,
-    nodeId,
-    taskId: `task_${nodeId}`,
-    attemptNo: facts.attemptNo ?? 1,
-    parentExecutionId: null,
-    previousExecutionId: null,
-    depth: 0,
-    iterationId: null,
-    modelProfile: 'local',
-    configRevision: 0,
-    criteriaVersionId: null,
-    status: facts.status ?? 'succeeded',
-    activity: null,
-    waitingOn: null,
-    modelCallIds: facts.outputTokens === undefined ? [] : [modelCallId],
-    error: null,
-  };
-  projection.executionOrder.push(executionId);
-  projection.nodeExecutions[nodeId] = [...(projection.nodeExecutions[nodeId] ?? []), executionId];
-  if (facts.outputTokens !== undefined)
-    projection.modelCalls[modelCallId] = {
-      modelCallId,
-      executionId,
-      contextSnapshotId: 'context',
-      profile: 'local',
-      configRevision: 0,
-      directiveIds: [],
-      inputArtifactVersionIds: [],
-      finished: true,
-      usage:
-        facts.outputTokens === null
-          ? null
-          : {
-              inputTokens: 10,
-              outputTokens: facts.outputTokens,
-              cachedInputTokens: null,
-              reasoningTokens: null,
-            },
-      rawUsage: null,
-      certainty: facts.outputTokens === null ? 'unknown' : 'reported',
-    };
-}
-
-function loop(projection: RunProjection, loopNodeId: string, outcomes: string[]) {
-  projection.loopIterations[loopNodeId] = outcomes.map((outcome, index) => {
-    const iterationId = `${loopNodeId}_round_${index + 1}`;
-    projection.iterations[iterationId] = {
-      iterationId,
-      loopNodeId,
-      parentIterationId: null,
-      no: index + 1,
-      criteriaVersionId: 'criteria',
-      outcome: outcome as RunProjection['iterations'][string]['outcome'],
-    };
-    return iterationId;
+  const requestId = `request_${id}`;
+  const runs: StoredRun[] = counts.map((tokens, index) => {
+    const runId = `run_${id}_${index + 1}`;
+    const startedAt = day(id).replace('T00', `T0${index}`);
+    const snapshot = runSnapshot({ requestId, round: index + 1, startedAt, playbook, mode });
+    const projection = emptyProjection(runId);
+    projection.startedAt = startedAt;
+    projection.endedAt = startedAt.replace('00.000Z', '59.000Z');
+    projection.status = 'succeeded';
+    for (const [call, outputTokens] of tokens.entries()) {
+      const modelCallId = `call_${call}`;
+      projection.modelCalls[modelCallId] = {
+        modelCallId,
+        executionId: 'exec',
+        contextSnapshotId: 'context',
+        profile: 'local',
+        configRevision: 0,
+        directiveIds: [],
+        inputArtifactVersionIds: [],
+        finished: true,
+        usage:
+          outputTokens === null
+            ? null
+            : { inputTokens: 10, outputTokens, cachedInputTokens: null, reasoningTokens: null },
+        rawUsage: null,
+        certainty: outputTokens === null ? 'unknown' : 'reported',
+      };
+    }
+    return { runId, snapshot, projection };
   });
-}
-
-function branch(projection: RunProjection, nodeId: string, selectedPort: string) {
-  const eventId = `branch_${Object.keys(projection.workflowBranches ?? {}).length + 1}`;
-  projection.workflowBranches = {
-    ...projection.workflowBranches,
-    [eventId]: {
-      eventId,
-      recordedAt: '2026-11-01T00:00:00.000Z',
-      runSeq: 1,
-      nodeId,
-      mode: 'review',
-      iterationId: null,
-      configRevision: 0,
-      selectedPort,
-      targetNodeId: null,
-      targetPort: null,
-      reasonCode: 'required_tasks_completed',
-    } as NonNullable<RunProjection['workflowBranches']>[string],
+  const request: WorkRequest = {
+    requestId,
+    revision: 1,
+    commandId: `command_${id}`,
+    input: runs[0]!.snapshot.input,
+    options: { choice: { modelProfile: 'local' }, mode, playbook: { kind: 'saved', ref } },
+    playbook,
+    round: runs.length,
+    runIds: runs.map((run) => run.runId),
+    currentRunId: runs.at(-1)!.runId,
+    phase: 'completed',
+    paused: false,
+    maxContinuations: runs.length - 1,
+    remainingContinuations: 0,
   };
+  return { request, runs };
 }
 
-describe('run stats', () => {
-  it('counts only the latest 20 finished live runs of the open revision', () => {
-    const counted = Array.from({ length: 22 }, (_, i) =>
-      stored({ runId: `run_${String(i + 1).padStart(2, '0')}`, startedAt: day(i + 1) }),
+function statsOf(...samples: ReturnType<typeof sample>[]) {
+  const byId = new Map(samples.flatMap((x) => x.runs).map((run) => [run.runId, run]));
+  return runStats(
+    ref,
+    samples.map((x) => x.request),
+    (id) => byId.get(id) ?? null,
+  );
+}
+
+describe('saved playbook usage', () => {
+  it('counts only the latest 20 closed live requests for the same scope, id and hash', () => {
+    const counted = Array.from({ length: 22 }, (_, i) => sample(i + 1));
+    const pending = sample(26);
+    pending.request.phase = 'awaiting_approval';
+    const stats = statsOf(
+      ...counted.filter((_, i) => i % 2 === 0),
+      ...counted.filter((_, i) => i % 2 === 1),
+      sample(23, [[9]], book, 'mock'),
+      sample(24, [[9]], { ...book, hash: 'b'.repeat(64) }),
+      sample(25, [[9]], { ...book, id: 'other' }),
+      pending,
+      sample(27, [[9]], { ...book, scope: 'project' }),
     );
-    const runs = [
-      ...counted,
-      stored({ runId: 'mock', startedAt: day(28), mode: 'mock' }),
-      stored({ runId: 'running', startedAt: day(29), status: 'running' }),
-      stored({ runId: 'older_revision', startedAt: day(30), revision: 2 }),
-      stored({ runId: 'other_team', startedAt: day(30), corralId: 'other' }),
-    ];
-    // Store order is not start order: the newest counted runs must still win.
-    const stats = statsOf([
-      ...runs.filter((_, i) => i % 2 === 0),
-      ...runs.filter((_, i) => i % 2 === 1),
-    ]);
-    expect(stats.runs.map((run) => run.runId)).toEqual(
-      Array.from({ length: 20 }, (_, i) => `run_${String(22 - i).padStart(2, '0')}`),
+    expect(stats.runs.map((r) => r.requestId)).toEqual(
+      Array.from({ length: 20 }, (_, i) => `request_${22 - i}`),
     );
     expect(stats.runs[0]).toEqual({
-      runId: 'run_22',
-      status: 'succeeded',
+      requestId: 'request_22',
+      runId: 'run_22_1',
+      rounds: 1,
+      status: 'completed',
       startedAt: day(22),
-      endedAt: day(22).replace('T00', 'T01'),
+      endedAt: day(22).replace('00.000Z', '59.000Z'),
+      outputTokens: 1,
+      partial: false,
     });
-    expect(stats).toMatchObject({ corralId: corral.id, definitionRevision: 3 });
+    expect(stats).toMatchObject({ ref, totalOutputTokens: 20, partial: false });
   });
 
-  it('reads loop rounds and which runs hit the cap', () => {
-    const rounds = [
-      ['pass'],
-      ['revise', 'pass'],
-      ['revise', 'revise', 'pass'],
-      ['revise', 'revise', 'cap_reached'],
-    ];
-    const stats = statsOf(
-      rounds.map((outcomes, i) =>
-        stored({
-          runId: `run_${i + 1}`,
-          startedAt: day(i + 1),
-          build: (p) => loop(p, 'review_loop', outcomes),
-        }),
-      ),
-    );
-    expect(stats.nodes.review_loop?.perRun).toEqual([
-      expect.objectContaining({ runId: 'run_4', rounds: 3, capReached: true }),
-      expect.objectContaining({ runId: 'run_3', rounds: 3, capReached: false }),
-      expect.objectContaining({ runId: 'run_2', rounds: 2, capReached: false }),
-      expect.objectContaining({ runId: 'run_1', rounds: 1, capReached: false }),
-    ]);
-  });
-
-  it('counts every branch a decision selected, run by run', () => {
-    const stats = statsOf([
-      stored({
-        runId: 'run_1',
-        startedAt: day(1),
-        build: (p) => {
-          branch(p, 'review', 'revise');
-          branch(p, 'review', 'revise');
-          branch(p, 'review', 'pass');
-        },
-      }),
-      stored({
-        runId: 'run_2',
-        startedAt: day(2),
-        build: (p) => {
-          branch(p, 'review', 'revise');
-          branch(p, 'review', 'pass');
-        },
-      }),
-    ]);
-    expect(stats.nodes.review?.perRun).toEqual([
-      expect.objectContaining({ runId: 'run_2', branches: { revise: 1, pass: 1 } }),
-      expect.objectContaining({ runId: 'run_1', branches: { revise: 2, pass: 1 } }),
-    ]);
-  });
-
-  it('adds up agent failures, retries and reported output tokens', () => {
-    const stats = statsOf([
-      stored({
-        runId: 'run_1',
-        startedAt: day(1),
-        build: (p) => {
-          execute(p, 'writer', { status: 'failed', outputTokens: 30 });
-          execute(p, 'writer', { attemptNo: 2, outputTokens: 70 });
-          execute(p, 'writer', { outputTokens: null });
-          execute(p, 'researcher', { outputTokens: 100 });
-        },
-      }),
-    ]);
-    expect(stats.totalOutputTokens).toBe(200);
-    expect(stats.nodes.writer?.perRun).toEqual([
+  it('counts each request once, summing every round and showing the final result', () => {
+    const item = sample(4, [[9, 1], [20, 5], [7]]);
+    item.request.phase = 'needs_revision';
+    const stats = statsOf(item, item);
+    expect(stats.runs).toEqual([
       {
-        runId: 'run_1',
-        executions: 3,
-        failures: 1,
-        retries: 1,
-        outputTokens: 100,
-        rounds: 0,
-        capReached: false,
-        branches: {},
+        requestId: 'request_4',
+        runId: 'run_4_3',
+        rounds: 3,
+        status: 'needs_revision',
+        startedAt: day(4),
+        endedAt: item.runs.at(-1)!.projection.endedAt,
+        outputTokens: 42,
+        partial: false,
       },
     ]);
-    expect(stats.nodes.researcher?.perRun[0]).toMatchObject({ executions: 1, failures: 0 });
+    expect(stats.totalOutputTokens).toBe(42);
   });
 
-  it('leaves out steps that did nothing in any counted run', () => {
-    const stats = statsOf([
-      stored({ runId: 'run_1', startedAt: day(1), build: (p) => execute(p, 'writer', {}) }),
-    ]);
-    expect(Object.keys(stats.nodes)).toEqual(['writer']);
+  it('excludes a missing, mismatched, simulated, or unfinished round instead of attributing partial work to this version', () => {
+    const broken = Array.from({ length: 6 }, (_, i) => sample(i + 1, [[1], [2], [3]]));
+    broken[0]!.runs.splice(1, 1);
+    broken[1]!.runs[1]!.snapshot.requestId = 'other';
+    broken[2]!.runs[1]!.snapshot.mode = 'mock';
+    broken[3]!.runs[1]!.snapshot.playbook = { ...book, hash: '9'.repeat(64) };
+    broken[4]!.runs[1]!.projection.status = 'running';
+    broken[5]!.request.currentRunId = broken[5]!.runs[0]!.runId;
+    expect(statsOf(...broken)).toEqual({ ref, runs: [], totalOutputTokens: null, partial: false });
   });
 
-  it('has no runs and no figures when the revision never ran live', () => {
-    const stats = statsOf([stored({ runId: 'mock', startedAt: day(1), mode: 'mock' })]);
-    expect(stats).toEqual({
-      corralId: corral.id,
-      definitionRevision: 3,
-      runs: [],
+  it('keeps missing token counts distinct from a reported zero, including partially measured retries', () => {
+    const unknown = sample(1, [[null]]);
+    expect(statsOf(unknown)).toMatchObject({
+      runs: [{ outputTokens: null, partial: true }],
+      totalOutputTokens: null,
+      partial: true,
+    });
+    expect(statsOf(sample(2, [[0]]))).toMatchObject({
+      runs: [{ outputTokens: 0, partial: false }],
       totalOutputTokens: 0,
-      nodes: {},
+      partial: false,
+    });
+    expect(statsOf(sample(3, [[null, 10], [20]]))).toMatchObject({
+      runs: [{ outputTokens: 30, partial: true }],
+      totalOutputTokens: 30,
+      partial: true,
     });
   });
 
-  it('is served by the coordinator and the in-process transport from the run store', async () => {
+  it('reports no usage for a draft or a selection with no matching live requests', () => {
+    expect(statsOf(sample(1, [[4]], book, 'mock'))).toEqual({
+      ref,
+      runs: [],
+      totalOutputTokens: null,
+      partial: false,
+    });
+    const draft = { ...book, scope: 'draft' as const };
+    const item = sample(2, [[5]], draft);
+    expect(runStats(draft, [item.request], () => item.runs[0]!)).toEqual({
+      ref: { ...ref, scope: 'draft' },
+      runs: [],
+      totalOutputTokens: null,
+      partial: false,
+    });
+  });
+
+  it('uses stored request boundaries in the in-process transport and coordinator', async () => {
     const store = new InMemoryRunStore();
-    store.insertRun(stored({ runId: 'run_1', startedAt: day(1) }));
-    store.insertRun(stored({ runId: 'run_2', startedAt: day(2), mode: 'mock' }));
+    for (const item of [sample(1, [[2], [3]]), sample(2, [[9]], book, 'mock')]) {
+      for (const run of item.runs) store.insertRun(run);
+      store.putWorkRequest(item.request);
+    }
     const coordinator = new Coordinator({
       store,
       clock: new FakeClock(),
@@ -303,8 +184,10 @@ describe('run stats', () => {
       agents: new ScriptedAgentAdapter({ turns: 1 }),
     });
     const transport = new InProcessTransport(coordinator);
-    const stats = await transport.getRunStats(corral.id, 3);
-    expect(stats.runs.map((run) => run.runId)).toEqual(['run_1']);
-    expect((await transport.getRunStats(corral.id, 2)).runs).toEqual([]);
+    expect(await transport.getRunStats(ref)).toMatchObject({
+      runs: [{ requestId: 'request_1', runId: 'run_1_2', rounds: 2 }],
+      totalOutputTokens: 5,
+    });
+    expect((await transport.getRunStats({ ...ref, hash: 'd'.repeat(64) })).runs).toEqual([]);
   });
 });

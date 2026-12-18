@@ -18,9 +18,7 @@ import {
   lastRunSucceeded,
   openActivity,
   runControls,
-  selectSessionTeam,
   startSession,
-  teamFromTemplate,
 } from '../../studio/e2e/workbench.ts';
 
 // An isolated app-data directory: this test never opens a person's Corral workspace.
@@ -95,6 +93,7 @@ try {
     ).corralDesktop.info(),
   );
   const initialWorkspace = initialInfo.workspace;
+  assert.equal(initialWorkspace, join(data, 'playbook-profile', 'workspaces', 'default'));
   assert.equal(initialInfo.node, expectedNode);
   const switchTarget = join(data, 'switch-target');
   mkdirSync(switchTarget);
@@ -211,9 +210,7 @@ try {
   });
   await expect(page.getByRole('dialog', { name: 'Command palette' })).toBeVisible();
   await page.keyboard.press('Escape');
-  await teamFromTemplate(page);
   await startSession(page, 'Desktop packaged smoke');
-  await selectSessionTeam(page, 'Single agent');
   await page
     .getByRole('combobox', { name: 'Request', exact: true })
     .fill('Write a short desktop smoke note.');
@@ -349,7 +346,7 @@ try {
       const args = readFileSync(`/proc/${child}/cmdline`, 'utf8').split('\0');
       return (
         args.some((arg) => arg.endsWith('/server/sidecar.mjs')) &&
-        args.includes(join(data, 'workspaces/default'))
+        args.includes(join(data, 'playbook-profile', 'workspaces/default'))
       );
     } catch {
       return false;
@@ -377,7 +374,7 @@ try {
   await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close());
   await stopped;
   console.log('Active-run quit without asking; checking failed startup');
-  const stateFile = join(data, 'desktop.json');
+  const stateFile = join(data, 'playbook-profile', 'desktop.json');
   const state = JSON.parse(readFileSync(stateFile, 'utf8'));
   const blocked = join(data, 'blocked-workspace');
   writeFileSync(blocked, 'not a directory');

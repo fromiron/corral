@@ -10,7 +10,7 @@ import type {
 import type { RunProjection, RunSummary, SessionEntry, WorkSession } from '@corral/core';
 import { createTextAttachment, emptyProjection, queuedSessionCommandId } from '@corral/core';
 import type { AnswerAsRequest } from '@corral/react/components';
-import { Gate, linearCorral } from '@corral/testkit';
+import { Gate, runSnapshot } from '@corral/testkit';
 import { act, createRef, type ReactNode, type Ref } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -68,7 +68,6 @@ vi.mock('../navigation.ts', () => ({
 }));
 vi.mock('../useModels.ts', () => ({
   useModelProfiles: () => fixture.profiles,
-  useTeamRoles: () => [],
 }));
 vi.mock('../useMentionSearch.ts', () => ({
   useMentionSearch: () => async () => ({ items: [], unread: [] }),
@@ -90,8 +89,7 @@ afterEach(async () => {
 const baseSession: WorkSession = {
   sessionId: 'session',
   projectId: 'project',
-  corralId: null,
-  auto: { modelProfile: 'model-a' },
+  choice: { modelProfile: 'model-a' },
   title: 'Session',
   objective: '',
   pinned: false,
@@ -105,17 +103,19 @@ const baseSession: WorkSession = {
 const running: RunSummary = {
   runId: 'run_live',
   status: 'running',
-  corralId: 'auto',
+  requestId: 'run_live',
+  round: 1,
   projectId: 'project',
   sessionId: 'session',
   startedAt: '2026-11-13T00:00:00Z',
 };
 const ended: RunSummary = { ...running, status: 'succeeded' };
 
-function execution(id: string, nodeId: string, status: string) {
+function execution(id: string, shortName: string, status: string) {
   return {
     executionId: id,
-    nodeId,
+    name: shortName === 'writer' ? 'Writer' : shortName === 'review' ? 'Review' : shortName,
+    purpose: shortName === 'writer' ? 'main' : shortName === 'adv' ? 'advisor' : 'inspect',
     taskId: `task_${id}`,
     attemptNo: 1,
     status,
@@ -139,28 +139,10 @@ function projection(
   return value;
 }
 
-/**
- * A conversation turn: the Writer leads and calls the Review. A Crew flow runs both in order.
- */
-function definition(review: 'callable' | 'scheduled' = 'callable') {
-  const corral = linearCorral(['writer', 'review']);
-  return {
-    ...corral,
-    nodes: corral.nodes.map((node) =>
-      node.id === 'writer'
-        ? { ...node, label: 'Writer' }
-        : node.id === 'review' && node.type === 'agent'
-          ? { ...node, label: 'Review', invocation: review }
-          : node,
-    ),
-  };
-}
-const crewFlow = () => definition('scheduled');
-
 type RunState = {
   runId: string;
   projection: RunProjection | null;
-  definition: ReturnType<typeof definition> | null;
+  snapshot: ReturnType<typeof runSnapshot> | null;
   streamError: string | null;
   missingRunId: string | null;
   open: (runId: string) => Promise<void>;
@@ -244,7 +226,7 @@ async function mount({
   const store: StoreApi<RunState> = createStore<RunState>(() => ({
     runId: 'run_live',
     projection: projection(executions),
-    definition: definition(),
+    snapshot: runSnapshot(),
     streamError: null,
     missingRunId: null,
     events: [],
@@ -276,10 +258,9 @@ async function mount({
       return { ok: true, session: current };
     }),
   };
-  const startAuto = vi.fn(async (_request: unknown, _signal?: AbortSignal) => ({
+  const startRun = vi.fn(async (_request: unknown, _signal?: AbortSignal) => ({
     runId: 'run_new',
     receipt: { commandId: 'x', accepted: true },
-    autoRoute: null,
   }));
   const getReceipt = vi.fn(async (_runId: string, _commandId: string) => null as unknown);
   fixture.services = {
@@ -289,7 +270,9 @@ async function mount({
       sendCommand,
       getReceipt,
       getSnapshot: vi.fn(async () => ({ projection: store.getState().projection, seq: 1 })),
-      getRunDefinition: vi.fn(async () => definition()),
+      getRunSnapshot: vi.fn(async () => runSnapshot()),
+      prepareRun: vi.fn(async () => ({ ready: true, problems: [] })),
+      startRun,
     },
     runFor: () => store,
     retainRun: () => () => {},
@@ -298,7 +281,6 @@ async function mount({
     workspaceId: 'host',
     workspaces,
     automation,
-    startAuto,
     models,
     harnesses,
   };
@@ -319,8 +301,6 @@ async function mount({
             answerRef={answerRef}
             session={next}
             {...(branchDraft ? { branchDraft } : {})}
-            team={null}
-            corrals={[]}
             runs={run ? [run] : []}
             active={run}
             queued={queued}
@@ -385,7 +365,7 @@ async function mount({
     sendCommand,
     storeSend,
     repository,
-    startAuto,
+    startRun,
     render,
     type,
     press,
@@ -495,7 +475,7 @@ it.each([true, false])(
         f.container.querySelector('button[aria-label="Send"]')?.getAttribute('aria-description'),
       ).toBe(messages.Composer.sendAs.queue);
     if (!active) {
-      f.startAuto.mockRejectedValueOnce(new Error('lost response'));
+      f.startRun.mockRejectedValueOnce(new Error('lost response'));
       await f.press();
       expect(f.container.querySelector('button[aria-label="Remove Verify"]')).toBeTruthy();
       expect(f.box().value).toBe('Check the build');
@@ -512,11 +492,11 @@ it.each([true, false])(
       );
       expect(f.sendCommand).not.toHaveBeenCalled();
     } else {
-      expect(f.startAuto).toHaveBeenCalledWith(
+      expect(f.startRun).toHaveBeenCalledWith(
         expect.objectContaining({ brief: 'Check the build', invokedSkill }),
         expect.anything(),
       );
-      expect(f.startAuto.mock.calls[1]?.[0]).toEqual(f.startAuto.mock.calls[0]?.[0]);
+      expect(f.startRun.mock.calls[1]?.[0]).toEqual(f.startRun.mock.calls[0]?.[0]);
     }
     expect(f.container.querySelector('button[aria-label="Remove Verify"]')).toBeNull();
   },
@@ -563,7 +543,7 @@ describe('sending while a run goes', () => {
         delivery: 'next_request',
       },
     });
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
     expect(f.repository.addSessionEntry).toHaveBeenCalledWith(
       'session',
       expect.objectContaining({ intent: 'steer', state: 'sent', executionId: 'exec_writer' }),
@@ -584,7 +564,7 @@ describe('sending while a run goes', () => {
         intent: 'queue',
         state: 'queued',
         text: 'Then write the summary',
-        start: { choice: { modelProfile: 'model-a' }, team: 'none', mode: 'live' },
+        start: { choice: { modelProfile: 'model-a' }, mode: 'live' },
       }),
     );
   });
@@ -777,7 +757,7 @@ describe('the target', () => {
     await g.type('Next part');
     await g.render(ended);
     await g.press();
-    expect(g.startAuto).not.toHaveBeenCalled();
+    expect(g.startRun).not.toHaveBeenCalled();
     expect(g.sendCommand).not.toHaveBeenCalled();
     expect(g.repository.addSessionEntry).not.toHaveBeenCalled();
     expect(g.box().value).toBe('Next part');
@@ -786,7 +766,7 @@ describe('the target', () => {
     );
     expect(sendAsNew).toBeDefined();
     await act(async () => sendAsNew?.click());
-    expect(g.startAuto).toHaveBeenCalledTimes(1);
+    expect(g.startRun).toHaveBeenCalledTimes(1);
     expect(lastEntry(g.repository)).toMatchObject({ intent: 'next', text: 'Next part' });
   });
 });
@@ -799,7 +779,7 @@ describe('/goal with nothing after it', () => {
     await f.press();
     await vi.waitFor(() => expect(f.container.textContent).toContain(messages.Goal.none));
     expect(onGoalShown).not.toHaveBeenCalled();
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
   });
 
   it('opens the goal the conversation has', async () => {
@@ -816,7 +796,7 @@ describe('/goal with nothing after it', () => {
           maxContinuations: 5,
           roundNo: 1,
           phase: 'stopped',
-          judge: { roleId: 'worker', modelProfile: 'model-a' },
+          judge: { modelProfile: 'model-a' },
           currentRunId: null,
           latestResultRunId: 'run_1',
           lastJudgement: null,
@@ -828,7 +808,7 @@ describe('/goal with nothing after it', () => {
     await f.press();
     await vi.waitFor(() => expect(onGoalShown).toHaveBeenCalledTimes(1));
     expect(f.container.textContent).not.toContain(messages.Goal.none);
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
   });
 
   it('while a run goes, keeps a goal to set in the box and says why, and still opens the goal', async () => {
@@ -844,7 +824,7 @@ describe('/goal with nothing after it', () => {
           maxContinuations: 5,
           roundNo: 1,
           phase: 'working',
-          judge: { roleId: 'worker', modelProfile: 'model-a' },
+          judge: { modelProfile: 'model-a' },
           currentRunId: 'run_live',
           latestResultRunId: null,
           lastJudgement: null,
@@ -901,7 +881,7 @@ describe('queued requests', () => {
     runId: null,
     executionId: null,
     detail: null,
-    start: { choice: { modelProfile: 'model-a' }, team: 'none', mode: 'live' },
+    start: { choice: { modelProfile: 'model-a' }, mode: 'live' },
   };
 
   it('are not started by the page when the run ends: the server starts them', async () => {
@@ -909,7 +889,7 @@ describe('queued requests', () => {
     await f.render(ended);
     await f.render(null);
     await act(async () => {});
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
   });
 
   it('auto start is the session setting, saved with the session and read back', async () => {
@@ -938,7 +918,7 @@ describe('queued requests', () => {
       'session',
       expect.objectContaining({
         intent: 'next',
-        start: { choice: { modelProfile: 'model-a' }, team: 'none', mode: 'live' },
+        start: { choice: { modelProfile: 'model-a' }, mode: 'live' },
       }),
     );
   });
@@ -957,7 +937,6 @@ const saved: SessionEntry = {
   start: {
     permissionMode: 'accept_edits',
     choice: { modelProfile: 'model-a' },
-    team: 'none',
     mode: 'live',
   },
 };
@@ -1012,9 +991,9 @@ describe('sending with another tab open', () => {
     await f.type('First draft');
     localStorage.setItem(revision, 'other');
     localStorage.setItem(body, 'Second draft');
-    if (result === 'refused') f.startAuto.mockRejectedValueOnce(new Error('offline'));
+    if (result === 'refused') f.startRun.mockRejectedValueOnce(new Error('offline'));
     await f.press();
-    expect(f.startAuto).toHaveBeenCalledOnce();
+    expect(f.startRun).toHaveBeenCalledOnce();
     expect(readComposerDraft('session').text).toBe('Second draft');
     expect(localStorage.getItem(revision)).toBe('other');
     expect(f.box().value).toBe(result === 'accepted' ? '' : 'First draft');
@@ -1022,11 +1001,11 @@ describe('sending with another tab open', () => {
 
   it('keeps a new revision with identical text while waiting for the receipt', async () => {
     const f = await mount({ active: null, executions: {} });
-    const receipt = Promise.withResolvers<Awaited<ReturnType<typeof f.startAuto>>>();
-    f.startAuto.mockReturnValueOnce(receipt.promise);
+    const receipt = Promise.withResolvers<Awaited<ReturnType<typeof f.startRun>>>();
+    f.startRun.mockReturnValueOnce(receipt.promise);
     await f.type('Same draft');
     await f.press();
-    expect(f.startAuto).toHaveBeenCalledOnce();
+    expect(f.startRun).toHaveBeenCalledOnce();
     const original = localStorage.getItem(body)!;
     localStorage.setItem(revision, 'edited');
     localStorage.setItem(body, 'Temporary edit');
@@ -1036,7 +1015,6 @@ describe('sending with another tab open', () => {
       receipt.resolve({
         runId: 'run_new',
         receipt: { commandId: 'x', accepted: true },
-        autoRoute: null,
       }),
     );
     expect(f.box().value).toBe('');
@@ -1054,8 +1032,8 @@ describe('the conversation’s permission mode', () => {
     const f = await mount({ active: null, executions: {}, permission: 'ask' });
     await f.type('Fix the login bug');
     await f.press();
-    await vi.waitFor(() => expect(f.startAuto).toHaveBeenCalledOnce());
-    expect(f.startAuto.mock.calls[0]?.[0]).not.toHaveProperty('permissionMode');
+    await vi.waitFor(() => expect(f.startRun).toHaveBeenCalledOnce());
+    expect(f.startRun.mock.calls[0]?.[0]).not.toHaveProperty('permissionMode');
   });
 
   const words = messages.Composer.permissionMode;
@@ -1067,16 +1045,16 @@ describe('the conversation’s permission mode', () => {
     });
     await f.type('Only with known permissions');
     await f.press();
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
     expect(f.container.textContent).toContain(words.unread);
     f.permissions.unread = false;
     const reload = [...f.container.querySelectorAll('button')].find(
       (b) => b.textContent === words.reload,
     );
     await act(async () => reload?.click());
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
     await f.press();
-    expect(f.startAuto).toHaveBeenCalledOnce();
+    expect(f.startRun).toHaveBeenCalledOnce();
   });
 
   async function pendingPermission(active: RunSummary | null = null) {
@@ -1126,17 +1104,17 @@ describe('the conversation’s permission mode', () => {
     async (result) => {
       const f = await pendingPermission();
       await f.press();
-      expect(f.startAuto).not.toHaveBeenCalled();
+      expect(f.startRun).not.toHaveBeenCalled();
       await f.finish(result);
-      expect(f.startAuto).not.toHaveBeenCalled();
+      expect(f.startRun).not.toHaveBeenCalled();
       expect(f.box().value).toBe('Use this setting');
       expect(f.container.textContent).toContain(words.saveFailed);
       await f.finish('ok');
       await f.click(messages.Sessions.retry);
       expect(f.chip.textContent).toContain(words.accept_edits);
-      expect(f.startAuto).not.toHaveBeenCalled();
+      expect(f.startRun).not.toHaveBeenCalled();
       await f.press();
-      expect(f.startAuto).toHaveBeenCalledOnce();
+      expect(f.startRun).toHaveBeenCalledOnce();
     },
   );
 
@@ -1148,7 +1126,7 @@ describe('the conversation’s permission mode', () => {
       if (action === 'cancel') await f.click('Cancel send');
       else await f.type('Later edit');
       await f.finish('ok');
-      expect(f.startAuto).not.toHaveBeenCalled();
+      expect(f.startRun).not.toHaveBeenCalled();
       expect(f.box().value).toBe(action === 'cancel' ? 'Use this setting' : 'Later edit');
     },
   );
@@ -1182,14 +1160,14 @@ describe('the conversation’s permission mode', () => {
     });
     await f.type('Fix the login bug');
     await f.press();
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
     expect(f.box().value).toBe('Fix the login bug');
     const cancel = [...f.container.querySelectorAll('button')].find(
       (b) => b.textContent === messages.Sessions.cancel,
     );
     await act(async () => cancel?.click());
     await f.press();
-    await vi.waitFor(() => expect(f.startAuto).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(f.startRun).toHaveBeenCalledOnce());
     expect(f.container.textContent).not.toContain(failure);
   });
 
@@ -1245,15 +1223,14 @@ describe('while the run’s record is read', () => {
   it('shows no request settings: what a send is is not known yet', async () => {
     const f = await mount({ runState: another });
     const settings = () => [
-      f.container.querySelector('[aria-label="Crew"]'),
       f.container.querySelector(`[aria-label="${messages.Composer.permissionMode.chipLabel}"]`),
     ];
-    expect(settings()).toEqual([null, null]);
+    expect(settings()).toEqual([null]);
     // Send's place keeps its button: Stop while nothing is written, Send once something is.
     expect(f.container.querySelector('[data-testid="composer-stop"]')).not.toBeNull();
     await f.type('Keep going');
     expect(f.container.querySelector('button[aria-label="Send"]')).not.toBeNull();
-    expect(settings()).toEqual([null, null]);
+    expect(settings()).toEqual([null]);
     // A next request, the send key's fallback, does show them once nothing can take a join.
     await act(async () =>
       f.store.setState({ runId: 'run_live', projection: projection({ exec_writer: 'succeeded' }) }),
@@ -1304,8 +1281,8 @@ describe('a run its record says ended, before the run list does', () => {
       const result = await f.answerRef.current?.('q_layout', text, [[13, 7]]);
       expect(result).toBeNull();
     });
-    expect(f.startAuto).toHaveBeenCalledTimes(1);
-    expect(f.startAuto.mock.calls[0]?.[0]).toMatchObject({ brief: text });
+    expect(f.startRun).toHaveBeenCalledTimes(1);
+    expect(f.startRun.mock.calls[0]?.[0]).toMatchObject({ brief: text });
     expect(f.sendCommand).not.toHaveBeenCalled();
     expect(f.box().value).toBe('This belongs to the original run');
     expect(readComposerDraft('session').joinRunId).toBe('run_live');
@@ -1324,7 +1301,7 @@ describe('a run its record says ended, before the run list does', () => {
     expect(f.keysLine()).toBeNull();
     await f.press();
     expect(f.sendCommand).not.toHaveBeenCalled();
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
     expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
     expect(f.box().value).toBe('Next part');
     const confirm = [...f.container.querySelectorAll('button')].find(
@@ -1332,8 +1309,8 @@ describe('a run its record says ended, before the run list does', () => {
     );
     expect(confirm).toBeDefined();
     await act(async () => confirm?.click());
-    expect(f.startAuto).toHaveBeenCalledTimes(1);
-    expect(f.startAuto.mock.calls[0]?.[0]).toMatchObject({
+    expect(f.startRun).toHaveBeenCalledTimes(1);
+    expect(f.startRun.mock.calls[0]?.[0]).toMatchObject({
       brief: 'Next part',
       conversation: { throughRunId: 'run_live' },
     });
@@ -1353,7 +1330,7 @@ describe('a run its record says ended, before the run list does', () => {
     expect(after.box().value).toBe('Continue the original run');
     await after.press();
     expect(after.sendCommand).not.toHaveBeenCalled();
-    expect(after.startAuto).not.toHaveBeenCalled();
+    expect(after.startRun).not.toHaveBeenCalled();
     expect(after.repository.addSessionEntry).not.toHaveBeenCalled();
     expect(after.container.textContent).toContain('Send as new request');
   });
@@ -1426,7 +1403,7 @@ describe('the send menu', () => {
       await f.type('Join only');
       await f.press({ altKey: true, shiftKey: true });
       expect(f.sendCommand).not.toHaveBeenCalled();
-      expect(f.startAuto).not.toHaveBeenCalled();
+      expect(f.startRun).not.toHaveBeenCalled();
       expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
       expect(f.box().value).toBe('Join only');
       expect(f.container.textContent).toContain(messages.Composer.targetNone);
@@ -1500,10 +1477,10 @@ describe('the send menu', () => {
     else {
       await f.openSendMenu();
       await act(async () => f.menuItem(messages.Composer.sendAs.queue)?.click());
-      expect(f.startAuto).not.toHaveBeenCalled();
+      expect(f.startRun).not.toHaveBeenCalled();
       await f.press();
     }
-    expect(f.startAuto).toHaveBeenCalledTimes(1);
+    expect(f.startRun).toHaveBeenCalledTimes(1);
     expect(lastEntry(f.repository)).toMatchObject({ intent: 'next', text: 'Check the edge case' });
   });
 });
@@ -1623,9 +1600,15 @@ describe('the tool line', () => {
   it.each([
     ['joining', running, false],
     ['starting a new request', null, true],
-  ] as const)('offers the team only for a request: %s', async (_, active, shown) => {
-    const f = await mount({ active });
-    expect(Boolean(f.container.querySelector('[aria-label="Crew"]'))).toBe(shown);
+  ] as const)('shows the pinned playbook on requests only: %s', async (_, active, shown) => {
+    const f = await mount({
+      active,
+      session: {
+        ...baseSession,
+        playbook: { kind: 'saved', ref: { scope: 'builtin', id: 'fix-bug', hash: '0'.repeat(64) } },
+      },
+    });
+    expect(Boolean(f.container.querySelector('[data-testid="playbook-selection"]'))).toBe(shown);
   });
 });
 
@@ -1749,7 +1732,6 @@ describe('the composer', () => {
 });
 
 // composer-flow.md "활동 바": with nothing written while the run goes, Send's place is Stop, which
-// asks first only for a Crew flow: a conversation turn stops at once.
 describe('Stop in the status panel', () => {
   const stop = (container: HTMLElement) =>
     container.querySelector<HTMLButtonElement>('[data-testid="composer-stop"]');
@@ -1818,7 +1800,6 @@ describe('Stop in the status panel', () => {
       exec_review: 'active',
       exec_adv: 'active',
     });
-    (advised.executions.exec_adv as unknown as { advisor: true }).advisor = true;
     const f = await mount({ runState: { projection: advised } });
     await act(async () => stop(f.container)?.click());
     expect(cancels(f.sendCommand)).toHaveLength(1);
@@ -1849,9 +1830,9 @@ describe('Stop in the status panel', () => {
   );
 
   it.each(['stop', 'shortcut', 'slash'] as const)(
-    'asked by %s, a Crew flow with one working execution sends nothing until confirmed',
+    'asked by %s, a request without a loaded snapshot sends nothing until confirmed',
     async (way) => {
-      const f = await mount({ runState: { definition: crewFlow() } });
+      const f = await mount({ runState: { snapshot: null } });
       if (way === 'stop') await act(async () => stop(f.container)?.click());
       else if (way === 'shortcut') await act(async () => void runShortcut('run.stop'));
       else {
@@ -1876,7 +1857,7 @@ describe('Stop in the status panel', () => {
     async (way) => {
       const f = await mount({
         executions: { exec_writer: 'active', exec_review: 'active' },
-        runState: { definition: crewFlow() },
+        runState: { snapshot: null },
       });
       const ask = async () => {
         if (way === 'stop') await act(async () => stop(f.container)?.click());
@@ -1903,7 +1884,7 @@ describe('Stop in the status panel', () => {
       expect(document.querySelector('[role="dialog"]')).toBeNull();
       expect(f.sendCommand).not.toHaveBeenCalled();
       expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
-      expect(f.startAuto).not.toHaveBeenCalled();
+      expect(f.startRun).not.toHaveBeenCalled();
     },
   );
 
@@ -1912,7 +1893,7 @@ describe('Stop in the status panel', () => {
     try {
       const f = await mount({
         executions: { exec_writer: 'active', exec_review: 'active' },
-        runState: { definition: crewFlow() },
+        runState: { snapshot: null },
       });
       await act(async () => {});
       expect(asked()).toBe(messages.Reins.cancelRunQuestion);
@@ -1937,7 +1918,7 @@ describe('Stop in the status panel', () => {
     expect(f.container.querySelector('button[aria-label="Send"]')).not.toBeNull();
   });
 
-  it('asks first while the run’s definition is not read yet', async () => {
+  it('asks first while the run’s snapshot is not read yet', async () => {
     const f = await mount({
       runState: {
         runId: 'run_other',
@@ -2318,7 +2299,7 @@ describe('what a next request carries', () => {
     const f = await mount({ active: null });
     await f.press();
     expect(
-      (f.startAuto.mock.calls[0]?.[0] as { references?: unknown } | undefined)?.references,
+      (f.startRun.mock.calls[0]?.[0] as { references?: unknown } | undefined)?.references,
     ).toEqual([FILE_REF, NOTE, IMAGE]);
     expect(lastEntry(f.repository)).toMatchObject({
       intent: 'next',
@@ -2341,9 +2322,10 @@ describe('what a next request carries', () => {
     );
     await act(async () => start?.click());
     await act(async () => {});
-    expect(f.startAuto).toHaveBeenCalledTimes(1);
-    expect(f.startAuto.mock.calls[0]?.[0]).toEqual({
+    expect(f.startRun).toHaveBeenCalledTimes(1);
+    expect(f.startRun.mock.calls[0]?.[0]).toEqual({
       ...saved.start,
+      schemaVersion: '0.1',
       commandId: queuedSessionCommandId('session', entry),
       sessionId: 'session',
       brief: entry.text,
@@ -2827,7 +2809,7 @@ describe('a request taken back into the box', () => {
     comesBack();
     await f.press();
     expect(
-      (f.startAuto.mock.calls[0]?.[0] as { references?: unknown } | undefined)?.references,
+      (f.startRun.mock.calls[0]?.[0] as { references?: unknown } | undefined)?.references,
     ).toEqual([FILE_REF, RUN_REF, NOTE, IMAGE]);
   });
 
@@ -2984,7 +2966,7 @@ describe('a request with too many references', () => {
     const f = await mount({ active, executions });
     expect(f.container.textContent).toContain(notice);
     await f.press();
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
     expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
     expect(readComposerDraft('session').references).toHaveLength(20);
   });
@@ -2994,7 +2976,7 @@ describe('a request with too many references', () => {
     const f = await mount({ active: null });
     expect(f.container.textContent).not.toContain(messages.Composer.tooManyItems.split('{')[0]);
     await f.press();
-    expect(f.startAuto).toHaveBeenCalledTimes(1);
+    expect(f.startRun).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -3030,7 +3012,7 @@ describe('a command that takes a value', () => {
     })),
     setModelContextWindow: vi.fn(async () => ({ modelContextWindows: [], revision: 'r2' })),
   });
-  const session = { ...baseSession, auto: { modelProfile: 'openai:gpt-6-luna' } };
+  const session = { ...baseSession, choice: { modelProfile: 'openai:gpt-6-luna' } };
   const settle = () => act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
   // The composer keeps an empty live region for alerts; what it says is what counts.
   const alerts = (container: HTMLElement) =>
@@ -3050,7 +3032,7 @@ describe('a command that takes a value', () => {
       model: 'gpt-6-luna',
       contextWindow: 200_000,
     });
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
     expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
     expect(f.box().value).toBe('');
     const said = 'GPT-6 Luna: context window 200,000 from the next run';
@@ -3063,8 +3045,8 @@ describe('a command that takes a value', () => {
 
   it('Send stays open for the command while a request could not go now', async () => {
     const models = modelSettings();
-    // A saved team that is gone holds every request back.
-    const f = await mount({ active: null, session: { ...session, corralId: 'gone' }, models });
+    fixture.profiles = [];
+    const f = await mount({ active: null, session, models });
     const sendButton = () =>
       f.container.querySelector<HTMLButtonElement>('button[aria-label="Send"]');
     await f.type('Write the summary');
@@ -3076,7 +3058,7 @@ describe('a command that takes a value', () => {
     expect(models.setModelContextWindow).toHaveBeenCalledWith(
       expect.objectContaining({ contextWindow: 200_000 }),
     );
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
   });
 
   it('a later error replaces the confirmation instead of standing under it', async () => {
@@ -3103,7 +3085,7 @@ describe('a command that takes a value', () => {
     );
     await settle();
     expect(models.setModelContextWindow).not.toHaveBeenCalled();
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
     expect(alerts(f.container)).toEqual([
       'Write a size like 200000, 200k or 1m, or off to clear it.',
     ]);
@@ -3119,10 +3101,10 @@ it('keeps the text and takes the focus to Connect a model when a send has no con
       reasoningCapabilities: null,
     },
   ];
-  const { container, type, press, startAuto } = await mount({ active: null, executions: {} });
+  const { container, type, press, startRun } = await mount({ active: null, executions: {} });
   await type('Fix the login bug');
   await press();
-  expect(startAuto).not.toHaveBeenCalled();
+  expect(startRun).not.toHaveBeenCalled();
   expect(container.querySelector('textarea')?.value).toBe('Fix the login bug');
   expect(document.activeElement?.textContent).toBe(messages.Composer.models.connect);
 });
@@ -3244,7 +3226,7 @@ it('starts a comparison on three model rows, one model twice, and sends the draf
     'session',
     expect.objectContaining({
       prompt: 'Compare with these notes',
-      modelProfiles: ['model-a', 'model-b', 'model-a'],
+      choices: ['model-a', 'model-b', 'model-a'].map((modelProfile) => ({ modelProfile })),
       references: [attachment],
     }),
   );
@@ -3403,15 +3385,15 @@ describe('where the run works', () => {
       }),
     };
     const f = await mount({ active: null, executions: {}, folder: repo, workspaces });
-    f.startAuto.mockImplementation(async () => {
+    f.startRun.mockImplementation(async () => {
       order.push('run');
-      return { runId: 'run_new', receipt: { commandId: 'x', accepted: true }, autoRoute: null };
+      return { runId: 'run_new', receipt: { commandId: 'x', accepted: true } };
     });
     expect(placeChip(f.container)?.textContent).toContain(messages.Composer.workPlace.worktree);
     expect(f.container.querySelector('[data-testid="folder-access"]')).toBeNull();
     await f.type('Fix the login bug');
     await f.press();
-    await vi.waitFor(() => expect(f.startAuto).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(f.startRun).toHaveBeenCalledOnce());
     expect(workspaces.createWorktree).toHaveBeenCalledExactlyOnceWith('session');
     expect(order).toEqual(['worktree', 'run']);
   });
@@ -3466,7 +3448,7 @@ describe('where the run works', () => {
     await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
     await f.type('Read the README');
     await f.press();
-    await vi.waitFor(() => expect(f.startAuto).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(f.startRun).toHaveBeenCalledOnce());
     expect(workspaces.createWorktree).not.toHaveBeenCalled();
   });
 
@@ -3481,7 +3463,7 @@ describe('where the run works', () => {
     const f = await mount({ active: null, executions: {}, folder: repo, workspaces });
     await f.press();
     await vi.waitFor(() => expect(banner(f.container)).toBeDefined());
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
     expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
     expect(f.box().value).toBe(DRAFT.text);
     expect(readComposerDraft('session')).toMatchObject({
@@ -3496,8 +3478,8 @@ describe('where the run works', () => {
     expect(placeChip(f.container)?.textContent).toContain(messages.Composer.workPlace.worktree);
 
     await act(async () => action(f.container, messages.Composer.workPlace.sendDirect)?.click());
-    await vi.waitFor(() => expect(f.startAuto).toHaveBeenCalledOnce());
-    expect(f.startAuto.mock.calls[0]?.[0]).toMatchObject({
+    await vi.waitFor(() => expect(f.startRun).toHaveBeenCalledOnce());
+    expect(f.startRun.mock.calls[0]?.[0]).toMatchObject({
       brief: DRAFT.text,
       references: DRAFT.attachments,
     });
@@ -3533,7 +3515,7 @@ describe('where the run works', () => {
       ),
     );
     await vi.waitFor(() => expect(banner(f.container)).toBeDefined(), { timeout: 4000 });
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
     expect(f.box().value).toBe(DRAFT.text);
     expect(banner(f.container)?.textContent).toContain('exit 2');
 
@@ -3542,7 +3524,7 @@ describe('where the run works', () => {
 
     reads.push(copy(failedSetup), copy(setupOf('succeeded', { operationId: 'setup_again' })));
     await act(async () => action(f.container, messages.Composer.workPlace.tryAgain)?.click());
-    await vi.waitFor(() => expect(f.startAuto).toHaveBeenCalledOnce(), { timeout: 4000 });
+    await vi.waitFor(() => expect(f.startRun).toHaveBeenCalledOnce(), { timeout: 4000 });
     expect(workspaces.startSetup).toHaveBeenCalledExactlyOnceWith(
       'session',
       expect.objectContaining({ target: { sessionId: 'session', copyGeneration: 4 } }),
@@ -3565,16 +3547,16 @@ describe('where the run works', () => {
       }),
     };
     const f = await mount({ active: null, executions: {}, folder: repo, workspaces });
-    f.startAuto.mockImplementation(async () => {
+    f.startRun.mockImplementation(async () => {
       order.push('run');
-      return { runId: 'run_new', receipt: { commandId: 'x', accepted: true }, autoRoute: null };
+      return { runId: 'run_new', receipt: { commandId: 'x', accepted: true } };
     });
     await f.type('Fix the login bug');
     await f.press();
     await vi.waitFor(() => expect(banner(f.container)).toBeDefined());
-    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.startRun).not.toHaveBeenCalled();
     await act(async () => action(f.container, messages.Composer.workPlace.sendDirect)?.click());
-    await vi.waitFor(() => expect(f.startAuto).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(f.startRun).toHaveBeenCalledOnce());
     expect(workspaces.removeWorktree).toHaveBeenCalledExactlyOnceWith('session', 4);
     expect(order).toEqual(['remove', 'run']);
   });
@@ -3643,7 +3625,7 @@ it('seeds the request branch composer once with the child inputs and preserves a
     composer: {
       text: 'Look at @src/main.ts',
       references: [NOTE, { kind: 'file', path: 'src/main.ts' }],
-      unavailableReferences: [{ kind: 'role', roleId: 'gone' }],
+      unavailableReferences: [{ kind: 'run', runId: 'gone' }],
     },
     files: { kind: 'current', source: 'none', head: null, tree: null },
   };
@@ -3659,15 +3641,15 @@ it('seeds the request branch composer once with the child inputs and preserves a
   await disposals.pop()?.();
   const opened = await mount({ active: null, branchDraft });
   expect(opened.box().value).toBe('');
-  expect(opened.startAuto).not.toHaveBeenCalled();
+  expect(opened.startRun).not.toHaveBeenCalled();
 });
 
 function currentQueueTarget() {
   const current = projection();
   current.tasks.task_exec_writer = {
     taskId: 'task_exec_writer',
-    nodeId: 'writer',
-    roleId: 'writer',
+    purpose: 'main',
+    name: 'Writer',
     contract: 'text',
     status: 'in_progress',
     activeExecutionId: 'exec_writer',
@@ -3722,7 +3704,7 @@ it('sends only an offered queued request to the displayed attempt, reads its los
   const id = f.sendCommand.mock.calls[0]?.[0].commandId;
   expect(f.getReceipt).toHaveBeenCalledWith('run_live', id);
   expect(f.sendCommand).toHaveBeenCalledTimes(1);
-  expect(f.startAuto).not.toHaveBeenCalled();
+  expect(f.startRun).not.toHaveBeenCalled();
   expect(f.repository.updateSessionEntry).not.toHaveBeenCalled();
 });
 
@@ -3751,7 +3733,7 @@ it('refreshes a stale offer without sending to a different attempt and leaves th
   expect(f.container.querySelector('[aria-label^="Edit queued request"]')).not.toBeNull();
   expect(f.getReceipt).not.toHaveBeenCalled();
   expect(f.sendCommand).toHaveBeenCalledOnce();
-  expect(f.startAuto).not.toHaveBeenCalled();
+  expect(f.startRun).not.toHaveBeenCalled();
 });
 
 it('a lost response with no receipt only retries the identical command when the person clicks again', async () => {
@@ -3848,7 +3830,7 @@ it('keeps a cleared text-only branch empty and keeps separately attached child r
   });
   expect(input.box().value).toBe('Use the previous result');
   await input.press();
-  expect(input.startAuto).toHaveBeenCalledWith(
+  expect(input.startRun).toHaveBeenCalledWith(
     expect.objectContaining({ brief: 'Use the previous result', references: [ref] }),
     expect.anything(),
   );

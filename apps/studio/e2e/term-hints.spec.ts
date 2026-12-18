@@ -1,18 +1,14 @@
-import { linearCorral } from '@corral/testkit';
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import en from '../../../packages/react/src/messages/en.json' with { type: 'json' };
+import { openBrowserRun, prepareInvestigation } from './playbook.ts';
 import {
-  importTeam,
   newConversationFromShortcut,
   openActivity,
-  openConversationDetails,
   openSettings,
   requestBox,
   runControls,
   runGoing,
   startSession,
-  startTestRun,
-  teamFromTemplate,
 } from './workbench.ts';
 
 // Coined terms explain themselves where they stand as names (docs/specs/features/term-hints.md).
@@ -175,17 +171,6 @@ test.describe('on a touch screen', () => {
       header.locator('xpath=following-sibling::*[1]'),
     );
     expect(settings.withIcon).toEqual(settings.without);
-
-    await importTeam(page, linearCorral(['writer']));
-    await startTestRun(page);
-    const execution = page.locator('[data-term-hint="execution"]');
-    const head = execution.locator('xpath=ancestor::header[1]');
-    const tree = await lineWithAndWithout(
-      execution,
-      head,
-      head.locator('xpath=following-sibling::*[1]'),
-    );
-    expect(tree.withIcon).toEqual(tree.without);
   });
 });
 
@@ -197,22 +182,10 @@ test('around an explanation opened by focus, the keyboard goes straight on', asy
   await tabWithPointerOnIcon(page, settingsIcon, settingsStops);
   await pressOutlastsPointer(page, settingsIcon, settingsStops);
   await page.keyboard.press('Escape');
-
-  await importTeam(page, linearCorral(['writer']));
-  const panel = await startTestRun(page);
-  const treeIcon = page.locator('[data-term-hint="execution"]');
-  const treeStops = await keyboardAround(page, treeIcon, panel);
-  await tabWithPointerOnIcon(page, treeIcon, treeStops);
-  await pressOutlastsPointer(page, treeIcon, treeStops);
 });
 
 test('no screen explains one term in two places', async ({ page }) => {
-  await importTeam(page, linearCorral(['writer']));
-  await startTestRun(page);
-  await expect(page.getByRole('button', { name: about('execution'), exact: true })).toBeVisible();
-  expect(await icons(page)).toEqual({ execution: 1 });
-
-  await page.goto('/library/teams');
+  await page.goto('/library/playbooks');
   await expect(page.getByRole('tab').first()).toBeVisible();
   expect(await icons(page)).toEqual({});
 
@@ -244,7 +217,6 @@ test('the open activity panel shows Run controls once without an info icon', asy
   test.setTimeout(60_000);
   // Slow simulated replies keep the conversation's run going while it is looked at.
   await page.goto('/?delay=15000');
-  await teamFromTemplate(page);
   await startSession(page, 'Run controls in the activity panel');
   await requestBox(page).fill('Write a short note.');
   await requestBox(page).press('Enter');
@@ -276,88 +248,18 @@ test('the open activity panel shows Run controls once without an info icon', asy
   expect(await rowBoxes(row), 'off the label').toEqual(closed);
 });
 
-/** A team whose plan branches to three roles at once, so the run has several open rows. */
-const branching = (() => {
-  const branches = ['research', 'build', 'check'];
-  const role = (id: string) => ({
-    id: `${id}_role`,
-    name: id,
-    prompt: `Act as ${id}.`,
-    modelProfile: 'model-a',
-    allowedWorkTools: ['write_artifact'],
-    allowedCollaborationTools: ['submit_result'],
-    outputContract: 'text',
-  });
-  const agent = (id: string, from: string | null) => ({
-    id,
-    type: 'agent',
-    label: id,
-    roleId: `${id}_role`,
-    invocation: 'scheduled',
-    inputBindings: from
-      ? [{ kind: 'task_output', name: 'previous', sourceNodeId: from }]
-      : [{ kind: 'run_input', name: 'brief' }],
-    outputName: 'text',
-  });
-  const edge = (source: string, target: string) => ({
-    id: `${source}_out_${target}_in`,
-    source,
-    sourcePort: 'out',
-    target,
-    targetPort: 'in',
-  });
-  return {
-    schemaVersion: '0.1',
-    id: 'branching',
-    name: 'Branching',
-    entryNodeId: 'plan',
-    input: { brief: 'Find why login is slow.', criteria: ['Say what changed.'] },
-    roles: [role('plan'), ...branches.map(role)],
-    nodes: [
-      agent('plan', null),
-      ...branches.map((id) => agent(id, 'plan')),
-      { id: 'meet', type: 'join', label: 'Meet', policy: 'all' },
-      {
-        id: 'output',
-        type: 'output',
-        label: 'Output',
-        inputBindings: [{ kind: 'task_output', name: 'final', sourceNodeId: 'build' }],
-        requireApproval: false,
-      },
-    ],
-    controlEdges: [
-      ...branches.map((id) => edge('plan', id)),
-      ...branches.map((id) => edge(id, 'meet')),
-      edge('meet', 'output'),
-    ],
-    capabilityLinks: [],
-    limits: {
-      maxDelegationDepth: 2,
-      maxModelConcurrency: 6,
-      maxSpawns: 12,
-      maxQuestions: 6,
-      questionTimeoutMs: 120_000,
-    },
-  };
-})();
-
 // features/composer-flow.md "활동 바": at a narrow width a role row stays one line; View, Join here
 // (or the join target's mark) and the place that tells same-role rows apart are never cut, View
 // stands at the same spot in every row, and a long name ends in an ellipsis while the actions stay
 // where they were.
 test('the open activity panel keeps each role row’s actions whole at 320px', async ({ page }) => {
   test.setTimeout(90_000);
-  await importTeam(page, branching);
   await page.goto('/?delay=10000');
   await expect(page.getByRole('button', { name: 'New conversation', exact: true })).toBeVisible({
     timeout: 20_000,
   });
-  await openConversationDetails(page);
-  await page.getByRole('textbox', { name: 'Purpose' }).fill('Role rows at 320px');
-  await page.getByRole('combobox', { name: 'Crew', exact: true }).click();
-  await page.getByRole('option', { name: /Branching/ }).click();
-  await page.getByRole('button', { name: 'Start chat' }).click();
-  await expect(page).toHaveURL(/\/sessions\/session_/);
+  await newConversationFromShortcut(page);
+  await prepareInvestigation(page);
   await requestBox(page).fill('Find why login is slow.');
   await requestBox(page).press('Enter');
   await expect(runGoing(page)).toBeVisible({ timeout: 20_000 });
@@ -491,10 +393,7 @@ test('the open activity panel keeps each role row’s actions whole at 320px', a
 test('the run record names Run controls and its target without an info icon', async ({ page }) => {
   test.setTimeout(60_000);
   // Slow simulated replies keep an execution working while Run controls are open.
-  await page.goto('/demo?delay=8000');
-  await startTestRun(page);
-  await page.getByRole('link', { name: 'Open run page' }).click();
-  await expect(page).toHaveURL(/\/runs\/run_/);
+  await openBrowserRun(page, false, true);
   const monitor = page.getByTestId('run-monitor');
   await monitor.getByRole('tab', { name: 'Graph', exact: true }).click();
   await monitor

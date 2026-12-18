@@ -23,7 +23,6 @@ import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { newCommandId } from '../../sessionActions.ts';
 import { ArchivedSessionNotice } from '../../workbench/ArchivedSessionNotice.tsx';
-import { sessionRunMode } from '../../workbench/autoChoice.ts';
 import { ChatView, placeChatRow } from '../../workbench/ChatView.tsx';
 import { MeetingHandoffLinks } from '../../workbench/MeetingHandoff.tsx';
 import {
@@ -39,6 +38,7 @@ import {
   startedAnswer,
   stopLines,
 } from '../../workbench/meetingTimeline.ts';
+import { sessionRunMode } from '../../workbench/modelChoice.ts';
 import { reveal } from '../../workbench/reviewNavigation.ts';
 import { Composer } from '../../workbench/session/Composer.tsx';
 import { nameOf } from '../../workbench/session/composer/meeting.tsx';

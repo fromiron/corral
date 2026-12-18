@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MIGRATIONS, migrate, openDatabase, SqliteProjectToolStore } from '@corral/storage-sqlite';
+import { openDatabase, SqliteProjectToolStore } from '@corral/storage-sqlite';
 import { FakeClock } from '@corral/testkit';
 import { afterAll, afterEach, expect, test, vi } from 'vitest';
 import { inspectConfig } from '../src/repo-config/inspect.ts';
@@ -86,8 +86,8 @@ test('oversized definitions stay invalid and a tree beyond the file limit cannot
   mkdirSync(folder);
   writeFileSync(join(folder, 'checks.json'), Buffer.alloc(512 * 1024 + 1));
   expect(inspectConfig(root).invalid.map((i) => i.path)).toEqual(['checks.json']);
-  mkdirSync(join(folder, 'crews'));
-  for (let i = 0; i < 200; i++) writeFileSync(join(folder, 'crews', i + '.json'), '{}');
+  mkdirSync(join(folder, 'skills'));
+  for (let i = 0; i < 200; i++) writeFileSync(join(folder, 'skills', i + '.txt'), 'extra');
   expect(inspectConfig(root)).toMatchObject({ state: 'unreadable', diskHash: null });
 });
 test('a reviewed scenario launches and refuses a changed capture at the same revision', () => {
@@ -259,12 +259,12 @@ test('a launch record keeps a bounded diff per changed text input and says why a
   }
 });
 
-test('0072 reapplies with active, superseded and revoked content decisions intact', () => {
-  const db = openDatabase(':memory:');
+test('reopening preserves active, superseded and revoked content decisions', () => {
+  const filename = join(root, 'decisions.db');
+  let db = openDatabase(filename);
+  const connect = () => new SharedConfig(db, new SqliteProjectToolStore(db, new FakeClock()));
   try {
-    expect(MIGRATIONS[71]?.name).toMatch(/^0072_/);
-    const store = new SqliteProjectToolStore(db, new FakeClock());
-    const shared = new SharedConfig(db, store);
+    let shared = connect();
     mkdirSync(folder);
     const write = (id: string) =>
       writeFileSync(
@@ -289,8 +289,9 @@ test('0072 reapplies with active, superseded and revoked content decisions intac
       db.prepare('SELECT * FROM execution_review_versions ORDER BY rowid').all();
     const before = records();
     expect(before.length).toBeGreaterThanOrEqual(3);
-    db.pragma('user_version=70');
-    migrate(db);
+    db.close();
+    db = openDatabase(filename);
+    shared = connect();
     expect(scopes()).toEqual(savedScopes);
     expect(shared.status('other', root).trustedHash).toBeNull();
     expect(records()).toEqual(before);

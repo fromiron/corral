@@ -11,8 +11,8 @@ import { expect, it } from 'vitest';
 import { endpointProvider } from '../src/endpoint.ts';
 import { providerFailure, retryDelay } from '../src/ported/dsh/retry.ts';
 import {
-  LEGACY_PROTOCOL_VERSION,
-  PROTOCOL_VERSION,
+  CORE_PROTOCOL_VERSION,
+  SDK_PROTOCOL_VERSION,
   SdkWorkerFrame,
   WorkerFrame,
 } from '../src/protocol.ts';
@@ -70,10 +70,10 @@ it('keeps the cause across the worker boundary and into the settled frame', () =
     outcome: 'failed',
     ...settledFailure(JSON.stringify(lost)),
   };
-  expect(WorkerFrame.parse({ ...frame, protocolVersion: LEGACY_PROTOCOL_VERSION })).toMatchObject({
+  expect(WorkerFrame.parse({ ...frame, protocolVersion: CORE_PROTOCOL_VERSION })).toMatchObject({
     failure: { cause: 'connection_lost' },
   });
-  expect(SdkWorkerFrame.parse({ ...frame, protocolVersion: PROTOCOL_VERSION })).toMatchObject({
+  expect(SdkWorkerFrame.parse({ ...frame, protocolVersion: SDK_PROTOCOL_VERSION })).toMatchObject({
     failure: { cause: 'connection_lost' },
   });
 });

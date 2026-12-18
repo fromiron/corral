@@ -16,7 +16,7 @@ import { proofLabel } from '../proof-brief/extra-block.ts';
 import { observedFilePath } from './direct-checkpoints.ts';
 import { gitText } from './git.ts';
 import { digest, treeEnv, treeFiles } from './integration-files.ts';
-import type { JoinPath } from './join-apply.ts';
+import type { RestorePath } from './restore-paths.ts';
 import type { WorkspaceService } from './service.ts';
 import { readGitBlob } from './user-git.ts';
 
@@ -55,7 +55,7 @@ export async function retainedRunStart(db: Db, row: RunEvidenceRow, root: string
 
 export type DirectPaths = {
   incomplete: boolean;
-  files: JoinPath[];
+  files: RestorePath[];
   restorePointUnavailable?: RestorePointUnavailable;
 };
 export function readDirectObservations(db: Db, row: RunEvidenceRow): DirectPaths {
@@ -74,14 +74,14 @@ export function readDirectObservations(db: Db, row: RunEvidenceRow): DirectPaths
     LEFT JOIN file_checkpoints p ON p.id=json_extract(c.owner_json,'$.directCheckpointId')
     WHERE c.session_id=? AND c.run_id=? ORDER BY c.rowid`)
     .all(row.session_id, row.run_id);
-  const paths = new Map<string, JoinPath>(),
+  const paths = new Map<string, RestorePath>(),
     gaps = new Set<string>();
   const unavailable = commands.find((c) => c.unavailable)?.unavailable;
   if (unavailable) return { incomplete: true, files: [], restorePointUnavailable: unavailable };
   for (const c of commands) {
     if (!c.changes || !c.confirmed || c.identity !== row.original_id)
       return { incomplete: true, files: [] };
-    for (const entry of JSON.parse(c.changes) as JoinPath[]) {
+    for (const entry of JSON.parse(c.changes) as RestorePath[]) {
       const prior = paths.get(entry.path);
       if (prior && canonicalJson(prior.after) !== canonicalJson(entry.before)) gaps.add(entry.path);
       paths.set(entry.path, { ...entry, before: prior ? prior.before : entry.before });
@@ -138,7 +138,7 @@ export function readDirectRunSnapshot(
         updatedAt: string;
       }
     >(`SELECT kind,path,to_path toPath,before_hash beforeHash,after_hash afterHash,created_at createdAt,updated_at updatedAt
-    FROM file_operations WHERE session_id=? AND (? IS NULL OR run_id=?) AND state='applied' AND workspace_ref_json IS NULL
+    FROM file_operations WHERE session_id=? AND (? IS NULL OR run_id=?) AND state='applied'
     ORDER BY created_at,rowid`)
     .all(sessionId, runId, runId);
   const before = new Map<string, string | null>(),
@@ -207,7 +207,7 @@ export interface RunEndObservation {
   reason: 'not_finished' | 'not_recorded' | 'snapshot_missing' | 'direct_incomplete' | null;
   before: Point | null;
   after: Point | null;
-  observedPaths: JoinPath[];
+  observedPaths: RestorePath[];
   checks: Check[];
 }
 type ChangeReason =
@@ -268,7 +268,7 @@ export function qualifiedEndCheck(
   if (
     !execution ||
     execution.attemptNo !== owner.attemptNo ||
-    execution.workspaceRef?.kind === 'run_arm_paddock' ||
+    (execution.workspaceRef && execution.workspaceRef.sessionId !== row.session_id) ||
     effect?.status !== 'settled' ||
     effect.scope !== owner.executionId ||
     effect.kind !== 'tool' ||
@@ -541,7 +541,7 @@ export class RunEndEvidence {
     if (observation.availability === 'unavailable' || row.source === 'none')
       return unavailable('snapshot_missing');
     let root: string,
-      paths: JoinPath[],
+      paths: RestorePath[],
       reason: ChangeReason | null = null;
     const names = input.paths && [...new Set(input.paths)];
     if (row.source === 'direct') {
@@ -599,7 +599,7 @@ export class RunEndEvidence {
         break;
       }
       let complete = true;
-      const excerpt = async (entry: JoinPath['before']): Promise<string | null> => {
+      const excerpt = async (entry: RestorePath['before']): Promise<string | null> => {
         if (!entry) return null;
         if (entry.mode !== '100644' && entry.mode !== '100755') {
           reason ??= 'unsupported';

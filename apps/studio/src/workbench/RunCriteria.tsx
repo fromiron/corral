@@ -27,9 +27,9 @@ export function RunCriteria({
   const t = useTranslations('Criteria');
   const { meetingHandoffs } = useServices();
   const projection = useRunDisplay(session, (s) => s.projection);
-  const definition = useStore(session, (s) => s.definition);
+  const snapshot = useStore(session, (s) => s.snapshot);
   const runId = projection?.runId;
-  const nameOf = useAgentName(definition);
+  const nameOf = useAgentName(snapshot);
   const [found, setFound] = useState<{ runId: string; receipt: MeetingHandoffReceipt } | null>(
     null,
   );
@@ -51,7 +51,7 @@ export function RunCriteria({
   }, [meetingHandoffs, sessionId, runId]);
   const board = criteriaBoard(
     projection,
-    definition,
+    snapshot,
     found && found.runId === runId ? found.receipt : null,
   );
   if (!board) return null;
@@ -71,7 +71,7 @@ export function RunCriteria({
           onOpenAdvice={onOpenExecution}
           adviser={(executionId) => {
             const observer = projection?.executions[executionId];
-            return observer ? nameOf(observer.nodeId) : executionId;
+            return observer ? nameOf(observer.purpose, observer.name) : executionId;
           }}
           decision={(label) =>
             from ? (

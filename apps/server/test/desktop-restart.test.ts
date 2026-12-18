@@ -6,7 +6,7 @@ import { join, relative, resolve } from 'node:path';
 import { HttpSseTransport, RestCorralRepository } from '@corral/client';
 import { waitForProjection } from '@corral/core';
 import { openReadOnlyDatabase } from '@corral/storage-sqlite';
-import { Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import { Gate, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it } from 'vitest';
 import { type CorralServer, startCorralServer } from '../src/index.ts';
 
@@ -56,18 +56,19 @@ it('update restart refuses active work, then closes only after its normal comple
   const gate = new Gate();
   const { server, call } = await start(gate);
   try {
-    const repository = new RestCorralRepository({ baseUrl: server.url, fetch: call });
-    const saved = await repository.save({
-      definition: linearCorral(['writer']),
-      expectedDefinitionRevision: null,
+    const client = { baseUrl: server.url, fetch: call };
+    const created = await new RestCorralRepository(client).createSession({
+      projectId: 'default',
+      title: 'Restart test',
     });
-    if (!saved.ok) throw new Error(saved.message);
-    const transport = new HttpSseTransport({ baseUrl: server.url, fetch: call });
+    if (!created.ok) throw new Error(created.message);
+    const transport = new HttpSseTransport(client);
     const started = await transport.startRun({
       schemaVersion: '0.1',
       commandId: 'cmd_restart_test',
-      corralId: saved.record.corralId,
-      definitionRevision: 1,
+      sessionId: created.session.sessionId,
+      brief: 'Write a note.',
+      choice: { modelProfile: 'model-a' },
       mode: 'mock',
     });
     if (!started.runId) throw new Error('Run did not start');
@@ -106,7 +107,7 @@ it('a pending HTTP mutation blocks restart before the route can start a Run', as
   expect((await call(`${server.url}/api/v1/projects`)).status).toBe(200);
   const storageVersion = server.desktopStorageVersion();
   expect(await server.closeIfIdle(true)).toBe(true);
-  const backups = join(workspace, '.corral', 'update-backups');
+  const backups = join(workspace, '.corral-state', 'update-backups');
   const names = readdirSync(backups);
   expect(names).toHaveLength(1);
   const snapshot = join(backups, names[0] ?? '');
@@ -125,7 +126,7 @@ it('a pending HTTP mutation blocks restart before the route can start a Run', as
 
 it('a failed pre-update backup restores server admission and permits a later clean restart', async () => {
   const { server, call, workspace } = await start();
-  const blocked = join(workspace, '.corral', 'update-backups');
+  const blocked = join(workspace, '.corral-state', 'update-backups');
   writeFileSync(blocked, 'A file prevents creating the backup directory.');
   await expect(server.closeIfIdle(true)).rejects.toThrow();
   const created = await call(`${server.url}/api/v1/projects`, {

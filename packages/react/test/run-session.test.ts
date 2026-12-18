@@ -1,5 +1,4 @@
 import type {
-  CorralDefinition,
   Receipt,
   RunCommand,
   RunEvent,
@@ -9,21 +8,29 @@ import type {
 import {
   type ApprovalView,
   applyEvent,
+  builtinPlaybooks,
   Coordinator,
   emptyProjection,
   InProcessTransport,
+  type RunSnapshot,
   type RuntimeSnapshot,
   type TransportHandlers,
 } from '@corral/core';
 import {
   FakeClock,
   Gate,
-  linearCorral,
+  runSnapshot,
   ScriptedAgentAdapter,
   SequentialIdFactory,
 } from '@corral/testkit';
 import { describe, expect, it, vi } from 'vitest';
 import { createRunSession, type RunSessionState } from '../src/run/session.ts';
+
+const work = {
+  choice: { modelProfile: 'model-a' },
+  brief: 'Write a short answer',
+  mode: 'mock',
+} as const;
 
 function session(gates: Gate[] = []) {
   let reply = 0;
@@ -65,8 +72,8 @@ function replayEvent(runId: string, sequence: number): RunEvent {
     type: 'task.created',
     payload: {
       taskId: `task_${sequence}`,
-      nodeId: 'writer',
-      roleId: 'writer_role',
+      name: 'writer',
+      purpose: 'main',
       contract: 'text',
       dependsOnTaskIds: [],
     },
@@ -90,7 +97,7 @@ describe('initial run replay readiness', () => {
       return () => {};
     });
     const store = createRunSession({
-      getRunDefinition: async () => linearCorral(['writer']),
+      getRunSnapshot: async () => runSnapshot(),
       getSnapshot: () => snapshot,
       subscribe,
     } as never);
@@ -126,7 +133,7 @@ describe('initial run replay readiness', () => {
       return () => {};
     });
     const store = createRunSession({
-      getRunDefinition: async () => linearCorral(['writer']),
+      getRunSnapshot: async () => runSnapshot(),
       getSnapshot: () => snapshot,
       subscribe,
     } as never);
@@ -147,7 +154,7 @@ describe('initial run replay readiness', () => {
     const handlers = new Map<string, TransportHandlers>();
     const resolvers = new Map<string, (snapshot: RuntimeSnapshot) => void>();
     const store = createRunSession({
-      getRunDefinition: async () => linearCorral(['writer']),
+      getRunSnapshot: async () => runSnapshot(),
       getSnapshot: (id: string) =>
         new Promise<RuntimeSnapshot>((resolve) => resolvers.set(id, resolve)),
       subscribe: (id: string, _after: number, next: TransportHandlers) => {
@@ -182,7 +189,7 @@ describe('initial run replay readiness', () => {
   it('unblocks after snapshot failure and continues displaying later stream events', async () => {
     let handlers!: TransportHandlers;
     const store = createRunSession({
-      getRunDefinition: async () => linearCorral(['writer']),
+      getRunSnapshot: async () => runSnapshot(),
       getSnapshot: async () => {
         throw new Error('snapshot unavailable');
       },
@@ -203,7 +210,7 @@ describe('initial run replay readiness', () => {
   it('unblocks after a replay stream error before reaching the snapshot target', async () => {
     let handlers!: TransportHandlers;
     const store = createRunSession({
-      getRunDefinition: async () => linearCorral(['writer']),
+      getRunSnapshot: async () => runSnapshot(),
       getSnapshot: async () => replaySnapshot('run_error', 2),
       subscribe: (_id: string, _after: number, next: TransportHandlers) => {
         handlers = next;
@@ -229,7 +236,7 @@ describe('initial run replay readiness', () => {
       return () => {};
     });
     const store = createRunSession({
-      getRunDefinition: async () => linearCorral(['writer']),
+      getRunSnapshot: async () => runSnapshot(),
       getSnapshot: () => snapshot,
       subscribe,
     } as never);
@@ -247,7 +254,7 @@ describe('initial run replay readiness', () => {
 
   it('is ready without waiting when the transport has no snapshot API', async () => {
     const store = createRunSession({
-      getRunDefinition: async () => linearCorral(['writer']),
+      getRunSnapshot: async () => runSnapshot(),
       subscribe: () => () => {},
     } as never);
     await store.getState().open('run_no_snapshot');
@@ -257,47 +264,44 @@ describe('initial run replay readiness', () => {
 });
 
 describe('run session', () => {
-  it('retains the authored team of this test run, not the materialized copy or another run', async () => {
+  it('keeps the exact playbook snapshot only for the active run', async () => {
     const store = session();
-    const team = linearCorral(['writer']);
-    team.sharedOutrider = {
-      modelProfile: 'critic',
-      principles: 'Check facts.',
-      targets: { kind: 'all' },
-    };
-    await store.getState().start(team);
-    expect(store.getState().startDefinition?.sharedOutrider).toEqual(team.sharedOutrider);
-    expect(store.getState().definition?.sharedOutrider).toBeUndefined();
+    const book = builtinPlaybooks()[0]!;
+    const { scope, id, hash } = book;
+    await store
+      .getState()
+      .start({ ...work, playbook: { kind: 'saved', ref: { scope, id, hash } } });
+    expect(store.getState().snapshot?.playbook).toEqual(book);
     await store.getState().open('run_missing');
-    expect(store.getState().startDefinition).toBeNull();
+    expect(store.getState().snapshot).toBeNull();
     store.getState().dispose();
   });
 
   it('shares an in-flight same-run open and starts a fresh read after disposal', async () => {
-    const reads: ((definition: CorralDefinition | null) => void)[] = [];
-    const getRunDefinition = vi.fn(
-      () => new Promise<CorralDefinition | null>((resolve) => reads.push(resolve)),
+    const reads: ((snapshot: RunSnapshot | null) => void)[] = [];
+    const getRunSnapshot = vi.fn(
+      () => new Promise<RunSnapshot | null>((resolve) => reads.push(resolve)),
     );
     const unsubscribe = vi.fn();
     const subscribe = vi.fn(() => unsubscribe);
-    const store = createRunSession({ getRunDefinition, subscribe } as never);
+    const store = createRunSession({ getRunSnapshot, subscribe } as never);
     const first = store.getState().open('run_current');
     const second = store.getState().open('run_current');
-    expect(getRunDefinition).toHaveBeenCalledTimes(1);
-    reads[0]?.(linearCorral(['writer']));
+    expect(getRunSnapshot).toHaveBeenCalledTimes(1);
+    reads[0]?.(runSnapshot());
     await Promise.all([first, second]);
     expect(subscribe).toHaveBeenCalledTimes(1);
     store.getState().dispose();
     const stale = store.getState().open('run_current');
     store.getState().dispose();
     const current = store.getState().open('run_current');
-    expect(getRunDefinition).toHaveBeenCalledTimes(3);
-    const definition = linearCorral(['current']);
-    reads[2]?.(definition);
+    expect(getRunSnapshot).toHaveBeenCalledTimes(3);
+    const snapshot = runSnapshot({ requestId: 'req_current' });
+    reads[2]?.(snapshot);
     await current;
-    reads[1]?.(linearCorral(['stale']));
+    reads[1]?.(runSnapshot({ requestId: 'req_stale' }));
     await stale;
-    expect(store.getState().definition).toEqual(definition);
+    expect(store.getState().snapshot).toEqual(snapshot);
     expect(subscribe).toHaveBeenCalledTimes(2);
     store.getState().dispose();
     expect(unsubscribe).toHaveBeenCalledTimes(2);
@@ -306,7 +310,7 @@ describe('run session', () => {
     await missing;
     expect(store.getState().missingRunId).toBe('run_missing');
     const retry = store.getState().open('run_missing');
-    reads[4]?.(definition);
+    reads[4]?.(snapshot);
     await retry;
     expect(store.getState().missingRunId).toBeNull();
     expect(subscribe).toHaveBeenCalledTimes(3);
@@ -320,7 +324,7 @@ describe('run session', () => {
       let reject = (_error: Error) => {};
       let sent: RunCommand | undefined;
       const store = createRunSession({
-        getRunDefinition: async () => linearCorral(['writer']),
+        getRunSnapshot: async () => runSnapshot(),
         subscribe: () => () => {},
         sendCommand: (command: RunCommand) => {
           sent = command;
@@ -377,7 +381,7 @@ describe('run session', () => {
     let sequence = 0;
     const store = createRunSession(
       {
-        getRunDefinition: async () => linearCorral(['writer']),
+        getRunSnapshot: async () => runSnapshot(),
         subscribe: () => () => {},
         sendCommand: (command: RunCommand) =>
           new Promise<Receipt>((finish, reject) => pending.push({ command, finish, reject })),
@@ -421,28 +425,28 @@ describe('run session', () => {
 
   it('failed opening stays scoped to its requested run and ignores old failures', async () => {
     let failOld!: (error: Error) => void;
-    const getRunDefinition = vi
+    const getRunSnapshot = vi
       .fn()
       .mockImplementationOnce(
         () =>
-          new Promise<CorralDefinition>((_resolve, reject) => {
+          new Promise<RunSnapshot>((_resolve, reject) => {
             failOld = reject;
           }),
       )
-      .mockRejectedValueOnce(new Error('current definition unavailable'))
-      .mockResolvedValue(linearCorral(['writer']));
+      .mockRejectedValueOnce(new Error('current snapshot unavailable'))
+      .mockResolvedValue(runSnapshot());
     const subscribe = vi.fn(() => () => {});
-    const store = createRunSession({ getRunDefinition, subscribe } as never);
+    const store = createRunSession({ getRunSnapshot, subscribe } as never);
     const old = store.getState().open('run_old');
     await store.getState().open('run_current');
     expect(store.getState()).toMatchObject({
       runId: 'run_current',
       projection: null,
-      streamError: 'Error: current definition unavailable',
+      streamError: 'Error: current snapshot unavailable',
     });
     failOld(new Error('obsolete failure'));
     await old;
-    expect(store.getState().streamError).toBe('Error: current definition unavailable');
+    expect(store.getState().streamError).toBe('Error: current snapshot unavailable');
     await store.getState().open('run_current');
     expect(store.getState().runId).toBe('run_current');
     expect(store.getState().streamError).toBeNull();
@@ -458,7 +462,7 @@ describe('run session', () => {
       return unsubscribe;
     });
     const store = createRunSession({
-      getRunDefinition: async () => linearCorral(['writer']),
+      getRunSnapshot: async () => runSnapshot(),
       subscribe,
     } as never);
     await store.getState().open('run_current');
@@ -485,7 +489,7 @@ describe('run session', () => {
           }),
       );
     const store = createRunSession({
-      getRunDefinition: async () => linearCorral(['writer']),
+      getRunSnapshot: async () => runSnapshot(),
       subscribe: () => () => {},
       getArtifactText,
     } as never);
@@ -508,16 +512,16 @@ describe('run session', () => {
 
   it('follows a run to completion and loads the output text', async () => {
     const store = session();
-    await store.getState().start(linearCorral(['writer']));
+    await store.getState().start(work);
     const done = await until(store, (s) => s.outputText !== null);
     expect(done.projection?.status).toBe('succeeded');
-    expect(done.outputText).toContain('writer (writer) turn 2');
+    expect(done.outputText).toContain('Assistant (main) turn 2');
   });
 
   it('shows a steer as queued from its receipt, then delivered from committed events', async () => {
     const gates = [new Gate(), new Gate()];
     const store = session(gates);
-    await store.getState().start(linearCorral(['writer']));
+    await store.getState().start(work);
     const running = await until(store, (s) =>
       Object.values(s.projection?.executions ?? {}).some((e) => e.modelCallIds.length === 1),
     );
@@ -544,7 +548,7 @@ describe('run session', () => {
   it('refreshes a pending pause receipt when the run is cancelled before pausing', async () => {
     const gate = new Gate();
     const store = session([gate]);
-    await store.getState().start(linearCorral(['writer']));
+    await store.getState().start(work);
     await until(store, (s) => Object.keys(s.projection?.modelCalls ?? {}).length === 1);
     const pause = await store.getState().sendCommand({ type: 'pause', payload: { scope: 'run' } });
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -560,7 +564,7 @@ describe('run session', () => {
     store.getState().dispose();
   });
 
-  it('reopens a finished run from the runtime, with its definition and output', async () => {
+  it('reopens a finished run from the runtime, with its snapshot and output', async () => {
     const transport = new InProcessTransport(
       new Coordinator({
         clock: new FakeClock(),
@@ -569,7 +573,7 @@ describe('run session', () => {
       }),
     );
     const first = createRunSession(transport, () => 'cmd_first');
-    await first.getState().start(linearCorral(['writer']));
+    await first.getState().start(work);
     const runId = (await until(first, (s) => s.outputText !== null)).runId ?? '';
 
     // A reloaded page: a new session that only knows the run id.
@@ -579,8 +583,8 @@ describe('run session', () => {
     const state = await until(reopened, (s) => s.outputText !== null);
     expect(state.runId).toBe(runId);
     expect(state.projection?.status).toBe('succeeded');
-    expect(state.definition?.id).toBe('linear');
-    expect(state.outputText).toContain('writer (writer) turn 1');
+    expect(state.snapshot?.input.brief).toBe(work.brief);
+    expect(state.outputText).toContain('Assistant (main) turn 1');
 
     const missing = createRunSession(transport);
     await missing.getState().open('run_gone');
@@ -590,54 +594,25 @@ describe('run session', () => {
   });
 
   it.each([true, false])(
-    'forwards the human permission mode for a standalone start (saved=%s)',
-    async (saved) => {
-      const requests: unknown[] = [];
-      const inner = new InProcessTransport(
-        new Coordinator({
-          clock: new FakeClock(),
-          ids: new SequentialIdFactory(),
-          agents: new ScriptedAgentAdapter({ turns: 1 }),
-          corrals: { getDefinition: () => linearCorral(['writer'], 'saved') },
-        }),
-      );
-      const transport = Object.assign(Object.create(inner), {
-        startRun: (request: Parameters<typeof inner.startRun>[0]) => {
-          requests.push(request);
-          return inner.startRun(request);
-        },
-      }) as typeof inner;
-      const store = createRunSession(transport, () => 'cmd_saved');
-      await store
-        .getState()
-        .start(
-          linearCorral(['writer'], 'saved'),
-          saved ? { corralId: 'saved', definitionRevision: 3 } : undefined,
-          'mock',
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          'accept_checks',
-        );
-      expect(requests).toEqual([
-        {
-          schemaVersion: '0.1',
-          commandId: 'cmd_saved',
-          ...(saved
-            ? { corralId: 'saved', definitionRevision: 3 }
-            : { definition: linearCorral(['writer'], 'saved') }),
-          permissionMode: 'accept_checks',
-          mode: 'mock',
-        },
-      ]);
+    'pins the chosen permissions on a standalone start (playbook=%s)',
+    async (withBook) => {
+      const store = session();
+      const book = builtinPlaybooks()[0]!;
+      await store.getState().start({
+        ...work,
+        permissionMode: 'accept_checks',
+        ...(withBook ? { playbook: { kind: 'draft' as const, content: book.content } } : {}),
+      });
       expect(store.getState().runId).toMatch(/^run_/);
+      expect(store.getState().snapshot?.permissionMode).toBe('accept_checks');
+      expect(store.getState().snapshot?.playbook?.scope).toBe(withBook ? 'draft' : undefined);
+      store.getState().dispose();
     },
   );
 
   it('keeps every committed event, in order, next to the projection they build', async () => {
     const store = session();
-    await store.getState().start(linearCorral(['research', 'writer']));
+    await store.getState().start(work);
     const done = await until(store, (s) => s.projection?.status === 'succeeded');
     expect(done.events.map((e) => e.runSeq)).toEqual(done.events.map((_, i) => i + 1));
     expect(done.events.at(-1)?.runSeq).toBe(done.projection?.lastSeq);
@@ -662,7 +637,7 @@ describe('run session', () => {
       },
     }) as typeof inner;
     const store = createRunSession(transport);
-    await store.getState().start(linearCorral(['writer']));
+    await store.getState().start(work);
     const send = (modelCallId: string, chunkIndex: number, text: string) =>
       frames[0]?.({ runId: store.getState().runId ?? '', modelCallId, chunkIndex, text });
     send('call_a', 0, 'Hel');
@@ -680,11 +655,12 @@ describe('run session', () => {
 
   it('keeps a rejected start visible instead of pretending a run exists', async () => {
     const store = session();
-    const definition = linearCorral(['writer']);
-    definition.entryNodeId = 'output';
-    await store.getState().start(definition);
+    await store.getState().start({
+      ...work,
+      playbook: { kind: 'saved', ref: { scope: 'builtin', id: 'fix-bug', hash: '0'.repeat(64) } },
+    });
     expect(store.getState().runId).toBeNull();
-    expect(store.getState().startError?.code).toBe('GRAPH_INVALID');
+    expect(store.getState().startError?.code).toBe('REVISION_CONFLICT');
   });
 });
 
@@ -746,7 +722,7 @@ describe('Run controls command session', () => {
     });
     let id = 0;
     const store = createRunSession(transport, () => `cmd_recover_${++id}`);
-    await store.getState().start(linearCorral(['writer']));
+    await store.getState().start(work);
     const ready = await until(store, (s) => Boolean(s.projection?.executionOrder.length));
     const execution = ready.projection?.executionOrder[0] ?? '';
     await expect(store.getState().steer(execution, 'Use sources')).rejects.toThrow('response lost');
@@ -766,7 +742,7 @@ describe('Run controls command session', () => {
     let offline = true;
     const transport = {
       getReceipt: vi.fn(async () => null),
-      getRunDefinition: async () => linearCorral(['writer']),
+      getRunSnapshot: async () => runSnapshot(),
       subscribe: () => () => {},
       async sendCommand(command: RunCommand): Promise<Receipt> {
         sent.push(command);
@@ -803,18 +779,18 @@ describe('Run controls command session', () => {
 
 describe('run selection races', () => {
   it('ignores an old open response and never subscribes it after the current run', async () => {
-    const replies = new Map<string, (definition: CorralDefinition) => void>();
+    const replies = new Map<string, (snapshot: RunSnapshot) => void>();
     const stopped: string[] = [];
     const subscribe = vi.fn((runId: string) => () => stopped.push(runId));
     const store = createRunSession({
-      getRunDefinition: (runId: string) => new Promise((resolve) => replies.set(runId, resolve)),
+      getRunSnapshot: (runId: string) => new Promise((resolve) => replies.set(runId, resolve)),
       subscribe,
     } as never);
     const older = store.getState().open('run_old');
     const current = store.getState().open('run_current');
-    replies.get('run_current')?.(linearCorral(['writer']));
+    replies.get('run_current')?.(runSnapshot());
     await current;
-    replies.get('run_old')?.(linearCorral(['writer']));
+    replies.get('run_old')?.(runSnapshot());
     await older;
     expect(store.getState().runId).toBe('run_current');
     expect(subscribe.mock.calls.map(([id]) => id)).toEqual(['run_current']);
@@ -830,15 +806,15 @@ describe('run selection races', () => {
         new Promise((resolve) => {
           finish = resolve;
         }),
-      getRunDefinition: async () => linearCorral(['writer']),
+      getRunSnapshot: async () => runSnapshot(),
       subscribe,
     } as never);
-    const starting = store.getState().start(linearCorral(['writer']));
+    const starting = store.getState().start(work);
     await store.getState().open('run_current');
     finish?.({ runId: 'run_old', receipt: {} as Receipt });
     await starting;
     expect(store.getState().runId).toBe('run_current');
-    const late = store.getState().start(linearCorral(['writer']));
+    const late = store.getState().start(work);
     store.getState().dispose();
     finish?.({ runId: 'run_disposed', receipt: {} as Receipt });
     await late;
@@ -849,12 +825,12 @@ describe('run selection races', () => {
     let rejectOld: ((reason: Error) => void) | undefined;
     const handlers: TransportHandlers[] = [];
     const store = createRunSession({
-      getRunDefinition: (id: string) =>
+      getRunSnapshot: (id: string) =>
         id === 'old'
           ? new Promise((_resolve, reject) => {
               rejectOld = reject;
             })
-          : Promise.resolve(linearCorral(['writer'])),
+          : Promise.resolve(runSnapshot()),
       subscribe: (_run: string, _after: number, next: TransportHandlers) => {
         handlers.push(next);
         return () => {};
@@ -890,7 +866,7 @@ describe('receipt refresh boundaries', () => {
     let handlers: TransportHandlers | undefined;
     let sequence = 0;
     const store = createRunSession({
-      getRunDefinition: async () => linearCorral(['writer']),
+      getRunSnapshot: async () => runSnapshot(),
       getReceipt,
       sendCommand,
       subscribe: (_run: string, _after: number, next: TransportHandlers) => {
@@ -1214,7 +1190,7 @@ describe('secret decision recovery', () => {
 it('repairs a broken stream from a committed completed response on replay', async () => {
   let handlers: TransportHandlers | undefined;
   const transport = {
-    getRunDefinition: async () => linearCorral(['writer']),
+    getRunSnapshot: async () => runSnapshot(),
     subscribe: (_runId: string, _after: number, next: TransportHandlers) => {
       handlers = next;
       return () => {};
@@ -1287,7 +1263,6 @@ describe('a run’s output and its success, one commit', () => {
     reasonCode: 'started',
   });
   const output = event(2, 'output.finalized', {
-    nodeId: 'output',
     artifactVersionIds: ['answer'],
     approvalId: null,
   });
@@ -1299,7 +1274,7 @@ describe('a run’s output and its success, one commit', () => {
   async function following() {
     let handlers!: TransportHandlers;
     const store = createRunSession({
-      getRunDefinition: async () => linearCorral(['writer']),
+      getRunSnapshot: async () => runSnapshot(),
       getArtifactText: async () => 'The answer',
       subscribe: (_id: string, _after: number, value: TransportHandlers) => {
         handlers = value;
@@ -1347,7 +1322,7 @@ describe('a run’s output and its success, one commit', () => {
   });
 });
 
-it('a failed effective-definition read never disconnects an accepted run', async () => {
+it('a failed effective-snapshot read never disconnects an accepted run', async () => {
   const gate = new Gate();
   const transport = new InProcessTransport(
     new Coordinator({
@@ -1357,20 +1332,20 @@ it('a failed effective-definition read never disconnects an accepted run', async
     }),
   );
   const read = vi
-    .spyOn(transport, 'getRunDefinition')
+    .spyOn(transport, 'getRunSnapshot')
     .mockRejectedValueOnce(new Error('metadata unavailable'));
   const start = vi.spyOn(transport, 'startRun');
   const subscribe = vi.spyOn(transport, 'subscribe');
   const store = createRunSession(transport);
   try {
-    await store.getState().start(linearCorral(['writer']));
+    await store.getState().start(work);
     expect(subscribe).toHaveBeenCalledTimes(1);
     expect(store.getState().projection).not.toBeNull();
     const runId = store.getState().runId!;
     await store.getState().open(runId);
     expect(read).toHaveBeenCalledTimes(2);
     expect(start).toHaveBeenCalledTimes(1);
-    expect(store.getState().definition).not.toBeNull();
+    expect(store.getState().snapshot).not.toBeNull();
   } finally {
     gate.open();
     store.getState().dispose();
@@ -1384,7 +1359,7 @@ it('restores a private prefix before merging raced frames and ignores frames aft
     resolve = done;
   });
   const store = createRunSession({
-    getRunDefinition: async () => linearCorral(['writer']),
+    getRunSnapshot: async () => runSnapshot(),
     getSnapshot: () => snapshot,
     subscribe: (_id: string, _after: number, value: TransportHandlers) => {
       handlers = value;
@@ -1425,7 +1400,7 @@ it('refreshes the bounded prefix marker when the run stops in the current view',
       partialOutputs: { call: { text: 'prefix', next: 1, truncated: true } },
     });
   const store = createRunSession({
-    getRunDefinition: async () => linearCorral(['writer']),
+    getRunSnapshot: async () => runSnapshot(),
     getSnapshot,
     subscribe: (_id: string, _after: number, value: TransportHandlers) => {
       handlers = value;

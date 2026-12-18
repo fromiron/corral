@@ -127,7 +127,7 @@ export class ConversationDrafts {
       ...(entry?.attachments ?? []),
       ...(entry?.images ?? []),
     ];
-    const imageRefs = (run.snapshot.definition.input.images ?? []).filter(
+    const imageRefs = (run.snapshot.input.images ?? []).filter(
       (image) =>
         !refs.some((ref) => ref.kind === 'result' && ref.artifactVersionId === image.imageId),
     );
@@ -277,9 +277,7 @@ export class ConversationDrafts {
         existing?.image ??
         this.runs
           .getRun(ownerRunId)
-          ?.snapshot.definition.input.images?.find(
-            (image) => image.imageId === ref.artifactVersionId,
-          );
+          ?.snapshot.input.images?.find((image) => image.imageId === ref.artifactVersionId);
       const captured = image ? this.copyImage(parentId, childId, ownerRunId, image) : null;
       if (image && !captured) return null;
       if (existing) {
@@ -315,9 +313,7 @@ export class ConversationDrafts {
     if (!image) {
       const source = this.runs.getRun(ownerRunId);
       if (
-        !source?.snapshot.definition.input.images?.some(
-          (meta) => canonicalJson(meta) === canonicalJson(ref),
-        )
+        !source?.snapshot.input.images?.some((meta) => canonicalJson(meta) === canonicalJson(ref))
       )
         return null;
       if (source.sessionId) image = this.images.read(source.sessionId, ref);

@@ -423,7 +423,6 @@ export function PendingTray({
                 ) : (
                   <RunResponseArea
                     session={runFor(runId)}
-                    sessionId={sessionId}
                     onOpenArtifact={(artifactVersionId) => onOpenArtifact(runId, artifactVersionId)}
                     policySettingsAction={
                       // A way out of a tool card, quieter than its decisions.

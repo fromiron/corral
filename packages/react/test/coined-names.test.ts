@@ -17,25 +17,25 @@ function leaves(tree: Tree, prefix = ''): Map<string, string> {
 describe('the names and meanings in the glossary', () => {
   it.each([
     [
-      'corral',
-      'Crew',
-      '크루',
-      'A saved team you can reuse: its roles and the order work passes between them.',
-      '저장해 두고 다시 쓰는 팀입니다. 역할과 일이 넘어가는 순서를 담습니다.',
+      'execution',
+      'Execution',
+      '실행 단위',
+      'One attempt by an agent to complete a task.',
+      '에이전트가 작업 하나를 처리하는 한 번의 시도입니다.',
     ],
     [
       'harness',
       'Harness',
       '하네스',
-      'A saved set of skills, extensions and tools a role can use.',
-      '역할이 사용할 수 있는 스킬·확장·도구를 한 묶음으로 저장한 것입니다.',
+      'A saved set of skills, extensions and tools an agent can use.',
+      '에이전트가 사용할 스킬·확장·도구를 한 묶음으로 저장한 것입니다.',
     ],
     [
       'outrider',
       'Advisor',
       '어드바이저',
-      'An Advisor can watch another role’s work and offer advice, while Required review is a separate setting.',
-      '다른 역할의 작업을 지켜보고 조언하는 역할로, 제출 전 필수 검토는 따로 설정합니다.',
+      'An Advisor watches the work and offers suggestions. Independent review gives a separate verdict.',
+      '작업을 지켜보고 조언합니다. 독립 검토는 별도로 판정을 내립니다.',
     ],
     [
       'paddock',
@@ -69,23 +69,9 @@ describe('the names and meanings in the glossary', () => {
   });
 });
 
-/**
- * Text written for the model keeps the words the model's tool descriptions use (glossary.md,
- * "Coined names"): a role's duty is sent to the model as its instructions, so its "working copy" /
- * "작업 사본" stays.
- */
-const MODEL_FACING = new Set([
-  // The duty of the builder preset's role, sent to the model as its instructions.
-  'TeamTemplates.presets.builder.duty',
-  // The duties of the feature template's Implementation and the bug-fix template's Fix roles,
-  // sent to the model as their instructions.
-  'TeamTemplates.templates.feature.roles.implement.duty',
-  'TeamTemplates.templates.bug-fix.roles.fix.duty',
-]);
-
 const RETIRED: [string, RegExp][] = [
   ['work style', /work[ -]styles?/i],
-  ['작업 방식', /작업 방식/],
+
   ['Outrider', /\boutriders?\b/i],
   ['아웃라이더', /아웃라이더/],
   ['Reins', /\breins\b/i],
@@ -149,21 +135,19 @@ function screenText(message: string): string {
 }
 
 describe('the Korean spelling of the coined names', () => {
-  it('writes Harness, Run controls, Advisor, Crew and Worktree in Korean on Korean screens', () => {
+  it('writes Harness, Run controls, Advisor, Playbook and Worktree in Korean on Korean screens', () => {
     const found: string[] = [];
     for (const [key, value] of leaves(ko as unknown as Tree)) {
-      if (MODEL_FACING.has(key)) continue;
-      if (/Harness|Run controls|Advisor|Crew|Worktree/.test(screenText(value)))
+      if (/Harness|Run controls|Advisor|Playbook|Crew|Worktree/.test(screenText(value)))
         found.push(`${key}: ${value}`);
     }
     expect(found).toEqual([]);
   });
 
-  it('keeps the Latin Corral for the product and writes the saved team as 크루', () => {
+  it('uses Corral for the product and 작업 방식 for Playbooks', () => {
     expect(ko.Inbox.empty).toBe('Corral이 조용합니다');
-    expect(ko.Workspace.empty).toBe('크루가 아직 없습니다');
-    expect(ko.Composer.teamLabel).toBe('크루');
-    expect(en.Composer.teamLabel).toBe('Crew');
+    expect(ko.Playbooks.title).toBe('작업 방식');
+    expect(en.Playbooks.title).toBe('Playbooks');
   });
 });
 
@@ -182,19 +166,9 @@ describe('the retired screen names', () => {
     const found: string[] = [];
     for (const catalog of [en, ko]) {
       for (const [key, value] of leaves(catalog as unknown as Tree)) {
-        if (MODEL_FACING.has(key)) continue;
         if (pattern.test(screenText(value))) found.push(`${key}: ${value}`);
       }
     }
     expect(found).toEqual([]);
-  });
-
-  it('allows only keys that exist and still say a retired word', () => {
-    const enLeaves = leaves(en as unknown as Tree);
-    const koLeaves = leaves(ko as unknown as Tree);
-    for (const key of MODEL_FACING) {
-      const both = `${enLeaves.get(key)}\n${koLeaves.get(key)}`;
-      expect(RETIRED.some(([, pattern]) => pattern.test(both))).toBe(true);
-    }
   });
 });

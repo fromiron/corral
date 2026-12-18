@@ -1,27 +1,23 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CorralDefinition } from '@corral/contracts';
-import { Coordinator, InProcessTransport, reviewCriteriaHash } from '@corral/core';
-import {
-  FakeClock,
-  linearCorral,
-  ScriptedAgentAdapter,
-  SequentialIdFactory,
-} from '@corral/testkit';
+import { builtinPlaybooks, Coordinator, InProcessTransport } from '@corral/core';
+import { FakeClock, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { afterEach, expect, it } from 'vitest';
-import reviewTeam from '../../../examples/research-team.corral.json' with { type: 'json' };
-import { executeOnce, loadSuite, runSuite } from '../src/exec.ts';
+import { loadSuite, runSuite } from '../src/exec.ts';
+import { requireApproval } from './fixtures/approval.ts';
 
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
-const runtime = () =>
+const choice = { modelProfile: 'model-a' };
+const runtime = (approval = false) =>
   new InProcessTransport(
     new Coordinator({
       clock: new FakeClock(),
       ids: new SequentialIdFactory(),
+      ...(approval ? { admission: { gates: { 'model.request': requireApproval } } } : {}),
       agents: new ScriptedAgentAdapter({
         turns: 1,
         appendNotes: false,
@@ -38,7 +34,7 @@ it('prepares a fresh pinned work session for each comparison case', async () => 
       { id: 'one', brief: 'First' },
       { id: 'two', brief: 'Second' },
     ],
-    variants: [{ id: 'base', corral: 'base.json', definition: linearCorral(['writer']) }],
+    variants: [{ id: 'base', choice }],
   };
   const report = await runSuite(transport, suite, 'mock', {
     signal: new AbortController().signal,
@@ -60,45 +56,49 @@ it('prepares a fresh pinned work session for each comparison case', async () => 
     runSuite(runtime(), suite, 'mock', { signal: new AbortController().signal }),
   ).rejects.toThrow(/workspace/i);
 });
-it('counts a correct candidate rejected by a recipe and records the repair lineage', async () => {
-  const definition = CorralDefinition.parse(reviewTeam),
-    loop = definition.nodes.find((node) => node.type === 'loop');
-  if (!loop) throw new Error('missing loop');
-  // Without its exhausted path, a recipe that rejects the last attempt fails the Run.
-  definition.controlEdges = definition.controlEdges.filter(
-    (edge) => !(edge.source === loop.id && edge.sourcePort === 'exhausted'),
-  );
-  expect(definition.controlEdges.some((edge) => edge.source === loop.id)).toBe(true);
-  loop.reviewRecipe = {
-    recipeId: 'eval-review',
-    revision: 1,
-    criteriaHash: reviewCriteriaHash(definition.input.criteria),
-    candidateNodeId: 'write',
-    evaluatorRoleId: 'reviewer',
-    criteriaFiles: [],
-    checkIds: [],
-    maxAttempts: 1,
-    maxRepairs: 0,
+it('pins a saved playbook and refuses a changed hash before the first case', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'corral-playbook-eval-'));
+  roots.push(root);
+  const path = join(root, 'suite.json');
+  const { scope, id, hash } = builtinPlaybooks()[0]!;
+  const ref = { scope, id, hash };
+  const suite = {
+    schemaVersion: '0.1',
+    briefs: [{ id: 'one', brief: 'Answer' }],
+    variants: [
+      { id: 'plain', choice },
+      { id: 'method', choice, playbook: { kind: 'saved', ref } },
+    ],
   };
-  const report = await runSuite(
-    runtime(),
-    {
-      briefs: [{ id: 'one', brief: 'Answer', expected: { kind: 'json', value: { answer: 42 } } }],
-      variants: [{ id: 'review', group: 'review_repair', corral: 'review.json', definition }],
-    },
-    'mock',
-    { signal: new AbortController().signal },
-  );
-  expect(report.results[0]).toMatchObject({
-    status: 'failed',
-    repairRounds: 0,
-    quality: { finalCorrect: false, candidateCorrect: true, unnecessaryRejection: true },
+  writeFileSync(path, JSON.stringify(suite));
+  const parsed = loadSuite(path);
+  if (!parsed.ok) throw new Error(parsed.errors.join(' '));
+  const report = await runSuite(runtime(), parsed.suite, 'mock', {
+    signal: new AbortController().signal,
   });
-  expect(report.results[0]?.recipeHashes).toHaveLength(1);
+  expect(report.results[1]?.playbook).toEqual(ref);
+  expect(report.results[1]?.specHash).not.toEqual(report.results[0]?.specHash);
+  writeFileSync(
+    path,
+    JSON.stringify({
+      ...suite,
+      variants: [
+        suite.variants[0],
+        {
+          id: 'method',
+          choice,
+          playbook: { kind: 'saved', ref: { ...ref, hash: '0'.repeat(64) } },
+        },
+      ],
+    }),
+  );
+  expect(loadSuite(path)).toEqual({
+    ok: false,
+    errors: ['variant method: playbook unavailable or changed'],
+  });
 });
 it('counts committed SDK retry purposes once when the event stream replays frames', async () => {
-  const definition = linearCorral(['writer']);
-  definition.roles[0]!.harness = { profileId: 'sample', revision: 1 };
+  const harness = { profileId: 'sample', revision: 1 };
   const coordinator = new Coordinator({
     clock: new FakeClock(),
     ids: new SequentialIdFactory(),
@@ -118,7 +118,7 @@ it('counts committed SDK retry purposes once when the event stream replays frame
           entry: `${name}/SKILL.md`,
           skillName: name,
         })),
-        allowedTools: ['write_artifact', 'submit_result'],
+        allowedTools: ['report_claims'],
         tools: [],
         diagnostics: [],
       }),
@@ -130,7 +130,7 @@ it('counts committed SDK retry purposes once when the event stream replays frame
             ok: true,
             snapshotHash: input.harness!.snapshotHash,
             diagnostics: [],
-            tools: ['write_artifact', 'submit_result'].map((name) => ({
+            tools: ['report_claims'].map((name) => ({
               source: 'corral',
               name,
               schemaHash: 'b'.repeat(64),
@@ -138,6 +138,7 @@ it('counts committed SDK retry purposes once when the event stream replays frame
               sideEffect: 'none',
             })),
           });
+          let finalTextModelCallId = '';
           for (const purpose of ['turn', 'retry'] as const) {
             const permit = await host.prepareModelRequest({
               purpose,
@@ -146,6 +147,7 @@ it('counts committed SDK retry purposes once when the event stream replays frame
               contextBytes: 10,
               sections: [],
             });
+            finalTextModelCallId = permit.modelCallId;
             await host.recordProviderPayload!({
               modelCallId: permit.modelCallId,
               payloadHash: 'e'.repeat(64),
@@ -166,13 +168,7 @@ it('counts committed SDK retry purposes once when the event stream replays frame
               usage: { inputTokens: 1, outputTokens: 1 },
             });
           }
-          const written = await host.invokeTool({ name: 'write_artifact', args: { text: '42' } });
-          if (!written.ok) throw new Error('write failed');
-          await host.invokeTool({
-            name: 'submit_result',
-            args: { artifactVersionIds: [written.result.artifactVersionId] },
-          });
-          return { outcome: 'succeeded' as const };
+          return { outcome: 'succeeded' as const, finalTextModelCallId };
         })();
         return { cancel: async () => {}, waitForSettlement: () => done };
       },
@@ -198,7 +194,7 @@ it('counts committed SDK retry purposes once when the event stream replays frame
           skillExpectation: { required: ['writing'], forbidden: ['unwanted'] },
         },
       ],
-      variants: [{ id: 'fixture', corral: 'fixture.json', definition }],
+      variants: [{ id: 'fixture', choice, harness }],
     },
     'mock',
     { signal: new AbortController().signal },
@@ -253,8 +249,7 @@ it('scores fixed expectations separately from run success and keeps calibration 
         {
           id: 'base',
           group: 'baseline',
-          corral: 'base.json',
-          definition: linearCorral(['writer']),
+          choice,
         },
       ],
     },
@@ -300,18 +295,15 @@ it('scores fixed expectations separately from run success and keeps calibration 
     executionRestarts: 0,
     repairRounds: 0,
     humanRequests: 0,
-    definitionHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+    specHash: expect.stringMatching(/^[a-f0-9]{64}$/),
   });
 });
 it('a missing oracle is not perfect accuracy and required approval is not a quality rejection', async () => {
-  const definition = linearCorral(['writer']);
-  const output = definition.nodes.find((node) => node.type === 'output');
-  if (output?.type === 'output') output.requireApproval = true;
   const report = await runSuite(
-    runtime(),
+    runtime(true),
     {
       briefs: [{ id: 'one', brief: 'Answer', expected: { kind: 'json', value: { answer: 42 } } }],
-      variants: [{ id: 'approval', corral: 'a.json', definition }],
+      variants: [{ id: 'approval', choice }],
     },
     'mock',
     { signal: new AbortController().signal },
@@ -319,13 +311,13 @@ it('a missing oracle is not perfect accuracy and required approval is not a qual
   expect(report.results[0]).toMatchObject({
     needsUser: true,
     humanRequests: 1,
-    quality: { finalCorrect: false, candidateCorrect: true, unnecessaryRejection: null },
+    quality: { finalCorrect: false, candidateCorrect: null, unnecessaryRejection: null },
   });
   const unscored = await runSuite(
     runtime(),
     {
       briefs: [{ id: 'one', brief: 'Answer' }],
-      variants: [{ id: 'base', corral: 'a.json', definition: linearCorral(['writer']) }],
+      variants: [{ id: 'base', choice }],
     },
     'mock',
     { signal: new AbortController().signal },
@@ -335,7 +327,6 @@ it('a missing oracle is not perfect accuracy and required approval is not a qual
 it('validates the five comparison groups and expectations before running any variant', () => {
   const root = mkdtempSync(join(tmpdir(), 'corral-eval-quality-'));
   roots.push(root);
-  writeFileSync(join(root, 'base.json'), JSON.stringify(linearCorral(['writer'])));
   const suite = {
     schemaVersion: '0.1',
     comparison: 'personal_harness',
@@ -346,7 +337,7 @@ it('validates the five comparison groups and expectations before running any var
       'deterministic_check',
       'review_repair',
       'coding_tool',
-    ].map((group) => ({ id: group, group, corral: 'base.json' })),
+    ].map((group) => ({ id: group, group, choice })),
   };
   const path = join(root, 'suite.json');
   writeFileSync(path, JSON.stringify(suite));
@@ -372,7 +363,6 @@ it('validates the five comparison groups and expectations before running any var
 it('runs bounded skill comparisons with fresh repetitions and separate holdout results', async () => {
   const root = mkdtempSync(join(tmpdir(), 'corral-skill-eval-'));
   roots.push(root);
-  writeFileSync(join(root, 'base.json'), JSON.stringify(linearCorral(['writer'])));
   const path = join(root, 'suite.json');
   writeFileSync(
     path,
@@ -390,7 +380,7 @@ it('runs bounded skill comparisons with fresh repetitions and separate holdout r
       variants: ['baseline', 'prompt_only'].map((group) => ({
         id: group,
         group,
-        corral: 'base.json',
+        choice,
       })),
     }),
   );
@@ -425,7 +415,6 @@ it('runs bounded skill comparisons with fresh repetitions and separate holdout r
 it('refuses missing baselines, mixed groups and unbounded repetition before loading a run', () => {
   const root = mkdtempSync(join(tmpdir(), 'corral-skill-eval-invalid-'));
   roots.push(root);
-  writeFileSync(join(root, 'base.json'), JSON.stringify(linearCorral(['writer'])));
   const path = join(root, 'suite.json');
   const suite = {
     schemaVersion: '0.1',
@@ -435,7 +424,7 @@ it('refuses missing baselines, mixed groups and unbounded repetition before load
     variants: ['baseline', 'prompt_only'].map((group) => ({
       id: group,
       group,
-      corral: 'base.json',
+      choice,
     })),
   };
   writeFileSync(path, JSON.stringify(suite));
@@ -443,9 +432,9 @@ it('refuses missing baselines, mixed groups and unbounded repetition before load
   for (const patch of [
     { variants: suite.variants.slice(1) },
     {
-      variants: [...suite.variants, { id: 'duplicate', group: 'prompt_only', corral: 'base.json' }],
+      variants: [...suite.variants, { id: 'duplicate', group: 'prompt_only', choice }],
     },
-    { variants: [suite.variants[0], { id: 'old', group: 'coding_tool', corral: 'base.json' }] },
+    { variants: [suite.variants[0], { id: 'old', group: 'coding_tool', choice }] },
     { comparison: 'personal_harness' },
     { repetitions: 11 },
     {

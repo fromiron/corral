@@ -18,7 +18,9 @@ import { describe, expect, it } from 'vitest';
 import { PiAgentAdapter } from '../src/adapter.ts';
 import { memoryChannelPair } from '../src/channel.ts';
 import {
+  CORE_PROTOCOL_VERSION,
   HostFrame,
+  SDK_PROTOCOL_VERSION,
   SdkHostFrame,
   SdkStartFrame,
   SdkWorkerFrame,
@@ -46,15 +48,14 @@ const review = (n: number, extra: Partial<AdvisorReviewRequest> = {}): AdvisorRe
   ...extra,
 });
 
-function advisorInput(role: Partial<AgentStartInput['role']> = {}): AgentStartInput {
+function advisorInput(role: Partial<AgentStartInput['agent']> = {}): AgentStartInput {
   return {
     runId: 'run_1',
     executionId: 'exec_advisor',
     taskId: 'task_advisor',
-    nodeId: 'advisor',
+    purpose: 'advisor',
     attemptNo: 1,
-    role: {
-      id: 'advisor_role',
+    agent: {
       name: 'Fact checker',
       prompt: 'Flag claims without a source.',
       modelProfile: 'model-a',
@@ -67,10 +68,9 @@ function advisorInput(role: Partial<AgentStartInput['role']> = {}): AgentStartIn
     mode: 'live',
     model: { profile: 'model-a', provider: 'openai', modelId: 'faux-1', auth: 'oauth' },
     depth: 0,
-    round: null,
+    round: 1,
     criteriaVersionId: 'crit_0001',
     assignment: { kind: 'advisor', watches: ['writer'] },
-    capabilities: { delegateTo: [], askTo: [] },
     inputs: [],
   };
 }
@@ -389,10 +389,13 @@ describe('the advise tool', () => {
       allowedWorkTools: ['write_artifact'],
       allowedCollaborationTools: ['advise', 'read_artifact', 'submit_result'],
     });
-    const a = advisor([quiet(seen)], { input: { ...input, assignment: { kind: 'scheduled' } } });
+    const a = advisor([quiet(seen)], {
+      input: { ...input, purpose: 'main', assignment: { kind: 'main' } },
+    });
     await (await a.start()).waitForSettlement();
     expect(toolNames(seen[0])).not.toContain('advise');
-    expect(toolNames(seen[0])).toContain('submit_result');
+    expect(toolNames(seen[0])).toContain('report_claims');
+    expect(toolNames(seen[0])).not.toContain('submit_result');
   });
 });
 
@@ -568,7 +571,7 @@ describe('stopping an advisor', () => {
 });
 
 describe('the advisor’s frames', () => {
-  const head = { protocolVersion: 8, executionId: 'exec_advisor' } as const;
+  const head = { protocolVersion: CORE_PROTOCOL_VERSION, executionId: 'exec_advisor' } as const;
 
   it('round-trip through the host and worker schemas', () => {
     const frames = [
@@ -765,18 +768,21 @@ describe('the advisor on the adapter', () => {
           if (start.type === 'start')
             pair.worker.send({
               type: 'next_review',
-              protocolVersion: 8,
+              protocolVersion: CORE_PROTOCOL_VERSION,
               executionId: start.executionId,
               requestId: 'req_1',
             });
         });
-        pair.worker.send({ type: 'ready', protocolVersion: 8 });
+        pair.worker.send({ type: 'ready', protocolVersion: CORE_PROTOCOL_VERSION });
         return pair.host;
       },
       credentials: async () => ACCESS_TOKEN,
     });
     const input = advisorInput({ allowedCollaborationTools: ['submit_result'] });
-    const handle = await adapter.start({ ...input, assignment: { kind: 'scheduled' } }, host);
+    const handle = await adapter.start(
+      { ...input, purpose: 'main', assignment: { kind: 'main' } },
+      host,
+    );
     const settlement = await handle.waitForSettlement();
     expect(settlement.outcome).toBe('failed');
     expect(settlement.error).toBe('the model worker sent an invalid message');
@@ -795,7 +801,9 @@ describe('the advisor on the adapter', () => {
 
   it('a working execution’s handle has no endReview', async () => {
     const input = advisorInput({ allowedCollaborationTools: ['submit_result'] });
-    const a = advisor([quiet()], { input: { ...input, assignment: { kind: 'scheduled' } } });
+    const a = advisor([quiet()], {
+      input: { ...input, purpose: 'main', assignment: { kind: 'main' } },
+    });
     const handle = await a.start();
     expect(handle.endReview).toBeUndefined();
     await handle.waitForSettlement();
@@ -819,7 +827,7 @@ describe('the advisor on the adapter', () => {
       },
       resumeContext: {
         version: 1,
-        role: advisorInput().role,
+        agent: advisorInput().agent,
         criteria: 'Cite sources.',
         protectedContext: { version: 1, text: 'Historical criteria.', hash: 'b'.repeat(64) },
         context: {
@@ -865,10 +873,10 @@ describe('the advise tool’s limits', () => {
 });
 
 describe('the advisor’s frames, further', () => {
-  const head = { protocolVersion: 8, executionId: 'exec_advisor' } as const;
+  const head = { protocolVersion: CORE_PROTOCOL_VERSION, executionId: 'exec_advisor' } as const;
 
   it('the SDK worker’s frames have none of the review frames', () => {
-    const sdk = { protocolVersion: 9, executionId: 'exec_advisor' } as const;
+    const sdk = { protocolVersion: SDK_PROTOCOL_VERSION, executionId: 'exec_advisor' } as const;
     expect(
       SdkWorkerFrame.safeParse({ type: 'next_review', ...sdk, requestId: 'req_1' }).success,
     ).toBe(false);

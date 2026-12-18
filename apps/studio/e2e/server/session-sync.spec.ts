@@ -189,7 +189,7 @@ test.describe('shared automatic queue', () => {
           exact: true,
         });
         await expect(auto).toHaveAttribute('aria-checked', 'true');
-        await tab.route('**/api/v1/runs/auto', async (route) => {
+        await tab.route('**/api/v1/runs', async (route) => {
           starts.push(route.request().postDataJSON().brief);
           await route.continue();
         });

@@ -1,7 +1,7 @@
 import {
   FakeClock,
   Gate,
-  linearCorral,
+  runRequest,
   ScriptedAgentAdapter,
   SequentialIdFactory,
 } from '@corral/testkit';
@@ -69,12 +69,7 @@ it('a worker cooling down does not occupy the only host slot', async () => {
       },
     },
   });
-  coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'cooldown',
-    mode: 'mock',
-    definition: linearCorral(['writer']),
-  });
+  coordinator.startRun(runRequest({ commandId: 'cooldown' }));
   await entered.wait();
   for (let i = 0; i < 20; i++) await Promise.resolve();
   expect(admitted).toBe(false);

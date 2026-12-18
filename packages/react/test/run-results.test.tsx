@@ -54,7 +54,7 @@ describe('runResults', () => {
         version('one', 'notes-a', 1, { name: 'notes' }),
         version('two', 'notes-b', 1, { name: 'notes' }),
       ],
-      { status: 'succeeded', output: { nodeId: 'out', artifactVersionIds: ['one', 'one', 'two'] } },
+      { status: 'succeeded', output: { artifactVersionIds: ['one', 'one', 'two'] } },
     );
     expect(runResults(projection).final.map((item) => item.artifactVersionId)).toEqual([
       'one',
@@ -65,7 +65,7 @@ describe('runResults', () => {
   it('lists every final output in Output order, not only the first', () => {
     const p = projectionWith(
       [version('v_a', 'report', 1), version('v_b', 'summary', 1), version('v_c', 'appendix', 1)],
-      { status: 'succeeded', output: { nodeId: 'out', artifactVersionIds: ['v_b', 'v_a', 'v_c'] } },
+      { status: 'succeeded', output: { artifactVersionIds: ['v_b', 'v_a', 'v_c'] } },
     );
     const results = runResults(p);
     expect(results.kind).toBe('final');
@@ -82,7 +82,7 @@ describe('runResults', () => {
         version('r1', 'review', 1, { contract: 'review' }),
         version('d2', 'draft', 2, { parentVersionId: 'd1' }),
       ],
-      { status: 'succeeded', output: { nodeId: 'out', artifactVersionIds: ['d2'] } },
+      { status: 'succeeded', output: { artifactVersionIds: ['d2'] } },
     );
     const results = runResults(p);
     expect(results.final.map((r) => r.artifactVersionId)).toEqual(['d2']);
@@ -167,7 +167,7 @@ function twoReviews(reviews = { r1: reviewOf('r1', 'revise'), r2: reviewOf('r2',
     {
       status: 'succeeded',
       executionOrder: ['exec_1', 'exec_2', 'exec_3'],
-      output: { nodeId: 'out', artifactVersionIds: ['d1'] },
+      output: { artifactVersionIds: ['d1'] },
       reviews,
     },
   );
@@ -209,7 +209,7 @@ describe('RunResults view', () => {
         ],
         {
           status: 'succeeded',
-          output: { nodeId: 'out', artifactVersionIds: ['v_a', 'v_b', 'v_c'] },
+          output: { artifactVersionIds: ['v_a', 'v_b', 'v_c'] },
         },
       ),
       artifactTexts: texts,
@@ -293,7 +293,7 @@ describe('RunResults view', () => {
     cleanup();
     const one = projectionWith([version('d1', 'draft', 1)], {
       status: 'succeeded',
-      output: { nodeId: 'out', artifactVersionIds: ['d1'] },
+      output: { artifactVersionIds: ['d1'] },
       reviews: { r1: reviewOf('r1', 'revise') },
     });
     wrap(
@@ -326,8 +326,7 @@ describe('RunResults view', () => {
   });
 
   it('opens a step result the run still keeps from its address, and never one it released', async () => {
-    // A finished run keeps its final result and each step's last submission (here the one a
-    // fork carried); its other versions are released.
+    // A finished run keeps the final result and the completed task’s submission.
     const projection = projectionWith(
       [
         version('step', 'notes', 1, { submitted: true }),
@@ -336,11 +335,18 @@ describe('RunResults view', () => {
       ],
       {
         status: 'succeeded',
-        output: { nodeId: 'out', artifactVersionIds: ['fin'] },
-        forkedFrom: {
-          runId: 'run_0',
-          nodeId: 'notes_node',
-          carried: [{ nodeId: 'notes_node', artifactVersionIds: ['step'] }],
+        output: { artifactVersionIds: ['fin'] },
+        tasks: {
+          inspect: {
+            taskId: 'inspect',
+            purpose: 'inspect',
+            name: 'Investigator',
+            contract: 'notes',
+            status: 'completed',
+            activeExecutionId: null,
+            attemptCount: 1,
+            submittedArtifactVersionIds: ['step'],
+          },
         },
       },
     );
@@ -384,7 +390,7 @@ describe('RunResults view', () => {
       runId: 'run_1',
       projection: projectionWith([version('h1', 'page', 1)], {
         status: 'succeeded',
-        output: { nodeId: 'out', artifactVersionIds: ['h1'] },
+        output: { artifactVersionIds: ['h1'] },
       }),
       artifactTexts: { h1: html },
     });
@@ -425,7 +431,7 @@ describe('RunResults view', () => {
       runId: 'run_1',
       projection: projectionWith([version('h1', 'page', 1)], {
         status: 'succeeded',
-        output: { nodeId: 'out', artifactVersionIds: ['h1'] },
+        output: { artifactVersionIds: ['h1'] },
       }),
       artifactTexts: { h1: html },
     });
@@ -453,7 +459,7 @@ describe('Output tab with several final results', () => {
         [version('v_a', 'report', 1), version('v_b', 'summary', 1), version('v_c', 'appendix', 1)],
         {
           status: 'succeeded',
-          output: { nodeId: 'out', artifactVersionIds: ['v_a', 'v_b', 'v_c'] },
+          output: { artifactVersionIds: ['v_a', 'v_b', 'v_c'] },
         },
       ),
       outputText: 'alpha body',
@@ -485,7 +491,7 @@ describe('Output before the run has one', () => {
       runId: 'run_1',
       projection: projectionWith([version('v_a', 'report', 1)], {
         status: 'succeeded',
-        output: { nodeId: 'out', artifactVersionIds: ['v_a'] },
+        output: { artifactVersionIds: ['v_a'] },
       }),
       outputText: 'alpha body',
     });

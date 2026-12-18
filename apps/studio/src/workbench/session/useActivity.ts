@@ -260,7 +260,7 @@ export function useVisibleLabels(anchor: RefObject<HTMLElement | null>): Readonl
 const EMPTY_STORE = createStore(() => ({
   runId: null,
   projection: null,
-  definition: null,
+  snapshot: null,
   events: [],
   streamError: null,
   missingRunId: null,
@@ -289,7 +289,6 @@ function executionTimes(events: readonly RunEvent[]) {
  */
 function rolesOf(
   projection: RunProjection,
-  definition: RunSessionState['definition'],
   events: readonly RunEvent[],
   toolName: (name: string) => string,
   detailText: (key: NonNullable<Presence['detailKey']>) => string,
@@ -307,10 +306,10 @@ function rolesOf(
   );
   // An advisor is not one of the roles: it has its own row (`advisorsOf`).
   const open = currentAgentExecutions(projection).filter(
-    (execution) => !TERMINAL_EXECUTION_STATUSES.has(execution.status) && !execution.advisor,
+    (execution) =>
+      !TERMINAL_EXECUTION_STATUSES.has(execution.status) && execution.purpose !== 'advisor',
   );
-  const nameOf = (execution: (typeof open)[number]) =>
-    definition?.nodes.find((item) => item.id === execution.nodeId)?.label ?? execution.nodeId;
+  const nameOf = (execution: (typeof open)[number]) => execution.name;
   return open.map((execution) => {
     const name = nameOf(execution);
     const peers = open.filter((other) => nameOf(other) === name).map((other) => other.executionId);
@@ -354,7 +353,7 @@ function rolesOf(
  */
 function advisorsOf(
   projection: RunProjection,
-  definition: RunSessionState['definition'],
+  snapshot: RunSessionState['snapshot'],
   events: readonly RunEvent[],
   advisorWord: string,
 ): ActivityAdvisor[] {
@@ -362,28 +361,27 @@ function advisorsOf(
   const delivered = new Map<string, number>();
   for (const advice of Object.values(projection.advice ?? {})) {
     const directive = advice.directiveId ? projection.directives[advice.directiveId] : undefined;
-    const node = projection.executions[advice.observerExecutionId]?.nodeId;
-    if (directive?.status === 'delivered' && node)
-      delivered.set(node, (delivered.get(node) ?? 0) + 1);
+    const id = advice.observerExecutionId;
+    if (directive?.status === 'delivered') delivered.set(id, (delivered.get(id) ?? 0) + 1);
   }
   return currentAgentExecutions(projection)
     .filter(
       (execution) =>
-        execution.advisor &&
+        execution.purpose === 'advisor' &&
         (!TERMINAL_EXECUTION_STATUSES.has(execution.status) || execution.status === 'failed'),
     )
     .map((execution) => {
       const presence = executionPresence({ status: execution.status, observer: true });
       return {
         id: execution.executionId,
-        name: agentName(definition, execution.nodeId, advisorWord),
+        name: agentName(snapshot, execution.purpose, advisorWord),
         presence,
         review: executionWatching(execution)
           ? 'watching'
           : presence.kind === 'working' || presence.kind === 'starting'
             ? 'reviewing'
             : null,
-        delivered: delivered.get(execution.nodeId) ?? 0,
+        delivered: delivered.get(execution.executionId) ?? 0,
         startedAt: times.get(execution.executionId)?.first ?? null,
       };
     });
@@ -398,14 +396,15 @@ function flowEnded(projection: RunProjection, waiting: number): boolean {
   if (projection.status !== 'running' || waiting > 0) return false;
   const advisors = new Set(
     Object.values(projection.executions).flatMap((execution) =>
-      execution.advisor ? [execution.taskId] : [],
+      execution.purpose === 'advisor' ? [execution.taskId] : [],
     ),
   );
   const openTask = Object.values(projection.tasks).some(
     (task) => !advisors.has(task.taskId) && !ENDED_TASKS.has(task.status),
   );
   const openRole = Object.values(projection.executions).some(
-    (execution) => !execution.advisor && !TERMINAL_EXECUTION_STATUSES.has(execution.status),
+    (execution) =>
+      execution.purpose !== 'advisor' && !TERMINAL_EXECUTION_STATUSES.has(execution.status),
   );
   return !openTask && !openRole;
 }
@@ -471,7 +470,7 @@ export function useActivity({
     useShallow((value) => ({
       runId: value.runId,
       projection: value.projection,
-      definition: value.definition,
+      snapshot: value.snapshot,
       events: value.events,
       failed: Boolean(value.streamError || (runId && value.missingRunId === runId)),
       sending: (value.pendingCommandIds?.length ?? 0) > 0,
@@ -485,18 +484,17 @@ export function useActivity({
       projection
         ? rolesOf(
             projection,
-            state.definition,
             state.events,
             (name) => (tt.has(`tool.${name}`) ? tt(`tool.${name}`) : name),
             (key) => tp(key),
           )
         : [],
-    [projection, state.definition, state.events, tt, tp],
+    [projection, state.events, tt, tp],
   );
   const advisorWord = tadv('advisor');
   const advisors = useMemo(
-    () => (projection ? advisorsOf(projection, state.definition, state.events, advisorWord) : []),
-    [projection, state.definition, state.events, advisorWord],
+    () => (projection ? advisorsOf(projection, state.snapshot, state.events, advisorWord) : []),
+    [projection, state.snapshot, state.events, advisorWord],
   );
   const interactions: InteractionView[] = useMemo(
     () => (projection ? pendingInteractions(state.events, projection) : []),
@@ -538,11 +536,6 @@ export function useActivity({
     if (first.kind === 'approval') {
       const { approval } = first;
       const named = approval.tool ? projection?.toolCalls[approval.tool.toolCallId] : undefined;
-      // A paused step by its name; its id is never said.
-      const step =
-        approval.kind === 'breakpoint' && approval.nodeId
-          ? state.definition?.nodes.find((node) => node.id === approval.nodeId)?.label
-          : undefined;
       const what = call
         ? call.text
         : approval.tool
@@ -555,23 +548,13 @@ export function useActivity({
                     ? 'checkHeading'
                     : 'toolHeading',
               )
-          : approval.kind === 'breakpoint'
-            ? step
-              ? ta('kind.breakpoint', { step })
-              : tw('actionApproval')
-            : ta(`kind.${approval.kind}`, { step: '' });
+          : ta(`kind.${approval.kind}`, { step: '' });
       const who = roleName(approval.tool?.executionId);
       return {
         kind: 'approval',
         approvalId: approval.approvalId,
         subject: who ? `${who}: ${what}` : what,
-        // Decided on the line only when the line says all an approve allows: a call with its
-        // whole one-line subject, or a paused step by its name. A final output, a check, a
-        // person's decision, a route and a limit (which only a person's decision carries) are
-        // decided on their cards.
-        decidable: approval.tool
-          ? approval.tool.purpose === 'tool' && Boolean(call?.whole)
-          : approval.kind === 'breakpoint' && Boolean(step),
+        decidable: approval.tool?.purpose === 'tool' && Boolean(call?.whole),
         ...(approval.tool ? { executionId: approval.tool.executionId } : {}),
       };
     }

@@ -137,14 +137,15 @@ function requestText(input: AgentStartInput, instruct: boolean, continuedBrief?:
         ? input.assignment.body
         : '';
   return [
-    instruct ? input.role.prompt : '',
-    input.stepInstruction ?? '',
+    instruct ? input.agent.prompt : '',
     assignment,
     ...input.inputs.map((item) => {
       const text =
         item.kind === 'run_input' && item.name === 'brief'
           ? (continuedBrief ?? item.text)
           : item.text;
+      if (item.kind === 'run_input' && item.name === 'playbook')
+        return `## Playbook (current request only)\n\n${text}`;
       return `## ${item.name}\n\n${text}`;
     }),
   ]
@@ -309,7 +310,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
   let currentModeId: string | undefined;
   let loading = false;
   let handoffDue = false;
-  let instructed = new Set<string>();
+  let lastInstruction: string | undefined;
   let toolCalls = new Map<string, AcpToolCallState>();
   let v2ToolCalls = new Map<string, Record<string, unknown>>();
   let unread = makeAcpUnreadToolCalls();
@@ -669,7 +670,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
     modes = undefined;
     applyOptions(response.configOptions, version === 1 ? response.modes : undefined);
     openedModeId = currentModeId;
-    if (origin === 'new') instructed = new Set();
+    if (origin === 'new') lastInstruction = undefined;
     options.onSession?.({
       sessionId: id,
       ...(version === 2 ? { protocolVersion: version } : {}),
@@ -918,7 +919,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
           await enterMode(
             peer,
             id,
-            !input.role.allowedWorkTools.some((name) => WRITE_TOOLS.includes(name)),
+            !input.agent.allowedWorkTools.some((name) => WRITE_TOOLS.includes(name)),
             active.permissionMode,
             active.meeting,
           );
@@ -942,7 +943,8 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
           ? await host.prepareModelRequest(undefined, { claimReportOffered })
           : await host.prepareModelRequest();
         const directives = permit.directives.length > 0 ? permit.directives : queued;
-        const instruct = first && continuedBrief === undefined && !instructed.has(input.role.id);
+        const instruct =
+          first && continuedBrief === undefined && lastInstruction !== input.agent.prompt;
         const text = [
           handoff ?? '',
           first ? requestText(input, instruct, continuedBrief) : '',
@@ -962,7 +964,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
           if (changedSelection) throw new InvalidSetting();
           break;
         }
-        instructed.add(input.role.id);
+        lastInstruction = input.agent.prompt;
         active.modelCallId = permit.modelCallId;
         active.text = '';
         active.chunks = 0;

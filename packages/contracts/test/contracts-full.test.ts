@@ -2,24 +2,24 @@ import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import { describe, expect, it } from 'vitest';
 import commands from '../../../examples/commands.json' with { type: 'json' };
-import researchTeam from '../../../examples/research-team.corral.json' with { type: 'json' };
 import reviewPass from '../../../examples/review-pass.json' with { type: 'json' };
 import reviewRevise from '../../../examples/review-revise.json' with { type: 'json' };
 import generatedCommand from '../generated/command.schema.json' with { type: 'json' };
-import generatedDefinition from '../generated/corral-definition.schema.json' with { type: 'json' };
+import generatedPlaybook from '../generated/playbook.schema.json' with { type: 'json' };
 import generatedReview from '../generated/review.schema.json' with { type: 'json' };
 import generatedEvent from '../generated/run-event.schema.json' with { type: 'json' };
 import secretResponse from '../generated/secret-response.schema.json' with { type: 'json' };
+import generatedWorkRequest from '../generated/work-request.schema.json' with { type: 'json' };
 import {
-  CorralDefinition,
+  BUILTIN_PLAYBOOKS,
   generateJsonSchemas,
+  PlaybookContent,
   ReviewArtifact,
   RUN_EVENT_TYPES,
   RunCommand,
   RunEvent,
   SecretResponseSubmission,
 } from '../src/index.ts';
-import minimal from './fixtures/minimal.corral.json' with { type: 'json' };
 
 function compiler() {
   const ajv = new Ajv2020({ allErrors: true, strict: false });
@@ -76,7 +76,7 @@ describe('command contract', () => {
         false,
       ],
       [
-        'node_future with nothing to change',
+        'execution_future with nothing to change',
         mutate(patch, (c) => delete c.payload.modelProfile),
         false,
       ],
@@ -112,23 +112,21 @@ describe('review artifact contract', () => {
   });
 });
 
-describe('definition contract (generated schema)', () => {
-  it('agrees with Zod on minimal and team definitions', () => {
-    expectParity(generatedDefinition, CorralDefinition, [
-      ['minimal', minimal, true],
-      ['unknown node type', mutate(minimal, (d) => (d.nodes[0].type = 'shell')), false],
-      ['delegation depth 0', mutate(minimal, (d) => (d.limits.maxDelegationDepth = 0)), false],
-      ['research team', researchTeam, true],
-      ['delegation depth 3', mutate(minimal, (d) => (d.limits.maxDelegationDepth = 3)), true],
+describe('playbook contract', () => {
+  it('publishes runnable instructions without model, tool or execution privileges', () => {
+    const builtin = BUILTIN_PLAYBOOKS.find((item) => item.id === 'fix-bug');
+    if (!builtin) throw new Error('Missing bug fix playbook');
+    expectParity(generatedPlaybook, PlaybookContent, [
+      ...BUILTIN_PLAYBOOKS.map((book): [string, unknown, boolean] => [book.id, book, true]),
+      ['extra command', { ...builtin, command: 'open' }, false],
+      ['specific model', { ...builtin, modelProfile: 'other' }, false],
+      ['extra permissions', { ...builtin, allowedTools: ['shell'] }, false],
+      ['invalid version', { ...builtin, version: 2 }, false],
+      ['bad check id', { ...builtin, checkIds: ['../another'] }, false],
+      ['missing instructions', { ...builtin, instructions: '' }, false],
       [
-        'old loopId membership',
-        mutate(researchTeam, (d) => {
-          for (const node of d.nodes)
-            if (node.parentId) {
-              node.loopId = node.parentId;
-              delete node.parentId;
-            }
-        }),
+        'invalid skill hash',
+        { ...builtin, skills: [{ resourceHash: 'missing', entry: 'SKILL.md' }] },
         false,
       ],
     ]);
@@ -182,25 +180,43 @@ describe('event contract', () => {
         payload: { limitKind: 'spawns', used: 12, max: 12 },
       },
       {
-        type: 'loop.escalated',
+        type: 'run.started',
         payload: {
-          loopNodeId: 'loop_1',
-          iterationId: 'iteration_2',
-          reason: 'cap_reached',
-          policy: 'raise_reasoning',
-          nodeIds: ['write'],
-          levels: { write: 'high' },
+          requestId: 'request_1',
+          round: 1,
+          specHash: 'f'.repeat(64),
+          inputHash: 'c'.repeat(64),
+          playbook: { scope: 'builtin', id: 'investigate', hash: 'a'.repeat(64) },
+          meetingHandoff: {
+            sourceSessionId: 'meeting_1',
+            targetSessionId: 'session_1',
+            commandId: 'handoff_1',
+            decisionVersionId: 'decision_1',
+          },
+          permissionMode: 'ask',
+          permissionModeSource: 'request',
+          mode: 'mock',
+          modelProfiles: [{ profile: 'acp', provider: null, modelId: null, auth: 'external_acp' }],
+          limits: {
+            maxSpawns: 2,
+            maxModelConcurrency: 1,
+            maxQuestions: 0,
+            maxDelegationDepth: 1,
+            questionTimeoutMs: 1000,
+          },
         },
       },
       {
-        type: 'loop.escalated',
+        type: 'execution.created',
         payload: {
-          loopNodeId: 'loop_1',
-          iterationId: 'iteration_2',
-          reason: 'stalled',
-          policy: 'upper_model',
-          nodeIds: ['write', 'review'],
-          modelProfile: 'model-upper',
+          purpose: 'inspect',
+          name: 'Find evidence',
+          executionId: 'exec_2',
+          parentExecutionId: 'exec_1',
+          taskId: 'task_2',
+          attemptNo: 1,
+          depth: 1,
+          modelProfile: 'custom-one',
         },
       },
       {
@@ -221,53 +237,11 @@ describe('event contract', () => {
       const wrong = { ...event, payload: { ...event.payload, unexpected: true } };
       expect(RunEvent.safeParse(wrong).success, `${sample.type} extra field`).toBe(false);
       expect(generated(wrong), `${sample.type} extra field (generated)`).toBe(false);
-    }
-  });
-
-  it('records a Loop escalation with the fields its policy owns, and no loop_cap approval', () => {
-    const base = {
-      schemaVersion: '0.1',
-      eventId: 'evt_0001',
-      runId: 'run_0001',
-      runSeq: 1,
-      recordedAt: '2026-10-15T00:00:00.000Z',
-      actor: { kind: 'runtime', id: 'coordinator' },
-      causedByEventIds: [],
-    };
-    const generated = compiler().compile(generatedEvent);
-    const escalated = (payload: Record<string, unknown>) => ({
-      ...base,
-      type: 'loop.escalated',
-      payload: {
-        loopNodeId: 'loop_1',
-        iterationId: 'iteration_2',
-        reason: 'cap_reached',
-        nodeIds: ['write'],
-        ...payload,
-      },
-    });
-    const refused = [
-      // A level belongs to raise_reasoning, a model to upper_model.
-      escalated({ policy: 'raise_reasoning', modelProfile: 'model-upper' }),
-      escalated({ policy: 'upper_model', levels: { write: 'high' } }),
-      // Ending and having no cap change nothing, so they are never recorded.
-      escalated({ policy: 'exhaust' }),
-      escalated({ policy: 'upper_model', modelProfile: 'model-upper', nodeIds: [] }),
-      escalated({ policy: 'upper_model', modelProfile: 'model-upper', reason: 'pass' }),
-      {
-        ...base,
-        type: 'approval.requested',
-        payload: {
-          approvalId: 'approval_1',
-          kind: 'loop_cap',
-          subjectVersionIds: [],
-          criteriaVersionId: null,
-        },
-      },
-    ];
-    for (const event of refused) {
-      expect(RunEvent.safeParse(event).success, JSON.stringify(event.payload)).toBe(false);
-      expect(generated(event), JSON.stringify(event.payload)).toBe(false);
+      if (sample.type === 'run.started') {
+        const unbound = mutate(event, (e) => delete e.payload.meetingHandoff.targetSessionId);
+        expect(RunEvent.safeParse(unbound).success).toBe(false);
+        expect(generated(unbound)).toBe(false);
+      }
     }
   });
 });
@@ -276,7 +250,8 @@ describe('codegen', () => {
   it('generated JSON Schema files are up to date with the Zod source', () => {
     const fresh = generateJsonSchemas();
     expect(fresh['command.schema.json']).toEqual(generatedCommand);
-    expect(fresh['corral-definition.schema.json']).toEqual(generatedDefinition);
+    expect(fresh['playbook.schema.json']).toEqual(generatedPlaybook);
+    expect(fresh['work-request.schema.json']).toEqual(generatedWorkRequest);
     expect(fresh['run-event.schema.json']).toEqual(generatedEvent);
     expect(fresh['review.schema.json']).toEqual(generatedReview);
   });

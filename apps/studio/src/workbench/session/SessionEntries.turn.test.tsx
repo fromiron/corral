@@ -34,7 +34,7 @@ const fixture = vi.hoisted(() => ({
     getSnapshot: async () => ({
       projection: { executions: {}, executionOrder: [], directives: {} },
     }),
-    getRunDefinition: async () => null,
+    getRunSnapshot: async () => null,
   },
   resultCountsFiles: false,
 }));
@@ -188,7 +188,7 @@ beforeEach(() => {
     criteriaVersionId: null,
     inputArtifactVersionIds: [],
   };
-  projection.output = { nodeId: 'output', artifactVersionIds: ['answer'] };
+  projection.output = { artifactVersionIds: ['answer'] };
   fixture.store = sessionStore({
     runId: 'run_turn',
     projection,
@@ -216,7 +216,8 @@ const runs: RunSummary[] = [
   {
     runId: 'run_first',
     status: 'succeeded',
-    corralId: 'team',
+    requestId: 'run_first',
+    round: 1,
     projectId: 'project',
     sessionId: 'session_turn',
     startedAt: '2026-11-09T09:00:00Z',
@@ -224,7 +225,8 @@ const runs: RunSummary[] = [
   {
     runId: 'run_turn',
     status: 'succeeded',
-    corralId: 'team',
+    requestId: 'run_turn',
+    round: 1,
     projectId: 'project',
     sessionId: 'session_turn',
     startedAt: '2026-11-09T09:30:00Z',

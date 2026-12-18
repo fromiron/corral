@@ -66,8 +66,9 @@ function input(text: string, executionId = 'turn-1'): AgentStartInput {
     executionId,
     mode: 'live',
     permissionMode: 'auto',
-    role: { id: 'lead', prompt: 'Work in the fixture.', allowedWorkTools: ['run_command'] },
-    assignment: { kind: 'scheduled' },
+    purpose: 'main',
+    agent: { prompt: 'Work in the fixture.', allowedWorkTools: ['run_command'] },
+    assignment: { kind: 'main' },
     inputs: [{ name: 'brief', text }],
   } as unknown as AgentStartInput;
 }

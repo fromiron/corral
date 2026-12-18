@@ -1,7 +1,5 @@
 import { z } from 'zod';
-import { AutoModelChoice } from './auto-team.ts';
-import { RunReferences } from './commands.ts';
-import { RunInput } from './definition.ts';
+import { RunReferences, WorkOptions } from './commands.ts';
 import { ErrorCode } from './errors.ts';
 import { PermissionMode, PermissionModeSource } from './harness.ts';
 import { Identifier } from './ids.ts';
@@ -46,12 +44,8 @@ export const ScheduleDraft = z.strictObject({
       }
     }),
   rule: ScheduleRule,
-  request: z.strictObject({
+  request: WorkOptions.omit({ goal: true, startFrom: true, permissionMode: true }).extend({
     brief: z.string().trim().min(1).max(20_000),
-    choice: AutoModelChoice,
-    mode: z.enum(['mock', 'live']),
-    taskScope: RunInput.shape.taskScope,
-    verificationScope: RunInput.shape.verificationScope,
     references: RunReferences.optional(),
   }),
 });

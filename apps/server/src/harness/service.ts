@@ -20,9 +20,10 @@ import {
 } from '@corral/adapter-pi';
 import type { McpChallenge } from '@corral/contracts';
 import {
+  type AgentConfig,
+  type AgentHarnessPreview,
   type AgentStartInput,
   type Clock,
-  CorralDefinition,
   canonicalJson,
   EffectiveHarnessSnapshot,
   type HarnessBindingRef,
@@ -31,30 +32,29 @@ import {
   HarnessEntryKey,
   type HarnessEntryView,
   type HarnessPreview,
-  type HarnessPreviewRole,
+  type HarnessPreviewInput,
   HarnessProfile,
   type HarnessProfileRevision,
   HarnessPublish,
+  HarnessResolutionError,
   HarnessResource,
   type HarnessResourceView,
   isHarnessMcpTool,
   MAX_SNAPSHOT_RESOURCES,
   ManagedHook,
   McpServerDraft,
+  type McpToolProblem,
+  type McpToolProblemReason,
   type PackageInspection,
   PinnedPackageSource,
   RegisteredMcpServer,
   ResourcePath,
   ROLE_SKILLS_MINIMAL_BINDING,
-  type RoleHarnessPreview,
-  RoleHarnessResolutionError,
-  type RoleMcpToolProblem,
-  type RoleMcpToolProblemReason,
-  type RoleSkillProblem,
-  type RoleSkillRef,
+  type SkillProblem,
+  type SkillRef,
   WorkTool,
 } from '@corral/contracts';
-import { corralRoster, grantPolicyIdentity } from '@corral/core';
+import { grantPolicyIdentity } from '@corral/core';
 import {
   type Db,
   hasReviewOrigin,
@@ -86,13 +86,12 @@ const SESSION_DEFAULT: HarnessProfile = {
   name: 'Session default',
   policy: 'trusted-native',
   allowedTools: [
-    ...WorkTool.options,
+    ...WorkTool.options.filter((tool) => tool !== 'write_artifact'),
     'read',
     'edit',
     'write',
     'run_check',
     'lsp_query',
-    'submit_result',
     'spawn_subagents',
     'await_tasks',
     'ask',
@@ -105,14 +104,12 @@ const SESSION_DEFAULT: HarnessProfile = {
   startupCommands: [],
 };
 
-// Immutable installation data: extend the broker vocabulary in a new policy revision.
-const MINIMAL_PROFILE_V1: HarnessProfile = {
-  name: 'Role skills',
+const MINIMAL_PROFILE: HarnessProfile = {
+  name: 'Selected skills',
   policy: 'strict',
   allowedTools: [
     'search',
     'read_document',
-    'write_artifact',
     'generate_image',
     'preview_file',
     'preview_app',
@@ -125,7 +122,6 @@ const MINIMAL_PROFILE_V1: HarnessProfile = {
     'run_command',
     'read_hashline',
     'edit_hashline',
-    'submit_result',
     'ask_user',
     'update_plan',
     'spawn_subagents',
@@ -135,6 +131,9 @@ const MINIMAL_PROFILE_V1: HarnessProfile = {
     'read_artifact',
     'advise',
     'read',
+    'code_graph',
+    'read_batch',
+    'recall',
   ],
   resources: [],
   startupCommands: [],
@@ -143,20 +142,15 @@ const MINIMAL_PROFILE_V1: HarnessProfile = {
   mcpServerIds: [],
 };
 
-const MINIMAL_PROFILE_V2: HarnessProfile = {
-  ...MINIMAL_PROFILE_V1,
-  allowedTools: [...MINIMAL_PROFILE_V1.allowedTools, 'code_graph', 'read_batch', 'recall'],
-};
-
-/** An explicit MCP pick cannot create a native role policy. */
-function roleBinding(role: HarnessPreviewRole, runOverride?: HarnessBindingRef) {
-  if (role.harness) return role.harness;
-  if (runOverride) throw new Error('run work style requires a role with a bound harness');
-  if (role.skills) return ROLE_SKILLS_MINIMAL_BINDING;
-  if (role.mcpTools?.length)
-    throw new RoleHarnessResolutionError(null, {
-      roleId: role.id,
-      tools: role.mcpTools.map((ref) => ({ ...ref, reason: 'execution_policy_required' })),
+const conversationTarget = { kind: 'conversation_lead' } as const;
+function agentBinding(agent: HarnessPreviewInput, runOverride?: HarnessBindingRef) {
+  if (agent.harness) return agent.harness;
+  if (runOverride) throw new Error('run override requires a bound harness');
+  if (agent.skills) return ROLE_SKILLS_MINIMAL_BINDING;
+  if (agent.mcpTools?.length)
+    throw new HarnessResolutionError(null, {
+      purpose: agent.purpose,
+      tools: agent.mcpTools.map((ref) => ({ ...ref, reason: 'execution_policy_required' })),
     });
   return null;
 }
@@ -169,7 +163,7 @@ class ResourceVerificationError extends Error {
   }
 }
 
-const resourceKey = (ref: RoleSkillRef) => `${ref.resourceHash}:${ref.entry}`;
+const resourceKey = (ref: SkillRef) => `${ref.resourceHash}:${ref.entry}`;
 
 type BuiltinManifest = Record<
   string,
@@ -191,7 +185,7 @@ const requiredResource = (ref: HarnessProfile['resources'][number]) =>
 
 export class HarnessService {
   readonly projectMcp: ProjectMcpAdds;
-  private readonly evaluationDefinitions = new Map<string, HarnessBindingRef>();
+  private readonly evaluationBindings = new Set<string>();
   readonly store: SqliteHarnessStore;
   readonly projectTools: SqliteProjectToolStore;
   private readonly root: string;
@@ -209,7 +203,6 @@ export class HarnessService {
     root: string;
     newId?: () => string;
     mcp?: McpService;
-    isolatedModel?: (profile: string) => boolean;
     db: Db;
     clock: Clock;
     inspect?: (directory: string) => Promise<PackageInspection>;
@@ -239,8 +232,7 @@ export class HarnessService {
       this.projectTools,
       this.mcp,
       SESSION_DEFAULT,
-      MINIMAL_PROFILE_V2,
-      options.isolatedModel ?? (() => false),
+      MINIMAL_PROFILE,
     );
     mkdirSync(join(this.root, 'reviews'), { recursive: true, mode: 0o700 });
     mkdirSync(join(this.root, 'resources'), { recursive: true, mode: 0o700 });
@@ -699,7 +691,7 @@ export class HarnessService {
 
   /**
    * Server start: install each bundled pack version the store does not have yet
-   * (docs/specs/features/builtin-crew.md, "설치"). A stored hash is left alone whatever a person
+   * (docs/specs/features/builtin-skills.md, "설치"). A stored hash is left alone whatever a person
    * did with it; a new one takes over their choices on the earlier version and supersedes it. A
    * pack that fails, or does not match the manifest, is skipped; the rest install.
    */
@@ -750,7 +742,7 @@ export class HarnessService {
   }
 
   /**
-   * A new bundled version takes over what a person did to the latest earlier one (builtin-crew.md,
+   * A new bundled version takes over what a person did to the latest earlier one (builtin-skills.md,
    * "설치"): a disabled or removed pack stays so, a revoked one installs untrusted, and a skill they
    * archived or linked to their own copy installs archived. The startup pass alone archives or
    * links an earlier version's entries, and only when it supersedes that version, so on the
@@ -953,6 +945,9 @@ export class HarnessService {
       startupCommands: [],
       bundles: [],
     };
+    const selected = new Set(
+      input.harness.resources.filter((ref) => ref.selectedByRole).map((ref) => ref.hash),
+    );
     const bundled = new Set<string>();
     const checked = new Map<string, HarnessResourceView | Error>();
     for (const ref of input.harness.resources) {
@@ -983,6 +978,7 @@ export class HarnessService {
         throw new Error('resource requires trust before execution');
       if (!bundled.has(ref.hash)) {
         const changed = this.changedFiles(ref.hash);
+        if (changed && selected.has(ref.hash)) throw new Error('skill_changed');
         resources.bundles.push({
           root: this.directory(ref.hash),
           hash: ref.hash,
@@ -1033,8 +1029,6 @@ export class HarnessService {
       ]) {
         resources.startupCommands.push(...this.profile(layer.binding).startupCommands);
       }
-      if (input.workspaceRef?.kind === 'run_arm_paddock' && resources.startupCommands.length)
-        throw new Error('unconfined startup commands are unavailable in branch worktrees');
       if (resources.startupCommands.length > 16) throw new Error('too many startup commands');
     }
     const owner =
@@ -1102,9 +1096,10 @@ export class HarnessService {
     const ref = snapshot.resources.find(
       (resource) => resource.kind === 'skill' && resource.skillName === name,
     );
-    if (!ref?.entry) throw new Error('skill is not bound to this role');
+    if (!ref?.entry) throw new Error('skill is not bound to this execution');
     const resource = this.store.getResource(ref.hash);
     if (!resource?.trustedAt) throw new Error('skill resource is not trusted');
+    if (ref.selectedByRole && this.changedFiles(ref.hash)) throw new Error('skill_changed');
     const entry = ResourcePath.parse(
       join(dirname(ref.entry), ...rest)
         .split(sep)
@@ -1235,16 +1230,23 @@ export class HarnessService {
    * a linked folder can run commands and previews. The person's and project's defaults still
    * layer over it and may restrict it; an archived copy means the person turned it off.
    */
-  sessionDefault(): HarnessBindingRef | null {
+  previewSessionDefault(): HarnessBindingRef | null {
+    if (this.store.profileManagement(SESSION_DEFAULT_PROFILE).archivedAt) return null;
     const current = this.store
       .listProfiles()
       .find((profile) => profile.profileId === SESSION_DEFAULT_PROFILE);
-    if (current && this.store.profileManagement(SESSION_DEFAULT_PROFILE).archivedAt) return null;
-    const profile = current ?? this.saveProfile(SESSION_DEFAULT_PROFILE, 0, SESSION_DEFAULT);
-    return { profileId: profile.profileId, revision: profile.revision };
+    return { profileId: SESSION_DEFAULT_PROFILE, revision: current?.revision ?? 1 };
+  }
+
+  sessionDefault(): HarnessBindingRef | null {
+    const binding = this.previewSessionDefault();
+    if (binding && !this.store.getProfile(binding))
+      this.saveProfile(SESSION_DEFAULT_PROFILE, 0, SESSION_DEFAULT);
+    return binding;
   }
 
   saveProfile(profileId: string, expectedRevision: number, raw: HarnessProfile) {
+    if (profileId === ROLE_SKILLS_MINIMAL_BINDING.profileId) throw new Error('Reserved profile ID');
     const profile = HarnessProfile.parse(raw);
     this.compose([
       {
@@ -1266,28 +1268,28 @@ export class HarnessService {
     runOverride?: HarnessBindingRef,
   ): HarnessPreview;
   preview(
-    role: HarnessPreviewRole,
+    agent: HarnessPreviewInput,
     projectId: string,
     runOverride?: HarnessBindingRef,
-  ): RoleHarnessPreview;
+    sessionId?: string,
+  ): AgentHarnessPreview;
   preview(
-    input: HarnessBindingRef | HarnessPreviewRole,
+    input: HarnessBindingRef | HarnessPreviewInput,
     projectId: string,
     runOverride?: HarnessBindingRef,
-  ): RoleHarnessPreview {
+    sessionId?: string,
+  ): AgentHarnessPreview {
     if ('profileId' in input) return this.resolveLayers(input, projectId, runOverride);
     try {
-      if (input.target?.kind === 'team_role' && input.target.roleId !== input.id)
-        throw new Error('role preview requires the selected role');
-      const role = input.target
-        ? { ...input, ...this.projectMcp.role(projectId, input.target, input) }
+      const agent = input.target
+        ? { ...input, ...this.projectMcp.selection(projectId, input.target, input) }
         : input;
-      const binding = roleBinding(role, runOverride);
+      const binding = agentBinding(agent, runOverride);
       return binding
-        ? this.resolveLayers(binding, projectId, runOverride, role)
+        ? this.resolveLayers(binding, projectId, runOverride, agent, true, undefined, sessionId)
         : { snapshot: null, problem: null };
     } catch (error) {
-      if (error instanceof RoleHarnessResolutionError)
+      if (error instanceof HarnessResolutionError)
         return {
           snapshot: null,
           problem: error.problem,
@@ -1297,60 +1299,28 @@ export class HarnessService {
     }
   }
 
-  projectRole(
-    definition: CorralDefinition,
-    role: CorralDefinition['roles'][number],
-    sessionId: string,
-  ) {
-    return this.projectMcp.configuredRole(definition, role, sessionId);
+  projectAgent(agent: AgentConfig, sessionId: string) {
+    return this.projectMcp.leadRole(sessionId, agent);
   }
   currentGrantPolicy(
-    definition: CorralDefinition,
-    roleId: string,
+    original: AgentConfig,
     sessionId: string,
     frozen: EffectiveHarnessSnapshot | undefined,
   ) {
-    const original = definition.roles.find((item) => item.id === roleId);
     const session = this.db
       .prepare<[string], { project_id: string }>('SELECT project_id FROM work_sessions WHERE id=?')
       .get(sessionId);
-    if (!original || !session) return null;
-    const borrowed = roleId.startsWith('team_') ? definition.sourceTeam : undefined;
-    const saved = this.db
-      .prepare<
-        [string],
-        { definition_json: string }
-      >(`SELECT v.definition_json FROM corrals c JOIN definition_versions v
-      ON v.corral_id=c.id AND v.revision=c.definition_revision WHERE c.id=?`)
-      .get(borrowed?.corralId ?? definition.id);
-    let authored = original;
-    if (borrowed || saved) {
-      if (!saved) return null;
-      const current = CorralDefinition.safeParse(JSON.parse(saved.definition_json));
-      if (!current.success) return null;
-      const lead = definition.nodes.find((node) => node.id === definition.entryNodeId);
-      const roles = borrowed
-        ? corralRoster(
-            current.data,
-            borrowed.inheritedHarness ??
-              (lead?.type === 'agent'
-                ? definition.roles.find((item) => item.id === lead.roleId)?.harness
-                : undefined),
-          ).roles
-        : current.data.roles;
-      const found = roles.find((item) => item.id === roleId);
-      if (!found) return null;
-      authored = found;
-    }
-    const target = this.projectMcp.target(definition, roleId, sessionId, !borrowed && !!saved);
-    const assignment =
-      target.kind === 'conversation_lead'
-        ? this.projectMcp.leadRole(sessionId, authored)
-        : this.projectMcp.configuredRole(definition, authored, sessionId);
-    const role = { ...authored, ...assignment, target };
+    if (!session) return null;
+    const target = conversationTarget;
+    const agent = {
+      ...original,
+      ...this.projectAgent(original, sessionId),
+      target,
+      purpose: 'main' as const,
+    };
     if (!frozen) {
-      if (role.harness || role.skills || role.mcpTools?.length) return null;
-      const content = grantPolicyIdentity(undefined, role);
+      if (agent.harness || agent.skills || agent.mcpTools?.length) return null;
+      const content = grantPolicyIdentity(undefined, agent);
       return content === grantPolicyIdentity(undefined, original) ? content : null;
     }
     const override = frozen.layers?.find((layer) => layer.scope === 'run')?.binding;
@@ -1369,18 +1339,18 @@ export class HarnessService {
       );
     };
     try {
-      const base = roleBinding(role, override);
+      const base = agentBinding(agent, override);
       if (!base) return null;
       const current = this.resolveLayers(
         base,
         session.project_id,
         override,
-        role,
+        agent,
         true,
         currentProfile,
         sessionId,
       ).snapshot;
-      const content = grantPolicyIdentity(current, role);
+      const content = grantPolicyIdentity(current, agent);
       if (content !== grantPolicyIdentity(frozen, original)) return null;
       return hash(
         canonicalJson({
@@ -1390,7 +1360,7 @@ export class HarnessService {
           projectSelection: this.projectMcp.policyRevision(
             session.project_id,
             target,
-            role.harness,
+            agent.harness,
           ),
         }),
       );
@@ -1404,47 +1374,52 @@ export class HarnessService {
     binding: HarnessBindingRef,
     projectId: string,
     runOverride?: HarnessBindingRef,
-    role?: HarnessPreviewRole,
+    agent?: HarnessPreviewInput,
     library = true,
     currentProfile?: (ref: HarnessBindingRef, assigned?: boolean) => HarnessProfileRevision,
     sessionId?: string,
   ) {
-    const load = currentProfile ?? ((ref: HarnessBindingRef) => this.profile(ref));
+    const load =
+      currentProfile ??
+      ((ref: HarnessBindingRef) => {
+        if (
+          ref.profileId === SESSION_DEFAULT_PROFILE &&
+          ref.revision === 1 &&
+          !this.store.getProfile(ref)
+        )
+          return { ...SESSION_DEFAULT, ...ref, createdAt: new Date(0).toISOString() };
+        return this.profile(ref);
+      });
     const profileFor = (ref: HarnessBindingRef) => this.projectMcp.unassigned(load(ref));
-    const assigned = role?.harness && this.projectMcp.assigned(projectId, role.target, binding);
+    const assigned = agent?.harness && this.projectMcp.assigned(projectId, agent.target, binding);
     const layers: {
       scope: 'personal' | 'project' | 'role' | 'run';
       profile: HarnessProfileRevision;
     }[] = [];
     const personal = this.store.getDefault('personal', 'default').binding;
     if (personal) layers.push({ scope: 'personal', profile: profileFor(personal) });
-    const project = this.projectMcp.projectLayer(projectId, binding, profileFor, role?.target);
+    const project = this.projectMcp.projectLayer(projectId, binding, profileFor, agent?.target);
     if (project) layers.push({ scope: 'project', profile: project });
     layers.push({
       scope: 'role',
       profile: assigned
         ? load(binding, true)
-        : role && !role.harness && !currentProfile
+        : agent && !agent.harness
           ? this.minimalProfile()
           : profileFor(binding),
     });
     if (runOverride) layers.push({ scope: 'run', profile: profileFor(runOverride) });
-    return this.compose(layers, binding, projectId, role, library, sessionId);
+    return this.compose(layers, binding, projectId, agent, library, sessionId);
   }
 
-  private minimalProfile() {
-    const { profileId, revision } = ROLE_SKILLS_MINIMAL_BINDING;
-    const ensure = (version: number, expected: HarnessProfile) => {
-      const stored = this.store.getProfile({ profileId, revision: version });
-      if (!stored) return this.store.saveProfile(profileId, version - 1, expected);
-      // A pre-existing user profile may have used the same ID before the built-in existed.
-      const { profileId: _id, revision: _revision, createdAt: _createdAt, ...policy } = stored;
-      if (canonicalJson(policy) !== canonicalJson(expected))
-        throw new Error('invalid minimal role policy');
-      return stored;
+  private minimalProfile(): HarnessProfileRevision {
+    if (this.store.getProfile(ROLE_SKILLS_MINIMAL_BINDING))
+      throw new Error('The selected skills policy is reserved');
+    return {
+      ...MINIMAL_PROFILE,
+      ...ROLE_SKILLS_MINIMAL_BINDING,
+      createdAt: new Date(0).toISOString(),
     };
-    ensure(1, MINIMAL_PROFILE_V1);
-    return ensure(revision, MINIMAL_PROFILE_V2);
   }
 
   setDefault(
@@ -1467,32 +1442,21 @@ export class HarnessService {
     return this.store.setDefault(scope, scopeId, expectedRevision, binding);
   }
 
-  /** Only the exact server-generated, read-only fixture bypasses unrelated default resources. */
-  sealEvaluationDefinition(raw: CorralDefinition) {
-    const definition = CorralDefinition.parse(raw);
-    const role = definition.roles[0];
-    if (definition.roles.length !== 1 || !role?.harness)
-      throw new Error('invalid evaluation definition');
-    const profile = this.profile(role.harness);
+  sealEvaluation(binding: HarnessBindingRef) {
+    const profile = this.profile(binding);
     if (
       profile.policy !== 'strict' ||
       profile.startupCommands.length ||
-      profile.allowedTools.some(
-        (tool) => !['read', 'read_artifact', 'write_artifact', 'submit_result'].includes(tool),
-      ) ||
+      profile.allowedTools.some((tool) => !['read', 'read_artifact'].includes(tool)) ||
       profile.resources.some((resource) => resource.kind !== 'skill') ||
       profile.resources.length > 1
     )
       throw new Error('invalid evaluation profile');
-    const key = hash(canonicalJson(definition));
-    this.evaluationDefinitions.set(key, role.harness);
-    return () => this.evaluationDefinitions.delete(key);
+    const key = canonicalJson(binding);
+    this.evaluationBindings.add(key);
+    return () => this.evaluationBindings.delete(key);
   }
 
-  /**
-   * The session project's latest check configuration with exactly `checkIds` selected, for a
-   * run's check Decisions (docs/specs/features/team-graph.md, "check 실행").
-   */
   private checkConfig(projectId: string, sessionId?: string, revision?: number) {
     const config =
       revision === undefined
@@ -1533,27 +1497,22 @@ export class HarnessService {
   }
 
   externalMcpSelection(
-    definition: CorralDefinition,
-    role: import('@corral/contracts').AgentRole,
+    agent: AgentConfig,
     sessionId: string,
   ): NonNullable<EffectiveHarnessSnapshot['projectTools']> {
-    const refs = role.mcpTools ?? [];
+    const refs = agent.mcpTools ?? [];
     const session = this.db
       .prepare<[string], { project_id: string }>('SELECT project_id FROM work_sessions WHERE id=?')
       .get(sessionId);
-    if (!session || !role.externalAgentId || !refs.length)
+    if (!session || !agent.externalAgentId || !refs.length)
       throw new Error('ACP MCP requires a project and selected tools');
     const projectId = session.project_id;
     const config = this.checkConfig(projectId, sessionId);
     if (!config) throw new Error('MCP project configuration is unavailable');
     const ids = [...new Set(refs.map((ref) => ref.serverId))];
-    const binding = this.projectMcp.configuredRole(definition, role, sessionId)?.harness;
     const personal = this.store.getDefault('personal', 'default').binding;
-    const project = this.projectMcp.projectLayer(
-      projectId,
-      binding ?? ROLE_SKILLS_MINIMAL_BINDING,
-      (ref) => this.projectMcp.unassigned(this.profile(ref)),
-      this.projectMcp.target(definition, role.id, sessionId),
+    const project = this.projectMcp.projectLayer(projectId, ROLE_SKILLS_MINIMAL_BINDING, (ref) =>
+      this.projectMcp.unassigned(this.profile(ref)),
     );
     const upper = [personal && this.profile(personal), project];
     if (
@@ -1594,51 +1553,60 @@ export class HarnessService {
 
   resolve(
     binding: HarnessBindingRef | undefined,
-    definition: CorralDefinition,
-    roleId: string,
-    options?: { runOverride?: HarnessBindingRef; sessionId?: string; library?: false },
+    agent: AgentConfig,
+    options?: {
+      runOverride?: HarnessBindingRef;
+      sessionId?: string;
+      library?: false;
+      projectLead?: boolean;
+    },
   ): EffectiveHarnessSnapshot | null {
-    const selections = definition.roles.find((role) => role.id === roleId);
-    const role = {
-      id: roleId,
+    const sessionId = options?.sessionId;
+    const input: HarnessPreviewInput = {
+      purpose: 'main',
       harness: binding,
-      skills: selections?.skills,
-      mcpTools: selections?.mcpTools,
+      skills: agent.skills,
+      mcpTools: agent.mcpTools,
+      ...(options?.projectLead &&
+      sessionId &&
+      !agent.externalAgentId &&
+      !hasReviewOrigin(this.db, sessionId)
+        ? { target: conversationTarget }
+        : {}),
     };
-    const base = roleBinding(role, options?.runOverride);
+    const base = agentBinding(input, options?.runOverride);
     if (!base) return null;
-    const evaluation = this.evaluationDefinitions.get(hash(canonicalJson(definition)));
-    // An evaluation compares fixed groups: it never receives library skills, with or without a
-    // workspace session. A sealed definition also skips the person's and project's defaults.
-    const sealed =
-      evaluation !== undefined &&
-      binding !== undefined &&
-      canonicalJson(evaluation) === canonicalJson(binding);
-    if (sealed && !options?.sessionId && !options?.runOverride)
+    if (
+      binding &&
+      options?.library === false &&
+      !sessionId &&
+      !options.runOverride &&
+      this.evaluationBindings.has(canonicalJson(binding))
+    ) {
+      if (agent.skills || agent.mcpTools?.length)
+        throw new Error('unexpected evaluation resources');
       return this.compose(
         [{ scope: 'role', profile: this.profile(binding) }],
         binding,
         undefined,
-        role,
+        input,
       ).snapshot;
-    const row = this.db.prepare('SELECT project_id FROM corrals WHERE id = ?').get(definition.id) as
-      | { project_id: string }
-      | undefined;
-    const session = options?.sessionId
-      ? (this.db
-          .prepare('SELECT project_id FROM work_sessions WHERE id = ?')
-          .get(options.sessionId) as { project_id: string } | undefined)
-      : undefined;
-    if (options?.sessionId && (!session || (row && row.project_id !== session.project_id)))
-      throw new Error('harness project does not match session');
+    }
+    const projectId = sessionId
+      ? this.db
+          .prepare<[string], string>('SELECT project_id FROM work_sessions WHERE id=?')
+          .pluck()
+          .get(sessionId)
+      : 'default';
+    if (!projectId) throw new Error('No project for this session');
     return this.resolveLayers(
       base,
-      session?.project_id ?? row?.project_id ?? 'default',
+      projectId,
       options?.runOverride,
-      { ...role, target: this.projectMcp.target(definition, roleId, options?.sessionId, !!row) },
-      !sealed && options?.library !== false,
+      input,
+      options?.library !== false,
       undefined,
-      options?.sessionId,
+      sessionId,
     ).snapshot;
   }
 
@@ -1650,13 +1618,13 @@ export class HarnessService {
 
   /**
    * `library` adds the other usable library skills (harness-contract, "그 밖에 쓸 수 있는 스킬"):
-   * every role or binding resolution does, profile and default validation and evaluation runs do not.
+   * every agent or binding resolution does, profile and default validation and evaluation runs do not.
    */
   private compose(
     layers: { scope: 'personal' | 'project' | 'role' | 'run'; profile: HarnessProfileRevision }[],
     binding?: HarnessBindingRef,
     projectId?: string,
-    role?: HarnessPreviewRole,
+    agent?: HarnessPreviewInput,
     library = false,
     sessionId?: string,
   ) {
@@ -1679,22 +1647,22 @@ export class HarnessService {
     let mcpServerIds = selection('mcpServerIds');
     const config =
       projectId &&
-      (checkIds.length || lspServerIds.length || mcpServerIds.length || role?.mcpTools?.length)
+      (checkIds.length || lspServerIds.length || mcpServerIds.length || agent?.mcpTools?.length)
         ? this.checkConfig(projectId, sessionId)
         : null;
     const enabledServer = (server: RegisteredMcpServer) =>
       server.enabled !== false &&
       (!server.sourcePackageHash ||
         this.store.packageManagement(server.sourcePackageHash).status === 'enabled');
-    let mcpProblem: RoleMcpToolProblem | undefined;
-    if (role?.mcpTools) {
-      const tools: RoleMcpToolProblem['tools'] = [];
+    let mcpProblem: McpToolProblem | undefined;
+    if (agent?.mcpTools) {
+      const tools: McpToolProblem['tools'] = [];
       const pickedNames = new Set<string>();
       const pickedServers = new Set<string>();
-      for (const ref of role.mcpTools) {
+      for (const ref of agent.mcpTools) {
         const server = config?.mcpServers?.find((s) => s.id === ref.serverId);
-        let reason: RoleMcpToolProblemReason | undefined;
-        if (!role.harness || policy === 'strict') reason = 'execution_policy_required';
+        let reason: McpToolProblemReason | undefined;
+        if (!agent.harness || policy === 'strict') reason = 'execution_policy_required';
         else if (!server) reason = 'server_missing';
         else if (!enabledServer(server)) reason = 'server_disabled';
         else if (!mcpServerIds.includes(ref.serverId)) reason = 'server_not_selected';
@@ -1705,14 +1673,14 @@ export class HarnessService {
           pickedServers.add(ref.serverId);
         }
       }
-      if (tools.length) mcpProblem = { roleId: role.id, tools };
+      if (tools.length) mcpProblem = { purpose: agent.purpose, tools };
       mcpServerIds = mcpServerIds.filter((id) => pickedServers.has(id));
       allowedTools = allowedTools.filter(
         (name) => !isHarnessMcpTool(name) || pickedNames.has(name),
       );
     }
     if (policy === 'strict' && allowedTools.includes('codemode')) {
-      if (mcpProblem) throw new RoleHarnessResolutionError(null, mcpProblem);
+      if (mcpProblem) throw new HarnessResolutionError(null, mcpProblem);
       throw new Error('codemode requires trusted-native policy');
     }
     let disabledMcp = false;
@@ -1752,7 +1720,7 @@ export class HarnessService {
         ...(mcpServerIds.length ? { mcpServerIds } : {}),
       };
     }
-    const picks = role?.skills && new Map(role.skills.map((ref) => [resourceKey(ref), ref]));
+    const picks = agent?.skills && new Map(agent.skills.map((ref) => [resourceKey(ref), ref]));
     const selected = new Map<string, HarnessProfile['resources'][number]>();
     for (const { profile } of layers)
       for (const resource of profile.resources) {
@@ -1775,9 +1743,9 @@ export class HarnessService {
         });
       }
     if (picks) {
-      // A selection guarantees skills and removes none; a role without its own harness still
+      // A selection guarantees skills and removes none; an agent without its own harness still
       // receives no optional default extension.
-      if (!role?.harness)
+      if (!agent?.harness)
         for (const [key, resource] of selected)
           if (resource.kind === 'extension' && !resource.required) selected.delete(key);
       for (const [key, ref] of picks) {
@@ -1792,7 +1760,7 @@ export class HarnessService {
     const resources: EffectiveHarnessSnapshot['resources'] = [];
     const sections: { source: 'skill'; name: string; text: string }[] = [];
     const names = new Map<string, string>();
-    const problems = new Map<string, RoleSkillProblem['entries'][number]['reason']>();
+    const problems = new Map<string, SkillProblem['entries'][number]['reason']>();
     const verified = new Map<string, HarnessResourceView>();
     const diagnostics: string[] = [];
     if (disabledMcp) diagnostics.push('mcp_server_disabled');
@@ -1847,7 +1815,7 @@ export class HarnessService {
       }
       if (selectedResource.kind === 'extension') {
         if (policy === 'strict') {
-          if (!role || role.harness) throw new Error('strict policy refuses native extensions');
+          if (!agent || agent.harness) throw new Error('strict policy refuses native extensions');
           needsExecutionPolicy = true;
           continue;
         }
@@ -1873,7 +1841,7 @@ export class HarnessService {
           const prior = selected.get(priorKey)!;
           const conflict = [priorKey, key].filter((candidate) => picks?.has(candidate));
           if (!conflict.length) throw new Error('unknown or duplicate skill name');
-          // A required original stays usable: flag the other hash the role selected.
+          // A required original stays usable: flag the other hash the agent selected.
           const optional = conflict.filter(
             (candidate) => !requiredResource(selected.get(candidate)!),
           );
@@ -1893,6 +1861,10 @@ export class HarnessService {
         }
       }
       const changed = this.changedFiles(resource.hash);
+      if (picked && changed) {
+        problems.set(key, 'skill_changed');
+        continue;
+      }
       resources.push({
         hash: resource.hash,
         ...(changed
@@ -1920,21 +1892,21 @@ export class HarnessService {
       resources.push(...skills);
       if (truncated) diagnostics.push('library_skills_truncated');
     }
-    if (role && picks && (problems.size || needsExecutionPolicy)) {
+    if (agent && picks && (problems.size || needsExecutionPolicy)) {
       const entries = [...picks].flatMap(([key, ref]) => {
         const reason = problems.get(key);
         return reason ? [{ ...ref, reason }] : [];
       });
-      throw new RoleHarnessResolutionError(
+      throw new HarnessResolutionError(
         {
-          roleId: role.id,
+          purpose: agent.purpose,
           reason: needsExecutionPolicy ? 'execution_policy_required' : 'unusable_skills',
           entries,
         },
         mcpProblem,
       );
     }
-    if (mcpProblem) throw new RoleHarnessResolutionError(null, mcpProblem);
+    if (mcpProblem) throw new HarnessResolutionError(null, mcpProblem);
     if (resources.some((resource) => resource.kind === 'extension'))
       diagnostics.push('native_code_unmanaged', 'extension_prompt_determined_at_runtime');
     const tools = staticToolDescriptors(allowedTools, projectTools);
@@ -1946,7 +1918,7 @@ export class HarnessService {
     );
     const resolved = {
       ...(permissionPolicies.length ? { permissionPolicies } : {}),
-      ...(role && !role.harness ? { startupCommandPolicy: 'none' as const } : {}),
+      ...(agent && !agent.harness ? { startupCommandPolicy: 'none' as const } : {}),
       binding: binding ?? { profileId: last.profileId, revision: last.revision },
       piVersion: '1.3.0' as const,
       policyRevision: permissionPolicies.length ? 2 : 1,

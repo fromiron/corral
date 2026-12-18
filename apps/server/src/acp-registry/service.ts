@@ -81,7 +81,7 @@ const presets: ExternalAgentList['presets'] = (
   const { command, args } = ACP_PRESETS[preset];
   return { preset, name: names[preset], command: [command, ...(args ?? [])] };
 });
-type BindingRole = {
+type AgentBinding = {
   externalAgentId?: string;
   externalAgentConfig?: ExternalAgentConfig;
 };
@@ -242,22 +242,22 @@ export class AgentRegistry {
   get(id: string) {
     return this.read(id).agent;
   }
-  admit(role: BindingRole) {
-    if (!role.externalAgentId) {
-      if (role.externalAgentConfig)
+  admit(binding: AgentBinding) {
+    if (!binding.externalAgentId) {
+      if (binding.externalAgentConfig)
         throw new FeatureError(403, 'CAPABILITY_DENIED', 'ACP settings need an external agent');
       return null;
     }
     if (
-      role.externalAgentConfig &&
-      !ExternalAgentConfig.safeParse(role.externalAgentConfig).success
+      binding.externalAgentConfig &&
+      !ExternalAgentConfig.safeParse(binding.externalAgentConfig).success
     )
       throw new FeatureError(
         403,
         'CAPABILITY_DENIED',
         'ACP model and reasoning settings must name different options',
       );
-    return this.get(role.externalAgentId);
+    return this.get(binding.externalAgentId);
   }
   register(raw: unknown) {
     const input = RegisterExternalAgent.parse(raw),

@@ -134,7 +134,6 @@ function model(change: Partial<ChatWidgetModel> = {}, plan: Partial<ChatWidgetMo
     key: 'exec_plan',
     label: 'Assistant',
     live: true,
-    lastTeam: false,
     status: 'active',
     attemptNo: 1,
   };
@@ -173,7 +172,8 @@ function model(change: Partial<ChatWidgetModel> = {}, plan: Partial<ChatWidgetMo
 const ownRun: RunSummary = {
   runId: 'run_plan',
   status: 'running',
-  corralId: 'team',
+  requestId: 'run_plan',
+  round: 1,
   projectId: 'project',
   sessionId: 'session_plan',
   startedAt: '2026-11-13T00:00:00.000Z',
@@ -187,7 +187,8 @@ function runningProjection(): RunProjection {
   projection.executionOrder = ['exec_plan'];
   projection.executions.exec_plan = {
     executionId: 'exec_plan',
-    nodeId: 'assistant',
+    purpose: 'main',
+    name: 'Assistant',
     taskId: 'task_plan',
     status: 'active',
     attemptNo: 1,
@@ -739,7 +740,7 @@ it("says a live run's tool as the work log names it, and its state only off scre
 it('keeps a link and live mark but never repeats Working when the run row is visible', async () => {
   fixture.store = sessionStore({
     runId: 'run_plan',
-    projection: teamProjection({ exec_plan: { node: 'assistant', status: 'active' } }),
+    projection: runProjection({ exec_plan: { node: 'assistant', status: 'active' } }),
   });
   const view = await mount(live(), {
     ownActive: ownRun,
@@ -1235,7 +1236,7 @@ it('takes no line in a conversation that has sent nothing, off center too, until
 });
 
 /** A running run whose executions are given by id: node and status, in run order. */
-function teamProjection(executions: Record<string, { node: string; status: string }>) {
+function runProjection(executions: Record<string, { node: string; status: string }>) {
   const projection = runningProjection();
   projection.executionOrder = Object.keys(executions);
   projection.executions = {};
@@ -1243,7 +1244,8 @@ function teamProjection(executions: Record<string, { node: string; status: strin
   for (const [id, { node, status }] of Object.entries(executions))
     projection.executions[id] = {
       executionId: id,
-      nodeId: node,
+      name: node,
+      purpose: node === 'lead' ? 'main' : 'inspect',
       taskId: `task_${id}`,
       status,
       attemptNo: 1,
@@ -1267,7 +1269,7 @@ it('does not say again on the line what an open panel row says', async () => {
   // One assistant paused, its run row scrolled away: the line says it is paused.
   fixture.store = sessionStore({
     runId: 'run_plan',
-    projection: teamProjection({ exec_plan: { node: 'assistant', status: 'paused' } }),
+    projection: runProjection({ exec_plan: { node: 'assistant', status: 'paused' } }),
   });
   const view = await mount(live(), { ownActive: ownRun });
   const said = () =>
@@ -1286,7 +1288,7 @@ it('does not say again on the line what an open panel row says', async () => {
 it("writes no state on a working role's row: its spinner says it; other states are written", async () => {
   fixture.store = sessionStore({
     runId: 'run_plan',
-    projection: teamProjection({
+    projection: runProjection({
       exec_lead: { node: 'lead', status: 'waiting_children' },
       exec_writer: { node: 'writer', status: 'active' },
       exec_review: { node: 'review', status: 'waiting_approval' },
@@ -1311,7 +1313,7 @@ it('with the panel open, the waiting line leaves its state to the role row that 
   // The lead asks the person while two roles work, its question's card scrolled away.
   fixture.store = sessionStore({
     runId: 'run_plan',
-    projection: teamProjection({
+    projection: runProjection({
       exec_lead: { node: 'lead', status: 'waiting_approval' },
       exec_research: { node: 'research', status: 'active' },
       exec_writer: { node: 'writer', status: 'active' },
@@ -1337,7 +1339,7 @@ it('with the panel open, the waiting line leaves its state to the role row that 
 });
 
 it('gives a delegated role’s row its own Cancel at the row’s end: one press sends that execution’s cancel; the answering role has none', async () => {
-  const projection = teamProjection({
+  const projection = runProjection({
     exec_lead: { node: 'lead', status: 'waiting_children' },
     exec_w2: { node: 'writer', status: 'active' },
   });
@@ -1368,7 +1370,7 @@ it('gives a delegated role’s row its own Cancel at the row’s end: one press 
 });
 
 it('names the Cancel of two delegated roles of one name by role and task, the task said once', async () => {
-  const projection = teamProjection({
+  const projection = runProjection({
     exec_lead: { node: 'lead', status: 'waiting_children' },
     exec_w1: { node: 'writer', status: 'active' },
     exec_w2: { node: 'writer', status: 'active' },
@@ -1395,7 +1397,7 @@ it('names the Cancel of two delegated roles of one name by role and task, the ta
 it('tells executions of one role apart as the send menu does, and lists only live ones', async () => {
   fixture.store = sessionStore({
     runId: 'run_plan',
-    projection: teamProjection({
+    projection: runProjection({
       exec_lead: { node: 'lead', status: 'active' },
       exec_w1: { node: 'writer', status: 'succeeded' },
       exec_w2: { node: 'writer', status: 'active' },
@@ -1430,7 +1432,7 @@ it('tells executions of one role apart as the send menu does, and lists only liv
 it('says no state words for a state it does not know, only the name', async () => {
   fixture.store = sessionStore({
     runId: 'run_plan',
-    projection: teamProjection({
+    projection: runProjection({
       exec_lead: { node: 'lead', status: 'active' },
       exec_odd: { node: 'odd', status: 'not_a_status' },
     }),
@@ -1446,7 +1448,7 @@ it('says no state words for a state it does not know, only the name', async () =
 it("brings a role's row into the conversation's window and gives it focus, not the run record", async () => {
   fixture.store = sessionStore({
     runId: 'run_plan',
-    projection: teamProjection({
+    projection: runProjection({
       exec_lead: { node: 'lead', status: 'active' },
       exec_child: { node: 'researcher', status: 'active' },
     }),
@@ -1482,7 +1484,7 @@ it("brings a role's row into the conversation's window and gives it focus, not t
 it('opens the run record only for a role the conversation has no row for', async () => {
   fixture.store = sessionStore({
     runId: 'run_plan',
-    projection: teamProjection({
+    projection: runProjection({
       exec_lead: { node: 'lead', status: 'active' },
       exec_child: { node: 'researcher', status: 'active' },
     }),
@@ -1562,7 +1564,7 @@ it('takes no second run command while one is being sent', async () => {
 it('marks the join target and offers Join only to an execution that takes an instruction', async () => {
   fixture.store = sessionStore({
     runId: 'run_plan',
-    projection: teamProjection({
+    projection: runProjection({
       exec_lead: { node: 'lead', status: 'active' },
       exec_writer: { node: 'writer', status: 'active' },
       exec_review: { node: 'review', status: 'active' },
@@ -1605,7 +1607,7 @@ it("says a role's activity alone on the line, not its state beside it", async ()
 it("does not repeat a role's state in its panel row while the role's own row says it", async () => {
   fixture.store = sessionStore({
     runId: 'run_plan',
-    projection: teamProjection({
+    projection: runProjection({
       exec_lead: { node: 'lead', status: 'active' },
       exec_child: { node: 'researcher', status: 'active' },
     }),
@@ -1637,7 +1639,7 @@ it('says which ended run it is only of an ended run', async () => {
 it('follows what the conversation shows: rows that mount, rows that leave, never under the composer', async () => {
   fixture.store = sessionStore({
     runId: 'run_plan',
-    projection: teamProjection({ exec_plan: { node: 'assistant', status: 'active' } }),
+    projection: runProjection({ exec_plan: { node: 'assistant', status: 'active' } }),
   });
   const options: (IntersectionObserverInit | undefined)[] = [];
   const Base = globalThis.IntersectionObserver;
@@ -1689,7 +1691,7 @@ it('follows what the conversation shows: rows that mount, rows that leave, never
 it("goes to a role's own row on screen and opens nothing", async () => {
   fixture.store = sessionStore({
     runId: 'run_plan',
-    projection: teamProjection({
+    projection: runProjection({
       exec_lead: { node: 'lead', status: 'active' },
       exec_child: { node: 'researcher', status: 'active' },
     }),
@@ -1727,7 +1729,7 @@ it("goes to a role's own row on screen and opens nothing", async () => {
 it("does not take the run's row for a helper whose own row is not in the window", async () => {
   fixture.store = sessionStore({
     runId: 'run_plan',
-    projection: teamProjection({
+    projection: runProjection({
       exec_lead: { node: 'lead', status: 'active' },
       exec_other: { node: 'writer', status: 'active' },
       exec_child: { node: 'researcher', status: 'active' },
@@ -1762,30 +1764,18 @@ it("does not take the run's row for a helper whose own row is not in the window"
 // role: no Join, its View opens its execution in the run record, and nothing that counts roles
 // counts it.
 
-const advisorNode = (id: string, label: string) => ({
-  id,
-  type: 'agent',
-  label,
-  roleId: id,
-  invocation: 'observer',
-});
-
-/** A running run with its roles and advisors, its definition naming them. */
 function advisedRun(
   executions: Record<string, { node: string; status: string; advisor?: boolean }>,
   nodes: { id: string; label: string; advisor?: boolean }[],
 ) {
-  const projection = teamProjection(executions);
-  for (const [id, { advisor }] of Object.entries(executions))
-    if (advisor) (projection.executions[id] as unknown as { advisor: true }).advisor = true;
-  const definition = {
-    nodes: nodes.map((node) =>
-      node.advisor
-        ? advisorNode(node.id, node.label)
-        : { id: node.id, type: 'agent', label: node.label },
-    ),
-  } as unknown as NonNullable<Parameters<typeof sessionStore>[0]>['definition'];
-  return { projection, definition };
+  const projection = runProjection(executions);
+  for (const [id, { node, advisor }] of Object.entries(executions)) {
+    const execution = projection.executions[id];
+    if (!execution) throw new Error('Missing execution');
+    execution.name = nodes.find((item) => item.id === node)?.label ?? node;
+    if (advisor) execution.purpose = 'advisor';
+  }
+  return { projection };
 }
 
 /** An advice its advisor gave, with the directive that carries it. */
@@ -1832,7 +1822,7 @@ const advisorRow = (view: { panel: () => HTMLElement | null | undefined }, id = 
   view.panel()?.querySelector<HTMLElement>(`[data-activity-role="${id}"]`);
 
 it('lists the advisor after the roles, watching, with no Join; its View opens its execution in the record', async () => {
-  const { projection, definition } = advisedRun(
+  const { projection } = advisedRun(
     {
       exec_adv: { node: 'reviewer', status: 'waiting_message', advisor: true },
       exec_lead: { node: 'lead', status: 'active' },
@@ -1849,7 +1839,7 @@ it('lists the advisor after the roles, watching, with no Join; its View opens it
       runSeq: 3,
     } as unknown as NonNullable<RunProjection['suppressedAdvice']>[number],
   ];
-  fixture.store = sessionStore({ runId: 'run_plan', projection, definition });
+  fixture.store = sessionStore({ runId: 'run_plan', projection });
   const onViewRun = vi.fn();
   const view = await mount(live(), {
     ownActive: ownRun,
@@ -1866,7 +1856,7 @@ it('lists the advisor after the roles, watching, with no Join; its View opens it
   ]);
   const row = advisorRow(view);
   expect(visibleText(row)).toBe(
-    `Reviewer${messages.Presence.detail.watching}${messages.Activity.view}`,
+    `Advisor${messages.Presence.detail.watching}${messages.Activity.view}`,
   );
   const buttons = [...(row?.querySelectorAll('button') ?? [])].map((button) => button.textContent);
   expect(buttons).toEqual([messages.Activity.view]);
@@ -1875,7 +1865,7 @@ it('lists the advisor after the roles, watching, with no Join; its View opens it
 });
 
 it('says the advisor reviews and how many advice reached their targets; none on the way or undelivered', async () => {
-  const { projection, definition } = advisedRun(
+  const { projection } = advisedRun(
     {
       exec_lead: { node: 'lead', status: 'active' },
       exec_adv: { node: 'reviewer', status: 'active', advisor: true },
@@ -1887,7 +1877,7 @@ it('says the advisor reviews and how many advice reached their targets; none on 
   advise(projection, 'a3', 'exec_adv', 'queued');
   advise(projection, 'a4', 'exec_adv', 'expired');
   advise(projection, 'a5', 'exec_adv', 'not_delivered');
-  fixture.store = sessionStore({ runId: 'run_plan', projection, definition });
+  fixture.store = sessionStore({ runId: 'run_plan', projection });
   const view = await mount(live(), { ownActive: ownRun, rowShown: true });
   await act(async () => view.toggle()?.click());
   const row = advisorRow(view);
@@ -1899,7 +1889,7 @@ it('says the advisor reviews and how many advice reached their targets; none on 
 });
 
 it('counts neither on the line nor among the roles working: one role with its advisor is said alone', async () => {
-  const { projection, definition } = advisedRun(
+  const { projection } = advisedRun(
     {
       exec_lead: { node: 'lead', status: 'active' },
       exec_adv: { node: 'reviewer', status: 'active', advisor: true },
@@ -1909,7 +1899,6 @@ it('counts neither on the line nor among the roles working: one role with its ad
   fixture.store = sessionStore({
     runId: 'run_plan',
     projection,
-    definition,
     events: [{ ...readRequested, executionId: 'exec_lead' } as RunEvent],
   });
   projection.toolCalls.call_1 = {
@@ -1929,7 +1918,7 @@ it('counts neither on the line nor among the roles working: one role with its ad
 });
 
 it('says on the line that the advisor makes its last review once the roles have ended, and once only when open', async () => {
-  const { projection, definition } = advisedRun(
+  const { projection } = advisedRun(
     {
       exec_lead: { node: 'lead', status: 'succeeded' },
       exec_adv: { node: 'session_advisor', status: 'active', advisor: true },
@@ -1939,7 +1928,7 @@ it('says on the line that the advisor makes its last review once the roles have 
       { id: 'session_advisor', label: 'Session advisor', advisor: true },
     ],
   );
-  fixture.store = sessionStore({ runId: 'run_plan', projection, definition });
+  fixture.store = sessionStore({ runId: 'run_plan', projection });
   const view = await mount(live(), { ownActive: ownRun, rowShown: true });
   expect(view.bar()?.dataset.line).toBe('advisor');
   // The conversation's own advisor is called by the one word.
@@ -1954,7 +1943,7 @@ it('says on the line that the advisor makes its last review once the roles have 
 });
 
 it('says a failed advisor on its row and raises no warning on the line: the run goes on', async () => {
-  const { projection, definition } = advisedRun(
+  const { projection } = advisedRun(
     {
       exec_lead: { node: 'lead', status: 'active' },
       exec_adv: { node: 'reviewer', status: 'failed', advisor: true },
@@ -1971,7 +1960,7 @@ it('says a failed advisor on its row and raises no warning on the line: the run 
     status: 'settled',
     outcome: 'failed',
   };
-  fixture.store = sessionStore({ runId: 'run_plan', projection, definition });
+  fixture.store = sessionStore({ runId: 'run_plan', projection });
   // The widgets leave the advisor's own failure out of the conversation's attention
   // (advisor-attention.test.ts): the line has nothing to warn of.
   const view = await mount(live(), { ownActive: ownRun, rowShown: true });
@@ -2010,7 +1999,7 @@ it('keeps a past tool failure in the log while the role continues working', asyn
 });
 
 it('keeps the warning for a role’s own failure beside an advisor', async () => {
-  const { projection, definition } = advisedRun(
+  const { projection } = advisedRun(
     {
       exec_lead: { node: 'lead', status: 'active' },
       exec_writer: { node: 'writer', status: 'failed' },
@@ -2018,7 +2007,7 @@ it('keeps the warning for a role’s own failure beside an advisor', async () =>
     },
     reviewer,
   );
-  fixture.store = sessionStore({ runId: 'run_plan', projection, definition });
+  fixture.store = sessionStore({ runId: 'run_plan', projection });
   const failure = { ...noAction, visible: true, hasFailure: true, count: 1, summary: 'failure' };
   const view = await mount(
     model(
@@ -2036,7 +2025,7 @@ it('keeps the warning for a role’s own failure beside an advisor', async () =>
 });
 
 it('says a paused run’s advisor paused, not watching', async () => {
-  const { projection, definition } = advisedRun(
+  const { projection } = advisedRun(
     {
       exec_lead: { node: 'lead', status: 'paused' },
       exec_adv: { node: 'reviewer', status: 'paused', advisor: true },
@@ -2044,7 +2033,7 @@ it('says a paused run’s advisor paused, not watching', async () => {
     reviewer,
   );
   projection.status = 'paused';
-  fixture.store = sessionStore({ runId: 'run_plan', projection, definition });
+  fixture.store = sessionStore({ runId: 'run_plan', projection });
   const view = await mount(live(), { ownActive: { ...ownRun, status: 'paused' }, rowShown: true });
   await act(async () => view.toggle()?.click());
   const row = advisorRow(view);
@@ -2053,31 +2042,8 @@ it('says a paused run’s advisor paused, not watching', async () => {
   expect(row?.textContent).not.toContain(messages.Activity.reviewing);
 });
 
-it('gives each of a team’s advisors its own row, name and count', async () => {
-  const { projection, definition } = advisedRun(
-    {
-      exec_lead: { node: 'lead', status: 'active' },
-      exec_rev: { node: 'reviewer', status: 'waiting_message', advisor: true },
-      exec_test: { node: 'tester', status: 'active', advisor: true },
-    },
-    [...reviewer, { id: 'tester', label: 'Tester', advisor: true }],
-  );
-  advise(projection, 'a1', 'exec_rev', 'delivered');
-  advise(projection, 'a2', 'exec_test', 'delivered');
-  advise(projection, 'a3', 'exec_test', 'delivered');
-  fixture.store = sessionStore({ runId: 'run_plan', projection, definition });
-  const view = await mount(live(), { ownActive: ownRun, rowShown: true });
-  await act(async () => view.toggle()?.click());
-  expect(visibleText(advisorRow(view, 'exec_rev'))).toContain('Reviewer');
-  expect(visibleText(advisorRow(view, 'exec_rev'))).toContain('1 piece of advice delivered');
-  expect(visibleText(advisorRow(view, 'exec_test'))).toContain('Tester');
-  expect(visibleText(advisorRow(view, 'exec_test'))).toContain('2 pieces of advice delivered');
-  // Two advisors are not two roles: the one role is not named on the line.
-  expect(visibleText(view.line())).not.toContain('roles working');
-});
-
 it('keeps a watching advisor’s mark still, by its shape; only a review turns it', async () => {
-  const { projection, definition } = advisedRun(
+  const { projection } = advisedRun(
     {
       exec_lead: { node: 'lead', status: 'active' },
       exec_rev: { node: 'reviewer', status: 'waiting_message', advisor: true },
@@ -2085,7 +2051,7 @@ it('keeps a watching advisor’s mark still, by its shape; only a review turns i
     },
     [...reviewer, { id: 'tester', label: 'Tester', advisor: true }],
   );
-  fixture.store = sessionStore({ runId: 'run_plan', projection, definition });
+  fixture.store = sessionStore({ runId: 'run_plan', projection });
   const view = await mount(live(), { ownActive: ownRun, rowShown: true });
   await act(async () => view.toggle()?.click());
   const mark = (id: string) => advisorRow(view, id)?.querySelector('svg');
@@ -2139,7 +2105,8 @@ it('says no last review while the flow waits for its next step, a person or a ro
   );
   next.projection.tasks.task_editor = {
     taskId: 'task_editor',
-    nodeId: 'editor',
+    name: 'Editor',
+    purpose: 'inspect',
     status: 'queued',
     activeExecutionId: null,
   } as unknown as RunProjection['tasks'][string];
@@ -2213,7 +2180,7 @@ it('offers no panel for an ended run with nothing to show in it, so no empty ban
 });
 
 it('lists no advisor row for a run that has ended', async () => {
-  const { projection, definition } = advisedRun(
+  const { projection } = advisedRun(
     {
       exec_lead: { node: 'lead', status: 'succeeded' },
       exec_adv: { node: 'reviewer', status: 'waiting_message', advisor: true },
@@ -2221,7 +2188,7 @@ it('lists no advisor row for a run that has ended', async () => {
     reviewer,
   );
   projection.status = 'succeeded';
-  fixture.store = sessionStore({ runId: 'run_plan', projection, definition });
+  fixture.store = sessionStore({ runId: 'run_plan', projection });
   // The conversation presents the ended run; no run of the session goes on.
   const view = await mount(model());
   expect(view.bar()?.querySelector('[data-activity-role]')).toBeNull();

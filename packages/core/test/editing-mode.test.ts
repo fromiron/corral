@@ -1,8 +1,9 @@
+import { agentConfig } from '@corral/testkit';
 import { describe, expect, it } from 'vitest';
 import { defaultEditingMode, withEditingMode } from '../src/editing-mode.ts';
 
 // desktop-contract.md ABS-03: an unset editing mode follows the model family; a chosen one wins.
-describe('editing mode by model family, for a role that chose By model', () => {
+describe('editing mode by model family, for an agent that chose By model', () => {
   const model = (provider: string, modelId: string) => ({ provider, modelId });
   it('gives Hashline by default and the replace grammar to the families that handle Hashline poorly', () => {
     for (const [provider, id] of [
@@ -27,20 +28,20 @@ describe('editing mode by model family, for a role that chose By model', () => {
     expect(defaultEditingMode({ provider: null, modelId: null })).toBe('pi');
   });
 
-  it('resolves only a role that chose By model, and leaves an unset or chosen mode alone (counterexample)', () => {
-    const byModel = { id: 'writer', editingMode: 'model' } as never;
+  it('resolves only an agent that chose By model, and leaves an unset or chosen mode alone (counterexample)', () => {
+    const byModel = agentConfig({ editingMode: 'model' });
     expect(withEditingMode(byModel, model('anthropic', 'claude-opus-5-5'))).toMatchObject({
       editingMode: 'hashline',
     });
     expect(withEditingMode(byModel, model('deepseek', 'deepseek-v4'))).toMatchObject({
       editingMode: 'pi',
     });
-    for (const role of [
-      { id: 'writer', allowedWorkTools: ['read_file', 'write_file'] },
-      { id: 'writer', editingMode: 'pi' },
-      { id: 'writer', editingMode: 'hashline' },
-    ] as never[])
-      expect(withEditingMode(role, model('anthropic', 'claude-opus-5-5'))).toBe(role);
+    for (const agent of [
+      agentConfig({ allowedWorkTools: ['read_file', 'write_file'] }),
+      agentConfig({ editingMode: 'pi' }),
+      agentConfig({ editingMode: 'hashline' }),
+    ])
+      expect(withEditingMode(agent, model('anthropic', 'claude-opus-5-5'))).toBe(agent);
   });
 });
 
@@ -49,15 +50,15 @@ describe('editing mode by model family, for a role that chose By model', () => {
 describe('editing mode at the execution start', () => {
   it('resolves By model from the execution model, and keeps an unset or chosen mode', async () => {
     const { Coordinator } = await import('../src/coordinator.ts');
-    const { FakeClock, linearCorral, SequentialIdFactory } = await import('@corral/testkit');
-    const started: { role: string; mode: string | undefined }[] = [];
+    const { FakeClock, runRequest, SequentialIdFactory } = await import('@corral/testkit');
+    const started: (string | undefined)[] = [];
     const run = async (provider: string, modelId: string, chosen?: 'pi' | 'hashline' | 'model') => {
-      const definition = linearCorral(['writer']);
-      definition.roles = definition.roles.map((role) => ({
-        ...role,
-        allowedWorkTools: [...role.allowedWorkTools, 'read_file', 'write_file'],
+      const definition = runRequest();
+      definition.main = {
+        ...definition.main,
+        allowedWorkTools: [...definition.main.allowedWorkTools, 'read_file', 'write_file'],
         ...(chosen ? { editingMode: chosen } : {}),
-      }));
+      };
       const coordinator = new Coordinator({
         clock: new FakeClock(),
         ids: new SequentialIdFactory(),
@@ -68,21 +69,16 @@ describe('editing mode at the execution start', () => {
           }),
         },
         agents: {
-          start: async (input: { role: { id: string; editingMode?: string } }) => {
-            started.push({ role: input.role.id, mode: input.role.editingMode });
+          start: async (input) => {
+            started.push(input.agent.editingMode);
             return {
               cancel: async () => {},
-              waitForSettlement: async () => ({ outcome: 'failed' as const }),
+              waitForSettlement: async () => ({ outcome: 'failed' as const, error: 'test' }),
             };
           },
         },
-      } as never);
-      coordinator.startRun({
-        schemaVersion: '0.1',
-        commandId: `cmd_${started.length}_${modelId}`,
-        mode: 'mock',
-        definition,
-      } as never);
+      });
+      coordinator.startRun({ ...definition, commandId: `cmd_${started.length}_${modelId}` });
       for (let i = 0; i < 20; i++) await Promise.resolve();
     };
     await run('anthropic', 'claude-opus-5-5', 'model');
@@ -90,7 +86,7 @@ describe('editing mode at the execution start', () => {
     await run('deepseek', 'deepseek-v4', 'hashline');
     await run('anthropic', 'claude-opus-5-5');
     // The start input never carries By model; an unset mode stays unset (Pi).
-    expect(started.map((item) => item.mode)).toEqual(['hashline', 'pi', 'hashline', undefined]);
+    expect(started).toEqual(['hashline', 'pi', 'hashline', undefined]);
   });
 });
 
@@ -99,7 +95,7 @@ describe('tool intent in the record', () => {
   it('records an ordinary call’s intent, tidied and cut, and none for a withheld call', async () => {
     const { recordedIntent } = await import('../src/coordinator.ts');
     const call = (intent?: string) => ({
-      name: 'write_artifact',
+      name: 'write_file',
       args: {},
       ...(intent ? { intent } : {}),
     });

@@ -1,11 +1,6 @@
 import type { AgentStartInput, RunReference } from '@corral/contracts';
 import { StartRunRequest } from '@corral/contracts';
-import {
-  FakeClock,
-  linearCorral,
-  ScriptedAgentAdapter,
-  SequentialIdFactory,
-} from '@corral/testkit';
+import { FakeClock, runRequest, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { describe, expect, it } from 'vitest';
 import {
   Coordinator,
@@ -17,6 +12,7 @@ import {
   SPEC_HARD_CAPS,
   waitForProjection,
 } from '../src/index.ts';
+import { investigationRequest } from './request-fixtures.ts';
 
 // `@` references travel with the start request. They point at things; they never grant
 // a tool or a path. A result is copied at the version that was chosen, like startFrom.
@@ -30,7 +26,7 @@ function setup(maxArtifactBytes = SPEC_HARD_CAPS.maxArtifactBytes) {
     policy: { ...SPEC_HARD_CAPS, maxArtifactBytes },
     agents: new ScriptedAgentAdapter({
       turns: 1,
-      reply: (_turn, input) => `Draft from ${input.nodeId}`,
+      reply: (_turn, input) => `Evidence from ${input.purpose} agent`,
       beforeReply: async (turn, input) => {
         if (turn === 1) starts.push(JSON.parse(JSON.stringify(input)) as AgentStartInput);
       },
@@ -40,12 +36,10 @@ function setup(maxArtifactBytes = SPEC_HARD_CAPS.maxArtifactBytes) {
 }
 
 async function run(s: ReturnType<typeof setup>, commandId: string, references?: RunReference[]) {
-  const definition = linearCorral(['writer']);
+  const definition = runRequest();
   const result = s.coordinator.startRun({
-    schemaVersion: '0.1',
+    ...definition,
     commandId,
-    definition,
-    mode: 'mock',
     ...(references ? { references } : {}),
   });
   if (!result.runId) return { result, projection: null, definition };
@@ -59,7 +53,7 @@ const brief = (s: ReturnType<typeof setup>, index: number) =>
   s.starts[index]?.inputs.find((i) => i.name === 'brief')?.text ?? '';
 
 describe('references in a start request', () => {
-  it('keeps unreferenced run images out of a shared Outrider consultation', async () => {
+  it('keeps unreferenced run images out of a delegated investigation', async () => {
     const starts: AgentStartInput[] = [];
     const image = {
       kind: 'image_attachment' as const,
@@ -71,12 +65,7 @@ describe('references in a start request', () => {
       width: 1,
       height: 1,
     };
-    const definition = linearCorral(['planner']);
-    definition.sharedOutrider = {
-      modelProfile: 'text-only',
-      principles: 'Answer the question.',
-      targets: { kind: 'all' },
-    };
+    const definition = investigationRequest();
     const coordinator = new Coordinator({
       clock: new FakeClock(),
       ids: new SequentialIdFactory(),
@@ -98,31 +87,25 @@ describe('references in a start request', () => {
         collaborate: false,
         script: async (input, host) => {
           starts.push(input);
-          if (input.assignment.kind === 'question') {
-            const reply = await host.invokeTool({
-              name: 'reply',
-              args: { questionId: input.assignment.questionId, body: 'Review the assumptions.' },
-            });
-            return reply.ok
-              ? { outcome: 'succeeded' }
-              : { outcome: 'failed', error: reply.error.message };
-          }
-          const target = input.capabilities.askTo[0];
-          if (!target) return { outcome: 'failed', error: 'No consultation target' };
-          const asked = await host.invokeTool({
-            name: 'ask',
-            args: { targetNodeId: target.nodeId, body: 'What should I check?', artifactRefs: [] },
+          if (input.purpose === 'inspect') return null;
+          const spawned = await host.invokeTool({
+            name: 'spawn_subagents',
+            args: { tasks: [{ brief: 'Check assumptions.' }] },
           });
-          return asked.ok ? null : { outcome: 'failed', error: asked.error.message };
+          if (!spawned.ok) throw new Error(spawned.error.message);
+          const waited = await host.invokeTool({
+            name: 'await_tasks',
+            args: { taskIds: spawned.result.taskIds },
+          });
+          if (!waited.ok) throw new Error(waited.error.message);
+          return null;
         },
       }),
     });
     const started = coordinator.startRun({
-      schemaVersion: '0.1',
+      ...definition,
       commandId: 'consult_from_image_run',
       sessionId: 'session_1',
-      definition,
-      mode: 'mock',
       references: [image],
     });
     if (!started.runId) throw new Error(JSON.stringify(started.receipt.error));
@@ -130,11 +113,9 @@ describe('references in a start request', () => {
       ['succeeded', 'failed', 'cancelled'].includes(p.status),
     );
     expect(final.status).toBe('succeeded');
-    expect(starts.find((s) => s.nodeId === 'planner')?.images).toEqual([
-      { ...image, data: 'AQID' },
-    ]);
-    const responder = starts.find((s) => s.assignment.kind === 'question');
-    expect(responder?.inputs.map((i) => i.name)).toEqual(['question']);
+    expect(starts.find((s) => s.purpose === 'main')?.images).toEqual([{ ...image, data: 'AQID' }]);
+    const responder = starts.find((s) => s.purpose === 'inspect');
+    expect(responder?.inputs.map((i) => i.name)).toEqual(['task', 'criteria']);
     expect(responder?.images ?? []).toHaveLength(0);
     expect(responder?.conversation).toBeUndefined();
     expect(responder?.harness).toBeUndefined();
@@ -178,14 +159,12 @@ describe('references in a start request', () => {
         },
       }),
     });
-    const request = {
-      schemaVersion: '0.1' as const,
+    const request = runRequest({
       commandId: 'no_image_model',
-      definition: linearCorral(['writer']),
       mode: 'mock' as const,
       sessionId: 'session_1',
       references: [image],
-    };
+    });
     expect(coordinator.startRun(request).receipt.error?.code).toBe('CAPABILITY_DENIED');
     supported = true;
     expect(
@@ -200,7 +179,7 @@ describe('references in a start request', () => {
       (p) => p.status === 'succeeded',
     );
     expect(starts[0]?.images).toEqual([{ ...image, data: 'AQID' }]);
-    expect(starts[0]?.role.allowedWorkTools).toEqual(request.definition.roles[0]?.allowedWorkTools);
+    expect(starts[0]?.agent.allowedWorkTools).toEqual(request.main.allowedWorkTools);
     expect(JSON.stringify(exportRunArchive(store, started.runId!))).not.toMatch(
       /AQID|private\.png/,
     );
@@ -211,19 +190,17 @@ describe('references in a start request', () => {
     if (archived.visibility === 'private') {
       expect(archived.artifacts).not.toHaveProperty(image.imageId);
       expect(archived.unavailableBodyRefs).toContain(image.imageId);
-      expect(archived.snapshot.definition.input.images).toContainEqual(image);
+      expect(archived.snapshot.input.images).toContainEqual(image);
     }
   });
-  it('lists files, folders, runs and roles as pointers after the brief', async () => {
+  it('lists files, folders and runs as pointers after the brief', async () => {
     const s = setup();
     const first = await run(s, 'cmd_first');
     const runA = first.result.runId ?? '';
-    const roleId = first.definition.roles[0]?.id ?? '';
     const second = await run(s, 'cmd_second', [
       { kind: 'file', path: 'src/app.ts', lines: { start: 3, end: 9 } },
       { kind: 'folder', path: 'docs' },
       { kind: 'run', runId: runA },
-      { kind: 'role', roleId },
     ]);
     expect(second.result.receipt.status).toBe('applied');
     const text = brief(s, 1);
@@ -232,7 +209,6 @@ describe('references in a start request', () => {
     expect(text).toContain('src/app.ts (lines 3-9)');
     expect(text).toContain('docs/');
     expect(text).toContain(runA);
-    expect(text).toContain(roleId);
     // Pointers only: nothing in the agent's input carries a file's text or a new tool.
     expect(text).toContain('do not grant access');
   });
@@ -248,12 +224,11 @@ describe('references in a start request', () => {
     expect(s.starts[1]?.inputs.every((i) => i.artifactVersionId !== versionId)).toBe(true);
   });
 
-  it('refuses a result, run or role that does not exist, and starts nothing', async () => {
+  it('refuses a result or run that does not exist, and starts nothing', async () => {
     const s = setup();
     for (const [id, reference] of [
       ['cmd_a', { kind: 'result', runId: 'run_nope', artifactVersionId: 'av_nope' }],
       ['cmd_b', { kind: 'run', runId: 'run_nope' }],
-      ['cmd_c', { kind: 'role', roleId: 'role_nope' }],
     ] as const) {
       const result = await run(s, id, [reference as RunReference]);
       expect(result.result.runId).toBeNull();
@@ -275,12 +250,7 @@ describe('references in a start request', () => {
   });
 
   it('the request schema rejects absolute or escaping paths and too many references', () => {
-    const base = {
-      schemaVersion: '0.1',
-      commandId: 'cmd_x',
-      definition: linearCorral(['writer']),
-      mode: 'mock',
-    };
+    const base = runRequest({ commandId: 'cmd_x' });
     for (const path of ['/etc/passwd', '../secret', 'a/../../b', 'C:\\x']) {
       expect(
         StartRunRequest.safeParse({ ...base, references: [{ kind: 'file', path }] }).success,
@@ -300,13 +270,7 @@ describe('references in a start request', () => {
     const s = setup();
     const refs: RunReference[] = [{ kind: 'folder', path: 'docs' }];
     const a = await run(s, 'cmd_same', refs);
-    const b = s.coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId: 'cmd_same',
-      definition: a.definition,
-      mode: 'mock',
-      references: refs,
-    });
+    const b = s.coordinator.startRun({ ...a.definition, commandId: 'cmd_same', references: refs });
     expect(b.runId).toBe(a.result.runId);
     expect(s.coordinator.listRuns()).toHaveLength(1);
   });
@@ -327,7 +291,7 @@ it('text attachments are immutable private input, never file permission, and inv
   expect(valid.result.receipt.status).toBe('applied');
   expect(brief(s, 0)).toContain(text);
   expect(brief(s, 0)).toContain('source data');
-  expect(s.starts[0]?.role.allowedWorkTools).not.toContain('read_file');
+  expect(s.starts[0]?.agent.allowedWorkTools).not.toContain('read_file');
   expect(JSON.stringify(s.coordinator.getSnapshot(valid.result.runId!).projection)).not.toContain(
     text,
   );
@@ -375,7 +339,7 @@ it('captures source metadata in private input and keeps identical text from diff
   expect(brief(s, 0)).toContain('src/b.ts');
   expect(brief(s, 0)).toContain('"snapshot":"draft"');
   expect(brief(s, 0)).toContain('"copyGeneration":1');
-  expect(s.starts[0]?.role.allowedWorkTools).not.toContain('read_file');
+  expect(s.starts[0]?.agent.allowedWorkTools).not.toContain('read_file');
   expect((await run(s, 'captured_sources', attachments)).result.runId).toBe(started.result.runId);
   const changed = [{ ...attachments[0], provenance: { ...source, editVersion: 3 } }];
   expect(
@@ -468,14 +432,9 @@ it('delivers the captured pixels for a draft result reference after its original
       },
     }),
   });
-  const started = coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'send_draft',
-    sessionId: 'child',
-    definition: linearCorral(['writer']),
-    references: [ref],
-    mode: 'mock',
-  });
+  const started = coordinator.startRun(
+    runRequest({ commandId: 'send_draft', sessionId: 'child', references: [ref] }),
+  );
   expect(started.receipt.error).toBeUndefined();
   await waitForProjection(
     new InProcessTransport(coordinator),

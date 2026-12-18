@@ -34,7 +34,6 @@ export async function inspectReviewTree(
           '.corral/checks.json',
           '.corral/scenarios.json',
           '.corral/skills',
-          '.corral/crews',
         ],
         options,
       )

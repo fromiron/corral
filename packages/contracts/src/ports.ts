@@ -1,6 +1,12 @@
 import type { ExternalTerminalHandle, ExternalTerminalRequest } from './command-execution.ts';
 import type { AdviceSeverity, StartRunRequest } from './commands.ts';
-import type { AgentRole, InputBindingKind, ItemRef, TaskBrief } from './definition.ts';
+import type {
+  AgentConfig,
+  ExecutionPurpose,
+  InputSource,
+  ItemRef,
+  TaskBrief,
+} from './definition.ts';
 import type { CommandError } from './errors.ts';
 import type {
   DirectiveOrigin,
@@ -55,7 +61,7 @@ export type IdKind =
   | 'artifact'
   | 'artifact_version'
   | 'criteria_version'
-  | 'iteration'
+  | 'request'
   | 'effect'
   | 'question'
   | 'approval'
@@ -84,7 +90,7 @@ export interface Scheduler {
 
 export interface ResolvedInput {
   name: string;
-  kind: InputBindingKind;
+  kind: InputSource;
   artifactVersionId: string | null;
   /** Immutable host input body, readable with read_artifact without claiming artifact authorship. */
   sourceRef?: string;
@@ -93,14 +99,13 @@ export interface ResolvedInput {
 
 /** Why this execution exists. */
 export type Assignment =
-  | { kind: 'scheduled' }
+  | { kind: 'main' }
   | { kind: 'delegated'; brief: string; parentExecutionId: string }
   | {
       kind: 'question';
       questionId: string;
       body: string;
       askerExecutionId: string;
-      reviewArtifactVersionId?: string;
     }
   /** An advisor: it reviews the executions it watches, one review at a time (features/advisor.md). */
   | { kind: 'advisor'; watches: string[] };
@@ -119,16 +124,6 @@ export interface AdvisorReviewRequest {
   maxRequests: number;
 }
 
-/** A callable node this execution may delegate to or ask (capability links). */
-export interface CallableTarget {
-  nodeId: string;
-  label: string;
-  /** This shared consultation target permits an explicit on-request review. */
-  artifactReview?: true;
-  /** The current parent execution, not a new callable responder. */
-  delivery?: 'parent';
-}
-
 export interface AgentStartInput {
   workspaceRef?: import('./workspace-ref.ts').WorkspaceRef;
   sessionId?: string;
@@ -143,11 +138,9 @@ export interface AgentStartInput {
   runId: string;
   executionId: string;
   taskId: string;
-  nodeId: string;
+  purpose: ExecutionPurpose;
   attemptNo: number;
-  role: AgentRole;
-  /** The executing seat's job in the pinned team, separate from its reusable role. */
-  stepInstruction?: string;
+  agent: AgentConfig;
   modelProfile: string;
   /** Simulated agents or real model calls; fixed for the whole run. */
   mode: 'mock' | 'live';
@@ -155,20 +148,14 @@ export interface AgentStartInput {
   externalMcpSelection?: NonNullable<EffectiveHarnessSnapshot['projectTools']>;
   /** The model the profile resolved to when the run started (run.started). */
   model: ModelProfileSnapshot;
-  /** 0 for scheduled steps; children and responders are one deeper than their caller. */
   depth: number;
-  /** The Loop round this execution belongs to (1-based), or null outside a Loop. */
-  round: number | null;
+  round: number;
   /** The completion criteria version the run works against; reviews must name it. */
   criteriaVersionId: string;
-  teamPlanOwner?: boolean;
   assignment: Assignment;
   item?: ItemRef;
-  capabilities: {
-    delegateTo: CallableTarget[];
-    askTo: CallableTarget[];
-    replyToChildren?: boolean;
-  };
+  canDelegate?: boolean;
+  canAskParent?: boolean;
   inputs: ResolvedInput[];
   /** Resolved at Run start, never a mutable profile lookup inside the worker. */
   harness?: EffectiveHarnessSnapshot;

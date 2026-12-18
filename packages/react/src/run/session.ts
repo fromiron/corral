@@ -1,15 +1,11 @@
-import type { RoleRunOverrides } from '@corral/contracts';
 import {
   type CommandError,
-  type CorralDefinition,
+  type CreateRunRequest,
   type EventOf,
-  type HarnessOverrides,
-  type PermissionMode,
   type Receipt,
   type RunCommand,
   type RunCommandType,
   type RunEvent,
-  type StartFrom,
   type StreamFrame,
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
@@ -20,6 +16,7 @@ import {
   commandRecoveryRecord,
   emptyProjection,
   type RunProjection,
+  type RunSnapshot,
   type RuntimeSnapshot,
   type RuntimeTransport,
   sameRecoveryCommand,
@@ -33,11 +30,8 @@ import { settleUnsentAnswer } from './unsentAnswers.ts';
 
 export interface RunSessionState {
   runId: string | null;
-  /** The execution copy, including any materialized advisors and referenced team members. */
-  definition: CorralDefinition | null;
-  /** The authored start argument for this run, before planning expands its definition. */
-  startDefinition?: CorralDefinition | null;
-  definitionError: string | null;
+  snapshot: RunSnapshot | null;
+  snapshotError: string | null;
   projection: RunProjection | null;
   /** Initial snapshot sequence to read before mounting graphs; null while fetching, undefined when ready. */
   initialLoadSeq: number | null | undefined;
@@ -64,19 +58,7 @@ export interface RunSessionState {
   commandTypes: Record<string, RunCommandType>;
   sendCommand(command: SessionCommand): Promise<Receipt>;
   retryCommand(commandId: string): Promise<Receipt>;
-  /** Starts a run; with `saved`, from that saved revision (the local server's way). */
-  /** `startFrom`: an earlier version whose text the new run's brief starts from. */
-  start(
-    definition: CorralDefinition,
-    saved?: SavedRevision,
-    mode?: 'mock' | 'live',
-    startFrom?: StartFrom,
-    harnessOverrides?: HarnessOverrides,
-    roleOverrides?: RoleRunOverrides,
-    /** Steps this run pauses before; for this run only. */
-    breakpoints?: readonly string[],
-    permissionMode?: PermissionMode,
-  ): Promise<void>;
+  start(request: Omit<CreateRunRequest, 'commandId' | 'schemaVersion'>): Promise<void>;
   /** Follows an existing run, such as after a reload or from a link. */
   open(runId: string): Promise<void>;
   /** Loads immutable text; reload retries a body that could not be verified by a reader. */
@@ -85,7 +67,7 @@ export interface RunSessionState {
   resolveApproval(
     approvalId: string,
     decision: 'approve' | 'reject',
-    options?: { routeId?: string; scope?: 'once' | 'conversation' },
+    options?: { scope?: 'once' | 'conversation' },
   ): Promise<Receipt>;
   respondToSecret(approvalId: string, response: SecretResponse): Promise<Receipt>;
   refreshReceipt(commandId: string): Promise<void>;
@@ -115,11 +97,6 @@ export interface StreamText {
   /** Private unfinished output restored from the workspace snapshot. */
   partial?: boolean;
   truncated?: boolean;
-}
-
-export interface SavedRevision {
-  corralId: string;
-  definitionRevision: number;
 }
 
 export function defaultCommandId(): string {
@@ -346,13 +323,13 @@ export function createRunSession(
       }
     };
 
-    const refreshDefinition = async (runId: string, version: number) => {
+    const refreshSnapshot = async (runId: string, version: number) => {
       try {
-        const definition = await transport.getRunDefinition(runId);
+        const snapshot = await transport.getRunSnapshot(runId);
         if (generation !== version) return;
-        set({ definition, definitionError: definition ? null : 'Run definition unavailable' });
+        set({ snapshot, snapshotError: snapshot ? null : 'Run snapshot unavailable' });
       } catch {
-        if (generation === version) set({ definitionError: 'Run definition unavailable' });
+        if (generation === version) set({ snapshotError: 'Run snapshot unavailable' });
       }
     };
 
@@ -362,9 +339,8 @@ export function createRunSession(
       unsubscribe = null;
       set({
         runId: null,
-        definition: null,
-        startDefinition: null,
-        definitionError: null,
+        snapshot: null,
+        snapshotError: null,
         projection: null,
         initialLoadSeq: undefined,
         events: [],
@@ -530,8 +506,8 @@ export function createRunSession(
 
     return {
       runId: null,
-      definition: null,
-      definitionError: null,
+      snapshot: null,
+      snapshotError: null,
       projection: null,
       initialLoadSeq: undefined,
       events: [],
@@ -547,32 +523,16 @@ export function createRunSession(
       unconfirmedCommands: {},
       commandTypes: {},
 
-      async start(
-        definition,
-        saved,
-        mode = 'mock',
-        startFrom,
-        harnessOverrides,
-        roleOverrides,
-        breakpoints,
-        permissionMode,
-      ) {
+      async start(request) {
         reset();
         const version = generation;
         const commandId = newCommandId();
-        const from = {
-          ...(permissionMode ? { permissionMode } : {}),
-          ...(startFrom ? { startFrom } : {}),
-          ...(harnessOverrides && Object.keys(harnessOverrides).length ? { harnessOverrides } : {}),
-          ...(roleOverrides && Object.keys(roleOverrides).length ? { roleOverrides } : {}),
-          ...(breakpoints?.length ? { breakpoints: [...breakpoints] } : {}),
-        };
         try {
-          const { runId, receipt } = await transport.startRun(
-            saved
-              ? { schemaVersion: '0.1', commandId, ...saved, mode, ...from }
-              : { schemaVersion: '0.1', commandId, definition, mode, ...from },
-          );
+          const { runId, receipt } = await transport.startRun({
+            ...request,
+            schemaVersion: '0.1',
+            commandId,
+          });
           if (generation !== version) return;
           if (!runId) {
             set({
@@ -580,9 +540,9 @@ export function createRunSession(
             });
             return;
           }
-          set({ runId, definition: null, startDefinition: definition });
+          set({ runId, snapshot: null });
           await follow(runId, version);
-          await refreshDefinition(runId, version);
+          await refreshSnapshot(runId, version);
         } catch (error) {
           if (generation === version)
             set({ streamError: String(error), initialLoadSeq: undefined });
@@ -617,7 +577,7 @@ export function createRunSession(
       async open(runId) {
         if (opening?.runId === runId && opening.generation === generation) return opening.promise;
         if (get().runId === runId && unsubscribe && !get().streamError) {
-          if (!get().definition) await refreshDefinition(runId, generation);
+          if (!get().snapshot) await refreshSnapshot(runId, generation);
           return;
         }
         if (get().runId === runId) {
@@ -626,8 +586,8 @@ export function createRunSession(
           unsubscribe = null;
           // Receipts survive reconnect; body ownership must be read from the host again.
           set({
-            definition: null,
-            definitionError: null,
+            snapshot: null,
+            snapshotError: null,
             streamError: null,
             missingRunId: null,
             artifactTexts: {},
@@ -643,13 +603,13 @@ export function createRunSession(
         const version = generation;
         const promise = (async () => {
           try {
-            const definition = await transport.getRunDefinition(runId);
+            const snapshot = await transport.getRunSnapshot(runId);
             if (generation !== version) return;
-            if (!definition) {
+            if (!snapshot) {
               set({ missingRunId: runId });
               return;
             }
-            set({ runId, definition });
+            set({ runId, snapshot });
             await follow(runId, version);
             await recoverCommands(runId, version);
           } catch (error) {
@@ -698,7 +658,7 @@ export function createRunSession(
         });
       },
 
-      async resolveApproval(approvalId, decision, { routeId, scope } = {}) {
+      async resolveApproval(approvalId, decision, { scope } = {}) {
         const approval = get().projection?.approvals[approvalId];
         if (!approval) throw new Error('no such approval');
         return get().sendCommand({
@@ -708,7 +668,6 @@ export function createRunSession(
             approvalId,
             decision,
             subjectVersionId: approval.subjectVersionIds[0] ?? '',
-            ...(routeId ? { routeId } : {}),
             ...(scope ? { scope } : {}),
           },
         });

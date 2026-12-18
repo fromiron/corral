@@ -83,7 +83,7 @@
   - 이미 끝난 준비의 중지는 receipt를 그대로 돌려준다. target이 receipt와 다르면 `REVISION_CONFLICT`다.
 - **시간 한도.** 30분, 고정이다. 넘기면 소유 프로세스 정리를 거쳐 `failed`(`command_timeout`)다.
 - **기다리는 요청.** PR 검토 사본이 아니면, 지금 copy generation의 준비가 `running`인 동안 세션 대기열은 그 준비를 끝나지 않은 Run처럼 본다.
-  - 그 동안 그 세션의 시작(`POST /runs/auto`, `POST /runs`, 재개)은 Run을 만들지 않고 409 `RUN_ALREADY_ACTIVE`이며 `owner`는 그 준비다. `POST /runs/auto`는 팀을 고르는 모델 호출 전에 거절한다. 이 두 HTTP 시작의 거절은 아무것도 기록하지 않는다: 같은 `commandId`로 다시 보내도 같은 거절이고, 준비가 끝난 뒤에는 그 `commandId`로 시작할 수 있다. 재개는 실행 시작의 사본 관문에서 거절된다. 화면이 준비 상태를 미리 알 필요는 없다.
+  - 그 동안 그 세션의 시작(`POST /runs`, 재개)은 Run을 만들지 않고 409 `RUN_ALREADY_ACTIVE`이며 `owner`는 그 준비다. 서버는 모델을 호출하기 전에 HTTP 요청을 거절하고 시작 기록을 남기지 않는다. 같은 `commandId`로 다시 보내도 같은 거절이고, 준비가 끝난 뒤에는 그 `commandId`로 시작할 수 있다. 재개는 실행 시작의 사본 관문에서 거절된다. 화면이 준비 상태를 미리 알 필요는 없다.
   - 입력창은 새 요청의 이 거절을 받으면 그 요청을 대기 요청으로 저장한다: `POST /sessions/:id/entries`에 `{ intent: 'queue', state: 'queued', start, afterSetup: true }`와, 다음 요청을 대기열에 넣을 때처럼 글 · 참조 · 첨부 · 이미지 · 권한 방식을 싣는다. 대기 요청의 명령 ID는 거절된 시작의 `commandId`다. 그래서 서버 대기열도 그 ID로 시작하고, 저장의 응답을 잃은 뒤 다시 보내도 대기 요청은 하나다([대화 입력 흐름](composer-flow.md#계약)의 재전송 규칙).
   - `afterSetup`은 새 대기 요청(`intent: 'queue'`, state `queued`)에만 실린다. 그 밖의 항목에 실으면 거절한다. 표시가 있는 항목은 만든 순서대로 표시가 없는 항목보다 앞에 놓인다. 대기열은 표시가 있는 맨 앞 항목을 [넘겨받은 요청](composer-flow.md#대기-요청과-넘겨받기)처럼 자동 시작 설정과 상관없이 시작한다.
   - 준비가 `running`이 아닌 상태로 끝나면 대기열이 한 번 돈다. 이전 generation의 준비가 끝나는 것은 대기열을 움직이지 않는다.

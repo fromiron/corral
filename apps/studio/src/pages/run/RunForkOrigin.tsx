@@ -7,19 +7,14 @@ export function RunForkOrigin({
   sessionId,
   runId,
   originRunId,
-  step,
   filesFromThen,
-  round,
 }: {
   sessionId: string | null;
   runId: string;
   originRunId: string;
-  step: string | null;
   filesFromThen: boolean;
-  round: number | null;
 }) {
   const t = useTranslations('RunPage');
-  const rounds = useTranslations('LoopRounds');
   return (
     <section
       aria-label={t('forkOriginLabel')}
@@ -28,13 +23,7 @@ export function RunForkOrigin({
     >
       <span className="flex min-w-0 items-center gap-1.5">
         <GitBranch aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="truncate">
-          {step === null
-            ? t(filesFromThen ? 'againLineThen' : 'againLine')
-            : round !== null
-              ? rounds('origin', { step, round })
-              : t(filesFromThen ? 'forkLineThen' : 'forkLine', { step })}
-        </span>
+        <span className="truncate">{t(filesFromThen ? 'againLineThen' : 'againLine')}</span>
         <span className="text-muted-foreground">·</span>
         <Link to="/runs/$runId" params={{ runId: originRunId }} className="shrink-0 underline">
           {t('forkOrigin')}

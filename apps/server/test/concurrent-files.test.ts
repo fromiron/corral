@@ -16,7 +16,7 @@ import { type Db, openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
 import {
   FakeClock,
   Gate,
-  linearCorral,
+  runRequest,
   ScriptedAgentAdapter,
   SequentialIdFactory,
 } from '@corral/testkit';
@@ -32,7 +32,7 @@ import {
 
 function addSession(db: Db, id: string) {
   db.prepare(
-    "INSERT INTO work_sessions(id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,entries_json) VALUES(?,'default',NULL,'t','',0,1,'x','x','[]')",
+    "INSERT INTO work_sessions(id,project_id,playbook_json,title,objective,pinned,revision,created_at,updated_at,entries_json) VALUES(?,'default',NULL,'t','',0,1,'x','x','[]')",
   ).run(id);
 }
 
@@ -92,14 +92,8 @@ function branchHost(
     waitForProjection(new InProcessTransport(coordinator), id, (p) =>
       TERMINAL_RUN_STATUSES.has(p.status),
     );
-  const start = (sessionId: string, commandId: string, definition = linearCorral(['worker'])) => {
-    const result = coordinator.startRun({
-      schemaVersion: '0.1',
-      sessionId,
-      commandId,
-      definition,
-      mode: 'live',
-    });
+  const start = (sessionId: string, commandId: string) => {
+    const result = coordinator.startRun(runRequest({ sessionId, commandId, mode: 'live' }));
     assert(result.runId, result.receipt.error?.message);
     return result.runId;
   };
@@ -138,15 +132,15 @@ it('keeps the first rerun receipt while its child is reserved and admits an inde
         runId: null,
         receipt: { error: { code: 'IDEMPOTENCY_CONFLICT' } },
       });
-      const ordinary = h.coordinator.startRun({
-        schemaVersion: '0.1',
-        sessionId: 's2',
-        commandId: 'again',
-        definition: linearCorral(['worker']),
-        mode: 'mock',
-      });
+      const ordinary = h.coordinator.startRun(
+        runRequest({
+          sessionId: 's2',
+          commandId: 'again',
+          mode: 'mock',
+        }),
+      );
       expect(ordinary.receipt.error?.code).toBe('IDEMPOTENCY_CONFLICT');
-      expect(h.coordinator.cancelAutoStart('again', 's2').receipt.error?.code).toBe(
+      expect(h.coordinator.cancelStart('again', 's2').receipt.error?.code).toBe(
         'IDEMPOTENCY_CONFLICT',
       );
       expect(h.store.getCommand('*', 'again')).toBeNull();
@@ -242,39 +236,31 @@ it('resumes the original child after setup waits and after reopening the databas
   }
 });
 
-it('requires the original external reviewer to settle after its binding is removed from a Run with a Pi continuation', async () => {
+it('requires an external worker to settle before a request can resume with its Pi continuation', async () => {
   const { db, root, service } = await setup();
   const reviewing = new Gate();
   const exit = new Gate();
   const pi = new ScriptedAgentAdapter({ turns: 1 });
-  const team = linearCorral(['writer', 'reviewer']);
-  const reviewerRole = team.roles.find((role) => role.id === 'reviewer_role');
-  assert(reviewerRole);
-  reviewerRole.outputContract = 'review';
-  const reviewer: AgentAdapter = {
+  const external: AgentAdapter = {
     start: async (_input, host) => {
       host.reportExternalTurn?.({ inputTokens: null, outputTokens: null, totalTokens: null });
       reviewing.open();
       const settled = exit.wait().then(() => ({
         outcome: 'failed' as const,
-        error: 'reviewer exited',
+        error: 'worker exited',
         terminationMode: 'normal' as const,
       }));
       return { cancel: async () => exit.open(), waitForSettlement: () => settled };
     },
   };
-  const original = branchHost(db, service, 'original', {
-    start: (input, host) => (input.role.id === reviewerRole.id ? reviewer : pi).start(input, host),
-  });
-  const sourceId = original.start('s1', 'review', team);
+  const original = branchHost(db, service, 'original', external);
+  const sourceId = original.start('s1', 'review');
   try {
     await reviewing.wait();
     const source = original.store.getRun(sourceId);
     assert(source);
-    expect(source.snapshot.continuationTarget).toMatchObject({ kind: 'pi', nodeId: 'writer' });
-    const execution = Object.values(source.projection.executions).find(
-      (e) => e.nodeId === 'reviewer',
-    );
+    expect(source.snapshot.continuationTarget).toMatchObject({ kind: 'pi' });
+    const execution = Object.values(source.projection.executions).find((e) => e.purpose === 'main');
     assert(execution);
     expect(source.projection.usage[execution.executionId]).toMatchObject({
       kind: 'external_acp',
@@ -312,7 +298,6 @@ it('requires the original external reviewer to settle after its binding is remov
       });
       try {
         const recovered = await recoverRequestWorkers(reopened, join(root, 'sdk-workers'));
-        await files.recoverSealedBranches([]);
         files.confirmWorkerRecovery([]);
         const after = branchHost(reopened, files, 'restarted', pi, {
           confirm: () => {
@@ -407,7 +392,6 @@ it.skipIf(process.platform !== 'linux')(
       let current: string | undefined;
       const confirm = vi.fn(() => recoverSdkWorkers(leases));
       const protectedRuns = new Set([a]);
-      await files.recoverSealedBranches([...protectedRuns]);
       files.confirmWorkerRecovery([...protectedRuns]);
       const recovery = {
         confirm,
@@ -561,13 +545,13 @@ it.skipIf(process.platform !== 'linux')(
         ['succeeded', 'failed', 'cancelled'].includes(p.status),
       );
     const start = (sessionId: string) =>
-      c.startRun({
-        schemaVersion: '0.1',
-        commandId: sessionId,
-        sessionId,
-        definition: linearCorral(['worker']),
-        mode: 'live',
-      });
+      c.startRun(
+        runRequest({
+          commandId: sessionId,
+          sessionId,
+          mode: 'live',
+        }),
+      );
     const send = (request: MessageBranchRequest) =>
       c.branchRun(request, (plan) =>
         prepareBranchSession(db, clock, service, images, request, plan),
@@ -680,8 +664,8 @@ it('parallel reader pins writer input; same tree rejects second writer; other tr
       ['other', 's2'],
     ]) {
       db.prepare(
-        "INSERT INTO runs(id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,project_id,session_id) VALUES(?,'c','h','{}','running',0,'{}','x','default',?)",
-      ).run(id, sessionId);
+        "INSERT INTO runs(id,request_id,spec_hash,snapshot_json,status,last_seq,projection_json,started_at,project_id,session_id) VALUES (?, ?, 'h','{}','running',0,'{}','x','default',?)",
+      ).run(id, 'request_' + id, sessionId);
     }
     expect(service.hasPendingProcesses()).toBe(false);
     const firstRead = service.currentTree('s1');
@@ -778,7 +762,7 @@ it('Run readers use a human writer input tree and worker recovery retains human 
     expect(() => service.acquireRun('writer_conflict', 's1', true)).toThrow(/writer/);
     writeFileSync(join(copy.worktree, 'a.txt'), 'human write in progress\n');
     db.prepare(
-      "INSERT INTO runs(id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,project_id,session_id) VALUES('human_reader','c','h','{}','running',0,'{}','x','default','s1')",
+      "INSERT INTO runs(id,request_id,spec_hash,snapshot_json,status,last_seq,projection_json,started_at,project_id,session_id) VALUES ('human_reader', 'request_human_reader', 'h','{}','running',0,'{}','x','default','s1')",
     ).run();
     service.acquireRun('human_reader', 's1', false);
     await service.prepareRun('human_reader');

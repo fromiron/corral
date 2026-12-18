@@ -13,13 +13,13 @@ import { SecretRequestCard } from './SecretRequestCard.tsx';
 
 const execution = (executionId: string): ExecutionView => ({
   executionId,
-  nodeId: 'writer',
+  purpose: 'main',
+  name: 'writer',
   taskId: `task_${executionId}`,
   attemptNo: 1,
   parentExecutionId: null,
   previousExecutionId: null,
   depth: 0,
-  iterationId: null,
   modelProfile: 'model-a',
   configRevision: 0,
   criteriaVersionId: null,
@@ -349,7 +349,7 @@ const limitApproval = (approvalId: string): RunProjection['approvals'][string] =
   subjectVersionIds: [],
   criteriaVersionId: null,
   status: 'pending',
-  limit: { kind: 'loop_iterations', used: 3, max: 3 },
+  limit: { kind: 'questions', used: 3, max: 3 },
 });
 
 /**

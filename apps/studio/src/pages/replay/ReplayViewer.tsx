@@ -152,10 +152,9 @@ function Replay({
   const projection = useMemo(() => publicRunAt(archive, current), [archive, current]);
   const steps = projection.executionOrder.flatMap((id) => projection.executions[id] ?? []);
   const stepNumber = new Map(steps.map((step, index) => [step.executionId, index + 1]));
-  const nodeStep = new Map(steps.map((step, index) => [step.nodeId, index + 1]));
   const named = (number: number | undefined) => (number ? t('step', { number }) : scrubbed);
   const labelOf = (id: string | undefined) => named(id ? stepNumber.get(id) : undefined);
-  const nodeLabel = (id: string) => named(nodeStep.get(id));
+  const nodeLabel = () => scrubbed;
   const results = Object.values(projection.artifacts);
   const at = archive.events[current - 1];
   const event = at && 'payload' in at ? at : null;
@@ -226,11 +225,6 @@ function Replay({
           <h3 className="text-body" style={{ fontVariationSettings: fontWeights.semibold }}>
             {t('steps')}
           </h3>
-          {projection.forkedFrom ? (
-            <p className="text-caption text-muted-foreground">
-              {t('forked', { round: projection.forkedFrom.round ?? 'none' })}
-            </p>
-          ) : null}
           <ol className="flex flex-col gap-1">
             {steps.map((step, index) => (
               <li key={step.executionId} className="flex items-center gap-2 text-body">

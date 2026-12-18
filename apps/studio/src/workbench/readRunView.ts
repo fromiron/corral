@@ -5,7 +5,7 @@ import type { RunSessionState } from '@corral/react';
 type HistoryReader = (runId: string) => Promise<unknown>;
 type ViewTransport = Pick<
   RuntimeTransport,
-  'getSnapshot' | 'getRunDefinition' | 'getConversationTurn'
+  'getSnapshot' | 'getRunSnapshot' | 'getConversationTurn'
 >;
 type RunView = Awaited<ReturnType<typeof loadRunView>>;
 const pendingReads = new WeakMap<
@@ -66,19 +66,19 @@ async function loadRunView(
   const read = transport.getSnapshot(runId);
   const turnRead = read.then(readTurn);
   if (!details) {
-    const [{ projection, partialOutputs }, definition, conversationTurn] = await Promise.all([
+    const [{ projection, partialOutputs }, snapshot, conversationTurn] = await Promise.all([
       read,
-      transport.getRunDefinition(runId),
+      transport.getRunSnapshot(runId),
       turnRead,
     ]);
-    if (!definition || projection.runId !== runId) throw new Error('The run is unavailable.');
+    if (!snapshot || projection.runId !== runId) throw new Error('The run is unavailable.');
     return {
       runId,
       projection,
-      definition,
+      snapshot,
       events: [],
       streams: partialStreams(partialOutputs),
-      artifactTexts: {},
+      artifactTexts: {} as Record<string, string>,
       conversationTurn,
       streamError: null,
     };
@@ -100,7 +100,7 @@ async function loadRunView(
   return {
     runId,
     projection: archive.projection,
-    definition: archive.snapshot.definition,
+    snapshot: archive.snapshot,
     events: [...archive.events],
     streams,
     artifactTexts: archive.artifacts,

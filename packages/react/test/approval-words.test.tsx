@@ -86,7 +86,6 @@ describe('an approval a run limit asked for', () => {
     ['spawns', 8, 8],
     ['questions', 20, 20],
     ['depth', 3, 3],
-    ['loop_iterations', 5, 5],
   ] as const)('says which limit was reached for %s, with its count', (kind, used, max) => {
     show({ appr_0001: { ...noProgress, limit: { kind, used, max } } });
     const card = screen.getByTestId('approval-appr_0001');

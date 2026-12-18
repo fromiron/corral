@@ -182,7 +182,6 @@ export function McpSavedAdd({
   return (
     <>
       <McpAddRecord
-        projectId={projectId}
         receipts={receipts}
         current={trustTouched ? null : current}
         busy={busy || sending || origin.state !== 'ready'}

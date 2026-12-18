@@ -20,7 +20,7 @@ const wrap =
     </IntlProvider>
   );
 
-describe.each([{ session: false }, { session: true }])(
+describe.each([{ advised: false }, { advised: true }])(
   'the Run controls target (%o)',
   (options) => {
     const target = (chosen: string | null) =>
@@ -47,10 +47,9 @@ describe('the execution tree that picks whom to instruct', () => {
     (locale) => {
       const onSteer = vi.fn();
       // The conversation's own Advisor, called by the one word.
-      render(
-        <ExecutionTree session={advisorRunSession({ session: true })} onSteer={onSteer} steers />,
-        { wrapper: wrap(locale) },
-      );
+      render(<ExecutionTree session={advisorRunSession()} onSteer={onSteer} steers />, {
+        wrapper: wrap(locale),
+      });
       const advisor = screen.getByTestId('execution-advisor_1');
       // Static content like the run's root card: no control and not in the tab order.
       expect(within(advisor).queryByRole('button')).toBeNull();
@@ -83,7 +82,7 @@ describe('the execution tree that picks whom to instruct', () => {
 
   it('the editor’s run pane tree is one that picks whom to instruct', () => {
     const onSteer = vi.fn();
-    render(<RunView session={advisorRunSession({ session: true })} onSteer={onSteer} />, {
+    render(<RunView session={advisorRunSession()} onSteer={onSteer} />, {
       wrapper: wrap(),
     });
     const advisor = screen.getByTestId('execution-advisor_1');

@@ -4,13 +4,14 @@ import { expect, it } from 'vitest';
 import { parseWorkspaceConfig } from '../src/config.ts';
 import {
   Coordinator,
-  createAutoStarter,
+  createWorkStarter,
   InProcessTransport,
   waitForProjection,
 } from '../src/index.ts';
 import { resolveProfileContext } from '../src/profile-context.ts';
+import { investigationRequest, request } from './request-fixtures.ts';
 
-it('freezes policies before the chooser and preserves them for later roles; the next Run sees the edit', async () => {
+it('freezes model settings for the main agent and investigators while admitting a request', async () => {
   let contextWindow = 64000;
   let revision = 'rev-a';
   const seen: ModelProfileSnapshot[] = [];
@@ -47,26 +48,20 @@ it('freezes policies before the chooser and preserves them for later roles; the 
   });
   const entered = new Gate(),
     release = new Gate();
-  const starter = createAutoStarter({
-    prepareModels: (request) =>
-      coordinator.prepareModels([request.choice.modelProfile], request.mode),
-    startRun: (request, _signal, models) => coordinator.startRun(request, models),
-    route: async ({ models }) => {
+  const starter = createWorkStarter({
+    prepareModels: (profiles, mode) => coordinator.prepareModels(profiles, mode),
+    startRun: async (body, _signal, models) => {
       expect(models?.['model-a']?.contextWindow).toBe(64000);
       entered.open();
       await release.wait();
-      return { ok: true, text: '{"template":"write_review","reason":"review"}', usage: null };
+      return coordinator.startRun(body, models);
     },
   });
-  const pending = starter.start(
-    {
-      commandId: 'context_a',
-      brief: 'Write a short note.',
-      mode: 'mock',
-      choice: { modelProfile: 'model-a' },
-    },
-    { fileTools: false },
-  );
+  const input = request({
+    commandId: 'context_a',
+    playbook: investigationRequest().options.playbook,
+  });
+  const pending = starter.start(input);
   await entered.wait();
   contextWindow = 96000;
   revision = 'rev-b';
@@ -78,17 +73,15 @@ it('freezes policies before the chooser and preserves them for later roles; the 
     a.runId!,
     (p) => p.status === 'succeeded',
   );
-  expect(seen.length).toBeGreaterThan(1);
+  expect(seen).toHaveLength(3);
   expect(
     seen.every(
       (model) => model.contextPolicy?.configRevision === 'rev-a' && model.contextWindow === 64000,
     ),
   ).toBe(true);
-  const b = coordinator.startRun({
-    schemaVersion: '0.1',
+  const b = await createWorkStarter({ startRun: (body) => coordinator.startRun(body) }).start({
+    ...input,
     commandId: 'context_b',
-    definition: coordinator.getRunSnapshot(a.runId!)!.definition,
-    mode: 'mock',
   });
   expect(coordinator.getRunSnapshot(b.runId!)?.models['model-a']?.contextPolicy).toMatchObject({
     configRevision: 'rev-b',

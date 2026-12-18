@@ -2,11 +2,11 @@ import { ApiError } from '@corral/client';
 import type { TextAttachment } from '@corral/contracts';
 import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import { canReadArtifactBody, type RunSummary, type WorkSession } from '@corral/core';
-import { runResults } from '@corral/react';
+import { runResults, usePlaybookName } from '@corral/react';
 import { Button, SectionLabel, Tooltip } from '@corral/react/components';
 import { FileText, PanelRight } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { Checks } from '../../pages/changes/ReviewPage.tsx';
 import { useBinding } from '../../pages/FilesViews.tsx';
@@ -108,47 +108,15 @@ export function RunPanel({
   );
 }
 
-/**
- * Each run's name in the run history: the summary of the request that started it, else the name
- * of the team it ran as, read from its pinned definition (never the team's current revision).
- */
 export function useRunNames(runs: readonly RunSummary[], entries: WorkSession['entries']) {
-  const { transport } = useServices();
+  const playbookName = usePlaybookName();
   const requested = new Map(
     entries.flatMap((entry) =>
       entry.runId && entry.intent !== 'steer' ? [[entry.runId, summary(entry.text)] as const] : [],
     ),
   );
-  const missing = runs
-    .filter((run) => !requested.get(run.runId))
-    .map((run) => run.runId)
-    .join(',');
-  const [teams, setTeams] = useState<Record<string, string | null>>({});
-  // A pinned definition does not change: each run's is read once while the conversation is open.
-  const asked = useRef(new Set<string>());
-  const mounted = useRef(true);
-  useEffect(
-    () => () => {
-      mounted.current = false;
-    },
-    [],
-  );
-  useEffect(() => {
-    mounted.current = true;
-    for (const runId of missing ? missing.split(',') : []) {
-      if (asked.current.has(runId)) continue;
-      asked.current.add(runId);
-      void transport.getRunDefinition(runId).then(
-        (definition) => {
-          if (mounted.current)
-            setTeams((known) => ({ ...known, [runId]: summary(definition?.name) }));
-        },
-        () => {},
-      );
-    }
-  }, [transport, missing]);
   return Object.fromEntries(
-    runs.map((run) => [run.runId, requested.get(run.runId) ?? teams[run.runId] ?? null]),
+    runs.map((run) => [run.runId, requested.get(run.runId) ?? playbookName(run.playbook)]),
   );
 }
 
@@ -208,8 +176,6 @@ export function ArtifactsPanel({
         });
         if (!live) return;
         if (!snapshot) continue;
-        const definition = await transport.getRunDefinition(runId);
-        if (!live) return;
         const results = runResults(snapshot.projection);
         for (const artifact of [
           ...results.final,
@@ -219,11 +185,7 @@ export function ArtifactsPanel({
             runId,
             id: artifact.artifactVersionId,
             label: `${artifact.name} v${artifact.version}`,
-            role:
-              definition?.nodes.find(
-                (node) =>
-                  node.id === snapshot.projection.executions[artifact.authorExecutionId]?.nodeId,
-              )?.label ?? null,
+            role: snapshot.projection.executions[artifact.authorExecutionId]?.name ?? null,
             execution: artifact.authorExecutionNumber
               ? tr('authorExecution', { number: artifact.authorExecutionNumber })
               : null,

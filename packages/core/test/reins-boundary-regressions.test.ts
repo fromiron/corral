@@ -1,13 +1,6 @@
-import type { AgentHost, AgentSettlement, CorralDefinition, RunCommand } from '@corral/contracts';
-import {
-  collaborationCorral,
-  FakeClock,
-  linearCorral,
-  ScriptedAgentAdapter,
-  SequentialIdFactory,
-} from '@corral/testkit';
+import type { AgentHost, AgentSettlement, RunCommand } from '@corral/contracts';
+import { FakeClock, runRequest, SequentialIdFactory } from '@corral/testkit';
 import { expect, it } from 'vitest';
-import researchTeam from '../../../examples/research-team.corral.json' with { type: 'json' };
 import type { AdmissionConfig } from '../src/index.ts';
 import {
   applyEvent,
@@ -18,6 +11,7 @@ import {
   waitForProjection,
 } from '../src/index.ts';
 import { NO_PROGRESS_APPROVAL } from './no-progress-gate.ts';
+import { investigationRequest } from './request-fixtures.ts';
 
 function required<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error('Missing test fixture');
@@ -28,7 +22,7 @@ async function drain() {
   for (let i = 0; i < 100; i++) await Promise.resolve();
 }
 
-function controlled(definition = linearCorral(['writer']), admission?: AdmissionConfig) {
+function controlled(definition = runRequest(), admission?: AdmissionConfig) {
   const store = new InMemoryRunStore();
   const clock = new FakeClock();
   const hosts = new Map<string, AgentHost>();
@@ -52,14 +46,7 @@ function controlled(definition = linearCorral(['writer']), admission?: Admission
       },
     },
   });
-  const runId = required(
-    coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId: 'start',
-      mode: 'mock',
-      definition,
-    }).runId,
-  );
+  const runId = required(coordinator.startRun({ ...definition, commandId: 'start' }).runId);
   const projection = () => coordinator.getSnapshot(runId).projection;
   const send = (type: RunCommand['type'], payload: unknown, commandId: string = type) =>
     coordinator.submit({
@@ -85,13 +72,13 @@ async function completeRequest(host: AgentHost) {
 }
 
 it('a confirmed cancelled child stays terminal across pause and resume', async () => {
-  const s = controlled(collaborationCorral());
+  const s = controlled(investigationRequest());
   await drain();
   const parentId = required(s.projection().executionOrder[0]);
   const parent = required(s.hosts.get(parentId));
   await parent.invokeTool({
     name: 'spawn_subagents',
-    args: { tasks: [{ targetNodeId: 'helper', brief: 'Required work' }] },
+    args: { tasks: [{ brief: 'Required work' }] },
   });
   await drain();
   const child = required(Object.values(s.projection().executions).find((e) => e.depth === 1));
@@ -119,12 +106,12 @@ it('a confirmed cancelled child stays terminal across pause and resume', async (
 });
 
 it('cancelling a child while paused preserves the user pause', async () => {
-  const s = controlled(collaborationCorral());
+  const s = controlled(investigationRequest());
   await drain();
   const parent = required(s.hosts.get(required(s.projection().executionOrder[0])));
   await parent.invokeTool({
     name: 'spawn_subagents',
-    args: { tasks: [{ targetNodeId: 'helper', brief: 'Required work' }] },
+    args: { tasks: [{ brief: 'Required work' }] },
   });
   await drain();
   const child = required(Object.values(s.projection().executions).find((e) => e.depth === 1));
@@ -189,68 +176,23 @@ it('no-progress approval is a safe pause boundary without approving it', async (
   s.send('cancel', { scope: { kind: 'run' }, reason: 'Cleanup' });
 });
 
-it('multiple writes in a later Loop round keep artifact versions increasing', async () => {
-  const scripted = new ScriptedAgentAdapter({ turns: 1, collaborate: false });
-  const coordinator = new Coordinator({
-    clock: new FakeClock(),
-    ids: new SequentialIdFactory(),
-    agents: {
-      start(input, host) {
-        return scripted.start(input, {
-          ...host,
-          invokeTool: async (proposal) => {
-            const first = await host.invokeTool(proposal);
-            return proposal.name === 'write_artifact' &&
-              input.role.outputContract === 'draft' &&
-              input.round === 2
-              ? host.invokeTool({
-                  name: 'write_artifact',
-                  args: { text: `${proposal.args.text}\nAnother edit before submitting` },
-                })
-              : first;
-          },
-        });
-      },
-    },
-  });
-  const runId = required(
-    coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId: 'start',
-      mode: 'mock',
-      definition: researchTeam as CorralDefinition,
-    }).runId,
-  );
-  const projection = await waitForProjection(
-    new InProcessTransport(coordinator),
-    runId,
-    (p) => p.status === 'awaiting_user',
-  );
-  const drafts = Object.values(projection.artifacts).filter((a) => a.contract === 'draft');
-  expect(new Set(drafts.map((a) => a.artifactId)).size).toBe(1);
-  expect(drafts.map((a) => a.version)).toEqual([1, 2, 3]);
-  expect(drafts[2]?.parentVersionId).toBe(drafts[1]?.artifactVersionId);
-});
-
 it('recovery closes open questions and invalidates approvals exactly once', async () => {
-  const definition = collaborationCorral();
-  required(definition.roles.find((r) => r.id === 'researcher')).allowedCollaborationTools.push(
-    'ask',
-  );
-  definition.capabilityLinks.push({
-    id: 'ask_research',
-    kind: 'question',
-    sourceNodeId: 'research',
-    targetNodeId: 'respond',
-  });
-  const s = controlled(definition, NO_PROGRESS_APPROVAL);
+  const s = controlled(investigationRequest(), NO_PROGRESS_APPROVAL);
   await drain();
-  const parent = required(s.hosts.get(required(s.projection().executionOrder[0])));
-  void parent.invokeTool({ name: 'ask', args: { targetNodeId: 'respond', body: 'Evidence?' } });
+  const responder = required(s.hosts.get(required(s.projection().executionOrder[0])));
+  expect(
+    (
+      await responder.invokeTool({
+        name: 'spawn_subagents',
+        args: { tasks: [{ brief: 'Check evidence' }] },
+      })
+    ).ok,
+  ).toBe(true);
+  await drain();
+  const child = required(s.hosts.get(required(s.projection().executionOrder[1])));
+  void child.invokeTool({ name: 'ask', args: { body: 'Evidence?' } });
   await drain();
   const question = required(Object.values(s.projection().questions)[0]);
-  const responderId = required(s.projection().tasks[question.taskId]?.activeExecutionId);
-  const responder = required(s.hosts.get(responderId));
   for (let i = 0; i < 6; i++) await completeRequest(responder);
   void responder.prepareModelRequest();
   await drain();

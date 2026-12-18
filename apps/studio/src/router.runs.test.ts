@@ -12,7 +12,8 @@ const summary = (runId: string, sessionId: string | null): RunSummary => ({
   runId,
   sessionId,
   status: 'succeeded',
-  corralId: 'corral_a',
+  requestId: runId,
+  round: 1,
   startedAt: '2026-11-10T09:00:00.000Z',
   projectId: 'default',
 });

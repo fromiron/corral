@@ -31,7 +31,7 @@ it('shortens only unbound discoverable library entries, retaining the full manif
     version: 1,
     inputHash: '1'.repeat(64),
     criteriaVersionId: 'criteria',
-    assignment: 'scheduled',
+    assignment: 'main',
     outputContract: 'text',
     taskScope: 'review_only',
     verificationScope: 'targeted',

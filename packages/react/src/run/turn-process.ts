@@ -66,7 +66,7 @@ export interface TurnProcess {
 }
 
 const PUBLISHING = new Set(['write_artifact', 'submit_result']);
-const TARGETS = ['path', 'command', 'pattern', 'url', 'artifactVersionId', 'targetNodeId'];
+const TARGETS = ['path', 'command', 'pattern', 'url', 'artifactVersionId', 'targetExecutionId'];
 /** What a call works on, as its row in the work log names it: the path, command, pattern or URL. */
 export function toolTarget(args: Record<string, unknown>): string | null {
   return targetOf(args);
@@ -110,7 +110,7 @@ export function buildTurnProcess(
   events: readonly RunEvent[],
   projection: RunProjection | null,
   _streams: Record<string, StreamText>,
-  label: (nodeId: string) => string,
+  label: (purpose: string, recorded?: string) => string,
 ): TurnProcess {
   const running = !projection || !TERMINAL_RUN_STATUSES.has(projection.status);
   const rows: ProcessRow[] = [];
@@ -119,7 +119,7 @@ export function buildTurnProcess(
     const requested = new Map<string, RunEvent>();
     const toolOwners = new Map<string, string>();
     const executionEvents = new Map<string, RunEvent[]>();
-    // Partition once: a large team should not rescan every other execution's event log.
+    // Partition once: avoid rescanning every other execution's event log.
     for (const event of events) {
       let owner: string | undefined;
       if (event.type === 'model.request_prepared') owner = event.payload.executionId;
@@ -232,12 +232,11 @@ export function buildTurnProcess(
     rows.push(...leadAdvice);
     for (const id of projection.executionOrder.slice(1)) {
       const execution = projection.executions[id];
-      // An advisor is not one of the run's roles: it watches them (features/advisor.md).
-      if (!execution || execution.advisor) continue;
+      if (!execution || execution.purpose === 'advisor') continue;
       rows.push({
         kind: 'agent',
         id,
-        label: label(execution.nodeId),
+        label: label(execution.purpose, execution.name),
         status: execution.status,
         active: activeExecution(projection, id),
         tools: buildTranscript(executionEvents.get(id) ?? [], projection, {}, id).filter(
@@ -270,7 +269,9 @@ export function turnSummary(
   ).length;
   const running = !TERMINAL_RUN_STATUSES.has(projection.status);
   // An advisor is neither one of the roles nor work going on.
-  const roles = projection.executionOrder.filter((id) => !projection.executions[id]?.advisor);
+  const roles = projection.executionOrder.filter(
+    (id) => projection.executions[id]?.purpose !== 'advisor',
+  );
   return {
     steps: tools + Math.max(0, roles.length - 1),
     startedAt: projection.startedAt,

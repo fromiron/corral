@@ -52,7 +52,7 @@ export function DelegationLines({
   projection: RunProjection;
   runId: string;
   sessionId: string;
-  label: (nodeId: string) => string;
+  label: (purpose: string, recorded?: string) => string;
   session?: RunSessionStore | null;
 }) {
   const t = useTranslations('Turn');
@@ -81,8 +81,11 @@ export function DelegationLines({
               .filter(Boolean)
               .join(' · ')
           : '';
-        const giver = label(delegation.giverNodeId);
-        const receiver = label(delegation.nodeId);
+        const giver = label(
+          delegation.giverPurpose,
+          projection.executions[delegation.giverExecutionId]?.name,
+        );
+        const receiver = label(delegation.purpose, execution?.name);
         const passedOn = projection.executions[delegation.giverExecutionId]?.taskId !== leadTask;
         const head = passedOn ? `${giver} → ${receiver}` : receiver;
         const name = [

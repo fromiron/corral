@@ -1,7 +1,7 @@
 import type { RunEvent } from '@corral/contracts';
 import {
   FakeClock,
-  linearCorral,
+  runRequest,
   ScriptedAgentAdapter,
   type ScriptedAgentOptions,
   SequentialIdFactory,
@@ -44,12 +44,7 @@ async function runLinear(
     admission,
   });
   const transport = new InProcessTransport(coordinator);
-  const { runId, receipt } = await transport.startRun({
-    schemaVersion: '0.1',
-    commandId: 'cmd_start',
-    definition: linearCorral(['writer']),
-    mode: 'mock',
-  });
+  const { runId, receipt } = await transport.startRun(runRequest({ commandId: 'cmd_start' }));
   if (!runId) throw new Error(JSON.stringify(receipt.error));
   const events: RunEvent[] = [];
   transport.subscribe(runId, 0, { onEvent: (e) => events.push(e) });
@@ -116,8 +111,8 @@ describe('admission gates', () => {
     expect(Object.fromEntries(named)).toEqual({
       'model.request': [],
       'tool.pre_boundary': ['question_open@1'],
-      'tool.authorize': ['role_allowlist@1', 'limits@1'],
-      'tool.execute': ['role_allowlist@1', 'limits@1'],
+      'tool.authorize': ['agent_allowlist@1', 'limits@1'],
+      'tool.execute': ['agent_allowlist@1', 'limits@1'],
     });
   });
 
@@ -298,10 +293,12 @@ it.each([
   const { events } = await runLinear(
     { gates: withExtra(stage, gate) },
     {
-      script: async (_input, host) => {
+      script: async (input, host) => {
         const call = await host.authorizeTool({
-          name: 'write_artifact',
-          args: { text: 'file body' },
+          name: 'read_artifact',
+          args: {
+            artifactVersionId: input.inputs.find((item) => item.name === 'brief')!.sourceRef,
+          },
         });
         if (!call.ok) received = call.error.message;
         return { outcome: 'failed' };

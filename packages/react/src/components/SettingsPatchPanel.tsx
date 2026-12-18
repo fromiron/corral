@@ -1,9 +1,14 @@
-import { PatchPayload, type ReasoningPolicy, TERMINAL_RUN_STATUSES } from '@corral/contracts';
-import { usageTotals } from '@corral/core';
+import {
+  type ExecutionPurpose,
+  PatchPayload,
+  type ReasoningPolicy,
+  TERMINAL_RUN_STATUSES,
+} from '@corral/contracts';
+import { investigationAgent, usageTotals } from '@corral/core';
 import { useEffect, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
-import { agentName } from '../run/advisor.ts';
+import { useAgentName } from '../run/advisor.ts';
 import type { RunSessionStore } from '../run/session.ts';
 import {
   Accordion,
@@ -20,24 +25,23 @@ import { ReasoningSelect } from './ReasoningSelect.tsx';
 import { StatusBadge } from './StatusBadge.tsx';
 
 type PatchKind = PatchPayload['kind'];
-type Field = 'prompt' | 'modelProfile' | 'reasoning' | 'maxIterations' | 'criteria' | 'maxSpawns';
+type Field = 'prompt' | 'modelProfile' | 'reasoning' | 'criteria' | 'maxSpawns';
 
 export function SettingsPatchPanel({
   session,
-  nodeId,
+  purpose,
 }: {
   session: RunSessionStore;
-  nodeId?: string;
+  purpose?: ExecutionPurpose;
 }) {
   const t = useTranslations('SettingsPatch');
-  // A conversation's own Outrider is named by the one word, never by its stored name.
-  const advisorWord = useTranslations('Advice')('advisor');
   const id = useId();
-  const definition = useStore(session, (s) => s.definition);
+  const snapshot = useStore(session, (s) => s.snapshot);
   const projection = useStore(session, (s) => s.projection);
   const pending = useStore(session, (s) => s.pendingCommandIds.length > 0);
   const [kind, setKind] = useState<PatchKind>('run_limits');
-  const [selectedNode, setSelectedNode] = useState(nodeId ?? '');
+  const [selected, setSelected] = useState(purpose);
+  const nameOf = useAgentName(snapshot);
   const [field, setField] = useState<Field>('maxSpawns');
   const [proposed, setProposed] = useState('');
   const [reasoning, setReasoning] = useState<ReasoningPolicy | null>(null);
@@ -58,62 +62,55 @@ export function SettingsPatchPanel({
   useEffect(() => {
     if (criteriaId) void session.getState().loadArtifact(criteriaId);
   }, [session, criteriaId]);
-  if (!definition || !projection) return null;
+  if (!snapshot || !projection) return null;
   const terminal = TERMINAL_RUN_STATUSES.has(projection.status);
 
-  const nodes = definition.nodes.filter((node) =>
-    kind === 'loop_limit' ? node.type === 'loop' : node.type === 'agent',
-  );
-  const node = nodes.find((candidate) => candidate.id === selectedNode) ?? nodes[0];
-  const role =
-    node?.type === 'agent'
-      ? definition.roles.find((candidate) => candidate.id === node.roleId)
-      : undefined;
+  const targets = [
+    { purpose: 'main', agent: snapshot.main },
+    ...(snapshot.advisor ? [{ purpose: 'advisor' as const, agent: snapshot.advisor }] : []),
+    ...(snapshot.playbook?.content.parallelInvestigation
+      ? [{ purpose: 'inspect' as const, agent: investigationAgent(snapshot.main) }]
+      : []),
+  ] as const;
+  const selectedTarget = targets.find((target) => target.purpose === selected) ?? targets[0];
   const patches = Object.values(projection.patches).sort(
     (a, b) => a.controlRevision - b.controlRevision,
   );
-  const nodeSettings = patches
-    .filter((patch) => patch.kind === kind && patch.scope.nodeId === node?.id)
-    .reduce<Record<string, unknown>>(
-      (settings, patch) => Object.assign(settings, patch.after),
-      node?.type === 'loop'
-        ? { maxIterations: node.maxIterations }
-        : { prompt: role?.prompt, modelProfile: role?.modelProfile, reasoning: role?.reasoning },
-    );
+  const settings = patches
+    .filter(
+      (patch) =>
+        patch.kind === 'execution_future' && patch.scope.purpose === selectedTarget.purpose,
+    )
+    .reduce<Record<string, unknown>>((settings, patch) => Object.assign(settings, patch.after), {
+      ...selectedTarget.agent,
+    });
   const reasoningProfile =
-    projection.modelProfiles[reasoningModel.trim() || String(nodeSettings.modelProfile ?? '')];
-  const limits = projection.limits ?? definition.limits;
+    projection.modelProfiles[reasoningModel.trim() || String(settings.modelProfile ?? '')];
+  const limits = projection.limits ?? snapshot.limits;
   const current =
     kind === 'run_limits'
       ? String(limits.maxSpawns)
       : kind === 'criteria'
         ? criteriaId
           ? (criteriaText ?? t('loadingCriteria'))
-          : definition.input.criteria.join('\n')
+          : snapshot.input.criteria.join('\n')
         : field === 'reasoning'
-          ? JSON.stringify(nodeSettings.reasoning ?? null)
-          : field === 'maxIterations' && nodeSettings.maxIterations === undefined
-            ? t('unlimited')
-            : String(nodeSettings[field] ?? '');
-  const target = kind === 'run_limits' || kind === 'criteria' ? projection.runId : (node?.id ?? '');
+          ? JSON.stringify(settings.reasoning ?? null)
+          : String(settings[field] ?? '');
+  const target = kind === 'execution_future' ? nameOf(selectedTarget.purpose) : projection.runId;
   const fields: Field[] =
     kind === 'run_limits'
       ? ['maxSpawns']
-      : kind === 'node_future'
+      : kind === 'execution_future'
         ? ['prompt', 'modelProfile', 'reasoning']
-        : kind === 'loop_limit'
-          ? ['maxIterations']
-          : ['criteria'];
+        : ['criteria'];
+  const kinds: PatchKind[] = snapshot.main.externalAgentId
+    ? ['run_limits', 'criteria']
+    : ['run_limits', 'execution_future', 'criteria'];
   const changeKind = (next: PatchKind) => {
     setKind(next);
     setField(
-      next === 'run_limits'
-        ? 'maxSpawns'
-        : next === 'node_future'
-          ? 'prompt'
-          : next === 'loop_limit'
-            ? 'maxIterations'
-            : 'criteria',
+      next === 'run_limits' ? 'maxSpawns' : next === 'execution_future' ? 'prompt' : 'criteria',
     );
     setProposed('');
     setPreview(null);
@@ -133,16 +130,14 @@ export function SettingsPatchPanel({
                 .map((line) => line.trim())
                 .filter(Boolean),
             }
-          : kind === 'loop_limit'
-            ? { kind, nodeId: node?.id, maxIterations: Number(value) }
-            : field === 'reasoning'
-              ? {
-                  kind,
-                  nodeId: node?.id,
-                  reasoning,
-                  ...(reasoningModel.trim() ? { modelProfile: reasoningModel.trim() } : {}),
-                }
-              : { kind, nodeId: node?.id, [field]: value };
+          : field === 'reasoning'
+            ? {
+                kind,
+                purpose: selectedTarget.purpose,
+                reasoning,
+                ...(reasoningModel.trim() ? { modelProfile: reasoningModel.trim() } : {}),
+              }
+            : { kind, purpose: selectedTarget.purpose, [field]: value };
     const parsed = PatchPayload.safeParse(candidate);
     if (!parsed.success || !value) {
       setError(t('invalid'));
@@ -176,17 +171,13 @@ export function SettingsPatchPanel({
       /* Session keeps the unconfirmed receipt visible. */
     }
   };
-  const previewNodes =
-    preview?.payload.kind === 'node_future' || preview?.payload.kind === 'loop_limit'
-      ? [preview.payload.nodeId]
-      : definition.nodes
-          .filter((candidate) => candidate.type === 'agent')
-          .map((candidate) => candidate.id);
+  const previewPurpose =
+    preview?.payload.kind === 'execution_future' ? preview.payload.purpose : null;
   const liveCount = projection.executionOrder.filter((executionId) => {
     const execution = projection.executions[executionId];
     return (
       execution &&
-      previewNodes.includes(execution.nodeId) &&
+      execution.purpose === previewPurpose &&
       !['succeeded', 'failed', 'cancelled'].includes(execution.status)
     );
   }).length;
@@ -204,24 +195,25 @@ export function SettingsPatchPanel({
                   label={t('scope')}
                   value={kind}
                   onValueChange={changeKind}
-                  options={(['run_limits', 'node_future', 'loop_limit', 'criteria'] as const).map(
-                    (value) => ({ value, label: t(`kind.${value}`) }),
-                  )}
+                  options={kinds.map((value) => ({ value, label: t(`kind.${value}`) }))}
                 />
-                {kind === 'node_future' || kind === 'loop_limit' ? (
+                {kind === 'execution_future' ? (
                   <>
-                    <label htmlFor={`${id}-node`}>{t('node')}</label>
+                    <label htmlFor={`${id}-purpose`}>{t('purpose')}</label>
                     <Select
-                      id={`${id}-node`}
-                      label={t('node')}
-                      value={node?.id ?? ''}
+                      id={`${id}-purpose`}
+                      label={t('purpose')}
+                      value={selectedTarget.purpose}
                       onValueChange={(value) => {
-                        setSelectedNode(value);
+                        setSelected(value);
+                        setProposed('');
+                        setReasoning(null);
+                        setReasoningModel('');
                         setPreview(null);
                       }}
-                      options={nodes.map((candidate) => ({
-                        value: candidate.id,
-                        label: `${agentName(definition, candidate.id, advisorWord)} · ${candidate.id}`,
+                      options={targets.map(({ purpose }) => ({
+                        value: purpose,
+                        label: nameOf(purpose),
                       }))}
                     />
                   </>
@@ -257,7 +249,7 @@ export function SettingsPatchPanel({
                       {t('reasoningModel')}
                       <Input
                         id={`${id}-reasoning-model`}
-                        placeholder={String(nodeSettings.modelProfile ?? '')}
+                        placeholder={String(settings.modelProfile ?? '')}
                         value={reasoningModel}
                         onChange={(event) => {
                           setReasoningModel(event.target.value);
@@ -285,7 +277,6 @@ export function SettingsPatchPanel({
                   disabled={
                     pending ||
                     !proposed.trim() ||
-                    ((kind === 'node_future' || kind === 'loop_limit') && !node) ||
                     (kind === 'criteria' && (!criteriaId || criteriaText === undefined))
                   }
                   onClick={prepare}
@@ -314,10 +305,8 @@ export function SettingsPatchPanel({
                       <dd className="whitespace-pre-wrap break-words">{preview.after}</dd>
                     </dl>
                     <p>{t(`boundary.${preview.payload.kind}`)}</p>
-                    <p>{t('futureNodes', { count: previewNodes.length })}</p>
-                    <p className="text-muted-foreground">{t('dynamicCount')}</p>
                     <p>
-                      {preview.payload.kind === 'node_future'
+                      {preview.payload.kind === 'execution_future'
                         ? t('unchanged', { count: liveCount })
                         : t('snapshotsUnchanged')}
                     </p>
@@ -350,12 +339,18 @@ export function SettingsPatchPanel({
                       <span className="font-mono">{patch.patchId}</span> · {t(`kind.${patch.kind}`)}{' '}
                       · <StatusBadge status="applied" />
                     </p>
-                    <p>{t('target', { target: patch.scope.nodeId ?? projection.runId })}</p>
+                    <p>
+                      {t('target', {
+                        target: patch.scope.purpose
+                          ? nameOf(patch.scope.purpose)
+                          : projection.runId,
+                      })}
+                    </p>
                     <p>{t('committed', { revision: patch.controlRevision })}</p>
                     <p>
-                      {patch.executionIds.length + patch.iterationIds.length > 0
+                      {patch.executionIds.length > 0
                         ? t('activated', {
-                            targets: [...patch.executionIds, ...patch.iterationIds].join(', '),
+                            targets: patch.executionIds.join(', '),
                           })
                         : t('notActivated')}
                     </p>

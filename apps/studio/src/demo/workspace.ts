@@ -19,7 +19,6 @@ import {
   type ChangeOrigin,
   type FileImage,
   OBSERVATION_KEYS,
-  RecipeStopReason,
   type RunIntegrationReceipt,
   type RunIntegrationRevert,
   type RunResultBundle,
@@ -50,7 +49,7 @@ import { diffLines } from '@corral/react/diff';
 
 type Files = Map<string, string>;
 
-/** Paths as the server's broker accepts them: relative, inside, never .git or .corral. */
+/** Paths as the server's broker accepts them: relative, inside, without reserved folders. */
 function safeRelative(input: string): string {
   if (!input || input.includes('\0') || input.includes('\\') || input.startsWith('/'))
     throw new ToolRefusal('SCHEMA_INVALID', 'use a relative path with / separators');
@@ -58,7 +57,7 @@ function safeRelative(input: string): string {
   if (parts.length === 0) throw new ToolRefusal('SCHEMA_INVALID', 'the path names no file');
   if (parts.some((p) => p === '..'))
     throw new ToolRefusal('CAPABILITY_DENIED', 'paths may not leave the working copy');
-  if (parts.some((p) => p.toLowerCase() === '.git' || p.toLowerCase() === '.corral'))
+  if (parts.some((p) => ['.git', '.corral', '.corral-state'].includes(p.toLowerCase())))
     throw new ToolRefusal('CAPABILITY_DENIED', 'that folder is not part of the working copy');
   return parts.join('/');
 }
@@ -887,10 +886,6 @@ export class DemoWorkspace implements FileTools {
   runResultBundle(sessionId: string, runId: string): RunResultBundle {
     const { projection } = this.finished(sessionId, runId);
     const entry = this.runTrees.get(runId);
-    const recipe =
-      projection.status === 'failed' && projection.statusReason?.startsWith('review_recipe:')
-        ? RecipeStopReason.safeParse(projection.statusReason.slice('review_recipe:'.length))
-        : null;
     const usage = usageTotals(projection);
     const changes: RunResultBundle['changes'] =
       entry?.start && entry.end
@@ -930,7 +925,6 @@ export class DemoWorkspace implements FileTools {
           revert: i.revert && { state: i.revert.state },
         })),
       proposals: [],
-      recipeStopReason: recipe?.success ? recipe.data : null,
       sessionReview: this.sessionReview(sessionId, runId),
       advice: Object.values(projection.advice ?? {}).map((a) => {
         const directive = a.directiveId ? projection.directives[a.directiveId] : null;

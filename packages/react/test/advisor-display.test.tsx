@@ -15,16 +15,16 @@ import { Timeline } from '../src/components/Timeline.tsx';
 import { UsageInspector } from '../src/components/UsageInspector.tsx';
 import en from '../src/messages/en.json' with { type: 'json' };
 import ko from '../src/messages/ko.json' with { type: 'json' };
+import { agentName } from '../src/run/advisor.ts';
 import { buildRunAgentGraph } from '../src/run/agent-graph.ts';
 import type { RunSessionStore } from '../src/run/session.ts';
 import { buildTranscript } from '../src/run/transcript.ts';
 import {
   ADVISOR_RUN,
-  advisorDefinition,
-  advisorNodeId,
   advisorRunEvents,
   advisorRunProjection,
   advisorRunSession,
+  advisorSnapshot,
 } from '../src/stories/advisorRunFixture.ts';
 
 // docs/specs/features/advisor.md "보이는 곳" and execution-monitor.md "관계·판단 기록".
@@ -44,13 +44,14 @@ const wrap = (
   </IntlProvider>
 );
 
-const definition = advisorDefinition();
-const nodeLabel = (id: string) => definition.nodes.find((node) => node.id === id)?.label ?? id;
+const snapshot = advisorSnapshot();
 
 function sentence(event: RunEvent, locale: 'en' | 'ko' = 'en') {
   const projection = advisorRunProjection();
+  const nodeLabel = (purpose: string) =>
+    agentName(snapshot, purpose, locale === 'ko' ? ko.Advice.advisor : en.Advice.advisor);
   const labelOf = (executionId: string | undefined) =>
-    nodeLabel(projection.executions[executionId ?? '']?.nodeId ?? '');
+    nodeLabel(projection.executions[executionId ?? '']?.purpose ?? '');
   const { container } = render(
     wrap(
       <EventText
@@ -59,7 +60,7 @@ function sentence(event: RunEvent, locale: 'en' | 'ko' = 'en') {
         nodeLabel={nodeLabel}
         context={{
           directiveOrigin: (id) => projection.directives[id]?.origin,
-          advisor: (id) => projection.executions[id]?.advisor === true,
+          advisor: (id) => projection.executions[id]?.purpose === 'advisor',
         }}
       />,
       locale,
@@ -112,15 +113,15 @@ function sessionWith(session: RunSessionStore, type: string, payload: object, ex
 describe('run record sentences', () => {
   it('says who advised whom, how severe and how it goes, never that the target followed it', () => {
     const admitted = find('advice.admitted');
-    expect(said(admitted)).toBe('Reviewer advised Implementer (Concern), for its next request');
-    expect(said(admitted, 'ko')).toBe('Reviewer의 조언(우려) → Implementer · 다음 요청으로 전달');
+    expect(said(admitted)).toBe('Advisor advised Implementer (Concern), for its next request');
+    expect(said(admitted, 'ko')).toBe('어드바이저의 조언(우려) → Implementer · 다음 요청으로 전달');
     expect(said(admitted)).not.toMatch(/follow|appl/i);
   });
 
   it('says a dropped advice’s severity and the gatekeeper’s reason in words', () => {
     const suppressed = find('advice.suppressed');
-    expect(said(suppressed)).toBe('Advice from Reviewer dropped (Note): already given');
-    expect(said(suppressed, 'ko')).toBe('Reviewer의 조언을 버림(참고): 이미 낸 조언');
+    expect(said(suppressed)).toBe('Advice from Advisor dropped (Note): already given');
+    expect(said(suppressed, 'ko')).toBe('어드바이저의 조언을 버림(참고): 이미 낸 조언');
     expect(said(suppressed)).not.toContain('duplicate');
   });
 
@@ -128,7 +129,7 @@ describe('run record sentences', () => {
     // A name with a right-to-left override stays inside its own isolate.
     for (const event of [find('advice.admitted'), find('advice.suppressed')])
       expect([...sentence(event).querySelectorAll('bdi')].map((bdi) => bdi.textContent)).toContain(
-        'Reviewer',
+        'Advisor',
       );
   });
 
@@ -170,7 +171,7 @@ describe('run record sentences', () => {
     try {
       render(wrap(<Timeline session={session} />));
       expect(screen.getByText('Advice was attached to a request')).toBeTruthy();
-      expect(screen.getByText('Reviewer: watching')).toBeTruthy();
+      expect(screen.getByText('Advisor: watching')).toBeTruthy();
     } finally {
       restore();
     }
@@ -180,17 +181,17 @@ describe('run record sentences', () => {
 describe('the relation graph', () => {
   it('shows the advisor only once it has advised, never as the lead', () => {
     const quiet = advisorRunProjection(advisorRunEvents({ advised: false }));
-    const before = buildRunAgentGraph(quiet, definition);
-    expect(before.nodes.map((node) => node.id)).toEqual(['implementer']);
+    const before = buildRunAgentGraph(quiet);
+    expect(before.nodes.map((node) => node.id)).toEqual(['task_impl_1']);
     expect(before.relations).toEqual([]);
-    const after = buildRunAgentGraph(advisorRunProjection(), definition);
+    const after = buildRunAgentGraph(advisorRunProjection());
     expect(after.nodes.map((node) => [node.id, node.lead])).toEqual([
-      ['implementer', true],
-      ['reviewer', false],
+      ['task_impl_1', true],
+      ['task_advisor_1', false],
     ]);
     expect(
       after.relations.map((relation) => [relation.kind, relation.source, relation.target]),
-    ).toEqual([['advice', 'reviewer', 'implementer']]);
+    ).toEqual([['advice', 'task_advisor_1', 'task_impl_1']]);
     expect(after.relations[0]).toMatchObject({ count: 1, activeCount: 0 });
   });
 
@@ -216,19 +217,12 @@ describe('the relation graph', () => {
         },
       },
     });
-    const graph = buildRunAgentGraph(session.getState().projection, definition);
+    const graph = buildRunAgentGraph(session.getState().projection);
     expect(graph.relations.map((relation) => [relation.kind, relation.count])).toEqual([
       ['advice', 2],
     ]);
     const { container } = render(
-      wrap(
-        <RunCanvas
-          session={session}
-          definition={definition}
-          selectedNodeId={null}
-          onSelectNode={() => {}}
-        />,
-      ),
+      wrap(<RunCanvas session={session} selectedNodeId={null} onSelectNode={() => {}} />),
     );
     expect(container.innerHTML).toContain('Advice 2');
   });
@@ -238,7 +232,6 @@ describe('the relation graph', () => {
       wrap(
         <RunCanvas
           session={advisorRunSession()}
-          definition={definition}
           display="list"
           selectedNodeId={null}
           onSelectNode={() => {}}
@@ -270,9 +263,9 @@ describe('the directive list', () => {
     const advice = container.querySelector('#directive-dir_advice_1');
     const own = container.querySelector('#directive-dir_user_1');
     const from = advice?.querySelector('[data-directive-advice]');
-    expect(from?.textContent).toBe('Reviewer · Concern');
+    expect(from?.textContent).toBe('Advisor · Concern');
     // The advisor's name is isolated from the line around it.
-    expect(from?.querySelector('bdi')?.textContent).toBe('Reviewer');
+    expect(from?.querySelector('bdi')?.textContent).toBe('Advisor');
     expect(own?.querySelector('[data-directive-advice]')).toBeNull();
     // The person's actions (now, remove) are not offered on an advice.
     expect(advice?.querySelectorAll('button')).toHaveLength(0);
@@ -298,14 +291,14 @@ describe('the directive list', () => {
     const onError = vi.fn();
     const container = list(session, 'en', onError);
     expect(container.querySelector('[data-directive-advice]')?.textContent).toBe(
-      'Reviewer · critical',
+      'Advisor · critical',
     );
     expect(onError).not.toHaveBeenCalled();
   });
 });
 
 describe('the execution tree', () => {
-  it('says once, beside its name, that the advisor is one, and reads its rest as watching', () => {
+  it('names the advisor once, and reads its rest as watching', () => {
     render(wrap(<ExecutionTree session={advisorRunSession()} onSteer={() => {}} />));
     const advisor = screen.getByTestId('execution-advisor_1');
     expect(within(advisor).getAllByText('Advisor')).toHaveLength(1);
@@ -313,7 +306,7 @@ describe('the execution tree', () => {
     expect(advisor.textContent).not.toContain('Waiting for a reply');
     expect(within(advisor).queryByTestId('waiting-on')).toBeNull();
     // The name keeps its own direction: a model-written override cannot turn the card around.
-    expect(within(advisor).getByText('Reviewer').closest('[dir]')).not.toBeNull();
+    expect(within(advisor).getByText('Advisor').closest('[dir]')).not.toBeNull();
     const worker = screen.getByTestId('execution-impl_1');
     expect(within(worker).queryByText('Advisor')).toBeNull();
   });
@@ -353,7 +346,7 @@ describe('the execution tree', () => {
 });
 
 describe('the advisor a conversation adds', () => {
-  const session = () => advisorRunSession({ session: true });
+  const session = () => advisorRunSession();
 
   it('is called “advisor” once in the tree, in the reader’s language, with no badge over it', () => {
     for (const [locale, word] of [
@@ -401,9 +394,7 @@ describe('the advisor a conversation adds', () => {
     'is called “Advisor” in the usage by agent, never by its stored name (%s)',
     (locale) => {
       const { container } = render(wrap(<UsageInspector session={session()} />, locale));
-      const row = container.querySelector(
-        `[data-usage-agent="${advisorNodeId({ session: true })}"]`,
-      );
+      const row = container.querySelector(`[data-usage-agent="advisor_1"]`);
       const word = locale === 'en' ? 'Advisor' : '어드바이저';
       expect(row?.textContent).toContain(word);
       expect(container.textContent).toContain(word);
@@ -413,9 +404,7 @@ describe('the advisor a conversation adds', () => {
 
   it('is called “Advisor” on the task board, never by its stored name', () => {
     // The Advisor has a task of its own (features/advisor.md, 계약).
-    const nodeId = advisorNodeId({ session: true });
-    const node = advisorDefinition({ session: true }).nodes.find((item) => item.id === nodeId);
-    const recorded = advisorRunEvents({ session: true });
+    const recorded = advisorRunEvents();
     const events = [
       ...recorded,
       RunEvent.parse({
@@ -429,8 +418,8 @@ describe('the advisor a conversation adds', () => {
         type: 'task.created',
         payload: {
           taskId: 'task_advisor',
-          nodeId,
-          roleId: node && 'roleId' in node ? node.roleId : 'role',
+          name: 'Stored observer',
+          purpose: 'advisor',
           contract: 'text',
           dependsOnTaskIds: [],
         },
@@ -450,7 +439,6 @@ describe('the advisor a conversation adds', () => {
       wrap(
         <RunCanvas
           session={session()}
-          definition={advisorDefinition({ session: true })}
           display="list"
           selectedNodeId={null}
           onSelectNode={() => {}}
@@ -469,16 +457,16 @@ describe('counts and usage', () => {
     return <span data-testid="owner">{owner({ executionId: 'impl_1' }) ?? ''}</span>;
   }
 
-  it('does not count the advisor as one of the run’s roles', () => {
+  it('does not count the advisor as one of the run’s active tasks', () => {
     render(wrap(<Owner session={advisorRunSession()} />));
     // A lone working role names nobody: the advisor beside it is not a second role.
     expect(screen.getByTestId('owner').textContent).toBe('');
   });
 
-  it('shows the advisor’s usage under its own role', () => {
+  it('shows the advisor’s usage under its own execution', () => {
     const { container } = render(wrap(<UsageInspector session={advisorRunSession()} />));
-    const row = container.querySelector('[data-usage-agent="reviewer"]');
-    expect(row?.textContent).toContain('Reviewer');
+    const row = container.querySelector('[data-usage-agent="advisor_1"]');
+    expect(row?.textContent).toContain('Advisor');
     expect(row?.textContent).toContain('120');
   });
 
@@ -499,8 +487,8 @@ describe('the advisor’s rest in the timeline', () => {
   it('says a resting advisor watches, and a worker still waits for a reply', () => {
     const rest = advisorRunEvents().at(-1) as RunEvent;
     expect(rest.type).toBe('execution.state_changed');
-    expect(said(rest)).toBe('Reviewer: watching');
-    expect(said(rest, 'ko')).toBe('Reviewer: 지켜보는 중');
+    expect(said(rest)).toBe('Advisor: watching');
+    expect(said(rest, 'ko')).toBe('어드바이저: 지켜보는 중');
     const worker = {
       ...rest,
       executionId: 'impl_1',

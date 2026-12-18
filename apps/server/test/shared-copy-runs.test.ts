@@ -4,8 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HttpSseTransport, RestCorralRepository, WorkspacesApi } from '@corral/client';
-import type { CorralDefinition } from '@corral/contracts';
-import { Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import { Gate, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
 
@@ -67,54 +66,30 @@ async function setup() {
   assert(created.ok);
   const sessionId = created.session.sessionId;
   await workspaces.createWorktree(sessionId);
-  const team = async (id: string, tools: CorralDefinition['roles'][number]['allowedWorkTools']) => {
-    const definition = linearCorral(['agent'], id);
-    const [role] = definition.roles;
-    assert(role);
-    role.allowedWorkTools = tools;
-    const saved = await repository.save({ definition, expectedDefinitionRevision: null });
-    assert(saved.ok);
-    return saved.record;
-  };
-  const writer = await team('copy_writer', [
-    'write_artifact',
-    'list_files',
-    'read_file',
-    'write_file',
-  ]);
-  const reader = await team('copy_reader', ['write_artifact', 'list_files', 'read_file']);
-  const launch = (commandId: string, record: typeof writer) =>
+  const launch = (commandId: string, taskScope: 'work' | 'review_only' = 'work') =>
     transport.startRun({
       schemaVersion: '0.1',
       commandId,
       sessionId,
-      corralId: record.corralId,
-      definitionRevision: record.definitionRevision,
+      taskScope,
+      brief: taskScope === 'work' ? 'Edit a.txt' : 'Review a.txt',
+      choice: { modelProfile: 'model-a' },
       mode: 'mock',
     });
-  const json = async (path: string, body?: unknown) => {
-    const response = await call(`${server.url}/api/v1${path}`, {
-      method: body === undefined ? 'GET' : 'POST',
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    const value = await response.json();
-    expect(response.ok, JSON.stringify(value)).toBe(true);
-    return value;
-  };
-  return { server, repository, sessionId, writer, reader, launch, json };
+  return { server, repository, sessionId, launch };
 }
 
 it('refuses a second writing run on the copy, naming the run that writes, and admits a reader beside it', async () => {
   const s = await setup();
-  const first = await s.launch('writer_a', s.writer);
+  const first = await s.launch('writer_a');
   expect(first.receipt.status).toBe('applied');
-  const second = await s.launch('writer_b', s.writer);
+  const second = await s.launch('writer_b');
   expect(second.runId).toBeNull();
   expect(second.receipt.error).toMatchObject({
     code: 'RUN_ALREADY_ACTIVE',
     owner: { kind: 'run', id: first.runId, sessionId: s.sessionId, state: 'active' },
   });
-  const reading = await s.launch('reader', s.reader);
+  const reading = await s.launch('reader', 'review_only');
   expect(reading.receipt.status).toBe('applied');
 });
 
@@ -129,7 +104,7 @@ it("a queued start that races in past the session's open run is refused, and its
     intent: 'queue',
     text: 'After the writer.',
     state: 'queued',
-    start: { choice: { modelProfile: 'model-a' }, mode: 'mock', team: 'none' },
+    start: { choice: { modelProfile: 'model-a' }, mode: 'mock' },
   });
   assert(added.ok);
   const entryId = added.session.entries.at(-1)?.entryId;
@@ -185,7 +160,7 @@ it.each(['resume', 'fork'] as const)('keeps the writing run named by a blocked %
 /** The fixture with one writing run holding the copy. */
 async function setupWithWriter() {
   const s = await setup();
-  const first = await s.launch('writer_a', s.writer);
+  const first = await s.launch('writer_a');
   expect(first.receipt.status).toBe('applied');
   assert(first.runId);
   return { ...s, writing: first.runId };

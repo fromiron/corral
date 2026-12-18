@@ -18,12 +18,12 @@ function run(
   for (const [id, item] of Object.entries(executions))
     projection.executions[id] = {
       executionId: id,
-      nodeId: item.advisor ? 'reviewer' : 'writer',
+      purpose: item.advisor ? 'advisor' : 'main',
+      name: item.advisor ? 'Reviewer' : 'Writer',
       taskId: `task_${id}`,
       status: item.status,
       attemptNo: 1,
       modelCallIds: [],
-      ...(item.advisor ? { advisor: true } : {}),
     } as unknown as RunProjection['executions'][string];
   return projection;
 }

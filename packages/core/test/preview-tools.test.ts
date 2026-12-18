@@ -1,8 +1,13 @@
-import type { AgentHost, EffectiveHarnessSnapshot, ToolDescriptor } from '@corral/contracts';
-import { FakeClock, Gate, linearCorral, SequentialIdFactory } from '@corral/testkit';
+import {
+  type AgentHost,
+  type EffectiveHarnessSnapshot,
+  ROLE_SKILLS_MINIMAL_BINDING,
+  type ToolDescriptor,
+} from '@corral/contracts';
+import { agentConfig, FakeClock, Gate, runRequest, SequentialIdFactory } from '@corral/testkit';
 import { expect, it, vi } from 'vitest';
 import type { CoordinatorDeps } from '../src/coordinator.ts';
-import { Coordinator, InMemoryRunStore, withSessionAdvisor } from '../src/index.ts';
+import { Coordinator, InMemoryRunStore } from '../src/index.ts';
 
 it.each(['auto', 'accept_checks', 'builtin'] as const)(
   'owned preview calls under %s use Coordinator effects and cannot request code or upload tools',
@@ -70,15 +75,13 @@ it.each(['auto', 'accept_checks', 'builtin'] as const)(
         },
       },
     });
-    const definition = linearCorral(['writer']),
-      role = definition.roles[0]!;
+    const definition = runRequest(),
+      role = definition.main;
     role.harness = harness.binding;
     role.allowedWorkTools = ['read_file', 'preview_file', 'preview_app', 'preview_action'];
     const result = coordinator.startRun({
-      schemaVersion: '0.1',
+      ...definition,
       commandId: 'preview_start',
-      definition,
-      mode: 'mock',
       sessionId: 'session_preview',
       ...(selected === 'builtin' ? {} : { permissionMode }),
     });
@@ -236,11 +239,11 @@ it.each(['auto', 'accept_checks', 'builtin'] as const)(
   },
 );
 
-it('a team flow started under a session work style gives it only to a role that holds a command or preview tool and no work style of its own', () => {
+it('only eligible live main agents inherit the session policy; explicit selections stay pinned', () => {
   const session = { profileId: 'session-default', revision: 3 };
   const own = { profileId: 'writing', revision: 1 };
   const resolve = vi.fn((binding?: { profileId: string; revision: number }) => ({
-    binding: binding ?? { profileId: 'role-skills-minimal', revision: 2 },
+    binding: binding ?? ROLE_SKILLS_MINIMAL_BINDING,
     snapshotHash: 'c'.repeat(64),
     piVersion: '1.3.0' as const,
     policyRevision: 1,
@@ -252,15 +255,12 @@ it('a team flow started under a session work style gives it only to a role that 
   }));
   const clock = new FakeClock();
   const store = new InMemoryRunStore();
-  const inner = linearCorral(['inner'], 'inner');
-  inner.roles[0]?.allowedWorkTools.push('preview_action');
   const coordinator = new Coordinator({
     clock,
     timers: clock,
     ids: new SequentialIdFactory(),
     store,
     harnesses: { resolve },
-    corrals: { getDefinition: (id, revision) => (id === 'inner' && revision === 1 ? inner : null) },
     agents: {
       start: async () => ({
         cancel: async () => {},
@@ -280,71 +280,34 @@ it('a team flow started under a session work style gives it only to a role that 
       }),
     },
   });
-  const team = () => {
-    const definition = withSessionAdvisor(
-      linearCorral(['builder', 'breaker', 'reader', 'sealed']),
-      { modelProfile: 'model-a' },
-    );
-    const role = (id: string) => definition.roles.find((candidate) => candidate.id === id);
-    for (const id of ['builder_role', 'breaker_role', 'sealed_role'])
-      role(id)?.allowedWorkTools.push('run_command');
-    Object.assign(role('breaker_role') ?? {}, { harness: own });
-    Object.assign(role('sealed_role') ?? {}, { modelProfile: 'model-sealed' });
-    const last = definition.nodes.find((node) => node.type === 'output');
-    const toOutput = definition.controlEdges.find((edge) => edge.target === last?.id);
-    if (last?.type !== 'output' || !toOutput) throw new Error('expected an output');
-    definition.nodes.push({
-      id: 'T',
-      type: 'team',
-      label: 'T',
-      source: { kind: 'reference', corralId: 'inner', definitionRevision: 1 },
-      inputBindings: [{ kind: 'task_output', name: 'previous', sourceNodeId: 'sealed' }],
+  const start = (
+    commandId: string,
+    config: Parameters<typeof agentConfig>[0] = {},
+    mode: 'mock' | 'live' = 'live',
+    reviewOnly = false,
+  ) => {
+    const req = runRequest({
+      commandId,
+      mode,
+      main: agentConfig({ allowedWorkTools: ['run_command'], ...config }),
+      advisor: agentConfig({ name: 'Advisor', allowedCollaborationTools: [] }),
     });
-    Object.assign(toOutput, { target: 'T', targetPort: 'enter' });
-    definition.controlEdges.push({
-      id: 'to_output',
-      source: 'T',
-      sourcePort: 'next',
-      target: last.id,
-      targetPort: 'in',
-    });
-    last.inputBindings = [{ kind: 'task_output', name: 'previous', sourceNodeId: 'T' }];
-    return definition;
+    if (reviewOnly) req.input.taskScope = 'review_only';
+    const result = coordinator.startRun(req, undefined, { sessionHarness: session });
+    expect(result.receipt.error).toBeUndefined();
+    const pinned = store.getRun(result.runId!)!.snapshot;
+    expect(pinned.advisor?.harness).toBeUndefined();
+    return { runId: result.runId, harness: pinned.main.harness };
   };
-  const start = (commandId: string, mode: 'mock' | 'live', scope?: 'review_only') => {
-    const definition = team();
-    if (scope) definition.input.taskScope = scope;
-    return coordinator.startRun(
-      { schemaVersion: '0.1', commandId, definition, mode },
-      undefined,
-      undefined,
-      {
-        sessionHarness: session,
-      },
-    );
-  };
-  const pinned = (runId: string | null) =>
-    Object.fromEntries(
-      (store.getRun(runId ?? '')?.snapshot.definition.roles ?? []).map((role) => [
-        role.id.replace(/^.*inner_role$/, 'inner_role'),
-        role.harness ?? null,
-      ]),
-    );
-  const live = start('flow_live', 'live');
-  expect(live.receipt.error).toBeUndefined();
-  expect(pinned(live.runId)).toEqual({
-    builder_role: session,
-    breaker_role: own,
-    reader_role: null,
-    sealed_role: null,
-    inner_role: session,
-    session_advisor: null,
-  });
-  const none = { builder_role: null, breaker_role: own, reader_role: null, sealed_role: null };
-  expect(pinned(start('flow_mock', 'mock').runId)).toMatchObject({ ...none, inner_role: null });
-  expect(pinned(start('flow_review', 'live', 'review_only').runId)).toMatchObject({
-    ...none,
-    inner_role: null,
-  });
-  expect(start('flow_live', 'live').runId).toBe(live.runId);
+  const live = start('command');
+  expect(live.harness).toEqual(session);
+  expect(start('direct', { harness: own }).harness).toEqual(own);
+  expect(start('preview', { allowedWorkTools: ['preview_action'] }).harness).toEqual(session);
+  expect(start('reader', { allowedWorkTools: ['read_file'] }).harness).toBeUndefined();
+  expect(start('isolated', { modelProfile: 'model-sealed' }).harness).toBeUndefined();
+  expect(start('mock', {}, 'mock').harness).toBeUndefined();
+  expect(
+    start('review', { allowedWorkTools: ['run_command'] }, 'live', true).harness,
+  ).toBeUndefined();
+  expect(start('command')).toEqual(live);
 });

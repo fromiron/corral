@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { HarnessProfile } from '@corral/contracts';
 import { type Db, openDatabase, SqliteProjectToolStore } from '@corral/storage-sqlite';
-import { FakeClock, linearCorral } from '@corral/testkit';
+import { agentConfig, FakeClock } from '@corral/testkit';
 import { afterEach, describe, expect, it } from 'vitest';
 import { HarnessService } from '../src/harness/service.ts';
 
@@ -160,7 +160,8 @@ describe('resource discovery, trust and resolution (H3)', () => {
     const installed = s.service.install((await s.service.discoverLocal(s.source)).reviewId);
     expect(installed.trustedAt).not.toBeNull();
     const skill = { resourceHash: installed.hash, entry: 'skills/writing/SKILL.md' };
-    const picked = s.service.preview({ id: 'writer', skills: [skill] }, 'default').snapshot!;
+    const picked = s.service.preview({ purpose: 'main' as const, skills: [skill] }, 'default')
+      .snapshot!;
     expect(picked.resources).toContainEqual(
       expect.objectContaining({ hash: installed.hash, kind: 'skill', selectedByRole: true }),
     );
@@ -344,7 +345,7 @@ describe('resource discovery, trust and resolution (H3)', () => {
     const successor = (hash: string) => s.service.store.entryManagement(key(hash)).successor;
     const delivered = () =>
       s.service
-        .preview({ id: 'writer', skills: [] }, 'default')
+        .preview({ purpose: 'main' as const, skills: [] }, 'default')
         .snapshot!.resources.find((resource) => resource.skillName === 'writing')?.hash;
     const a = await edit(original.hash, 'A');
     const b = await edit(a, 'B');
@@ -411,14 +412,14 @@ describe('resource discovery, trust and resolution (H3)', () => {
     s.service.trust(review.resource.hash, true);
     s.service.saveProfile('preview', 0, {
       ...s.profile(review.resource.hash),
-      allowedTools: ['read', 'edit', 'write', 'write_artifact', 'ask', 'echo'],
+      allowedTools: ['read', 'edit', 'write', 'ask', 'echo'],
     });
     const preview = s.service.preview({ profileId: 'preview', revision: 1 }, 'default');
     expect(preview.snapshot.tools.map((tool) => tool.name)).toEqual([
       'read',
       'edit',
       'write',
-      'write_artifact',
+      'ask',
     ]);
     expect(preview.snapshot.tools).toContainEqual(
       expect.objectContaining({
@@ -555,7 +556,7 @@ describe('resource discovery, trust and resolution (H3)', () => {
     });
     const binding = { profileId: 'base', revision: 1 },
       runOverride = { profileId: 'limited', revision: 1 };
-    expect(service.resolve(binding, linearCorral(['writer']), 'writer', { runOverride })).toEqual(
+    expect(service.resolve(binding, agentConfig({ harness: binding }), { runOverride })).toEqual(
       service.preview(binding, 'default', runOverride).snapshot,
     );
     const pinned = service.preview(binding, 'default', runOverride).snapshot;
@@ -608,7 +609,7 @@ describe('resource discovery, trust and resolution (H3)', () => {
     service.setDefault('project', 'default', 1, null);
     expect(() => service.preview(binding, 'default')).toThrow(/registered/);
   });
-  it('pins the session project checks a check Decision names, and only registered ones', () => {
+  it('pins the project checks a request names, and only registered ones', () => {
     const { service, db } = setup();
     const tools = new SqliteProjectToolStore(db, new FakeClock());
     const check = (id: string) => ({ id, name: id, argv: ['node', 'check.mjs'], timeoutMs: 1000 });
@@ -617,7 +618,7 @@ describe('resource discovery, trust and resolution (H3)', () => {
       lspServers: [],
     });
     db.exec(
-      "INSERT INTO work_sessions(id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,entries_json) VALUES('s1','default',NULL,'t','',0,1,'x','x','[]')",
+      "INSERT INTO work_sessions(id,project_id,title,objective,pinned,revision,created_at,updated_at,entries_json) VALUES('s1','default','t','',0,1,'x','x','[]')",
     );
     expect(service.projectChecks('s1', ['two'])).toEqual({
       projectId: 'default',
@@ -690,11 +691,7 @@ describe('resource discovery, trust and resolution (H3)', () => {
     const profile = s.service.saveProfile('writer', 0, s.profile(resource.hash));
     const binding = { profileId: profile.profileId, revision: profile.revision };
     const preview = s.service.preview(binding, 'default');
-    const definition = linearCorral(['writer']);
-    definition.roles[0]!.harness = binding;
-    expect(s.service.resolve(binding, definition, definition.roles[0]!.id)).toEqual(
-      preview.snapshot,
-    );
+    expect(s.service.resolve(binding, agentConfig({ harness: binding }))).toEqual(preview.snapshot);
     expect(preview.sections).toMatchObject([
       { source: 'skill', name: 'writing', text: expect.stringContaining('Keep sources.') },
     ]);

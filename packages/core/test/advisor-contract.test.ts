@@ -1,5 +1,5 @@
 import { type AgentAdapter, type AgentSettlement, RunEvent } from '@corral/contracts';
-import { FakeClock, linearCorral, SequentialIdFactory } from '@corral/testkit';
+import { FakeClock, runRequest, SequentialIdFactory } from '@corral/testkit';
 import { describe, expect, it } from 'vitest';
 import { applyEvent, Coordinator, InMemoryRunStore } from '../src/index.ts';
 
@@ -21,12 +21,7 @@ describe('the advice contract', () => {
       ids: new SequentialIdFactory(),
       agents,
     });
-    const started = coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId: 'start',
-      mode: 'mock',
-      definition: linearCorral(['writer']),
-    });
+    const started = coordinator.startRun(runRequest({ commandId: 'start' }));
     if (!started.runId) throw new Error('the run did not start');
     return { coordinator, store, runId: started.runId };
   }

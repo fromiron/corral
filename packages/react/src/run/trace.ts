@@ -23,11 +23,10 @@ export interface TraceCall extends TraceSpan {
 
 export interface TraceStep extends TraceSpan {
   executionId: string;
-  nodeId: string;
+  purpose: import('@corral/contracts').ExecutionPurpose;
   taskId: string;
   label: string | null;
   attemptNo: number;
-  iterationId: string | null;
   depth: number;
   status: ExecutionStatus;
   finished: boolean;
@@ -209,11 +208,10 @@ export function runTrace(
       }
       steps.push({
         executionId: row.executionId,
-        nodeId: row.nodeId,
+        purpose: row.purpose,
         taskId: row.taskId,
         label: projection.tasks[row.taskId]?.label ?? null,
         attemptNo: row.attemptNo,
-        iterationId: row.iterationId,
         depth,
         status: row.status,
         finished: row.finished,
@@ -239,7 +237,8 @@ export function runTrace(
 }
 
 export interface AgentContext {
-  nodeId: string;
+  executionId: string;
+  purpose: import('@corral/contracts').ExecutionPurpose;
   tokens: number | null;
   measured: boolean;
   window: number | null;
@@ -257,19 +256,22 @@ export function contextByAgent(
   const rows = new Map<string, AgentContext>();
   for (const id of projection.executionOrder) {
     const execution = projection.executions[id];
-    if (!execution || rows.has(execution.nodeId)) continue;
-    rows.set(execution.nodeId, {
-      nodeId: execution.nodeId,
+    if (!execution) continue;
+    rows.set(id, {
+      executionId: id,
+      purpose: execution.purpose,
       tokens: null,
       measured: false,
-      window: projection.modelProfiles[execution.modelProfile]?.contextWindow ?? null,
+      window:
+        (execution.modelProfile
+          ? projection.modelProfiles[execution.modelProfile]?.contextWindow
+          : undefined) ?? null,
     });
   }
   for (const event of events) {
     if (event.type !== 'model.request_recorded') continue;
     const call = projection.modelCalls[event.payload.modelCallId];
-    const nodeId = call ? projection.executions[call.executionId]?.nodeId : undefined;
-    const row = nodeId ? rows.get(nodeId) : undefined;
+    const row = call ? rows.get(call.executionId) : undefined;
     if (!call || !row) continue;
     const usage = event.payload.contextUsage;
     const measured = usage?.completeness === 'complete' ? usage.usedTokens : undefined;

@@ -254,7 +254,7 @@ it('continues with the fixed conversation’s current model and gives new conver
   for (const [i, modelProfile] of ['model-a', 'model-b'].entries()) {
     const current = await s.ok('/sessions/' + fresh.sessionId);
     await s.ok('/sessions/' + fresh.sessionId, 'PATCH', {
-      auto: { modelProfile },
+      choice: { modelProfile },
       expectedRevision: current.revision,
     });
     const next = await s.ok('/schedules/' + fixed.id + '/run', 'POST', {
@@ -265,7 +265,7 @@ it('continues with the fixed conversation’s current model and gives new conver
     await s.finish(next.runId);
     actual.push(Object.keys(s.server.coordinator.getRunSnapshot(next.runId)!.models));
   }
-  expect({ initial: initial.auto?.modelProfile ?? null, actual }).toEqual({
+  expect({ initial: initial.choice?.modelProfile ?? null, actual }).toEqual({
     initial: 'simulated',
     actual: [['model-a'], ['model-b']],
   });
@@ -339,7 +339,7 @@ it('fires on the injected clock, runs an unreviewed setup in its copy and keeps 
   });
   await s.finish(first.runId);
   const origin = { occurrenceId: first.id, scheduleId: sc.id, dueAt };
-  const db = openDatabase(join(s.root, 'state', '.corral', 'corral.db'));
+  const db = openDatabase(join(s.root, 'state', '.corral-state', 'corral.db'));
   try {
     const [started] = new SqliteRunStore(db).readEvents(first.runId, 0, 1);
     expect(started).toMatchObject({
@@ -406,7 +406,7 @@ it('recovers the admitted Run and its original conversation once when the entry 
     ...base,
     destination: { kind: 'new', target: 'direct' },
   });
-  const db = openDatabase(join(s.root, 'state', '.corral', 'corral.db'));
+  const db = openDatabase(join(s.root, 'state', '.corral-state', 'corral.db'));
   const command = { expectedRevision: 1, commandId: 'interrupted_journal' };
   try {
     db.exec(`CREATE TRIGGER pause_schedule_journal BEFORE UPDATE OF entries_json ON work_sessions

@@ -24,7 +24,7 @@ import {
   VisualCompareBlock,
 } from '@corral/contracts';
 import { usageTotals } from '@corral/core';
-import { MIGRATIONS, openDatabase } from '@corral/storage-sqlite';
+import { openDatabase } from '@corral/storage-sqlite';
 import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { WorkspaceService } from '../src/files/service.ts';
@@ -100,7 +100,7 @@ async function setup(worktree = true, files: Record<string, string> = {}, shared
       },
     }),
   });
-  const db = openDatabase(join(workspace, '.corral', 'corral.db'));
+  const db = openDatabase(join(workspace, '.corral-state', 'corral.db'));
   cleanups.push(async () => {
     db.close();
     await server.close();
@@ -142,14 +142,13 @@ async function setup(worktree = true, files: Record<string, string> = {}, shared
   let serial = 0;
   const start = (action: typeof during = () => {}, forSession = sessionId) => {
     during = action;
-    return post(`${api}/runs/auto`, {
+    return post(`${api}/runs`, {
       schemaVersion: '0.1',
       commandId: `cmd_result_${++serial}`,
       sessionId: forSession,
       brief: `private request ${serial}`,
       choice: { modelProfile: 'model-a' },
       mode: 'mock',
-      team: 'none',
       permissionMode: 'auto',
     });
   };
@@ -337,7 +336,7 @@ function seedPair(s: Fixture, id: string, from: string, to: string) {
       'INSERT INTO proof_captures(session_id,scenario_id,scenario_revision,block_json) VALUES(?,?,1,?)',
     )
     .run(s.sessionId, 'page', JSON.stringify(block));
-  const dir = join(s.workspace, '.corral', 'proof-brief', 'images', hash(s.sessionId));
+  const dir = join(s.workspace, '.corral-state', 'proof-brief', 'images', hash(s.sessionId));
   mkdirSync(dir, { recursive: true });
   for (const img of [pair.base, pair.head]) {
     s.db
@@ -399,10 +398,8 @@ it('reads the selected finished Run, its own criteria and checks, and only saved
   assert(later.from && later.to);
   const firstSnapshot = s.server.coordinator.getRunSnapshot(first);
   assert(firstSnapshot);
-  expect(firstSnapshot.definition.input.criteria).toEqual(['First criterion']);
-  expect(s.server.coordinator.getRunSnapshot(second)?.definition.input.criteria).toEqual([
-    'Second criterion',
-  ]);
+  expect(firstSnapshot.input.criteria).toEqual(['First criterion']);
+  expect(s.server.coordinator.getRunSnapshot(second)?.input.criteria).toEqual(['Second criterion']);
   const version = firstSnapshot.criteriaVersionId;
   expect(scope.to).not.toBe(scope.from);
   expect(later.to).not.toBe(scope.to);
@@ -645,7 +642,6 @@ it('keeps finished review evidence in the result while the approved conversation
         state: 'pending',
       },
     ],
-    recipeStopReason: null,
     sessionReview: {
       check: { verificationId: 'failed_check', name: 'Unit', tree, state: 'failed' },
       integration: { integrationId: 'partial_apply', state: 'partial' },
@@ -661,26 +657,6 @@ it('keeps finished review evidence in the result while the approved conversation
   expect(s.db.prepare('SELECT needs FROM pull_request_watches WHERE session_id=?').get(id)).toEqual(
     { needs: 'remarks' },
   );
-});
-
-it('keeps a terminal recipe stop reason on its own finished Run after another Run starts', async () => {
-  const s = await setup(false);
-  const stopped = await s.finishRun();
-  s.db
-    .prepare(`UPDATE runs SET status='failed',
-    projection_json=json_set(projection_json,'$.status','failed','$.statusReason','review_recipe:attempt_limit')
-    WHERE id=?`)
-    .run(stopped);
-  expect.soft((await s.ws.inbox('default')).map((i) => i.kind)).toEqual([]);
-  expect
-    .soft(await (await s.bundle(stopped)).json())
-    .toMatchObject({ status: 'failed', recipeStopReason: 'attempt_limit' });
-  const next = await s.finishRun();
-  expect(await (await s.bundle(stopped)).json()).toMatchObject({
-    recipeStopReason: 'attempt_limit',
-    sessionReview: null,
-  });
-  expect(await (await s.bundle(next)).json()).toMatchObject({ recipeStopReason: null });
 });
 
 it('feeds both badges the union of project rows, including uncertain outcomes after the Run ended and no queued request', async () => {
@@ -726,9 +702,9 @@ it('feeds both badges the union of project rows, including uncertain outcomes af
   s.db.prepare('UPDATE work_sessions SET auto_start=0 WHERE id=?').run(sid);
   for (const status of ['paused', 'awaiting_user', 'pausing', 'failed']) {
     s.db
-      .prepare(`INSERT INTO runs (id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,project_id,session_id)
-      SELECT ?,corral_id,definition_hash,snapshot_json,?,0,projection_json,?,?,? FROM runs WHERE id=?`)
-      .run(status, status, at, project.project.projectId, sid, ended);
+      .prepare(`INSERT INTO runs (id,request_id,spec_hash,snapshot_json,status,last_seq,projection_json,started_at,project_id,session_id)
+      SELECT ?,?,spec_hash,snapshot_json,?,0,projection_json,?,?,? FROM runs WHERE id=?`)
+      .run(status, 'request_' + status, status, at, project.project.projectId, sid, ended);
   }
   s.db
     .prepare(`INSERT INTO review_decisions
@@ -1266,7 +1242,7 @@ it('returns a cancelled Run with its recorded change and never approves it by re
   const { runId } = await started.json();
   try {
     await atEdit.wait();
-    const cancel = await s.post(`${s.api}/runs/auto/cmd_result_1/cancel`, {
+    const cancel = await s.post(`${s.api}/runs/cmd_result_1/cancel`, {
       sessionId: s.sessionId,
       cancelCommandId: 'cancel_first',
     });
@@ -1447,14 +1423,13 @@ it('shows an unapplied dependency inherited from a parent with the parent Run in
   });
   expect(opened.status).toBe(201);
   const { sessionId } = await opened.json();
-  const child = await s.post(s.api + '/runs/auto', {
+  const child = await s.post(s.api + '/runs', {
     schemaVersion: '0.1',
     commandId: 'child_run',
     sessionId,
     brief: 'Read the inherited file',
     choice: { modelProfile: 'model-a' },
     mode: 'mock',
-    team: 'none',
     permissionMode: 'auto',
   });
   expect(child.status).toBe(201);
@@ -1975,9 +1950,6 @@ it.each(['consent', 'unknown_write'] as const)(
     s.db.exec(
       'DROP TRIGGER ' + (stop === 'consent' ? 'fixture_stop_before' : 'fixture_stop_after'),
     );
-    const schema = MIGRATIONS.findIndex((m) => m.name === '0074_run_results');
-    expect(schema).toBeGreaterThan(0);
-    s.db.pragma('user_version=' + schema);
     const call = await s.reopen();
     const res = await call('/integrations/' + cmd.operationId);
     expect(res.status).toBe(200);
@@ -2101,7 +2073,7 @@ it('captures the end while the writer still owns its copy before the next queued
       intent: 'queue',
       state: 'queued',
       text: 'Next',
-      start: { mode: 'mock', team: 'none', choice: { modelProfile: 'model-a' } },
+      start: { mode: 'mock', choice: { modelProfile: 'model-a' } },
     });
     assert(entry.ok);
     finish.open();
@@ -2241,7 +2213,7 @@ it('ties the verdict to both the visible candidate and its final criteria versio
       "UPDATE runs SET projection_json=json_set(projection_json,'$.output',json(?),'$.reviews',json(?)) WHERE id=?",
     )
     .run(
-      JSON.stringify({ nodeId: 'output', artifactVersionIds: ['candidate_a'] }),
+      JSON.stringify({ artifactVersionIds: ['candidate_a'] }),
       JSON.stringify({
         review_a: review('candidate_a', snapshot.criteriaVersionId, 'pass', 'review_a'),
         other_candidate: review(
@@ -2655,7 +2627,7 @@ it('reads prior pinned trees and unchanged named end files within one private re
   expect(stale).not.toHaveBeenCalled();
 });
 
-it('qualifies only the settled check of the admitted copy and attempt even when an isolated arm and a manual check have the same tree', async () => {
+it('qualifies only the settled check of the admitted copy and attempt even when another session and a manual check have the same tree', async () => {
   const s = await evidenceFixture();
   const run = await s.finishRun();
   const end = await s.evidence.readRunEndEvidence({ sessionId: s.sessionId, runId: run });
@@ -2663,12 +2635,11 @@ it('qualifies only the settled check of the admitted copy and attempt even when 
   const projection = s.server.coordinator.getSnapshot(run).projection;
   const exec = projection.executions[projection.executionOrder[0]!]!;
   const scope = { kind: 'session_paddock', sessionId: s.sessionId };
-  for (const kind of ['owned', 'arm', 'attempt', 'unsettled', 'generation', 'manual']) {
+  for (const kind of ['owned', 'session', 'attempt', 'unsettled', 'generation', 'manual']) {
     const id = 'check_' + kind,
       executionId = 'exec_' + kind,
       effectId = 'effect_' + kind;
-    const arm = { kind: 'run_arm_paddock', runId: run, splitActivationId: 'split_a', armIndex: 1 };
-    const workspace = kind === 'arm' ? arm : scope;
+    const workspace = kind === 'session' ? { ...scope, sessionId: 'another_session' } : scope;
     seedCheck(
       s,
       id,
@@ -3173,7 +3144,9 @@ it('accepts sign-in data only on the host and checks project, lease, selection, 
   expect((await s.ws.proofBrief(s.sessionId)).authProfiles ?? []).toEqual([]);
   expect(s.count('proof_captures')).toBe(0);
   expect(
-    readFileSync(join(s.workspace, '.corral', 'corral.db')).includes('synthetic-session-marker'),
+    readFileSync(join(s.workspace, '.corral-state', 'corral.db')).includes(
+      'synthetic-session-marker',
+    ),
   ).toBe(false);
 });
 
@@ -3209,7 +3182,7 @@ it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
         existsSync(
           join(
             s.workspace,
-            '.corral',
+            '.corral-state',
             'proof-brief',
             'images',
             hash(s.sessionId),

@@ -56,9 +56,7 @@ it('opens the simulation demo in this window, not a new one', async () => {
         intent="next"
         blocked={null}
         onChooseIntent={() => {}}
-        notReady={[]}
-        autoBlockedModel="model-a"
-        missingTeam={false}
+        blockedModel="model-a"
         refusal={null}
         onRetry={() => {}}
         missingChipCount={0}

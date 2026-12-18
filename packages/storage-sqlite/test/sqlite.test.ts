@@ -1,16 +1,16 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CorralDefinition, type CreateLibraryAgent } from '@corral/contracts';
+import { WorkRequest } from '@corral/contracts';
 import {
+  builtinPlaybooks,
   Coordinator,
-  definitionHash,
+  emptyProjection,
   InProcessTransport,
   type RunProjection,
   waitForProjection,
 } from '@corral/core';
 import {
-  describeAgentLibraryContract,
   describeCorralRepositoryContract,
   describeRunStoreContract,
   describeTransportContract,
@@ -18,17 +18,15 @@ import {
 import {
   FakeClock,
   Gate,
-  linearCorral,
+  runRequest,
+  runSnapshot,
   ScriptedAgentAdapter,
   SequentialIdFactory,
 } from '@corral/testkit';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
-import researchTeam from '../../../examples/research-team.corral.json' with { type: 'json' };
 import {
-  MIGRATIONS,
   openDatabase as openSqliteDatabase,
-  SqliteAgentLibrary,
   SqliteCorralRepository,
   SqliteRunStore,
 } from '../src/index.ts';
@@ -56,37 +54,14 @@ function repository(db: Database.Database, clock = new FakeClock()) {
   const ids = new SequentialIdFactory();
   return new SqliteCorralRepository(db, {
     clock,
-    newCorralId: () => ids.next('run').replace('run', 'corral'),
+    newProjectId: () => ids.next('run').replace('run', 'project'),
   });
 }
-
-function agentLibrary(db: Database.Database) {
-  const clock = new FakeClock();
-  let next = 0;
-  return {
-    projects: repository(db, clock),
-    agents: new SqliteAgentLibrary(db, { clock, newAgentId: () => `agent_${++next}` }),
-    clock,
-  };
-}
-
-const createAuthor: CreateLibraryAgent = {
-  operationId: 'create_once',
-  role: {
-    name: 'Author',
-    prompt: 'Write.',
-    modelProfile: 'model-a',
-    outputContract: 'draft',
-    allowedWorkTools: [],
-    allowedCollaborationTools: [],
-  },
-};
 
 describeRunStoreContract('sqlite', () => new SqliteRunStore(openDatabase(':memory:')), {
   recordsProject: true,
 });
 describeCorralRepositoryContract('sqlite', () => repository(openDatabase(':memory:')));
-describeAgentLibraryContract('sqlite', () => agentLibrary(openDatabase(':memory:')));
 describeTransportContract(
   'in-process over SQLite',
   (agents) =>
@@ -104,6 +79,22 @@ const settled = (p: RunProjection) =>
   ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(p.status);
 
 describe('SQLite database', () => {
+  it('refuses an unrelated SQLite file without changing its data or journal mode', () => {
+    const path = tempFile('foreign.db');
+    const unrelated = trackDatabase(new Database(path));
+    unrelated.exec(
+      'CREATE TABLE unrelated(id INTEGER PRIMARY KEY); INSERT INTO unrelated VALUES (42)',
+    );
+    const initial = unrelated.pragma('journal_mode', { simple: true });
+    unrelated.close();
+    expect(() => openDatabase(path)).toThrow(/unsupported|another/i);
+    const check = trackDatabase(new Database(path, { readonly: true }));
+    expect(check.pragma('journal_mode', { simple: true })).toBe(initial);
+    expect(check.prepare('SELECT id FROM unrelated').all()).toEqual([{ id: 42 }]);
+    expect(check.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all()).toEqual([
+      { name: 'unrelated' },
+    ]);
+  });
   it('replays the original session creation after restart without rewriting the session or reviving a deletion', async () => {
     const file = tempFile();
     const first = openDatabase(file);
@@ -135,137 +126,17 @@ describe('SQLite database', () => {
     expect(await reopened.createSession(input)).toMatchObject({ ok: false, error: 'not_found' });
     expect(await reopened.listSessions('default')).toHaveLength(0);
   });
-  it('opens a legacy Corral revision and keeps its stored bytes when the team is edited', async () => {
-    const db = openDatabase(':memory:');
-    const repo = repository(db);
-    const createId = 'corral_legacy';
-    const createRequest = {
-      createId,
-      definition: { ...CorralDefinition.parse(researchTeam), id: createId },
-      expectedDefinitionRevision: null,
-    };
-    const saved = await repo.save(createRequest);
-    if (!saved.ok) throw new Error(saved.message);
-    const { corralId, definition } = saved.record;
-    const legacy = {
-      ...definition,
-      limits: {
-        ...definition.limits,
-        maxModelCalls: 40,
-        maxOutputTokens: 64000,
-        maxOutputTokensPerCall: 4096,
-        modelTimeoutMs: 180000,
-        runDeadlineMs: 3600000,
-      },
-    };
-    const originalRow = {
-      definition_json: JSON.stringify(legacy),
-      definition_hash: definitionHash(legacy),
-    };
-    db.prepare(
-      `UPDATE definition_versions SET definition_json = ?, definition_hash = ?
-       WHERE corral_id = ? AND revision = 1`,
-    ).run(originalRow.definition_json, originalRow.definition_hash, corralId);
-
-    expect(await repo.get(corralId)).toEqual(saved.record);
-    expect(await repo.getRevision(corralId, 1)).toEqual(definition);
-    expect(await repo.save({ definition, expectedDefinitionRevision: 1 })).toMatchObject({
-      ok: true,
-      changed: { definition: false },
-    });
-
-    const edited = { ...definition, name: 'Updated team' };
-    expect(await repo.save({ definition: edited, expectedDefinitionRevision: 1 })).toMatchObject({
-      ok: true,
-      record: { definitionRevision: 2 },
-    });
-    expect(repo.getDefinition(corralId, 1)).toEqual(definition);
-    expect(repo.getDefinition(corralId, 2)).toEqual(edited);
-    expect(await repo.save(createRequest)).toMatchObject({
-      ok: true,
-      record: { definitionRevision: 2 },
-      changed: { definition: false },
-    });
-    expect(
-      db
-        .prepare(
-          'SELECT definition_json, definition_hash FROM definition_versions WHERE corral_id = ? AND revision = 1',
-        )
-        .get(corralId),
-    ).toEqual(originalRow);
-  });
-
-  it('reopens a project original and its original creation receipt after editing it', async () => {
+  it('keeps pending automatic titles across restart', async () => {
     const file = tempFile();
-    const options = { clock: new FakeClock(), newAgentId: () => 'agent_reopen' };
-    const db = openDatabase(file);
-    const library = new SqliteAgentLibrary(db, options);
-    const original = await library.create('default', createAuthor);
-    if (!original.ok) throw new Error(original.message);
-    const id = original.agent.agentId;
-    const edit = await library.update('default', id, {
-      role: { ...createAuthor.role, name: 'Editor' },
-      expectedRevision: 1,
-      archived: true,
-    });
-    if (!edit.ok) throw new Error(edit.message);
-    db.close();
-    const reopened = new SqliteAgentLibrary(openDatabase(file), options);
-    expect(await reopened.get('default', id)).toEqual(edit.agent);
-    expect(await reopened.create('default', createAuthor)).toEqual(original);
-    expect(await reopened.list('default')).toEqual([edit.agent]);
-  });
-
-  it('refuses invalid stored agent data without including its contents in errors', async () => {
-    const db = openDatabase(':memory:');
-    const { agents } = agentLibrary(db);
-    const original = await agents.create('default', createAuthor);
-    if (!original.ok) throw new Error(original.message);
-    db.exec(`UPDATE library_agents SET role_json = json_set(role_json, '$.unexpected', 1)`);
-    await expect(agents.get('default', original.agent.agentId)).rejects.toThrow(
-      /^Saved agent cannot be read\.$/,
-    );
-    await expect(agents.list('default')).rejects.toThrow(/^Saved agent cannot be read\.$/);
-    db.exec('UPDATE library_agents SET creation_role_json = role_json');
-    expect(await agents.create('default', createAuthor)).toMatchObject({
-      ok: false,
-      error: 'storage_unavailable',
-    });
-  });
-
-  it('migrates old session titles without guessing and keeps pending automatic titles across restart', async () => {
-    const file = tempFile();
-    const old = trackDatabase(new Database(file));
-    for (const migration of MIGRATIONS.slice(0, 27)) {
-      old.exec(migration.sql);
-      migration.data?.(old);
-    }
-    old.pragma('user_version = 27');
-    old
-      .prepare(`INSERT INTO work_sessions
-      (id, project_id, corral_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json)
-      VALUES ('session_legacy', 'default', NULL, 'New session', '', 0, 1, 'x', 'x', NULL, '[]')`)
-      .run();
-    old.close();
-    const upgraded = openDatabase(file);
-    const repo = repository(upgraded);
-    expect(await repo.getSession('session_legacy')).toMatchObject({
-      title: 'New session',
-      autoTitle: false,
-    });
-    await repo.addSessionEntry('session_legacy', {
-      intent: 'next',
-      text: 'Keep the legacy name',
-      state: 'started',
-    });
-    expect((await repo.getSession('session_legacy'))?.title).toBe('New session');
+    const original = openDatabase(file);
+    const repo = repository(original);
     const created = await repo.createSession({
       projectId: 'default',
       title: 'New session',
       autoTitle: true,
     });
     if (!created.ok) throw new Error(created.message);
-    upgraded.close();
+    original.close();
     const reopened = repository(openDatabase(file));
     expect((await reopened.getSession(created.session.sessionId))?.autoTitle).toBe(true);
     const named = await reopened.addSessionEntry(created.session.sessionId, {
@@ -276,147 +147,16 @@ describe('SQLite database', () => {
     expect(named.ok && named.session.title).toBe('A title after restart');
   });
 
-  it('a database from before session criteria gains them, reading every old session as none', async () => {
-    const file = tempFile();
-    const step = MIGRATIONS.findIndex((migration) => migration.name === '0040_session_criteria');
-    expect(step).toBeGreaterThan(0);
-    const old = trackDatabase(new Database(file));
-    for (const migration of MIGRATIONS.slice(0, step)) {
-      old.exec(migration.sql);
-      migration.data?.(old);
-    }
-    old.pragma(`user_version = ${step}`);
-    old
-      .prepare(`INSERT INTO work_sessions
-      (id, project_id, corral_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json)
-      VALUES ('session_before', 'default', NULL, 'Before', 'Old purpose', 0, 3, 'x', 'x', NULL, '[]')`)
-      .run();
-    old.close();
-    const upgraded = openDatabase(file);
-    expect(upgraded.pragma('user_version', { simple: true })).toBe(MIGRATIONS.length);
-    const repo = repository(upgraded);
-    expect(await repo.getSession('session_before')).toMatchObject({
-      title: 'Before',
-      reviewPrOrigin: null,
-      objective: 'Old purpose',
-      revision: 3,
-      criteria: [],
-    });
-    const saved = await repo.updateSession('session_before', {
-      criteria: ['Name the sources'],
-      expectedRevision: 3,
-    });
-    expect(saved.ok).toBe(true);
-    upgraded.close();
-    const reopened = repository(openDatabase(file));
-    expect((await reopened.getSession('session_before'))?.criteria).toEqual(['Name the sources']);
-  });
-
-  it('migrates a new file to the latest schema with durable settings', () => {
+  it('initializes a new file with durable settings', () => {
     const db = openDatabase(tempFile());
-    expect(db.pragma('user_version', { simple: true })).toBe(MIGRATIONS.length);
+    expect(db.pragma('user_version', { simple: true })).toBeGreaterThan(0);
     expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
     expect(db.pragma('journal_mode', { simple: true })).toBe('wal');
     expect(db.pragma('synchronous', { simple: true })).toBe(2);
     db.close();
   });
 
-  it('keeps unbound legacy PR body state separate from same-number repositories', async () => {
-    const file = tempFile();
-    const step = MIGRATIONS.findIndex((m) => m.name === '0104_conversation_completions') + 1;
-    const old = trackDatabase(new Database(file));
-    for (const migration of MIGRATIONS.slice(0, step)) {
-      old.exec(migration.sql);
-      migration.data?.(old);
-    }
-    old.pragma(`user_version = ${step}`);
-    const created = await repository(old).createSession({ projectId: 'default', title: 'Author' });
-    if (!created.ok) throw new Error(created.error);
-    const id = created.session.sessionId;
-    old
-      .prepare(
-        "INSERT INTO pull_request_body_writes(session_id,number,head_sha,state,updated_at) VALUES(?,1,'head','section_removed','now')",
-      )
-      .run(id);
-    old.close();
-    const upgraded = openDatabase(file);
-    expect(upgraded.prepare('SELECT * FROM pull_request_body_writes').get()).toMatchObject({
-      repository: '',
-      state: 'section_removed',
-    });
-    for (const repo of ['one/widgets', 'two/widgets'])
-      upgraded
-        .prepare(
-          "INSERT INTO pull_request_body_writes(session_id,repository,number,head_sha,state,updated_at) VALUES(?,?,1,'head','written','now')",
-        )
-        .run(id, repo);
-    expect(upgraded.prepare('SELECT * FROM pull_request_body_writes').all()).toHaveLength(3);
-    upgraded.close();
-  });
-
-  it('upgrades read boundaries across old syntheses, invalid reports and intermediate replies', async () => {
-    const file = tempFile();
-    const step = MIGRATIONS.findIndex((m) => m.name === '0104_conversation_completions');
-    expect(step).toBeGreaterThan(0);
-    const old = trackDatabase(new Database(file));
-    for (const migration of MIGRATIONS.slice(0, step)) {
-      old.exec(migration.sql);
-      migration.data?.(old);
-    }
-    old.pragma(`user_version = ${step}`);
-    const created = await repository(old).createSession({ projectId: 'default', title: 'Review' });
-    if (!created.ok) throw new Error(created.error);
-    const id = created.session.sessionId;
-    const at = '2026-01-02T00:00:00.000Z';
-    const stage = (root: string) => ({ kind: 'synthesis', basedOnRoundId: root });
-    old.prepare('UPDATE work_sessions SET meeting_json=? WHERE id=?').run(
-      JSON.stringify({
-        rounds: [
-          { ...stage('old'), answers: [{ runId: 'summary' }] },
-          { ...stage('verified'), completion: { runId: 'invalid', outcome: 'failed', at } },
-          { ...stage('pending'), completion: null },
-        ],
-      }),
-      id,
-    );
-    function finish(run: string, snapshot: unknown) {
-      old
-        .prepare(`INSERT INTO runs(id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,session_id)
-        VALUES (?,'team','hash',?,'succeeded',1,'{}',?,?)`)
-        .run(run, JSON.stringify(snapshot), at, id);
-      return old
-        .prepare(
-          `INSERT INTO run_events(run_id,seq,event_id,type,event_json) VALUES (?,1,?,'run.state_changed',?)`,
-        )
-        .run(run, 'event_' + run, JSON.stringify({ recordedAt: at, payload: { to: 'succeeded' } }))
-        .lastInsertRowid;
-    }
-    const reply = (run: string, messageRoundId: string) =>
-      finish(run, { meeting: { blind: true, messageRoundId } });
-    finish('blind', { meeting: { blind: true } });
-    finish('side', { aside: true });
-    reply('analysis', 'old');
-    reply('summary', 'old');
-    const confirmed = reply('invalid', 'verified');
-    const intermediate = reply('draft', 'pending');
-    old
-      .prepare('INSERT INTO session_visits(session_id,opened_at,through_event) VALUES(?,?,?)')
-      .run(id, at, intermediate);
-    old.close();
-    const db = openDatabase(file);
-    expect(
-      db.prepare('SELECT run_id,outcome FROM conversation_completions ORDER BY position').all(),
-    ).toEqual([
-      { run_id: 'blind', outcome: 'succeeded' },
-      { run_id: 'summary', outcome: 'succeeded' },
-      { run_id: 'invalid', outcome: 'failed' },
-    ]);
-    expect(
-      db.prepare('SELECT through_event FROM session_visits WHERE session_id=?').pluck().get(id),
-    ).toBe(confirmed);
-  });
-
-  it('reapplies the conversation goal step with a saved goal and its round history', async () => {
+  it('reopens a saved conversation goal with its round history', async () => {
     const file = tempFile();
     const db = openDatabase(file);
     const created = await repository(db).createSession({ projectId: 'default', title: 'Goal' });
@@ -430,12 +170,8 @@ describe('SQLite database', () => {
       'goal',
       record,
     );
-    const step = MIGRATIONS.findIndex((m) => m.name === '0077_conversation_goals');
-    expect(step).toBeGreaterThan(0);
-    db.pragma(`user_version = ${step}`);
     db.close();
     const reopened = openDatabase(file);
-    expect(reopened.pragma('user_version', { simple: true })).toBe(MIGRATIONS.length);
     expect(
       reopened
         .prepare('SELECT record FROM conversation_goals WHERE session_id=?')
@@ -444,7 +180,7 @@ describe('SQLite database', () => {
     ).toBe(record);
   });
 
-  it('reapplies project lifecycle storage without changing a saved pin or a removal receipt', async () => {
+  it('keeps a saved pin and project removal receipt through restart', async () => {
     const path = tempFile(),
       db = openDatabase(path);
     const project = await repository(db).createProject({ name: 'pinned project' });
@@ -461,9 +197,6 @@ describe('SQLite database', () => {
       '{"type":"project.deleted"}',
       'at',
     );
-    const index = MIGRATIONS.findIndex((m) => m.name.endsWith('_project_lifecycle'));
-    expect(index).toBeGreaterThan(0);
-    db.pragma(`user_version=${index}`);
     db.close();
     const reopened = openDatabase(path);
     expect(
@@ -476,20 +209,14 @@ describe('SQLite database', () => {
     ]);
   });
 
-  it('reopens an existing file without migrating again', () => {
+  it('refuses an unsupported version for writing and read-only history', async () => {
+    const { openReadOnlyDatabase } = await import('../src/database.ts');
     const file = tempFile();
-    openDatabase(file).close();
     const db = openDatabase(file);
-    expect(db.pragma('user_version', { simple: true })).toBe(MIGRATIONS.length);
+    db.pragma('user_version = 999');
     db.close();
-  });
-
-  it('refuses a database written by a newer Corral instead of guessing', () => {
-    const file = tempFile();
-    const raw = trackDatabase(new Database(file));
-    raw.pragma(`user_version = ${MIGRATIONS.length + 1}`);
-    raw.close();
-    expect(() => openDatabase(file)).toThrow(/newer/);
+    expect(() => openDatabase(file)).toThrow(/unsupported/i);
+    expect(() => openReadOnlyDatabase(file)).toThrow(/unsupported/i);
   });
 
   it('rejects edits to committed events and artifact bodies at the database level', () => {
@@ -512,51 +239,8 @@ function describeOnce(store: SqliteRunStore) {
     agents: new ScriptedAgentAdapter({ turns: 1 }),
     store,
   });
-  coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'cmd_once',
-    definition: linearCorral(['writer']),
-    mode: 'mock',
-  });
+  coordinator.startRun(runRequest({ commandId: 'cmd_once' }));
 }
-
-describe('SQLite Corral repository', () => {
-  it('keeps every saved definition revision for runs to start from', async () => {
-    const repo = repository(openDatabase(':memory:'));
-    const created = await repo.save({
-      definition: CorralDefinition.parse(researchTeam),
-      expectedDefinitionRevision: null,
-    });
-    if (!created.ok) throw new Error(created.message);
-    const id = created.record.corralId;
-    const edited = JSON.parse(JSON.stringify(created.record.definition)) as CorralDefinition;
-    const role = edited.roles[0];
-    if (role) role.prompt = 'Changed.';
-    const saved = await repo.save({
-      definition: edited,
-      expectedDefinitionRevision: 1,
-    });
-    expect(saved.ok && saved.record.definitionRevision).toBe(2);
-
-    expect(repo.getDefinition(id, 1)?.roles[0]?.prompt).toBe(
-      created.record.definition.roles[0]?.prompt,
-    );
-    expect(repo.getDefinition(id, 2)?.roles[0]?.prompt).toBe('Changed.');
-    expect(repo.getDefinition(id, 3)).toBeNull();
-  });
-
-  it('refuses a stored row it cannot read instead of guessing', async () => {
-    const db = openDatabase(':memory:');
-    const repo = repository(db);
-    const created = await repo.save({
-      definition: CorralDefinition.parse(researchTeam),
-      expectedDefinitionRevision: null,
-    });
-    if (!created.ok) throw new Error(created.message);
-    db.prepare('UPDATE definition_versions SET definition_json = \'{"broken":\'').run();
-    await expect(repo.get(created.record.corralId)).rejects.toThrow(/cannot be read/);
-  });
-});
 
 describe('SQLite session titles', () => {
   it('lists the titles to pin without reading any conversation entries', async () => {
@@ -588,22 +272,10 @@ describe('Coordinator over a SQLite file', () => {
       sessionId: 'backend_a',
     });
     const transportA = new InProcessTransport(first);
-    const { runId } = await transportA.startRun({
-      schemaVersion: '0.1',
-      commandId: 'cmd_start',
-      definition: linearCorral(['writer']),
-      mode: 'mock',
-    });
+    const { runId } = await transportA.startRun(runRequest());
     await waitForProjection(transportA, runId ?? '', (p) =>
       Object.values(p.effects).some((e) => e.kind === 'model_request'),
     );
-    const cached = new SqliteRunStore(dbA).getRun(runId ?? '')?.projection;
-    if (!cached) throw new Error('expected running projection');
-    const oldProjection: Partial<RunProjection> = { ...cached };
-    delete oldProjection.usage;
-    dbA
-      .prepare('UPDATE runs SET projection_json = ? WHERE id = ?')
-      .run(JSON.stringify(oldProjection), runId);
     // The process dies: its connection is gone; the late reply cannot record anything.
     dbA.close();
     gate.open();
@@ -629,39 +301,6 @@ describe('Coordinator over a SQLite file', () => {
     expect(first.admitting).toBe(false);
   });
 
-  it('rebuilds a P5 cached projection from events without changing persisted history', async () => {
-    const file = tempFile();
-    const db = openDatabase(file);
-    const store = new SqliteRunStore(db);
-    const transport = new InProcessTransport(
-      new Coordinator({
-        clock: new FakeClock(),
-        ids: new SequentialIdFactory(),
-        agents: new ScriptedAgentAdapter({ turns: 1 }),
-        store,
-      }),
-    );
-    const { runId } = await transport.startRun({
-      schemaVersion: '0.1',
-      commandId: 'cmd_legacy',
-      definition: linearCorral(['writer']),
-      mode: 'mock',
-    });
-    if (!runId) throw new Error('expected run');
-    const done = await waitForProjection(transport, runId, settled);
-    const legacy: Partial<RunProjection> = { ...done };
-    delete legacy.usage;
-    const cached = JSON.stringify(legacy);
-    db.prepare('UPDATE runs SET projection_json = ? WHERE id = ?').run(cached, runId);
-    const events = store.readEvents(runId, 0);
-    expect(store.getRun(runId)?.projection).toEqual(done);
-    expect(db.prepare('SELECT projection_json FROM runs WHERE id = ?').get(runId)).toEqual({
-      projection_json: cached,
-    });
-    expect(store.readEvents(runId, 0)).toEqual(events);
-    db.close();
-  });
-
   it('reads a finished run from a new process without any agent', async () => {
     const file = tempFile();
     const dbA = openDatabase(file);
@@ -673,12 +312,7 @@ describe('Coordinator over a SQLite file', () => {
         store: new SqliteRunStore(dbA),
       }),
     );
-    const { runId } = await transportA.startRun({
-      schemaVersion: '0.1',
-      commandId: 'cmd_start',
-      definition: linearCorral(['research', 'writer']),
-      mode: 'mock',
-    });
+    const { runId } = await transportA.startRun(runRequest());
     await waitForProjection(transportA, runId ?? '', settled);
     const { projection: done } = await transportA.getSnapshot(runId ?? '');
     dbA.close();
@@ -693,13 +327,13 @@ describe('Coordinator over a SQLite file', () => {
     });
     expect(reader.getSnapshot(runId ?? '').projection).toEqual(done);
     const output = done.output?.artifactVersionIds[0] ?? '';
-    expect(reader.getArtifactText(runId ?? '', output)).toContain('writer (writer) turn 1');
+    expect(reader.getArtifactText(runId ?? '', output)).toContain('Assistant (main) turn 1');
     expect(reader.listRuns().map((r) => [r.runId, r.status])).toEqual([[runId, 'succeeded']]);
   });
 });
 
 describe('read-only history', () => {
-  it('opens records without migration or modifying a running run', async () => {
+  it('opens records without modifying a running run', async () => {
     const { openReadOnlyDatabase } = await import('../src/database.ts');
     const file = tempFile();
     const writable = openDatabase(file);
@@ -715,161 +349,101 @@ describe('read-only history', () => {
 });
 
 describe('projects in SQLite', () => {
-  // One agent: runs end on their own, with no person to approve anything.
-  async function runOf(db: Database.Database, corralId: string, commandId: string) {
+  it('persists a request with its project and a private Playbook snapshot across rounds', async () => {
+    const file = tempFile();
+    const db = openDatabase(file);
     const repo = repository(db);
-    const transport = new InProcessTransport(
-      new Coordinator({
-        clock: new FakeClock(),
-        ids: new SequentialIdFactory(commandId),
-        agents: new ScriptedAgentAdapter({ turns: 1 }),
-        store: new SqliteRunStore(db),
-        corrals: repo,
-      }),
-    );
-    const { runId } = await transport.startRun({
-      schemaVersion: '0.1',
-      commandId,
-      corralId,
-      definitionRevision: 1,
-      mode: 'mock',
-    });
-    if (!runId) throw new Error('run refused');
-    await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
-    return runId;
-  }
-
-  it('keeps a pre-library team readable and runnable with an empty agent library', async () => {
-    const path = tempFile();
-    const old = trackDatabase(new Database(path));
-    const step = MIGRATIONS.findIndex(({ name }) => name === '0047_agent_library');
-    expect(step).toBeGreaterThan(0);
-    for (const migration of MIGRATIONS.slice(0, step)) {
-      old.exec(migration.sql);
-      migration.data?.(old);
-    }
-    old.pragma(`user_version = ${step}`);
-    const definition = linearCorral(['writer']);
-    const createdAt = new FakeClock().nowIso();
-    old
-      .prepare(`INSERT INTO corrals (id, project_id, name, definition_revision, updated_at)
-      VALUES (?, 'default', ?, 1, ?)`)
-      .run(definition.id, definition.name, createdAt);
-    old
-      .prepare(`INSERT INTO definition_versions
-      (corral_id, revision, definition_hash, definition_json, created_at) VALUES (?, 1, ?, ?, ?)`)
-      .run(definition.id, definitionHash(definition), JSON.stringify(definition), createdAt);
-    old.close();
-
-    const upgraded = openDatabase(path);
-    const { projects, agents } = agentLibrary(upgraded);
-    expect(await agents.list('default')).toEqual([]);
-    expect((await projects.get(definition.id))?.definition).toEqual(definition);
-    await runOf(upgraded, definition.id, 'cmd_migrated_team');
-  });
-
-  it('records the project a run started in; a moved Corral leaves old runs where they were', async () => {
-    const db = openDatabase(':memory:');
-    const repo = repository(db);
-    const project = await repo.createProject({ name: 'Research' });
-    if (!project.ok) throw new Error(project.message);
-    const created = await repo.save({
-      definition: linearCorral(['writer']),
-      expectedDefinitionRevision: null,
-      projectId: project.project.projectId,
-    });
-    if (!created.ok) throw new Error(created.message);
-    const first = await runOf(db, created.record.corralId, 'cmd_a');
-    await repo.moveCorral(created.record.corralId, 'default');
-    const second = await runOf(db, created.record.corralId, 'cmd_b');
     const store = new SqliteRunStore(db);
-    const projectOf = (runId: string) => store.listRuns().find((r) => r.runId === runId)?.projectId;
-    expect(projectOf(first)).toBe(project.project.projectId);
-    expect(projectOf(second)).toBe('default');
-  });
-
-  it('an older file gains the default project; runs and events keep their ids', async () => {
-    // A finished run and a saved Corral, copied into a file at schema 2 (before projects).
-    const source = openDatabase(':memory:');
-    const repo = repository(source);
-    const created = await repo.save({
-      definition: linearCorral(['writer']),
-      expectedDefinitionRevision: null,
+    const project = await repo.createProject({ name: 'Team workspace' });
+    if (!project.ok) throw new Error(project.message);
+    const { projectId } = project.project;
+    const session = await repo.createSession({ projectId, title: 'Revisit' });
+    if (!session.ok) throw new Error(session.message);
+    const { sessionId } = session.session;
+    const [playbook] = builtinPlaybooks();
+    if (!playbook) throw new Error('No builtin Playbook');
+    const { scope, id, hash } = playbook;
+    const ref = { scope, id, hash };
+    const { commandId, options, input } = runRequest();
+    const request = WorkRequest.parse({
+      requestId: 'request_one',
+      sessionId,
+      commandId,
+      input,
+      options: { ...options, playbook: { kind: 'saved', ref } },
+      playbook,
+      revision: 1,
+      round: 1,
+      runIds: ['run_a'],
+      currentRunId: 'run_a',
+      phase: 'working',
+      paused: false,
+      maxContinuations: 1,
+      remainingContinuations: 1,
     });
-    if (!created.ok) throw new Error(created.message);
-    const runId = await runOf(source, created.record.corralId, 'cmd_old');
-    const path = tempFile();
-    const old = trackDatabase(new Database(path));
-    old.exec((MIGRATIONS[0] as { sql: string }).sql);
-    old.exec((MIGRATIONS[1] as { sql: string }).sql);
-    old.pragma('user_version = 2');
-    old.close();
-    source.exec(`ATTACH DATABASE '${path}' AS old`);
-    const copy = (table: string, columns: string) =>
-      source.exec(`INSERT INTO old.${table} (${columns}) SELECT ${columns} FROM main.${table}`);
-    // Files of that age kept node positions too; the current schema drops them.
-    source.exec(`INSERT INTO old.corrals (id, name, definition_revision, layout_revision, updated_at)
-      SELECT id, name, definition_revision, 1, updated_at FROM main.corrals`);
-    copy(
-      'definition_versions',
-      'corral_id, revision, definition_hash, definition_json, created_at',
-    );
-    source.exec(`INSERT INTO old.layouts (corral_id, layout_revision, definition_revision, layout_json)
-      SELECT id, 1, definition_revision, '{}' FROM main.corrals`);
-    copy(
-      'runs',
-      'id, corral_id, definition_hash, snapshot_json, status, last_seq, projection_json, started_at',
-    );
-    copy('run_events', 'run_id, seq, event_id, type, event_json');
-    copy('artifact_texts', 'run_id, artifact_version_id, text_body');
-    const eventIds = (db: Database.Database, schema = 'main') =>
-      (
-        db.prepare(`SELECT event_id FROM ${schema}.run_events ORDER BY seq`).all() as {
-          event_id: string;
-        }[]
-      ).map((row) => row.event_id);
-    const before = eventIds(source, 'old');
-    source.exec('DETACH DATABASE old');
-
-    const migrated = openDatabase(path);
-    expect(migrated.pragma('user_version', { simple: true })).toBe(MIGRATIONS.length);
-    const reopened = repository(migrated);
-    expect((await reopened.listProjects()).map((p) => p.projectId)).toEqual(['default']);
-    expect((await reopened.list()).map((c) => [c.corralId, c.projectId])).toEqual([
-      [created.record.corralId, 'default'],
+    const insert = (record: WorkRequest) => {
+      const { currentRunId: runId, requestId, round } = record;
+      store.putWorkRequest(record);
+      store.insertRun({
+        runId,
+        sessionId,
+        projection: emptyProjection(runId),
+        snapshot: runSnapshot({ requestId, round, playbook }),
+      });
+    };
+    store.transaction(() => insert(request));
+    const next = WorkRequest.parse({
+      ...request,
+      revision: 2,
+      round: 2,
+      remainingContinuations: 0,
+      currentRunId: 'run_b',
+      runIds: ['run_a', 'run_b'],
+    });
+    expect(() =>
+      store.transaction(() => {
+        insert(next);
+        throw new Error('rollback');
+      }),
+    ).toThrow('rollback');
+    expect(store.getWorkRequest(request.requestId)).toEqual(request);
+    expect(store.getRun('run_b')).toBeNull();
+    store.transaction(() => insert(next));
+    db.close();
+    const reopened = new SqliteRunStore(openDatabase(file));
+    expect(reopened.listWorkRequests()).toEqual([next]);
+    expect(reopened.getRun('run_a')?.snapshot.playbook).toEqual(playbook);
+    const summaries = reopened.listRuns();
+    expect(
+      summaries.map(({ projectId, sessionId, playbook, round, requestId, runId }) => ({
+        projectId,
+        sessionId,
+        playbook,
+        round,
+        requestId,
+        runId,
+      })),
+    ).toEqual([
+      {
+        projectId,
+        sessionId,
+        playbook: ref,
+        requestId: request.requestId,
+        round: 2,
+        runId: 'run_b',
+      },
+      {
+        projectId,
+        sessionId,
+        playbook: ref,
+        requestId: request.requestId,
+        round: 1,
+        runId: 'run_a',
+      },
     ]);
-    const runs = new SqliteRunStore(migrated).listRuns();
-    expect(runs.map((r) => [r.runId, r.projectId])).toEqual([[runId, 'default']]);
-    expect(eventIds(migrated)).toEqual(before);
-    expect(before.length).toBeGreaterThan(0);
   });
 
-  it('a session saved before auto mode opens as auto with no model chosen', async () => {
-    const path = tempFile();
-    const old = trackDatabase(new Database(path));
-    const before = MIGRATIONS.findIndex((migration) => migration.name === '0013_session_auto');
-    expect(before).toBe(12);
-    for (const migration of MIGRATIONS.slice(0, before))
-      old.exec((migration as { sql: string }).sql);
-    old.pragma(`user_version = ${before}`);
-    old
-      .prepare(
-        `INSERT INTO work_sessions (id, project_id, corral_id, title, objective, pinned, revision,
-           created_at, updated_at, archived_at, entries_json)
-         VALUES ('session_old', 'default', NULL, 'Old', '', 0, 3, '2026-10-01T00:00:00.000Z',
-           '2026-10-01T00:00:00.000Z', NULL, '[]')`,
-      )
-      .run();
-    old.close();
-    const repo = repository(openDatabase(path));
-    expect(await repo.getSession('session_old')).toMatchObject({
-      corralId: null,
-      auto: null,
-      revision: 3,
-    });
-  });
-
-  it('puts runs of inline definitions in the default project', async () => {
+  it('puts runs without sessions in the default project', async () => {
     const db = openDatabase(':memory:');
     const transport = new InProcessTransport(
       new Coordinator({
@@ -879,12 +453,7 @@ describe('projects in SQLite', () => {
         store: new SqliteRunStore(db),
       }),
     );
-    const { runId } = await transport.startRun({
-      schemaVersion: '0.1',
-      commandId: 'cmd_inline',
-      definition: linearCorral(['writer']),
-      mode: 'mock',
-    });
+    const { runId } = await transport.startRun(runRequest({ commandId: 'cmd_inline' }));
     await waitForProjection(transport, runId ?? '', (p) => p.status === 'succeeded');
     expect(new SqliteRunStore(db).listRuns()[0]?.projectId).toBe('default');
   });
@@ -905,12 +474,7 @@ it('preserves the private incomplete prefix across a process restart without cre
       },
     },
   });
-  const { runId } = writer.startRun({
-    schemaVersion: '0.1',
-    commandId: 'prefix-start',
-    mode: 'mock',
-    definition: linearCorral(['writer']),
-  });
+  const { runId } = writer.startRun(runRequest({ commandId: 'prefix-start' }));
   if (!runId) throw new Error('missing run');
   for (let i = 0; i < 100; i++) await Promise.resolve();
   const permit = await host.prepareModelRequest();
@@ -940,32 +504,4 @@ it('preserves the private incomplete prefix across a process restart without cre
   expect(snapshot.projection.output).toBeNull();
   expect(snapshot.projection.modelCalls[permit.modelCallId]?.responseRef).toBeNull();
   expect(Object.values(snapshot.projection.artifacts)).toHaveLength(0);
-});
-
-it('hydrates missing permissionMode from the immutable run snapshot for pre-existing cached projections', () => {
-  const db = openDatabase(':memory:');
-  const store = new SqliteRunStore(db);
-  const coordinator = new Coordinator({
-    clock: new FakeClock(),
-    ids: new SequentialIdFactory('perm-hydrate'),
-    store,
-    agents: new ScriptedAgentAdapter({ turns: 1 }),
-  });
-  const { runId } = coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'perm-start',
-    mode: 'mock',
-    permissionMode: 'auto',
-    definition: linearCorral(['writer']),
-  });
-  if (!runId) throw new Error('missing run');
-  // Simulate a cached projection persisted before permissionMode was stored on RunProjection.
-  const cached = store.getRun(runId)!;
-  const legacyProjection = { ...cached.projection };
-  delete legacyProjection.permissionMode;
-  db.prepare('UPDATE runs SET projection_json=? WHERE id=?').run(
-    JSON.stringify(legacyProjection),
-    runId,
-  );
-  expect(store.getRun(runId)?.projection.permissionMode).toBe('auto');
 });

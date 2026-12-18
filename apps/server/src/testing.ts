@@ -58,7 +58,7 @@ export function fakeOpenAI(
     agentNames: [] as (string | undefined)[],
     refreshes: 0,
     tokens: [] as (string | undefined)[],
-    /** Requests the host made itself (team drafts), not a worker. */
+    /** Requests the host made itself (drafts), not a worker. */
     hostRequests: [] as { model: string; maxTokens: number | undefined; text: string }[],
   };
   const oauth: OAuthAuth = {
@@ -283,22 +283,15 @@ export function fakeOpenAI(
       }),
   };
 
-  /** Scripts one live step: write `text`, submit it, finish. */
   const answerWith = (
     text: string,
     options: {
       checkId?: string;
       lspQuery?: LspQuery;
       mcpCall?: { name: string; args: JsonObject };
-      /**
-       * A plain answer to a host request first. Session chat sends no auto choice,
-       * so a session test must not script one.
-       */
-      hostReply?: string;
     } = {},
   ) => {
     faux.setResponses([
-      ...(options.hostReply !== undefined ? [fauxAssistantMessage(options.hostReply)] : []),
       ...(options.mcpCall
         ? [
             fauxAssistantMessage([fauxToolCall(options.mcpCall.name, options.mcpCall.args)], {
@@ -320,44 +313,11 @@ export function fakeOpenAI(
             }),
           ]
         : []),
-      // a final-reply role (a session's conversation lead) is offered no
-      // write_artifact; it answers in plain text, and the publishing steps are dropped.
-      (context) => {
-        // Tool declarations travel in the transcript's system messages.
-        if (JSON.stringify(context.messages).includes('"name":"write_artifact"'))
-          return fauxAssistantMessage([fauxToolCall('write_artifact', { text })], {
-            stopReason: 'toolUse',
-          });
-        faux.setResponses([]);
-        return fauxAssistantMessage(text);
-      },
-      (context) => {
-        const result = context.messages.findLast(
-          (message) => message.role === 'toolResult' && message.toolName === 'write_artifact',
-        );
-        const content =
-          result?.role === 'toolResult' && !result.isError
-            ? result.content.find((part) => part.type === 'text')
-            : undefined;
-        const payload: unknown = content ? JSON.parse(content.text) : null;
-        if (
-          !payload ||
-          typeof payload !== 'object' ||
-          !('artifactVersionId' in payload) ||
-          typeof payload.artifactVersionId !== 'string' ||
-          !payload.artifactVersionId
-        )
-          throw new Error('Fake answer requires a successful write_artifact result');
-        return fauxAssistantMessage(
-          [fauxToolCall('submit_result', { artifactVersionIds: [payload.artifactVersionId] })],
-          { stopReason: 'toolUse' },
-        );
-      },
-      fauxAssistantMessage('Done.'),
+      fauxAssistantMessage(text),
     ]);
   };
 
-  /** Scripts one plain text answer (for a host request such as a team draft). */
+  /** Scripts one plain text answer (for a host request such as a draft). */
   const replyText = (text: string) => faux.setResponses([fauxAssistantMessage(text)]);
 
   return {

@@ -2,9 +2,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
-import type { AgentAdapter, CorralDefinition } from '@corral/contracts';
+import type { AgentAdapter } from '@corral/contracts';
+import { buildRunRequest } from '@corral/core';
 import { openDatabase } from '@corral/storage-sqlite';
-import { FakeClock, Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import { FakeClock, Gate, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
 
@@ -13,35 +14,6 @@ const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const close of cleanups.splice(0)) await close();
 });
-
-function advised(): CorralDefinition {
-  const definition = linearCorral(['writer']);
-  definition.roles.push({
-    id: 'advisor_role',
-    name: 'Reviewer of claims',
-    prompt: 'Watch the writer.',
-    modelProfile: 'model-a',
-    allowedWorkTools: [],
-    allowedCollaborationTools: [],
-    outputContract: 'notes',
-  });
-  definition.nodes.push({
-    id: 'advisor',
-    type: 'agent',
-    label: 'advisor',
-    roleId: 'advisor_role',
-    invocation: 'observer',
-    outputName: 'notes',
-    review: { interval: 3, maxRequestsPerReview: 8 },
-  } as CorralDefinition['nodes'][number]);
-  definition.capabilityLinks.push({
-    id: 'watch_writer',
-    kind: 'advise',
-    sourceNodeId: 'advisor',
-    targetNodeId: 'writer',
-  });
-  return definition;
-}
 
 it('a run names its linked folder to its reviews, and kept advice remains readable in the result without an inbox item', async () => {
   const root = mkdtempSync(join(tmpdir(), 'corral-advisor-wiring-'));
@@ -102,14 +74,21 @@ it('a run names its linked folder to its reviews, and kept advice remains readab
   });
   if (!created.ok) throw new Error('no session');
   const sessionId = created.session.sessionId;
-  const started = server.coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'cmd_start',
-    mode: 'mock',
-    sessionId,
-    definition: advised(),
-  });
-  const runId = started.runId ?? '';
+  const started = server.coordinator.startRun(
+    buildRunRequest(
+      {
+        schemaVersion: '0.1',
+        commandId: 'cmd_start',
+        mode: 'mock',
+        sessionId,
+        choice: { modelProfile: 'model-a' },
+        brief: 'Check the figure.',
+      },
+      { advisor: { modelProfile: 'model-a' } },
+    ),
+  );
+  expect(started.receipt.error).toBeUndefined();
+  const runId = started.runId!;
   await reviewing.wait();
   // While the run works in the linked folder, that folder is the run's work folder.
   const roots = (
@@ -121,7 +100,7 @@ it('a run names its linked folder to its reviews, and kept advice remains readab
     expect(server.coordinator.getSnapshot(runId).projection.status).toBe('succeeded'),
   );
   const execution = Object.values(server.coordinator.getSnapshot(runId).projection.executions).find(
-    (e) => e.nodeId === 'writer',
+    (e) => e.purpose === 'main',
   );
   if (!execution || !workspaces.runResultBundle) throw new Error('missing result reader or writer');
   const executionId = execution.executionId;
@@ -133,7 +112,7 @@ it('a run names its linked folder to its reviews, and kept advice remains readab
     note: 'The figure has no source.\nCheck page 4.',
     delivery: 'preserve',
   };
-  const db = openDatabase(join(root, 'workspace', '.corral', 'corral.db'));
+  const db = openDatabase(join(root, 'workspace', '.corral-state', 'corral.db'));
   try {
     db.prepare(`INSERT INTO review_decisions
       (id,session_id,from_tree,to_tree,decision,note,created_at) VALUES ('approval',?,'base','end','approved','',?)`).run(

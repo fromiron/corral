@@ -70,7 +70,7 @@ import {
 } from './ported/dsh/context.ts';
 import { presentQuestionIds } from './present-questions.ts';
 import {
-  PROTOCOL_VERSION,
+  SDK_PROTOCOL_VERSION,
   SdkHostFrame,
   type SdkStartFrame,
   unavailableMcpProposal,
@@ -110,7 +110,6 @@ import {
   parametersOf,
   parentQuestionsText,
   promptSections,
-  replyCompletesAssignment,
   sdkDirectiveText,
   sessionAssignment,
   settledFailure,
@@ -217,7 +216,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
       for (const [requestId, resolveReply] of waiting)
         resolveReply({
           type: 'refused',
-          protocolVersion: PROTOCOL_VERSION,
+          protocolVersion: SDK_PROTOCOL_VERSION,
           executionId,
           requestId,
           reason: 'cancelled',
@@ -254,10 +253,10 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
       waiting.delete(frame.requestId);
     }
   });
-  port.send({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+  port.send({ type: 'ready', protocolVersion: SDK_PROTOCOL_VERSION });
 
   async function execute(start: SdkStartFrame) {
-    const head = { protocolVersion: PROTOCOL_VERSION, executionId: start.executionId };
+    const head = { protocolVersion: SDK_PROTOCOL_VERSION, executionId: start.executionId };
     const send = (frame: Record<string, unknown>) => port.send({ ...frame, ...head });
     const call = (frame: Record<string, unknown>): Promise<Reply> => {
       if (cancelled) return Promise.reject(new Error('cancelled'));
@@ -763,17 +762,19 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
               out.push(proxyEvent(event));
             }
             const answer = await stream.result();
-            const finalReply = start.role.answer === 'final_reply';
-            finalReplyModelCallId =
-              finalReply &&
-              answer.stopReason === 'stop' &&
-              !answer.content.some((part) => part.type === 'toolCall')
-                ? textOf(answer).trim()
-                  ? modelCallId
-                  : claimReplyModelCallId
-                : undefined;
-            claimReplyModelCallId =
-              finalReply && isClaimReportReply(answer) ? modelCallId : undefined;
+            if (
+              start.assignment.kind !== 'question' &&
+              (requestPurpose === 'turn' || requestPurpose === 'retry')
+            ) {
+              finalReplyModelCallId =
+                answer.stopReason === 'stop' &&
+                !answer.content.some((part) => part.type === 'toolCall')
+                  ? textOf(answer).trim()
+                    ? modelCallId
+                    : claimReplyModelCallId
+                  : undefined;
+              claimReplyModelCallId = isClaimReportReply(answer) ? modelCallId : undefined;
+            }
             if (!observed) {
               text.end(!unfinished(answer));
               report(answer);
@@ -1045,8 +1046,9 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
               );
             // Only the Coordinator's successful tool reply establishes completion.
             if (
-              name === 'submit_result' ||
-              (name === 'reply' && replyCompletesAssignment(start.assignment, reply.result ?? {}))
+              name === 'reply' &&
+              start.assignment.kind === 'question' &&
+              reply.result?.terminal === true
             )
               completionAccepted = true;
             sessionHistory.observeResult(name, reply.result ?? {});
@@ -1103,16 +1105,12 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
       const wrappedTools = new WeakSet<ToolDefinition>();
       const nativeParents = new Map<string, string>();
       const wrappedHandlers = new WeakSet<object>();
-      const registryTools = () => {
-        const tools = [...descriptors.values()];
-        return start.roleMcpSelection
-          ? tools.filter(
-              (tool) =>
-                tool.source !== 'extension:pi-mcp@1.3.0' ||
-                start.harness.allowedTools.includes(tool.name),
-            )
-          : tools;
-      };
+      const registryTools = () =>
+        [...descriptors.values()].filter(
+          (tool) =>
+            tool.source !== 'extension:pi-mcp@1.3.0' ||
+            start.harness.allowedTools.includes(tool.name),
+        );
       const publishRegistry = () => {
         const tools = registryTools();
         const hash = hashOf(tools);
@@ -1418,7 +1416,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                   return { block: true, reason: 'required extension failed' };
                 const descriptor = descriptors.get(event.toolName);
                 if (!descriptor || (descriptor.source !== 'corral' && !toolAllowed(event.toolName)))
-                  return { block: true, reason: 'tool is not bound to this role' };
+                  return { block: true, reason: 'tool is not bound to this agent' };
                 if (
                   event.toolName === 'reply' &&
                   start.assignment.kind === 'question' &&

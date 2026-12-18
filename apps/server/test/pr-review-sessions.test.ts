@@ -16,7 +16,7 @@ import {
   type ToolOutcome,
 } from '@corral/contracts';
 import { openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
-import { Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import { agentConfig, Gate, runRequest, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import * as git from '../src/files/git.ts';
 import { WorkspaceService } from '../src/files/service.ts';
@@ -133,7 +133,7 @@ async function fixture(
       return { code: 0, stdout: JSON.stringify(pr) };
     },
   });
-  const db = openDatabase(join(workspace, '.corral', 'corral.db'));
+  const db = openDatabase(join(workspace, '.corral-state', 'corral.db'));
   cleanup.push(async () => {
     db.close();
     await server.close();
@@ -452,7 +452,7 @@ it.each(['pr-only', 'collision'])(
         profile: {
           name: 'Review checks',
           policy: 'trusted-native',
-          allowedTools: ['run_check', 'write_artifact', 'submit_result'],
+          allowedTools: ['run_check'],
           resources: [],
           startupCommands: [],
           checkIds: [kind],
@@ -460,15 +460,14 @@ it.each(['pr-only', 'collision'])(
       }),
     });
     expect(profile.ok).toBe(true);
-    const definition = linearCorral(['reader']);
-    definition.roles[0]!.harness = { profileId: 'pr_check', revision: 1 };
-    const { runId, receipt } = f.server.coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId: 'review_checked',
-      mode: 'live',
-      sessionId: id,
-      definition,
-    });
+    const { runId, receipt } = f.server.coordinator.startRun(
+      runRequest({
+        commandId: 'review_checked',
+        mode: 'live',
+        sessionId: id,
+        main: agentConfig({ harness: { profileId: 'pr_check', revision: 1 } }),
+      }),
+    );
     if (!runId) throw new Error(receipt.error?.message);
     await vi.waitFor(() => expect(outcomes).toHaveLength(1), { timeout: 30000 });
     expect(outcomes).toMatchObject([
@@ -554,13 +553,13 @@ it('a message branch runs a project-trusted check without its own review', async
   await f.api.createWorktree(parent);
   const allowed = await f.api.verify(parent, sourceCheck.id);
   expect((await f.files.waitVerification(allowed.verificationId)).verdict).toBe('pass');
-  const source = f.server.coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'normal_source',
-    mode: 'mock',
-    sessionId: parent,
-    definition: linearCorral(['writer']),
-  });
+  const source = f.server.coordinator.startRun(
+    runRequest({
+      commandId: 'normal_source',
+      mode: 'mock',
+      sessionId: parent,
+    }),
+  );
   assert(source.runId);
   await vi.waitFor(
     () =>
@@ -582,13 +581,13 @@ it('a message branch of a reviewed PR has its own content decision after its par
   const parent = (await f.create()).body.session.sessionId;
   const review = await f.automation.reviewSharedConfig(parent);
   await f.automation.trustReviewSharedConfig(parent, review.diskHash!);
-  const source = f.server.coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'message_source',
-    mode: 'mock',
-    sessionId: parent,
-    definition: linearCorral(['writer']),
-  });
+  const source = f.server.coordinator.startRun(
+    runRequest({
+      commandId: 'message_source',
+      mode: 'mock',
+      sessionId: parent,
+    }),
+  );
   assert(source.runId);
   await vi.waitFor(
     () =>
@@ -652,13 +651,13 @@ it('opens and replays PR drafts and descendants with zero Git filter invocations
   vi.stubEnv('HOME', home);
   try {
     const parent = (await f.create()).body.session.sessionId;
-    const run = f.server.coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId: 'filter_anchor',
-      sessionId: parent,
-      mode: 'mock',
-      definition: linearCorral(['writer']),
-    }).runId;
+    const run = f.server.coordinator.startRun(
+      runRequest({
+        commandId: 'filter_anchor',
+        sessionId: parent,
+        mode: 'mock',
+      }),
+    ).runId;
     assert(run);
     const turn = await vi.waitFor(
       () => {
@@ -729,13 +728,13 @@ it('refuses a message draft from a derived PR whose independent copy was removed
       title: 'Derived review',
     })
   ).body.sessionId;
-  const source = f.server.coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'before_remove',
-    mode: 'mock',
-    sessionId: derived,
-    definition: linearCorral(['writer']),
-  });
+  const source = f.server.coordinator.startRun(
+    runRequest({
+      commandId: 'before_remove',
+      mode: 'mock',
+      sessionId: derived,
+    }),
+  );
   assert(source.runId);
   await vi.waitFor(
     () =>
@@ -768,7 +767,7 @@ it('a derived PR copy keeps its own effective target review after its parent is 
   const comparison = await f.request(`sessions/${child}/compare-launch`, {
     commandId: 'derive_compare',
     prompt: 'Compare outputs.',
-    modelProfiles: ['model-a', 'model-b'],
+    choices: ['model-a', 'model-b'].map((modelProfile) => ({ modelProfile })),
     mode: 'mock',
   });
   expect(comparison.status).toBe(201);
@@ -963,13 +962,13 @@ it('a running PR review copy setup holds no run place and the run records it', a
   ).body.session.sessionId;
   expect((await f.api.worktree(id))?.setup?.state).toBe('running');
   expect(f.files.setupHolder(id)).toBeNull();
-  const { runId } = f.server.coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'during_setup',
-    mode: 'mock',
-    sessionId: id,
-    definition: linearCorral(['reader']),
-  });
+  const { runId } = f.server.coordinator.startRun(
+    runRequest({
+      commandId: 'during_setup',
+      mode: 'mock',
+      sessionId: id,
+    }),
+  );
   assert(runId);
   expect(new SqliteRunStore(f.db).readEvents(runId, 0, 1)).toMatchObject([
     {
@@ -1028,7 +1027,7 @@ it('gives review-code children and comparison runs the project setting, so a com
   const comparison = await f.request(`sessions/${childId}/compare-launch`, {
     commandId: 'review_copy_compare',
     prompt: 'Review the copy.',
-    modelProfiles: ['model-a', 'model-b'],
+    choices: ['model-a', 'model-b'].map((modelProfile) => ({ modelProfile })),
     mode: 'mock',
   });
   expect(comparison.status).toBe(201);
@@ -1052,7 +1051,7 @@ it('gives review-code children and comparison runs the project setting, so a com
       profile: {
         name: 'Review tool',
         policy: 'trusted-native',
-        allowedTools: ['run_command', 'write_artifact', 'submit_result'],
+        allowedTools: ['run_command'],
         resources: [],
         startupCommands: [],
       },
@@ -1060,16 +1059,17 @@ it('gives review-code children and comparison runs the project setting, so a com
   });
   expect(configured.ok).toBe(true);
   commandSession = childId;
-  const definition = linearCorral(['reader']);
-  definition.roles[0]!.allowedWorkTools.push('run_command');
-  definition.roles[0]!.harness = { profileId: 'review_command', revision: 1 };
-  const { runId, receipt } = f.server.coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'review_read',
-    sessionId: childId,
-    definition,
-    mode: 'live',
-  });
+  const { runId, receipt } = f.server.coordinator.startRun(
+    runRequest({
+      commandId: 'review_read',
+      sessionId: childId,
+      mode: 'live',
+      main: agentConfig({
+        allowedWorkTools: ['run_command'],
+        harness: { profileId: 'review_command', revision: 1 },
+      }),
+    }),
+  );
   if (!runId) throw new Error(receipt.error?.message);
   await vi.waitFor(() => expect(outcomes).toMatchObject([{ ok: true }]), { timeout: 10_000 });
   expect(Object.values(f.server.coordinator.getSnapshot(runId).projection.approvals)).toEqual([]);
@@ -2272,14 +2272,13 @@ it('reads the admitted PR comparison after refresh and refuses original apply on
   });
   const sessionId = (await f.create()).body.session.sessionId;
   const path = 'sessions/' + sessionId;
-  const start = await f.request('runs/auto', {
+  const start = await f.request('runs', {
     schemaVersion: '0.1',
     commandId: 'pr_result',
     sessionId,
     brief: 'Read the change',
     choice: { modelProfile: 'model-a' },
     mode: 'mock',
-    team: 'none',
   });
   expect(start.status).toBe(201);
   const runId = start.body.runId;

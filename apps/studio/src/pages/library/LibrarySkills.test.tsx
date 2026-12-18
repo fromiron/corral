@@ -1,16 +1,6 @@
 // @vitest-environment jsdom
-import type {
-  HarnessEntryView,
-  LibraryAgentRole,
-  PackageView,
-  RoleSkillRef,
-} from '@corral/contracts';
-import {
-  BUILTIN_SKILLS,
-  createKeyValueAgentLibrary,
-  createKeyValueCorralRepository,
-} from '@corral/core';
-import { emptyDraft } from '@corral/react';
+import type { HarnessEntryView, PackageView, PlaybookSnapshot, SkillRef } from '@corral/contracts';
+import { BUILTIN_SKILLS, builtinPlaybooks, playbookSnapshot } from '@corral/core';
 import {
   createMemoryHistory,
   createRootRoute,
@@ -23,7 +13,7 @@ import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
-import type { StudioServices } from '../../services.tsx';
+
 import { SettingsNavigationContext, standaloneSettingsLink } from '../../workbench/navigation.ts';
 import { SkillSettingsPage } from '../harness/ResourceSettingsPage.tsx';
 import { LibrarySkills } from './LibrarySkills.tsx';
@@ -40,21 +30,19 @@ const api = {
   })),
 };
 function projectServices() {
-  let id = 0;
-  const clock = { nowIso: () => '2026-11-10T00:00:00.000Z', monotonicMs: () => 0 };
-  const repository = createKeyValueCorralRepository(localStorage, {
-    clock,
-    newProjectId: () => 'other',
-    newCorralId: () => `team_${++id}`,
-  });
-  const agents = createKeyValueAgentLibrary(localStorage, {
-    clock,
-    projects: repository,
-    newAgentId: () => `agent_${++id}`,
-  });
-  return { agents, repository, harnesses: api };
+  return {
+    transport: { listPlaybooks: vi.fn(async (_projectId: string) => [] as PlaybookSnapshot[]) },
+    harnesses: api as typeof api | null,
+  };
 }
-let services: Pick<StudioServices, 'agents' | 'repository'> & { harnesses: typeof api | null };
+let services: ReturnType<typeof projectServices>;
+const playbook = (name: string, ref: SkillRef) =>
+  playbookSnapshot('project', {
+    ...builtinPlaybooks()[0]!.content,
+    id: name.toLowerCase(),
+    name,
+    skills: [ref],
+  });
 vi.mock('../../services.tsx', () => ({ useServices: () => services }));
 vi.mock('../settings/SettingsPage.tsx', () => ({
   SettingsLayout: ({ children }: { children: ReactNode }) => children,
@@ -139,8 +127,8 @@ async function show(surface: 'library' | 'settings' = 'settings', projectId?: st
       </SettingsNavigationContext.Provider>
     ),
   });
-  const destinations = ['/library/agents', '/corrals/$corralId/edit', '/settings/harness'].map(
-    (path) => createRoute({ getParentRoute: () => rootRoute, path }),
+  const destinations = ['/library/playbooks', '/settings/harness'].map((path) =>
+    createRoute({ getParentRoute: () => rootRoute, path }),
   );
   const router = createRouter({
     routeTree: rootRoute.addChildren([index, ...destinations]),
@@ -230,7 +218,7 @@ it('shows only local-server availability without a harness service', async () =>
   expect((await show()).textContent).toBe(messages.Library.resources.localOnly);
 });
 
-// builtin-crew.md, 1: a bundled skill's source is its pack, not an imported copy.
+// builtin-skills.md: a bundled skill's source is its pack, not an imported copy.
 it('names the bundled pack as the source of a bundled skill', async () => {
   const bundled = BUILTIN_SKILLS.find((skill) => skill.pack === 'core');
   if (!bundled) throw new Error('missing the core pack');
@@ -272,34 +260,6 @@ it('searches names, descriptions and package names, with a distinct no-matches r
   expect(host.textContent).not.toContain(messages.Resources.emptySkills);
 });
 
-const roleWith = (name: string, skills?: RoleSkillRef[]): LibraryAgentRole => ({
-  name,
-  prompt: 'Read the source.',
-  modelProfile: 'model-a',
-  allowedWorkTools: [],
-  allowedCollaborationTools: [],
-  outputContract: 'text',
-  ...(skills ? { skills } : {}),
-});
-async function original(name: string, skills?: RoleSkillRef[], projectId = 'default') {
-  const result = await services.agents.create(projectId, {
-    operationId: `create_${name}`,
-    role: roleWith(name, skills),
-  });
-  if (!result.ok) throw new Error(result.message);
-  return result.agent;
-}
-async function savedTeam(name: string, roles: LibraryAgentRole[], projectId = 'default') {
-  const { definition } = emptyDraft('untitled', name);
-  definition.roles = roles.map((role, index) => ({ ...role, id: `role_${index}` }));
-  const result = await services.repository.save({
-    projectId,
-    expectedDefinitionRevision: null,
-    definition,
-  });
-  if (!result.ok) throw new Error(result.message);
-  return result.record;
-}
 function usageGroup(host: HTMLElement, name: string) {
   const group = host.querySelector<HTMLElement>(`section[aria-label="${name}"]`);
   if (!group) throw new Error(`Missing usage group: ${name}`);
@@ -323,29 +283,15 @@ it.each(['library', 'settings'] as const)(
       }),
       newest,
     ]);
-    await services.repository.createProject({ name: 'Other' });
-    const writer = await original('Writer', [oldRef]);
-    await original('Sibling', [sibling]);
-    await original('Inherited');
-    await original('Foreign', [oldRef], 'other');
-    const team = await savedTeam('Digest', [roleWith('A', [oldRef]), roleWith('B', [oldRef])]);
-    const changed = await savedTeam('Revised team', [roleWith('A', [oldRef])]);
-    const updated = await services.repository.save({
-      expectedDefinitionRevision: changed.definitionRevision,
-      definition: { ...changed.definition, roles: [{ ...roleWith('A', [nextRef]), id: 'role_0' }] },
-    });
-    if (!updated.ok) throw new Error(updated.message);
-    await savedTeam('Other entry', [roleWith('A', [sibling])]);
-    const foreign = await savedTeam('Foreign team', [roleWith('A', [oldRef])], 'other');
-    const agents = vi.spyOn(services.agents, 'list');
-    const get = vi.spyOn(services.repository, 'get');
+    services.transport.listPlaybooks.mockResolvedValue([
+      playbook('Digest', oldRef),
+      playbook('Revised', nextRef),
+      playbook('Sibling', sibling),
+    ]);
     const host = await show(surface, 'default');
     await click(host, 'Review');
-    expect(groupLinks(usageGroup(host, 'Agent originals'))).toEqual([
-      ['Writer', `/library/agents?project=default&agent=${writer.agentId}`],
-    ]);
-    expect(groupLinks(usageGroup(host, 'Saved teams'))).toEqual([
-      ['Digest', `/corrals/${team.corralId}/edit`],
+    expect(groupLinks(usageGroup(host, 'Playbooks'))).toEqual([
+      ['Digest', '/library/playbooks?project=default'],
     ]);
     expect(groupLinks(usageGroup(host, 'Execution policies'))).toEqual([
       ['Review policy · r2', '/settings/harness?projectId=default'],
@@ -353,53 +299,43 @@ it.each(['library', 'settings'] as const)(
     expect(policyLink).toHaveBeenCalledWith('harness', 'default', 'policy:2');
     expect(host.textContent).not.toContain('Connect in Harnesses');
     await click(host, 'Next version');
-    expect(usageGroup(host, 'Agent originals').textContent).toContain(
-      'No agent originals use this version.',
-    );
-    expect(groupLinks(usageGroup(host, 'Saved teams'))).toEqual([
-      ['Revised team', `/corrals/${changed.corralId}/edit`],
+    expect(groupLinks(usageGroup(host, 'Playbooks'))).toEqual([
+      ['Revised', '/library/playbooks?project=default'],
     ]);
     expect(usageGroup(host, 'Execution policies').textContent).toContain(
       messages.Resources.noPolicies,
     );
-    expect(agents.mock.calls).toEqual([['default']]);
-    expect(get).not.toHaveBeenCalledWith(foreign.corralId);
+    expect(services.transport.listPlaybooks.mock.calls).toEqual([['default']]);
   },
 );
 
 it('recovers failed usage groups independently without reporting pending or unreadable records as empty', async () => {
   const ref = { resourceHash: 'c'.repeat(64), entry: 'skills/test/SKILL.md' };
   api.entries.mockResolvedValue([fixture('Test', ref.resourceHash, { entry: ref.entry })]);
-  const team = await savedTeam('Weekly', [roleWith('Reader', [ref])]);
   let reject!: (error: Error) => void;
   const pending = new Promise<never>((_, fail) => {
     reject = fail;
   });
-  const agents = vi.spyOn(services.agents, 'list').mockReturnValueOnce(pending);
-  const get = vi.spyOn(services.repository, 'get').mockResolvedValueOnce(null);
+  services.transport.listPlaybooks
+    .mockReturnValueOnce(pending)
+    .mockResolvedValue([playbook('Weekly', ref)]);
   const host = await show('library', 'default');
   await click(host, 'Test');
-  const originals = usageGroup(host, 'Agent originals'),
-    teams = usageGroup(host, 'Saved teams');
-  expect(originals.querySelector('[role="status"]')).not.toBeNull();
-  expect(originals.textContent).not.toContain('No agent originals');
-  expect(teams.querySelector('[role="alert"]')).not.toBeNull();
-  expect(teams.textContent).not.toContain('No saved teams');
+  const books = usageGroup(host, 'Playbooks');
+  expect(books.querySelector('[role="status"]')).not.toBeNull();
+  expect(books.textContent).not.toContain('No playbooks');
   expect(usageGroup(host, 'Execution policies').textContent).toContain(
     messages.Resources.noPolicies,
   );
-  await click(teams, 'Try again');
-  expect(groupLinks(teams)).toEqual([['Weekly', `/corrals/${team.corralId}/edit`]]);
-  expect(agents).toHaveBeenCalledTimes(1);
   await act(async () => reject(new Error('offline')));
-  expect(originals.querySelector('[role="alert"]')).not.toBeNull();
-  expect(originals.textContent).not.toContain('No agent originals');
-  await click(originals, 'Try again');
-  expect(originals.textContent).toContain('No agent originals use this version.');
-  expect(get).toHaveBeenCalledTimes(2);
+  expect(books.querySelector('[role="alert"]')).not.toBeNull();
+  expect(books.textContent).not.toContain('No playbooks');
+  await click(books, 'Try again');
+  expect(groupLinks(books)).toEqual([['Weekly', '/library/playbooks?project=default']]);
+  expect(services.transport.listPlaybooks).toHaveBeenCalledTimes(2);
 });
 
-it('retries execution policy usage without reloading the catalog, originals, or teams', async () => {
+it('retries execution policy usage without reloading the catalog or playbooks', async () => {
   const ref = { resourceHash: 'd'.repeat(64), entry: 'skills/notes/SKILL.md' };
   const newer = fixture('Revised', 'e'.repeat(64), { entry: ref.entry });
   const selected = fixture('Notes', ref.resourceHash, {
@@ -423,10 +359,7 @@ it('retries execution policy usage without reloading the catalog, originals, or 
       }),
     ]);
   api.packages.mockClear();
-  await original('Reporter', [ref]);
-  await savedTeam('Bulletin', [roleWith('Writer', [ref])]);
-  const agents = vi.spyOn(services.agents, 'list');
-  const teams = vi.spyOn(services.repository, 'list');
+  const books = services.transport.listPlaybooks.mockResolvedValue([playbook('Bulletin', ref)]);
   const host = await show('library', 'default');
   await click(host, 'Notes');
   const policies = usageGroup(host, 'Execution policies');
@@ -435,8 +368,7 @@ it('retries execution policy usage without reloading the catalog, originals, or 
   await act(async () => reject(new Error('offline')));
   expect(policies.querySelector('[role="alert"]')).not.toBeNull();
   expect(policies.textContent).not.toContain(messages.Resources.noPolicies);
-  expect(usageGroup(host, 'Agent originals').textContent).toContain('Reporter');
-  expect(usageGroup(host, 'Saved teams').textContent).toContain('Bulletin');
+  expect(usageGroup(host, 'Playbooks').textContent).toContain('Bulletin');
   await click(policies, 'Try again');
   expect(groupLinks(policies)).toEqual([
     ['Notes policy · r3', '/settings/harness?projectId=default'],
@@ -446,11 +378,10 @@ it('retries execution policy usage without reloading the catalog, originals, or 
   expect(policies.textContent).toContain(messages.Resources.noPolicies);
   expect(api.entries).toHaveBeenCalledTimes(3);
   expect(api.packages).toHaveBeenCalledTimes(1);
-  expect(agents).toHaveBeenCalledTimes(1);
-  expect(teams).toHaveBeenCalledTimes(1);
+  expect(books).toHaveBeenCalledTimes(1);
 });
 
-it('invalidates open roles after trust changes, but not after a refused change', async () => {
+it('invalidates open skill lists after trust changes, but not after a refused change', async () => {
   const item = fixture('Review', 'r');
   api.entries.mockResolvedValue([item]);
   api.trust.mockRejectedValueOnce(Error('offline'));

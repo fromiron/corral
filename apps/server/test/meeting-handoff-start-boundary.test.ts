@@ -117,14 +117,14 @@ it('public starts cannot consume a draft handoff identity with a different reque
         decisionVersionId: versionId,
         target: { kind: 'existing', sessionId: target.session.sessionId },
         action: 'draft',
-        execution: { kind: 'auto', choice: { modelProfile: 'model-a' } },
+        execution: { choice: { modelProfile: 'model-a' } },
         mode: 'mock',
         targetHasDraft: false,
       })
     ).json();
     expect(drafted.handoff.state).toBe('drafted');
     const before = server.coordinator.listRuns().length;
-    const bypass = await call('POST', '/runs/auto', {
+    const bypass = await call('POST', '/runs', {
       schemaVersion: '0.1',
       commandId: drafted.handoff.startCommandId,
       sessionId: target.session.sessionId,
@@ -136,17 +136,6 @@ it('public starts cannot consume a draft handoff identity with a different reque
     const secretaryRunId = view.rounds[0]?.answers[0]?.runId;
     expect(secretaryRunId).toBeTruthy();
     for (const [endpoint, body] of [
-      [
-        '/runs',
-        {
-          schemaVersion: '0.1',
-          commandId: drafted.handoff.startCommandId,
-          sessionId: target.session.sessionId,
-          corralId: 'missing',
-          definitionRevision: 1,
-          mode: 'mock',
-        },
-      ],
       [
         '/runs/explain',
         {
@@ -176,7 +165,7 @@ it('public starts cannot consume a draft handoff identity with a different reque
         },
       ],
       [
-        `/runs/auto/${drafted.handoff.startCommandId}/cancel`,
+        `/runs/${drafted.handoff.startCommandId}/cancel`,
         { sessionId: target.session.sessionId, cancelCommandId: 'cancel_reserved' },
       ],
       [

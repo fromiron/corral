@@ -3,7 +3,6 @@ import {
   type AgentHandle,
   type AgentHost,
   type AgentStartInput,
-  CorralDefinition,
   RunEvent,
   type StartRunRequest,
   type SteerCommand,
@@ -11,23 +10,18 @@ import {
 import {
   FakeClock,
   Gate,
-  linearCorral,
+  runRequest,
   ScriptedAgentAdapter,
   SequentialIdFactory,
 } from '@corral/testkit';
 import { describe, expect, it } from 'vitest';
-import researchTeam from '../../../examples/research-team.corral.json' with { type: 'json' };
 import {
   applyEvent,
-  type CompiledPlan,
   Coordinator,
   type CoordinatorDeps,
-  type DecisionPolicy,
   emptyProjection,
-  type GraphRunner,
   InMemoryRunStore,
   InProcessTransport,
-  type RunnerCallbacks,
   type RunProjection,
   type RunStore,
   SPEC_HARD_CAPS,
@@ -35,6 +29,9 @@ import {
   usageTotals,
   waitForProjection,
 } from '../src/index.ts';
+import { builtinPlaybooks } from '../src/playbooks.ts';
+import { createWorkStarter } from '../src/work-start.ts';
+import { request } from './request-fixtures.ts';
 
 /** Lets every pending continuation run (no timers in core). */
 async function drain() {
@@ -44,11 +41,9 @@ async function drain() {
 const settled = (p: RunProjection) =>
   ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(p.status);
 
-const start = (definition: CorralDefinition, commandId = 'cmd_start'): StartRunRequest => ({
-  schemaVersion: '0.1',
+const start = (definition: StartRunRequest, commandId = 'cmd_start'): StartRunRequest => ({
+  ...definition,
   commandId,
-  definition,
-  mode: 'mock',
 });
 
 const steer = (runId: string, executionId: string, commandId = 'cmd_steer'): SteerCommand => ({
@@ -81,6 +76,9 @@ class CountingAdapter implements AgentAdapter {
 /** A RunStore whose writes start failing on demand: a full disk, or a process that died. */
 class FailingStore implements RunStore {
   readonly inner = new InMemoryRunStore();
+  getWorkRequest = this.inner.getWorkRequest.bind(this.inner);
+  putWorkRequest = this.inner.putWorkRequest.bind(this.inner);
+  listWorkRequests = this.inner.listWorkRequests.bind(this.inner);
   getConversationSummary = this.inner.getConversationSummary.bind(this.inner);
   putConversationSummary = this.inner.putConversationSummary.bind(this.inner);
   getConversationFiles = this.inner.getConversationFiles.bind(this.inner);
@@ -155,7 +153,7 @@ describe('Coordinator over a RunStore: commit before effect', () => {
     store.failWhen = (p) => Object.values(p.effects).some((e) => e.kind === 'spawn');
     const { instance, agents } = coordinator({ store });
 
-    const { runId, receipt } = instance.startRun(start(linearCorral(['research'])));
+    const { runId, receipt } = instance.startRun(start(runRequest()));
     expect(receipt.status).toBe('applied');
     await drain();
 
@@ -165,7 +163,7 @@ describe('Coordinator over a RunStore: commit before effect', () => {
     expect(store.inner.getRun(runId ?? '')?.projection.lastSeq).toBe(events.length);
 
     // Admission is closed: nothing new is accepted while facts cannot be recorded.
-    const second = instance.startRun(start(linearCorral(['writer']), 'cmd_other'));
+    const second = instance.startRun(start(runRequest(), 'cmd_other'));
     expect(second.receipt.error?.code).toBe('STORAGE_UNAVAILABLE');
     expect(second.runId).toBeNull();
   });
@@ -173,7 +171,7 @@ describe('Coordinator over a RunStore: commit before effect', () => {
   it('stores events, projection and command record together', async () => {
     const store = new InMemoryRunStore();
     const { transport } = coordinator({ store });
-    const { runId } = await transport.startRun(start(linearCorral(['research', 'writer'])));
+    const { runId } = await transport.startRun(start(runRequest()));
     await waitForProjection(transport, runId ?? '', settled);
     // Terminal state and subsequent body release are separate committed facts.
     const { projection: final } = await transport.getSnapshot(runId ?? '');
@@ -184,13 +182,13 @@ describe('Coordinator over a RunStore: commit before effect', () => {
     expect(events.reduce(applyEvent, emptyProjection(runId ?? ''))).toEqual(final);
     expect(store.getCommand('*', 'cmd_start')?.runId).toBe(runId);
     for (const id of final.output?.artifactVersionIds ?? []) {
-      expect(store.getArtifactText(runId ?? '', id)).toContain('writer');
+      expect(store.getArtifactText(runId ?? '', id)).toContain('Assistant (main)');
     }
   });
 
   it('records each agent start, model request and tool call as an admitted, then settled, effect', async () => {
     const { transport } = coordinator();
-    const { runId } = await transport.startRun(start(linearCorral(['research'])));
+    const { runId } = await transport.startRun(start(runRequest()));
     const final = await waitForProjection(transport, runId ?? '', settled);
     const effects = Object.values(final.effects);
     expect(effects.map((e) => e.kind).sort()).toEqual(['model_request', 'spawn', 'tool', 'tool']);
@@ -203,7 +201,7 @@ describe('Coordinator over a RunStore: restart', () => {
     const store = new FailingStore();
     const gate = new Gate();
     const first = coordinator({ store, gates: [gate], sessionId: 'backend_a' });
-    const { runId } = await first.transport.startRun(start(linearCorral(['writer'])));
+    const { runId } = await first.transport.startRun(start(runRequest()));
     const id = runId ?? '';
     const inFlight = await waitForProjection(first.transport, id, (p) =>
       Object.values(p.effects).some((e) => e.kind === 'model_request'),
@@ -283,7 +281,7 @@ describe('Coordinator over a RunStore: restart', () => {
       sessionId: 'backend_b',
       ids: new SequentialIdFactory('b'),
     });
-    const next = await restarted.transport.startRun(start(linearCorral(['writer']), 'cmd_next'));
+    const next = await restarted.transport.startRun(start(runRequest(), 'cmd_next'));
     expect(next.receipt.status).toBe('applied');
   });
 });
@@ -315,7 +313,7 @@ describe('Coordinator: concurrent runs, pinned snapshot', () => {
         },
       },
     });
-    const definition = linearCorral(['writer']);
+    const definition = runRequest();
     definition.limits.maxModelConcurrency = 1;
     const first = await transport.startRun(start(definition, 'unknown'));
     await entered.wait();
@@ -352,12 +350,12 @@ describe('Coordinator: concurrent runs, pinned snapshot', () => {
     }, 'copy_a');
     await entered.wait();
     const blocked = await transport.startRun({
-      ...start(linearCorral(['writer']), 'same'),
+      ...start(runRequest(), 'same'),
       sessionId: 'session_alias',
     });
     expect(blocked.receipt.error?.code).toBe('RUN_ALREADY_ACTIVE');
     const other = await transport.startRun({
-      ...start(linearCorral(['writer']), 'other'),
+      ...start(runRequest(), 'other'),
       sessionId: 'copy_b',
     });
     expect(other.runId).not.toBeNull();
@@ -374,7 +372,7 @@ describe('Coordinator: concurrent runs, pinned snapshot', () => {
     finish.open();
     await restoring;
     const after = await transport.startRun({
-      ...start(linearCorral(['writer']), 'after'),
+      ...start(runRequest(), 'after'),
       sessionId: 'session_alias',
     });
     expect(after.runId).not.toBeNull();
@@ -401,7 +399,7 @@ describe('Coordinator: concurrent runs, pinned snapshot', () => {
       },
     });
     const reading = await transport.startRun({
-      ...start(linearCorral(['reader']), 'reading'),
+      ...start(runRequest(), 'reading'),
       sessionId: 'copy_a',
     });
     expect(reading.runId).not.toBeNull();
@@ -428,7 +426,7 @@ describe('Coordinator: concurrent runs, pinned snapshot', () => {
       },
     });
     const running = await transport.startRun({
-      ...start(linearCorral(['writer']), 'running'),
+      ...start(runRequest(), 'running'),
       sessionId: 'copy_a',
     });
     expect(running.runId).not.toBeNull();
@@ -453,7 +451,7 @@ describe('Coordinator: concurrent runs, pinned snapshot', () => {
       agents,
       policy: { ...SPEC_HARD_CAPS, maxModelConcurrency: 1 },
     });
-    const definition = linearCorral(['writer']);
+    const definition = runRequest();
     definition.limits.maxModelConcurrency = 1;
     const first = await transport.startRun(start(definition, 'first'));
     const second = await transport.startRun(start(definition, 'second'));
@@ -480,7 +478,7 @@ describe('Coordinator: concurrent runs, pinned snapshot', () => {
         execute: async () => ({}),
       },
     });
-    const { runId } = await transport.startRun(start(linearCorral(['writer'])));
+    const { runId } = await transport.startRun(start(runRequest()));
     await drain();
     expect((agents as CountingAdapter).started).toHaveLength(0);
     ready.open();
@@ -503,7 +501,7 @@ describe('Coordinator: concurrent runs, pinned snapshot', () => {
       agents,
       policy: { ...SPEC_HARD_CAPS, maxModelConcurrency: 1 },
     });
-    const definition = linearCorral(['writer']);
+    const definition = runRequest();
     definition.limits.maxModelConcurrency = 1;
     const first = await transport.startRun(start(definition, 'first'));
     const cancelled = await transport.startRun(start(definition, 'middle'));
@@ -528,161 +526,52 @@ describe('Coordinator: concurrent runs, pinned snapshot', () => {
   it('admits independent runs without replacing the first run', async () => {
     const gate = new Gate();
     const { transport, agents } = coordinator({ gates: [gate] });
-    const first = await transport.startRun(start(linearCorral(['research'])));
-    const second = await transport.startRun(start(linearCorral(['writer']), 'cmd_second'));
+    const first = await transport.startRun(start(runRequest()));
+    const second = await transport.startRun(start(runRequest(), 'cmd_second'));
     expect(second.runId).not.toBeNull();
     expect(second.receipt.status).toBe('applied');
     gate.open();
     await waitForProjection(transport, first.runId ?? '', settled);
     await waitForProjection(transport, second.runId ?? '', settled);
-    expect((agents as CountingAdapter).started.map((s) => s.nodeId)).toContain('research');
-    expect((agents as CountingAdapter).started.map((s) => s.nodeId)).toContain('writer');
-
-    const third = await transport.startRun(start(linearCorral(['writer']), 'cmd_third'));
+    expect(
+      (agents as CountingAdapter).started.map((input) => [input.runId, input.purpose]),
+    ).toEqual([
+      [first.runId, 'main'],
+      [second.runId, 'main'],
+    ]);
+    const third = await transport.startRun(start(runRequest(), 'cmd_third'));
     expect(third.receipt.status).toBe('applied');
   });
 
-  it('runs from a saved revision keep their snapshot when the Corral changes', async () => {
-    const saved = new Map<string, CorralDefinition>();
-    const definition = linearCorral(['writer'], 'saved');
-    saved.set('saved@1', definition);
-    const { transport, agents } = coordinator({
-      corrals: { getDefinition: (id, revision) => saved.get(`${id}@${revision}`) ?? null },
+  it('keeps the admitted instructions and receipt when a saved revision disappears', async () => {
+    const { instance, transport, agents } = coordinator();
+    const selected = builtinPlaybooks()[0]!;
+    let available = true;
+    const starter = createWorkStarter({
+      startRun: (body) => instance.startRun(body),
+      previousStart: (id, hash, sessionId) => instance.startResult(id, hash, sessionId),
+      resolvePlaybook: () => (available ? selected : null),
     });
-    const { runId, receipt } = await transport.startRun({
-      schemaVersion: '0.1',
-      commandId: 'cmd_saved',
-      corralId: 'saved',
-      definitionRevision: 1,
-      mode: 'mock',
-    });
-    expect(receipt.status).toBe('applied');
-    // Editing the saved Corral afterwards (a new revision) must not reach the run.
-    const edited = JSON.parse(JSON.stringify(definition)) as CorralDefinition;
-    const role = edited.roles[0];
-    if (role) role.prompt = 'Act as someone else.';
-    saved.set('saved@1', edited);
-
-    await waitForProjection(transport, runId ?? '', settled);
-    expect((agents as CountingAdapter).started[0]?.role.prompt).toBe('Act as writer.');
-    expect(await transport.getRunSource(runId ?? '')).toEqual({
-      corralId: 'saved',
-      definitionRevision: 1,
-    });
-
-    const inline = await transport.startRun(start(definition, 'cmd_inline'));
-    expect(inline.receipt.status).toBe('applied');
-    expect(await transport.getRunSource(inline.runId ?? '')).toBeNull();
-    expect(await transport.getRunSource('run_missing')).toBeNull();
-
-    const missing = await transport.startRun({
-      schemaVersion: '0.1',
-      commandId: 'cmd_missing',
-      corralId: 'saved',
-      definitionRevision: 9,
-      mode: 'mock',
-    });
-    expect(missing.receipt.error?.code).toBe('TARGET_NOT_FOUND');
-  });
-
-  it('a resent start returns the stored receipt even if the revision is gone', async () => {
-    const saved = new Map<string, CorralDefinition>([['saved@1', linearCorral(['w'], 'saved')]]);
-    const { transport } = coordinator({
-      corrals: { getDefinition: (id, revision) => saved.get(`${id}@${revision}`) ?? null },
-    });
-    const request = {
-      schemaVersion: '0.1' as const,
-      commandId: 'cmd_saved',
-      corralId: 'saved',
-      definitionRevision: 1,
-      mode: 'mock' as const,
-    };
-    const first = await transport.startRun(request);
-    saved.clear();
-    const again = await transport.startRun(request);
-    expect(again).toEqual(first);
-  });
-});
-
-describe('Coordinator: activations', () => {
-  /** A runner that replays a step, as a resumed or retried graph engine may. */
-  class ReplayingRunner implements GraphRunner {
-    async run(plan: CompiledPlan, callbacks: RunnerCallbacks) {
-      const first = plan.order[0] ?? '';
-      const [a, b] = await Promise.all([
-        callbacks.activate(first, null),
-        callbacks.activate(first, null),
-      ]);
-      const again = await callbacks.activate(first, null);
-      if (!a.ok || !b.ok || !again.ok)
-        return { kind: 'failed' as const, nodeId: first, reason: 'x' };
-      await callbacks.finalize('output');
-      return { kind: 'finished' as const, outputNodeId: 'output' };
-    }
-  }
-
-  it('a duplicate activation of the same step creates no second Task', async () => {
-    const { transport, agents } = coordinator({ runner: new ReplayingRunner() });
-    const { runId } = await transport.startRun(start(linearCorral(['research'])));
-    const final = await waitForProjection(transport, runId ?? '', settled);
-    expect(final.status).toBe('succeeded');
-    expect(Object.keys(final.tasks)).toHaveLength(1);
+    const { scope, id, hash } = selected;
+    const original = request({ playbook: { kind: 'saved', ref: { scope, id, hash } } });
+    const first = await starter.start(original);
+    expect(first.receipt.status).toBe('applied');
+    available = false;
+    await waitForProjection(transport, first.runId!, settled);
+    const main = (agents as CountingAdapter).started[0]!;
+    expect(main.inputs.find((input) => input.name === 'playbook')?.text).toBe(
+      selected.content.instructions,
+    );
+    expect((await transport.getRunSnapshot(first.runId!))?.playbook).toEqual(selected);
+    expect(await transport.getRunSnapshot('run_missing')).toBeNull();
+    expect(await starter.start(original)).toEqual(first);
+    expect((await starter.start({ ...original, commandId: 'new' })).receipt.error?.code).toBe(
+      'REVISION_CONFLICT',
+    );
     expect((agents as CountingAdapter).started).toHaveLength(1);
-  });
-
-  it('a runner cannot finish a run by itself: only finalized output ends it', async () => {
-    const lying: GraphRunner = { run: async () => ({ kind: 'finished', outputNodeId: 'output' }) };
-    const { transport } = coordinator({ runner: lying });
-    const { runId } = await transport.startRun(start(linearCorral(['research'])));
-    const final = await waitForProjection(transport, runId ?? '', settled);
-    expect(final.status).toBe('failed');
-    expect(final.output).toBeNull();
-    expect(final.statusReason).toContain('runner_finished_without_output');
-  });
-
-  it('each Loop round of a node is a separate execution', async () => {
-    const script: Record<string, string[]> = {
-      review_decision: ['revise', 'pass'],
-      approval: ['approve'],
-    };
-    const decisions: DecisionPolicy = {
-      decide: async ({ nodeId }) => script[nodeId]?.shift() ?? 'no answer',
-    };
-    const definition = CorralDefinition.parse(researchTeam);
-    const output = definition.nodes.find((n) => n.type === 'output');
-    if (output?.type === 'output') output.requireApproval = false;
-    const { transport } = coordinator({ decisions });
-    const { runId, receipt } = await transport.startRun(start(definition));
-    expect(receipt.status).toBe('applied');
-    const final = await waitForProjection(transport, runId ?? '', settled);
-
-    expect(final.status).toBe('succeeded');
-    const writes = final.nodeExecutions.write ?? [];
-    expect(writes).toHaveLength(2);
-    const [round1, round2] = writes.map((id) => final.executions[id]);
-    expect(round1?.executionId).not.toBe(round2?.executionId);
-    expect(round1?.taskId).not.toBe(round2?.taskId);
-    expect(round1?.iterationId).not.toBe(round2?.iterationId);
-    const iterations = (final.loopIterations.review_loop ?? []).map((id) => final.iterations[id]);
-    expect(iterations.map((i) => [i?.no, i?.outcome])).toEqual([
-      [1, 'revise'],
-      [2, 'pass'],
-    ]);
-    expect(iterations[0]?.criteriaVersionId).toBe(iterations[1]?.criteriaVersionId);
-  });
-
-  it('runs Decision steps with the built-in review and approval decisions (P5)', async () => {
-    const { transport } = coordinator();
-    const { runId, receipt } = await transport.startRun(
-      start(CorralDefinition.parse(researchTeam)),
-    );
-    expect(receipt.status).toBe('applied');
-    const waiting = await waitForProjection(
-      transport,
-      runId ?? '',
-      (p) => p.status === 'awaiting_user',
-    );
-    expect(Object.values(waiting.approvals)[0]?.kind).toBe('user_action');
+    const inline = await transport.startRun(runRequest({ commandId: 'inline' }));
+    expect(inline.receipt.status).toBe('applied');
+    expect((await transport.getRunSnapshot(inline.runId!))?.playbook).toBeUndefined();
   });
 });
 
@@ -703,7 +592,7 @@ it('preserves structured terminal ownership in a rejected start receipt', async 
     },
   });
   const result = await transport.startRun({
-    ...start(linearCorral(['writer']), 'blocked_terminal'),
+    ...start(runRequest(), 'blocked_terminal'),
     sessionId: 'session',
   });
   expect(result.runId).toBeNull();

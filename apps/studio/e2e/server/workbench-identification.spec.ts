@@ -1,7 +1,7 @@
 import type { Locator } from '@playwright/test';
 import {
   openConversationDetails,
-  openLibraryTeams,
+  openLibrary,
   openProject,
   openSessionSearch,
 } from '../workbench.ts';
@@ -83,8 +83,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       // Resting bounds may be quiet; keyboard focus must remain a strong visible cue.
       await expect.poll(() => boundaryContrast(field)).toBeGreaterThanOrEqual(3);
     }
-    await details.getByRole('combobox', { name: 'Crew', exact: true }).focus();
-    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
     await expect(name).toBeFocused();
     expect(await name.evaluate((input) => input.matches(':focus-visible'))).toBe(true);
     await expect.poll(() => boundaryContrast(name)).toBeGreaterThanOrEqual(3);
@@ -270,10 +269,7 @@ test('list filtering is named separately from private text search', async ({ pag
   await page.keyboard.press('Escape');
 });
 
-test('import guidance is contextual and import cancellation or failure preserves the session draft', async ({
-  page,
-  corral,
-}) => {
+test('browsing playbooks preserves the new conversation draft', async ({ page, corral }) => {
   await corral.open('/projects/default');
   const details = await openConversationDetails(page);
   await details
@@ -281,28 +277,8 @@ test('import guidance is contextual and import cancellation or failure preserves
     .fill('Keep my project draft.');
   await page.keyboard.press('Escape');
   await expect(details).toBeHidden();
-  // Teams are imported in the library. Its guidance is the import button's own description and
-  // tooltip; the screen does not add an explanatory sentence (workbench.md 전역 셸과 화면 틀).
-  await openLibraryTeams(page);
-  const input = page.locator('input[type="file"][accept=".json,application/json"]');
-  const importButton = page.getByRole('button', { name: 'Import JSON', exact: true });
-  // Reached from the keyboard, as before: the tooltip follows visible focus.
-  await importButton.focus();
-  await page.keyboard.press('Shift+Tab');
-  await page.keyboard.press('Tab');
-  await expect(importButton).toBeFocused();
-  await expect(importButton).toHaveAccessibleDescription('Choose a .corral.json file.');
-  await expect(page.getByRole('tooltip', { name: 'Choose a .corral.json file.' })).toBeVisible();
-  const choosing = page.waitForEvent('filechooser');
-  await importButton.press('Enter');
-  await (await choosing).setFiles([]);
-  await input.setInputFiles({
-    name: 'invalid.corral.json',
-    mimeType: 'application/json',
-    buffer: Buffer.from('{}'),
-  });
-  await expect(page.getByRole('alert')).toBeVisible();
-  // The new conversation's details keep the draft through the cancelled and failed imports.
+  await openLibrary(page, 'Playbooks');
+  await expect(page.getByText('Fix a bug', { exact: true }).first()).toBeVisible();
   await openProject(page, 'My project');
   const again = await openConversationDetails(page);
   await expect(again.getByRole('textbox', { name: 'Purpose', exact: true })).toHaveValue(

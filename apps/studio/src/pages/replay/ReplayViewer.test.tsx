@@ -8,12 +8,7 @@ import {
   publicRunAt,
   waitForProjection,
 } from '@corral/core';
-import {
-  FakeClock,
-  linearCorral,
-  ScriptedAgentAdapter,
-  SequentialIdFactory,
-} from '@corral/testkit';
+import { FakeClock, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { act, Suspense } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -105,14 +100,16 @@ describe('the recorded sample', () => {
     if (archive.visibility !== 'public') throw new Error('sample must be public');
     expect(archive.events[0]).toMatchObject({
       type: 'run.started',
-      payload: { permissionMode: 'legacy', permissionModeSource: 'builtin' },
+      payload: { permissionMode: 'auto', permissionModeSource: 'builtin' },
     });
     expect(archive.meetingDecision).toBeTruthy();
     expect(archive.proofBrief).toBeTruthy();
-    expect(archive.artifacts?.some((artifact) => artifact.body === 'cleared')).toBe(true);
+    expect(archive.artifacts?.some((artifact) => artifact.body === 'redacted')).toBe(true);
     const final = publicRunAt(archive, archive.events.length);
-    expect(final.forkedFrom).not.toBeNull();
-    expect(Object.keys(final.executions).length).toBeGreaterThan(2);
+    expect(Object.values(final.executions).map((execution) => execution.purpose)).toEqual(['main']);
+    expect(archive.events[0]).toMatchObject({
+      payload: { playbook: { id: expect.any(String), hash: expect.any(String) } },
+    });
     expect(JSON.stringify(archive)).not.toMatch(/\/home\/|\/Users\/|sk-[A-Za-z0-9]/);
   });
 
@@ -129,7 +126,6 @@ describe('the recorded sample', () => {
     expect(position()).toBe(`Event ${total} of ${total}`);
     const results = () => container.querySelectorAll('[data-testid="replay-result"]').length;
     expect(results()).toBeGreaterThan(0);
-    expect(container.textContent).toContain(t.body.cleared);
     expect(container.textContent).toContain(t.body.redacted);
     await press(t.previous, total - 1);
     expect(position()).toBe(`Event 1 of ${total}`);
@@ -166,7 +162,8 @@ describe('opening a file', () => {
     const { runId } = await transport.startRun({
       schemaVersion: '0.1',
       commandId: 'start_export',
-      definition: linearCorral(['writer']),
+      brief: 'Write a short note.',
+      choice: { modelProfile: 'model-a' },
       mode: 'mock',
       permissionMode: 'auto',
     });
@@ -183,6 +180,35 @@ describe('opening a file', () => {
     expect(container.textContent).toContain('exported.json');
     expect(container.textContent).not.toContain(t.sampleBadge);
     expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('distinguishes a cleared result from one redacted for sharing', async () => {
+    const archive = openRunArchive(await sampleReplay());
+    if (archive.visibility !== 'public') throw new Error('Missing public replay');
+    const final = archive.events.at(-1);
+    const artifact = archive.artifacts?.[0];
+    if (!final || !artifact) throw new Error('Missing recorded result');
+    const released = {
+      ...final,
+      eventId: 'evt_released',
+      runSeq: final.runSeq + 1,
+      type: 'artifact.content_released',
+      payload: { artifactVersionIds: [artifact.id], reason: 'run_settled' },
+    };
+    await show(false);
+    await choose(
+      JSON.stringify({
+        ...archive,
+        events: [...archive.events, released],
+        lastSeq: released.runSeq,
+        artifacts: [{ ...artifact, body: 'cleared' }],
+      }),
+    );
+    expect(container.textContent).toContain(t.body.cleared);
+    expect(container.textContent).not.toContain(t.body.redacted);
+    await press(t.previous);
+    expect(container.textContent).toContain(t.body.redacted);
+    expect(container.textContent).not.toContain(t.body.cleared);
   });
 
   it('refuses a newer format version by name', async () => {

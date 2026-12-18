@@ -1,23 +1,23 @@
 import type {
   AdvisorReviewRequest,
   AgentAdapter,
+  AgentConfig,
   AgentHandle,
   AgentHost,
-  AgentSettlement,
   AgentStartInput,
-  CorralDefinition,
   DeliveredDirective,
   EffectiveHarnessSnapshot,
   ModelRequestRecord,
   RunEvent,
+  StartRunRequest,
   ToolOutcome,
 } from '@corral/contracts';
 import { DEFAULT_LIMITS } from '@corral/contracts';
 import {
-  collaborationCorral,
+  agentConfig,
   FakeClock,
   Gate,
-  linearCorral,
+  runRequest,
   type ScriptedAdvice,
   ScriptedAgentAdapter,
   type ScriptedAgentOptions,
@@ -30,7 +30,6 @@ import {
   Coordinator,
   canonicalJson,
   DEFAULT_GATES,
-  type DefinitionSource,
   emptyProjection,
   type FileTools,
   type HarnessResolver,
@@ -41,6 +40,7 @@ import {
   unreadAdvice,
 } from '../src/index.ts';
 import { NO_PROGRESS_APPROVAL } from './no-progress-gate.ts';
+import { investigationRequest } from './request-fixtures.ts';
 
 // The advisor's execution and its advice (docs/specs/features/advisor.md). Scripted agents and
 // fake replies only.
@@ -60,47 +60,27 @@ async function idle(turns = 50) {
   for (let i = 0; i < turns; i++) await new Promise<void>((resolve) => host.setImmediate(resolve));
 }
 
-/**
- * writer → editor → Output, with an advisor watching the writer. Its role lists no collaboration
- * tools: `advise` and `read_artifact` are the Coordinator's to give.
- */
 function advised(
-  review = { interval: 3, maxRequestsPerReview: 8 },
-  watches = ['writer'],
-  collaboration: CorralDefinition['roles'][number]['allowedCollaborationTools'] = [],
+  advisorReview = { interval: 3, maxRequestsPerReview: 8 },
+  tools: AgentConfig['allowedCollaborationTools'] = ['read_artifact', 'advise'],
 ) {
-  const definition = linearCorral(['writer', 'editor']);
-  definition.roles.push({
-    id: 'advisor_role',
+  const advisor = agentConfig({
     name: 'Reviewer of claims',
-    prompt: 'Watch the writer and advise only when it matters.',
+    prompt: 'Watch the answer and advise only when it matters.',
     modelProfile: 'model-a',
     allowedWorkTools: ['read_file'],
-    allowedCollaborationTools: collaboration,
+    allowedCollaborationTools: tools,
     outputContract: 'notes',
   });
-  definition.nodes.push({
-    id: 'advisor',
-    type: 'agent',
-    label: 'advisor',
-    roleId: 'advisor_role',
-    invocation: 'observer',
-    outputName: 'notes',
-    review,
-  } as CorralDefinition['nodes'][number]);
-  for (const target of watches)
-    definition.capabilityLinks.push({
-      id: `watch_${target}`,
-      kind: 'advise',
-      sourceNodeId: 'advisor',
-      targetNodeId: target,
-    });
-  return definition;
+  return runRequest({
+    main: agentConfig({ allowedWorkTools: ['read_file'] }),
+    advisor,
+    advisorReview,
+  });
 }
-
 interface Setup {
-  definition?: CorralDefinition;
-  /** Model requests of each scheduled agent, by node; 1 when absent. */
+  body?: StartRunRequest;
+  /** Model requests of each scheduled agent, by purpose; 1 when absent. */
   turns?: Record<string, number>;
   /** Awaited before each reply of a scheduled agent. */
   work?: ScriptedAgentOptions['beforeReply'];
@@ -113,14 +93,13 @@ interface Setup {
   /** The file tools a writer may use. */
   files?: FileTools;
   store?: InMemoryRunStore;
-  /** Work styles the roles are bound to. */
+  /** The main agent’s permission policy. */
   harnesses?: HarnessResolver;
-  /** Scripts that take over a scheduled agent, by node. */
+  /** Scripts that take over a scheduled agent, by purpose. */
   scripts?: Record<string, ScriptedAgentOptions['script']>;
   /** Real-model mode with fixture models, for request records. */
   live?: boolean;
-  /** Saved Teams a `reference` Team node reads. */
-  corrals?: DefinitionSource;
+
   /** Admission gates in place of the defaults. */
   admission?: ConstructorParameters<typeof Coordinator>[0]['admission'];
 }
@@ -128,21 +107,21 @@ interface Setup {
 function setup(options: Setup = {}) {
   const reviews: AdvisorReviewRequest[] = [];
   const outcomes: ToolOutcome[] = [];
-  const permits: { nodeId: string; directives: DeliveredDirective[] }[] = [];
+  const permits: { purpose: string; directives: DeliveredDirective[] }[] = [];
   const workers = new Map<string, ScriptedAgentAdapter>();
-  const worker = (nodeId: string) => {
-    let adapter = workers.get(nodeId);
+  const worker = (purpose: string) => {
+    let adapter = workers.get(purpose);
     if (!adapter) {
       adapter = new ScriptedAgentAdapter({
-        turns: options.turns?.[nodeId] ?? 1,
+        turns: options.turns?.[purpose] ?? 1,
         beforeReply: options.work,
-        ...(options.scripts?.[nodeId] ? { script: options.scripts[nodeId] } : {}),
+        ...(options.scripts?.[purpose] ? { script: options.scripts[purpose] } : {}),
         reply: (turn, input, permit) => {
-          permits.push({ nodeId: input.nodeId, directives: permit.directives });
-          return `${input.nodeId} answer ${turn}`;
+          permits.push({ purpose: input.purpose, directives: permit.directives });
+          return `${input.purpose} answer ${turn}`;
         },
       });
-      workers.set(nodeId, adapter);
+      workers.set(purpose, adapter);
     }
     return adapter;
   };
@@ -161,9 +140,10 @@ function setup(options: Setup = {}) {
   });
   const agents: AgentAdapter = {
     async start(input, host) {
+      if (input.harness) await host.simulateHarness!();
       const handle = await (input.assignment.kind === 'advisor'
         ? advisor
-        : worker(input.nodeId)
+        : worker(input.purpose)
       ).start(input, host);
       return options.handle ? options.handle(handle, input) : handle;
     },
@@ -174,7 +154,7 @@ function setup(options: Setup = {}) {
     clock: new FakeClock(),
     ids: new SequentialIdFactory(),
     agents,
-    ...(options.corrals ? { corrals: options.corrals } : {}),
+
     ...(options.admission ? { admission: options.admission } : {}),
     ...(options.workspaceRoots ? { workspaceRoots: () => options.workspaceRoots ?? [] } : {}),
     ...(options.files ? { files: options.files } : {}),
@@ -195,11 +175,13 @@ function setup(options: Setup = {}) {
         }
       : {}),
   });
+  const req = options.body ?? advised();
+  const mode = options.live ? 'live' : 'mock';
   const started = coordinator.startRun({
-    schemaVersion: '0.1',
+    ...req,
     commandId: 'start',
-    mode: options.live ? 'live' : 'mock',
-    definition: options.definition ?? advised(),
+    mode,
+    options: { ...req.options, mode },
   });
   if (!started.runId) throw new Error(JSON.stringify(started));
   const runId = started.runId;
@@ -210,9 +192,9 @@ function setup(options: Setup = {}) {
   const ended = () =>
     wait((p) => ['succeeded', 'failed', 'cancelled'].includes(p.status), 'the run to end');
   const advisorExecution = () =>
-    Object.values(projection().executions).find((e) => e.nodeId === 'advisor');
-  const executionOf = (nodeId: string) =>
-    Object.values(projection().executions).find((e) => e.nodeId === nodeId);
+    Object.values(projection().executions).find((e) => e.purpose === 'advisor');
+  const executionOf = (purpose: string) =>
+    Object.values(projection().executions).find((e) => e.purpose === purpose);
   return {
     coordinator,
     store,
@@ -248,102 +230,21 @@ async function call(host: AgentHost, text: string, record?: ModelRequestRecord) 
     text,
     usage: { inputTokens: 10, outputTokens: 5 },
   });
-}
-
-/** Writes its last answer and submits it, as a scheduled worker ends. */
-async function submit(host: AgentHost, text: string): Promise<AgentSettlement> {
-  const written = await host.invokeTool({ name: 'write_artifact', args: { text } });
-  if (!written.ok) return { outcome: 'failed', error: written.error.message };
-  const submitted = await host.invokeTool({
-    name: 'submit_result',
-    args: { artifactVersionIds: [written.result.artifactVersionId] },
-  });
-  return submitted.ok ? { outcome: 'succeeded' } : { outcome: 'failed' };
+  return { outcome: 'succeeded' as const, finalTextModelCallId: permit.modelCallId };
 }
 
 describe('reviews', () => {
-  it('only observes selected shared Outrider targets and preserves on-demand consultation after disabling it', async () => {
-    const definition = linearCorral(['writer', 'editor']);
-    const shared = {
-      modelProfile: 'model-a',
-      principles: 'Explain weaknesses in the evidence.',
-      targets: { kind: 'all' as const },
-    };
-    definition.sharedOutrider = shared;
-    const ordinary: NonNullable<ScriptedAgentOptions['script']> = async (input, host) => {
-      await call(host, input.nodeId);
-      return submit(host, input.nodeId);
-    };
-    const scripts = { writer: ordinary, editor: ordinary };
-    const off = setup({ definition, scripts });
-    await off.ended();
-    expect(off.projection().status).toBe('succeeded');
-    expect(off.reviews).toEqual([]);
-    expect(Object.values(off.projection().executions).map((e) => e.nodeId)).toEqual([
-      'writer',
-      'editor',
-    ]);
-
-    const on = setup({
-      definition: {
-        ...definition,
-        sharedOutrider: {
-          ...shared,
-          observation: {
-            targets: { kind: 'selected', nodeIds: ['editor'] },
-            review: { interval: 1, maxRequestsPerReview: 4 },
-          },
-        },
-      },
-      scripts,
-      advisor: {
-        advise: () => [{ severity: 'concern', note: 'One claim lacks supporting evidence.' }],
-      },
-    });
-    await on.ended();
-    expect(on.projection().status).toBe('succeeded');
-    expect(on.reviews.length).toBeGreaterThan(0);
-    expect(
-      on.reviews.every(
-        (review) => on.projection().executions[review.targetExecutionId]?.nodeId === 'editor',
-      ),
-    ).toBe(true);
-    expect(on.events().some((event) => event.type === 'advice.admitted')).toBe(true);
-    expect(on.events().some((event) => event.type === 'message.question_created')).toBe(false);
-
-    const next = setup({
-      definition,
-      scripts: {
-        ...scripts,
-        writer: async (input, host) => {
-          const [target] = input.capabilities.askTo;
-          if (!target) throw new Error('Missing shared consultation');
-          await call(host, 'Ask about the evidence.');
-          const result = await host.invokeTool({
-            name: 'ask',
-            args: { targetNodeId: target.nodeId, body: 'Which evidence?' },
-          });
-          if (!result.ok) throw new Error(result.error.message);
-          return submit(host, 'Returned to work.');
-        },
-      },
-    });
-    await next.ended();
-    expect(next.projection().status).toBe('succeeded');
-    expect(next.reviews).toEqual([]);
-    expect(next.events().some((event) => event.type === 'message.answer_committed')).toBe(true);
-  });
   it('a review starts when the watched execution finished the interval of requests', async () => {
-    const s = setup({ turns: { writer: 3 } });
+    const s = setup({ turns: { main: 3 } });
     await s.ended();
     expect(s.projection().status).toBe('succeeded');
-    const writer = s.executionOf('writer');
+    const writer = s.executionOf('main');
     const first = s.reviews[0];
     expect(first?.targetExecutionId).toBe(writer?.executionId);
-    for (const turn of [1, 2, 3]) expect(first?.text).toContain(`writer answer ${turn}`);
-    // The first review reads the task the writer was given.
+    for (const turn of [1, 2, 3]) expect(first?.text).toContain(`main answer ${turn}`);
+    // The first review includes the main request.
     expect(first?.text).toContain('Compare two options using primary sources.');
-    // The editor is not watched.
+
     expect(s.reviews.every((r) => r.targetExecutionId === writer?.executionId)).toBe(true);
     expect(s.advisorExecution()?.status).toBe('succeeded');
   });
@@ -351,9 +252,9 @@ describe('reviews', () => {
   it('no review starts before the interval', async () => {
     const gate = new Gate();
     const s = setup({
-      turns: { writer: 3 },
+      turns: { main: 3 },
       work: async (turn, input) => {
-        if (input.nodeId === 'writer' && turn === 3) await gate.wait();
+        if (input.purpose === 'main' && turn === 3) await gate.wait();
       },
     });
     await s.wait((p) => Object.values(p.modelCalls).filter((c) => c.finished).length === 2);
@@ -369,11 +270,11 @@ describe('reviews', () => {
     const reviewing = new Gate();
     // Five calls in all: the writer's own count stays below the no-progress pause.
     const s = setup({
-      definition: advised({ interval: 1, maxRequestsPerReview: 8 }),
-      turns: { writer: 5 },
+      body: advised({ interval: 1, maxRequestsPerReview: 8 }),
+      turns: { main: 5 },
       work: async (turn, input) => {
-        // The writer waits for the first review to be under way before its second call.
-        if (input.nodeId === 'writer' && turn === 2) await until(() => s.reviews.length === 1);
+        // The main agent waits for the first review to be under way before its second call.
+        if (input.purpose === 'main' && turn === 2) await until(() => s.reviews.length === 1);
       },
       advisor: {
         beforeReply: async () => {
@@ -384,7 +285,7 @@ describe('reviews', () => {
     await s.wait(
       (p) =>
         Object.values(p.modelCalls).filter(
-          (c) => c.finished && p.executions[c.executionId]?.nodeId === 'writer',
+          (c) => c.finished && p.executions[c.executionId]?.purpose === 'main',
         ).length >= 5,
     );
     await idle();
@@ -393,81 +294,10 @@ describe('reviews', () => {
     await s.ended();
     expect(s.projection().status).toBe('succeeded');
     const second = s.reviews[1];
-    for (const turn of [2, 3, 4, 5]) expect(second?.text).toContain(`writer answer ${turn}`);
-    expect(second?.text).not.toContain('writer answer 1\n');
+    for (const turn of [2, 3, 4, 5]) expect(second?.text).toContain(`main answer ${turn}`);
+    expect(second?.text).not.toContain('main answer 1\n');
     // Then only the writer's end is left to read: never one review per call.
     expect(s.reviews.length).toBeLessThanOrEqual(3);
-  });
-
-  it('two advisors watching one execution each read every answer and the task input', async () => {
-    const definition = advised({ interval: 1, maxRequestsPerReview: 8 });
-    definition.nodes.push({
-      id: 'advisor_b',
-      type: 'agent',
-      label: 'advisor b',
-      roleId: 'advisor_role',
-      invocation: 'observer',
-      outputName: 'notes',
-      review: { interval: 1, maxRequestsPerReview: 8 },
-    } as CorralDefinition['nodes'][number]);
-    definition.capabilityLinks.push({
-      id: 'watch_b',
-      kind: 'advise',
-      sourceNodeId: 'advisor_b',
-      targetNodeId: 'writer',
-    });
-    const read: Record<string, string[]> = { advisor: [], advisor_b: [] };
-    const s = setup({
-      definition,
-      turns: { writer: 3 },
-      // Each writer request waits for the reviews of the one before to be handed out.
-      work: async (turn, input) => {
-        if (input.nodeId === 'writer' && turn > 1) await idle(40);
-      },
-      advisor: {
-        reviewTurns: (review, input) => {
-          read[input.nodeId]?.push(review.text);
-          return 1;
-        },
-      },
-    });
-    await s.ended();
-    expect(s.projection().status).toBe('succeeded');
-    for (const nodeId of ['advisor', 'advisor_b']) {
-      const texts = read[nodeId] ?? [];
-      expect(texts[0]).toContain('Compare two options using primary sources.');
-      for (const turn of [1, 2, 3]) expect(texts.join('\n')).toContain(`writer answer ${turn}`);
-    }
-  });
-
-  it('reviews of two watched executions run one after the other', async () => {
-    const first = new Gate();
-    const definition = advised({ interval: 1, maxRequestsPerReview: 8 }, ['writer', 'editor']);
-    let open = 0;
-    let most = 0;
-    const s = setup({
-      definition,
-      advisor: {
-        beforeReply: async () => {
-          open += 1;
-          most = Math.max(most, open);
-          if (s.reviews.length === 1) await first.wait();
-          open -= 1;
-        },
-      },
-      work: async (_turn, input) => {
-        // The editor's call ends while the writer's review is still running.
-        if (input.nodeId === 'editor') first.open();
-      },
-    });
-    await s.ended();
-    expect(s.projection().status).toBe('succeeded');
-    const writer = s.executionOf('writer')?.executionId;
-    const editor = s.executionOf('editor')?.executionId;
-    const order = s.reviews.map((r) => r.targetExecutionId);
-    expect(order[0]).toBe(writer);
-    expect(order).toContain(editor);
-    expect(most).toBe(1);
   });
 
   it('a compaction call is neither counted toward the interval nor read', async () => {
@@ -481,24 +311,24 @@ describe('reviews', () => {
     };
     const s = setup({
       live: true,
-      definition: advised({ interval: 2, maxRequestsPerReview: 8 }),
+      body: advised({ interval: 2, maxRequestsPerReview: 8 }),
       scripts: {
-        writer: async (_input, host) => {
-          await call(host, 'writer answer 1');
+        main: async (_input, host) => {
+          await call(host, 'main answer 1');
           await call(host, 'the compaction summary', compaction);
           await until(() => true);
           const before = s.reviews.length;
-          await call(host, 'writer answer 3');
+          const result = await call(host, 'main answer 3');
           await until(() => s.reviews.length > before, 'a review after the third call');
-          return submit(host, 'writer answer 3');
+          return result;
         },
       },
     });
     await s.ended();
     expect(s.projection().status).toBe('succeeded');
     const first = s.reviews[0];
-    expect(first?.text).toContain('writer answer 1');
-    expect(first?.text).toContain('writer answer 3');
+    expect(first?.text).toContain('main answer 1');
+    expect(first?.text).toContain('main answer 3');
     expect(first?.text).not.toContain('the compaction summary');
   });
 });
@@ -511,11 +341,11 @@ describe('advice', () => {
   function adviseOnce(advice: ScriptedAdvice[], extra: Setup = {}) {
     const given = new Gate();
     const s = setup({
-      definition: advised({ interval: 1, maxRequestsPerReview: 8 }),
-      turns: { writer: 3 },
+      body: advised({ interval: 1, maxRequestsPerReview: 8 }),
+      turns: { main: 3 },
       ...extra,
       work: async (turn, input) => {
-        if (input.nodeId === 'writer' && turn === 2) await given.wait();
+        if (input.purpose === 'main' && turn === 2) await given.wait();
         await extra.work?.(turn, input);
       },
       advisor: {
@@ -536,7 +366,7 @@ describe('advice', () => {
     expect(advice(s)).toEqual([
       { outcome: 'admitted', adviceId: expect.any(String), delivery: 'next_request' },
     ]);
-    const second = s.permits.find((p) => p.nodeId === 'writer' && p.directives.length);
+    const second = s.permits.find((p) => p.purpose === 'main' && p.directives.length);
     expect(second?.directives).toEqual([
       {
         directiveId: expect.any(String),
@@ -549,7 +379,7 @@ describe('advice', () => {
     expect(directive).toMatchObject({
       origin: 'advice',
       status: 'delivered',
-      targetExecutionId: s.executionOf('writer')?.executionId,
+      targetExecutionId: s.executionOf('main')?.executionId,
       advice: { severity: 'concern', observerExecutionId: s.advisorExecution()?.executionId },
     });
     const admitted = s.events().find((e) => e.type === 'advice.admitted');
@@ -615,7 +445,7 @@ describe('advice', () => {
     const cut: DeliveredDirective[] = [];
     const s = adviseOnce([{ severity: 'blocker', note: 'Stop: the brief asks for two options.' }], {
       handle: (handle, input) =>
-        input.nodeId === 'writer' ? { ...handle, interrupt: (d) => cut.push(d) } : handle,
+        input.purpose === 'main' ? { ...handle, interrupt: (d) => cut.push(d) } : handle,
     });
     await s.ended();
     expect(advice(s)).toEqual([
@@ -751,15 +581,15 @@ describe('advice', () => {
   it('advice its target never read is listed for the person, preserved advice too', async () => {
     const { unreadAdvice } = await import('../src/index.ts');
     const s = adviseOnce([{ severity: 'concern', note: 'Check the 2019 figure.' }], {
-      // The writer ends before another request reads the advice.
-      turns: { writer: 2 },
+      // The main agent ends before another request reads the advice.
+      turns: { main: 2 },
     });
     await s.ended();
     const unread = unreadAdvice(s.projection());
     expect(unread).toEqual([
       {
         adviceId: expect.any(String),
-        targetExecutionId: s.executionOf('writer')?.executionId,
+        targetExecutionId: s.executionOf('main')?.executionId,
         observerExecutionId: s.advisorExecution()?.executionId,
         severity: 'concern',
         text: 'Check the 2019 figure.',
@@ -846,9 +676,9 @@ describe('advice', () => {
     ]);
   });
 
-  it('a role that lists advise itself advises the same way', async () => {
+  it('granting advise explicitly still delivers concerns to the next request', async () => {
     const s = adviseOnce([{ severity: 'concern', note: 'The 2024 figure is from 2019.' }], {
-      definition: advised({ interval: 1, maxRequestsPerReview: 8 }, ['writer'], ['advise']),
+      body: advised({ interval: 1, maxRequestsPerReview: 8 }, ['advise']),
     });
     await s.ended();
     expect(fates(s)).toEqual(['next_request']);
@@ -856,8 +686,13 @@ describe('advice', () => {
 
   it('a retransmission of the same advise call returns the first result and records it once', async () => {
     const results: ToolOutcome[] = [];
+    const sent = new Gate();
     const s = setup({
-      definition: advised({ interval: 1, maxRequestsPerReview: 8 }),
+      body: advised({ interval: 1, maxRequestsPerReview: 8 }),
+      turns: { main: 2 },
+      work: async (turn) => {
+        if (turn === 2) await sent.wait();
+      },
       advisor: {
         script: async (_input, host) => {
           for (;;) {
@@ -872,6 +707,7 @@ describe('advice', () => {
             if (!authorized.ok) throw new Error(authorized.error.message);
             results.push(await host.executeTool(authorized.toolCallId));
             results.push(await host.executeTool(authorized.toolCallId));
+            sent.open();
           }
         },
       },
@@ -897,7 +733,7 @@ describe('advice', () => {
   it('refuses advice outside a review: there is no execution under review', async () => {
     const results: ToolOutcome[] = [];
     const s = setup({
-      definition: advised({ interval: 1, maxRequestsPerReview: 8 }),
+      body: advised({ interval: 1, maxRequestsPerReview: 8 }),
       advisor: {
         script: async (_input, host) => {
           results.push(
@@ -950,8 +786,8 @@ describe('advice', () => {
 describe('the advisor’s own record', () => {
   it('a review ends at its request cap and the advisor waits for the next one', async () => {
     const s = setup({
-      definition: advised({ interval: 1, maxRequestsPerReview: 2 }),
-      turns: { writer: 1 },
+      body: advised({ interval: 1, maxRequestsPerReview: 2 }),
+      turns: { main: 1 },
       advisor: { reviewTurns: () => 5 },
     });
     await s.ended();
@@ -974,7 +810,7 @@ describe('the advisor’s own record', () => {
     const steps: string[] = [];
     const s = setup({
       live: true,
-      definition: advised({ interval: 1, maxRequestsPerReview: 2 }),
+      body: advised({ interval: 1, maxRequestsPerReview: 2 }),
       handle: (handle, input) =>
         input.assignment.kind === 'advisor'
           ? {
@@ -1020,8 +856,8 @@ describe('the advisor’s own record', () => {
 
   it('long reviews never bring the run to the no-progress pause', async () => {
     const s = setup({
-      definition: advised({ interval: 1, maxRequestsPerReview: 8 }),
-      turns: { writer: 3 },
+      body: advised({ interval: 1, maxRequestsPerReview: 8 }),
+      turns: { main: 3 },
       advisor: { reviewTurns: () => 8 },
     });
     await s.ended();
@@ -1034,54 +870,48 @@ describe('the advisor’s own record', () => {
     ).toBe(false);
   });
 
-  it('with an advisor, the watched role’s own replies still bring a configured no-progress pause', async () => {
-    const s = setup({ turns: { writer: 8 }, admission: NO_PROGRESS_APPROVAL });
+  it('with an advisor, the main agent’s own replies still bring a configured no-progress pause', async () => {
+    const s = setup({ turns: { main: 8 }, admission: NO_PROGRESS_APPROVAL });
     await s.wait((p) => Object.values(p.approvals).some((a) => a.status === 'pending'));
     const p = s.projection();
     expect(Object.values(p.approvals).map((a) => a.limit)).toEqual([
       { kind: 'no_progress', used: 6, max: 6 },
     ]);
-    const writer = s.executionOf('writer')?.executionId;
+    const writer = s.executionOf('main')?.executionId;
     expect(p.progress.observedCalls).toHaveLength(6);
     for (const id of p.progress.observedCalls) expect(p.modelCalls[id]?.executionId).toBe(writer);
   });
 
-  it('reads what a watched role wrote; another role’s artifact is refused', async () => {
-    // The role lists no collaboration tools; reading is the Coordinator's to give.
-    const definition = advised({ interval: 1, maxRequestsPerReview: 8 }, ['editor']);
+  it('permits reading the main answer while refusing an investigation result outside the review', async () => {
+    const body = investigationRequest({}, { advisor: { modelProfile: 'model-a' } });
     const reads: Record<string, ToolOutcome> = {};
-    const versionOf = (nodeId: string) => {
-      const p = s.projection();
-      return Object.values(p.artifacts).find(
-        (a) => p.executions[a.authorExecutionId]?.nodeId === nodeId,
-      )?.artifactVersionId;
-    };
     const s = setup({
-      definition,
-      scripts: {
-        editor: async (_input, host) => {
-          await call(host, 'editor answer 1');
-          await host.invokeTool({ name: 'write_artifact', args: { text: 'editor draft' } });
-          await call(host, 'editor answer 2');
-          await until(() => 'watched' in reads, 'the advisor to read');
-          return submit(host, 'editor answer 2');
-        },
-      },
+      body,
       advisor: {
         script: async (_input, host) => {
           for (;;) {
-            const review = await host.nextReview?.();
+            const review = await host.nextReview!();
             if (!review) return { outcome: 'succeeded' };
-            const watched = versionOf('editor');
-            const other = versionOf('writer');
-            if (!watched || !other || 'watched' in reads) continue;
+            const version = (purpose: string) => {
+              const p = s.projection();
+              return Object.values(p.artifacts).find(
+                (a) => p.executions[a.authorExecutionId]?.purpose === purpose,
+              )?.artifactVersionId;
+            };
+            await until(
+              () => !!version('main') && !!version('inspect'),
+              'both investigation and main artifacts',
+            );
+            const main = version('main'),
+              other = version('inspect');
+            if (!main || !other || reads.watched) continue;
             reads.other = await host.invokeTool({
               name: 'read_artifact',
               args: { artifactVersionId: other },
             });
             reads.watched = await host.invokeTool({
               name: 'read_artifact',
-              args: { artifactVersionId: watched },
+              args: { artifactVersionId: main },
             });
           }
         },
@@ -1089,24 +919,28 @@ describe('the advisor’s own record', () => {
     });
     await s.ended();
     expect(s.projection().status).toBe('succeeded');
+    expect(
+      Object.values(s.projection().artifacts).map(
+        (a) => s.projection().executions[a.authorExecutionId]?.purpose,
+      ),
+    ).toEqual(expect.arrayContaining(['main', 'inspect']));
+    expect(s.advisorExecution()?.status).toBe('succeeded');
     expect(reads.watched?.ok).toBe(true);
     expect(reads.other?.ok ? null : reads.other?.error.code).toBe('CAPABILITY_DENIED');
   });
-
   it('a path inside the run’s work folder reaches the review as [workspace]', async () => {
-    const definition = advised({ interval: 1, maxRequestsPerReview: 8 });
-    definition.roles.find((r) => r.id === 'writer_role')?.allowedWorkTools.push('read_file');
+    const body = advised({ interval: 1, maxRequestsPerReview: 8 });
+
     const s = setup({
-      definition,
+      body,
       workspaceRoots: ['/work/project'],
       files: { available: () => true, execute: async () => ({ text: 'one line' }) },
       scripts: {
-        writer: async (_input, host) => {
+        main: async (_input, host) => {
           // The tool follows the request that asked for it.
-          await call(host, 'writer answer 1');
+          await call(host, 'main answer 1');
           await host.invokeTool({ name: 'read_file', args: { path: '/work/project/src/app.ts' } });
-          await call(host, 'writer answer 2');
-          return submit(host, 'writer answer 2');
+          return call(host, 'main answer 2');
         },
       },
     });
@@ -1117,7 +951,7 @@ describe('the advisor’s own record', () => {
   });
 
   it('the advisor’s usage is recorded on its own execution', async () => {
-    const s = setup({ turns: { writer: 3 } });
+    const s = setup({ turns: { main: 3 } });
     await s.ended();
     const advisor = s.advisorExecution();
     const calls = (advisor?.modelCallIds ?? []).map((id) => s.projection().modelCalls[id]);
@@ -1133,16 +967,16 @@ describe('the advisor’s own record', () => {
   it('the run does not end during the last review', async () => {
     const last = new Gate();
     const s = setup({
-      turns: { writer: 1 },
+      turns: { main: 1 },
       advisor: {
         beforeReply: async () => {
           await last.wait();
         },
       },
     });
-    await s.wait((p) => Object.values(p.executions).some((e) => e.nodeId === 'advisor'));
+    await s.wait((p) => Object.values(p.executions).some((e) => e.purpose === 'advisor'));
     await s.wait(
-      (p) => p.executions[s.executionOf('editor')?.executionId ?? '']?.status === 'succeeded',
+      (p) => p.executions[s.executionOf('main')?.executionId ?? '']?.status === 'succeeded',
     );
     await idle();
     expect(s.projection().status).toBe('running');
@@ -1164,14 +998,14 @@ describe('the advisor’s own record', () => {
   it('cancelling the run cancels the advisor before the run is cancelled', async () => {
     const hold = new Gate();
     const s = setup({
-      turns: { writer: 1 },
+      body: advised({ interval: 1, maxRequestsPerReview: 8 }),
+      turns: { main: 2 },
       advisor: { beforeReply: () => hold.wait() },
-      // The editor still works: more than the last review is left, so the run is cancelled.
-      work: async (_turn, input) => {
-        if (input.nodeId === 'editor') await hold.wait();
+      work: async (turn) => {
+        if (turn === 2) await hold.wait();
       },
     });
-    await s.wait((p) => Object.values(p.executions).some((e) => e.nodeId === 'advisor'));
+    await s.wait((p) => Object.values(p.executions).some((e) => e.purpose === 'advisor'));
     s.coordinator.submit({
       schemaVersion: '0.1',
       commandId: 'cancel',
@@ -1200,14 +1034,14 @@ describe('the advisor’s own record', () => {
   it('cancelling the run reaches an advisor resting between reviews', async () => {
     const hold = new Gate();
     const s = setup({
-      definition: advised({ interval: 1, maxRequestsPerReview: 8 }),
-      turns: { writer: 2 },
+      body: advised({ interval: 1, maxRequestsPerReview: 8 }),
+      turns: { main: 2 },
       work: async (turn, input) => {
-        if (input.nodeId === 'writer' && turn === 2) await hold.wait();
+        if (input.purpose === 'main' && turn === 2) await hold.wait();
       },
     });
     await s.wait((p) => {
-      const advisor = Object.values(p.executions).find((e) => e.nodeId === 'advisor');
+      const advisor = Object.values(p.executions).find((e) => e.purpose === 'advisor');
       return advisor?.status === 'waiting_message';
     }, 'the advisor to rest');
     s.coordinator.submit({
@@ -1227,9 +1061,9 @@ describe('the advisor’s own record', () => {
   it('pausing the run reaches the advisor: no review request goes out until resume', async () => {
     const hold = new Gate();
     const s = setup({
-      turns: { writer: 3 },
+      turns: { main: 3 },
       work: async (turn, input) => {
-        if (input.nodeId === 'writer' && turn === 3) await hold.wait();
+        if (input.purpose === 'main' && turn === 3) await hold.wait();
       },
     });
     await s.wait((p) => Object.values(p.modelCalls).filter((c) => c.finished).length === 2);
@@ -1262,16 +1096,16 @@ describe('the advisor’s own record', () => {
   it('a review that falls due while the run is paused waits for resume', async () => {
     const hold = new Gate();
     const s = setup({
-      definition: advised({ interval: 1, maxRequestsPerReview: 8 }),
-      turns: { writer: 3 },
+      body: advised({ interval: 1, maxRequestsPerReview: 8 }),
+      turns: { main: 3 },
       work: async (turn, input) => {
-        if (input.nodeId === 'writer' && turn === 3) await hold.wait();
+        if (input.purpose === 'main' && turn === 3) await hold.wait();
       },
     });
     await s.wait(
       (p) =>
         s.reviews.length === 2 &&
-        Object.values(p.executions).find((e) => e.nodeId === 'advisor')?.status ===
+        Object.values(p.executions).find((e) => e.purpose === 'advisor')?.status ===
           'waiting_message',
       'the advisor to rest after two reviews',
     );
@@ -1285,7 +1119,7 @@ describe('the advisor’s own record', () => {
         payload: { scope: 'run' },
       });
     control('pause');
-    // The writer's third answer schedules a review while the run is pausing.
+    // The main agent's third answer schedules a review while the run is pausing.
     hold.open();
     await s.wait((p) => p.status === 'paused', 'the pause');
     await idle();
@@ -1300,15 +1134,15 @@ describe('the advisor’s own record', () => {
   it('cancelling only the advisor does not hold the run for a person', async () => {
     const hold = new Gate();
     const s = setup({
-      definition: advised({ interval: 1, maxRequestsPerReview: 8 }),
-      turns: { writer: 2 },
+      body: advised({ interval: 1, maxRequestsPerReview: 8 }),
+      turns: { main: 2 },
       work: async (turn, input) => {
-        if (input.nodeId === 'writer' && turn === 2) await hold.wait();
+        if (input.purpose === 'main' && turn === 2) await hold.wait();
       },
     });
     await s.wait(
       (p) =>
-        Object.values(p.executions).find((e) => e.nodeId === 'advisor')?.status ===
+        Object.values(p.executions).find((e) => e.purpose === 'advisor')?.status ===
         'waiting_message',
       'the advisor to rest',
     );
@@ -1329,14 +1163,14 @@ describe('the advisor’s own record', () => {
     expect(
       s
         .events()
-        .some((e) => e.type === 'workflow.default_selected' && e.payload.site === 'required_task'),
-    ).toBe(false);
+        .filter((e) => e.type === 'approval.requested' || e.type === 'user_input.requested'),
+    ).toEqual([]);
   });
 
-  it('an advisor that fails changes neither the run’s result nor its output, and reviews no more', async () => {
+  it('a failed advisor leaves the main result intact and stops reviewing', async () => {
     const s = setup({
-      definition: advised({ interval: 1, maxRequestsPerReview: 8 }),
-      turns: { writer: 3 },
+      body: advised({ interval: 1, maxRequestsPerReview: 8 }),
+      turns: { main: 3 },
       advisor: {
         beforeReply: async () => {
           throw new Error('the advisor model broke');
@@ -1349,19 +1183,24 @@ describe('the advisor’s own record', () => {
     expect(s.advisorExecution()?.status).toBe('failed');
     expect(s.reviews).toHaveLength(1);
     expect(
-      Object.values(s.projection().executions).filter((e) => e.nodeId === 'advisor'),
+      Object.values(s.projection().executions).filter((e) => e.purpose === 'advisor'),
     ).toHaveLength(1);
   });
 
   it('a review that cannot be built stops its advisor, never the run', async () => {
-    // A store whose saved replies cannot be read back: the first review never starts.
+    // A failure while loading an earlier reply must not prevent publishing the final one.
     class UnreadableReplies extends InMemoryRunStore {
       override getArtifactText(runId: string, ref: string) {
-        if (ref.startsWith('response_')) throw new Error('the saved reply cannot be read');
+        if (ref.startsWith('response_') && super.getArtifactText(runId, ref) === 'main answer 1')
+          throw new Error('the saved reply cannot be read');
         return super.getArtifactText(runId, ref);
       }
     }
-    const s = setup({ store: new UnreadableReplies(), turns: { writer: 3 } });
+    const s = setup({
+      store: new UnreadableReplies(),
+      turns: { main: 3 },
+      body: advised({ interval: 2, maxRequestsPerReview: 8 }),
+    });
     await s.ended();
     expect(s.projection().status).toBe('succeeded');
     expect(s.projection().output).not.toBeNull();
@@ -1372,8 +1211,8 @@ describe('the advisor’s own record', () => {
 describe('who may give advice', () => {
   it('refuses advice from an attempt that is not the advisor’s current one', async () => {
     const hold = new Gate();
-    const s = setup({ turns: { writer: 1 }, advisor: { beforeReply: () => hold.wait() } });
-    await s.wait((p) => Object.values(p.executions).some((e) => e.nodeId === 'advisor'));
+    const s = setup({ turns: { main: 1 }, advisor: { beforeReply: () => hold.wait() } });
+    await s.wait((p) => Object.values(p.executions).some((e) => e.purpose === 'advisor'));
     await until(() => s.reviews.length === 1);
     const advisor = s.advisorExecution();
     const submit = (attemptNo: number, observerExecutionId = advisor?.executionId ?? '') =>
@@ -1395,55 +1234,29 @@ describe('who may give advice', () => {
         },
       });
     expect(submit(2).error?.code).toBe('TARGET_TERMINAL');
-    expect(submit(1, s.executionOf('editor')?.executionId).error?.code).toBe('TARGET_TERMINAL');
+    expect(submit(1, s.executionOf('main')?.executionId).error?.code).toBe('TARGET_TERMINAL');
     expect(s.events().some((e) => e.type.startsWith('advice.'))).toBe(false);
     // The current attempt about the execution under review is admitted.
     expect(submit(1)).toMatchObject({ status: 'accepted' });
     hold.open();
     await s.ended();
   });
-
-  it('an advisor of a referenced Team runs', async () => {
-    const saved = advised();
-    saved.id = 'saved';
-    const top = linearCorral(['lead'], 'top');
-    top.nodes.push({
-      id: 'team',
-      type: 'team',
-      label: 'team',
-      source: { kind: 'reference', corralId: 'saved', definitionRevision: 1 },
-    });
-    top.controlEdges = [
-      { id: 'e1', source: 'lead', sourcePort: 'out', target: 'team', targetPort: 'enter' },
-      { id: 'e2', source: 'team', sourcePort: 'next', target: 'output', targetPort: 'in' },
-    ];
-    const s = setup({
-      definition: top,
-      corrals: { getDefinition: (id) => (id === 'saved' ? saved : null) },
-    });
-    await s.ended();
-    expect(s.projection().status).toBe('succeeded');
-    const advisor = s.executionOf('team.advisor');
-    expect(advisor?.status).toBe('succeeded');
-    const writer = s.executionOf('team.writer');
-    expect(s.reviews.map((r) => r.targetExecutionId)).toContain(writer?.executionId);
-  });
 });
 
 describe('a person’s instruction', () => {
-  /** The writer holds its second request, so the run and its advisor are still going. */
+  /** The main agent holds its second request, so the run and its advisor are still going. */
   async function held() {
     const hold = new Gate();
     const s = setup({
-      definition: advised({ interval: 1, maxRequestsPerReview: 8 }),
-      turns: { writer: 2 },
+      body: advised({ interval: 1, maxRequestsPerReview: 8 }),
+      turns: { main: 2 },
       work: async (turn, input) => {
-        if (input.nodeId === 'writer' && turn === 2) await hold.wait();
+        if (input.purpose === 'main' && turn === 2) await hold.wait();
       },
     });
     await s.wait(
       (p) =>
-        Object.values(p.executions).find((e) => e.nodeId === 'advisor')?.status ===
+        Object.values(p.executions).find((e) => e.purpose === 'advisor')?.status ===
         'waiting_message',
       'the advisor to rest',
     );
@@ -1478,9 +1291,9 @@ describe('a person’s instruction', () => {
     await s.ended();
   });
 
-  it('a steer to the role it watches is still accepted', async () => {
+  it('a steer to the main agent is still accepted', async () => {
     const s = await held();
-    const writer = s.executionOf('writer')?.executionId ?? '';
+    const writer = s.executionOf('main')?.executionId ?? '';
     const receipt = s.steer('steer_writer', writer);
     expect(receipt.status).toBe('queued');
     expect(receipt.error).toBeFalsy();
@@ -1507,10 +1320,10 @@ describe('advice and the session queue', () => {
     const { carriedDirectives } = await import('../src/index.ts');
     const given = new Gate();
     const s = setup({
-      definition: advised({ interval: 1, maxRequestsPerReview: 8 }),
-      turns: { writer: 2 },
+      body: advised({ interval: 1, maxRequestsPerReview: 8 }),
+      turns: { main: 2 },
       work: async (turn, input) => {
-        if (input.nodeId === 'writer' && turn === 2) await given.wait();
+        if (input.purpose === 'main' && turn === 2) await given.wait();
       },
       advisor: {
         advise: () =>
@@ -1561,34 +1374,34 @@ describe('the advisor’s tools', () => {
     },
   } as unknown as EffectiveHarnessSnapshot;
 
-  /** What the role allowlist decides for an advisor's call, its role bound to a work style. */
+  /** Apply the advisor restrictions even against a broad profile. */
   function decide(
     name: string,
     args: Record<string, unknown>,
     extra: Partial<ToolGateView> = {},
-    role: Partial<AgentStartInput['role']> = {},
-    assignment: Partial<AgentStartInput['assignment']> = { kind: 'advisor', watches: ['writer'] },
+    selection: Partial<AgentStartInput['agent']> = {},
+    assignment: Partial<AgentStartInput['assignment']> = { kind: 'advisor', watches: ['main'] },
   ) {
-    const gate = DEFAULT_GATES['tool.authorize'].find((g) => g.id === 'role_allowlist');
-    if (!gate) throw new Error('no role allowlist');
+    const gate = DEFAULT_GATES['tool.authorize'].find((g) => g.id === 'agent_allowlist');
+    if (!gate) throw new Error('no agent allowlist');
     const input = {
       executionId: 'exec_advisor',
-      nodeId: 'advisor',
+      purpose: 'advisor',
       attemptNo: 1,
       assignment,
-      role: {
-        id: 'advisor_role',
+      agent: {
         name: 'Reviewer',
         prompt: 'Watch.',
         modelProfile: 'model-a',
         allowedWorkTools: ['read_file'],
         allowedCollaborationTools: [],
         outputContract: 'notes',
-        ...role,
+        ...selection,
       },
       harness: workStyle,
       inputs: [],
-      capabilities: { delegateTo: [], askTo: [] },
+      canDelegate: false,
+      canAskParent: false,
     } as unknown as AgentStartInput;
     const decision = gate.check({
       projection: emptyProjection('run_1'),
@@ -1596,32 +1409,34 @@ describe('the advisor’s tools', () => {
       input,
       proposal: { name, args },
       policy: SPEC_HARD_CAPS,
-      callables: { delegate: [], question: [] },
+
       externalTools: true,
       fileTools: true,
-      responderOf: () => undefined,
+      parentQuestionTarget: () => undefined,
       readable: () => new Set<string>(),
       ...extra,
     } as ToolGateView);
     return decision.kind === 'refuse' ? decision.code : decision.kind;
   }
 
-  it('an advisor whose role lists no collaboration tools may advise', () => {
+  it('an advisor without declared collaboration tools may advise', () => {
     expect(decide('advise', { severity: 'concern', note: 'Name the source.' })).toBe('allow');
     expect(decide('read_file', { path: 'a.txt' })).toBe('allow');
   });
 
-  it('whatever its role or work style lists, the rest is refused', () => {
-    const role = {
+  it('a broad profile cannot add collaboration tools or activate extensions', () => {
+    const agent = {
       allowedWorkTools: ['read_file', 'write_artifact', 'run_command'],
       allowedCollaborationTools: ['submit_result', 'update_plan', 'spawn_subagents'],
-    } as unknown as Partial<AgentStartInput['role']>;
-    expect(decide('echo', { text: 'side effect' }, { descriptor }, role)).toBe('CAPABILITY_DENIED');
-    expect(decide('run_check', { commandId: 'types' }, {}, role)).toBe('CAPABILITY_DENIED');
+    } as unknown as Partial<AgentStartInput['agent']>;
+    expect(decide('echo', { text: 'side effect' }, { descriptor }, agent)).toBe(
+      'CAPABILITY_DENIED',
+    );
+    expect(decide('run_check', { commandId: 'types' }, {}, agent)).toBe('CAPABILITY_DENIED');
     for (const name of ['write_artifact', 'submit_result', 'update_plan', 'spawn_subagents'])
-      expect(decide(name, {}, {}, role)).toBe('CAPABILITY_DENIED');
-    // A read tool its role did not pick stays closed.
-    expect(decide('list_files', {}, {}, role)).toBe('CAPABILITY_DENIED');
+      expect(decide(name, {}, {}, agent)).toBe('CAPABILITY_DENIED');
+    // A read tool outside the agent's selection stays closed.
+    expect(decide('list_files', {}, {}, agent)).toBe('CAPABILITY_DENIED');
     // An extension tool that takes the name of one of the advisor's tools is still an extension
     // tool, even where the work style would let it run.
     expect(
@@ -1629,19 +1444,19 @@ describe('the advisor’s tools', () => {
         'advise',
         { severity: 'nit', note: 'x' },
         { descriptor: { ...descriptor, name: 'advise' } },
-        role,
+        agent,
       ),
     ).toBe('CAPABILITY_DENIED');
   });
 
   it('only an advisor advises, with a known severity and a note of 1 to 1,000 characters', () => {
     const work = { allowedCollaborationTools: ['advise'] } as unknown as Partial<
-      AgentStartInput['role']
+      AgentStartInput['agent']
     >;
-    // A working role whose work style offers `advise` still may not use it.
+    // A main agent whose profile offers `advise` still may not use it.
     expect(
       decide('advise', { severity: 'nit', note: 'x' }, { simulation: true }, work, {
-        kind: 'scheduled',
+        kind: 'main',
       }),
     ).toBe('CAPABILITY_DENIED');
     expect(decide('advise', { severity: 'nit', note: 'x'.repeat(1001) })).toBe('SCHEMA_INVALID');
@@ -1661,14 +1476,12 @@ describe('the advisor’s tools', () => {
     expect(decide('advise', { severity: 'nit', note: 'x', commandId: 'c' })).toBe('SCHEMA_INVALID');
   });
 
-  it('an advisor starts without its role’s work style and with only its own tools', async () => {
-    const definition = advised({ interval: 1, maxRequestsPerReview: 8 });
-    const role = definition.roles.find((r) => r.id === 'advisor_role');
-    if (!role) throw new Error('no advisor role');
-    role.harness = workStyle.binding;
+  it('an advisor starts without native resources and with only its own read tools', async () => {
+    const body = advised({ interval: 1, maxRequestsPerReview: 8 });
+    body.main.harness = workStyle.binding;
     let started: AgentStartInput | undefined;
     const s = setup({
-      definition,
+      body,
       harnesses: {
         resolve: () => JSON.parse(JSON.stringify(workStyle)) as EffectiveHarnessSnapshot,
         readSkill: () => ({ text: 'x', sha256: 'e'.repeat(64) }),
@@ -1684,40 +1497,17 @@ describe('the advisor’s tools', () => {
     await s.ended();
     expect(s.projection().status).toBe('succeeded');
     expect(started?.harness).toBeUndefined();
-    expect(started?.role.harness).toBeUndefined();
-    expect(started?.role.allowedCollaborationTools).toEqual(['read_artifact', 'advise']);
-    expect(started?.role.allowedWorkTools).toEqual(['read_file']);
+    expect(started?.agent.harness).toBeUndefined();
+    expect(started?.agent.allowedCollaborationTools).toEqual(['read_artifact', 'advise']);
+    expect(started?.agent.allowedWorkTools).toEqual([]);
   });
 });
 
 describe('the advisor and item delegation', () => {
   for (const reviewing of [false, true])
     it(`an advisor ${reviewing ? 'in a review' : 'resting between reviews'} does not hold item delegation`, async () => {
-      const definition = collaborationCorral();
-      definition.roles.push({
-        id: 'advisor_role',
-        name: 'Reviewer',
-        prompt: 'Watch.',
-        modelProfile: 'model-a',
-        allowedWorkTools: [],
-        allowedCollaborationTools: [],
-        outputContract: 'notes',
-      });
-      definition.nodes.push({
-        id: 'advisor',
-        type: 'agent',
-        label: 'advisor',
-        roleId: 'advisor_role',
-        invocation: 'observer',
-        outputName: 'notes',
-        review: { interval: 1, maxRequestsPerReview: 8 },
-      } as CorralDefinition['nodes'][number]);
-      definition.capabilityLinks.push({
-        id: 'watch_research',
-        kind: 'advise',
-        sourceNodeId: 'advisor',
-        targetNodeId: 'research',
-      });
+      const body = investigationRequest({}, { advisor: { modelProfile: 'model-a' } });
+      body.advisorReview = { interval: 1, maxRequestsPerReview: 8 };
       const held = new Gate();
       let reviews = 0;
       let spawned: ToolOutcome | undefined;
@@ -1735,7 +1525,7 @@ describe('the advisor and item delegation', () => {
           return 1;
         },
         script: async (input, host) => {
-          if (input.nodeId === 'research') {
+          if (input.purpose === 'main') {
             await call(host, 'research first answer');
             await until(() => reviews > 0, 'the first review');
             if (!reviewing) await idle(60);
@@ -1743,16 +1533,13 @@ describe('the advisor and item delegation', () => {
               name: 'spawn_subagents',
               args: {
                 mode: 'items',
-                tasks: [
-                  { targetNodeId: 'helper', brief: 'Only alpha' },
-                  { targetNodeId: 'helper', brief: 'Only beta' },
-                ],
+                tasks: [{ brief: 'Only alpha' }, { brief: 'Only beta' }],
               },
             });
             held.open();
-            return submit(host, 'notes');
+            return call(host, 'notes');
           }
-          if (input.nodeId === 'helper') return submit(host, 'part');
+          if (input.purpose === 'inspect') return call(host, 'part');
           return null;
         },
       });
@@ -1764,12 +1551,7 @@ describe('the advisor and item delegation', () => {
         ids: new SequentialIdFactory(),
         agents,
       });
-      const started = coordinator.startRun({
-        schemaVersion: '0.1',
-        commandId: 'start',
-        mode: 'mock',
-        definition,
-      });
+      const started = coordinator.startRun(body);
       const runId = started.runId ?? '';
       await until(
         () =>
@@ -1805,15 +1587,15 @@ describe('a run that ends without its output', () => {
     };
   }
 
-  it('a failing writer: the queued last review gives no advice and the advisor stops', async () => {
+  it('a failing main: the queued last review gives no advice and the advisor stops', async () => {
     const held = new Gate();
     const s = setup({
-      definition: advised({ interval: 1, maxRequestsPerReview: 8 }),
+      body: advised({ interval: 1, maxRequestsPerReview: 8 }),
       scripts: {
-        writer: async (_input, host) => {
-          await call(host, 'writer answer 1');
+        main: async (_input, host) => {
+          await call(host, 'main answer 1');
           await until(() => s.reviews.length === 1, 'the first review');
-          await call(host, 'writer answer 2');
+          await call(host, 'main answer 2');
           return { outcome: 'failed', error: 'the writer broke' };
         },
       },
@@ -1841,16 +1623,14 @@ describe('the advisor’s name on its advice', () => {
     ],
   ] as const)
     it(`${label} reaches the target as one short plain line`, async () => {
-      const definition = advised({ interval: 1, maxRequestsPerReview: 8 });
-      const role = definition.roles.find((r) => r.id === 'advisor_role');
-      if (!role) throw new Error('no advisor role');
-      role.name = name;
+      const body = advised({ interval: 1, maxRequestsPerReview: 8 });
+      body.advisor!.name = name;
       const given = new Gate();
       const s = setup({
-        definition,
-        turns: { writer: 3 },
+        body,
+        turns: { main: 3 },
         work: async (turn, input) => {
-          if (input.nodeId === 'writer' && turn === 2) await given.wait();
+          if (input.purpose === 'main' && turn === 2) await given.wait();
         },
         advisor: {
           advise: () =>
@@ -1895,14 +1675,9 @@ describe('the advisor’s reviews, its end and its advice, in detail', () => {
 
   it('a review with nothing new to read is never handed to the advisor', async () => {
     const s = setup({
-      definition: advised({ interval: 1, maxRequestsPerReview: 8 }),
+      body: advised({ interval: 1, maxRequestsPerReview: 8 }),
       scripts: {
-        // Its work is written first, so the review of its one call reads everything.
-        writer: async (_input, host) => {
-          const settled = await submit(host, 'writer answer 1');
-          await call(host, 'writer answer 1');
-          return settled;
-        },
+        main: async (_input, host) => call(host, 'main answer 1'),
       },
     });
     await s.ended();
@@ -1917,10 +1692,10 @@ describe('the advisor’s reviews, its end and its advice, in detail', () => {
       ['Name the second source.', 'Date the second figure.', 'Define the second acronym.'],
     ];
     const s = setup({
-      definition: advised({ interval: 1, maxRequestsPerReview: 8 }),
-      turns: { writer: 3 },
+      body: advised({ interval: 1, maxRequestsPerReview: 8 }),
+      turns: { main: 3 },
       work: async (turn, input) => {
-        if (input.nodeId === 'writer' && turn > 1)
+        if (input.purpose === 'main' && turn > 1)
           await until(() => s.outcomes.length === 3 * (turn - 1), 'the advice of a review');
       },
       advisor: {
@@ -1934,7 +1709,7 @@ describe('the advisor’s reviews, its end and its advice, in detail', () => {
 
   it('an advisor that ends before it was told to has failed', async () => {
     const s = setup({
-      definition: advised({ interval: 1, maxRequestsPerReview: 8 }),
+      body: advised({ interval: 1, maxRequestsPerReview: 8 }),
       advisor: {
         script: async (_input, host) => {
           await host.nextReview?.();
@@ -1951,7 +1726,7 @@ describe('the advisor’s reviews, its end and its advice, in detail', () => {
     const told = new Gate();
     const settle = new Gate();
     const s = setup({
-      definition: advised({ interval: 1, maxRequestsPerReview: 8 }),
+      body: advised({ interval: 1, maxRequestsPerReview: 8 }),
       advisor: {
         script: async (_input, host) => {
           while (await host.nextReview?.()) {}
@@ -1972,7 +1747,7 @@ describe('the advisor’s reviews, its end and its advice, in detail', () => {
   it('an advisor asks the model only inside a review', async () => {
     const tried: string[] = [];
     const s = setup({
-      definition: advised({ interval: 1, maxRequestsPerReview: 8 }),
+      body: advised({ interval: 1, maxRequestsPerReview: 8 }),
       advisor: {
         script: async (_input, host) => {
           await call(host, 'before any review').catch((error: Error) => tried.push(error.message));
@@ -1986,34 +1761,34 @@ describe('the advisor’s reviews, its end and its advice, in detail', () => {
     expect(s.advisorExecution()?.modelCallIds ?? []).toEqual([]);
   });
 
-  it('advice to a target being cancelled is kept, not delivered', async () => {
-    const hold = new Gate();
+  it('cancelling the main agent closes its review and prevents any later advice', async () => {
+    const holding = new Gate();
     const s = setup({
-      definition: advised({ interval: 1, maxRequestsPerReview: 8 }),
-      turns: { writer: 2 },
-      work: async (turn, input) => {
-        if (input.nodeId === 'writer' && turn === 2) await hold.wait();
+      body: advised({ interval: 1, maxRequestsPerReview: 8 }),
+      turns: { main: 2 },
+      work: async (turn) => {
+        if (turn === 2) await holding.wait();
       },
-      advisor: reviewer(async (host) => {
-        const writer = s.executionOf('writer')?.executionId ?? '';
-        cancel(s, writer, 'cancel_writer');
-        await until(() => s.projection().executions[writer]?.status === 'cancelling');
-        s.outcomes.push(
-          await host.invokeTool({
-            name: 'advise',
-            args: { severity: 'concern', note: 'The figure has no source.' },
-          }),
-        );
-        hold.open();
-      }),
+      advisor: {
+        beforeReply: () => holding.wait(),
+        advise: () => [{ severity: 'concern', note: 'The figure has no source.' }],
+      },
     });
+    await until(() => holding.waiting === 2, 'both main and advisor waiting');
+    const main = s.executionOf('main')!;
+    cancel(s, main.executionId, 'cancel_main');
+    holding.open();
     await s.ended();
-    expect(fates(s)).toEqual(['preserve']);
+    expect(s.projection().status).toBe('cancelled');
+    expect(s.advisorExecution()?.status).toBe('cancelled');
+    expect(
+      s.events().filter((e) => e.type === 'advice.admitted' || e.type === 'directive.accepted'),
+    ).toEqual([]);
   });
 
   it('advice from an advisor whose cancel was asked for is refused', async () => {
     const s = setup({
-      definition: advised({ interval: 1, maxRequestsPerReview: 8 }),
+      body: advised({ interval: 1, maxRequestsPerReview: 8 }),
       advisor: reviewer(async (host) => {
         cancel(s, s.advisorExecution()?.executionId ?? '', 'cancel_advisor');
         s.outcomes.push(
@@ -2039,7 +1814,7 @@ describe('the advisor’s reviews, its end and its advice, in detail', () => {
     const asked = new Gate();
     const got: (AdvisorReviewRequest | null | undefined)[] = [];
     const s = setup({
-      definition: advised({ interval: 1, maxRequestsPerReview: 8 }),
+      body: advised({ interval: 1, maxRequestsPerReview: 8 }),
       advisor: {
         script: async (_input, host) => {
           await asked.wait();
@@ -2048,7 +1823,7 @@ describe('the advisor’s reviews, its end and its advice, in detail', () => {
         },
       },
     });
-    await s.wait((p) => Object.values(p.executions).some((e) => e.nodeId === 'advisor'));
+    await s.wait((p) => Object.values(p.executions).some((e) => e.purpose === 'advisor'));
     cancel(s, s.advisorExecution()?.executionId ?? '', 'cancel_advisor_early');
     await idle();
     asked.open();
@@ -2056,65 +1831,17 @@ describe('the advisor’s reviews, its end and its advice, in detail', () => {
     expect(got).toEqual([null]);
   });
 
-  it('a rule Decision does not wait for an advisor’s Task', async () => {
-    const definition = advised({ interval: 1, maxRequestsPerReview: 8 });
-    definition.nodes.push({
-      id: 'ready',
-      type: 'decision',
-      label: 'Ready',
-      mode: 'rule',
-      rule: 'required_tasks_submitted',
-      inputBindings: [{ kind: 'task_output', sourceNodeId: 'editor', name: 'draft' }],
-    } as CorralDefinition['nodes'][number]);
-    definition.controlEdges = definition.controlEdges.flatMap((edge) =>
-      edge.target === 'output'
-        ? [
-            { ...edge, target: 'ready', targetPort: 'in' },
-            {
-              id: 'to_output',
-              source: 'ready',
-              sourcePort: 'yes',
-              target: 'output',
-              targetPort: 'in',
-            },
-            {
-              id: 'no_output',
-              source: 'ready',
-              sourcePort: 'no',
-              target: 'output',
-              targetPort: 'in',
-            },
-          ]
-        : [edge],
-    );
-    const held = new Gate();
-    const s = setup({
-      definition,
-      advisor: {
-        beforeReply: async () => {
-          if (s.reviews.length > 1) await held.wait();
-        },
-      },
-    });
-    await s.wait((p) => Object.values(p.workflowBranches ?? {}).length > 0, 'the decision');
-    held.open();
-    await s.ended();
-    const selected = s.events().find((e) => e.type === 'workflow.branch_selected');
-    expect(selected?.type === 'workflow.branch_selected' && selected.payload.selectedPort).toBe(
-      'yes',
-    );
-  });
-
   it('an advisor’s reply never raises the no-progress notice', async () => {
     const s = setup({
-      definition: advised({ interval: 5, maxRequestsPerReview: 8 }),
+      body: advised({ interval: 5, maxRequestsPerReview: 8 }),
       scripts: {
-        // The writer's fifth reply is one short of the pause; the advisor then replies.
-        writer: async (_input, host) => {
-          for (let turn = 1; turn <= 5; turn++) await call(host, `writer answer ${turn}`);
+        // The main agent's fifth reply is one short of the pause; the advisor then replies.
+        main: async (_input, host) => {
+          for (let turn = 1; turn < 5; turn++) await call(host, `main answer ${turn}`);
+          const result = await call(host, 'main answer 5');
           await until(() => (s.advisorExecution()?.modelCallIds.length ?? 0) > 0, 'a review');
           await idle();
-          return submit(host, 'writer answer 5');
+          return result;
         },
       },
     });
@@ -2124,21 +1851,20 @@ describe('the advisor’s reviews, its end and its advice, in detail', () => {
   });
 
   it('a copy inside its project folder keeps its own name in the review', async () => {
-    const definition = advised({ interval: 1, maxRequestsPerReview: 8 });
-    definition.roles.find((r) => r.id === 'writer_role')?.allowedWorkTools.push('read_file');
+    const body = advised({ interval: 1, maxRequestsPerReview: 8 });
+
     const s = setup({
-      definition,
+      body,
       workspaceRoots: ['/work/project', '/work/project/.copies/s1'],
       files: { available: () => true, execute: async () => ({ text: 'one line' }) },
       scripts: {
-        writer: async (_input, host) => {
-          await call(host, 'writer answer 1');
+        main: async (_input, host) => {
+          await call(host, 'main answer 1');
           await host.invokeTool({
             name: 'read_file',
             args: { path: '/work/project/.copies/s1/src/app.ts' },
           });
-          await call(host, 'writer answer 2');
-          return submit(host, 'writer answer 2');
+          return call(host, 'main answer 2');
         },
       },
     });
@@ -2151,16 +1877,14 @@ describe('the advisor’s reviews, its end and its advice, in detail', () => {
 
 describe('a blocker to a target that is not answering', () => {
   it('waits for its next request instead of cutting it', async () => {
-    const definition = advised({ interval: 1, maxRequestsPerReview: 8 });
-    definition.roles
-      .find((r) => r.id === 'writer_role')
-      ?.allowedCollaborationTools.push('ask_user');
+    const body = advised({ interval: 1, maxRequestsPerReview: 8 });
+
     const cut: string[] = [];
     const pushed: string[] = [];
     const s = setup({
-      definition,
+      body,
       handle: (handle, input) =>
-        input.nodeId === 'writer'
+        input.purpose === 'main'
           ? {
               ...handle,
               interrupt: (directive) => {
@@ -2173,8 +1897,8 @@ describe('a blocker to a target that is not answering', () => {
             }
           : handle,
       scripts: {
-        writer: async (_input, host) => {
-          await call(host, 'writer answer 1');
+        main: async (_input, host) => {
+          await call(host, 'main answer 1');
           await host.invokeTool({
             name: 'ask_user',
             args: {
@@ -2182,13 +1906,12 @@ describe('a blocker to a target that is not answering', () => {
               questions: [{ id: 'scope', kind: 'text', prompt: 'Which market?' }],
             },
           });
-          return submit(host, 'writer answer 1');
+          return call(host, 'main answer 2');
         },
       },
       advisor: {
         script: async (_input, host) => {
-          const writer = () =>
-            s.projection().executions[s.executionOf('writer')?.executionId ?? ''];
+          const writer = () => s.projection().executions[s.executionOf('main')?.executionId ?? ''];
           for (;;) {
             const review = await host.nextReview?.();
             if (!review) return { outcome: 'succeeded' };
@@ -2246,16 +1969,14 @@ describe('the work style’s permission rules hold for an advisor', () => {
       permissionPolicies,
     }) as unknown as EffectiveHarnessSnapshot;
 
-  /** An advisor that reads the given paths in its first review, its role bound to `bound`. */
+  /** The main agent pins the policy, and the advisor attempts reads on its first review. */
   async function reads(paths: string[], bound?: EffectiveHarnessSnapshot) {
-    const definition = advised({ interval: 1, maxRequestsPerReview: 8 });
-    const role = definition.roles.find((r) => r.id === 'advisor_role');
-    if (!role) throw new Error('no advisor role');
-    if (bound) role.harness = bound.binding;
+    const body = advised({ interval: 1, maxRequestsPerReview: 8 });
+    if (bound) body.main.harness = bound.binding;
     const executed: unknown[] = [];
     const results: ToolOutcome[] = [];
     const s = setup({
-      definition,
+      body,
       ...(bound
         ? {
             harnesses: {
@@ -2338,13 +2059,11 @@ describe('the work style’s permission rules hold for an advisor', () => {
 });
 
 describe('an advisor writes no answer', () => {
-  it('a role that answers with its final reply, run as an advisor, leaves no write_artifact call', async () => {
-    const definition = advised({ interval: 1, maxRequestsPerReview: 4 });
-    const role = definition.roles.find((r) => r.id === 'advisor_role');
-    if (!role) throw new Error('no advisor role');
-    role.answer = 'final_reply';
+  it('the host never publishes an advisor’s final reply as an artifact', async () => {
+    const body = advised({ interval: 1, maxRequestsPerReview: 4 });
+
     const s = setup({
-      definition,
+      body,
       advisor: {
         script: async (_input, host) => {
           let last: string | undefined;
@@ -2368,7 +2087,7 @@ describe('an advisor writes no answer', () => {
     await s.ended();
     const advisorExecutions = new Set(
       Object.values(s.projection().executions)
-        .filter((e) => e.nodeId === 'advisor')
+        .filter((e) => e.purpose === 'advisor')
         .map((e) => e.executionId),
     );
     expect(advisorExecutions.size).toBe(1);
@@ -2384,95 +2103,12 @@ describe('an advisor writes no answer', () => {
   });
 });
 
-describe('a branch an any Join stops', () => {
-  it('the watched branch’s last review runs, its concern is kept, then the output is final', async () => {
-    // p → a, b → Join(any) → m → Output; b makes one request, then stops slowly when a wins.
-    const definition = linearCorral(['p', 'a', 'b', 'm']);
-    const nodeOf = (id: string) => {
-      const node = definition.nodes.find((n) => n.id === id);
-      if (!node) throw new Error(`no node ${id}`);
-      return node as { inputBindings?: unknown };
-    };
-    nodeOf('b').inputBindings = [{ kind: 'task_output', name: 'previous', sourceNodeId: 'p' }];
-    nodeOf('m').inputBindings = [{ kind: 'task_output', name: 'previous', sourceNodeId: 'p' }];
-    definition.nodes.push({
-      id: 'j',
-      type: 'join',
-      label: 'j',
-      policy: 'any',
-    } as CorralDefinition['nodes'][number]);
-    const edge = (id: string, source: string, target: string) => ({
-      id,
-      source,
-      sourcePort: 'out',
-      target,
-      targetPort: 'in',
-    });
-    definition.controlEdges = [
-      edge('e1', 'p', 'a'),
-      edge('e2', 'p', 'b'),
-      edge('e3', 'a', 'j'),
-      edge('e4', 'b', 'j'),
-      edge('e5', 'j', 'm'),
-      edge('e6', 'm', 'output'),
-    ] as CorralDefinition['controlEdges'];
-    const watched = advised({ interval: 3, maxRequestsPerReview: 8 }, ['b']);
-    definition.roles.push(...watched.roles.filter((r) => r.id === 'advisor_role'));
-    definition.nodes.push(...watched.nodes.filter((n) => n.id === 'advisor'));
-    definition.capabilityLinks.push(...watched.capabilityLinks);
-    const stopping = new Gate();
-    const s = setup({
-      definition,
-      scripts: {
-        b: async (_input, host) => {
-          await call(host, 'b answer 1');
-          await stopping.wait();
-          await call(host, 'b answer 2');
-          return submit(host, 'b done');
-        },
-      },
-      handle: (handle, input) =>
-        input.nodeId === 'b'
-          ? {
-              ...handle,
-              cancel: async (reason) => {
-                await handle.cancel(reason);
-                void idle(30).then(() => stopping.open());
-              },
-            }
-          : handle,
-      advisor: {
-        advise: (review) => [
-          { severity: 'concern', note: `About ${review.targetExecutionId}: no source.` },
-        ],
-      },
-    });
-    await s.ended();
-    expect(s.projection().status).toBe('succeeded');
-    const b = s.executionOf('b');
-    expect(b?.status).toBe('cancelled');
-    expect(s.reviews.map((r) => r.targetExecutionId)).toEqual([b?.executionId]);
-    expect(advice(s)).toEqual([
-      { outcome: 'admitted', adviceId: expect.any(String), delivery: 'preserve' },
-    ]);
-    const at = (match: (e: RunEvent) => boolean) => s.events().findIndex(match);
-    const bSettled = at(
-      (e) => e.type === 'execution.settled' && e.payload.executionId === b?.executionId,
-    );
-    const admitted = at((e) => e.type === 'advice.admitted');
-    const finalized = at((e) => e.type === 'output.finalized');
-    expect(bSettled).toBeGreaterThan(-1);
-    expect(admitted).toBeGreaterThan(-1);
-    expect(finalized).toBeGreaterThan(Math.max(bSettled, admitted));
-  });
-});
-
 describe('a review’s request cap', () => {
   it('a request over the cap ends the review first, then is refused', async () => {
     const order: string[] = [];
     let reviewId = '';
     const s = setup({
-      definition: advised({ interval: 1, maxRequestsPerReview: 1 }),
+      body: advised({ interval: 1, maxRequestsPerReview: 1 }),
       handle: (handle, input) =>
         input.assignment.kind === 'advisor'
           ? {
@@ -2512,29 +2148,8 @@ describe('a review’s request cap', () => {
 });
 
 describe('stopping a run that has only its last review left', () => {
-  /** A second advisor on the writer, beside `advisor`. */
-  const twoAdvisors = () => {
-    const definition = advised({ interval: 1, maxRequestsPerReview: 8 });
-    definition.nodes.push({
-      id: 'advisor_b',
-      type: 'agent',
-      label: 'advisor b',
-      roleId: 'advisor_role',
-      invocation: 'observer',
-      outputName: 'notes',
-      review: { interval: 1, maxRequestsPerReview: 8 },
-    } as CorralDefinition['nodes'][number]);
-    definition.capabilityLinks.push({
-      id: 'watch_b',
-      kind: 'advise',
-      sourceNodeId: 'advisor_b',
-      targetNodeId: 'writer',
-    });
-    return definition;
-  };
-
   /**
-   * The writer answers twice and the editor once. Each advisor advises in its first review; from
+   * The main agent answers twice. The advisor advises in its first review; from
    * its second it holds a model call open until it is stopped, then reports that call late and
    * tries to advise again.
    */
@@ -2552,8 +2167,8 @@ describe('stopping a run that has only its last review left', () => {
     const reviewed: string[] = [];
     const cancels: string[] = [];
     const s = setup({
-      definition: advised({ interval: 1, maxRequestsPerReview: 8 }),
-      turns: { writer: 2 },
+      body: advised({ interval: 1, maxRequestsPerReview: 8 }),
+      turns: { main: 2 },
       ...options,
       handle: (handle, input) =>
         input.assignment.kind !== 'advisor'
@@ -2561,7 +2176,7 @@ describe('stopping a run that has only its last review left', () => {
           : {
               ...handle,
               cancel: async (reason) => {
-                cancels.push(input.nodeId);
+                cancels.push(input.purpose);
                 stop(input.executionId).open();
                 await handle.cancel(reason);
               },
@@ -2571,15 +2186,15 @@ describe('stopping a run that has only its last review left', () => {
           for (let n = 1; ; n++) {
             const review = await host.nextReview?.();
             if (!review) return { outcome: 'succeeded' };
-            reviewed.push(`${input.nodeId} ${n}`);
+            reviewed.push(`${input.purpose} ${n}`);
             if (n === 1) {
-              await call(host, `${input.nodeId} reviewed once`);
+              await call(host, `${input.purpose} reviewed once`);
               early.push(
                 await host.invokeTool({
                   name: 'advise',
                   args: {
                     severity: 'concern',
-                    note: `${input.nodeId}: the first claim has no source.`,
+                    note: `${input.purpose}: the first claim has no source.`,
                   },
                 }),
               );
@@ -2587,7 +2202,7 @@ describe('stopping a run that has only its last review left', () => {
             }
             const permit = await host.prepareModelRequest(undefined);
             await host.modelRequestDispatched?.(permit.modelCallId);
-            held.add(input.nodeId);
+            held.add(input.purpose);
             await stop(input.executionId).wait();
             // The advisor's own end, held when the test holds it.
             await release?.wait();
@@ -2629,19 +2244,18 @@ describe('stopping a run that has only its last review left', () => {
         payload: { scope: { kind: 'run' }, reason: 'stop' },
       });
     /** Every advisor holds its last review and the flow has reached its end. */
-    const lastReviewOnly = (nodes = ['advisor']) =>
+    const lastReviewOnly = () =>
       s.wait(
         (p) =>
-          nodes.every((n) => held.has(n)) &&
+          held.has('advisor') &&
           Object.values(p.executions).every(
             (e) =>
-              ['advisor', 'advisor_b'].includes(e.nodeId) ||
-              ['succeeded', 'failed', 'cancelled'].includes(e.status),
+              e.purpose === 'advisor' || ['succeeded', 'failed', 'cancelled'].includes(e.status),
           ),
         'only the last review left',
       );
     const advisorsOf = () =>
-      Object.values(s.projection().executions).filter((e) => e.nodeId.startsWith('advisor'));
+      Object.values(s.projection().executions).filter((e) => e.purpose === 'advisor');
     const runCancelling = () =>
       s.events().some((e) => e.type === 'run.state_changed' && e.payload.to === 'cancelling');
     return {
@@ -2659,18 +2273,23 @@ describe('stopping a run that has only its last review left', () => {
     };
   }
 
-  it('stops only the advisors: the run ends as it would have, with the advice it had', async () => {
+  it('stops the request during the final review and preserves the earlier advice and result record', async () => {
     const h = holding();
     await h.lastReviewOnly();
     const receipt = h.stopRun();
     expect(receipt.status).toBe('accepted');
     await h.s.ended();
-    expect(h.s.projection().status).toBe('succeeded');
-    expect(h.s.projection().output).not.toBeNull();
-    expect(h.runCancelling()).toBe(false);
+    expect(h.s.projection().status).toBe('cancelled');
+    expect(h.s.projection().output).toBeNull();
+    const main = h.s.executionOf('main')!;
+    expect(
+      Object.values(h.s.projection().artifacts).some(
+        (a) => a.authorExecutionId === main.executionId,
+      ),
+    ).toBe(true);
+    expect(h.runCancelling()).toBe(true);
     expect(h.advisorsOf().map((e) => e.status)).toEqual(['cancelled']);
-    for (const nodeId of ['writer', 'editor'])
-      expect(h.s.executionOf(nodeId)?.status).toBe('succeeded');
+    expect(h.s.executionOf('main')?.status).toBe('succeeded');
     // The advice of the first review stays; the stop takes nothing back.
     expect(h.early.map((o) => o.ok)).toEqual([true]);
     expect(Object.values(h.s.projection().advice ?? {})).toHaveLength(1);
@@ -2709,14 +2328,14 @@ describe('stopping a run that has only its last review left', () => {
       (p) => p.executions[h.s.advisorExecution()?.executionId ?? '']?.status === 'cancelling',
       'the advisor to stop',
     );
-    h.stopRun('stop_again');
+    expect(h.stopRun('stop_again').status).toBe('accepted');
     await idle();
     expect(h.s.events().some((e) => e.type === 'cancel.confirmed')).toBe(false);
     expect(resend(h, 'stop_again')).not.toBe('applied');
     release.open();
     await h.s.ended();
     await idle();
-    expect(h.s.projection().status).toBe('succeeded');
+    expect(h.s.projection().status).toBe('cancelled');
     expect(confirmations(h)).toEqual([
       { commandId: 'stop', afterTheAdvisor: true, namesTheAdvisor: true },
       { commandId: 'stop_again', afterTheAdvisor: true, namesTheAdvisor: true },
@@ -2745,7 +2364,7 @@ describe('stopping a run that has only its last review left', () => {
     release.open();
     await h.s.ended();
     await idle();
-    expect(h.s.projection().status).toBe('succeeded');
+    expect(h.s.projection().status).toBe('cancelled');
     expect(confirmations(h)).toEqual([
       { commandId: 'stop_advisor', afterTheAdvisor: true, namesTheAdvisor: true },
       { commandId: 'stop', afterTheAdvisor: true, namesTheAdvisor: true },
@@ -2807,20 +2426,10 @@ describe('stopping a run that has only its last review left', () => {
     expect(h.lateObserved).toEqual(['observed']);
     expect(h.late).toEqual(['refused']);
     expect(Object.values(h.s.projection().advice ?? {})).toHaveLength(1);
-    expect(h.s.projection().status).toBe('succeeded');
+    expect(h.s.projection().status).toBe('cancelled');
   });
 
-  it('two advisors in their last reviews both stop, and the run ends as it would have', async () => {
-    const h = holding({ definition: twoAdvisors() });
-    await h.lastReviewOnly(['advisor', 'advisor_b']);
-    h.stopRun();
-    await h.s.ended();
-    expect(h.s.projection().status).toBe('succeeded');
-    expect(h.advisorsOf().map((e) => e.status)).toEqual(['cancelled', 'cancelled']);
-    expect(h.runCancelling()).toBe(false);
-  });
-
-  it('the same stop again gets its receipt; another stop while the advisors stop cancels nothing', async () => {
+  it('replays the same stop and does not send another cancellation to a stopping advisor', async () => {
     const h = holding();
     await h.lastReviewOnly();
     const first = h.stopRun('stop');
@@ -2829,52 +2438,23 @@ describe('stopping a run that has only its last review left', () => {
     expect(again).toEqual(first);
     expect(another.status).not.toBe('rejected');
     await h.s.ended();
-    expect(h.s.projection().status).toBe('succeeded');
-    expect(h.runCancelling()).toBe(false);
+    expect(h.s.projection().status).toBe('cancelled');
+    expect(h.runCancelling()).toBe(true);
     expect(h.cancels).toEqual(['advisor']);
     expect(h.s.events().filter((e) => e.type === 'cancel.requested')).toHaveLength(2);
   });
 
-  it('between two roles, with only the advisor alive, the stop cancels the run, as before', async () => {
-    // The stop comes the moment the writer has ended, before the editor starts.
-    let h: ReturnType<typeof holding> | null = null;
-    let atStop: string[] | null = null;
-    class StopBetween extends InMemoryRunStore {
-      override appendEvents(runId: string, events: readonly RunEvent[]) {
-        super.appendEvents(runId, events);
-        const writer = h?.s.executionOf('writer')?.executionId;
-        if (
-          atStop === null &&
-          events.some((e) => e.type === 'execution.settled' && e.payload.executionId === writer)
-        )
-          void Promise.resolve().then(() => {
-            if (!h) return;
-            atStop = Object.values(h.s.projection().executions)
-              .filter((e) => !['succeeded', 'failed', 'cancelled'].includes(e.status))
-              .map((e) => e.nodeId);
-            h.stopRun();
-          });
-      }
-    }
-    h = holding({ store: new StopBetween() });
-    await h.s.ended();
-    expect(atStop).toEqual(['advisor']);
-    expect(h.s.projection().status).toBe('cancelled');
-    expect(h.s.executionOf('editor')).toBeUndefined();
-  });
-
-  it('a role still working: the stop cancels the run, as before', async () => {
+  it('a stop cancels unfinished work even if a review is active', async () => {
     const editing = new Gate();
     const h = holding({
-      work: async (_turn, input) => {
-        if (input.nodeId === 'editor') await editing.wait();
+      turns: { main: 3 },
+      work: async (turn) => {
+        if (turn === 3) await editing.wait();
       },
     });
     await h.s.wait(
-      (p) =>
-        h.held.has('advisor') &&
-        p.executions[h.s.executionOf('editor')?.executionId ?? ''] !== undefined,
-      'the editor to start while the advisor holds',
+      () => h.held.has('advisor') && editing.waiting > 0,
+      'the main agent to wait while a review is active',
     );
     h.stopRun();
     editing.open();
@@ -2904,7 +2484,7 @@ describe('stopping a run that has only its last review left', () => {
     await h.s.wait(
       (p) =>
         Object.values(p.approvals).some((a) => a.status === 'pending') &&
-        p.executions[h.s.executionOf('editor')?.executionId ?? '']?.status === 'succeeded',
+        p.executions[h.s.executionOf('main')?.executionId ?? '']?.status === 'succeeded',
       'the approval at the end',
     );
     h.stopRun();
@@ -2912,7 +2492,7 @@ describe('stopping a run that has only its last review left', () => {
     expect(h.s.projection().status).toBe('cancelled');
   });
 
-  it('stopping the advisor alone in its last review is as before', async () => {
+  it('stopping only the advisor preserves the main answer', async () => {
     const h = holding();
     await h.lastReviewOnly();
     const advisor = h.s.advisorExecution()?.executionId ?? '';

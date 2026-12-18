@@ -76,6 +76,9 @@ it('refuses reversed ranges, traversal, invalid snapshot hashes and fabricated a
   for (const provenance of [
     { ...code, range: { ...code.range, startColumn: 5 } },
     { ...code, path: '../a.ts' },
+    { ...code, path: '.corral-state/session.db' },
+    { ...code, path: 'project/.corral-state/session.db' },
+    { ...hunk, path: '.CORRAL-STATE/settings.json' },
     { ...code, bufferHash: 'not-a-hash' },
     { ...terminal, range: { ...terminal.range, startRow: -1 } },
     { ...terminal, range: { ...terminal.range, endColumn: 81 } },

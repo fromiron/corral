@@ -136,7 +136,7 @@ test.fixme('same-name result references stay distinct after reload and deleting 
   ]);
   await expect(results).toHaveCount(0);
   let submitted: { references: unknown[] } | undefined;
-  await page.route('**/api/v1/runs/auto', async (route) => {
+  await page.route('**/api/v1/runs', async (route) => {
     submitted = route.request().postDataJSON();
     await route.continue();
   });

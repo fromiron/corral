@@ -3,16 +3,131 @@ import addFormats from 'ajv-formats';
 import { describe, expect, it } from 'vitest';
 import commands from '../../../examples/commands.json' with { type: 'json' };
 import commandSchema from '../generated/command.schema.json' with { type: 'json' };
+import createRunSchema from '../generated/create-run.schema.json' with { type: 'json' };
 import eventSchema from '../generated/run-event.schema.json' with { type: 'json' };
-import { RunCommand, RunEvent, ToolAuthorized, ToolBlocked, ToolFinished } from '../src/index.ts';
+import {
+  CreateRunRequest,
+  RunCommand,
+  RunEvent,
+  ToolAuthorized,
+  ToolBlocked,
+  ToolFinished,
+} from '../src/index.ts';
 
 const ajv = new Ajv2020({ allErrors: true, strict: false });
 addFormats.default(ajv);
 const validateCommand = ajv.compile(commandSchema);
 const validateEvent = ajv.compile(eventSchema);
+const validateStart = ajv.compile(createRunSchema);
 
 const steer = commands.find((command) => command.type === 'steer');
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+
+describe('request admission', () => {
+  const start = {
+    schemaVersion: '0.1',
+    commandId: 'send_1',
+    sessionId: 'chat_1',
+    brief: 'Check the login regression',
+    choice: { modelProfile: 'custom-one' },
+    mode: 'live',
+  };
+  const content = {
+    version: 1,
+    id: 'login',
+    name: 'Login regression',
+    instructions: 'Verify re-login after logout.',
+    skills: [],
+    checkIds: ['login-check'],
+    independentReview: true,
+    userApproval: false,
+    parallelInvestigation: false,
+    maxContinuations: 0,
+  };
+  it('admits plain, saved and one-off requests with the selected driver and no graph', () => {
+    const saved = {
+      kind: 'saved',
+      ref: { scope: 'builtin', id: 'fix-bug', hash: 'a'.repeat(64) },
+    };
+    for (const request of [
+      start,
+      {
+        ...start,
+        playbook: saved,
+        choice: { ...start.choice, externalAgent: { agentId: 'local' } },
+        mcpTools: [{ serverId: 'issues', name: 'mcp__issues__find' }],
+      },
+      { ...start, playbook: { kind: 'draft', content } },
+    ]) {
+      expect(CreateRunRequest.parse(request)).toEqual(request);
+      expect(validateStart(request)).toBe(true);
+    }
+  });
+
+  it('keeps execution, identity and permission decisions host-owned', () => {
+    for (const fields of [
+      { main: { allowedWorkTools: ['run_command'] } },
+      { mcpTools: [{ serverId: 'issues', name: 'mcp__issues__find', command: 'untrusted' }] },
+      {
+        mcpTools: Array.from({ length: 65 }, (_, index) => ({
+          serverId: 'issues',
+          name: `mcp__issues__find_${index}`,
+        })),
+      },
+      { requestId: 'impersonated', round: 3 },
+      { meeting: { participantId: 'secretary' } },
+      { playbook: { kind: 'saved', ref: { scope: 'project', id: 'fix-bug' } } },
+      ...[
+        { command: 'echo unexpected' },
+        { modelProfile: 'personal' },
+        { allowedWorkTools: ['run_command'] },
+        { permissionMode: 'auto' },
+        { maxContinuations: -1 },
+        { skills: [{ entry: '../outside', resourceHash: 'a'.repeat(64) }] },
+      ].map((extra) => ({ playbook: { kind: 'draft', content: { ...content, ...extra } } })),
+    ]) {
+      const request = { ...start, ...fields };
+      expect(CreateRunRequest.safeParse(request).success).toBe(false);
+      expect(validateStart(request)).toBe(false);
+    }
+  });
+
+  it('rejects saved graph starts without silently reinterpreting them', () => {
+    const graph = {
+      schemaVersion: start.schemaVersion,
+      commandId: start.commandId,
+      mode: start.mode,
+      corralId: 'old-team',
+      definitionRevision: 1,
+    };
+    expect(CreateRunRequest.safeParse(graph).success).toBe(false);
+    expect(validateStart(graph)).toBe(false);
+  });
+});
+
+it('scopes a future patch to a purpose and refuses a permission change', () => {
+  const patch = {
+    schemaVersion: '0.1',
+    runId: 'run_1',
+    commandId: 'patch_1',
+    type: 'patch',
+    expectedControlRevision: 2,
+    payload: { kind: 'execution_future', purpose: 'main', modelProfile: 'custom-one' },
+  };
+  for (const accepts of [
+    validateCommand,
+    (value: unknown) => RunCommand.safeParse(value).success,
+  ]) {
+    expect(accepts(patch)).toBe(true);
+    for (const change of [
+      { allowedWorkTools: ['run_command'] },
+      { permissionMode: 'auto' },
+      { purpose: 'check' },
+    ]) {
+      expect(accepts({ ...patch, payload: { ...patch.payload, ...change } })).toBe(false);
+    }
+  }
+});
 
 describe('steer command parity with the generated schema', () => {
   it('accepts the example steer command in both', () => {

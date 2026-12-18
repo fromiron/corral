@@ -38,7 +38,6 @@ afterEach(async () => {
 const START: SessionEntryStart = {
   choice: { modelProfile: 'model-a' },
   mode: 'mock',
-  team: 'none',
 };
 const TOKEN = 'test-session-queue-0123456789abcdef0';
 const PNG =
@@ -192,7 +191,7 @@ async function setup(turns = 1) {
     return created.session;
   };
   const ask = (sessionId: string, commandId: string, brief = 'First request.') =>
-    s.transport.startAuto({ commandId, sessionId, brief, ...START });
+    s.transport.startRun({ schemaVersion: '0.1', commandId, sessionId, brief, ...START });
   const queue = async (sessionId: string, text: string, extra: Partial<NewSessionEntry> = {}) => {
     const added = await s.repository.addSessionEntry(sessionId, {
       intent: 'queue',
@@ -266,7 +265,7 @@ it('starts the first queued request once when the run ends, and records its run'
   expect(started).toMatchObject({ state: 'started', detail: null });
   expect(started?.runId).toBeTruthy();
   expect(started?.runId).not.toBe(first.runId);
-  const second = await s.transport.getRunDefinition(started?.runId ?? '');
+  const second = await s.transport.getRunSnapshot(started?.runId ?? '');
   expect(second?.input.brief).toContain('Second request.');
   await s.ended(started?.runId ?? null);
   // The third starts after the second ends, not before.
@@ -315,38 +314,35 @@ it('keeps queued work intact while archived and starts it once after restore', a
   expect(await s.repository.getSession(sessionId)).toMatchObject({ archivedAt: null });
 });
 
-it('starts a previously queued per-request choice with provider default after reading it from SQLite', async () => {
+it('runs the queued playbook snapshot even after a different one is pinned', async () => {
   const s = await setup();
   const session = await s.session();
+  const [fix, review] = await s.transport.listPlaybooks(session.projectId);
+  if (!fix || !review) throw new Error('missing presets');
   const gate = s.hold();
-  const first = await s.ask(session.sessionId, 'cmd_before_upgrade');
-  const entry = await s.queue(session.sessionId, 'Continue the work.', { start: START });
-  const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
-  try {
-    const old = { modelProfile: 'model-a', reasoning: { mode: 'route' } };
-    const entries = (await s.repository.getSession(session.sessionId))?.entries.map((item) =>
-      item.entryId === entry.entryId ? { ...item, start: { ...item.start, choice: old } } : item,
-    );
-    db.prepare('UPDATE work_sessions SET entries_json=?, auto_json=? WHERE id=?').run(
-      JSON.stringify(entries),
-      JSON.stringify(old),
-      session.sessionId,
-    );
-  } finally {
-    db.close();
-  }
-  expect((await s.repository.getSession(session.sessionId))?.auto?.reasoning).toEqual({
-    mode: 'provider_default',
+  const first = await s.ask(session.sessionId, 'cmd_wait');
+  const entry = await s.queue(session.sessionId, 'Find the bug.', {
+    start: {
+      ...START,
+      playbook: { kind: 'saved', ref: { scope: fix.scope, id: fix.id, hash: fix.hash } },
+    },
   });
+  const current = await s.repository.getSession(session.sessionId);
+  if (!current) throw new Error('missing session');
+  const changed = await s.repository.updateSession(session.sessionId, {
+    expectedRevision: current.revision,
+    playbook: { kind: 'draft', content: review.content },
+  });
+  expect(changed.ok).toBe(true);
   gate.open();
   await s.ended(first.runId);
   const next = await s.settledEntry(session.sessionId, entry.entryId);
   expect(next?.state).toBe('started');
-  const definition = await s.transport.getRunDefinition(next?.runId ?? '');
-  expect(definition?.roles.map((role) => role.reasoning)).toEqual([
-    { mode: 'provider_default' },
-    { mode: 'provider_default' },
-  ]);
+  expect((await s.transport.getRunSnapshot(next?.runId ?? ''))?.playbook).toEqual(fix);
+  expect((await s.repository.getSession(session.sessionId))?.playbook).toEqual({
+    kind: 'draft',
+    content: review.content,
+  });
 });
 
 it('a screen starting the same entry reaches the same single run', async () => {
@@ -360,7 +356,8 @@ it('a screen starting the same entry reaches the same single run', async () => {
   const started = await s.settledEntry(session.sessionId, entry.entryId);
   expect(started?.state).toBe('started');
   const commandId = queuedSessionCommandId(session.sessionId, entry);
-  const same = await s.transport.startAuto({
+  const same = await s.transport.startRun({
+    schemaVersion: '0.1',
     ...START,
     commandId,
     sessionId: session.sessionId,
@@ -368,7 +365,7 @@ it('a screen starting the same entry reaches the same single run', async () => {
     conversation: { throughRunId: first.runId ?? '' },
   });
   expect(same.runId).toBe(started?.runId);
-  const other = await s.send('POST', '/runs/auto', {
+  const other = await s.send('POST', '/runs', {
     schemaVersion: '0.1',
     ...START,
     choice: { modelProfile: 'model-b' },
@@ -389,10 +386,11 @@ it('leaves the entry alone when another start of its command owns the outcome', 
   const first = await s.ask(session.sessionId, 'cmd_first');
   const entry = await s.queue(session.sessionId, 'Second request.', { start: START });
   // Another tab started this entry with a different snapshot and has not saved it yet.
-  const screen = await s.send('POST', '/runs/auto', {
+  const screen = await s.send('POST', '/runs', {
     schemaVersion: '0.1',
     ...START,
     choice: { modelProfile: 'model-b' },
+    taskScope: 'review_only',
     commandId: queuedSessionCommandId(session.sessionId, entry),
     sessionId: session.sessionId,
     brief: 'Second request.',
@@ -447,8 +445,8 @@ it('starts a queued request with its references and text attachments in order, a
   await s.ended(s.first.runId);
   const started = await s.settledEntry(s.session.sessionId, s.entry.entryId);
   expect(started).toMatchObject({ state: 'started', detail: null });
-  const definition = await s.transport.getRunDefinition(started?.runId ?? '');
-  const brief = definition?.input.brief ?? '';
+  const record = await s.transport.getRunSnapshot(started?.runId ?? '');
+  const brief = record?.input.brief ?? '';
   const at = ['- folder docs/', '- file src/a.ts (lines 2-4)', 'notes.txt'].map((line) =>
     brief.indexOf(line),
   );
@@ -456,7 +454,7 @@ it('starts a queued request with its references and text attachments in order, a
   expect([...at].sort((a, b) => a - b)).toEqual(at);
   // A person starting the same entry, or starting it again after a lost answer, reaches it.
   for (let n = 0; n < 2; n++) {
-    const same = await s.transport.startAuto(s.body);
+    const same = await s.transport.startRun({ ...s.body, schemaVersion: '0.1' });
     expect(same.receipt.error ?? null).toBeNull();
     expect(same.runId).toBe(started?.runId);
   }
@@ -465,7 +463,7 @@ it('starts a queued request with its references and text attachments in order, a
     s.body.references.slice(1),
     [s.body.references[1], s.body.references[0], ...s.body.references.slice(2)],
   ]) {
-    const other = await s.send('POST', '/runs/auto', {
+    const other = await s.send('POST', '/runs', {
       schemaVersion: '0.1',
       ...s.body,
       references,
@@ -518,11 +516,11 @@ it('does not start with autoStart off, unless the entry was carried over', async
     expectedRevision: 1,
   });
   if (!off2.ok) throw new Error(off2.message);
-  const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+  const db = openDatabase(join(s.root, 'workspace', '.corral-state', 'corral.db'));
   cleanup.push(() => {
     db.close();
   });
-  const direct = new SqliteCorralRepository(db, { clock: new FakeClock(), newCorralId: () => 'x' });
+  const direct = new SqliteCorralRepository(db, { clock: new FakeClock() });
   const held = s.hold();
   const run = await s.ask(other.sessionId, 'cmd_carried_first');
   const carried = await direct.addSessionEntry(other.sessionId, {
@@ -563,7 +561,14 @@ it('waits while another run of the session is still open', async () => {
   const session = await s.session();
   const gate = s.hold();
   const a = await s.ask(session.sessionId, 'cmd_a', 'Run A.');
-  const b = await s.ask(session.sessionId, 'cmd_b', 'Run B.');
+  const b = await s.transport.startRun({
+    ...START,
+    schemaVersion: '0.1',
+    taskScope: 'review_only',
+    sessionId: session.sessionId,
+    commandId: 'cmd_b',
+    brief: 'Run B.',
+  });
   const holdB = s.holdRun(b.runId ?? '');
   const entry = await s.queue(session.sessionId, 'After both.', { start: START });
   gate.open();
@@ -584,8 +589,11 @@ it('records a refused start on the entry with its reason', async () => {
   const session = await s.session();
   const gate = s.hold();
   const first = await s.ask(session.sessionId, 'cmd_first');
-  const entry = await s.queue(session.sessionId, 'Use a missing team.', {
-    start: { ...START, team: { corralId: 'corral_missing' } },
+  const entry = await s.queue(session.sessionId, 'Use a missing playbook.', {
+    start: {
+      ...START,
+      playbook: { kind: 'saved', ref: { scope: 'project', id: 'missing', hash: '0'.repeat(64) } },
+    },
   });
   gate.open();
   await s.ended(first.runId);
@@ -622,7 +630,14 @@ it('continues through the ended run that started last when two runs end out of o
   const gate = s.hold();
   const a = await s.ask(session.sessionId, 'cmd_a', 'Run A.');
   const holdA = s.holdRun(a.runId ?? '');
-  const b = await s.ask(session.sessionId, 'cmd_b', 'Run B.');
+  const b = await s.transport.startRun({
+    ...START,
+    schemaVersion: '0.1',
+    taskScope: 'review_only',
+    sessionId: session.sessionId,
+    commandId: 'cmd_b',
+    brief: 'Run B.',
+  });
   const entry = await s.queue(session.sessionId, 'After both.', { start: START });
   // B, started later, ends first; A ends last.
   gate.open();
@@ -632,7 +647,8 @@ it('continues through the ended run that started last when two runs end out of o
   const started = await s.settledEntry(session.sessionId, entry.entryId);
   expect(started).toMatchObject({ state: 'started' });
   // The screen sends the same payload: the ended run that started last.
-  const screen = await s.transport.startAuto({
+  const screen = await s.transport.startRun({
+    schemaVersion: '0.1',
     ...START,
     commandId: queuedSessionCommandId(session.sessionId, entry),
     sessionId: session.sessionId,
@@ -743,11 +759,11 @@ it('a restart alone starts nothing, even with autoStart back on', async () => {
 it('accepts a start snapshot on a new request, and saving a non-queued entry starts nothing', async () => {
   const s = await setup();
   const session = await s.session();
-  const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+  const db = openDatabase(join(s.root, 'workspace', '.corral-state', 'corral.db'));
   cleanup.push(() => {
     db.close();
   });
-  const direct = new SqliteCorralRepository(db, { clock: new FakeClock(), newCorralId: () => 'x' });
+  const direct = new SqliteCorralRepository(db, { clock: new FakeClock() });
   // Written past the HTTP route, so nothing looked at the queue yet.
   const waiting = await direct.addSessionEntry(session.sessionId, {
     intent: 'queue',
@@ -815,7 +831,7 @@ it('starts the queued request behind new requests that started or were refused',
   await s.ended(first.runId);
   const started = await s.settledEntry(session.sessionId, entry.entryId);
   expect(started).toMatchObject({ state: 'started' });
-  const second = await s.transport.getRunDefinition(started?.runId ?? '');
+  const second = await s.transport.getRunSnapshot(started?.runId ?? '');
   expect(second?.input.brief).toContain('Behind both.');
   // Once that run ends too, the earlier new requests are not started again.
   await s.ended(started?.runId ?? null);
@@ -933,9 +949,9 @@ it('starts an unread message as a new request when its target succeeded, even wi
   expect(carried).not.toHaveProperty('images');
   expect(carried).not.toHaveProperty('references');
   expect(carried?.runId).toBeTruthy();
-  const definition = await s.transport.getRunDefinition(carried?.runId ?? '');
-  expect(definition?.input.brief).toContain('Also check the tests.');
-  expect(JSON.stringify(definition)).toContain('notes.txt');
+  const record = await s.transport.getRunSnapshot(carried?.runId ?? '');
+  expect(record?.input.brief).toContain('Also check the tests.');
+  expect(JSON.stringify(record)).toContain('notes.txt');
   // The plain request behind it keeps waiting for a person: autoStart is off.
   await s.ended(carried?.runId ?? null);
   expect(await s.settledEntry(s.session.sessionId, plain.entryId, 400)).toMatchObject({
@@ -999,11 +1015,11 @@ async function carriedThenCancelled(autoStart: boolean) {
   const open = await waitForProjection(s.transport, s.first.runId ?? '', () => true);
   const directiveId = open.directiveOrder[0] ?? '';
   // The carry already happened (its target succeeded); written as the server writes it.
-  const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+  const db = openDatabase(join(s.root, 'workspace', '.corral-state', 'corral.db'));
   cleanup.push(() => {
     db.close();
   });
-  const direct = new SqliteCorralRepository(db, { clock: new FakeClock(), newCorralId: () => 'x' });
+  const direct = new SqliteCorralRepository(db, { clock: new FakeClock() });
   const added = await direct.addSessionEntry(s.session.sessionId, {
     intent: 'queue',
     text: 'Read this after all.',
@@ -1149,7 +1165,7 @@ async function steerQueueFixture(turns = 2, autoStart = false) {
     ...s,
     queue,
     dispatchCount(directiveId: string) {
-      const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+      const db = openDatabase(join(s.root, 'workspace', '.corral-state', 'corral.db'));
       try {
         return new SqliteRunStore(db)
           .readEvents(runId, 0)
@@ -1203,7 +1219,7 @@ it('claims a selected queue entry once, returns the original receipt after deliv
     state: 'sent',
     steering: { status: 'accepted', directiveId },
   });
-  const race = await s.send('POST', '/runs/auto', {
+  const race = await s.send('POST', '/runs', {
     schemaVersion: SCHEMA_VERSION,
     ...START,
     sessionId: s.sessionId,
@@ -1318,6 +1334,15 @@ it('refuses an entire queue message with an image, reference or start-only scope
   for (const [detail, reason] of [
     [{ images: [image] }, 'images_not_supported'],
     [{ references: [{ kind: 'file', path: 'notes.txt' }] }, 'references_not_supported'],
+    [
+      {
+        start: {
+          ...START,
+          goal: { criteria: ['Verify the build.'], expectedGoalRevision: 0 },
+        },
+      },
+      'run_only_request',
+    ],
     [
       { verificationScope: 'release', start: { ...START, verificationScope: 'release' } },
       'run_only_request',
@@ -1517,7 +1542,7 @@ it('refuses the queued entry when automatic start has committed its Run and the 
 it('keeps the queue claim, acceptance event and receipt atomic when SQLite refuses the entry write', async () => {
   const s = await steerQueueFixture();
   const item = await s.queue(s.sessionId, 'Only once', { start: START });
-  const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+  const db = openDatabase(join(s.root, 'workspace', '.corral-state', 'corral.db'));
   try {
     db.exec(`CREATE TRIGGER refuse_queue_claim BEFORE UPDATE OF entries_json ON work_sessions
       WHEN NEW.entries_json LIKE '%"steering":%' BEGIN SELECT RAISE(ABORT,'queue write failed'); END`);
@@ -1543,9 +1568,9 @@ it.each(['accepted', 'attached'] as const)(
     expect(receipt.status).toBe('accepted');
     const pause = phase === 'attached' ? s.pauseDispatch() : null;
     const root = join(s.root, 'reopened');
-    const folder = join(root, 'workspace', '.corral');
+    const folder = join(root, 'workspace', '.corral-state');
     mkdirSync(folder, { recursive: true });
-    const journal = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+    const journal = openDatabase(join(s.root, 'workspace', '.corral-state', 'corral.db'));
     try {
       if (pause) {
         s.firstReply.open();

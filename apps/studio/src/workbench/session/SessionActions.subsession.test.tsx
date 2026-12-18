@@ -35,7 +35,7 @@ const session = {
   sessionId: 'parent',
   projectId: 'project',
   title: 'Login work',
-  corralId: null,
+  choice: null,
   revision: 1,
   pinned: false,
   archivedAt: null,
@@ -77,13 +77,10 @@ async function menuItem(canOpenSubSession: boolean) {
         <TopbarSlotContext.Provider value={{ actions: bar, crumbs: null }}>
           <SessionActions
             session={session}
-            corrals={[]}
-            team={null}
             changes={null}
             panel={undefined}
             onPanel={vi.fn()}
             panelToggle={null}
-            onEditTeam={() => true}
             canOpenSubSession={canOpenSubSession}
           />
         </TopbarSlotContext.Provider>

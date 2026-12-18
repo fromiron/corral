@@ -37,7 +37,7 @@ test('evaluate, review, retry a lost adoption response and roll back after reloa
         profile: {
           name: 'Personal writer',
           policy: 'strict',
-          allowedTools: ['read', 'read_artifact', 'write_artifact', 'submit_result'],
+          allowedTools: ['read', 'read_artifact'],
           startupCommands: [],
           resources: [{ ...baseline, required: true, skillMode: 'auto' }],
         },

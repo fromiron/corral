@@ -1,5 +1,11 @@
 import { canReadArtifactBody } from '@corral/core';
-import { type ResultItem, type RunSessionStore, runResults, useRunDisplay } from '@corral/react';
+import {
+  type ResultItem,
+  type RunSessionStore,
+  runResults,
+  useAgentName,
+  useRunDisplay,
+} from '@corral/react';
 import {
   Button,
   EmptyState,
@@ -38,7 +44,8 @@ export function RunResultVersions({
   const run = useTranslations('Run');
   const projection = useRunDisplay(session, (s) => s.projection);
   const current = useStore(session, (s) => s.projection);
-  const definition = useStore(session, (s) => s.definition);
+  const snapshot = useStore(session, (s) => s.snapshot);
+  const nameOf = useAgentName(snapshot);
   const results = useMemo(() => (projection ? runResults(projection) : null), [projection]);
   // A name is a row button's label; one that cannot be opened is set the same way.
   const size = useSize();
@@ -49,15 +56,9 @@ export function RunResultVersions({
   const source = (item: ResultItem) => {
     const execution = projection.executions[item.authorExecutionId];
     if (!execution) return [{ part: 'agent', text: item.authorExecutionId }];
-    const round = execution.iterationId
-      ? projection.iterations[execution.iterationId]?.no
-      : undefined;
+    const round = projection.round;
     return [
-      {
-        part: 'agent',
-        text:
-          definition?.nodes.find((node) => node.id === execution.nodeId)?.label ?? execution.nodeId,
-      },
+      { part: 'agent', text: nameOf(execution.purpose, execution.name) },
       // Parallel runs of one agent make same-named versions in the same attempt; the run's
       // execution number tells them apart, and the row starts as the result reader names the
       // author.
@@ -69,7 +70,7 @@ export function RunResultVersions({
             },
           ]
         : []),
-      ...(round ? [{ part: 'round', text: run('round', { no: round }) }] : []),
+      ...(round > 1 ? [{ part: 'round', text: run('round', { no: round }) }] : []),
       { part: 'attempt', text: run('attempt', { no: execution.attemptNo }) },
     ];
   };

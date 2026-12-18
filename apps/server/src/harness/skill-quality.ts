@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   type Clock,
   canonicalJson,
+  type HarnessBindingRef,
   type HarnessProfile,
   type Scheduler,
   SkillAdoption,
@@ -14,7 +15,7 @@ import {
   type SkillUpdatePreview,
 } from '@corral/contracts';
 import {
-  autoDefinition,
+  buildRunRequest,
   type Coordinator,
   type EvalReport,
   type EvalSuite,
@@ -175,7 +176,7 @@ export class SkillQualityService {
     this.preview(request.candidate, request.baseline);
     const name = this.resource(request.candidate).skill.name;
     const release: (() => void)[] = [];
-    const variants: EvalSuite['variants'] = [];
+    const variants: (EvalSuite['variants'][number] & { harness: HarnessBindingRef })[] = [];
     const view: SkillEvaluationView = {
       id: request.operationId,
       requestHash,
@@ -194,26 +195,17 @@ export class SkillQualityService {
         this.deps.harness.saveProfile(profileId, 0, {
           name: 'Skill evaluation',
           policy: 'strict',
-          allowedTools: ['read', 'read_artifact', 'write_artifact', 'submit_result'],
+          allowedTools: ['read', 'read_artifact'],
           resources: resource ? [{ ...resource, required: true, skillMode: 'auto' }] : [],
           startupCommands: [],
         });
         // Internal immutable snapshots remain readable but never enter the user's active list.
         this.deps.harness.store.manageProfile(profileId, 0, true);
-        const definition = autoDefinition({
-          id: profileId,
-          template: 'single',
-          brief: 'Evaluation fixture',
-          choice: { modelProfile: request.modelProfile },
-          fileTools: false,
-          harness: { profileId, revision: 1 },
-        });
-        definition.roles[0]!.allowedCollaborationTools = ['read_artifact', 'submit_result'];
         variants.push({
           id: variant,
-          corral: variant,
           group: variant === 'baseline' ? 'baseline' : 'specialist_skills',
-          definition,
+          choice: { modelProfile: request.modelProfile },
+          harness: { profileId, revision: 1 },
         });
       }
       this.deps.db
@@ -226,13 +218,7 @@ export class SkillQualityService {
     };
     try {
       for (const variant of variants)
-        for (const fixture of request.fixtures)
-          release.push(
-            this.deps.harness.sealEvaluationDefinition({
-              ...variant.definition,
-              input: { ...variant.definition.input, brief: fixture.brief },
-            }),
-          );
+        release.push(this.deps.harness.sealEvaluation(variant.harness));
     } catch (error) {
       view.status = 'failed';
       view.endedAt = this.deps.clock.nowIso();
@@ -256,7 +242,8 @@ export class SkillQualityService {
     const deadline = this.timers.after(15 * 60000, () => controller.abort());
     try {
       const transport = new InProcessTransport(this.deps.coordinator);
-      transport.startRun = async (request) => this.deps.coordinator.startRun(request, models);
+      transport.startEvaluation = async (request) =>
+        this.deps.coordinator.startRun(buildRunRequest(request, { evaluation: true }), models);
       await runSuite(
         transport,
         {
@@ -296,7 +283,7 @@ export class SkillQualityService {
               activationPassed: row.activation?.passed ?? null,
               output: row.output?.slice(0, 4096) ?? null,
               outputTruncated: (row.output?.length ?? 0) > 4096,
-              definitionHash: row.definitionHash,
+              specHash: row.specHash,
               harnessHashes: row.harnessHashes,
               modelHashes: Object.values(snapshot?.models ?? {}).map(hash),
               modelCalls: row.modelCalls,

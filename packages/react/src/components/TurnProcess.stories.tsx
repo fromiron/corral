@@ -30,13 +30,13 @@ function event<T extends RunEvent['type']>(
 function execution(id: string, changes: Partial<ExecutionView> = {}): ExecutionView {
   return {
     executionId: id,
-    nodeId: id === 'exec_lead' ? 'assistant' : 'researcher',
+    purpose: id === 'exec_lead' ? 'main' : 'inspect',
+    name: id === 'exec_lead' ? 'Assistant' : 'researcher',
     taskId: `task_${id}`,
     attemptNo: 1,
     parentExecutionId: null,
     previousExecutionId: null,
     depth: 0,
-    iterationId: null,
     modelProfile: 'model-a',
     configRevision: 0,
     criteriaVersionId: null,

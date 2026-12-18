@@ -1,5 +1,4 @@
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
-import { approvalResearchTeam } from '../../src/demo/testing/approval-team.ts';
 import { newConversation } from '../workbench.ts';
 import { expect, loadTools, test } from './harness.ts';
 
@@ -195,7 +194,7 @@ for (const language of ['en', 'ko'] as const) {
   }
 }
 
-test('a second browser context resolving a question preserves the selected approval by ID and the composing draft', async ({
+test('a second browser context resolving a question preserves a draft during IME composition', async ({
   page,
   corral,
 }) => {
@@ -222,18 +221,6 @@ test('a second browser context resolving a question preserves the selected appro
   await expect(question).toContainText('Which layout do you prefer?');
   const first = corral.server.coordinator.listRuns()[0];
   if (!first?.sessionId) throw new Error('Expected a first run in this conversation');
-  const { runId, receipt } = corral.server.coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'review-approval',
-    sessionId: first.sessionId,
-    mode: 'mock',
-    definition: approvalResearchTeam('review-approval').definition,
-  });
-  if (!runId) throw new Error(`Expected a pending review: ${receipt.error?.code}`);
-  const snapshot = () => corral.server.coordinator.getSnapshot(runId).projection;
-  await expect.poll(() => snapshot().status, { timeout: 15000 }).toBe('awaiting_user');
-  const target = Object.values(snapshot().approvals).find((a) => a.status === 'pending');
-  if (!target) throw new Error('Expected an approval in the second run');
   const browser = page.context().browser();
   if (!browser) throw new Error('Expected Chromium');
   const second = await browser.newContext({ storageState: await page.context().storageState() });
@@ -248,15 +235,6 @@ test('a second browser context resolving a question preserves the selected appro
     const otherQuestion = other.getByTestId('chat-composer').locator('[data-question]');
     await expect(otherQuestion).toBeVisible();
     await page.bringToFront();
-    await expect(dock.locator('[data-next-request]')).toBeVisible();
-    await dock.locator('[data-next-request]').press('Enter');
-    const bar = dock.getByTestId('activity-bar');
-    await expect(bar).toHaveAttribute('data-panel-run', runId);
-    await expect(bar).toContainText('2/2');
-    const approval = dock.locator(`[data-approval="${target.approvalId}"]`);
-    await expect(approval).toBeVisible();
-    await expect(question).toBeHidden();
-    await expect(approval).toContainText('draft v2');
     await box.fill('Keep this separate.');
     await box.dispatchEvent('compositionstart', { data: 'ㅎ' });
     await box.dispatchEvent('keydown', {
@@ -268,16 +246,12 @@ test('a second browser context resolving a question preserves the selected appro
     await expect(box).toHaveValue('Keep this separate.');
     await otherQuestion.getByRole('textbox', { name: 'Your answer' }).fill('Compact');
     await otherQuestion.locator('button[data-answer-submit]').click();
-    await expect(dock.locator('[data-next-request]')).toHaveCount(0);
-    await expect(bar).toHaveAttribute('data-panel-run', runId);
-    await expect(approval).toBeVisible();
-    await expect(approval).toContainText('draft v2');
+    await expect(question).toHaveCount(0);
     await expect(box).toHaveValue('Keep this separate.');
     await expect(box).toBeFocused();
     await box.dispatchEvent('compositionend', { data: '한' });
-    await box.press('Enter');
-    await expect(approval).toBeVisible();
-    expect(snapshot().approvals[target.approvalId]).toEqual(target);
+    await expect(box).toHaveValue('Keep this separate.');
+    expect(corral.server.coordinator.listRuns()).toHaveLength(1);
     expect(corral.server.coordinator.getSnapshot(first.runId).projection.status).not.toBe(
       'awaiting_user',
     );

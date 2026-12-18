@@ -2,7 +2,6 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
-import { templateForWorkspace } from '../../src/demo/templates.ts';
 import { expect, loadTools, test } from '../server/harness.ts';
 import { newConversation, requestBox, runGoing } from '../workbench.ts';
 import { createProbe, type ShiftResult, waitForStill } from './probe.ts';
@@ -464,8 +463,6 @@ test('a run that fails after its words holds its head and its body’s top edge'
   );
 });
 
-// A team run whose Output also takes the review: a row with one result block under its kind's
-// name, at the same height on every frame of its return.
 test.describe('a row with one result block', () => {
   test.use({
     live: false,
@@ -476,49 +473,38 @@ test.describe('a row with one result block', () => {
 
   test('returns at the height it left with', async ({ page, corral }) => {
     test.setTimeout(180_000);
-    const definition = structuredClone(
-      templateForWorkspace('research-team', 'one_block').definition,
-    );
-    for (const node of definition.nodes)
-      if (node.type === 'output')
-        node.inputBindings.push({ kind: 'task_output', name: 'review', sourceNodeId: 'review' });
     await corral.open('/');
-    const started = await page.evaluate(
-      async ({ definition }) => {
-        const { csrfToken } = await (await fetch('/api/v1/session')).json();
-        const call = async (path: string, body: unknown) => {
-          const response = await fetch(`/api/v1${path}`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
-            body: JSON.stringify(body),
-          });
-          if (!response.ok) throw new Error(`Fixture ${path}: ${response.status}`);
-          return response.json();
-        };
-        const { record } = await call('/corrals', { definition });
-        const { session } = await call('/sessions', {
-          projectId: 'default',
-          title: 'Review the release plan',
-          corralId: record.corralId,
+    const started = await page.evaluate(async () => {
+      const { csrfToken } = await (await fetch('/api/v1/session')).json();
+      const call = async (path: string, body: unknown) => {
+        const response = await fetch(`/api/v1${path}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
+          body: JSON.stringify(body),
         });
-        const result = await call('/runs', {
-          schemaVersion: '0.1',
-          commandId: 'run-row-one-block',
-          mode: 'mock',
-          sessionId: session.sessionId,
-          corralId: record.corralId,
-          definitionRevision: record.definitionRevision,
-        });
-        await call(`/sessions/${session.sessionId}/entries`, {
-          intent: 'next',
-          text: 'Review the plan',
-          state: 'started',
-          runId: result.runId,
-        });
-        return { sessionId: session.sessionId as string, runId: result.runId as string };
-      },
-      { definition },
-    );
+        if (!response.ok) throw new Error(`Fixture ${path}: ${response.status}`);
+        return response.json();
+      };
+      const { session } = await call('/sessions', {
+        projectId: 'default',
+        title: 'Review the release plan',
+      });
+      const result = await call('/runs', {
+        schemaVersion: '0.1',
+        commandId: 'run-row-one-block',
+        choice: { modelProfile: 'model-a' },
+        brief: 'Review the plan',
+        mode: 'mock',
+        sessionId: session.sessionId,
+      });
+      await call(`/sessions/${session.sessionId}/entries`, {
+        intent: 'next',
+        text: 'Review the plan',
+        state: 'started',
+        runId: result.runId,
+      });
+      return { sessionId: session.sessionId as string, runId: result.runId as string };
+    });
     await expect
       .poll(() => corral.server.coordinator.getSnapshot(started.runId).projection.status, {
         timeout: 30_000,

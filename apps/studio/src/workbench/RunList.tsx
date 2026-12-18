@@ -1,5 +1,6 @@
 import type { RunSummary, WorkSession } from '@corral/core';
 
+import { usePlaybookName } from '@corral/react';
 import { CheckboxGroup, CheckboxItem, PresenceBadge } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
@@ -27,26 +28,32 @@ export function RunList({
 }) {
   const t = useTranslations('RunIdentity');
   const format = useFormatter();
+  const playbookName = usePlaybookName();
   const { transport } = useServices();
   const [identities, setIdentities] = useState<Record<string, RunIdentity>>({});
   useEffect(() => {
     let current = true;
-    void loadRunIdentities(runs, runs, sessions, (id) => transport.getRunDefinition(id)).then(
-      (next) => {
-        if (current) setIdentities(next);
-      },
-    );
+    void loadRunIdentities(
+      runs,
+      runs,
+      sessions,
+      (id) => transport.getRunSnapshot(id),
+      true,
+      playbookName,
+    ).then((next) => {
+      if (current) setIdentities(next);
+    });
     return () => {
       current = false;
     };
-  }, [runs, sessions, transport]);
+  }, [runs, sessions, transport, playbookName]);
   return (
     // Checkbox, status and run share columns across the rows (subgrid), so every run's name
     // starts at one x whatever its status badge says.
     <ul className="grid grid-cols-[auto_auto_minmax(0,1fr)] gap-x-3" aria-labelledby="runs-heading">
       {runs.map((run) => {
         const name = runIdentityText(
-          identities[run.runId] ?? runIdentity(run, runs, sessions),
+          identities[run.runId] ?? runIdentity(run, runs, sessions, null, true, playbookName),
           t('unnamed'),
           (number) => t('number', { number }),
         );

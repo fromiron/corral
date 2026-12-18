@@ -21,7 +21,6 @@ export interface GitCloneFailure {
 export const ErrorCode = z.enum([
   'SCHEMA_INVALID',
   'ARCHIVE_FORMAT_RETIRED',
-  'GRAPH_INVALID',
   'CAPABILITY_DENIED',
   'REPOSITORY_TRUST_REQUIRED',
   'MCP_TRUSTED_NATIVE_REQUIRED',

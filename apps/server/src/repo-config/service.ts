@@ -71,7 +71,6 @@ export class SharedConfig {
     sessionId: string,
     tree?: string,
     actualRoot?: string,
-    arm?: string,
     allowOriginal = false,
   ): ContentScope {
     const row = this.db
@@ -109,7 +108,7 @@ export class SharedConfig {
     const reviewOrigin = hasReviewOrigin(this.db, sessionId);
     if (row.review_pr_origin_json && (!row.pinned_head_tree || !row.review_config_json))
       throw new ToolRefusal('CAPABILITY_DENIED', 'The pinned PR configuration is unavailable');
-    const reviewTree = (arm ? null : row.pinned_head_tree) ?? (reviewOrigin ? tree : undefined);
+    const reviewTree = row.pinned_head_tree ?? (reviewOrigin ? tree : undefined);
     return {
       ...project,
       sessionId,
@@ -119,20 +118,12 @@ export class SharedConfig {
       reviewOrigin,
       ...(row.independent_review ? { independentReview: true } : {}),
       reviewTree,
-      arm,
-      key: hashValue([
-        'copy',
-        project.key,
-        sessionId,
-        row.copy_generation,
-        row.pinned_head_tree,
-        arm ?? null,
-      ]),
+      key: hashValue(['copy', project.key, sessionId, row.copy_generation, row.pinned_head_tree]),
     };
   }
   workspaceScope(projectId: string, sessionId?: string): ContentScope {
     const scope = sessionId
-      ? this.sessionScope(sessionId, undefined, undefined, undefined, true)
+      ? this.sessionScope(sessionId, undefined, undefined, true)
       : this.projectScope(projectId);
     if (!scope || scope.projectId !== projectId)
       throw new ToolRefusal('CAPABILITY_DENIED', 'The project folder is unavailable');
@@ -148,17 +139,16 @@ export class SharedConfig {
   }
   private inspect(scope: ContentScope, candidate?: SharedRegistrationPreview): ConfigInspection {
     const { root, projectId } = scope;
-    const pinned =
-      scope.sessionId && !scope.arm
-        ? this.db
-            .prepare<
-              [string],
-              { review_config_json: string | null; pinned_head_tree: string | null }
-            >(
-              'SELECT review_config_json,pinned_head_tree FROM session_worktrees WHERE session_id=? AND removed_at IS NULL',
-            )
-            .get(scope.sessionId)
-        : null;
+    const pinned = scope.sessionId
+      ? this.db
+          .prepare<
+            [string],
+            { review_config_json: string | null; pinned_head_tree: string | null }
+          >(
+            'SELECT review_config_json,pinned_head_tree FROM session_worktrees WHERE session_id=? AND removed_at IS NULL',
+          )
+          .get(scope.sessionId)
+      : null;
     let view: ConfigInspection;
     if (pinned?.pinned_head_tree && pinned.review_config_json) {
       const baseline: SharedConfigStatus = JSON.parse(pinned.review_config_json);
@@ -601,18 +591,9 @@ export class SharedConfig {
         scope.sessionId,
         scope.reviewTree,
         scope.root,
-        scope.arm,
         scope.copyGeneration === 0,
       );
-      if (
-        latest.key !== scope.key ||
-        (scope.arm &&
-          !this.db
-            .prepare(
-              "SELECT 1 FROM run_branch_worktrees b JOIN runs r ON r.id=b.run_id WHERE r.session_id=? AND b.path=? AND b.state IN ('creating','active')",
-            )
-            .get(scope.sessionId, scope.root))
-      )
+      if (latest.key !== scope.key)
         throw new ToolRefusal('REVISION_CONFLICT', 'The registered execution target was replaced.');
     }
     const current = this.view(scope, options.candidate);

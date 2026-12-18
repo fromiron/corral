@@ -120,10 +120,9 @@ export interface ObservedCallDuration {
 
 export interface ExecutionInterval {
   executionId: string;
-  nodeId: string;
+  purpose: import('@corral/contracts').ExecutionPurpose;
   taskId: string;
   attemptNo: number;
-  iterationId: string | null;
   status: ExecutionStatus;
   activity: ExecutionActivity | null;
   startSeq: number;
@@ -164,10 +163,9 @@ export function executionIntervals(
         };
         rows.set(p.executionId, {
           executionId: p.executionId,
-          nodeId: p.nodeId,
+          purpose: p.purpose,
           taskId: p.taskId,
           attemptNo: p.attemptNo,
-          iterationId: p.iterationId,
           ...segment,
           finished: false,
           segments: [segment],

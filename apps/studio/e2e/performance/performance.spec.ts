@@ -25,19 +25,17 @@ test('production fixed load stays within latency and DOM budgets', async ({
   await expect(page.getByTestId('performance-seq')).toHaveAttribute('data-executions', '101');
   const initialReplayMs = performance.now() - replayStartedAt;
   expect(await page.getByTestId('timeline-row').count()).toBeLessThan(60);
-  const round = page.getByRole('combobox', { name: 'Round for Repeat' });
   const cards = page.locator('[data-execution-id]');
-  await expect(cards).toHaveCount(5);
-  await round.click();
-  const firstRound = page.getByRole('option', { name: 'Round 1', exact: true });
-  await firstRound.click({ timeout: 5000 });
-  await expect(cards).toHaveCount(17);
-  await expect(firstRound).toBeHidden();
-  await round.click();
-  await page
-    .getByRole('option', { name: 'Follow latest round', exact: true })
-    .click({ timeout: 5000 });
-  await expect(cards).toHaveCount(5);
+  await expect(cards).toHaveCount(101);
+  const readAttempt = async (id: string, name: string) => {
+    await page.locator(`[data-execution-id="${id}"] button[aria-pressed]`).click();
+    const details = page.getByTestId('performance-details');
+    await expect(details).toContainText(name);
+    await details.getByRole('button', { name: 'Close details' }).click();
+    await expect(details).toHaveCount(0);
+  };
+  await readAttempt('history_1_1', 'Inspection 1');
+  await readAttempt('history_19_5', 'Inspection 19');
   expect(performanceServer.persisted()).toEqual({ events: 10_000, commands: 1, executions: 101 });
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Profiler.enable');
@@ -65,11 +63,14 @@ test('production fixed load stays within latency and DOM budgets', async ({
         .length,
   );
   expect(steadyCanvasMutations).toBe(0);
-  // Pan the team graph by hand while events stream: the drag starts on empty canvas.
+  await readAttempt('history_1_1', 'Inspection 1');
+  await readAttempt('history_19_5', 'Inspection 19');
+  await page.getByTestId('performance-canvas').scrollIntoViewIfNeeded();
+  // Pan the recorded task relationships while events stream.
   const stage = page.locator('[data-testid="performance-canvas"] [data-graph-stage]');
   const before = await stage.getAttribute('style');
   const start = await page
-    .locator('[data-testid="performance-canvas"] [data-team-canvas]')
+    .locator('[data-testid="performance-canvas"] [data-graph-pane]')
     .evaluate((pane) => {
       const box = pane.getBoundingClientRect();
       for (let y = box.top + 24; y < box.bottom - 24; y += 16)
@@ -89,7 +90,7 @@ test('production fixed load stays within latency and DOM budgets', async ({
   await expect(page.getByTestId('performance-result')).not.toHaveText('ready', { timeout: 30_000 });
   const result = JSON.parse(await page.getByTestId('performance-result').innerText()) as {
     transport: string;
-    nodes: number;
+    tasks: number;
     historicalExecutions: number;
     initialEvents: number;
     frames: number;
@@ -124,7 +125,7 @@ test('production fixed load stays within latency and DOM budgets', async ({
   const streamTextLength = (await page.getByTestId('live-text').innerText()).length;
   expect(streamTextLength).toBeGreaterThanOrEqual(result.frames);
   expect(performanceServer.persisted()).toEqual({ events: 10_100, commands: 101, executions: 101 });
-  expect(result.nodes).toBe(20);
+  expect(result.tasks).toBe(20);
   expect(result.historicalExecutions).toBe(100);
   expect(result.initialEvents).toBe(10_000);
   const receiptP95 = p95(result.receiptMs);

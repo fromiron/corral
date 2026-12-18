@@ -31,7 +31,7 @@ export function RunTaskTimeline({
   events: RunEvent[];
   replayAt?: number | undefined;
   projection: RunProjection | null;
-  nameOf: (nodeId: string) => string;
+  nameOf: (purpose: string, recorded?: string) => string;
   titles: ReadonlyMap<string, string>;
   /** The selected execution; its task is outlined. */
   selected?: string | undefined;
@@ -77,7 +77,7 @@ export function RunTaskTimeline({
         (state === 'failed' || state === 'stopped'
           ? ((lastAttempt ? executionEnds.get(lastAttempt) : undefined) ?? lastAt)
           : undefined);
-      const node = nameOf(task.nodeId);
+      const node = nameOf(task.purpose, task.name);
       const title = titles.get(taskId);
       const submitted = [
         ...new Set(

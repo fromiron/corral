@@ -1,15 +1,17 @@
 import { ApiError } from '@corral/client';
+import type { CreateRunRequest, StartRunRequest } from '@corral/contracts';
 import type {
   CorralRepository,
   RunArchive,
   RuntimeTransport,
   TransportHandlers,
 } from '@corral/core';
+import { demoContext } from './demo/context.ts';
 import type {
+  DemoArgs,
   DemoMessage,
   DemoMethod,
   DemoResponse,
-  DemoTeamRevision,
   DemoWorkspaceMethod,
 } from './demo-protocol.ts';
 
@@ -24,11 +26,16 @@ export function createDemoTransport(): RuntimeTransport {
 }
 
 /** The demo worker's transport and its work folder. */
-export function createDemoRuntime(repository?: Pick<CorralRepository, 'getRevision'>): {
-  transport: RuntimeTransport;
+type DemoTransport = Omit<RuntimeTransport, 'startRun'> & {
+  startRun(
+    request: CreateRunRequest | StartRunRequest,
+    signal?: AbortSignal,
+  ): ReturnType<RuntimeTransport['startRun']>;
+};
+export function createDemoRuntime(repository?: Pick<CorralRepository, 'getSession'>): {
+  transport: DemoTransport;
   workspace: DemoWorkspaceCall;
   readHistory: (runId: string) => Promise<RunArchive>;
-  armGuidePause: (armed: boolean) => void;
 } {
   const worker = new Worker(new URL('./demo.worker.ts', import.meta.url), { type: 'module' });
   const raw = new URLSearchParams(window.location.search).get('delay');
@@ -80,14 +87,13 @@ export function createDemoRuntime(repository?: Pick<CorralRepository, 'getRevisi
   worker.addEventListener('messageerror', fail);
   const request = <M extends DemoMethod>(
     method: M,
-    args: Parameters<NonNullable<RuntimeTransport[M]>>,
-    revisions?: DemoTeamRevision[],
+    args: DemoArgs<M>,
   ): ReturnType<NonNullable<RuntimeTransport[M]>> => {
     const id = ++nextId;
     return new Promise((resolve, reject) => {
       if (failure) return reject(failure);
       pending.set(id, { resolve, reject });
-      worker.postMessage({ type: 'request', id, method, args, revisions });
+      worker.postMessage({ type: 'request', id, method, args });
     }) as ReturnType<NonNullable<RuntimeTransport[M]>>;
   };
   const workspace: DemoWorkspaceCall = (method, ...args) => {
@@ -98,31 +104,20 @@ export function createDemoRuntime(repository?: Pick<CorralRepository, 'getRevisi
       worker.postMessage({ type: 'workspace', id, method, args } satisfies DemoMessage);
     });
   };
-  const transport: RuntimeTransport = {
-    async startRun(input) {
-      const revisions: DemoTeamRevision[] = [];
-      if (repository && 'definition' in input) {
-        // The worker has no localStorage. Give its Coordinator the original pinned definitions
-        // so reference expansion and Loop policy are identical to a saved-revision server run.
-        const seen = new Set<string>();
-        const queue = [input.definition];
-        for (const team of queue) {
-          for (const node of team.nodes) {
-            if (node.type !== 'team' || node.source.kind !== 'reference') continue;
-            const { corralId, definitionRevision: revision } = node.source;
-            const key = JSON.stringify([corralId, revision]);
-            if (seen.has(key)) continue;
-            seen.add(key);
-            const definition = await repository.getRevision(corralId, revision);
-            if (definition) {
-              revisions.push({ corralId, revision, definition });
-              queue.push(definition);
-            }
-          }
-        }
-      }
-      return request('startRun', [input], revisions);
+  const transport: DemoTransport = {
+    async startRun(input, signal) {
+      if ('main' in input) return request('startRun', [input]);
+      const context = await demoContext(repository, input.sessionId);
+      signal?.throwIfAborted();
+      return request('startRun', [input, context]);
     },
+    async prepareRun(input, signal) {
+      const context = await demoContext(repository, input.sessionId);
+      signal?.throwIfAborted();
+      return request('prepareRun', [input, context]);
+    },
+    cancelStart: (...args) => request('cancelStart', args),
+    getWorkRequest: (...args) => request('getWorkRequest', args),
     sendCommand: (...args) => request('sendCommand', args),
     getReceipt: (...args) => request('getReceipt', args),
     getSnapshot: (...args) => request('getSnapshot', args),
@@ -130,8 +125,7 @@ export function createDemoRuntime(repository?: Pick<CorralRepository, 'getRevisi
     getConversationTurn: (...args) => request('getConversationTurn', args),
     getMeetingAnswer: (...args) => request('getMeetingAnswer', args),
     listRuns: () => request('listRuns', []),
-    getRunDefinition: (...args) => request('getRunDefinition', args),
-    getRunSource: (...args) => request('getRunSource', args),
+    getRunSnapshot: (...args) => request('getRunSnapshot', args),
     getRunStats: (...args) => request('getRunStats', args),
     subscribe(runId, afterSeq, handlers) {
       const id = ++nextId;
@@ -154,7 +148,5 @@ export function createDemoRuntime(repository?: Pick<CorralRepository, 'getRevisi
       pending.set(id, { resolve: (value) => resolve(value as RunArchive), reject });
       worker.postMessage({ type: 'history', id, runId } satisfies DemoMessage);
     });
-  const armGuidePause = (armed: boolean) =>
-    worker.postMessage({ type: 'guidePause', armed } satisfies DemoMessage);
-  return { transport, workspace, readHistory, armGuidePause };
+  return { transport, workspace, readHistory };
 }

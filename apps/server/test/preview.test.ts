@@ -4,9 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import * as previewAdapter from '@corral/adapter-pi';
-import type { AgentHost, EffectiveHarnessSnapshot, ToolDescriptor } from '@corral/contracts';
-import { Coordinator, InMemoryRunStore } from '@corral/core';
-import { FakeClock, Gate, linearCorral, SequentialIdFactory } from '@corral/testkit';
+import type {
+  AgentConfig,
+  AgentHost,
+  EffectiveHarnessSnapshot,
+  ToolDescriptor,
+} from '@corral/contracts';
+import { buildRunRequest, Coordinator, InMemoryRunStore } from '@corral/core';
+import { FakeClock, Gate, SequentialIdFactory } from '@corral/testkit';
 import {
   LATEST_PROTOCOL_VERSION,
   McpTimeoutError,
@@ -345,7 +350,11 @@ async function startPreviewRun(permissionMode: 'auto' | 'accept_checks') {
     store = new InMemoryRunStore(),
     ready = new Gate(),
     done = new Gate();
-  const names = ['preview_file', 'preview_action', 'read_file'];
+  const names = [
+    'preview_file',
+    'preview_action',
+    'read_file',
+  ] satisfies AgentConfig['allowedWorkTools'];
   const tools: ToolDescriptor[] = names.map((name) => ({
     name,
     source: 'corral',
@@ -387,16 +396,18 @@ async function startPreviewRun(permissionMode: 'auto' | 'accept_checks') {
       },
     },
   });
-  const definition = linearCorral(['reader']);
-  Object.assign(definition.roles[0]!, { harness: harness.binding, allowedWorkTools: names });
-  const start = coordinator.startRun({
+  const request = buildRunRequest({
     schemaVersion: '0.1',
-    commandId: 'preview',
     sessionId: 'session_1',
-    definition,
+    commandId: 'preview',
     mode: 'mock',
     permissionMode,
+    brief: 'Open preview.',
+    choice: { modelProfile: 'model-a' },
+    harness: harness.binding,
   });
+  request.main.allowedWorkTools = [...names];
+  const start = coordinator.startRun(request);
   if (!start.runId) throw new Error(start.receipt.error?.message);
   const runId = start.runId;
   await ready.wait();

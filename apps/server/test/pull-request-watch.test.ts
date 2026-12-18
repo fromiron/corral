@@ -1,5 +1,4 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -12,13 +11,19 @@ import {
   type RunResultBundle,
 } from '@corral/contracts';
 import {
+  emptyProjection,
   type NewSessionEntry,
   renderPrBlock,
   type SessionResult,
   type WorkSession,
 } from '@corral/core';
-import { type Db, MIGRATIONS, openDatabase, SqliteCorralRepository } from '@corral/storage-sqlite';
-import { FakeClock, Gate } from '@corral/testkit';
+import {
+  type Db,
+  openDatabase,
+  SqliteCorralRepository,
+  SqliteRunStore,
+} from '@corral/storage-sqlite';
+import { FakeClock, Gate, runSnapshot } from '@corral/testkit';
 import { expect, it, vi } from 'vitest';
 import { PrBlockInputs } from '../src/pull-requests/block-inputs.ts';
 import { PrBodyWriter } from '../src/pull-requests/body.ts';
@@ -78,7 +83,6 @@ async function setup(
   const db = options.db ?? openDatabase(':memory:');
   const repository = new SqliteCorralRepository(db, {
     clock: new FakeClock(),
-    newCorralId: () => 'corral_x',
   });
   let sessionId = options.sessionId;
   if (!sessionId) {
@@ -189,27 +193,13 @@ it('arms no sweep while nothing is watched', async () => {
   expect(f.timers).toHaveLength(0);
 });
 
-it('fills a legacy watch and keeps its queued wake on the first background refresh after migration, dropping the retired wake limit', async () => {
-  const directory = mkdtempSync(join(tmpdir(), 'corral-pr-watch-migration-'));
+it('keeps its queued wake on the first background refresh after restart', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'corral-pr-watch-restart-'));
   const path = join(directory, 'state.db');
-  const Database = createRequire(import.meta.resolve('@corral/storage-sqlite'))(
-    'better-sqlite3',
-  ) as new (
-    path: string,
-  ) => Db;
-  let db = new Database(path);
+  let db = openDatabase(path);
   try {
-    const legacyVersion = MIGRATIONS.findIndex(
-      (migration) => migration.name === '0064_session_triage_provenance',
-    );
-    expect(legacyVersion).toBeGreaterThan(0);
-    for (const migration of MIGRATIONS.slice(0, legacyVersion)) {
-      db.exec(migration.sql);
-      migration.data?.(db);
-    }
-    db.pragma(`user_version=${legacyVersion}`);
-    const legacy = await setup({ db, started: false });
-    const saved = await legacy.repository.addSessionEntry(legacy.sessionId, {
+    const initial = await setup({ db, started: false });
+    const saved = await initial.repository.addSessionEntry(initial.sessionId, {
       intent: 'queue',
       state: 'queued',
       text: 'Inspect this PR check',
@@ -220,36 +210,30 @@ it('fills a legacy watch and keeps its queued wake on the first background refre
     if (!entry) throw new Error('missing wake request');
     db.prepare(`INSERT INTO pull_request_watches
       (session_id, branch, number, url, base, head_sha, failed_checks_json, conflicting,
-        wakes, remarks_seen, remarks_now, pending_entry, needs, started_at)
-      VALUES (?, 'corral/login-fix', 12, ?, 'main', ?, '["test"]', 0, 3, 0, 0, ?, 'wakes_stopped', ?)`).run(
-      legacy.sessionId,
+        copy_generation,repository,associated_head_sha,remarks_seen,remarks_now,pending_entry,needs,started_at)
+      VALUES (?, 'corral/login-fix', 12, ?, 'main', ?, '["test"]', 0, 1, 'acme/widgets', ?, 0, 0, ?, NULL, ?)`).run(
+      initial.sessionId,
       pr().url,
+      HEAD_A,
       HEAD_A,
       entry.entryId,
       '2026-11-24T00:00:00.000Z',
     );
-    db.prepare(`INSERT INTO pull_request_wake_events (session_id, number, at, outcome, reason,
-      head_sha, next_head_sha, changes_json, checks_json, entry_id)
-      VALUES (?, 12, '2026-11-24T00:00:00.000Z', 'skipped', 'wake_limit', ?, NULL, '["checks_failed"]', '["test"]', NULL)`).run(
-      legacy.sessionId,
-      HEAD_A,
-    );
-    legacy.watcher.close();
+    initial.watcher.close();
     db.close();
 
     db = openDatabase(path);
     const watch = db.prepare('SELECT * FROM pull_request_watches WHERE session_id=?');
-    expect(watch.get(legacy.sessionId)).toMatchObject({
+    expect(watch.get(initial.sessionId)).toMatchObject({
       needs: null,
-      copy_generation: null,
-      repository: null,
+      copy_generation: 1,
+      repository: 'acme/widgets',
     });
-    expect(watch.get(legacy.sessionId)).not.toHaveProperty('wakes');
-    const resumed = await setup({ db, sessionId: legacy.sessionId, started: false });
+    const resumed = await setup({ db, sessionId: initial.sessionId, started: false });
     try {
       resumed.set(pr({ statusCheckRollup: failing('test') }));
-      await resumed.watcher.onRunEnded(legacy.sessionId);
-      expect(watch.get(legacy.sessionId)).toMatchObject({
+      await resumed.watcher.onRunEnded(initial.sessionId);
+      expect(watch.get(initial.sessionId)).toMatchObject({
         needs: null,
         pending_entry: entry.entryId,
         started_at: '2026-11-24T00:00:00.000Z',
@@ -257,14 +241,14 @@ it('fills a legacy watch and keeps its queued wake on the first background refre
         repository: 'acme/widgets',
         associated_head_sha: HEAD_A,
       });
-      const session = await resumed.repository.getSession(legacy.sessionId);
+      const session = await resumed.repository.getSession(initial.sessionId);
       if (!session) throw new Error('missing watched session');
       expect(session.entries).toEqual([entry]);
       expect(readWatchedPullRequest(db, session.sessionId)).toMatchObject({
         number: 12,
         reason: null,
       });
-      expect(resumed.watcher.wakeLog(legacy.sessionId, 12)).toEqual([]);
+      expect(resumed.watcher.wakeLog(initial.sessionId, 12)).toEqual([]);
     } finally {
       resumed.watcher.close();
     }
@@ -274,27 +258,13 @@ it('fills a legacy watch and keeps its queued wake on the first background refre
   }
 });
 
-it('does not carry a migrated watch across repositories when a fork reuses branch and PR number', async () => {
-  const directory = mkdtempSync(join(tmpdir(), 'corral-pr-watch-fork-migration-'));
+it('does not carry a saved watch across repositories when a fork reuses branch and PR number', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'corral-pr-watch-fork-restart-'));
   const path = join(directory, 'state.db');
-  const Database = createRequire(import.meta.resolve('@corral/storage-sqlite'))(
-    'better-sqlite3',
-  ) as new (
-    path: string,
-  ) => Db;
-  let db = new Database(path);
+  let db = openDatabase(path);
   try {
-    const legacyVersion = MIGRATIONS.findIndex(
-      (migration) => migration.name === '0064_session_triage_provenance',
-    );
-    expect(legacyVersion).toBeGreaterThan(0);
-    for (const migration of MIGRATIONS.slice(0, legacyVersion)) {
-      db.exec(migration.sql);
-      migration.data?.(db);
-    }
-    db.pragma(`user_version=${legacyVersion}`);
-    const legacy = await setup({ db, started: false });
-    const saved = await legacy.repository.addSessionEntry(legacy.sessionId, {
+    const initial = await setup({ db, started: false });
+    const saved = await initial.repository.addSessionEntry(initial.sessionId, {
       intent: 'queue',
       state: 'queued',
       text: 'Inspect this PR check',
@@ -305,22 +275,23 @@ it('does not carry a migrated watch across repositories when a fork reuses branc
     if (!entry) throw new Error('missing wake request');
     db.prepare(`INSERT INTO pull_request_watches
       (session_id, branch, number, url, base, head_sha, failed_checks_json, conflicting,
-        wakes, remarks_seen, remarks_now, pending_entry, needs, started_at)
-      VALUES (?, 'corral/login-fix', 12, ?, 'main', ?, '["test"]', 0, 3, 0, 0, ?, 'wakes_stopped', ?)`).run(
-      legacy.sessionId,
+        copy_generation,repository,associated_head_sha,remarks_seen,remarks_now,pending_entry,needs,started_at)
+      VALUES (?, 'corral/login-fix', 12, ?, 'main', ?, '["test"]', 0, 1, 'acme/widgets', ?, 0, 0, ?, NULL, ?)`).run(
+      initial.sessionId,
       'https://github.com/acme/widgets/pull/12',
+      HEAD_A,
       HEAD_A,
       entry.entryId,
       '2026-11-24T00:00:00.000Z',
     );
-    legacy.watcher.close();
+    initial.watcher.close();
     db.close();
 
     db = openDatabase(path);
-    const resumed = await setup({ db, sessionId: legacy.sessionId, started: false });
+    const resumed = await setup({ db, sessionId: initial.sessionId, started: false });
     try {
       await resumed.watcher.observe(
-        legacy.sessionId,
+        initial.sessionId,
         {
           branch: 'corral/login-fix',
           base: 'main',
@@ -341,14 +312,14 @@ it('does not carry a migrated watch across repositories when a fork reuses branc
           .prepare(
             'SELECT needs,pending_entry,repository,url FROM pull_request_watches WHERE session_id=?',
           )
-          .get(legacy.sessionId),
+          .get(initial.sessionId),
       ).toEqual({
         needs: null,
         pending_entry: null,
         repository: 'other-team/widgets',
         url: 'https://github.com/other-team/widgets/pull/12',
       });
-      const session = await resumed.repository.getSession(legacy.sessionId);
+      const session = await resumed.repository.getSession(initial.sessionId);
       if (!session) throw new Error('missing watched session');
       expect(session.entries[0]).toMatchObject({
         entryId: entry.entryId,
@@ -1363,12 +1334,12 @@ it('stores one allow-listed input per end tree and leaves the run alone when the
           ? HEAD_A
           : diff.names.join('\0'),
   });
-  f.db
-    .prepare(
-      `INSERT INTO runs (id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,
-         started_at,project_id,session_id) VALUES ('run_a','c','h','{}','succeeded',1,'{"artifacts":{}}',?,'default',?)`,
-    )
-    .run('2026-11-25T00:00:00.000Z', f.sessionId);
+  new SqliteRunStore(f.db).insertRun({
+    runId: 'run_a',
+    sessionId: f.sessionId,
+    snapshot: runSnapshot({ requestId: 'request_a', startedAt: '2026-11-25T00:00:00.000Z' }),
+    projection: { ...emptyProjection('run_a'), status: 'succeeded', lastSeq: 1 },
+  });
   f.db
     .prepare(
       "INSERT INTO run_events (run_id, seq, event_id, type, event_json) VALUES ('run_a', 1, 'event_1', 'run.succeeded', ?)",

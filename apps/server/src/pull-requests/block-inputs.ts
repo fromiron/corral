@@ -560,17 +560,9 @@ export class PrBlockInputs {
       `)
       .get(profile, runId, sessionId);
     if (!row) return;
-    const { continuationTarget, definition } = JSON.parse(row.snapshot) as RunSnapshot;
+    const { continuationTarget, main } = JSON.parse(row.snapshot) as RunSnapshot;
     const external = continuationTarget?.kind === 'external_acp' ? continuationTarget : null;
-    const primary = external && definition?.nodes.find((node) => node.id === external.nodeId);
-    const roles = definition?.roles ?? [];
-    const role =
-      primary?.type === 'agent'
-        ? roles.find((candidate) => candidate.id === primary.roleId)
-        : !continuationTarget && roles.length === 1
-          ? roles[0]
-          : undefined;
-    const agentId = external?.key ?? role?.externalAgentId;
+    const agentId = external?.key ?? main.externalAgentId;
     if (!agentId) return { status: row.status, model: row.model, driver: { kind: 'corral' } };
     const knownPreset =
       external?.externalAgentPreset ??
@@ -583,7 +575,7 @@ export class PrBlockInputs {
     const preset = AgentPreset.safeParse(knownPreset);
     return {
       status: row.status,
-      model: role?.externalAgentConfig?.model.value ?? null,
+      model: main.externalAgentConfig?.model.value ?? null,
       driver: { kind: 'acp', preset: preset.success ? preset.data : null },
     };
   }

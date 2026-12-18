@@ -226,6 +226,11 @@ it('New Harness opens the editor on an empty draft with its name in focus, and o
   expect(publish).not.toHaveBeenCalled();
   await click(button(container, H.save));
   expect(publish).toHaveBeenCalledTimes(1);
+  for (const hostTool of ['write_artifact', 'submit_result']) {
+    expect(publish.mock.calls[0]?.[0]).not.toMatchObject({
+      profile: { allowedTools: expect.arrayContaining([hostTool]) },
+    });
+  }
   expect(publish.mock.calls[0]?.[0]).toMatchObject({
     expectedRevision: 0,
     profile: { name: 'Fresh writer', policy: 'strict' },
@@ -308,6 +313,11 @@ it('keeps the chosen tab through a save, and opens the next Harness on Skills', 
   await type(field(container, H.name), 'Existing, renamed');
   await click(button(container, H.save));
   expect(publish).toHaveBeenCalledTimes(1);
+  for (const hostTool of ['write_artifact', 'submit_result']) {
+    expect(publish.mock.calls[0]?.[0]).not.toMatchObject({
+      profile: { allowedTools: expect.arrayContaining([hostTool]) },
+    });
+  }
   expect(container.querySelector('[data-testid="harness-status"]')?.textContent).toBe(
     'Saved revision 2',
   );

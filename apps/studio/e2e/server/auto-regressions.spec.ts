@@ -1,12 +1,7 @@
 import { fauxAssistantMessage } from '@corral/server/testing';
-import { linearCorral } from '@corral/testkit';
 import type { Page } from '@playwright/test';
-import { newConversation, openAllProjects, requestBox, selectSessionTeam } from '../workbench.ts';
+import { newConversation, openAllProjects, requestBox } from '../workbench.ts';
 import { expect, type Harness, test } from './harness.ts';
-
-// session chat starts the conversation lead with no auto choice request, so the
-// chooser's routing, its cancellation while choosing, question mode and Ultra are gone. What
-// remains is the start command's lost-response and cancellation reconciliation.
 
 async function write(page: Page, path: string, method: string, body?: unknown) {
   return page.evaluate(
@@ -27,7 +22,7 @@ async function write(page: Page, path: string, method: string, body?: unknown) {
   );
 }
 
-async function autoSession(page: Page, corral: Harness) {
+async function openSession(page: Page, corral: Harness) {
   await corral.open('/');
   await newConversation(page);
   await expect(page).toHaveURL(/\/sessions\/session_/);
@@ -37,34 +32,12 @@ async function autoSession(page: Page, corral: Harness) {
 
 test.use({ live: true, codexLogin: true, reasoningApi: true });
 
-test('a deleted selected team is unavailable, never silently auto', async ({ page, corral }) => {
-  const sessionId = await autoSession(page, corral);
-  const saved = await write(page, '/corrals', 'POST', {
-    definition: linearCorral(['required_reviewer']),
-  });
-  await write(page, `/sessions/${sessionId}`, 'PATCH', {
-    expectedRevision: 1,
-    corralId: saved.record.corralId,
-  });
-  await write(page, `/corrals/${saved.record.corralId}`, 'DELETE');
-  await page.reload();
-  await requestBox(page).fill('My selected team must review this');
-  await expect(page.getByTestId('selected-team-missing')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
-  await requestBox(page).press('Enter');
-  expect(corral.fake?.seen.hostRequests).toHaveLength(0);
-  expect(corral.server.coordinator.listRuns()).toHaveLength(0);
-  await selectSessionTeam(page, 'No Crew');
-  await expect(page.getByTestId('selected-team-missing')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
-});
-
 for (const stop of ['cancel', 'navigate'] as const) {
   test(`${stop} after commit reconciles and cancels the run even when its response is delayed`, async ({
     page,
     corral,
   }) => {
-    const sessionId = await autoSession(page, corral);
+    const sessionId = await openSession(page, corral);
     let releaseResponse!: () => void, committed!: () => void, releaseWorker!: () => void;
     const heldResponse = new Promise<void>((resolve) => {
       releaseResponse = resolve;
@@ -81,7 +54,9 @@ for (const stop of ['cancel', 'navigate'] as const) {
         return fauxAssistantMessage('Stopped');
       },
     ]);
-    await page.route('**/api/v1/runs/auto', async (route) => {
+    await page.route('**/api/v1/runs', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
+      await page.unroute('**/api/v1/runs');
       const response = await route.fetch();
       committed();
       await heldResponse;
@@ -95,7 +70,7 @@ for (const stop of ['cancel', 'navigate'] as const) {
     expect(runId).toBeTruthy();
     try {
       if (stop === 'cancel')
-        await page.getByRole('button', { name: 'Cancel team choice', exact: true }).click();
+        await page.getByRole('button', { name: 'Cancel request', exact: true }).click();
       else await openAllProjects(page);
       await expect
         .poll(() =>
@@ -130,10 +105,10 @@ for (const outcome of ['failed', 'succeeded'] as const) {
     page,
     corral,
   }) => {
-    const sessionId = await autoSession(page, corral);
+    const sessionId = await openSession(page, corral);
     const starts: unknown[] = [];
     page.on('request', (request) => {
-      if (request.method() === 'POST' && request.url().endsWith('/api/v1/runs/auto'))
+      if (request.method() === 'POST' && request.url().endsWith('/api/v1/runs'))
         starts.push(request.postDataJSON());
     });
     let releaseResponse!: () => void, committed!: () => void, releaseWorker!: () => void;
@@ -153,17 +128,15 @@ for (const outcome of ['failed', 'succeeded'] as const) {
         return fauxAssistantMessage(outcome === 'failed' ? '' : 'Completed result.');
       },
     ]);
-    await page.route(
-      '**/api/v1/runs/auto',
-      async (route) => {
-        const response = await route.fetch();
-        committed();
-        await heldResponse;
-        await route.fulfill({ response }).catch(() => undefined);
-      },
-      { times: 1 },
-    );
-    await page.route('**/api/v1/runs/auto/*/cancel', (route) => route.abort('failed'), {
+    await page.route('**/api/v1/runs', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
+      await page.unroute('**/api/v1/runs');
+      const response = await route.fetch();
+      committed();
+      await heldResponse;
+      await route.fulfill({ response }).catch(() => undefined);
+    });
+    await page.route('**/api/v1/runs/*/cancel', (route) => route.abort('failed'), {
       times: 1,
     });
     const text = 'Retry this exact request only after reconciling its first command';
@@ -172,7 +145,7 @@ for (const outcome of ['failed', 'succeeded'] as const) {
     await started;
     const runId = corral.server.coordinator.listRuns()[0]?.runId;
     try {
-      await page.getByRole('button', { name: 'Cancel team choice', exact: true }).click();
+      await page.getByRole('button', { name: 'Cancel request', exact: true }).click();
       await expect(page.getByTestId('refusal')).toHaveAttribute('data-kind', 'network');
       await expect(page.getByTestId('refusal')).toContainText(
         'Corral could not connect to this server.',
@@ -206,10 +179,10 @@ for (const outcome of ['failed', 'succeeded'] as const) {
     page,
     corral,
   }) => {
-    const sessionId = await autoSession(page, corral);
+    const sessionId = await openSession(page, corral);
     const starts: unknown[] = [];
     page.on('request', (request) => {
-      if (request.method() === 'POST' && request.url().endsWith('/api/v1/runs/auto'))
+      if (request.method() === 'POST' && request.url().endsWith('/api/v1/runs'))
         starts.push(request.postDataJSON());
     });
     const text = 'Retry this queued request only after reconciling its first command';
@@ -236,24 +209,22 @@ for (const outcome of ['failed', 'succeeded'] as const) {
         return fauxAssistantMessage(outcome === 'failed' ? '' : 'Completed result.');
       },
     ]);
-    await page.route(
-      '**/api/v1/runs/auto',
-      async (route) => {
-        const response = await route.fetch();
-        committed();
-        await heldResponse;
-        await route.fulfill({ response }).catch(() => undefined);
-      },
-      { times: 1 },
-    );
-    await page.route('**/api/v1/runs/auto/*/cancel', (route) => route.abort('failed'), {
+    await page.route('**/api/v1/runs', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
+      await page.unroute('**/api/v1/runs');
+      const response = await route.fetch();
+      committed();
+      await heldResponse;
+      await route.fulfill({ response }).catch(() => undefined);
+    });
+    await page.route('**/api/v1/runs/*/cancel', (route) => route.abort('failed'), {
       times: 1,
     });
     await page.getByRole('button', { name: 'Start now', exact: true }).click();
     await started;
     const runId = corral.server.coordinator.listRuns()[0]?.runId;
     try {
-      await page.getByRole('button', { name: 'Cancel team choice', exact: true }).click();
+      await page.getByRole('button', { name: 'Cancel request', exact: true }).click();
       await expect(
         page.getByRole('alert').filter({ hasText: 'Corral could not connect to this server.' }),
       ).toBeVisible();

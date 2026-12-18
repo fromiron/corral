@@ -95,8 +95,8 @@ it.skipIf(process.env.CORRAL_MEETING_LIVE !== '1')(
       calls += 1;
     };
     try {
-      mkdirSync(join(workspace, '.corral'), { recursive: true });
-      const configPath = join(ROOT, '.corral', 'config.json');
+      mkdirSync(join(workspace, '.corral-state'), { recursive: true });
+      const configPath = join(ROOT, '.corral-state', 'config.json');
       const config = existsSync(configPath)
         ? (JSON.parse(readFileSync(configPath, 'utf8')) as {
             modelProfiles?: unknown;
@@ -104,7 +104,7 @@ it.skipIf(process.env.CORRAL_MEETING_LIVE !== '1')(
           })
         : {};
       writeFileSync(
-        join(workspace, '.corral', 'config.json'),
+        join(workspace, '.corral-state', 'config.json'),
         JSON.stringify({
           schemaVersion: '0.1',
           modelProfiles: config.modelProfiles,
@@ -269,7 +269,7 @@ it.skipIf(process.env.CORRAL_MEETING_LIVE !== '1')(
         'The isolated ESM project has sum.js containing: export const sum = (a, b) => a - b;',
         'sum.test.js uses node:test and asserts sum(2, 3) === 5; this test currently fails.',
         'Propose replacing subtraction with addition in sum.js only. Keep tests and package.json unchanged, add no dependencies.',
-        'The worker must read the real files, edit sum.js, read back the change, write a brief final artifact, then submit_result.',
+        'The worker must read the real files, edit sum.js, read back the change, then reply with a brief summary.',
         'The worker has file tools; the person runs the Node test after the worker finishes. Do not claim the worker ran it.',
         `The final work artifact must include the exact result identifier ${marker}.`,
         'Choose the single-agent execution template: this one-line fix needs no delegation.',
@@ -317,7 +317,6 @@ it.skipIf(process.env.CORRAL_MEETING_LIVE !== '1')(
         target: { kind: 'existing', sessionId: targetId },
         action: 'start',
         execution: {
-          kind: 'auto',
           choice: { modelProfile: profiles.work, reasoning: { mode: 'fixed', level: 'low' } },
         },
         mode: 'live',
@@ -387,7 +386,8 @@ it.skipIf(process.env.CORRAL_MEETING_LIVE !== '1')(
         },
       );
       expect(finished.handoff.result?.status).toBe('succeeded');
-      expect(finished.handoff.autoRoute?.source).toBe('model');
+      expect(finished.handoff.execution.choice.modelProfile).toBe(profiles.work);
+      expect(server.coordinator.getRunSnapshot(runId)?.main.modelProfile).toBe(profiles.work);
       const output = finished.handoff.result?.artifactVersionId;
       expect(output).toBeTruthy();
       expect(server.coordinator.getArtifactText(runId, output ?? '')).toContain(marker);
@@ -404,7 +404,7 @@ it.skipIf(process.env.CORRAL_MEETING_LIVE !== '1')(
       expect(green.status).toBe(0);
       observations.work = {
         status: finished.handoff.result?.status,
-        route: finished.handoff.autoRoute?.template,
+        modelProfile: finished.handoff.execution.choice.modelProfile,
         targetFileChanged: true,
         originalUnchanged: true,
         unchangedNodeTestPassed: true,
@@ -465,7 +465,7 @@ it.skipIf(process.env.CORRAL_MEETING_LIVE !== '1')(
         const snapshot = server?.coordinator.getRunSnapshot(run.runId);
         return {
           runId: run.runId,
-          roles: snapshot?.definition.roles.map((role) => role.name),
+          agent: snapshot?.main.name,
           models: Object.values(snapshot?.models ?? {}).map((model) => ({
             profile: model.profile,
             provider: model.provider,

@@ -14,11 +14,11 @@ import {
 // The advisor's review schedule (docs/specs/features/advisor.md, 계약), as a table of steps.
 
 type Input =
-  | ['call', string, string]
-  | ['uncounted', string, string]
-  | ['ended', string, string]
-  | ['reviewed', string]
-  | ['stopped', string]
+  | ['call', string]
+  | ['uncounted', string]
+  | ['ended', string]
+  | ['reviewed']
+  | ['stopped']
   | ['flow'];
 
 function play(start: AdvisorSchedule, inputs: Input[]) {
@@ -27,15 +27,15 @@ function play(start: AdvisorSchedule, inputs: Input[]) {
   for (const input of inputs) {
     const step =
       input[0] === 'call'
-        ? onModelFinished(state, { nodeId: input[1], executionId: input[2], counts: true })
+        ? onModelFinished(state, { executionId: input[1], counts: true })
         : input[0] === 'uncounted'
-          ? onModelFinished(state, { nodeId: input[1], executionId: input[2], counts: false })
+          ? onModelFinished(state, { executionId: input[1], counts: false })
           : input[0] === 'ended'
-            ? onExecutionEnded(state, { nodeId: input[1], executionId: input[2] })
+            ? onExecutionEnded(state, { executionId: input[1] })
             : input[0] === 'reviewed'
-              ? onReviewEnded(state, input[1])
+              ? onReviewEnded(state)
               : input[0] === 'stopped'
-                ? onAdvisorStopped(state, input[1])
+                ? onAdvisorStopped(state)
                 : onFlowEnded(state);
     state = step.state;
     actions.push(step.actions);
@@ -43,155 +43,126 @@ function play(start: AdvisorSchedule, inputs: Input[]) {
   return { state, actions };
 }
 
-const one = (interval = 3) =>
-  advisorSchedule({
-    adv: {
-      nodeId: 'adv',
-      roleId: 'r',
-      review: { interval, maxRequestsPerReview: 8 },
-      watches: ['w', 'x'],
-    },
-  });
+const one = (interval = 3) => advisorSchedule(true, interval);
 const review = (executionId: string): AdvisorAction => ({
   kind: 'review',
-  advisorNodeId: 'adv',
   executionId,
 });
-const finish: AdvisorAction = { kind: 'finish', advisorNodeId: 'adv' };
+const finish: AdvisorAction = { kind: 'finish' };
 
 describe('advisor review schedule', () => {
   it.each<[string, Input[], AdvisorAction[][]]>([
     [
       'a review starts when the interval is reached, not before',
       [
-        ['call', 'w', 'e1'],
-        ['call', 'w', 'e1'],
-        ['call', 'w', 'e1'],
+        ['call', 'e1'],
+        ['call', 'e1'],
+        ['call', 'e1'],
       ],
       [[], [], [review('e1')]],
     ],
     [
       'calls that are not answers are not counted',
       [
-        ['call', 'w', 'e1'],
-        ['uncounted', 'w', 'e1'],
-        ['uncounted', 'w', 'e1'],
-        ['call', 'w', 'e1'],
-        ['call', 'w', 'e1'],
+        ['call', 'e1'],
+        ['uncounted', 'e1'],
+        ['uncounted', 'e1'],
+        ['call', 'e1'],
+        ['call', 'e1'],
       ],
       [[], [], [], [], [review('e1')]],
     ],
     [
       'six calls during a review become one next review',
       [
-        ['call', 'w', 'e1'],
-        ['call', 'w', 'e1'],
-        ['call', 'w', 'e1'],
-        ['call', 'w', 'e1'],
-        ['call', 'w', 'e1'],
-        ['call', 'w', 'e1'],
-        ['call', 'w', 'e1'],
-        ['call', 'w', 'e1'],
-        ['call', 'w', 'e1'],
-        ['reviewed', 'adv'],
-        ['reviewed', 'adv'],
+        ['call', 'e1'],
+        ['call', 'e1'],
+        ['call', 'e1'],
+        ['call', 'e1'],
+        ['call', 'e1'],
+        ['call', 'e1'],
+        ['call', 'e1'],
+        ['call', 'e1'],
+        ['call', 'e1'],
+        ['reviewed'],
+        ['reviewed'],
       ],
       [[], [], [review('e1')], [], [], [], [], [], [], [review('e1')], []],
     ],
     [
       'two watched executions are reviewed one after the other, in order',
       [
-        ['call', 'w', 'e1'],
-        ['call', 'w', 'e1'],
-        ['call', 'x', 'e2'],
-        ['call', 'w', 'e1'],
-        ['call', 'x', 'e2'],
-        ['call', 'x', 'e2'],
-        ['reviewed', 'adv'],
-        ['reviewed', 'adv'],
+        ['call', 'e1'],
+        ['call', 'e1'],
+        ['call', 'e2'],
+        ['call', 'e1'],
+        ['call', 'e2'],
+        ['call', 'e2'],
+        ['reviewed'],
+        ['reviewed'],
       ],
       [[], [], [], [review('e1')], [], [], [review('e2')], []],
     ],
     [
       'counts are kept per execution: a retry starts from zero',
       [
-        ['call', 'w', 'e1'],
-        ['call', 'w', 'e1'],
-        ['call', 'w', 'e2'],
-        ['call', 'w', 'e2'],
-        ['call', 'w', 'e1'],
+        ['call', 'e1'],
+        ['call', 'e1'],
+        ['call', 'e2'],
+        ['call', 'e2'],
+        ['call', 'e1'],
       ],
       [[], [], [], [], [review('e1')]],
     ],
     [
       'an ended execution gets one last review',
-      [
-        ['call', 'w', 'e1'],
-        ['ended', 'w', 'e1'],
-        ['reviewed', 'adv'],
-      ],
+      [['call', 'e1'], ['ended', 'e1'], ['reviewed']],
       [[], [review('e1')], []],
     ],
     [
       'an execution that ends while its review is queued keeps that one review',
       [
-        ['call', 'x', 'e2'],
-        ['call', 'x', 'e2'],
-        ['call', 'x', 'e2'],
-        ['call', 'w', 'e1'],
-        ['call', 'w', 'e1'],
-        ['call', 'w', 'e1'],
-        ['ended', 'w', 'e1'],
-        ['reviewed', 'adv'],
-        ['reviewed', 'adv'],
+        ['call', 'e2'],
+        ['call', 'e2'],
+        ['call', 'e2'],
+        ['call', 'e1'],
+        ['call', 'e1'],
+        ['call', 'e1'],
+        ['ended', 'e1'],
+        ['reviewed'],
+        ['reviewed'],
       ],
       [[], [], [review('e2')], [], [], [], [], [review('e1')], []],
     ],
     [
       'an execution that ends during its own review is read once more',
-      [
-        ['call', 'w', 'e1'],
-        ['call', 'w', 'e1'],
-        ['call', 'w', 'e1'],
-        ['ended', 'w', 'e1'],
-        ['reviewed', 'adv'],
-      ],
+      [['call', 'e1'], ['call', 'e1'], ['call', 'e1'], ['ended', 'e1'], ['reviewed']],
       [[], [], [review('e1')], [], [review('e1')]],
-    ],
-    [
-      'unwatched nodes are ignored',
-      [
-        ['call', 'other', 'e9'],
-        ['call', 'other', 'e9'],
-        ['call', 'other', 'e9'],
-        ['ended', 'other', 'e9'],
-      ],
-      [[], [], [], []],
     ],
     [
       'the count starts again once a review is scheduled',
       [
-        ['call', 'w', 'e1'],
-        ['call', 'w', 'e1'],
-        ['call', 'w', 'e1'],
-        ['reviewed', 'adv'],
-        ['call', 'w', 'e1'],
-        ['call', 'w', 'e1'],
-        ['call', 'w', 'e1'],
+        ['call', 'e1'],
+        ['call', 'e1'],
+        ['call', 'e1'],
+        ['reviewed'],
+        ['call', 'e1'],
+        ['call', 'e1'],
+        ['call', 'e1'],
       ],
       [[], [], [review('e1')], [], [], [], [review('e1')]],
     ],
     [
       'queued reviews start in the order they were scheduled',
       [
-        ['call', 'w', 'e1'],
-        ['call', 'w', 'e1'],
-        ['call', 'w', 'e1'],
-        ['ended', 'x', 'e2'],
-        ['ended', 'x', 'e3'],
-        ['reviewed', 'adv'],
-        ['reviewed', 'adv'],
-        ['reviewed', 'adv'],
+        ['call', 'e1'],
+        ['call', 'e1'],
+        ['call', 'e1'],
+        ['ended', 'e2'],
+        ['ended', 'e3'],
+        ['reviewed'],
+        ['reviewed'],
+        ['reviewed'],
       ],
       [[], [], [review('e1')], [], [], [review('e2')], [review('e3')], []],
     ],
@@ -199,28 +170,28 @@ describe('advisor review schedule', () => {
     [
       'the flow ending waits for the queue and the running review',
       [
-        ['call', 'w', 'e1'],
-        ['ended', 'w', 'e1'],
-        ['call', 'x', 'e2'],
-        ['ended', 'x', 'e2'],
+        ['call', 'e1'],
+        ['ended', 'e1'],
+        ['call', 'e2'],
+        ['ended', 'e2'],
         ['flow'],
-        ['reviewed', 'adv'],
-        ['reviewed', 'adv'],
+        ['reviewed'],
+        ['reviewed'],
       ],
       [[], [review('e1')], [], [], [], [review('e2')], [finish]],
     ],
     [
       'a stopped advisor never reviews again and does not hold the end',
       [
-        ['call', 'w', 'e1'],
-        ['call', 'w', 'e1'],
-        ['call', 'w', 'e1'],
-        ['stopped', 'adv'],
-        ['call', 'w', 'e1'],
-        ['call', 'w', 'e1'],
-        ['call', 'w', 'e1'],
-        ['ended', 'w', 'e1'],
-        ['reviewed', 'adv'],
+        ['call', 'e1'],
+        ['call', 'e1'],
+        ['call', 'e1'],
+        ['stopped'],
+        ['call', 'e1'],
+        ['call', 'e1'],
+        ['call', 'e1'],
+        ['ended', 'e1'],
+        ['reviewed'],
         ['flow'],
       ],
       [[], [], [review('e1')], [], [], [], [], [], [], []],
@@ -230,37 +201,28 @@ describe('advisor review schedule', () => {
   });
 
   it('the interval is the advisor’s own', () => {
-    expect(
-      play(one(1), [
-        ['call', 'w', 'e1'],
-        ['reviewed', 'adv'],
-        ['call', 'w', 'e1'],
-      ]).actions,
-    ).toEqual([[review('e1')], [], [review('e1')]]);
+    expect(play(one(1), [['call', 'e1'], ['reviewed'], ['call', 'e1']]).actions).toEqual([
+      [review('e1')],
+      [],
+      [review('e1')],
+    ]);
   });
 
-  it('settles once every advisor finished or stopped', () => {
-    const two = advisorSchedule({
-      a: {
-        nodeId: 'a',
-        roleId: 'r',
-        review: { interval: 1, maxRequestsPerReview: 8 },
-        watches: ['w'],
-      },
-      b: {
-        nodeId: 'b',
-        roleId: 'r',
-        review: { interval: 1, maxRequestsPerReview: 8 },
-        watches: ['w'],
-      },
-    });
-    let state = onModelFinished(two, { nodeId: 'w', executionId: 'e1', counts: true }).state;
-    expect(advisorsSettled(state)).toBe(false);
-    state = onFlowEnded(state).state;
-    expect(advisorsSettled(state)).toBe(false);
-    state = onReviewEnded(state, 'a').state;
-    expect(advisorsSettled(state)).toBe(false);
-    state = onAdvisorStopped(state, 'b').state;
-    expect(advisorsSettled(state)).toBe(true);
+  it('holds the run open during one final review and ignores late calls and repeated settlement', () => {
+    const scheduled = onModelFinished(one(1), { executionId: 'active', counts: true });
+    const ending = onFlowEnded(scheduled.state);
+    expect(advisorsSettled(ending.state)).toBe(false);
+    const result = onReviewEnded(ending.state);
+    expect(result.actions).toEqual([finish]);
+    expect(advisorsSettled(result.state)).toBe(true);
+    expect(
+      play(result.state, [['call', 'active'], ['ended', 'active'], ['reviewed'], ['flow']]).actions,
+    ).toEqual([[], [], [], []]);
+  });
+
+  it('a disabled advisor never starts a review or holds the run open', () => {
+    const result = play(advisorSchedule(false, 1), [['call', 'main'], ['ended', 'main'], ['flow']]);
+    expect(result.actions).toEqual([[], [], []]);
+    expect(advisorsSettled(result.state)).toBe(true);
   });
 });

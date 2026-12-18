@@ -6,14 +6,15 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import {
   CodingEvalSuite,
+  Identifier,
+  type PlaybookSelection,
   parseGoalCommand,
   ReasoningLevel,
   UserAnswerFile,
 } from '@corral/contracts';
 import {
   applyEvent,
-  autoDefinition,
-  compileDefinition,
+  builtinPlaybooks,
   exportRunArchive,
   InProcessTransport,
   openRunArchive,
@@ -159,13 +160,15 @@ const usage = [
   '  corral verify <dir> (--list | --check <id> --trust-hash <hash>)',
   '  corral proof <runId> --db <path> [--json]',
   '  corral eval list <dir> [--json]',
-  '  corral validate <file>',
-  '  corral run <file> [--input <file> | --text <brief>] [--watch] [--demo] [--port <number>]',
+  '  corral run (--input <file> | --text <brief>) [--playbook <id>] [--model-profile <id>] [--effort <level>] [--session <id>] [--watch] [--demo] [--port <number>]',
   '  corral inspect <run-id> | corral inspect --archive <file>',
   '  corral export <run-id> [--redact | --private] [--out <file>]',
   '  corral local-ai install|status [--data-dir <dir>]',
-  '  corral exec <file|auto> [--input <file> | --text <brief>] [--model-profile <id>] [--effort <level>] [--answers <file>] [--studio <bootstrap-link>] [--demo] [--json]',
-  '  corral exec auto --text "/goal [criteria|clear]" [--session <id>] [--workspace <dir>]',
+  '  corral exec (--input <file> | --text <brief>) [--playbook <id>] [--session <id>] [--model-profile <id>] [--effort <level>] [--answers <file>] [--studio <bootstrap-link>] [--demo] [--json]',
+  '  corral exec --text "/goal [criteria|clear]" [--session <id>] [--workspace <dir>]',
+  `  Built-in playbooks: ${builtinPlaybooks()
+    .map((item) => item.id)
+    .join(', ')}`,
   '  corral eval <suite.json> [--demo] [--out <file>]',
   '  corral eval <coding-suite.json> --hashline-binary <fixture-driver> [--out <file>]',
 ].join('\n');
@@ -194,6 +197,7 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
         studio: { type: 'string' },
         'model-profile': { type: 'string' },
         effort: { type: 'string' },
+        playbook: { type: 'string' },
         workspace: { type: 'string' },
         port: { type: 'string' },
         static: { type: 'string' },
@@ -207,8 +211,7 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
         help: { type: 'boolean', short: 'h' },
       },
     });
-    const [command, suppliedTarget, extra] = positionals;
-    const target = suppliedTarget;
+    const [command, target, extra] = positionals;
     if (values.help || !command) {
       io.write(usage);
       return 0;
@@ -220,147 +223,169 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
       return await headless(positionals, values, io);
     if (
       extra ||
-      !['dev', 'validate', 'run', 'inspect', 'export', 'local-ai', 'exec', 'eval'].includes(command)
+      ((command === 'exec' || command === 'run') && target !== undefined) ||
+      !['dev', 'run', 'inspect', 'export', 'local-ai', 'exec', 'eval'].includes(command)
     ) {
       io.write(usage);
       return 1;
     }
-    if ((values['model-profile'] || values.effort) && !(command === 'exec' && target === 'auto'))
+    if (
+      (values['model-profile'] !== undefined ||
+        values.effort !== undefined ||
+        values.playbook !== undefined ||
+        values.session !== undefined) &&
+      command !== 'exec' &&
+      command !== 'run'
+    )
       throw new CliError(
-        '--model-profile and --effort need exec auto; custom teams keep their own workflow.',
+        'Use --playbook, --model-profile, --effort and --session with exec or run.',
       );
     if (command === 'local-ai') return await localAi(target, values['data-dir'], io);
     const workspace = resolve(io.cwd, values.workspace ?? '.');
-    if (command === 'exec' || command === 'eval') {
+    const mode = values.demo ? 'mock' : 'live';
+    if (command === 'eval') {
       if (!target) {
         io.write(usage);
         return 1;
       }
-      const mode = values.demo ? 'mock' : 'live';
-      if (command === 'eval') {
-        if (values['hashline-binary']) {
-          const { evaluateCodingTools, hashlineFixtureDriver, HASHLINE_COMMIT } = await import(
-            '@corral/server'
+
+      if (values['hashline-binary']) {
+        const { evaluateCodingTools, hashlineFixtureDriver, HASHLINE_COMMIT } = await import(
+          '@corral/server'
+        );
+        const suite = CodingEvalSuite.parse(readJson(resolve(io.cwd, target), 'The suite'));
+        const binary = resolve(io.cwd, values['hashline-binary']);
+        const digest = createHash('sha256');
+        for await (const chunk of createReadStream(binary)) digest.update(chunk);
+        const result = await evaluateCodingTools(suite, {
+          signal: io.signal,
+          hashline: (text, patch, signal) => hashlineFixtureDriver(binary, text, patch, signal),
+        });
+        const report = {
+          ...result,
+          hashline: { sourceCommit: HASHLINE_COMMIT, binaryHash: digest.digest('hex') },
+        };
+        io.write('| fixture | method | status | expected result | argument bytes | wall ms |');
+        io.write('|---|---|---|---|---:|---:|');
+        for (const row of report.results)
+          io.write(
+            `| ${row.fixture} | ${row.method} | ${row.status} | ${row.correct} | ${row.argumentBytes} | ${row.wallMs} |`,
           );
-          const suite = CodingEvalSuite.parse(readJson(resolve(io.cwd, target), 'The suite'));
-          const binary = resolve(io.cwd, values['hashline-binary']);
-          const digest = createHash('sha256');
-          for await (const chunk of createReadStream(binary)) digest.update(chunk);
-          const result = await evaluateCodingTools(suite, {
-            signal: io.signal,
-            hashline: (text, patch, signal) => hashlineFixtureDriver(binary, text, patch, signal),
-          });
-          const report = {
-            ...result,
-            hashline: { sourceCommit: HASHLINE_COMMIT, binaryHash: digest.digest('hex') },
-          };
-          io.write('| fixture | method | status | expected result | argument bytes | wall ms |');
-          io.write('|---|---|---|---|---:|---:|');
-          for (const row of report.results)
-            io.write(
-              `| ${row.fixture} | ${row.method} | ${row.status} | ${row.correct} | ${row.argumentBytes} | ${row.wallMs} |`,
-            );
-          io.write('Deterministic editing fixtures only; no LLM quality or token-saving claim.');
-          if (values.out)
-            writeFileSync(resolve(io.cwd, values.out), `${JSON.stringify(report, null, 2)}\n`);
-          return report.results.some((row) => row.status === 'error') ? 1 : 0;
-        }
-        const loaded = loadSuite(resolve(io.cwd, target));
-        if (!loaded.ok) {
-          for (const error of loaded.errors) io.write(`Suite: ${error}`);
-          return 1;
-        }
-        server = await startHeadless(values, workspace);
-        const report = await runSuite(
-          new InProcessTransport(server.coordinator),
-          loaded.suite,
-          mode,
-          {
-            signal: io.signal,
-            onResult: io.write,
-            prepareWorkspace: (target) => server!.prepareEvaluation(target),
-          },
-        );
-        io.write(summaryTable(report));
-        io.write(
-          report.summary.some((row) => row.quality.expectedRuns)
-            ? 'Quality uses only the suite’s fixed expectations; calibration and holdout are separate.'
-            : 'Cost and time only: this table does not judge answer quality.',
-        );
+        io.write('Deterministic editing fixtures only; no LLM quality or token-saving claim.');
         if (values.out)
           writeFileSync(resolve(io.cwd, values.out), `${JSON.stringify(report, null, 2)}\n`);
-        return report.summary.every((s) => s.runs > 0) ? 0 : 1;
+        return report.results.some((row) => row.status === 'error') ? 1 : 0;
       }
+      const loaded = loadSuite(resolve(io.cwd, target));
+      if (!loaded.ok) {
+        for (const error of loaded.errors) io.write(`Suite: ${error}`);
+        return 1;
+      }
+      server = await startHeadless(values, workspace);
+      const report = await runSuite(
+        new InProcessTransport(
+          server.coordinator,
+          loaded.suite.workspace ? { workspace: { mode: 'copy' } } : {},
+        ),
+        loaded.suite,
+        mode,
+        {
+          signal: io.signal,
+          onResult: io.write,
+          prepareWorkspace: (target) => server!.prepareEvaluation(target),
+        },
+      );
+      io.write(summaryTable(report));
+      io.write(
+        report.summary.some((row) => row.quality.expectedRuns)
+          ? 'Quality uses only the suite’s fixed expectations; calibration and holdout are separate.'
+          : 'Cost and time only: this table does not judge answer quality.',
+      );
+      if (values.out)
+        writeFileSync(resolve(io.cwd, values.out), `${JSON.stringify(report, null, 2)}\n`);
+      return report.summary.every((s) => s.runs > 0) ? 0 : 1;
+    }
+    if (command === 'exec' || command === 'run') {
       const brief = briefFrom(values, io.cwd);
-      const autoChoice =
-        target === 'auto'
-          ? {
-              modelProfile: values['model-profile'] ?? 'model-a',
-              ...(values.effort
-                ? {
-                    reasoning: {
-                      mode: 'fixed' as const,
-                      level: effortLevel(values.effort),
-                    },
-                  }
-                : {}),
-            }
-          : undefined;
-      if (autoChoice && brief === undefined)
-        throw new CliError('exec auto needs --input <file> or --text <brief>.');
-      const { openExecStudio, connectExecStudio } = await import('@corral/server');
-      const studio = await openExecStudio(workspace, values.studio, autoChoice);
-      const goal =
-        autoChoice && values.text && !values.input ? parseGoalCommand(values.text) : null;
-      if (goal && autoChoice) {
+      if (!brief?.trim()) throw new CliError(`${command} needs --input <file> or --text <brief>.`);
+      if (brief.trim().length > 20_000) throw new CliError('The brief exceeds 20,000 characters.');
+      const modelProfile = values['model-profile'] ?? 'model-a';
+      if (!Identifier.safeParse(modelProfile).success)
+        throw new CliError('Invalid --model-profile ID.');
+      if (values.session !== undefined && !Identifier.safeParse(values.session).success)
+        throw new CliError('Invalid --session ID.');
+      const choice = {
+        modelProfile,
+        ...(values.effort !== undefined
+          ? { reasoning: { mode: 'fixed' as const, level: effortLevel(values.effort) } }
+          : {}),
+      };
+      const selection =
+        values.playbook === undefined ? {} : { playbook: selectedPlaybook(values.playbook) };
+      const session = values.session ? { sessionId: values.session } : {};
+      if (io.signal.aborted) return 130;
+      if (command === 'run') {
+        server = await startServer(values, workspace, io);
+        if (io.signal.aborted) return 130;
+        const transport = new InProcessTransport(server.coordinator);
+        const starter = values.session ? (await localConnection(server)).transport : transport;
+        const result = await starter.startRun({
+          schemaVersion: '0.1',
+          commandId: (io.newCommandId ?? commandId)(),
+          ...session,
+          brief,
+          choice,
+          mode,
+          ...selection,
+        });
+        if (!result.runId) {
+          io.write(`Run rejected: ${result.receipt.error?.code ?? 'UNKNOWN'}`);
+          return 1;
+        }
+        activeRunId = result.runId;
+        io.write(`Studio session: ${server.bootstrapUrl}`);
+        const projection = await watchRun(transport, activeRunId, {
+          write: io.write,
+          signal: io.signal,
+          commandId,
+          ...(values.watch && io.onLine ? { onLine: io.onLine } : {}),
+        });
+        io.write(`Run ${activeRunId}: ${projection.status}`);
+        return projection.status === 'succeeded' ? 0 : projection.status === 'cancelled' ? 130 : 1;
+      }
+      const { openExecStudio } = await import('@corral/server');
+      const studio = await openExecStudio(workspace, values.studio);
+      const goal = values.text && !values.input ? parseGoalCommand(values.text) : null;
+      if (goal) {
         if (!studio) server = await startHeadless(values, workspace);
-        const connection =
-          studio ??
-          (await connectExecStudio(
-            server!.url,
-            new URLSearchParams(new URL(server!.bootstrapUrl).hash.slice(1)).get('bootstrap')!,
-          ));
+        const connection = studio ?? (await localConnection(server!));
         return await runGoal(
           connection,
           !!studio,
           goal,
           values.session,
-          autoChoice,
-          mode,
+          { choice, mode, ...selection },
           io.newCommandId ?? commandId,
           io,
         );
       }
-      const compiled = compileDefinition(
-        autoChoice
-          ? autoDefinition({
-              id: 'cli_auto',
-              template: 'single',
-              brief: brief ?? '',
-              choice: autoChoice,
-              fileTools: false,
-            })
-          : readJson(resolve(io.cwd, target), 'The Corral file'),
-      );
-      if (!compiled.ok) {
-        io.write(`Invalid Corral: ${compiled.diagnostics.map((d) => d.code).join(', ')}`);
-        return 1;
-      }
-      if (brief !== undefined) compiled.definition.input.brief = brief;
       const answers = values.answers
         ? UserAnswerFile.parse(readJson(resolve(io.cwd, values.answers), 'The --answers file'))
         : [];
       if (!studio) server = await startHeadless(values, workspace);
       const result = await executeOnce(
-        studio?.transport ?? new InProcessTransport(server!.coordinator),
-        compiled.definition,
+        studio?.transport ??
+          (values.session
+            ? (await localConnection(server!)).transport
+            : new InProcessTransport(server!.coordinator)),
+        { brief, choice, ...selection },
         mode,
         {
           signal: io.signal,
           answers,
           keepWaiting: !!studio,
           newCommandId: io.newCommandId ?? commandId,
-          ...(autoChoice ? { auto: { choice: autoChoice } } : {}),
+          ...session,
         },
       );
       const runUrl =
@@ -375,7 +400,7 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
         );
       }
       if (result.needsUser) {
-        if (!values.json || !runUrl)
+        if (!values.json)
           io.write(
             runUrl
               ? `This Run needs a person. Answer in Studio at ${runUrl}`
@@ -384,46 +409,6 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
         return 3;
       }
       return result.status === 'succeeded' ? 0 : 1;
-    }
-    if (command === 'validate' || command === 'run') {
-      if (!target) {
-        io.write(usage);
-        return 1;
-      }
-      const compiled = compileDefinition(readJson(resolve(io.cwd, target), 'The Corral file'));
-      if (!compiled.ok) {
-        io.write(`Invalid Corral: ${compiled.diagnostics.map((d) => d.code).join(', ')}`);
-        return 1;
-      }
-      if (command === 'validate') {
-        io.write('Corral is valid.');
-        return 0;
-      }
-      const brief = briefFrom(values, io.cwd);
-      if (brief !== undefined) compiled.definition.input.brief = brief;
-      server = await startServer(values, workspace, io);
-      if (io.signal.aborted) return 130;
-      const transport = new InProcessTransport(server.coordinator);
-      const result = await transport.startRun({
-        schemaVersion: '0.1',
-        commandId: commandId(),
-        definition: compiled.definition,
-        mode: values.demo ? 'mock' : 'live',
-      });
-      if (!result.runId) {
-        io.write(`Run rejected: ${result.receipt.error?.code ?? 'UNKNOWN'}`);
-        return 1;
-      }
-      activeRunId = result.runId;
-      io.write(`Studio session: ${server.bootstrapUrl}`);
-      const projection = await watchRun(transport, activeRunId, {
-        write: io.write,
-        signal: io.signal,
-        commandId,
-        ...(values.watch && io.onLine ? { onLine: io.onLine } : {}),
-      });
-      io.write(`Run ${activeRunId}: ${projection.status}`);
-      return projection.status === 'succeeded' ? 0 : projection.status === 'cancelled' ? 130 : 1;
     }
     if (command === 'dev') {
       server = await startServer(values, workspace, io, true);
@@ -455,7 +440,7 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
       io.write(usage);
       return 1;
     }
-    const dbPath = join(workspace, '.corral', 'corral.db');
+    const dbPath = join(workspace, '.corral-state', 'corral.db');
     if (!existsSync(dbPath))
       throw new CliError('This folder has no Corral workspace. Use --workspace <dir>.');
     const db = openReadOnlyDatabase(dbPath);
@@ -501,6 +486,13 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
   }
 }
 
+async function localConnection(server: import('@corral/server').CorralServer) {
+  const { connectExecStudio } = await import('@corral/server');
+  const token = new URLSearchParams(new URL(server.bootstrapUrl).hash.slice(1)).get('bootstrap');
+  if (!token) throw new CliError('Local Studio session is unavailable.');
+  return connectExecStudio(server.url, token);
+}
+
 function briefFrom(values: { input?: string; text?: string }, cwd: string): string | undefined {
   if (values.input !== undefined && values.text !== undefined)
     throw new CliError('Use --input <file> or --text <brief>, not both.');
@@ -511,6 +503,16 @@ function briefFrom(values: { input?: string; text?: string }, cwd: string): stri
   return values.input === undefined
     ? undefined
     : readInput(resolve(cwd, values.input), 'The --input file');
+}
+
+function selectedPlaybook(id: string): PlaybookSelection {
+  const playbooks = builtinPlaybooks();
+  const selected = playbooks.find((item) => item.id === id);
+  if (!selected)
+    throw new CliError(
+      `Unknown --playbook ID. Choose ${playbooks.map((item) => item.id).join(', ')}.`,
+    );
+  return { kind: 'saved', ref: { scope: selected.scope, id: selected.id, hash: selected.hash } };
 }
 
 function effortLevel(value: string) {
@@ -527,7 +529,7 @@ async function failureLine(error: unknown): Promise<string> {
   if (typeof code === 'string' && code.startsWith('ERR_PARSE_ARGS'))
     return argumentFailure(error, 'corral --help');
   if (code === 'SQLITE_CORRUPT' || code === 'SQLITE_NOTADB')
-    return startupMessage({ kind: 'damaged', file: '.corral/corral.db' });
+    return startupMessage({ kind: 'damaged', file: '.corral-state/corral.db' });
   return GENERIC_FAILURE;
 }
 

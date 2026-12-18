@@ -24,10 +24,10 @@ function fixture() {
   ).run();
   const store = new SqliteRunStore(db);
   const session = db.prepare(
-    "INSERT INTO work_sessions(id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES(?,?,NULL,'Example','',0,1,'x','x',NULL,'[]')",
+    "INSERT INTO work_sessions(id,project_id,playbook_json,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES(?,?,NULL,'Example','',0,1,'x','x',NULL,'[]')",
   );
   const run = db.prepare(
-    "INSERT INTO runs(id,session_id,project_id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at) VALUES(?,?,?,'team','hash',?,?,0,'{}',?)",
+    "INSERT INTO runs(id,session_id,project_id,request_id,spec_hash,snapshot_json,status,last_seq,projection_json,started_at) VALUES(?,?,?,?,'hash',?,?,0,'{}',?)",
   );
   function add(
     id: string,
@@ -53,6 +53,7 @@ function fixture() {
       id,
       sid,
       project,
+      'request_' + id,
       JSON.stringify(snapshot),
       options.status ?? 'succeeded',
       '2026-12-01T00:00:00.000Z',

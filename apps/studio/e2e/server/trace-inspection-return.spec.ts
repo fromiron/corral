@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Gate, linearCorral } from '@corral/testkit';
+import { Gate } from '@corral/testkit';
 import { expect, test } from './harness.ts';
 
 test('Trace inspection round trip preserves the selected comparison, recorded call, scroll and focus', async ({
@@ -11,7 +11,7 @@ test('Trace inspection round trip preserves the selected comparison, recorded ca
 }, testInfo) => {
   test.setTimeout(60_000);
   page.setDefaultTimeout(8_000);
-  await page.setViewportSize({ width: 1440, height: 640 });
+  await page.setViewportSize({ width: 1440, height: 520 });
   await corral.open('/');
   const url = corral.server.url;
   const { csrfToken } = await (await page.request.get(`${url}/api/v1/session`)).json();
@@ -47,25 +47,19 @@ test('Trace inspection round trip preserves the selected comparison, recorded ca
     },
     'PATCH',
   );
-  const definition = linearCorral(['writer', 'reader', 'editor', 'reviewer', 'publisher']);
-  const [writer] = definition.roles;
-  assert(writer);
-  writer.allowedWorkTools = ['write_artifact', 'list_files', 'read_file', 'write_file'];
-  const { record } = await send('/corrals', { definition, projectId: 'default' });
   const runs: { sessionId: string; runId: string }[] = [];
   for (const name of ['Version one', 'Version two', 'Version three']) {
     const { session } = await send('/sessions', {
       projectId: 'default',
       title: name,
-      corralId: record.corralId,
     });
     await send(`/sessions/${session.sessionId}/worktree`, {});
     const { runId } = await send('/runs', {
       schemaVersion: '0.1',
       commandId: `sample-${runs.length}`,
       sessionId: session.sessionId,
-      corralId: record.corralId,
-      definitionRevision: record.definitionRevision,
+      brief: 'Document the change in notes/main.md.',
+      choice: { modelProfile: 'model-a' },
       mode: 'mock',
       permissionMode: runs.length ? 'accept_edits' : 'auto',
     });
@@ -133,9 +127,7 @@ test('Trace inspection round trip preserves the selected comparison, recorded ca
     await review.focus();
     const beforeFiles = await review.boundingBox();
     fileGate.open();
-    await expect(inspector.locator('[data-trace-confirmed-files]')).toContainText(
-      'notes/writer.md',
-    );
+    await expect(inspector.locator('[data-trace-confirmed-files]')).toContainText('notes/main.md');
     const afterFiles = await review.boundingBox();
     assert(beforeFiles && afterFiles);
     expect(Math.abs(beforeFiles.y - afterFiles.y)).toBeLessThan(1);
@@ -145,7 +137,7 @@ test('Trace inspection round trip preserves the selected comparison, recorded ca
   }
   const canvas = page.locator('[data-run-workspace-view="summary"]:visible');
   const traceOffset = await canvas.evaluate((el) => {
-    el.scrollTop = Math.min(108, el.scrollHeight - el.clientHeight);
+    el.scrollTop = Math.min(108, Math.floor((el.scrollHeight - el.clientHeight) / 2));
     return el.scrollTop;
   });
   expect(traceOffset).toBeGreaterThan(0);
@@ -160,14 +152,14 @@ test('Trace inspection round trip preserves the selected comparison, recorded ca
   const backTrace = page.getByRole('button', { name: 'Back to Trace', exact: true });
   await expect(backTrace).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`toolCallId=${recorded.toolCallId}`));
-  await expect(page.getByTestId('file-diff')).toContainText('notes/writer.md');
+  await expect(page.getByTestId('file-diff')).toContainText('notes/main.md');
   const addedLine = page
     .getByTestId('file-diff')
     .locator('[data-line-type="change-addition"]')
     .first();
   await expect(addedLine).toBeVisible();
   await expect(page.getByTestId('file-diff').getByRole('code')).toContainText(
-    'writer (writer) turn 2',
+    'Assistant (main) turn 2',
   );
   const full = testInfo.outputPath('existing-call-review.png');
   await page.screenshot({ path: full });
@@ -178,7 +170,7 @@ test('Trace inspection round trip preserves the selected comparison, recorded ca
   await backTrace.click();
   await expect(inspector).toHaveAttribute('data-trace-call-detail', recorded.toolCallId);
   await expect(review).toBeFocused();
-  await expect(inspector.locator('[data-trace-confirmed-files]')).toContainText('notes/writer.md');
+  await expect(inspector.locator('[data-trace-confirmed-files]')).toContainText('notes/main.md');
   await expect.poll(() => canvas.evaluate((el) => el.scrollTop)).toBe(traceOffset);
   await canvas.evaluate((el) => el.scrollBy(0, 40));
   await expect.poll(() => canvas.evaluate((el) => el.scrollTop)).toBe(traceOffset + 40);
@@ -229,7 +221,7 @@ test('Trace inspection round trip preserves the selected comparison, recorded ca
   for (const [scope, link] of [
     ['runs', page.getByRole('link', { name: 'Compare files', exact: true })],
     ['run', firstChanges.getByRole('link', { name: 'View changes', exact: true })],
-    ['run', firstChanges.getByRole('link', { name: /notes\/writer\.md/ })],
+    ['run', firstChanges.getByRole('link', { name: /notes\/main\.md/ })],
   ] as const) {
     await link.focus();
     await link.press('Enter');

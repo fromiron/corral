@@ -30,6 +30,7 @@ import { ImageAttachmentList } from '../ImageAttachments.tsx';
 import { MessageBranch } from '../MessageBranch.tsx';
 import type { SessionPanel } from '../panels/registry.ts';
 import type { SessionSearch } from '../panels/routes.ts';
+import { usePlaybookText } from '../playbook.ts';
 import { editRequest, RESEND_REQUEST } from '../RefusalHelp.tsx';
 import { SentQuotes } from '../ReplySelection.tsx';
 import { RunMessage } from '../RunMessage.tsx';
@@ -124,26 +125,17 @@ export const EntryCard = memo(function EntryCard({
   const day = (date: Date) => format.dateTime(date, { dateStyle: 'short' });
   const full = format.dateTime(created, { timeStyle: 'short', dateStyle: 'short' });
   const when = day(created) === day(now) ? format.dateTime(created, { timeStyle: 'short' }) : full;
-  // what an auto request ran with; not a team the person chose.
-  const auto = entry.auto
+  const { label } = usePlaybookText();
+  const playbook = entry.start?.playbook;
+  const choice = entry.start?.choice;
+  const details = choice
     ? [
-        `${t(`autoTemplate.${entry.auto.template}`)}${entry.auto.source === 'fallback' ? ` (${t('autoFallback')})` : ''}`,
-        entry.auto.fallback ? t(`autoFallbackReason.${entry.auto.fallback}`) : null,
-        entry.auto.modelProfile,
-        entry.auto.requestedReasoning?.mode === 'fixed'
-          ? tq(`level.${entry.auto.requestedReasoning.level}`)
-          : entry.auto.requestedReasoning?.mode === 'route'
-            ? t('reasoningRoute')
-            : entry.auto.requestedReasoning
-              ? tq(entry.auto.requestedReasoning.mode)
-              : entry.auto.modelProfile
-                ? tq('legacy')
-                : null,
-        // the level the start model picked for this request.
-        entry.auto.reasoning
-          ? `${t('reasoningPicked', { level: tq(`level.${entry.auto.reasoning}`) })}${entry.auto.reasoningSource ? ` (${t(`reasoningSource.${entry.auto.reasoningSource}`)})` : ''}`
-          : null,
-        entry.auto.reason,
+        choice.externalAgent?.agentId ?? choice.modelProfile,
+        choice.reasoning?.mode === 'fixed'
+          ? tq(`level.${choice.reasoning.level}`)
+          : choice.reasoning
+            ? tq(choice.reasoning.mode)
+            : null,
       ]
         .filter(Boolean)
         .join(' · ')
@@ -210,6 +202,7 @@ export const EntryCard = memo(function EntryCard({
           metaProps={{ 'data-chat-part': 'meta', className: 'w-max max-w-[125%]' }}
           time={
             <time dateTime={entry.createdAt} title={full}>
+              {playbook ? <span data-testid="entry-playbook">{label(playbook)} · </span> : null}
               {when}
             </time>
           }
@@ -251,7 +244,7 @@ export const EntryCard = memo(function EntryCard({
                   directive={record.directive}
                 />
               ) : null}
-              {auto ? (
+              {details ? (
                 <Popover>
                   <PopoverTrigger
                     title={t('runSettings')}
@@ -260,8 +253,8 @@ export const EntryCard = memo(function EntryCard({
                     <Settings />
                   </PopoverTrigger>
                   <PopoverPopup align="end" width="md">
-                    <p data-testid="entry-auto" className="text-caption text-muted-foreground">
-                      {auto}
+                    <p data-testid="entry-model" className="text-caption text-muted-foreground">
+                      {details}
                     </p>
                   </PopoverPopup>
                 </Popover>

@@ -1,11 +1,10 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
-import { requestBox, startSession, teamFromTemplate } from './workbench.ts';
+import { requestBox, startSession } from './workbench.ts';
 
 // Work sessions and input intents in the in-browser runtime.
 
-async function sessionWithTeam(page: Page, delay: number) {
+async function openSession(page: Page, delay: number) {
   await page.goto(`/?delay=${delay}`);
-  await teamFromTemplate(page);
   await startSession(page, 'Compare two databases');
   await expect(
     page.getByRole('heading', { level: 2, name: 'Compare two databases' }),
@@ -29,7 +28,7 @@ const status = (card: Locator, name: string) =>
 test('a follow-up continues the conversation in a new run; an IME Enter sends nothing', async ({
   page,
 }) => {
-  await sessionWithTeam(page, 50);
+  await openSession(page, 50);
   await box(page).fill('Compare SQLite and Postgres');
   await box(page).dispatchEvent('keydown', {
     key: 'Enter',
@@ -76,7 +75,7 @@ test('a follow-up continues the conversation in a new run; an IME Enter sends no
 test('while a run works, a request waits in the queue until a person starts it', async ({
   page,
 }) => {
-  await sessionWithTeam(page, 1500);
+  await openSession(page, 1500);
   await box(page).fill('First request');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(cards(page)).toHaveCount(1);

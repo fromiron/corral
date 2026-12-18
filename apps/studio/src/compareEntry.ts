@@ -59,7 +59,6 @@ export async function loadCompareEntry(
   const summaries = await transport.listRuns().catch(() => []);
   const byId = new Map(summaries.map((run) => [run.runId, run]));
   const selected = ids.map((id) => byId.get(id));
-  let teams: ReturnType<typeof repository.list> | undefined;
   const projects = await Promise.all(
     selected.map(async (run) => {
       if (!run) return null;
@@ -68,8 +67,7 @@ export async function loadCompareEntry(
         const session = await repository.getSession(run.sessionId).catch(() => null);
         if (session) return session.projectId;
       }
-      teams ??= repository.list().catch(() => []);
-      return (await teams).find((team) => team.corralId === run.corralId)?.projectId ?? null;
+      return null;
     }),
   );
   const [first] = projects;

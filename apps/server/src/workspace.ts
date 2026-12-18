@@ -11,8 +11,8 @@ import { type Db, openDatabase } from '@corral/storage-sqlite';
 import { damagedFile, StartupError } from './startup-errors.ts';
 
 // Workspace layout:
-//   <workspace>/.corral/corral.db     SQLite (WAL)
-//   <workspace>/.corral/config.json   hard caps and model profile names, never credentials
+//   <workspace>/.corral-state/corral.db     SQLite (WAL)
+//   <workspace>/.corral-state/config.json   hard caps and model profile names, never credentials
 // Messages name paths relative to the workspace so they can be shown or logged.
 
 export interface Workspace {
@@ -24,23 +24,23 @@ export interface Workspace {
   policy: InstallationPolicy;
 }
 
-const CONFIG = join('.corral', 'config.json');
+const CONFIG = join('.corral-state', 'config.json');
 
 export function prepareWorkspace(root: string): Workspace {
-  mkdirSync(join(root, '.corral'), { recursive: true, mode: 0o700 });
-  const identity = join(root, '.corral', 'workspace-id');
+  mkdirSync(join(root, '.corral-state'), { recursive: true, mode: 0o700 });
+  const identity = join(root, '.corral-state', 'workspace-id');
   try {
     writeFileSync(identity, randomUUID(), { flag: 'wx', mode: 0o600 });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
   }
   const id = readFileSync(identity, 'utf8').trim();
-  if (!/^[a-f0-9-]{36}$/.test(id)) throw damagedFile('.corral/workspace-id');
+  if (!/^[a-f0-9-]{36}$/.test(id)) throw damagedFile('.corral-state/workspace-id');
   const { config, revision } = readWorkspaceConfig(root);
   return {
     root,
     id,
-    dbPath: join(root, '.corral', 'corral.db'),
+    dbPath: join(root, '.corral-state', 'corral.db'),
     config,
     configRevision: revision,
     policy: installationPolicy(config),
@@ -53,9 +53,9 @@ export function openWorkspaceDatabase(path: string): Db {
   } catch (error) {
     const code = (error as { code?: unknown }).code;
     if (code === 'SQLITE_CORRUPT' || code === 'SQLITE_NOTADB')
-      throw damagedFile('.corral/corral.db');
+      throw damagedFile('.corral-state/corral.db');
     if (code === 'SQLITE_CANTOPEN' || code === 'SQLITE_READONLY' || code === 'SQLITE_PERM')
-      throw new StartupError({ kind: 'denied', file: '.corral/corral.db' });
+      throw new StartupError({ kind: 'denied', file: '.corral-state/corral.db' });
     throw error;
   }
 }
@@ -68,10 +68,10 @@ export function readWorkspaceConfig(root: string) {
   try {
     raw = text === null ? { schemaVersion: '0.1' } : JSON.parse(text);
   } catch {
-    throw damagedFile('.corral/config.json', 'not valid JSON');
+    throw damagedFile('.corral-state/config.json', 'not valid JSON');
   }
   const parsed = parseWorkspaceConfig(raw);
-  if (!parsed.ok) throw damagedFile('.corral/config.json', parsed.errors.join('; '));
+  if (!parsed.ok) throw damagedFile('.corral-state/config.json', parsed.errors.join('; '));
   return {
     config: parsed.config,
     revision: text === null ? 'none' : createHash('sha256').update(text).digest('hex'),
@@ -87,7 +87,7 @@ export function configRevision(root: string): string {
 export type ModelConfigChange = { modelProfiles: unknown[]; modelProviders: unknown[] };
 
 /**
- * Replaces `modelProfiles` and `modelProviders` in `.corral/config.json`, keeping every other
+ * Replaces `modelProfiles` and `modelProviders` in `.corral-state/config.json`, keeping every other
  * key. Checked like a config read; written to a temporary file and renamed into place.
  * Errors name fields, never values.
  */

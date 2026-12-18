@@ -16,7 +16,6 @@ import { useSettingsNavigation } from '../../navigation.ts';
 import { RefusalHelp } from '../../RefusalHelp.tsx';
 import { refusalKind } from '../../refusal.ts';
 import { TerminalWriterNotice } from '../../TerminalWriterNotice.tsx';
-import type { RoleModel } from '../../useModels.ts';
 import { requestTextCount, START_ITEMS_MAX, startItemsOver } from './availability.ts';
 import { ComposerAttachments } from './ComposerAttachments.tsx';
 import type { Refusal } from './send.ts';
@@ -72,10 +71,8 @@ export function ComposerNotices({
   intent,
   blocked,
   onChooseIntent,
-  notReady,
-  autoBlockedModel,
+  blockedModel,
   connectRef,
-  missingTeam,
   refusal,
   onRetry,
   onAdvisor,
@@ -96,11 +93,9 @@ export function ComposerNotices({
   intent: SessionIntent;
   blocked: Blocked;
   onChooseIntent: (value: SendChoice) => void;
-  notReady: RoleModel[];
   /** The auto model that is not connected; null when it is. */
-  autoBlockedModel: string | null;
+  blockedModel: string | null;
   connectRef?: RefObject<HTMLButtonElement | null>;
-  missingTeam: boolean;
   refusal: Refusal | null;
   onRetry: () => void;
   /** Opens the advisor control, after a refusal of the advisor's model. */
@@ -172,28 +167,18 @@ export function ComposerNotices({
           </BannerActions>
         </Banner>
       ) : null}
-      {notReady.length ? (
+      {blockedModel !== null ? (
         <ConnectModels
           testId="models-not-ready"
           connectRef={connectRef}
-          title={tc('models.notReady', {
-            roles: notReady.map((r) => `${r.name} (${r.profileId})`).join(', '),
-          })}
+          title={t('modelNotReady', { model: blockedModel })}
         />
       ) : null}
-      {autoBlockedModel !== null ? (
-        <ConnectModels
-          testId="models-not-ready"
-          connectRef={connectRef}
-          title={t('autoNotReady', { model: autoBlockedModel })}
-        />
-      ) : null}
-      {missingTeam && intent === 'next' ? (
-        <p role="alert" data-testid="selected-team-missing" className="text-caption text-warning">
-          {t('selectedTeamMissing')}
+      {refusal?.field ? (
+        <p role="alert" className="text-caption text-warning">
+          {refusal.message}
         </p>
-      ) : null}
-      {refusal?.recorded ? (
+      ) : refusal?.recorded ? (
         // Said once, on the refused message's meta line; told here to assistive tech alone.
         <p role="alert" data-testid="refusal-said" className="sr-only">
           {tr(refusalKind(refusal))}

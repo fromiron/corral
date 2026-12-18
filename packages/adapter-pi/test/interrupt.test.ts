@@ -1,6 +1,6 @@
 import type { AgentObservation, AgentStartInput, RunEvent } from '@corral/contracts';
 import { type RunProjection, resolveProfileContext, waitForProjection } from '@corral/core';
-import { Gate, linearCorral } from '@corral/testkit';
+import { agentConfig, Gate, runRequest } from '@corral/testkit';
 import {
   type AssistantMessage,
   createAssistantMessageEventStream,
@@ -28,47 +28,27 @@ const tick = async () => {
 const sawDirective = (context: { messages: unknown[] }) =>
   JSON.stringify(context.messages).includes(TEXT);
 
-function lastArtifactVersion(context: { messages: unknown[] }): string {
-  for (const message of [...context.messages].reverse()) {
-    const result = message as {
-      role?: string;
-      toolName?: string;
-      content?: { type: string; text?: string }[];
-    };
-    if (result.role !== 'toolResult' || result.toolName !== 'write_artifact') continue;
-    for (const part of result.content ?? [])
-      if (part.type === 'text' && part.text) {
-        const value = JSON.parse(part.text) as { artifactVersionId?: string };
-        if (value.artifactVersionId) return value.artifactVersionId;
-      }
-  }
-  throw new Error('no write_artifact result in the transcript');
-}
-
-const writeThenSubmit = (seen: boolean[]): FauxResponseStep[] => [
+const claimThenAnswer = (seen: boolean[]): FauxResponseStep[] => [
   (context) => {
     seen.push(sawDirective(context));
-    return fauxAssistantMessage([fauxToolCall('write_artifact', { text: 'Cited.' })], {
-      stopReason: 'toolUse',
-    });
+    return fauxAssistantMessage(
+      [fauxToolCall('report_claims', { claims: [{ kind: 'other', text: 'Cited.', cites: [] }] })],
+      {
+        stopReason: 'toolUse',
+      },
+    );
   },
-  (context) =>
-    fauxAssistantMessage(
-      [fauxToolCall('submit_result', { artifactVersionIds: [lastArtifactVersion(context)] })],
-      { stopReason: 'toolUse' },
-    ),
-  fauxAssistantMessage('Done.'),
+  fauxAssistantMessage('Cited.'),
 ];
 
 async function liveRun(transport: ReturnType<typeof liveRuntime>['transport'], brief?: string) {
-  const definition = linearCorral(['writer']);
-  if (brief) definition.input.brief = brief;
-  const { runId, receipt } = await transport.startRun({
-    schemaVersion: '0.1',
-    commandId: 'cmd_live',
-    definition,
+  const request = runRequest({
     mode: 'live',
+    commandId: 'cmd_live',
+    main: agentConfig({ allowedCollaborationTools: [] }),
   });
+  if (brief) request.input.brief = brief;
+  const { runId, receipt } = await transport.startRun(request);
   if (!runId) throw new Error(JSON.stringify(receipt.error));
   const events: RunEvent[] = [];
   transport.subscribe(runId, 0, { onEvent: (e) => events.push(e), onFrame: () => {} });
@@ -90,23 +70,20 @@ async function liveRun(transport: ReturnType<typeof liveRuntime>['transport'], b
 }
 
 function startInput(): AgentStartInput {
-  const role = linearCorral(['writer']).roles[0];
-  if (!role) throw new Error('no role');
   return {
     runId: 'run_1',
     executionId: 'exec_1',
     taskId: 'task_1',
-    nodeId: 'writer',
+    purpose: 'main',
     attemptNo: 1,
-    role,
+    agent: agentConfig({ allowedCollaborationTools: [] }),
     modelProfile: 'model-a',
     mode: 'live',
     model: { profile: 'model-a', provider: 'openai', modelId: 'faux-1', auth: 'oauth' },
     depth: 0,
-    round: null,
+    round: 1,
     criteriaVersionId: 'crit_0001',
-    assignment: { kind: 'scheduled' },
-    capabilities: { delegateTo: [], askTo: [] },
+    assignment: { kind: 'main' },
     inputs: [{ name: 'brief', kind: 'run_input', artifactVersionId: null, text: 'Brief.' }],
   };
 }
@@ -147,7 +124,7 @@ describe('interrupt on the core worker', () => {
         await release.wait();
         return fauxAssistantMessage('A long answer the person did not want.');
       },
-      ...writeThenSubmit(seen),
+      ...claimThenAnswer(seen),
     ]);
     const { runId, events, interrupt } = await liveRun(transport);
     await entered.wait();
@@ -187,7 +164,7 @@ describe('interrupt on the core worker', () => {
           await release.wait();
           return fauxAssistantMessage('A long answer.');
         },
-        ...writeThenSubmit(seen),
+        ...claimThenAnswer(seen),
       ],
       {
         // A provider that reports its cut connection as a transient transport error, and no usage.
@@ -256,9 +233,16 @@ describe('interrupt on the core worker', () => {
     const contexts: unknown[][] = [];
     const { adapter, host, observed } = coreWorker(
       [
-        fauxAssistantMessage([fauxToolCall('write_artifact', { text: 'Draft.' })], {
-          stopReason: 'toolUse',
-        }),
+        fauxAssistantMessage(
+          [
+            fauxToolCall('report_claims', {
+              claims: [{ kind: 'other', text: 'Draft.', cites: [] }],
+            }),
+          ],
+          {
+            stopReason: 'toolUse',
+          },
+        ),
         (context) => {
           contexts.push(JSON.parse(JSON.stringify(context.messages)));
           return fauxAssistantMessage('Done.');
@@ -295,9 +279,16 @@ describe('interrupt on the core worker', () => {
     const contexts: unknown[][] = [];
     const { adapter, host, observed } = coreWorker(
       [
-        fauxAssistantMessage([fauxToolCall('write_artifact', { text: 'Draft.' })], {
-          stopReason: 'toolUse',
-        }),
+        fauxAssistantMessage(
+          [
+            fauxToolCall('report_claims', {
+              claims: [{ kind: 'other', text: 'Draft.', cites: [] }],
+            }),
+          ],
+          {
+            stopReason: 'toolUse',
+          },
+        ),
         (context) => {
           contexts.push(JSON.parse(JSON.stringify(context.messages)));
           return fauxAssistantMessage('Done.');
@@ -369,11 +360,18 @@ describe('interrupt on the core worker', () => {
           async () => {
             entered.open();
             await release.wait();
-            return fauxAssistantMessage([fauxToolCall('write_artifact', { text: 'Draft.' })], {
-              stopReason: 'toolUse',
-            });
+            return fauxAssistantMessage(
+              [
+                fauxToolCall('report_claims', {
+                  claims: [{ kind: 'other', text: 'Draft.', cites: [] }],
+                }),
+              ],
+              {
+                stopReason: 'toolUse',
+              },
+            );
           },
-          ...(cut ? writeThenSubmit(seen) : writeThenSubmit(seen).slice(1)),
+          ...(cut ? claimThenAnswer(seen) : claimThenAnswer(seen).slice(1)),
         ],
         { contextPolicy: policy },
       );
@@ -408,9 +406,16 @@ describe('interrupt on the core worker', () => {
       async () => {
         first.open();
         await firstRelease.wait();
-        return fauxAssistantMessage([fauxToolCall('write_artifact', { text: 'Draft.' })], {
-          stopReason: 'toolUse',
-        });
+        return fauxAssistantMessage(
+          [
+            fauxToolCall('report_claims', {
+              claims: [{ kind: 'other', text: 'Draft.', cites: [] }],
+            }),
+          ],
+          {
+            stopReason: 'toolUse',
+          },
+        );
       },
       async () => {
         second.open();
@@ -419,10 +424,7 @@ describe('interrupt on the core worker', () => {
       },
       (context) => {
         after = JSON.parse(JSON.stringify(context.messages));
-        return fauxAssistantMessage(
-          [fauxToolCall('submit_result', { artifactVersionIds: [lastArtifactVersion(context)] })],
-          { stopReason: 'toolUse' },
-        );
+        return fauxAssistantMessage('Cited.');
       },
       fauxAssistantMessage('Done.'),
     ]);
@@ -479,16 +481,20 @@ describe('interrupt on the core worker', () => {
       },
       (context) => {
         capture(context);
-        return fauxAssistantMessage([fauxToolCall('write_artifact', { text: 'Cited.' })], {
-          stopReason: 'toolUse',
-        });
+        return fauxAssistantMessage(
+          [
+            fauxToolCall('report_claims', {
+              claims: [{ kind: 'other', text: 'Cited.', cites: [] }],
+            }),
+          ],
+          {
+            stopReason: 'toolUse',
+          },
+        );
       },
       (context) => {
         capture(context);
-        return fauxAssistantMessage(
-          [fauxToolCall('submit_result', { artifactVersionIds: [lastArtifactVersion(context)] })],
-          { stopReason: 'toolUse' },
-        );
+        return fauxAssistantMessage('Cited.');
       },
       fauxAssistantMessage('Done.'),
     ]);
@@ -655,7 +661,7 @@ describe('interrupt on the core worker', () => {
     const { transport, clock } = liveRuntime(
       [
         fauxAssistantMessage('', { stopReason: 'error', errorMessage: 'fetch failed' }),
-        ...writeThenSubmit(seen),
+        ...claimThenAnswer(seen),
       ],
       {
         onWorkerFrame: (frame) => {
@@ -756,7 +762,7 @@ describe('interrupt on the core worker', () => {
         await summarize.wait();
         return fauxAssistantMessage('Keep the marker requirement and submit the final artifact.');
       },
-      ...writeThenSubmit(seen),
+      ...claimThenAnswer(seen),
     ]);
     const { runId, events, interrupt } = await liveRun(
       transport,
@@ -786,9 +792,16 @@ describe('interrupt on the core worker', () => {
       async () => {
         entered.open();
         await release.wait();
-        return fauxAssistantMessage([fauxToolCall('write_artifact', { text: 'Draft.' })], {
-          stopReason: 'toolUse',
-        });
+        return fauxAssistantMessage(
+          [
+            fauxToolCall('report_claims', {
+              claims: [{ kind: 'other', text: 'Draft.', cites: [] }],
+            }),
+          ],
+          {
+            stopReason: 'toolUse',
+          },
+        );
       },
       (context) => {
         contexts.push(JSON.stringify(context.messages));

@@ -168,7 +168,7 @@ describe('CriteriaBoard', () => {
         lines: [{ no: 1, text: 'A', issues: [], advice: [] }],
       }),
     );
-    expect(screen.getByText('No review step in this team judges these criteria.')).toBeVisible();
+    expect(screen.getByText('No review was requested for these criteria.')).toBeVisible();
   });
 
   it('names the meeting whose decision the criteria came from, and reviews of earlier criteria', () => {

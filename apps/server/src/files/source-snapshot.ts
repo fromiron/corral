@@ -44,7 +44,9 @@ const same = (a: Snapshot, b: Snapshot) =>
   a.index === b.index && a.tree === b.tree && a.head === b.head;
 const excluded = (path: string, blocked: string[]) =>
   isSecretName(path) ||
-  path.split('/').some((part) => /^(?:\.env.*|\.corral|node_modules|\.venv)$/i.test(part)) ||
+  path
+    .split('/')
+    .some((part) => /^(?:\.env.*|\.corral(?:-state)?|node_modules|\.venv)$/i.test(part)) ||
   blocked.some((dir) => path === dir || path.startsWith(dir + '/'));
 
 async function inspectIndex(root: string, env: Env) {

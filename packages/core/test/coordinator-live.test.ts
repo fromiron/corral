@@ -5,7 +5,6 @@ import type {
   AgentSettlement,
   AgentStartInput,
   CommandPlan,
-  CorralDefinition,
   DecisionCancellation,
   EffectiveHarnessSnapshot,
   EvidenceRef,
@@ -20,11 +19,12 @@ import type {
 import {
   FakeClock,
   Gate,
-  linearCorral,
+  runRequest,
   ScriptedAgentAdapter,
   SequentialIdFactory,
 } from '@corral/testkit';
 import { describe, expect, it, vi } from 'vitest';
+import { buildRunRequest } from '../src/execution.ts';
 import {
   Coordinator,
   type CoordinatorDeps,
@@ -36,6 +36,7 @@ import {
   usageTotals,
   waitForProjection,
 } from '../src/index.ts';
+import { investigationRequest, request } from './request-fixtures.ts';
 
 const settled = (p: RunProjection) => ['succeeded', 'failed', 'cancelled'].includes(p.status);
 
@@ -77,12 +78,7 @@ function setup(agents: AgentAdapter, extra: Partial<CoordinatorDeps> = {}) {
 }
 
 async function runOnce(transport: InProcessTransport, mode: 'mock' | 'live' = 'mock') {
-  return transport.startRun({
-    schemaVersion: '0.1',
-    commandId: 'cmd_start',
-    definition: linearCorral(['writer']),
-    mode,
-  });
+  return transport.startRun(runRequest({ mode }));
 }
 
 function collect(transport: InProcessTransport, runId: string) {
@@ -129,7 +125,13 @@ describe('tool authorization and execution', () => {
     await agent.started.wait();
     const host = agent.host as AgentHost;
 
-    const allowed = await host.authorizeTool({ name: 'write_artifact', args: { text: 'Draft.' } });
+    const artifactVersionId = agent.input!.inputs.find(
+      (input) => input.name === 'brief',
+    )!.sourceRef;
+    const allowed = await host.authorizeTool({
+      name: 'read_artifact',
+      args: { artifactVersionId },
+    });
     expect(allowed.ok).toBe(true);
     if (!allowed.ok) return;
     // Authorized but not yet run: nothing has started.
@@ -154,7 +156,9 @@ describe('tool authorization and execution', () => {
       'tool.started',
       'tool.finished',
     ]);
-    expect(events.filter((e) => e.type === 'artifact.version_created')).toHaveLength(1);
+    expect(events.filter((e) => e.type === 'artifact.read')).toMatchObject([
+      { payload: { resolvedVersionId: artifactVersionId } },
+    ]);
   });
 });
 
@@ -291,22 +295,18 @@ describe('model profiles per run mode', () => {
         },
         agents: new ScriptedAgentAdapter({
           turns: 1,
-          beforeReply: async (_turn, input) => {
+          script: async (input) => {
             seen.push(input);
-            if (input.nodeId === 'first') {
+            if (input.purpose === 'main') {
               entered.open();
               await release.wait();
             }
+            return null;
           },
         }),
       });
       const transport = new InProcessTransport(coordinator);
-      const { runId } = coordinator.startRun({
-        schemaVersion: '0.1',
-        commandId: 'start',
-        definition: linearCorral(['first', 'second']),
-        mode: 'live',
-      });
+      const { runId } = coordinator.startRun(investigationRequest({ mode: 'live' }));
       if (!runId) throw new Error('run did not start');
       await entered.wait();
       modelId = 'at_patch';
@@ -318,13 +318,13 @@ describe('model profiles per run mode', () => {
             runId,
             type: 'patch',
             expectedControlRevision: coordinator.getSnapshot(runId).projection.controlRevision,
-            payload: { kind: 'node_future', nodeId: 'second', modelProfile: 'model-a' },
+            payload: { kind: 'execution_future', purpose: 'inspect', modelProfile: 'model-a' },
           }).status,
         ).toBe('applied');
       modelId = 'changed_after_snapshot';
       release.open();
       await waitForProjection(transport, runId, settled);
-      expect(seen.find((input) => input.nodeId === 'second')?.model.modelId).toBe(
+      expect(seen.find((input) => input.purpose === 'inspect')?.model.modelId).toBe(
         patch ? 'at_patch' : 'initial',
       );
     }
@@ -371,16 +371,10 @@ describe('model profiles per run mode', () => {
   });
 
   it('names the profile that cannot run live, and starts nothing', async () => {
-    const definition = linearCorral(['writer']);
-    for (const role of definition.roles) role.modelProfile = 'model-b';
+    const input = buildRunRequest(request({ mode: 'live', choice: { modelProfile: 'model-b' } }));
     const agent = new ManualAgent();
     const transport = setup(agent, { models: resolver });
-    const { runId, receipt } = await transport.startRun({
-      schemaVersion: '0.1',
-      commandId: 'cmd_b',
-      definition,
-      mode: 'live',
-    });
+    const { runId, receipt } = await transport.startRun(input);
     expect(runId).toBeNull();
     expect(receipt.error).toEqual({
       code: 'CAPABILITY_DENIED',
@@ -389,96 +383,25 @@ describe('model profiles per run mode', () => {
     expect(agent.input).toBeNull();
   });
 
-  it('admits an external-agent role whose profile cannot run live, but not a Pi role sharing it', async () => {
-    const start = (external: boolean[], commandId: string) => {
-      const definition = linearCorral(external.map((_, index) => `role${index}`));
-      definition.roles.forEach((role, index) => {
-        role.modelProfile = 'model-b';
-        if (external[index]) role.externalAgentId = 'agy';
-      });
+  it('an external agent needs no Pi model unless its optional advisor uses one', async () => {
+    const start = (advisor: boolean) => {
+      const body = buildRunRequest(
+        request({
+          mode: 'live',
+          choice: { modelProfile: 'model-b', externalAgent: { agentId: 'agy' } },
+        }),
+        { advisor: advisor ? { modelProfile: 'model-b' } : null },
+      );
       return setup(new ManualAgent(), {
         models: resolver,
-        admitExternalRoles: () => ({ writer: false }),
-      }).startRun({ schemaVersion: '0.1', commandId, definition, mode: 'live' });
+        admitExternalAgents: () => ({ writer: false }),
+      }).startRun(body);
     };
-    expect((await start([true], 'cmd_external')).runId).not.toBeNull();
-    expect((await start([true, false], 'cmd_shared')).receipt.error).toEqual({
+    expect((await start(false)).runId).not.toBeNull();
+    expect((await start(true)).receipt.error).toEqual({
       code: 'CAPABILITY_DENIED',
       message: 'model-b: sign in for model-b',
     });
-  });
-
-  it('pins the profile a router inherits from an external-agent role it reads', async () => {
-    const routed = (routerProfile?: string): CorralDefinition => {
-      const definition = linearCorral(['review', 'fix', 'ship']);
-      const [review, pi] = definition.roles;
-      if (!review || !pi) throw new Error('fixture roles missing');
-      review.modelProfile = 'model-b';
-      review.externalAgentId = 'agy';
-      const step = (id: string) => ({
-        id,
-        type: 'agent' as const,
-        label: id,
-        roleId: pi.id,
-        invocation: 'scheduled' as const,
-        inputBindings: [{ kind: 'task_output' as const, name: 'draft', sourceNodeId: 'review' }],
-        outputName: 'text',
-      });
-      definition.roles = [review, pi];
-      definition.nodes = [
-        definition.nodes[0] as CorralDefinition['nodes'][number],
-        {
-          id: 'router',
-          type: 'decision',
-          label: 'router',
-          mode: 'router',
-          routes: [
-            { id: 'fix', label: 'Fix it' },
-            { id: 'ship', label: 'Ship it' },
-          ],
-          inputBindings: [{ kind: 'task_output', name: 'draft', sourceNodeId: 'review' }],
-          ...(routerProfile ? { modelProfile: routerProfile } : {}),
-        },
-        step('fix'),
-        step('ship'),
-        {
-          id: 'output',
-          type: 'output',
-          label: 'Output',
-          inputBindings: ['fix', 'ship'].map((sourceNodeId) => ({
-            kind: 'task_output' as const,
-            name: `final_${sourceNodeId}`,
-            sourceNodeId,
-            optional: true,
-          })),
-          requireApproval: false,
-        },
-      ];
-      definition.controlEdges = [
-        ['review', 'out', 'router'],
-        ['router', 'fix', 'fix'],
-        ['router', 'ship', 'ship'],
-        ['fix', 'out', 'output'],
-        ['ship', 'out', 'output'],
-      ].map(([source, sourcePort, target], index) => ({
-        id: `e${index}`,
-        source: source as string,
-        sourcePort: sourcePort as string,
-        target: target as string,
-        targetPort: 'in' as const,
-      }));
-      return definition;
-    };
-    const start = (definition: CorralDefinition, commandId: string) =>
-      setup(new ManualAgent(), {
-        models: resolver,
-        admitExternalRoles: () => ({ writer: false }),
-      }).startRun({ schemaVersion: '0.1', commandId, definition, mode: 'live' });
-    expect((await start(routed(), 'cmd_inherits')).receipt.error).toEqual({
-      code: 'CAPABILITY_DENIED',
-      message: 'model-b: sign in for model-b',
-    });
-    expect((await start(routed('model-a'), 'cmd_own')).runId).not.toBeNull();
   });
 });
 
@@ -535,7 +458,6 @@ describe('external agent driver host', () => {
       permissionMode?: PermissionMode;
       rules?: ToolPermissionPolicy[];
       deps?: Partial<CoordinatorDeps>;
-      definition?: CorralDefinition;
       sessionId?: string;
     } = {},
   ) {
@@ -551,12 +473,12 @@ describe('external agent driver host', () => {
       ids: new SequentialIdFactory(),
       store,
       models,
-      admitExternalRoles: () => ({ writer: true }),
+      admitExternalAgents: () => ({ writer: true }),
       harnesses: { resolve: () => snapshot(options.rules ?? []) },
       agents: {
         start: async (input, host) => {
           starts.push({ input, host });
-          if (!input.role.externalAgentId)
+          if (!input.agent.externalAgentId)
             return new ScriptedAgentAdapter({ turns: 1 }).start(input, host);
           started.open();
           return {
@@ -570,22 +492,16 @@ describe('external agent driver host', () => {
       },
       ...options.deps,
     });
-    const definition = options.definition ?? linearCorral(['writer']);
-    if (!options.definition)
-      for (const role of definition.roles) role.externalAgentId = 'fixture-agent';
-    const { runId, receipt } = coordinator.startRun(
-      {
-        schemaVersion: '0.1',
+    const body = buildRunRequest(
+      request({
         commandId: 'start_external',
-        definition,
         mode: 'live',
+        choice: { modelProfile: 'model-a', externalAgent: { agentId: 'fixture-agent' } },
         ...(options.permissionMode ? { permissionMode: options.permissionMode } : {}),
         ...(options.sessionId ? { sessionId: options.sessionId } : {}),
-      },
-      undefined,
-      undefined,
-      { sessionHarness },
+      }),
     );
+    const { runId, receipt } = coordinator.startRun(body, undefined, { sessionHarness });
     if (!runId)
       throw new Error(`the external fixture run did not start: ${receipt.error?.message}`);
     await Promise.race([
@@ -594,7 +510,7 @@ describe('external agent driver host', () => {
         throw new Error(`the run ended before the external agent started: ${p.statusReason}`);
       }),
     ]);
-    const first = starts.find((start) => start.input.role.externalAgentId);
+    const first = starts.find((start) => start.input.agent.externalAgentId);
     if (!first) throw new Error('the external agent did not start');
     const projection = () => coordinator.getSnapshot(runId).projection;
     return {
@@ -988,7 +904,7 @@ describe('external agent driver host', () => {
 
   it('takes the text of the last prompt as the answer and counts its usage once', async () => {
     const s = await external();
-    expect(s.input.role.answer).not.toBe('final_reply');
+    expect(s.input.agent.allowedCollaborationTools).toEqual([]);
     await s.host.beforeExternalPrompt?.(true);
     const permit = await s.host.prepareModelRequest();
     await s.host.modelRequestDispatched?.(permit.modelCallId);
@@ -1165,62 +1081,6 @@ describe('external agent driver host', () => {
     expect(status()).toBe('attached_to_request');
     await s.host.modelRequestDispatched?.(permit.modelCallId);
     expect(status()).toBe('delivered');
-    s.settle({ outcome: 'cancelled' });
-  });
-
-  it('starts an external role in the branch copy of an isolated Join', async () => {
-    const definition = linearCorral(['writer', 'left', 'right', 'after']);
-    for (const node of definition.nodes) {
-      if (node.type === 'agent' && node.invocation !== 'observer')
-        node.inputBindings = [{ kind: 'run_input', name: 'brief' }];
-      if (node.type === 'output')
-        node.inputBindings = [{ kind: 'task_output', name: 'draft', sourceNodeId: 'after' }];
-    }
-    const left = definition.nodes.find((node) => node.id === 'left');
-    const role = definition.roles.find((item) => left?.type === 'agent' && item.id === left.roleId);
-    if (!role) throw new Error('fixture role missing');
-    role.externalAgentId = 'fixture-agent';
-    definition.nodes.push({
-      id: 'gather',
-      type: 'join',
-      label: 'Gather',
-      policy: 'all',
-      branchWorktrees: 'isolated',
-    });
-    definition.controlEdges = [
-      ['writer', 'left'],
-      ['writer', 'right'],
-      ['left', 'gather'],
-      ['right', 'gather'],
-      ['gather', 'after'],
-      ['after', 'output'],
-    ].map(([source, target], index) => ({
-      id: `edge_${index}`,
-      source: source as string,
-      sourcePort: 'out',
-      target: target as string,
-      targetPort: 'in' as const,
-    }));
-    const unused = async (): Promise<never> => {
-      throw new Error('the Join is not reached');
-    };
-    const s = await external({
-      definition,
-      sessionId: 'session',
-      deps: {
-        files: {
-          available: () => true,
-          execute: async () => ({}),
-          worktreeScope: () => 'fixture',
-          createBranchWorktrees: async () => {},
-          sealBranchWorktrees: unused,
-          finishBranchJoin: unused,
-        },
-      },
-    });
-    expect(s.input.nodeId).toBe('left');
-    expect(s.input.workspaceRef).toMatchObject({ kind: 'run_arm_paddock' });
-    expect(s.projection().executions[s.input.executionId]?.status).toBe('active');
     s.settle({ outcome: 'cancelled' });
   });
 });

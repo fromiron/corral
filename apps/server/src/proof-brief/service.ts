@@ -106,11 +106,8 @@ export class ProofBriefService {
       .get(sessionId) as { id: string } | undefined;
     const run = latest ? store.getRun(latest.id) : null;
     const inputs = run
-      ? reviewInputs(
-          run.projection,
-          run.snapshot.definition,
-          run.snapshot.criteriaVersionId,
-          (id) => store.getArtifactText(run.runId, id),
+      ? reviewInputs(run.projection, run.snapshot.input, run.snapshot.criteriaVersionId, (id) =>
+          store.getArtifactText(run.runId, id),
         )
       : { lines: [], findings: [], verdict: null, itemMap: [] };
     return { run, inputs };
@@ -275,12 +272,7 @@ export class ProofBriefService {
       latestVerdict: criteria.latestVerdict,
       overallProvenance: provenance,
       criteriaMatrix: criteria,
-      criteriaSource: meetingCriteriaSource(
-        db,
-        sessionId,
-        run?.projection.meetingHandoff,
-        criteria.rows,
-      ),
+      criteriaSource: meetingCriteriaSource(db, run?.projection.meetingHandoff, criteria.rows),
       checksCompare: checks,
       visualCompare: visual,
       extraBlocks: extras,

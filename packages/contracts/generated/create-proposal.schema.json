@@ -77,28 +77,6 @@
             "criterionId"
           ],
           "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "fork"
-            },
-            "runId": {
-              "type": "string",
-              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
-            },
-            "roleId": {
-              "type": "string",
-              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
-            }
-          },
-          "required": [
-            "kind",
-            "runId"
-          ],
-          "additionalProperties": false
         }
       ]
     },
@@ -180,29 +158,6 @@
           "required": [
             "kind",
             "key"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "crew"
-            },
-            "corralId": {
-              "type": "string",
-              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
-            },
-            "roleId": {
-              "type": "string",
-              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
-            }
-          },
-          "required": [
-            "kind",
-            "corralId",
-            "roleId"
           ],
           "additionalProperties": false
         }

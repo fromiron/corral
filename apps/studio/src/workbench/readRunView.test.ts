@@ -1,5 +1,5 @@
 import { emptyProjection } from '@corral/core';
-import { linearCorral } from '@corral/testkit';
+import { runSnapshot } from '@corral/testkit';
 import { expect, it, vi } from 'vitest';
 import { readRunView } from './readRunView.ts';
 
@@ -16,7 +16,7 @@ it('reads the retained conversation turn without restoring released artifact bod
       projection: { ...emptyProjection('run_chat'), status: 'succeeded' as const },
       seq: 0,
     }),
-    getRunDefinition: async () => linearCorral(['writer']),
+    getRunSnapshot: async () => runSnapshot(),
     getConversationTurn: vi.fn(async () => turn),
   };
   const history = vi.fn(async () => null);
@@ -33,7 +33,7 @@ it.each([false, true])(
     const projection = { ...emptyProjection('run_live'), status: 'running' as const };
     const transport = {
       getSnapshot: async () => ({ projection, seq: 0 }),
-      getRunDefinition: async () => linearCorral(['writer']),
+      getRunSnapshot: async () => runSnapshot(),
       getConversationTurn: vi.fn(async () => null),
     };
     const history = vi.fn(async () => ({}));
@@ -49,7 +49,7 @@ it('rejects a conversation turn from a different run', async () => {
       projection: { ...emptyProjection('run_chat'), status: 'succeeded' as const },
       seq: 0,
     }),
-    getRunDefinition: async () => linearCorral(['writer']),
+    getRunSnapshot: async () => runSnapshot(),
     getConversationTurn: async () => ({
       runId: 'other',
       request: 'Other question',
@@ -69,7 +69,7 @@ it('[DW-03] reading more than sixteen finished turns opens no event streams or c
       projection: { ...emptyProjection(id), status: 'succeeded' as const },
       seq: 0,
     })),
-    getRunDefinition: vi.fn(async () => linearCorral(['writer'])),
+    getRunSnapshot: vi.fn(async () => runSnapshot()),
     subscribe: vi.fn(() => {
       throw new Error('history must not subscribe');
     }),
@@ -95,7 +95,7 @@ it('PERF-01 shares in-flight reads within the same transport and history boundar
       projection: { ...emptyProjection(id), status: 'succeeded' as const },
       seq: 0,
     })),
-    getRunDefinition: vi.fn(async () => linearCorral(['writer'])),
+    getRunSnapshot: vi.fn(async () => runSnapshot()),
   };
   const history = vi.fn(async () => null);
   await Promise.all([
@@ -103,7 +103,7 @@ it('PERF-01 shares in-flight reads within the same transport and history boundar
     readRunView(transport, history, 'run_same', false),
   ]);
   expect(transport.getSnapshot).toHaveBeenCalledTimes(1);
-  expect(transport.getRunDefinition).toHaveBeenCalledTimes(1);
+  expect(transport.getRunSnapshot).toHaveBeenCalledTimes(1);
   await readRunView(transport, history, 'run_same', false);
   expect(transport.getSnapshot).toHaveBeenCalledTimes(2);
   await readRunView({ ...transport }, history, 'run_same', false);
@@ -124,7 +124,7 @@ it('PERF-01 rereads late settlement facts after terminal status', async () => {
       projection: { ...emptyProjection(id), lastSeq, status: 'succeeded' as const },
       seq: lastSeq,
     })),
-    getRunDefinition: vi.fn(async () => linearCorral(['writer'])),
+    getRunSnapshot: vi.fn(async () => runSnapshot()),
   };
   const history = vi.fn(async () => null);
   expect((await readRunView(transport, history, 'run_late', false)).projection.lastSeq).toBe(10);
@@ -141,7 +141,7 @@ it('PLAN-04 retries failed reads and never caches an active run as final', async
         projection: { ...emptyProjection(id), status: 'running' as const },
         seq: 0,
       })),
-    getRunDefinition: vi.fn(async () => linearCorral(['writer'])),
+    getRunSnapshot: vi.fn(async () => runSnapshot()),
   };
   const history = vi.fn(async () => null);
   await expect(readRunView(transport, history, 'run_retry', false)).rejects.toThrow('transient');
@@ -158,7 +158,7 @@ it('restores interrupted partial output from a finished summary without loading 
       seq: 0,
       partialOutputs: { call: { text: 'Saved prefix', next: 2, truncated: false } },
     })),
-    getRunDefinition: vi.fn(async () => linearCorral(['writer'])),
+    getRunSnapshot: vi.fn(async () => runSnapshot()),
   };
   const history = vi.fn(async () => null);
   const view = await readRunView(transport, history, 'run_partial', false);

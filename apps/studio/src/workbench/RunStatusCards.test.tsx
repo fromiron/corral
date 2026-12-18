@@ -3,7 +3,7 @@ import type { ModelCallView } from '@corral/core';
 import { emptyProjection } from '@corral/core';
 import { createRunSession, type RunSessionStore } from '@corral/react';
 import { Accordion } from '@corral/react/components';
-import { linearCorral } from '@corral/testkit';
+import { runSnapshot } from '@corral/testkit';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -76,7 +76,7 @@ it('shows each part as a row of Run info’s one kit accordion, not a second kin
   session.setState({
     runId: 'run_cards',
     projection: emptyProjection('run_cards'),
-    definition: linearCorral(['worker']),
+    snapshot: runSnapshot(),
   });
   const container = await showOpen(session);
   expect(container.querySelector('details')).toBeNull();
@@ -86,10 +86,14 @@ it('shows each part as a row of Run info’s one kit accordion, not a second kin
 
 it('reads what was not reported as No information, with no unit after it', async () => {
   const projection = emptyProjection('run_cards');
-  projection.executions.exec_worker = { nodeId: 'worker', status: 'succeeded' } as never;
+  projection.executions.exec_worker = {
+    name: 'worker',
+    purpose: 'main',
+    status: 'succeeded',
+  } as never;
   projection.executionOrder = ['exec_worker'];
   const session = createRunSession({} as never);
-  session.setState({ runId: 'run_cards', projection, definition: linearCorral(['worker']) });
+  session.setState({ runId: 'run_cards', projection, snapshot: runSnapshot() });
   const container = await showOpen(session);
   const context = container.querySelector('[data-testid="status-context"]');
   expect(context?.textContent).toContain('Context and cost · No information');
@@ -101,7 +105,11 @@ it('reads what was not reported as No information, with no unit after it', async
 // overview's context card does not repeat it.
 it('keeps run usage out of the overview cards', async () => {
   const projection = emptyProjection('run_cards');
-  projection.executions.exec_worker = { nodeId: 'worker', status: 'succeeded' } as never;
+  projection.executions.exec_worker = {
+    name: 'worker',
+    purpose: 'main',
+    status: 'succeeded',
+  } as never;
   projection.executionOrder = ['exec_worker'];
   projection.modelCalls.call_a = {
     modelCallId: 'call_a',
@@ -110,7 +118,7 @@ it('keeps run usage out of the overview cards', async () => {
     usage: { inputTokens: 10, outputTokens: 4321, cachedInputTokens: null },
   } as ModelCallView;
   const session = createRunSession({} as never);
-  session.setState({ runId: 'run_cards', projection, definition: linearCorral(['worker']) });
+  session.setState({ runId: 'run_cards', projection, snapshot: runSnapshot() });
   const container = await showOpen(session);
   expect(container.querySelector('[data-testid="status-context"]')).not.toBeNull();
   expect(container.textContent).not.toMatch(/4,?321/);
@@ -125,7 +133,8 @@ function liveExecution(status: 'active' | 'succeeded', mode: 'live' | 'mock' = '
   projection.executionOrder = ['exec_writer'];
   projection.executions.exec_writer = {
     executionId: 'exec_writer',
-    nodeId: 'writer',
+    name: 'writer',
+    purpose: 'inspect',
     attemptNo: 2,
     status,
   } as never;
@@ -140,7 +149,7 @@ it('offers no compaction in Run info for a live execution that is still running'
   session.setState({
     runId: 'run_cards',
     projection: liveExecution('active'),
-    definition: linearCorral(['writer']),
+    snapshot: runSnapshot(),
   });
   const container = await showOpen(session);
   expect(container.querySelector('[data-testid="status-context"]')).not.toBeNull();
@@ -179,7 +188,7 @@ it('shows a running execution’s context estimate with no compaction beside it'
   session.setState({
     runId: 'run_cards',
     projection,
-    definition: linearCorral(['writer']),
+    snapshot: runSnapshot(),
     events: [
       {
         type: 'model.request_recorded',
@@ -199,7 +208,7 @@ it('shows no context line for a running execution with no recorded request', asy
   session.setState({
     runId: 'run_cards',
     projection: liveExecution('active'),
-    definition: linearCorral(['writer']),
+    snapshot: runSnapshot(),
   });
   const container = await showContextLine(session);
   expect(container.querySelector('[data-testid="execution-context"]')).toBeNull();
@@ -213,7 +222,7 @@ it('keeps compaction out of a finished execution’s context line', async () => 
   session.setState({
     runId: 'run_cards',
     projection,
-    definition: linearCorral(['writer']),
+    snapshot: runSnapshot(),
     events: [
       {
         type: 'model.request_recorded',
@@ -242,9 +251,9 @@ it('keeps compaction out of a finished execution’s context line', async () => 
 
 // A conversation's own Advisor is named by the one word, never by its stored name.
 it('names the conversation’s Advisor by the one word in its context line', async () => {
-  const session = advisorRunSession({ session: true });
+  const session = advisorRunSession();
   const last = session.getState().projection?.executionOrder.at(-1);
-  expect(session.getState().projection?.executions[last ?? '']?.advisor).toBeTruthy();
+  expect(session.getState().projection?.executions[last ?? '']?.purpose).toBe('advisor');
   const container = await showOpen(session);
   expect(container.textContent).toContain('Advisor');
   expect(container.textContent).not.toContain('Stored observer');
@@ -272,7 +281,7 @@ it('counts a direct conversation’s changes although it has no worktree', async
   session.setState({
     runId: 'run_direct',
     projection: { ...emptyProjection('run_direct'), status: 'succeeded' },
-    definition: linearCorral(['worker']),
+    snapshot: runSnapshot(),
   });
   const container = await showOpen(session, 'session_direct');
   for (let i = 0; i < 3; i++) await act(async () => {});

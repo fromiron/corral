@@ -18,7 +18,7 @@ export function useSteerTarget(
   chosen: string | null,
 ): SteerTarget | null {
   const projection = useStore(session, (s) => s.projection);
-  const definition = useStore(session, (s) => s.definition);
+  const snapshot = useStore(session, (s) => s.snapshot);
   const advisorWord = useTranslations('Advice')('advisor');
   return useMemo(() => {
     if (!projection) return null;
@@ -31,18 +31,18 @@ export function useSteerTarget(
       [...instructable].reverse().find((e) => !TERMINAL_EXECUTION_STATUSES.has(e.status)) ??
       instructable.at(-1);
     if (!execution) return null;
-    const label = agentName(definition, execution.nodeId, advisorWord);
+    const label = execution.name || agentName(snapshot, execution.purpose, advisorWord);
     return {
       executionId: execution.executionId,
       nodeLabel: label,
       finished: TERMINAL_EXECUTION_STATUSES.has(execution.status),
     };
-  }, [projection, definition, chosen, advisorWord]);
+  }, [projection, snapshot, chosen, advisorWord]);
 }
 
 /** Whether a person may instruct this execution at all: it exists and is not an Outrider. */
 export function takesInstruction(
   execution: RunProjection['executions'][string] | undefined,
 ): execution is RunProjection['executions'][string] {
-  return !!execution && !execution.advisor;
+  return !!execution && ['main', 'inspect', 'reply'].includes(execution.purpose);
 }

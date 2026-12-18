@@ -6,29 +6,29 @@ import { join } from 'node:path';
 import type { RunEvent } from '@corral/contracts';
 import { InProcessTransport, parseWorkspaceConfig, waitForProjection } from '@corral/core';
 import { createLiveModels, startCorralServer } from '@corral/server';
-import { linearCorral } from '@corral/testkit';
+import { agentConfig, runRequest } from '@corral/testkit';
 import { expect, it } from 'vitest';
 import { RestCorralRepository, WorkspacesApi } from '../../packages/client/src/index.ts';
 import { ROOT } from '../../tools/release/candidate.ts';
 
 // Explicit opt-in only (CORRAL_HASHLINE_LIVE=1), watched by the person or agent who starts it.
-// desktop-contract.md ABS-03: an edit that names rows the role never saw changes nothing and
+// desktop-contract.md ABS-03: an edit that names rows the worker never saw changes nothing and
 // shows those rows; the same tag then edits them. This settles whether a real model follows it.
 const profileId = process.env.CORRAL_HASHLINE_PROFILE ?? 'deepseek-hive';
 it.skipIf(process.env.CORRAL_HASHLINE_LIVE !== '1')(
   `${profileId}: an edit past a partial Hashline read shows the unseen rows, and the next edit lands`,
   async () => {
     const parsed = parseWorkspaceConfig(
-      JSON.parse(readFileSync(join(ROOT, '.corral/config.json'), 'utf8')),
+      JSON.parse(readFileSync(join(ROOT, '.corral-state/config.json'), 'utf8')),
     );
     if (!parsed.ok) throw new Error('invalid workspace config');
     const profile = parsed.config.modelProfiles?.find((row) => row.id === profileId);
     if (!profile) throw new Error(`${profileId} is not configured`);
     const root = mkdtempSync(join(tmpdir(), 'corral-hashline-live-'));
     const workspace = join(root, 'workspace');
-    mkdirSync(join(workspace, '.corral'), { recursive: true });
+    mkdirSync(join(workspace, '.corral-state'), { recursive: true });
     writeFileSync(
-      join(workspace, '.corral/config.json'),
+      join(workspace, '.corral-state/config.json'),
       JSON.stringify({
         schemaVersion: '0.1',
         modelProfiles: [profile],
@@ -93,28 +93,30 @@ it.skipIf(process.env.CORRAL_HASHLINE_LIVE !== '1')(
       if (!made.ok) throw new Error(made.message);
       const sessionId = made.session.sessionId;
       await workspaces.createWorktree(sessionId);
-      const definition = linearCorral(['writer'], 'hashline-unseen-check');
-      definition.input = {
+      const input = {
         brief: [
           'Work on notes.txt with read_hashline and edit_hashline only.',
           'First call read_hashline on notes.txt with offset 1 and limit 5, and read nothing else before editing.',
           'Then use edit_hashline with the tag you got to replace the line "row 40" with "ROW FORTY".',
           'If the edit result says it was not applied, use the lines it shows and the same tag to make the edit again.',
-          'Finally save a one-line summary with write_artifact and call submit_result with its version.',
+          'Finally reply with a one-line summary of the edit.',
         ].join(' '),
         criteria: ['Line 40 of notes.txt reads ROW FORTY.'],
       };
-      const writer = definition.roles[0]!;
-      writer.modelProfile = profile.id;
-      writer.allowedWorkTools = ['write_artifact', 'read_file', 'write_file'];
-      writer.editingMode = 'hashline';
-      const started = server.coordinator.startRun({
-        schemaVersion: '0.1',
-        commandId: `hashline_${randomUUID()}`,
-        definition,
-        mode: 'live',
-        sessionId,
-      });
+      const started = server.coordinator.startRun(
+        runRequest({
+          commandId: `hashline_${randomUUID()}`,
+          input,
+          main: agentConfig({
+            modelProfile: profile.id,
+            allowedWorkTools: ['read_file', 'write_file'],
+            allowedCollaborationTools: [],
+            editingMode: 'hashline',
+          }),
+          mode: 'live',
+          sessionId,
+        }),
+      );
       if (!started.runId)
         throw new Error(`the run could not start: ${started.receipt.error?.message ?? ''}`);
       runId = started.runId;

@@ -5,6 +5,7 @@ import {
   ConversationSummary,
   DirectiveOrigin,
   EffectiveHarnessSnapshot,
+  ExecutionPurpose,
   ExtensionUiNotice,
   ExtensionUiRequest,
   ExtensionUiResult,
@@ -33,7 +34,6 @@ import {
   SessionConversation,
   TaskBrief,
   ToolDescriptor,
-  WorkAgentNode,
 } from '@corral/contracts';
 import { z } from 'zod';
 import { EndpointSpec } from './endpoint.ts';
@@ -43,11 +43,11 @@ import { EndpointSpec } from './endpoint.ts';
 // mismatch. Nothing the model writes decides which execution or permission a frame belongs to.
 // Frames can carry an access token (`permit.apiKey`): they are never logged or stored.
 
-export const PROTOCOL_VERSION = 9;
-export const LEGACY_PROTOCOL_VERSION = 8;
+export const SDK_PROTOCOL_VERSION = 11;
+export const CORE_PROTOCOL_VERSION = 10;
 
 const head = {
-  protocolVersion: z.literal(LEGACY_PROTOCOL_VERSION),
+  protocolVersion: z.literal(CORE_PROTOCOL_VERSION),
   executionId: Identifier,
 };
 const RequestId = z.string().regex(/^req_\d{1,9}$/);
@@ -83,7 +83,7 @@ export const WorkerFrame = z.discriminatedUnion('type', [
     report: CompactionReport,
     summary: ConversationSummary.optional(),
   }),
-  z.strictObject({ type: z.literal('ready'), protocolVersion: z.literal(LEGACY_PROTOCOL_VERSION) }),
+  z.strictObject({ type: z.literal('ready'), protocolVersion: z.literal(CORE_PROTOCOL_VERSION) }),
   z.strictObject({ type: z.literal('get_protected_context'), ...head, requestId: RequestId }),
   z.strictObject({
     type: z.literal('checkpoint_context'),
@@ -189,7 +189,6 @@ export type WorkerFrame = z.infer<typeof WorkerFrame>;
 export const WorkerTool = z.enum([
   'search',
   'read_document',
-  'write_artifact',
   'generate_image',
   'preview_file',
   'preview_app',
@@ -205,7 +204,6 @@ export const WorkerTool = z.enum([
   'run_command',
   'read_hashline',
   'edit_hashline',
-  'submit_result',
   'ask_user',
   'update_plan',
   'report_claims',
@@ -220,13 +218,12 @@ export type WorkerTool = z.infer<typeof WorkerTool>;
 
 /** The assignments of a working execution; an advisor's is added only to the core start frame. */
 const WorkAssignment = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('scheduled') }),
+  z.strictObject({ kind: z.literal('main') }),
   z.strictObject({ kind: z.literal('delegated'), brief: Text }),
   z.strictObject({
     kind: z.literal('question'),
     questionId: Identifier,
     body: Text,
-    reviewArtifactVersionId: Identifier.optional(),
   }),
 ]);
 
@@ -251,16 +248,15 @@ export const StartFrame = z.strictObject({
     /** An OpenAI-compatible endpoint's non-secret definition; absent for pi-ai's own. */
     endpoint: EndpointSpec.optional(),
   }),
-  role: z.strictObject({
+  purpose: ExecutionPurpose,
+  playbook: Text.optional(),
+  agent: z.strictObject({
     name: z.string().min(1),
     prompt: z.string().min(1),
     outputContract: z.string().min(1),
     imageProfile: Identifier.optional(),
-    /** the last reply without a tool call is the result. */
-    answer: z.literal('final_reply').optional(),
     webSourcesOnly: z.literal(true).optional(),
   }),
-  stepInstruction: WorkAgentNode.shape.stepInstruction,
   inputs: z.array(
     z.strictObject({
       name: z.string().min(1),
@@ -269,7 +265,6 @@ export const StartFrame = z.strictObject({
       text: Text,
     }),
   ),
-  /** The criteria version reviews must name, and the Loop round (null outside a Loop). */
   criteriaVersionId: Identifier,
   taskBrief: TaskBrief.optional(),
   compaction: z
@@ -279,8 +274,7 @@ export const StartFrame = z.strictObject({
   /** the session's earlier requests and answers, sent before this assignment. */
   conversation: SessionConversation.optional(),
   images: z.array(ImageInput).max(3).optional(),
-  teamPlanOwner: z.boolean().optional(),
-  round: z.int().min(1).nullable(),
+  round: z.int().min(1),
   item: ItemRef.optional(),
   /** Tools this execution may propose. The host still checks every call. */
   tools: z.array(WorkerTool),
@@ -290,20 +284,9 @@ export const StartFrame = z.strictObject({
    */
   assignment: z.discriminatedUnion('kind', [
     ...WorkAssignment.options,
-    // As many as the definition allows; it caps no node count.
     z.strictObject({ kind: z.literal('advisor'), watches: z.array(Identifier).min(1) }),
   ]),
-  /** Callable nodes it may delegate to or ask, as named in the definition. */
-  delegateTo: z.array(z.strictObject({ nodeId: Identifier, label: z.string() })),
-  askTo: z.array(
-    z.strictObject({
-      nodeId: Identifier,
-      label: z.string(),
-      delivery: z.literal('parent').optional(),
-      artifactReview: z.literal(true).optional(),
-    }),
-  ),
-  replyToChildren: z.boolean().optional(),
+  canDelegate: z.literal(true).optional(),
 });
 
 /** A delivered directive; its origin decides how the worker heads it (features/reins.md). */
@@ -453,7 +436,7 @@ export const SdkResources = z.strictObject({
   startupCommands: z.array(z.string().min(1).max(1000)).max(16),
 });
 export type SdkResources = z.infer<typeof SdkResources>;
-const sdkHead = { protocolVersion: z.literal(PROTOCOL_VERSION), executionId: Identifier };
+const sdkHead = { protocolVersion: z.literal(SDK_PROTOCOL_VERSION), executionId: Identifier };
 /** An advisor's review frames: the SDK worker never runs an advisor, so it has none of them. */
 const ADVISOR_FRAMES: ReadonlySet<string> = new Set(['next_review', 'review', 'end_review']);
 export const SdkStartFrame = StartFrame.extend({
@@ -467,8 +450,6 @@ export const SdkStartFrame = StartFrame.extend({
   // An advisor starts without a work style, so it only ever runs on the core worker.
   assignment: WorkAssignment,
   harness: EffectiveHarnessSnapshot,
-  /** Legacy roles report the full registry; an explicit selection reports only its MCP tools. */
-  roleMcpSelection: z.literal(true).optional(),
   resources: SdkResources,
 });
 export type SdkStartFrame = z.infer<typeof SdkStartFrame>;
@@ -513,7 +494,7 @@ export const SdkWorkerFrame = z.union([
   }),
   ...WorkerFrame.options
     .filter((frame) => !ADVISOR_FRAMES.has(frame.shape.type.value))
-    .map((frame) => frame.extend({ protocolVersion: z.literal(PROTOCOL_VERSION) })),
+    .map((frame) => frame.extend({ protocolVersion: z.literal(SDK_PROTOCOL_VERSION) })),
   z.strictObject({
     type: z.literal('prepare_request'),
     ...sdkHead,
@@ -574,7 +555,7 @@ export const SdkHostFrame = z.union([
     .filter(
       (frame) => frame.shape.type.value !== 'start' && !ADVISOR_FRAMES.has(frame.shape.type.value),
     )
-    .map((frame) => frame.extend({ protocolVersion: z.literal(PROTOCOL_VERSION) })),
+    .map((frame) => frame.extend({ protocolVersion: z.literal(SDK_PROTOCOL_VERSION) })),
   SdkStartFrame,
 ]);
 export type SdkHostFrame = z.infer<typeof SdkHostFrame>;

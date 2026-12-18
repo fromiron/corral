@@ -1,6 +1,6 @@
-import type { AdviceSeverity, CorralDefinition, RunEvent } from '@corral/contracts';
+import type { AdviceSeverity, RunEvent } from '@corral/contracts';
 import { type RunProjection, waitForProjection } from '@corral/core';
-import { Gate, linearCorral } from '@corral/testkit';
+import { Gate } from '@corral/testkit';
 import {
   type FauxResponseStep,
   fauxAssistantMessage,
@@ -9,6 +9,7 @@ import {
 } from '@earendil-works/pi-ai';
 import { describe, expect, it } from 'vitest';
 import { ADVICE_DIRECTIVE_PREFIX } from '../src/worker-tools.ts';
+import { advisedRequest, answering, drafting } from './advisor-harness.ts';
 import { liveRuntime } from './harness.ts';
 
 // The Coordinator with the real core worker on both sides (docs/specs/features/advisor.md): an
@@ -19,47 +20,6 @@ const settled = (p: RunProjection) => ['succeeded', 'failed', 'cancelled'].inclu
 const said = (context: TranscriptContext) => JSON.stringify(context.messages);
 const isAdvisor = (context: TranscriptContext) =>
   said(context).includes('You are an advisor in a Corral run');
-
-function definition(): CorralDefinition {
-  const corral = linearCorral(['writer']);
-  corral.limits = { ...corral.limits, maxModelConcurrency: 4 };
-  corral.roles.push({
-    id: 'advisor_role',
-    name: 'Fact checker',
-    prompt: 'Flag claims without a source.',
-    modelProfile: 'model-a',
-    allowedWorkTools: [],
-    allowedCollaborationTools: [],
-    outputContract: 'notes',
-  });
-  corral.nodes.push({
-    id: 'advisor',
-    type: 'agent',
-    label: 'advisor',
-    roleId: 'advisor_role',
-    invocation: 'observer',
-    outputName: 'notes',
-    review: { interval: 1, maxRequestsPerReview: 8 },
-  } as CorralDefinition['nodes'][number]);
-  corral.capabilityLinks.push({
-    id: 'watch_writer',
-    kind: 'advise',
-    sourceNodeId: 'advisor',
-    targetNodeId: 'writer',
-  });
-  return corral;
-}
-
-function lastArtifactVersion(context: TranscriptContext): string {
-  for (const message of [...context.messages].reverse()) {
-    const result = message as { role?: string; toolName?: string; content?: unknown };
-    if (result.role !== 'toolResult' || result.toolName !== 'write_artifact') continue;
-    const text = JSON.stringify(result.content);
-    const id = /artifactVersionId\\":\\"([^\\]+)\\"/.exec(text)?.[1];
-    if (id) return id;
-  }
-  throw new Error('no write_artifact result in the transcript');
-}
 
 /**
  * Faux replies by who asks: the advisor's from `advisor` in order (then quiet), the writer's from
@@ -77,29 +37,16 @@ function scripted(advisor: FauxResponseStep[], writer: FauxResponseStep[]) {
 
 const advising = (severity: AdviceSeverity, note: string) =>
   fauxAssistantMessage([fauxToolCall('advise', { severity, note })], { stopReason: 'toolUse' });
-const writing = (text: string) =>
-  fauxAssistantMessage([fauxToolCall('write_artifact', { text })], { stopReason: 'toolUse' });
-const submitting = (context: TranscriptContext) =>
-  fauxAssistantMessage(
-    [fauxToolCall('submit_result', { artifactVersionIds: [lastArtifactVersion(context)] })],
-    { stopReason: 'toolUse' },
-  );
-
 async function run(transport: ReturnType<typeof liveRuntime>['transport']) {
-  const { runId, receipt } = await transport.startRun({
-    schemaVersion: '0.1',
-    commandId: 'cmd_advised',
-    definition: definition(),
-    mode: 'live',
-  });
+  const { runId, receipt } = await transport.startRun(advisedRequest());
   if (!runId) throw new Error(JSON.stringify(receipt.error));
   const events: RunEvent[] = [];
   transport.subscribe(runId, 0, { onEvent: (e) => events.push(e), onFrame: () => {} });
   return { runId, events };
 }
 
-const executionOf = (p: RunProjection, nodeId: string) =>
-  Object.values(p.executions).find((e) => e.nodeId === nodeId);
+const executionOf = (p: RunProjection, purpose: string) =>
+  Object.values(p.executions).find((e) => e.purpose === purpose);
 
 describe('an advisor on the real worker, under the Coordinator', () => {
   it('a concern rides the writer’s next request under the advisor’s heading', async () => {
@@ -115,14 +62,14 @@ describe('an advisor on the real worker, under the Coordinator', () => {
           },
         ],
         [
-          writing('Draft: the moon is made of cheese.'),
+          drafting('Draft: the moon is made of cheese.'),
           async () => {
             await advised.wait();
-            return writing('Draft, second pass.');
+            return drafting('Draft, second pass.');
           },
           (context) => {
             carried = said(context);
-            return submitting(context);
+            return answering();
           },
         ],
       ),
@@ -160,7 +107,7 @@ describe('an advisor on the real worker, under the Coordinator', () => {
           },
         ],
         [
-          writing('Draft: a blog says so.'),
+          drafting('Draft: a blog says so.'),
           async (_context, options) => {
             streaming.open();
             await new Promise<void>((resolve) => {
@@ -171,9 +118,9 @@ describe('an advisor on the real worker, under the Coordinator', () => {
           },
           (context) => {
             carried = said(context);
-            return writing('Draft from primary sources.');
+            return drafting('Draft from primary sources.');
           },
-          submitting,
+          answering,
         ],
       ),
     );
@@ -182,7 +129,7 @@ describe('an advisor on the real worker, under the Coordinator', () => {
     expect(final.status).toBe('succeeded');
     const admitted = events.find((e) => e.type === 'advice.admitted');
     expect(admitted?.payload).toMatchObject({ severity: 'blocker', delivery: 'interrupt' });
-    const writer = executionOf(final, 'writer')?.executionId;
+    const writer = executionOf(final, 'main')?.executionId;
     const cut = events.filter(
       (e) =>
         e.type === 'model.finished' &&
@@ -207,10 +154,10 @@ describe('an advisor on the real worker, under the Coordinator', () => {
           },
         ],
         [
-          writing('Draft.'),
-          async (context) => {
+          drafting('Draft.'),
+          async () => {
             await reviewed.wait();
-            return submitting(context);
+            return answering();
           },
         ],
       ),
@@ -240,7 +187,7 @@ describe('pausing a run while its advisor reviews', () => {
           },
           fauxAssistantMessage('That is all.'),
         ],
-        [writing('Draft: the moon is made of cheese.'), submitting],
+        [drafting('Draft: the moon is made of cheese.'), answering],
       ),
     );
     const { runId } = await run(transport);

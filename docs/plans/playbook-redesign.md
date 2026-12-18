@@ -12,13 +12,13 @@
 |---|---|---|
 | 사전 조사 | 완료 | `origin/develop`의 `f7a0e9736` 기준으로 이슈 7건과 한국어 화면을 로컬 모의 공급자로 확인했다. 실제 모델의 성공률·위임 효율은 미측정이다. |
 | 0. 명세 정리 | 완료 | 승인된 폐기 범위를 헌장과 수용 기준에 반영하고 제거할 기능과 유지할 동작을 구분한다. |
-| 1. 실행 코어 교체 | 다음 작업 | 그래프 없이 일반 대화·회의·CLI를 실행하고, 작성창에서 내장 작업 방식을 한 번 쓴 뒤 후속 질문을 보낸다. |
-| 2. 확인과 보완 | 대기 | 검사 실패를 보완하고 독립 검토와 사용자 승인을 거쳐 한 요청을 끝내거나 언제든 멈춘다. |
+| 1. 실행 코어 교체 | 완료 | 그래프 없이 일반 대화·회의·CLI를 실행하고, 작성창에서 내장 작업 방식을 한 번 쓴 뒤 후속 질문을 보낸다. |
+| 2. 확인과 보완 | 다음 작업 | 검사 실패를 보완하고 독립 검토와 사용자 승인을 거쳐 한 요청을 끝내거나 언제든 멈춘다. |
 | 3. 저장과 개선 | 대기 | 결과에서 방식을 고쳐 다시 쓰고, 다른 진입점에서도 같은 조건으로 실행한다. |
 
 **유지할 기능**  [Reins](../specs/features/reins.md)의 지시·일시정지·재개·개별 및 전체 취소·향후 설정 변경·승인과 반려는 1단계부터 유지한다. 질문·답변·제출과 동적 위임, 회의, 요청 단위 분기, 실행 기록과 비교를 보존한다. 일반 파일 드래그, [인터랙티브 미리보기](../specs/features/interactive-canvas.md), [코드 탐색](../specs/features/code-intelligence.md)의 그래프는 제거 대상에서 제외한다.
 
-현재 동작은 [제품 명세](../specs/README.md)가 정한다. 아래는 다음 구현을 위한 설계안과 검증 순서다. 단계가 끝날 때 이 표에 검증한 환경·결과·남은 작업을 기록한다. 구현을 마치면 계약이 각 명세에 반영됐는지 확인하고 이 계획을 정리한다.
+현재 동작은 [제품 명세](../specs/README.md)가 정한다. 아래는 구현 순서와 검증 기준이다. 단계가 끝날 때 이 표에 검증한 환경·결과·남은 작업을 기록한다. 구현을 마치면 계약이 각 명세에 반영됐는지 확인하고 이 계획을 정리한다.
 
 ## 2. 사용자가 겪는 세 가지 상황
 
@@ -136,12 +136,15 @@
 
 ### 1. 그래프 실행기를 제거하고 모든 호출자를 함께 교체한다
 
-일반 대화와 회의도 그래프에 의존한다. 두 정의 생성 함수를 로컬에서 실행하니 [일반 대화](../../packages/core/src/auto-team.ts)는 노드 3개, [회의 답변](../../packages/core/src/meeting.ts)은 2개를 만들었다. 그래프 필드를 뺀 두 입력 모두 [컴파일러](../../packages/core/src/compiler/index.ts)가 거절했다. 아래 순서로 변경하되 이 단계가 끝날 때는 실행 경로가 하나만 남아야 한다.
+**완료**  [공통 접수 경로](../../packages/core/src/work-start.ts)에서 한 모델로 시작한다. 새 프로필에서 시험했으며 개인 데이터와 기존 설정은 이전하지 않았다. 다음은 등록 검사와 독립 검토, 목표·승인·보완 중에도 한 요청으로 이어지는 제어다.
+
+- Linux의 Node 26.14.0과 Chromium에서 단위·서버 통합 검사, 기본 브라우저 스모크, 성능 정상·지연 대조, 입력기·키보드·접근성·좁은 창, 재기동·취소·회의·ACP·실행 기록 비교를 확인했다. 타입·빌드·린트·생성 계약·내장 자산·의존성 검사를 통과했다. 병렬 조사 중지 확인, 취소 응답 유실과 모델 선택 문구를 고친 뒤 해당 사례를 각각 확인했다.
+- 로컬 모의 공급자로 이슈 482와 484의 즉시 전송·준비 거절·버전 기록·재시작을 검증했다. 사용자 허용 후 임시 프로젝트에서 Hive DeepSeek 4.1 Flash 1214와 Cursor Grok 4.7 ACP에 짧은 요청을 하나씩 보냈다. 두 실행에서 단일 작업, 지침에만 적은 식별자와 최종 답변을 확인했다. 모델 간 성능 비교나 공개 배포 검증은 수행하지 않았다.
 
 | 작업 | 완료 범위 |
 |---|---|
 | 계약과 저장 | [명령](../../packages/contracts/src/commands.ts), [생성 스키마](../../packages/contracts/src/json-schema.ts), 클라이언트와 [SQLite](../../packages/storage-sqlite/src/database.ts)를 새 요청·실행 기록으로 바꾼다. [Desktop](../../apps/desktop/src/main.ts)과 [서버](../../apps/server/src/main.ts)는 분리된 새 저장 위치에서 시작한다. |
-| 실행 | [Coordinator](../../packages/core/src/coordinator.ts)의 노드 기반 `ExecutionSpec`, `CorralDefinition`과 [GraphRunner](../../packages/core/src/runner.ts) 의존을 제거한다. 일반 대화·회의·[CLI](../../packages/cli/src/index.ts)·내장 방식이 같은 경로를 쓴다. 회의의 공개 맥락, 블라인드 격리, Pi·ACP별 권한과 관측 범위를 확인한다. |
+| 실행 | [Coordinator](../../packages/core/src/coordinator.ts)에서 [실행 명세](../../packages/core/src/execution.ts)로 작업을 시작한다. 일반 대화·회의·[CLI](../../packages/cli/src/index.ts)·내장 방식이 같은 경로를 쓴다. 회의의 공개 맥락, 블라인드 격리, Pi·ACP별 권한과 관측 범위를 확인한다. |
 | 응답 확정 | [Pi 작업자](../../packages/adapter-pi/src/sdk-worker.ts)와 ACP에서 정상 종료한 마지막 답변을 Coordinator가 불변 결과로 기록한다. 일반 답변을 내기 위해 모델이 `write_artifact`와 `submit_result`를 직접 호출할 필요가 없어야 한다. 잘리거나 취소된 답변은 완료한 결과로 게시하지 않는다. |
 | 작성과 결과 | [작성창](../../apps/studio/src/workbench/session/Composer.tsx)에서 내장 방식을 한 번 적용하고 [답변](../../apps/studio/src/workbench/RunMessage.tsx)은 주 실행의 기록으로 표시한다. [RunPage](../../apps/studio/src/pages/run/RunPage.tsx), Trace, [비교](../../apps/studio/src/pages/compare/ComparePage.tsx)와 결과 묶음은 실제 작업·위임·검사·회차 이력을 읽는다. |
 | 크루 전용 기능 | 편집기·역할 원본과 사본·자동 팀·템플릿 복제·Roles/Flow·그래프 전용 분기와 중단점·공통 및 그래프 Advisor를 관련 라우트와 함께 제거한다. 사람이 별도로 켜는 대화·회의 조언, ACP 등록, 스킬과 MCP는 유지한다. |
@@ -156,7 +159,7 @@
 
 ### 2. 검사·독립 검토·승인과 보완을 연결한다
 
-- [ ] **검사**  [등록 검사 실행](../../packages/core/src/check-runner.ts)을 역할과 모델 지정에서 분리한다. [결과 묶음](../../apps/server/src/files/run-result-bundle.ts)의 종료 근거와 연결한다. 실패 뒤 수정·통과, 검사 뒤 변경, 다른 실행의 같은 tree, 검사 취소를 대조한다.
+- [ ] **검사**  [등록 검사 실행](../../packages/core/src/coordinator.ts)을 모델 호출 없이 호스트에서 시작한다. [결과 묶음](../../apps/server/src/files/run-result-bundle.ts)의 종료 근거와 연결한다. 실패 뒤 수정·통과, 검사 뒤 변경, 다른 실행의 같은 tree, 검사 취소를 대조한다.
 - [ ] **검토와 승인**  검토자에게만 `submit_review`를 제공한다. 일반 텍스트, 잘못된 기준, 이전 회차 판정, 쓰기 시도, 승인 직전 대상 변경과 중복 승인을 시험한다. 검토 의견이 테스트 통과나 파일 반영 승인으로 표시되지 않아야 한다.
 - [ ] **요청 제어**  [목표 진행](../../packages/core/src/conversation-goal.ts)과 [모델 판정](../../apps/server/src/conversation-goals.ts)을 Coordinator의 단일 보완 결정에 연결한다. [서버](../../apps/server/src/app.ts)와 [대기열](../../apps/server/src/session-queue.ts)이 실행 종료만으로 다음 작업을 시작하지 않게 한다. 재시작 시 [중단된 작업](../specs/features/interrupted-work.md)의 상태를 확인한다.
 

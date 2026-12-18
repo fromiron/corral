@@ -1,15 +1,12 @@
-import type { AutoModelChoice } from '@corral/contracts';
+import type { ModelChoice, PlaybookSelection } from '@corral/contracts';
 import type { SessionAdvisor, WorkSession } from '@corral/core';
 import { useRouter } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../../services.tsx';
-import { autoChoiceFor } from '../../autoChoice.ts';
+import { modelChoiceFor } from '../../modelChoice.ts';
 import type { ProfileInfo } from '../../useModels.ts';
 import type { Ref } from './send.ts';
-
-// What the composer saves with the session: the auto model and reasoning, the team, whether the
-// server starts queued requests, and the conversation's advisor.
 
 export function useSessionSettings({
   session,
@@ -17,7 +14,7 @@ export function useSessionSettings({
   busy,
   setBusy,
   setError,
-  autoSaving,
+  settingsSaving,
   mounted,
   failed,
 }: {
@@ -26,71 +23,40 @@ export function useSessionSettings({
   busy: boolean;
   setBusy: (busy: boolean) => void;
   setError: (message: string | null) => void;
-  autoSaving: Ref<boolean>;
+  settingsSaving: Ref<boolean>;
   mounted: Ref<boolean>;
   failed: (message: string) => string;
 }) {
   const { repository } = useServices();
   const router = useRouter();
-  const [confirmedAuto, setConfirmedAuto] = useState<{
-    revision: number;
-    choice: AutoModelChoice;
-  } | null>(null);
-  const autoChoice = autoChoiceFor(
-    confirmedAuto && confirmedAuto.revision > session.revision
-      ? confirmedAuto.choice
-      : session.auto,
-    profiles,
-  );
+  const [confirmed, setConfirmed] = useState<WorkSession | null>(null);
+  const saved = confirmed && confirmed.revision > session.revision ? confirmed : session;
+  const choice = modelChoiceFor(saved.choice, profiles);
+  const pinned = saved.playbook ?? null;
+  const autoStart = saved.autoStart;
 
-  /** Saves the auto model and reasoning with the session. */
-  const updateAuto = async (auto: AutoModelChoice) => {
-    if (autoSaving.current || busy) return;
-    autoSaving.current = true;
+  const save = async (patch: Partial<Pick<WorkSession, 'choice' | 'playbook' | 'autoStart'>>) => {
+    if (settingsSaving.current || busy) return false;
+    settingsSaving.current = true;
     setBusy(true);
     setError(null);
     try {
       const result = await repository.updateSession(session.sessionId, {
-        auto,
-        expectedRevision: Math.max(session.revision, confirmedAuto?.revision ?? 0),
+        ...patch,
+        expectedRevision: saved.revision,
       });
-      if (!mounted.current) return;
+      if (!mounted.current) return false;
       if (!result.ok) throw new Error(result.message);
-      setConfirmedAuto({ revision: result.session.revision, choice: auto });
+      setConfirmed(result.session);
       await router.invalidate();
+      return true;
     } catch (failure) {
       if (mounted.current)
         setError(failed(failure instanceof Error ? failure.message : String(failure)));
+      return false;
     } finally {
-      autoSaving.current = false;
+      settingsSaving.current = false;
       if (mounted.current) setBusy(false);
-    }
-  };
-
-  // Whether the server starts the next queued request when the run ends: a session setting
-  // (features/composer-flow.md "대기 요청과 넘겨받기"), shown as saved once the save confirms.
-  const [confirmedAutoStart, setConfirmedAutoStart] = useState<{
-    revision: number;
-    value: boolean;
-  } | null>(null);
-  const autoStart =
-    confirmedAutoStart && confirmedAutoStart.revision > session.revision
-      ? confirmedAutoStart.value
-      : session.autoStart;
-  const updateAutoStart = async (value: boolean) => {
-    setError(null);
-    try {
-      const result = await repository.updateSession(session.sessionId, {
-        autoStart: value,
-        expectedRevision: Math.max(session.revision, confirmedAutoStart?.revision ?? 0),
-      });
-      if (!mounted.current) return;
-      if (!result.ok) throw new Error(result.message);
-      setConfirmedAutoStart({ revision: result.session.revision, value });
-      await router.invalidate();
-    } catch (failure) {
-      if (mounted.current)
-        setError(failed(failure instanceof Error ? failure.message : String(failure)));
     }
   };
 
@@ -161,7 +127,7 @@ export function useSessionSettings({
       const result = await repository
         .updateSession(session.sessionId, {
           advisor: next,
-          expectedRevision: Math.max(session.revision, confirmedAdvisor?.revision ?? 0),
+          expectedRevision: Math.max(saved.revision, confirmedAdvisor?.revision ?? 0),
         })
         .catch(() => null);
       if (!mounted.current) return;
@@ -192,10 +158,12 @@ export function useSessionSettings({
     });
 
   return {
-    autoChoice,
-    updateAuto,
+    choice,
+    updateChoice: (choice: ModelChoice) => save({ choice }),
+    pinned,
+    pin: (playbook: PlaybookSelection | null) => save({ playbook }),
     autoStart,
-    updateAutoStart,
+    updateAutoStart: (autoStart: boolean) => save({ autoStart }),
     advisor,
     advisorUnknown,
     advisorSaving,

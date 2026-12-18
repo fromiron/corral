@@ -56,11 +56,10 @@ export function ArtifactViewer({
   const review = useRunDisplay(session, (s) => s.projection?.reviews[shownId]);
   const lineage = projection ? artifactLineage(projection, shownId) : null;
   const madeFrom = lineage?.inputArtifactVersionIds;
-  const definition = useStore(session, (s) => s.definition);
-  const events = useRunDisplay(session, (s) => s.events);
+  const snapshot = useStore(session, (s) => s.snapshot);
   const criteria = useMemo(
-    () => criteriaVersions(currentProjection, definition),
-    [currentProjection, definition],
+    () => criteriaVersions(currentProjection, snapshot),
+    [currentProjection, snapshot],
   );
   const author = useRunDisplay(session, (s) =>
     artifact ? s.projection?.executions[artifact.authorExecutionId] : undefined,
@@ -68,15 +67,13 @@ export function ArtifactViewer({
 
   const knownReference = Boolean(
     projection &&
-      (definition?.input.images?.some((image) => image.imageId === shownId) ||
+      (snapshot?.input.images?.some((image) => image.imageId === shownId) ||
         projection.currentCriteriaVersionId === shownId ||
-        projection.forkedFrom?.carried.some((step) => step.artifactVersionIds.includes(shownId)) ||
         Object.values(projection.artifacts).some((value) => value.criteriaVersionId === shownId) ||
         Object.values(projection.executions).some((value) => value.criteriaVersionId === shownId) ||
         Object.values(projection.reviews).some(
           (value) => value.criteriaVersionId === shownId || value.newCriteriaVersionId === shownId,
         ) ||
-        Object.values(projection.iterations).some((value) => value.criteriaVersionId === shownId) ||
         Object.values(projection.approvals).some(
           (value) => value.criteriaVersionId === shownId || value.tool?.bodyRef === shownId,
         ) ||
@@ -149,7 +146,7 @@ export function ArtifactViewer({
         </CardContent>
       </Card>
     );
-  const label = definition?.nodes.find((n) => n.id === author?.nodeId)?.label ?? author?.nodeId;
+  const label = author?.name;
   const link = (id: string) =>
     canReadArtifactBody(currentProjection, id) ? (
       <Button key={id} variant="ghost" onClick={() => open(id)} className="font-mono">

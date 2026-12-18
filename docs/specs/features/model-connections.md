@@ -112,7 +112,7 @@ Run은 지금처럼 시작할 때 공급자, 모델, 한도, 추론 능력, 인�
 - `modelProfiles`에는 개수 한도가 없다.
 - `modelContextWindows`는 없어도 된다. 내용은 [모델 단위 컨텍스트 창](#모델-단위-컨텍스트-창)에 적는다.
 - `modelProviders[].models`는 비어 있거나 없어도 된다. 적은 항목은 가져온 목록에 더해지고, 같은 ID면 적은 값이 이긴다.
-- 연결과 모델 새로 고침은 `.corral/config.json`을 쓰지 않는다.
+- 연결과 모델 새로 고침은 `.corral-state/config.json`을 쓰지 않는다.
 
 ### 모델 단위 컨텍스트 창
 

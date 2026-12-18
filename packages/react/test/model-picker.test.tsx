@@ -1,4 +1,4 @@
-import type { AutoModelChoice } from '@corral/contracts';
+import type { ModelChoice } from '@corral/contracts';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { IntlProvider } from 'use-intl';
@@ -25,7 +25,7 @@ const profiles: ProfileInfo[] = [
 ];
 
 function show(
-  value: AutoModelChoice = { modelProfile: 'model-a', reasoning: { mode: 'fixed', level: 'high' } },
+  value: ModelChoice = { modelProfile: 'model-a', reasoning: { mode: 'fixed', level: 'high' } },
   options: { disabled?: boolean; showReasoning?: boolean } = {},
 ) {
   const onChange = vi.fn();

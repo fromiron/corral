@@ -1,5 +1,5 @@
-import type { AutoModelChoice } from '@corral/contracts';
-import type { CorralSummary, SessionIntent } from '@corral/core';
+import type { ModelChoice } from '@corral/contracts';
+import type { SessionIntent } from '@corral/core';
 
 import {
   Button,
@@ -12,47 +12,19 @@ import {
   MenuTrigger,
   ModelPicker,
   Select,
-  TermTooltip,
   Tooltip,
 } from '@corral/react/components';
-import { Archive, AtSign, FolderOpen, Plus, Users } from '@corral/react/icons';
-import { useNavigate, useRouter } from '@tanstack/react-router';
+import { Archive, AtSign, BookOpen, FolderOpen, Plus } from '@corral/react/icons';
 import type { ComponentProps } from 'react';
 import { useTranslations } from 'use-intl';
 import { stashKeyLabel } from '../../../shortcuts.ts';
 import { AutoModelMenu } from '../../AutoModelMenu.tsx';
 import { useExternalAgents } from '../../automation.ts';
-import { FOLD_CHIP, FOLD_MARK } from '../../chipFold.ts';
 import type { ConversationPermission } from '../../conversationPermission.ts';
-import { type CrewSelection, savedCrew } from '../../crewSelection.ts';
 import { GitBranchPicker } from '../../GitBranchPicker.tsx';
 import { PermissionChip } from '../../PermissionModePicker.tsx';
 import type { ProfileInfo } from '../../useModels.ts';
 import { FolderAccessNotice, type FolderState } from '../../WorkFolderNotice.tsx';
-
-/** The kit home's start suggestions: a saved team picks the team chip, never a prompt. */
-export function StartSuggestions({
-  corrals,
-  disabled,
-  onTeam,
-}: {
-  corrals: CorralSummary[];
-  disabled: boolean;
-  onTeam: (corralId: string) => void;
-}) {
-  const t = useTranslations('Sessions');
-  return (
-    <ul aria-label={t('startSuggestions')} className="mt-4 flex flex-wrap justify-center gap-2">
-      {corrals.slice(0, 4).map((corral) => (
-        <li key={corral.corralId}>
-          <Button variant="tertiary" disabled={disabled} onClick={() => onTeam(corral.corralId)}>
-            {t('startWithTeam', { team: corral.name })}
-          </Button>
-        </li>
-      ))}
-    </ul>
-  );
-}
 
 /** Puts an `@` at the caret, which opens the reference list. */
 export function insertMentionTrigger(
@@ -73,6 +45,9 @@ export function insertMentionTrigger(
 /** The "+" menu: a reference, images, text files and project materials. */
 export function AttachMenu({
   onAddReference,
+  onPlaybook,
+  onRequestTools,
+  playbookDisabled,
   serverMode,
   imagesDisabled,
   textDisabled,
@@ -84,6 +59,9 @@ export function AttachMenu({
   stashDisabled = true,
 }: {
   onAddReference: () => void;
+  onPlaybook: () => void;
+  onRequestTools?: (() => void) | undefined;
+  playbookDisabled: boolean;
   serverMode: boolean;
   imagesDisabled: boolean;
   textDisabled: boolean;
@@ -95,6 +73,8 @@ export function AttachMenu({
   stashDisabled?: boolean;
 }) {
   const tc = useTranslations('Composer');
+  const tp = useTranslations('Playbooks');
+  const tools = useTranslations('RequestTools');
   const materialMessages = useTranslations('Materials');
   return (
     <Menu>
@@ -117,6 +97,15 @@ export function AttachMenu({
         <MenuItem icon={AtSign} onClick={onAddReference}>
           {tc('addReference')}
         </MenuItem>
+        <MenuItem icon={BookOpen} disabled={playbookDisabled} onClick={onPlaybook}>
+          {tp('title')}
+          <MenuShortcut>/playbook</MenuShortcut>
+        </MenuItem>
+        {onRequestTools ? (
+          <MenuItem disabled={playbookDisabled} onClick={onRequestTools}>
+            {tools('title')}
+          </MenuItem>
+        ) : null}
         <MenuSeparator />
         {serverMode ? (
           <MenuItem disabled={imagesDisabled} onClick={onAttachImages}>
@@ -262,131 +251,6 @@ export function WorkFolderEntry({
   );
 }
 
-/** No team, the automatic team, or a saved Corral; "manage" opens the library. */
-export function TeamChoice({
-  projectId,
-  team,
-  selection,
-  corrals,
-  policyChosen,
-  disabled,
-  open,
-  onOpenChange,
-  onSelect,
-}: {
-  projectId: string;
-  team: CorralSummary | null;
-  selection: CrewSelection;
-  corrals: CorralSummary[];
-  policyChosen: boolean;
-  disabled: boolean;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onSelect: (selection: CrewSelection) => void;
-}) {
-  const tc = useTranslations('Composer');
-  const ts = useTranslations('Sessions');
-  const router = useRouter();
-  const navigate = useNavigate();
-  const folds = policyChosen && selection === 'none';
-  const missing = selection.startsWith('corral:') && !team;
-  return (
-    // A saved team's name shares the tool line's squeeze with the model chip and ends in an
-    // ellipsis: the kit Select's field wrapper (its direct child) may shrink with it. The short
-    // choices (none, automatic) keep their size.
-    <span className={team ? 'flex min-w-0 *:min-w-0' : 'flex'}>
-      <Select
-        variant="chip"
-        label={tc('teamLabel')}
-        value={selection}
-        disabled={disabled}
-        open={open}
-        onOpenChange={onOpenChange}
-        {...(folds
-          ? {
-              icon: (
-                <Users
-                  data-team-mark=""
-                  aria-hidden="true"
-                  strokeWidth={1.5}
-                  className={FOLD_MARK}
-                />
-              ),
-              className: FOLD_CHIP,
-            }
-          : {})}
-        // The choice explains Crew in its tooltip (glossary.md); its open menu speaks for itself.
-        // A saved team's whole name is the tooltip's state, beside the term (a cut name stays
-        // readable); the chip's own name stays.
-        trigger={(control) => (
-          <TermTooltip
-            term="corral"
-            closed={open}
-            {...(team ? { state: team.name } : folds ? { state: tc('teamNone') } : {})}
-          >
-            {control}
-          </TermTooltip>
-        )}
-        onValueChange={(value) => {
-          const choice = String(value);
-          if (choice === 'manage')
-            void navigate({
-              to: '/library/teams',
-              search: {
-                project: projectId,
-                returnTo: router.state.location.href,
-              },
-            });
-          else onSelect(choice as CrewSelection);
-        }}
-        options={[
-          { value: 'none', label: tc('teamNone'), hint: tc('teamNoneHint') },
-          {
-            value: 'auto',
-            label: tc('teamAuto'),
-            hint: tc('teamAutoHint'),
-          },
-          ...(missing
-            ? [{ value: selection, label: ts('selectedTeamUnavailable'), disabled: true }]
-            : []),
-          ...corrals.map((corral, index) => ({
-            value: savedCrew(corral.corralId),
-            label: corral.name,
-            hint: `r${corral.definitionRevision} · ${tc('teamCorralHint')}`,
-            separatorBefore: index === 0,
-          })),
-          { value: 'manage', label: tc('manageCorrals'), separatorBefore: true },
-        ]}
-      />
-    </span>
-  );
-}
-
-export function TeamUse({
-  value,
-  disabled,
-  onChange,
-}: {
-  value: 'roles' | 'flow';
-  disabled: boolean;
-  onChange: (value: 'roles' | 'flow') => void;
-}) {
-  const tc = useTranslations('Composer');
-  return (
-    <Select
-      variant="chip"
-      label={tc('teamUseLabel')}
-      value={value}
-      disabled={disabled}
-      onValueChange={(next) => onChange(next === 'flow' ? 'flow' : 'roles')}
-      options={[
-        { value: 'roles', label: tc('teamUseRoles'), hint: tc('teamUseRolesHint') },
-        { value: 'flow', label: tc('teamUseFlow'), hint: tc('teamUseFlowHint') },
-      ]}
-    />
-  );
-}
-
 function ExternalAgentModelMenu(props: ComponentProps<typeof AutoModelMenu>) {
   const agents = useExternalAgents().value?.agents;
   return <AutoModelMenu {...props} {...(agents ? { agents } : {})} />;
@@ -395,15 +259,14 @@ function ExternalAgentModelMenu(props: ComponentProps<typeof AutoModelMenu>) {
 /** The request's settings: the model chip and the permission mode. */
 export function RequestTools({
   intent,
-  showModel,
   browserMode,
   externalAgents,
-  autoChoice,
+  choice,
   profiles,
   busy,
   modelOpen,
   onModelOpenChange,
-  onAutoChange,
+  onChoiceChange,
   permission,
   grantCount,
   onPermissionOpen,
@@ -412,16 +275,14 @@ export function RequestTools({
   harnesses,
 }: {
   intent: SessionIntent;
-  /** The session runs auto or with a saved team. */
-  showModel: boolean;
   browserMode: boolean;
   externalAgents: boolean;
-  autoChoice: AutoModelChoice;
+  choice: ModelChoice;
   profiles: ProfileInfo[] | null;
   busy: boolean;
   modelOpen: boolean;
   onModelOpenChange: (open: boolean) => void;
-  onAutoChange: (value: AutoModelChoice) => void;
+  onChoiceChange: (value: ModelChoice) => void;
   projectId: string;
   harnesses: import('@corral/client').HarnessApi | null;
   permission: ConversationPermission;
@@ -434,17 +295,17 @@ export function RequestTools({
   const ModelMenu = externalAgents ? ExternalAgentModelMenu : AutoModelMenu;
   return (
     <>
-      {showModel && (intent === 'next' || intent === 'queue') && (profiles || browserMode) ? (
+      {(intent === 'next' || intent === 'queue') && (profiles || browserMode) ? (
         profiles ? (
           <ModelMenu
             limitShortcut
-            value={autoChoice}
+            value={choice}
             profiles={profiles}
             showReasoning={intent === 'next' || intent === 'queue'}
             disabled={busy}
             open={modelOpen}
             onOpenChange={onModelOpenChange}
-            onChange={onAutoChange}
+            onChange={onChoiceChange}
           />
         ) : (
           <ModelPicker

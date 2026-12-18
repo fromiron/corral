@@ -67,7 +67,7 @@ async function mount(criteria: string[]) {
     live: false,
     meetingHandoffs: { send, receipt: vi.fn(async () => ({ handoff: null })), list: vi.fn() },
     harnesses: { projectTools: vi.fn(async () => null) },
-    repository: { list: vi.fn(async () => []), listSessions: vi.fn(async () => []) },
+    repository: { listSessions: vi.fn(async () => []) },
   };
   host = document.createElement('div');
   document.body.append(host);
@@ -98,7 +98,7 @@ it('more than six criteria open the plan and hold Start until six are chosen', a
   expect(f.button('heading')).toBeUndefined();
   expect(f.button('start')?.disabled).toBe(true);
   const permission = host.querySelector('[data-testid="permission"]');
-  expect(host.querySelector('[data-plan-suggestable]')?.contains(permission)).toBe(false);
+  expect(host.querySelector('[data-meeting-criteria]')?.contains(permission)).toBe(false);
   for (let i = 1; i <= 6; i++)
     await act(async () =>
       host.querySelector<HTMLElement>(`[role="checkbox"][aria-label="Criterion ${i}"]`)?.click(),
@@ -106,9 +106,8 @@ it('more than six criteria open the plan and hold Start until six are chosen', a
   expect(f.button('start')?.disabled).toBe(false);
   await act(async () => f.button('start')?.click());
   expect(f.send.mock.calls[0]?.[1]).toMatchObject({
-    execution: { kind: 'auto' },
+    execution: { choice: { modelProfile: 'model-a' } },
     planOptions: {
-      pattern: 'write_review',
       selectedCriterionIds: expect.arrayContaining([expect.stringMatching(/^item_/)]),
     },
   });
@@ -117,20 +116,28 @@ it('more than six criteria open the plan and hold Start until six are chosen', a
 
 it('a short decision hands off without a plan until the person opens it', async () => {
   const f = await mount(lines(2));
-  expect(host.querySelector('[data-plan-suggestable]')).toBeNull();
+  expect(host.querySelector('[data-meeting-criteria]')).toBeNull();
   await act(async () => f.button('start')?.click());
   expect(f.send.mock.calls[0]?.[1]).not.toHaveProperty('planOptions');
-  for (const [, request] of f.send.mock.calls) expect(request.execution.kind).toBe('auto');
+  expect(f.send.mock.calls[0]?.[1].execution).toEqual({ choice: { modelProfile: 'model-a' } });
 });
 
-it('an opened plan travels with the handoff', async () => {
+it('the chosen criteria travel with the handoff', async () => {
   const f = await mount(lines(2));
   await act(async () => f.button('heading')?.click());
   expect(f.button('heading')?.getAttribute('aria-expanded')).toBe('true');
-  expect(host.querySelector('[data-plan-header] h3')?.textContent).toBe('heading');
+  expect(host.querySelector('[data-meeting-criteria] h3')?.textContent).toBe('heading');
   await act(async () =>
-    host.querySelector<HTMLElement>('[data-plan-control="finalApproval"] [role="switch"]')?.click(),
+    host.querySelector<HTMLElement>('[role="checkbox"][aria-label="Criterion 2"]')?.click(),
   );
   await act(async () => f.button('draft')?.click());
-  expect(f.send.mock.calls[0]?.[1].planOptions).toMatchObject({ finalApproval: true });
+  expect(f.send.mock.calls[0]?.[1].planOptions).toEqual({
+    selectedCriterionIds: [expect.stringMatching(/^item_/)],
+  });
+});
+
+it('requires shortening the decision before a long criterion can be sent', async () => {
+  const f = await mount(['x'.repeat(202)]);
+  expect(f.button('start')?.disabled).toBe(true);
+  expect(host.textContent).toContain('tooLong(202)');
 });

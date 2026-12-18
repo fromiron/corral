@@ -13,7 +13,7 @@ export function registerProjectRoutes(
     repository: Pick<CorralRepository, 'listProjects'>;
   },
 ) {
-  const root = join(options.root, '.corral', 'projects');
+  const root = join(options.root, '.corral-state', 'projects');
   const materials = new ProjectMaterials(root);
   const clones = new ProjectClones(root);
   app.addHook('onClose', () => clones.close());

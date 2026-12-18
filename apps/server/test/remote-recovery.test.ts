@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { createStartRecovery, HttpSseTransport, RestCorralRepository } from '@corral/client';
 import { waitForProjection } from '@corral/core';
-import { Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import { Gate, ScriptedAgentAdapter } from '@corral/testkit';
 import { expect, it } from 'vitest';
 import { createRunRecovery } from '../../../packages/react/src/run/recovery.ts';
 import { createRunSession } from '../../../packages/react/src/run/session.ts';
@@ -67,22 +67,21 @@ it('real HTTP receipt lookup and persisted SSE prefix recover lost responses wit
       return { journal, transport };
     };
     const repository = new RestCorralRepository({ baseUrl: server.url, fetch: call });
-    const saved = await repository.save({
-      definition: linearCorral(['writer']),
-      expectedDefinitionRevision: null,
-    });
-    if (!saved.ok) throw new Error(saved.message);
+    const created = await repository.createSession({ projectId: 'default', title: 'Remote' });
+    if (!created.ok) throw new Error(created.message);
     const request = {
       schemaVersion: '0.1' as const,
       commandId: 'cmd_start_remote',
-      corralId: saved.record.corralId,
-      definitionRevision: 1,
+      sessionId: created.session.sessionId,
+      choice: { modelProfile: 'model-a' },
+      brief: 'Read the request.',
       mode: 'mock' as const,
     };
     await expect(make().transport.startRun(request)).rejects.toThrow('response lost');
     const second = make();
     const recovered = await second.transport.startRun(request);
     expect(recovered.runId).toBeTruthy();
+    expect(recovered.requestId).toBeTruthy();
     expect(writes).toHaveLength(1);
     expect(await second.transport.listRuns()).toHaveLength(1);
     const runId = recovered.runId as string;
@@ -116,9 +115,9 @@ it('real HTTP receipt lookup and persisted SSE prefix recover lost responses wit
   }
 }, 30000);
 
-it('Editor start after remount recovers a completed lost start without creating another Run', async () => {
-  const workspace = mkdtempSync(join(tmpdir(), 'corral-remote-editor-'));
-  const token = 'remote-editor-test-bootstrap';
+it('Request start after remount recovers a completed lost start without creating another Run', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'corral-remote-request-'));
+  const token = 'remote-request-test-bootstrap';
   const server = await startCorralServer({
     workspace,
     port: 0,
@@ -144,7 +143,7 @@ it('Editor start after remount recovers a completed lost start without creating 
         startPosts++;
         if (startPosts === 1) {
           await result.text();
-          throw new TypeError('Editor start response lost');
+          throw new TypeError('Request start response lost');
         }
       }
       return result;
@@ -159,23 +158,23 @@ it('Editor start after remount recovers a completed lost start without creating 
       new HttpSseTransport(
         { baseUrl: server.url, fetch: call },
         {
-          commands: createRunRecovery(storage, 'host_editor'),
-          starts: createStartRecovery(storage, 'host_editor'),
+          commands: createRunRecovery(storage, 'host_request'),
+          starts: createStartRecovery(storage, 'host_request'),
         },
       );
     const repository = new RestCorralRepository({ baseUrl: server.url, fetch: call });
-    const definition = linearCorral(['writer']);
-    const saved = await repository.save({
-      definition,
-      expectedDefinitionRevision: null,
-    });
-    if (!saved.ok) throw new Error(saved.message);
-    const revision = { corralId: saved.record.corralId, definitionRevision: 1 };
-    // Exactly EditorPage's construction: no composer ID memory or additional store journal.
-    const original = createRunSession(transport(), () => 'cmd_editor_original');
+    const created = await repository.createSession({ projectId: 'default', title: 'Replay' });
+    if (!created.ok) throw new Error(created.message);
+    const request = {
+      sessionId: created.session.sessionId,
+      choice: { modelProfile: 'model-a' },
+      brief: 'Send once.',
+      mode: 'mock' as const,
+    };
+    const original = createRunSession(transport(), () => 'cmd_request_original');
     views.push(original);
-    await original.getState().start(definition, revision, 'mock');
-    expect(original.getState().streamError).toContain('Editor start response lost');
+    await original.getState().start(request);
+    expect(original.getState().streamError).toContain('Request start response lost');
     original.getState().dispose();
     const restoredTransport = transport();
     const firstRun = (await restoredTransport.listRuns())[0];
@@ -185,16 +184,16 @@ it('Editor start after remount recovers a completed lost start without creating 
       firstRun.runId,
       (state) => state.status === 'succeeded',
     );
-    const remounted = createRunSession(restoredTransport, () => 'cmd_editor_remounted');
+    const remounted = createRunSession(restoredTransport, () => 'cmd_request_remounted');
     views.push(remounted);
-    await remounted.getState().start(definition, revision, 'mock');
+    await remounted.getState().start(request);
     expect(remounted.getState().runId).toBe(firstRun.runId);
     expect(startPosts).toBe(1);
     expect(await restoredTransport.listRuns()).toHaveLength(1);
   } finally {
     for (const view of views) view.getState().dispose();
     await server.close();
-    assert(relative(resolve(tmpdir()), resolve(workspace)).startsWith('corral-remote-editor-'));
+    assert(relative(resolve(tmpdir()), resolve(workspace)).startsWith('corral-remote-request-'));
     rmSync(workspace, { recursive: true, force: true });
   }
 }, 30000);

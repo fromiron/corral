@@ -23,11 +23,11 @@ import {
 import { Link, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { createDemoExamples } from '../../demo/examples.ts';
 import { desktop } from '../../desktop.tsx';
 import { projectName, projectOfRun, projectsChanged, useCurrentProject } from '../../projects.ts';
 import { projectsRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
-import { createDemoExamples, useTemplateText } from '../../templates.ts';
 import { ABOVE_CHOSEN_TABLE_ROW, CHOSEN_TABLE_ROW } from '../../workbench/chosenRow.ts';
 import { useFolderRefusal } from '../../workbench/folderRefusal.ts';
 import { type GitCloneDraft, GitCloneFolder } from '../../workbench/GitCloneFolder.tsx';
@@ -41,12 +41,10 @@ const NO_CLONE: GitCloneDraft = { source: '', destination: '' };
  */
 export function ProjectsPage() {
   const t = useTranslations('Projects');
-  const templates = useTemplateText();
-  const tw = useTranslations('Workspace');
   const shell = useTranslations('Shell');
   // The studio's one relative time: "Just now" under a minute, as every other list says.
   const ago = useSessionAge();
-  const { projects, corrals, runs } = projectsRoute.useLoaderData();
+  const { projects, runs } = projectsRoute.useLoaderData();
   const { repository, workspaces, mode } = useServices();
   const router = useRouter();
   const navigate = useNavigate();
@@ -144,7 +142,6 @@ export function ProjectsPage() {
         t('exampleSession5'),
         t('exampleSession6'),
       ],
-      templates,
     });
     projectsChanged();
     if (first) await navigate({ to: '/projects/$projectId', params: { projectId: first } });
@@ -194,10 +191,7 @@ export function ProjectsPage() {
             <TableBody>
               {shown.map((project, index) => {
                 const label = projectName(project, t('defaultName'));
-                const corralCount = corrals.filter((c) => c.projectId === project.projectId).length;
-                const runCount = runs.filter(
-                  (r) => projectOfRun(r, corrals) === project.projectId,
-                ).length;
+                const runCount = runs.filter((r) => projectOfRun(r) === project.projectId).length;
                 const chosen = index === chosenIndex;
                 return (
                   <TableRow
@@ -234,12 +228,7 @@ export function ProjectsPage() {
                       ) : null}
                     </TableCell>
                     <TableCell className="max-md:hidden">
-                      {[
-                        corralCount ? t('corralCount', { count: corralCount }) : null,
-                        runCount ? t('runCount', { count: runCount }) : null,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
+                      {t('runCount', { count: runCount })}
                     </TableCell>
                     <TableCell className="whitespace-nowrap">{ago(project.updatedAt)}</TableCell>
                     {/* Without the cell's own padding the archive button fits the height a text

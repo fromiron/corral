@@ -1,4 +1,4 @@
-import type { CorralDefinition, CriteriaMatrixBlock } from '@corral/contracts';
+import type { CriteriaMatrixBlock } from '@corral/contracts';
 import type { DirectiveView, RuntimeTransport } from '@corral/core';
 import { Button, Tooltip } from '@corral/react/components';
 import { BookPlus, FlaskConical } from '@corral/react/icons';
@@ -10,7 +10,7 @@ import { criterionId, reviewFor, stepOf } from './harnessProposal.ts';
 import { useRegressionEval } from './RegressionEvalDialog.tsx';
 import { runIdentity, summary } from './runIdentity.ts';
 
-type Transport = Pick<RuntimeTransport, 'getSnapshot' | 'getRunDefinition' | 'listRuns'>;
+type Transport = Pick<RuntimeTransport, 'getSnapshot' | 'getRunSnapshot' | 'listRuns'>;
 type CriterionRow = CriteriaMatrixBlock['rows'][number];
 
 export function useHarnessActionsShown() {
@@ -25,12 +25,12 @@ async function runNumber(transport: Transport, runId: string) {
 }
 
 async function readRun(transport: Transport, runId: string) {
-  const [{ projection }, definition, number] = await Promise.all([
+  const [{ projection }, snapshot, number] = await Promise.all([
     transport.getSnapshot(runId),
-    transport.getRunDefinition(runId).catch(() => null),
+    transport.getRunSnapshot(runId).catch(() => null),
     runNumber(transport, runId),
   ]);
-  return { projection, definition, number };
+  return { projection, snapshot, number };
 }
 
 function IconAction({
@@ -71,7 +71,7 @@ export function InstructionHarnessActions({
   if (!shown || directive.origin !== 'user' || directive.status !== 'delivered') return null;
   const read = async () => {
     const run = await readRun(transport, runId);
-    return { ...run, step: stepOf(run.projection, run.definition, directive.targetExecutionId) };
+    return { ...run, step: stepOf(run.projection, run.snapshot, directive.targetExecutionId) };
   };
   return (
     <>
@@ -80,15 +80,14 @@ export function InstructionHarnessActions({
         icon={<BookPlus />}
         onClick={() =>
           proposal.begin(async () => {
-            const { step, definition, number } = await read();
+            const { step, number } = await read();
             return {
               sessionId,
               source: { kind: 'intervention', runId, directiveId: directive.directiveId },
               runNumber: number,
-              roleName: step.roleName,
+              agentName: step.stepName,
               verbatim: true,
-              role: step.role,
-              team: definition?.sourceTeam ?? null,
+              skills: step.skills,
             };
           })
         }
@@ -131,7 +130,7 @@ async function readFinding(transport: Transport, row: CriterionRow, unread: stri
       runId: finding.runId,
       review,
       criterion,
-      step: stepOf(run.projection, run.definition, author),
+      step: stepOf(run.projection, run.snapshot, author),
     };
   }
   throw new Error(unread);
@@ -169,10 +168,9 @@ export function CriterionHarnessActions({
                 criterionId: found.criterion,
               },
               runNumber: found.number,
-              roleName: found.step.roleName,
+              agentName: found.step.stepName,
               verbatim: false,
-              role: found.step.role,
-              team: found.definition?.sourceTeam ?? null,
+              skills: found.step.skills,
             };
           })
         }
@@ -199,48 +197,5 @@ export function CriterionHarnessActions({
       {proposal.dialog}
       {regression.dialog}
     </span>
-  );
-}
-
-export function DefinitionProposals({
-  sessionId,
-  runId,
-  roles,
-  definition,
-}: {
-  sessionId: string;
-  runId: string;
-  roles: readonly { id: string; name: string }[];
-  definition: CorralDefinition | null;
-}) {
-  const t = useTranslations('Proposals');
-  const { transport } = useServices();
-  const shown = useHarnessActionsShown();
-  const proposal = useHarnessProposal();
-  if (!shown || roles.length === 0) return null;
-  return (
-    <div data-definition-proposals className="flex flex-wrap items-center gap-2">
-      {roles.map((role) => (
-        <Button
-          key={role.id}
-          variant="tertiary"
-          onClick={() =>
-            proposal.begin(async () => ({
-              sessionId,
-              source: { kind: 'fork', runId, roleId: role.id },
-              runNumber: await runNumber(transport, runId),
-              roleName: role.name,
-              verbatim: false,
-              role: definition?.roles.find((item) => item.id === role.id) ?? null,
-              team: definition?.sourceTeam ?? null,
-            }))
-          }
-        >
-          <BookPlus aria-hidden="true" />
-          {t('proposeFrom.definition', { role: role.name })}
-        </Button>
-      ))}
-      {proposal.dialog}
-    </div>
   );
 }

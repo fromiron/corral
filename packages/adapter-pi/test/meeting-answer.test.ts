@@ -1,10 +1,5 @@
 import type { MeetingConfig, RunEvent } from '@corral/contracts';
-import {
-  meetingAnswerDefinition,
-  type RunProjection,
-  ToolRefusal,
-  waitForProjection,
-} from '@corral/core';
+import { meetingAnswer, type RunProjection, ToolRefusal, waitForProjection } from '@corral/core';
 import { Gate } from '@corral/testkit';
 import { fauxAssistantMessage, fauxToolCall, getCurrentTools } from '@earendil-works/pi-ai';
 import { expect, it } from 'vitest';
@@ -37,12 +32,15 @@ async function start(
     schemaVersion: '0.1',
     commandId: 'meeting_round_architect',
     sessionId: 'session_meeting',
-    definition: meetingAnswerDefinition(
+    ...meetingAnswer(
       config,
       participantId,
-      'round',
       'Give a short opinion.',
       repositoryReads,
+      [],
+      false,
+      undefined,
+      'live',
     ),
     mode: 'live',
     ...(meeting
@@ -148,12 +146,15 @@ it('does not accept a forced publication call or the plain text following it', a
   expect(credentialCalls).toHaveLength(2);
 });
 
-it('does not infer meeting authority from an ordinary work definition', async () => {
+it('keeps ordinary replies separate from meeting history even with participant guidance', async () => {
   const { transport } = liveRuntime([fauxAssistantMessage('This is only a work response.')]);
-  const final = await waitForProjection(transport, await start(transport, false), terminal);
-  expect(final.status).toBe('failed');
-  expect(final.output).toBeNull();
-  expect(Object.values(final.toolCalls)).toHaveLength(0);
+  const runId = await start(transport, false);
+  const final = await waitForProjection(transport, runId, terminal);
+  expect(final.status).toBe('succeeded');
+  expect(await transport.getMeetingAnswer(runId)).toBeNull();
+  expect(await transport.getArtifactText(runId, answerId(final))).toBe(
+    'This is only a work response.',
+  );
 });
 
 it('a stopped meeting answer cannot submit late plain text', async () => {
@@ -281,7 +282,7 @@ it.each([
 it('denies repository tools on an untrusted meeting', async () => {
   const { transport } = liveRuntime([]);
   await expect(start(transport, true, true)).rejects.toThrow('CAPABILITY_DENIED');
-  expect(
-    meetingAnswerDefinition(config, 'architect', 'r', 'Discuss', true).roles[0]?.allowedWorkTools,
-  ).not.toContain('search');
+  expect(meetingAnswer(config, 'architect', 'Discuss', true).main.allowedWorkTools).not.toContain(
+    'search',
+  );
 });

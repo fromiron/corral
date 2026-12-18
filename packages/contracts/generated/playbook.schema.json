@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "number",
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "instructions": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 20000
+    },
+    "skills": {
+      "maxItems": 64,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "resourceHash": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "entry": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "^(?!\\/)(?![A-Za-z]:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\/\\/)[^\\\\\\p{Cc}]+$"
+          }
+        },
+        "required": [
+          "resourceHash",
+          "entry"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "checkIds": {
+      "maxItems": 64,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+      }
+    },
+    "independentReview": {
+      "type": "boolean"
+    },
+    "userApproval": {
+      "type": "boolean"
+    },
+    "maxContinuations": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 20
+    },
+    "parallelInvestigation": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "version",
+    "id",
+    "name",
+    "instructions",
+    "skills",
+    "checkIds",
+    "independentReview",
+    "userApproval",
+    "parallelInvestigation"
+  ],
+  "additionalProperties": false,
+  "$id": "urn:corral:playbook:1",
+  "title": "PlaybookContent"
+}

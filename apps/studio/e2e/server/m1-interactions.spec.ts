@@ -11,8 +11,8 @@ import type {
 } from '@corral/contracts';
 import { ToolRefusal } from '@corral/core';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
-import { collaborationCorral } from '@corral/testkit';
 import type { Page } from '@playwright/test';
+import { investigation } from '../playbook.ts';
 import { activityBar, newConversation, openTextSearch, requestBox } from '../workbench.ts';
 import { expect, loadTools, test } from './harness.ts';
 
@@ -80,12 +80,14 @@ test('linked delegation restores the parent and points to the one answer card wi
     if (index === 7) searchedMessageId = result.session.entries.at(-1)?.entryId;
   }
   if (!messageId || !searchedMessageId) throw new Error('fixture messages were not recorded');
-  const { runId } = corral.server.coordinator.startRun({
+  const { runId } = await api<{ runId: string }>(page, '/runs', 'POST', {
     schemaVersion: '0.1',
     commandId: 'delegation_round_trip',
     sessionId,
     mode: 'mock',
-    definition: collaborationCorral(),
+    choice: { modelProfile: 'model-a' },
+    brief: 'Record the delegated work.',
+    playbook: investigation,
   });
   if (!runId) throw new Error('fixture run did not start');
   await api(page, `/sessions/${sessionId}/entries`, 'POST', {
@@ -394,7 +396,7 @@ test('the composer starts the same draft on two models and opens the existing co
   await expect(page.getByRole('heading', { name: 'Compare runs', exact: true })).toBeVisible();
   await expect(page.getByRole('main').getByText(prompt, { exact: true })).toHaveCount(1);
   const models = runIds.map(
-    (id) => corral.server.coordinator.getRunSnapshot(id)?.definition.roles[0]?.modelProfile,
+    (id) => corral.server.coordinator.getRunSnapshot(id)?.main.modelProfile,
   );
   expect(new Set(models)).toEqual(new Set(['model-a', 'model-b']));
 });
@@ -610,7 +612,7 @@ test('a saved comparison keeps the refused attempt and routes project actions by
     {
       commandId: 'inventory_comparison',
       prompt: 'Review the inventory changes.',
-      modelProfiles: ['model-a', 'model-a', 'model-b'],
+      choices: ['model-a', 'model-a', 'model-b'].map((modelProfile) => ({ modelProfile })),
       mode: 'mock',
     },
   );
@@ -657,12 +659,14 @@ test('a saved comparison keeps the refused attempt and routes project actions by
   expect(session.projectId).toBe(a);
 
   const otherSession = await createSession(b, 'A different review');
-  const other = corral.server.coordinator.startRun({
+  const other = await api<{ runId: string }>(page, '/runs', 'POST', {
     schemaVersion: '0.1',
     commandId: 'other_project',
     sessionId: otherSession,
     mode: 'mock',
-    definition: collaborationCorral(),
+    choice: { modelProfile: 'model-a' },
+    brief: 'Record the delegated work.',
+    playbook: investigation,
   });
   if (!other.runId) throw new Error('The other project run did not start');
   await corral.open(`/compare?runs=${ids[0]},${other.runId}`);
@@ -710,10 +714,11 @@ test('reloading after a lost compare response recovers both original starts', as
   expect(listed()).toEqual(original.toSorted());
   expect(requests).toHaveLength(1);
   const originalRequest = requests[0];
-  if (!originalRequest || !('modelProfiles' in originalRequest))
-    throw new Error('A Pi-only comparison must keep the existing modelProfiles request');
+  if (!originalRequest) throw new Error('The comparison request was missing.');
   expect(originalRequest.prompt).toBe(prompt);
-  expect(new Set(originalRequest.modelProfiles)).toEqual(new Set(['model-a', 'model-b']));
+  expect(new Set(originalRequest.choices.map((c) => c.modelProfile))).toEqual(
+    new Set(['model-a', 'model-b']),
+  );
 
   await page.reload();
   await expect(requestBox(page)).toHaveValue(prompt);
@@ -734,7 +739,7 @@ test('attachments survive settings; the owned plan and question lead to one comp
     if (!run) throw new Error('missing fixture run');
     return { runId: run.runId, ...corral.server.coordinator.getSnapshot(run.runId) };
   };
-  // the session's conversation lead plans, asks, then replies; no auto choice is sent.
+  // The session plans, asks, then replies.
   corral.fake?.setResponses([
     loadTools('update_plan', 'ask_user'),
     (context) => {

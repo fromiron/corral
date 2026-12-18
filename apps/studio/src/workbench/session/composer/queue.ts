@@ -1,10 +1,11 @@
-import type { AutoModelChoice } from '@corral/contracts';
+import type { ModelChoice, PlaybookSelection } from '@corral/contracts';
 import type { RunSummary, SessionEntry } from '@corral/core';
 import { entryStartReferences, queuedSessionCommandId } from '@corral/core';
 import { useEffect, useRef } from 'react';
 import type { StudioServices } from '../../../services.tsx';
-import { autoCommandSeed } from '../../autoChoice.ts';
+import { requestCommandSeed } from '../../modelChoice.ts';
 import { RESEND_REQUEST } from '../../RefusalHelp.tsx';
+import { requestTools, type ToolSettings } from '../../sessionDraft.ts';
 import {
   clearPending,
   commandFor,
@@ -18,25 +19,22 @@ import {
 // Starting a waiting request by the person, now or again after a run that did not finish. The
 // server starts queued requests when the session's run ends; this page does not.
 
-/** The same queued item under the same model and team keeps one command. */
+/** The same queued item under the same model and playbook keeps one command. */
 export const entryCommandKey = (
   entry: SessionEntry,
   resend: boolean,
-  choice: AutoModelChoice,
-  teamKey: string,
+  choice: ModelChoice,
+  playbook?: PlaybookSelection,
+  tools?: ToolSettings,
 ) =>
-  `${resend ? 'resend' : 'queue'}\u0000${entry.entryId}\u0000${autoCommandSeed(entry.text, entryStartReferences(entry), choice, teamKey)}\u0000${entry.permissionMode ?? ''}`;
+  `${resend ? 'resend' : 'queue'}\u0000${entry.entryId}\u0000${requestCommandSeed(entry.text, entryStartReferences(entry), !resend && entry.start ? entry.start.choice : choice, !resend && entry.start ? entry.start.playbook : playbook, !resend && entry.start ? requestTools(entry.start) : tools)}\u0000${entry.permissionMode ?? ''}`;
 
 export interface QueueDeps extends StartDeps {
-  services: Pick<StudioServices, 'mode' | 'live' | 'startAuto' | 'repository'>;
-  messages: { selectedTeamMissing: string; failed: (message: string) => string; settingUp: string };
-  /** The team chip's value: a saved Corral, or the team mode. */
-  teamKey: string;
+  services: Pick<StudioServices, 'mode' | 'live' | 'transport' | 'repository'>;
+  messages: { failed: (message: string) => string; settingUp: string };
   busy: boolean;
   active: boolean;
-  autoSaving: Ref<boolean>;
-  /** A saved request cannot start now (models, team or live runtime). */
-  savedRequestUnavailable: boolean;
+  settingsSaving: Ref<boolean>;
   setBusy: (busy: boolean) => void;
   setError: (message: string | null) => void;
   invalidate: () => Promise<void>;
@@ -45,14 +43,7 @@ export interface QueueDeps extends StartDeps {
 
 export async function startQueued(deps: QueueDeps, entry: SessionEntry, resend = false) {
   const { services, session } = deps;
-  if (
-    deps.busy ||
-    deps.autoRequest.current ||
-    deps.autoSaving.current ||
-    deps.active ||
-    deps.savedRequestUnavailable
-  )
-    return;
+  if (deps.busy || deps.pendingStart.current || deps.settingsSaving.current || deps.active) return;
   deps.setBusy(true);
   // The server starts a saved request with this same list (apps/server/src/session-queue.ts).
   const queuedReferences = entryStartReferences(entry);
@@ -72,14 +63,13 @@ export async function startQueued(deps: QueueDeps, entry: SessionEntry, resend =
     }
     const commandId = commandFor(
       deps.commands,
-      entryCommandKey(entry, resend, deps.choice, deps.teamKey),
+      entryCommandKey(entry, resend, deps.choice, deps.playbook, deps.tools),
       resend ? undefined : queuedSessionCommandId(session.sessionId, entry),
     );
     const {
       runId,
       detail,
       error: commandError,
-      auto,
       cancelError,
       request,
     } = await startNext(
@@ -105,7 +95,6 @@ export async function startQueued(deps: QueueDeps, entry: SessionEntry, resend =
       runId,
       detail,
       refusal: commandError ?? null,
-      ...(auto ? { auto } : {}),
     };
     const saved = resend
       ? await services.repository.addSessionEntry(session.sessionId, {
@@ -154,7 +143,7 @@ export interface ResendDeps {
   runs: RunSummary[];
   active: boolean;
   busy: boolean;
-  autoRequest: Ref<unknown>;
+  pendingStart: Ref<unknown>;
   pending: Ref<{ key: string } | null>;
   state: Ref<ResendState>;
   /** The command key this entry would resend under. */
@@ -171,7 +160,7 @@ export async function resendQueued(deps: ResendDeps, entryId: string) {
     !entry?.runId ||
     deps.active ||
     deps.busy ||
-    deps.autoRequest.current ||
+    deps.pendingStart.current ||
     deps.state.current.pending
   )
     return;
@@ -198,7 +187,7 @@ export async function resendQueued(deps: ResendDeps, entryId: string) {
     if (
       deps.state.current.sessionId !== deps.sessionId ||
       deps.state.current.active ||
-      deps.autoRequest.current
+      deps.pendingStart.current
     )
       return;
     if (deps.pending.current && deps.pending.current.key !== deps.commandKey(message)) {
@@ -224,7 +213,7 @@ export function useQueuedRequests({
   onEdit,
 }: {
   deps: QueueDeps & {
-    services: Pick<StudioServices, 'mode' | 'live' | 'startAuto' | 'repository' | 'transport'>;
+    services: Pick<StudioServices, 'mode' | 'live' | 'repository' | 'transport'>;
   };
   runs: RunSummary[];
   pending: Ref<{ key: string } | null>;
@@ -244,10 +233,10 @@ export function useQueuedRequests({
         runs,
         active: deps.active,
         busy: deps.busy,
-        autoRequest: deps.autoRequest,
+        pendingStart: deps.pendingStart,
         pending,
         state: resend.state,
-        commandKey: (entry) => entryCommandKey(entry, true, deps.choice, deps.teamKey),
+        commandKey: (entry) => entryCommandKey(entry, true, deps.choice, deps.playbook, deps.tools),
         resolvePendingMessage,
         setError: deps.setError,
         start: (entry) => start(entry, true),

@@ -331,7 +331,6 @@ const everyCommand: RunCommand[] = [
   command('answer_user', 10),
   command('answer_extension_ui', 11),
   command('patch', 12),
-  command('set_breakpoints', 13, { payload: { nodeIds: [] } }),
   command('submit_advice', 14),
 ];
 
@@ -456,7 +455,6 @@ const names: Record<string, string> = {
   cmd_10: 'Command · Answer',
   cmd_11: 'Command · Extension answer',
   cmd_12: 'Command · Settings change',
-  cmd_13: 'Command · Pause before steps',
   cmd_14: 'Command · Advice',
 };
 
@@ -508,7 +506,13 @@ describe('a command’s name', () => {
   it('names a refused cancel of one execution by its role and task, once, in the run’s head, never as the run’s stop; an accepted or applied one leaves no receipt', () => {
     const projection = { ...emptyProjection('run_receipts'), status: 'running' as const };
     projection.executions = {
-      exec_1: { executionId: 'exec_1', nodeId: 'helper', taskId: 'task_1', status: 'active' },
+      exec_1: {
+        executionId: 'exec_1',
+        purpose: 'inspect',
+        name: 'Helper',
+        taskId: 'task_1',
+        status: 'active',
+      },
     } as never;
     projection.tasks = { task_1: { taskId: 'task_1', label: 'Sources for part 1' } } as never;
     const refused = {
@@ -519,7 +523,6 @@ describe('a command’s name', () => {
     const session = sessionStore({
       runId: 'run_receipts',
       projection,
-      definition: { nodes: [{ id: 'helper', label: 'Helper' }] } as never,
       receipts: {
         cmd_refused: {
           ...receipt('cmd_refused', 'rejected', refused),

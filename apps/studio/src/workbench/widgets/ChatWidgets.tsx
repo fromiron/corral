@@ -167,7 +167,7 @@ export function ContextDetail({
           </span>
         </div>
         <p className="mt-1.5 break-words text-caption text-muted-foreground">
-          {[model.lastRun ? t('lastRun') : t('rail'), context.roleLabel, context.modelLabel]
+          {[model.lastRun ? t('lastRun') : t('rail'), context.agentLabel, context.modelLabel]
             .filter(Boolean)
             .join(' · ')}
         </p>
@@ -478,11 +478,9 @@ export function AgentsDetail({ model }: { model: ChatWidgetModel }) {
                 className="h-auto w-full justify-between gap-2 py-2"
                 onClick={() => model.plan.choose(choice.key)}
               >
-                <span className="truncate">
-                  {choice.key === 'team' ? t('teamPlan') : choice.label}
-                </span>
+                <span className="truncate">{choice.label}</span>
                 <span className="text-caption text-muted-foreground">
-                  {choice.lastTeam ? t('teamLast') : choice.status ? ts(choice.status) : ''}
+                  {choice.status ? ts(choice.status) : ''}
                 </span>
               </Button>
             </li>
@@ -777,9 +775,6 @@ export function ComposerPlan({
           {t(status.state === 'stale-attempt' ? 'planOldAttempt' : 'planStale')}
         </p>
       ) : null}
-      {selection?.lastTeam ? (
-        <p className="mb-2 text-caption text-muted-foreground">{t('teamLast')}</p>
-      ) : null}
       {model.plan.runStatus &&
       STOPPED_SHORT.has(statusPresence(model.plan.runStatus)?.kind ?? 'working') ? (
         <p className="mb-2 text-caption text-warning">
@@ -851,8 +846,8 @@ export function ComposerPlan({
         { value: 'auto', label: t('follow') },
         ...model.plan.choices.map((choice) => ({
           value: choice.key,
-          label: choice.key === 'team' ? t('teamPlan') : choice.label,
-          hint: choice.lastTeam ? t('teamLast') : choice.status ? ts(choice.status) : undefined,
+          label: choice.label,
+          hint: choice.status ? ts(choice.status) : undefined,
         })),
       ]}
     />
@@ -919,12 +914,8 @@ export function ComposerPlan({
               { value: 'auto', label: t('follow') },
               ...model.plan.choices.map((choice) => ({
                 value: choice.key,
-                label: choice.key === 'team' ? t('teamPlan') : choice.label,
-                hint: choice.lastTeam
-                  ? t('teamLast')
-                  : choice.status
-                    ? ts(choice.status)
-                    : undefined,
+                label: choice.label,
+                hint: choice.status ? ts(choice.status) : undefined,
               })),
             ]}
           />
@@ -947,9 +938,7 @@ export function ComposerPlan({
             />
             <span style={{ fontVariationSettings: fontWeights.semibold }}>{t('planHeading')}</span>
             {selection && model.plan.multiple ? (
-              <span className="min-w-0 truncate text-muted-foreground">
-                {selection.key === 'team' ? t('teamPlan') : selection.label}
-              </span>
+              <span className="min-w-0 truncate text-muted-foreground">{selection.label}</span>
             ) : null}
             <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">
               {planCount(status, t)}

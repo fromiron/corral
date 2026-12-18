@@ -5,12 +5,14 @@ import {
   TextAttachment,
   TextAttachments,
 } from './attachments.ts';
-import { AutoModelChoice, AutoRoute } from './auto-team.ts';
-import { CorralDefinition, RunInput } from './definition.ts';
-import { ContentHash, ExtensionUiValue, HarnessOverrides, PermissionMode } from './harness.ts';
+import { ConversationGoalInput } from './conversation-goal.ts';
+import { AdvisorReview, AgentConfig, ExecutionPurpose, RunInput, RunLimits } from './definition.ts';
+import { ContentHash, ExtensionUiValue, HarnessBindingRef, PermissionMode } from './harness.ts';
 import { Identifier, SchemaVersion } from './ids.ts';
 import { MeetingRunOrigin } from './meeting.ts';
-import { ReasoningPolicy, RoleRunOverrides } from './reasoning.ts';
+import { ModelChoice } from './model-choice.ts';
+import { PlaybookSelection, PlaybookSnapshot, SkillRef } from './playbook.ts';
+import { ReasoningPolicy } from './reasoning.ts';
 import { ConversationSource, SESSION_TITLE_MAX } from './session-continuity.ts';
 import { UserAnswers } from './user-input.ts';
 
@@ -102,27 +104,20 @@ export const CancelCommand = z.strictObject({
 });
 export type CancelCommand = z.infer<typeof CancelCommand>;
 
-// A future-node patch must change something; only model profile and prompt are patchable
-// (RNS-009: no structure, permission or tool changes during a run).
-const nodeFuture = {
-  kind: z.literal('node_future'),
-  nodeId: Identifier,
+const future = {
+  kind: z.literal('execution_future'),
+  purpose: ExecutionPurpose.exclude(['check']),
   reasoning: ReasoningPolicy.optional(),
 };
 export const PatchPayload = z.union([
   z.strictObject({
-    ...nodeFuture,
+    ...future,
     modelProfile: Identifier.optional(),
     prompt: z.string().min(1).optional(),
     reasoning: ReasoningPolicy,
   }),
-  z.strictObject({ ...nodeFuture, modelProfile: Identifier, prompt: z.string().min(1).optional() }),
-  z.strictObject({ ...nodeFuture, modelProfile: Identifier.optional(), prompt: z.string().min(1) }),
-  z.strictObject({
-    kind: z.literal('loop_limit'),
-    nodeId: Identifier,
-    maxIterations: z.int().min(1),
-  }),
+  z.strictObject({ ...future, modelProfile: Identifier, prompt: z.string().min(1).optional() }),
+  z.strictObject({ ...future, modelProfile: Identifier.optional(), prompt: z.string().min(1) }),
   z.strictObject({
     kind: z.literal('run_limits'),
     changes: z.strictObject({
@@ -152,8 +147,6 @@ export const ResolveApprovalCommand = z.strictObject({
     approvalId: Identifier,
     decision: z.enum(['approve', 'reject']),
     subjectVersionId: Identifier,
-    /** Required when approving a `route` approval, and only then. */
-    routeId: Identifier.optional(),
     scope: z.enum(['once', 'conversation']).optional(),
   }),
 });
@@ -191,18 +184,6 @@ export const CompactContextCommand = z.strictObject({
 });
 export type CompactContextCommand = z.infer<typeof CompactContextCommand>;
 
-/** The step breakpoints of a run: scheduled Agents and Decisions that wait before they start. */
-export const Breakpoints = z.array(Identifier).max(200);
-export type Breakpoints = z.infer<typeof Breakpoints>;
-
-/** Replace the run's breakpoints; the change applies from the next step that starts. */
-export const SetBreakpointsCommand = z.strictObject({
-  ...optionalRevision,
-  type: z.literal('set_breakpoints'),
-  payload: z.strictObject({ nodeIds: Breakpoints }),
-});
-export type SetBreakpointsCommand = z.infer<typeof SetBreakpointsCommand>;
-
 export const RunCommand = z.discriminatedUnion('type', [
   CompactContextCommand,
   AnswerExtensionUiCommand,
@@ -215,12 +196,10 @@ export const RunCommand = z.discriminatedUnion('type', [
   CancelCommand,
   PatchCommand,
   ResolveApprovalCommand,
-  SetBreakpointsCommand,
 ]);
 export type RunCommand = z.infer<typeof RunCommand>;
 export type RunCommandType = RunCommand['type'];
 
-/** POST /runs: start a run from a validated definition snapshot. */
 /**
  * Start from a version of an earlier Run: its text is copied into the new brief. The
  * new Run never refers to the old Run's versions.
@@ -228,21 +207,11 @@ export type RunCommandType = RunCommand['type'];
 export const StartFrom = z.strictObject({ runId: Identifier, artifactVersionId: Identifier });
 export type StartFrom = z.infer<typeof StartFrom>;
 
-/**
- * Start a new Run at a top-level step of a finished Run of the same session. Earlier steps do not
- * run again: the results the remaining steps read are copied from that Run.
- */
-export const ForkFrom = z.strictObject({ runId: Identifier, nodeId: Identifier });
-export type ForkFrom = z.infer<typeof ForkFrom>;
-
-export const ForkRequest = z.union([
-  ForkFrom,
-  ForkFrom.extend({
-    files: z.literal('step_start'),
-    round: z.int().positive().optional(),
-    title: z.string().trim().min(1).max(SESSION_TITLE_MAX),
-  }),
-]);
+export const ForkRequest = z.strictObject({
+  requestId: Identifier,
+  files: z.enum(['current', 'request_start']),
+  title: z.string().trim().min(1).max(SESSION_TITLE_MAX),
+});
 export type ForkRequest = z.infer<typeof ForkRequest>;
 
 /** A path inside the work folder: relative, no `..`, no drive or leading slash. */
@@ -260,7 +229,7 @@ const ReferencePath = z
 
 /**
  * what a person pointed at with `@`. A reference never grants a tool or a path; the run
- * reads files only through the tools its roles already have. A result is copied at this version.
+ * reads files only through the tools already allowed. A result is copied at this version.
  */
 export const RunReference = z.discriminatedUnion('kind', [
   ImageAttachment,
@@ -276,7 +245,6 @@ export const RunReference = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('folder'), path: ReferencePath }),
   z.strictObject({ kind: z.literal('result'), runId: Identifier, artifactVersionId: Identifier }),
   z.strictObject({ kind: z.literal('run'), runId: Identifier }),
-  z.strictObject({ kind: z.literal('role'), roleId: Identifier }),
 ]);
 export type RunReference = z.infer<typeof RunReference>;
 export const RunReferences = z
@@ -289,80 +257,79 @@ export const RunReferences = z
     'invalid attachment count or duplicates',
   );
 
-const CompareLaunchFields = z.strictObject({
+export const WorkOptions = z.strictObject({
+  choice: ModelChoice,
+  mcpTools: AgentConfig.shape.mcpTools,
+  editingMode: AgentConfig.shape.editingMode,
+  imageProfile: AgentConfig.shape.imageProfile,
+  mode: z.enum(['mock', 'live']),
+  invokedSkill: SkillRef.optional(),
+  harness: HarnessBindingRef.optional(),
+  permissionMode: PermissionMode.optional(),
+  taskScope: RunInput.shape.taskScope,
+  verificationScope: RunInput.shape.verificationScope,
+  startFrom: StartFrom.optional(),
+  playbook: PlaybookSelection.optional(),
+  reviewer: ModelChoice.optional(),
+  goal: ConversationGoalInput.optional(),
+});
+export type WorkOptions = z.infer<typeof WorkOptions>;
+
+export const CompareLaunchRequest = WorkOptions.omit({
+  choice: true,
+  mcpTools: true,
+  goal: true,
+  startFrom: true,
+}).extend({
   commandId: Identifier,
   prompt: z.string().trim().min(1).max(20_000),
-  mode: z.enum(['mock', 'live']),
-  permissionMode: PermissionMode.optional(),
-  references: RunReferences.refine(
-    (refs) => refs.every((ref) => ref.kind !== 'role'),
-    'a comparison takes no role reference',
-  ).optional(),
+  references: RunReferences.optional(),
+  choices: z.array(ModelChoice).min(2),
 });
-export const CompareLaunchRequest = z.union([
-  CompareLaunchFields.extend({ modelProfiles: z.array(Identifier).min(2) }),
-  CompareLaunchFields.extend({ choices: z.array(AutoModelChoice).min(2) }),
-]);
 export type CompareLaunchRequest = z.infer<typeof CompareLaunchRequest>;
 
-export const StartRunRequest = z.strictObject({
-  permissionMode: PermissionMode.optional(),
+const commandFields = {
   schemaVersion: SchemaVersion,
   commandId: Identifier,
-  definition: CorralDefinition,
-  mode: z.enum(['mock', 'live']),
-  startFrom: StartFrom.optional(),
-  /** The work session this run continues; recorded with the run, not in its snapshot. */
   sessionId: Identifier.optional(),
-  /** carry the session's turns through an ended run of the same session. */
   conversation: ConversationSource.optional(),
   references: RunReferences.optional(),
-  harnessOverrides: HarnessOverrides.optional(),
-  roleOverrides: RoleRunOverrides.optional(),
-  forkFrom: ForkRequest.optional(),
-  breakpoints: Breakpoints.optional(),
-  /** The auto choice this run's definition came from; set by the runtime's starter. */
-  autoRoute: AutoRoute.optional(),
-  /** the session request a conversation start came from, so a resend finds this run. */
-  autoRequestHash: z
-    .string()
-    .regex(/^[0-9a-f]{64}$/)
-    .optional(),
-  /** one meeting answer. Only the meeting service sets it; HTTP starts refuse it. */
+};
+export const CreateRunRequest = WorkOptions.extend({
+  ...commandFields,
+  brief: z.string().trim().min(1).max(20_000),
+});
+export type CreateRunRequest = z.infer<typeof CreateRunRequest>;
+
+export const RunReadiness = z.strictObject({
+  ready: z.boolean(),
+  problems: z.array(z.strictObject({ code: z.string(), field: z.string(), message: z.string() })),
+});
+export type RunReadiness = z.infer<typeof RunReadiness>;
+
+export const StartRunRequest = z.strictObject({
+  ...commandFields,
+  mode: WorkOptions.shape.mode,
+  input: RunInput,
+  main: AgentConfig,
+  limits: RunLimits,
+  options: WorkOptions,
+  playbook: PlaybookSnapshot.optional(),
+  advisor: AgentConfig.optional(),
+  advisorReview: AdvisorReview.optional(),
+  reviewer: ModelChoice.optional(),
+  requestId: Identifier.optional(),
+  round: z.int().positive().optional(),
+  requestHash: ContentHash.optional(),
+  permissionMode: PermissionMode.optional(),
+  startFrom: StartFrom.optional(),
   meeting: MeetingRunOrigin.optional(),
   meetingAcp: z
     .strictObject({
       previous: z.strictObject({ runId: Identifier, brief: z.string() }).optional(),
     })
     .optional(),
-  /**
-   * Set by the evaluation runner: each role keeps exactly the skills its harness and selection
-   * fix, without the other usable library skills (harness-contract.md, "그 밖에 쓸 수 있는 스킬").
-   */
   evaluation: z.literal(true).optional(),
   aside: z.literal(true).optional(),
 });
 export type StartRunRequest = z.infer<typeof StartRunRequest>;
-
-/**
- * POST /api/v1/runs (API-Contract §1): start a run from a saved definition revision. The
- * runtime resolves and snapshots the definition; `input` replaces the saved brief and criteria.
- */
-export const CreateRunRequest = z.strictObject({
-  permissionMode: PermissionMode.optional(),
-  schemaVersion: SchemaVersion,
-  commandId: Identifier,
-  corralId: Identifier,
-  definitionRevision: z.int().min(1),
-  input: RunInput.optional(),
-  mode: z.enum(['mock', 'live']),
-  startFrom: StartFrom.optional(),
-  sessionId: Identifier.optional(),
-  conversation: ConversationSource.optional(),
-  references: RunReferences.optional(),
-  harnessOverrides: HarnessOverrides.optional(),
-  roleOverrides: RoleRunOverrides.optional(),
-  forkFrom: ForkRequest.optional(),
-  breakpoints: Breakpoints.optional(),
-});
-export type CreateRunRequest = z.infer<typeof CreateRunRequest>;

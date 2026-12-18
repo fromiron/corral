@@ -1,5 +1,5 @@
 import { emptyProjection } from '@corral/core';
-import { linearCorral } from '@corral/testkit';
+import { runSnapshot } from '@corral/testkit';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { IntlProvider } from 'use-intl';
 import { describe, expect, it, vi } from 'vitest';
@@ -9,12 +9,12 @@ import messages from '../src/messages/en.json' with { type: 'json' };
 import ko from '../src/messages/ko.json' with { type: 'json' };
 import { createRunSession } from '../src/run/session.ts';
 
-function renderRun(steps: string[] = ['writer']) {
+function renderRun(loading = false) {
   const sendCommand = vi.fn(async () => ({ status: 'queued' }) as never);
   const session = createRunSession({} as never);
   session.setState({
     runId: 'run_controls',
-    definition: linearCorral(steps),
+    snapshot: loading ? null : runSnapshot(),
     projection: { ...emptyProjection('run_controls'), status: 'running' },
     sendCommand,
   });
@@ -68,8 +68,8 @@ describe('run controls', () => {
     expect(sendCommand).toHaveBeenCalledWith({ type: 'pause', payload: { scope: 'run' } });
     expect(session.getState().projection?.status).toBe('running');
   });
-  it('requires an explicit whole-run cancellation confirmation for a Crew flow', () => {
-    const { sendCommand } = renderRun(['writer', 'review']);
+  it('requires an explicit whole-run cancellation confirmation for a run still loading', () => {
+    const { sendCommand } = renderRun(true);
     fireEvent.click(screen.getByRole('button', { name: 'Stop the run' }));
     expect(sendCommand).not.toHaveBeenCalled();
     fireEvent.click(confirmButton());

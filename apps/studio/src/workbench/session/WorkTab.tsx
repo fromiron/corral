@@ -1,10 +1,5 @@
 import type { ConversationBranchDraft } from '@corral/contracts';
-import {
-  type CorralSummary,
-  queuedEntriesInStartOrder,
-  type RunSummary,
-  type WorkSession,
-} from '@corral/core';
+import { queuedEntriesInStartOrder, type RunSummary, type WorkSession } from '@corral/core';
 import { type AnswerAsRequest, Button, cn, fontWeights, useSize } from '@corral/react/components';
 import { ArrowLeft } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
@@ -69,8 +64,6 @@ function useArrivingRuns(
 export function WorkTab({
   branch,
   session,
-  team,
-  corrals,
   runs,
   active,
   liveRunId,
@@ -91,8 +84,6 @@ export function WorkTab({
   branch?: ConversationBranchDraft | null | undefined;
   session: WorkSession;
   seenAtEntry?: SeenMemory | null;
-  team: CorralSummary | null;
-  corrals: CorralSummary[];
   runs: RunSummary[];
   active: RunSummary | null;
   /** The run the conversation presents while it goes: the conversation follows it. */
@@ -401,8 +392,6 @@ export function WorkTab({
                   {...(branch ? { branchDraft: branch } : {})}
                   conversationInoperable={conversationInoperable}
                   session={session}
-                  team={team}
-                  corrals={corrals}
                   runs={runs}
                   runsListed={runsListed}
                   active={active}
@@ -427,7 +416,6 @@ export function WorkTab({
                   onRunStarted={onRunStarted}
                   reference={reference}
                   onReferenceUsed={onReferenceUsed}
-                  home={home}
                   folder={folder}
                   {...(folderAction
                     ? { onFolderAction: () => onPanel('changes') }

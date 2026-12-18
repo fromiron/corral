@@ -13,7 +13,7 @@ async function fixture() {
   const db = openDatabase(':memory:');
   databases.push(db);
   const clock = new FakeClock();
-  const repository = new SqliteCorralRepository(db, { clock, newCorralId: () => 'team' });
+  const repository = new SqliteCorralRepository(db, { clock });
   const source = await repository.createSession({
     projectId: 'default',
     title: 'Meeting',
@@ -91,7 +91,7 @@ async function fixture() {
     decisionVersionId: 'decision',
     target: { kind: 'existing', sessionId: target.session.sessionId },
     action: 'start',
-    execution: { kind: 'auto', choice: { modelProfile: 'model-a' } },
+    execution: { choice: { modelProfile: 'model-a' } },
     mode: 'mock',
     targetHasDraft: false,
   };

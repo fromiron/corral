@@ -56,7 +56,7 @@ export interface SdkOptions {
   responses: FauxResponseStep[];
   /** Extensions loaded before Corral's, in this order. */
   extensions?: (ExtensionFactory | InlineExtension)[];
-  /** File-based extensions bound to the role (absolute paths). */
+  /** File-based extensions bound to the request (absolute paths). */
   extensionPaths?: string[];
   skillPaths?: string[];
   customTools?: ToolDefinition[];
@@ -213,7 +213,8 @@ export async function sdkSession(options: SdkOptions) {
     extensionFactories: [...(options.extensions ?? []), corral],
     // The SDK applies no project trust: without these, a project's .pi/SYSTEM.md and
     // .pi/APPEND_SYSTEM.md reach the request even with every other discovery switched off.
-    systemPromptOverride: () => options.systemPrompt ?? 'You are one role of a Corral team.',
+    systemPromptOverride: () =>
+      options.systemPrompt ?? 'You are the assistant for this Corral request.',
     appendSystemPromptOverride: () => options.appendSystemPrompt ?? [],
     ...(options.skillsOverride ? { skillsOverride: options.skillsOverride } : {}),
     // Corral's extension runs last whatever order discovery produced.

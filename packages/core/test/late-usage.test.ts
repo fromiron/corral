@@ -1,5 +1,5 @@
 import type { AgentHost, AgentObservation, AgentSettlement } from '@corral/contracts';
-import { FakeClock, linearCorral, SequentialIdFactory } from '@corral/testkit';
+import { FakeClock, runRequest, SequentialIdFactory } from '@corral/testkit';
 import { describe, expect, it } from 'vitest';
 import {
   applyEvent,
@@ -32,12 +32,7 @@ async function setup() {
       },
     },
   });
-  const { runId } = coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'start',
-    mode: 'mock',
-    definition: linearCorral(['writer']),
-  });
+  const { runId } = coordinator.startRun(runRequest({ commandId: 'start' }));
   if (!runId) throw new Error('run did not start');
   const drain = async () => {
     for (let i = 0; i < 100; i++) await Promise.resolve();

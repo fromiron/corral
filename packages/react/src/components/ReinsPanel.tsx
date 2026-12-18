@@ -335,9 +335,9 @@ export function ReinsPanel({
       )}
       <CommandReceipts session={session} target={`execution:${target.executionId}`} />
       <SettingsPatchPanel
-        key={`${projection?.runId}:${execution?.nodeId}`}
+        key={`${projection?.runId}:${execution?.purpose}`}
         session={session}
-        nodeId={execution?.nodeId}
+        purpose={execution?.purpose}
       />
     </section>
   );

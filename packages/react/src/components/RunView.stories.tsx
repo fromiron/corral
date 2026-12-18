@@ -1,6 +1,6 @@
 import type { WaitingOn } from '@corral/contracts';
 import type { ExecutionView } from '@corral/core';
-import { linearCorral } from '@corral/testkit';
+import { runSnapshot } from '@corral/testkit';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, within } from 'storybook/test';
 import { projectionWith, sessionStore } from '../stories/fixtures.tsx';
@@ -14,13 +14,13 @@ const executions: Record<string, ExecutionView> = Object.fromEntries(
       executionId,
       {
         executionId,
-        nodeId: 'writer',
+        purpose: 'main',
+        name: 'writer',
         taskId: `task_${index}`,
         attemptNo: 1,
         parentExecutionId: null,
         previousExecutionId: null,
         depth: 0,
-        iterationId: null,
         modelProfile: 'model-a',
         configRevision: 1,
         criteriaVersionId: null,
@@ -52,7 +52,7 @@ export const WaitingReasons: Story = {
   args: {
     session: sessionStore({
       runId: 'run_story',
-      definition: linearCorral(['writer']),
+      snapshot: runSnapshot(),
       projection: projectionWith({ executions, executionOrder: Object.keys(executions) }),
     }),
     onSteer: () => {},
@@ -73,27 +73,5 @@ export const Disconnected: Story = {
   },
   play: async ({ canvasElement }) => {
     expect(within(canvasElement).getByRole('alert')).toHaveTextContent('Connection lost');
-  },
-};
-
-export const NobodyAsked: Story = {
-  args: {
-    session: sessionStore({
-      runId: 'run_story',
-      startDefinition: {
-        ...linearCorral(['writer']),
-        sharedOutrider: {
-          modelProfile: 'critic',
-          principles: 'Check facts.',
-          targets: { kind: 'all' },
-        },
-      },
-      definition: linearCorral(['writer']),
-      projection: projectionWith({ status: 'succeeded' }),
-    }),
-    onSteer: () => {},
-  },
-  play: async ({ canvasElement }) => {
-    expect(within(canvasElement).getByText(/nobody asked|아무도 묻지 않았습니다/)).toBeVisible();
   },
 };

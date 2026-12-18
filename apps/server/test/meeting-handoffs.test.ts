@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  CorralDefinition,
+  BUILTIN_PLAYBOOKS,
   canonicalJson,
   type MeetingHandoffRequest,
   type Receipt,
@@ -11,7 +11,6 @@ import {
 import { openDatabase, SqliteCorralRepository } from '@corral/storage-sqlite';
 import { FakeClock } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
-import researchTeam from '../../../examples/research-team.corral.json' with { type: 'json' };
 import { type MeetingHandoffDeps, MeetingHandoffService } from '../src/meeting-handoffs.ts';
 
 const databases: ReturnType<typeof openDatabase>[] = [];
@@ -63,7 +62,7 @@ async function setup(path = ':memory:') {
   const db = openDatabase(path);
   databases.push(db);
   const clock = new FakeClock();
-  const repository = new SqliteCorralRepository(db, { clock, newCorralId: () => 'team_1' });
+  const repository = new SqliteCorralRepository(db, { clock });
   const source = await repository.createSession({
     projectId: 'default',
     title: 'Meeting',
@@ -107,7 +106,7 @@ async function setup(path = ':memory:') {
     decisionVersionId: decision.versionId,
     target: { kind: 'existing', sessionId: target.session.sessionId },
     action: 'start',
-    execution: { kind: 'auto', choice: { modelProfile: 'model-a' } },
+    execution: { choice: { modelProfile: 'model-a' } },
     mode: 'mock',
     targetHasDraft: false,
   };
@@ -145,7 +144,7 @@ it('hands off only the adopted brief and preserves session execution defaults', 
   expect(receipt.criteria).toEqual(['Reviewable output']);
   expect(receipt.sourceTitle).toBe(f.source.title);
   const target = await f.repository.getSession(f.target.sessionId);
-  expect(target).toMatchObject({ corralId: null, auto: null });
+  expect(target).toMatchObject({ choice: null, playbook: null });
   expect(target?.entries).toHaveLength(1);
   expect(target?.entries[0]).toMatchObject({
     state: 'started',
@@ -314,46 +313,6 @@ it('reads never start a round and explicit rediscussion pins the terminal result
   expect(receipt.result?.artifactVersionId).toBe('version_1');
 });
 
-it('replays an older auto handoff and starts its saved draft with provider default', async () => {
-  const f = await setup();
-  const sourceSessionId = f.source.sessionId;
-  const request = {
-    ...f.request,
-    action: 'draft' as const,
-    execution: {
-      kind: 'auto' as const,
-      choice: { modelProfile: 'model-a', reasoning: { mode: 'provider_default' as const } },
-    },
-  };
-  const old = { kind: 'auto', choice: { modelProfile: 'model-a', reasoning: { mode: 'route' } } };
-  const draft = await f.service.send(sourceSessionId, request);
-  const hash = createHash('sha256')
-    .update(canonicalJson({ sourceSessionId, request: { ...request, execution: old } }))
-    .digest('hex');
-  const row = f.db
-    .prepare('SELECT payload_json FROM meeting_handoffs WHERE command_id=?')
-    .get(request.commandId) as { payload_json: string };
-  const stored = JSON.parse(row.payload_json);
-  stored.hash = hash;
-  stored.start.execution = old;
-  stored.receipt.execution = old;
-  f.db
-    .prepare('UPDATE meeting_handoffs SET request_hash=?, payload_json=? WHERE command_id=?')
-    .run(hash, JSON.stringify(stored), request.commandId);
-  expect(await f.service.send(sourceSessionId, request)).toMatchObject({
-    entryId: draft.entryId,
-    execution: request.execution,
-  });
-  await expect(
-    f.service.send(sourceSessionId, { ...request, targetHasDraft: true }),
-  ).rejects.toThrow(/different content/);
-  await f.service.startDraft(sourceSessionId, request.commandId, {
-    commandId: 'launch_legacy',
-    targetHasDraft: false,
-  });
-  expect(f.start.mock.calls.map(([input]) => input.execution)).toEqual([request.execution]);
-});
-
 it('explicitly launches a draft once using its pinned request and original entry', async () => {
   const f = await setup();
   const drafted = await f.service.send(f.source.sessionId, { ...f.request, action: 'draft' });
@@ -374,10 +333,9 @@ it('explicitly launches a draft once using its pinned request and original entry
   expect(f.start).toHaveBeenCalledTimes(1);
 });
 
-it('carries the Outrider chosen for an auto handoff to its start, also from a draft, and takes none for a saved team', async () => {
+it('pins the chosen advisor when handing off a meeting draft', async () => {
   const f = await setup();
   const execution = {
-    kind: 'auto' as const,
     choice: { modelProfile: 'model-a' },
     advisor: { modelProfile: 'model-b' },
   };
@@ -400,17 +358,6 @@ it('carries the Outrider chosen for an auto handoff to its start, also from a dr
       execution: { ...execution, advisor: { modelProfile: 'model-a' } },
     }),
   ).rejects.toMatchObject({ status: 409 });
-  await expect(
-    f.service.send(f.source.sessionId, {
-      ...f.request,
-      commandId: 'handoff_team',
-      execution: {
-        kind: 'corral',
-        corralId: 'team_1',
-        advisor: { modelProfile: 'model-b' },
-      } as never,
-    }),
-  ).rejects.toThrow('Invalid handoff fields.');
 });
 
 it('explicit draft launch still preserves active work and unsent inputs', async () => {
@@ -432,36 +379,40 @@ it('explicit draft launch still preserves active work and unsent inputs', async 
   expect(f.start).not.toHaveBeenCalled();
 });
 
-it('pins a chosen Corral revision across later edits and draft launch', async () => {
+it('pins the selected playbook and explicit permissions across edits before a draft starts', async () => {
   const f = await setup();
-  const saved = await f.repository.save({
-    definition: CorralDefinition.parse(researchTeam),
-    expectedDefinitionRevision: null,
-  });
-  if (!saved.ok) throw new Error('fixture');
+  const playbook = {
+    kind: 'draft' as const,
+    content: { ...BUILTIN_PLAYBOOKS[0]!, instructions: 'Only the adopted criteria.' },
+  };
+  const execution = { choice: { modelProfile: 'model-a' }, playbook };
   const draft = await f.service.send(f.source.sessionId, {
     ...f.request,
     action: 'draft',
-    execution: { kind: 'corral', corralId: saved.record.corralId },
+    execution,
     permissionMode: 'accept_checks',
   });
-  await f.repository.save({
-    definition: { ...saved.record.definition, name: 'Edited team' },
-    expectedDefinitionRevision: 1,
-  });
+  playbook.content.instructions = 'Different after launch';
   await f.service.startDraft(f.source.sessionId, f.request.commandId, {
     commandId: 'launch_1',
     targetHasDraft: false,
   });
   expect(f.start).toHaveBeenCalledWith(
     expect.objectContaining({
-      definitionRevision: 1,
-      definition: saved.record.definition,
+      execution: {
+        ...execution,
+        playbook: {
+          ...playbook,
+          content: { ...playbook.content, instructions: 'Only the adopted criteria.' },
+        },
+      },
       permissionMode: 'accept_checks',
     }),
   );
-  expect(draft.definitionRevision).toBe(1);
-  expect((await f.repository.getSession(f.target.sessionId))?.corralId).toBeNull();
+  expect(draft.execution.playbook).toMatchObject({
+    content: { instructions: 'Only the adopted criteria.' },
+  });
+  expect((await f.repository.getSession(f.target.sessionId))?.playbook).toBeNull();
 });
 
 it('an active run appearing during preparation falls back to a draft', async () => {
@@ -516,7 +467,6 @@ it('reopens a persisted draft receipt and starts the original target and entry',
   databases.push(reopened);
   const repository = new SqliteCorralRepository(reopened, {
     clock: f.deps.clock,
-    newCorralId: () => 'unused',
   });
   const service = new MeetingHandoffService(reopened, repository, f.deps);
   expect(service.receipt(f.source.sessionId, f.request.commandId)).toEqual(draft);
@@ -531,36 +481,6 @@ it('reopens a persisted draft receipt and starts the original target and entry',
     entryId: draft.entryId,
   });
   expect((await repository.getSession(draft.targetSessionId))?.entries).toHaveLength(1);
-});
-
-it('reopens and updates a persisted legacy meeting and replays its original adoption', async () => {
-  const directory = mkdtempSync(join(tmpdir(), 'meeting-legacy-'));
-  directories.push(directory);
-  const path = join(directory, 'workspace.sqlite');
-  const f = await setup(path);
-  f.db.close();
-  const db = openDatabase(path);
-  databases.push(db);
-  const clock = new FakeClock();
-  const repository = new SqliteCorralRepository(db, { clock, newCorralId: () => 'team' });
-  const session = await repository.getSession(f.source.sessionId);
-  expect(session?.meeting?.decisions?.[0]?.content.scope).toEqual(['Report']);
-  expect(
-    await repository.updateSession(f.source.sessionId, {
-      expectedRevision: session!.revision,
-      meeting: session!.meeting!,
-    }),
-  ).toMatchObject({ ok: true });
-  const { MeetingDecisionsService } = await import('@corral/core');
-  const decisions = new MeetingDecisionsService({
-    repository,
-    clock,
-    newDecisionId: () => 'unused',
-  });
-  const { minutesId, candidateId, commandId, content } = decision;
-  expect(
-    await decisions.adopt(f.source.sessionId, { minutesId, candidateId, commandId, content }),
-  ).toMatchObject({ ok: true, decision });
 });
 
 it('compiles explicitly edited criteria and carries only selected links into the run', async () => {
@@ -586,7 +506,7 @@ it('compiles explicitly edited criteria and carries only selected links into the
   await expect(f.service.send(f.source.sessionId, f.request)).rejects.toMatchObject({
     conflict: { code: 'CRITERIA_LIMIT_EXCEEDED', total: 7 },
   });
-  const options = { pattern: 'single' as const, finalApproval: false };
+  const options = {};
   await expect(
     f.service.send(f.source.sessionId, { ...f.request, planOptions: options }),
   ).rejects.toMatchObject({ conflict: { code: 'CRITERIA_LIMIT_EXCEEDED', total: 7 } });
@@ -597,8 +517,8 @@ it('compiles explicitly edited criteria and carries only selected links into the
       ...options,
       selectedCriterionIds: ['item_4'],
       editedCriteria: [{ itemId: 'item_4', text: 'Edited' }],
-      slotModels: { worker: 'custom' },
     },
+    execution: { choice: { modelProfile: 'custom' } },
   });
   expect(result).toMatchObject({
     criteria: ['Edited'],
@@ -611,6 +531,6 @@ it('compiles explicitly edited criteria and carries only selected links into the
       criteriaItemMap: result.criteriaItemMap,
       leftOutCriteria: result.leftOutCriteria,
     },
-    definition: { roles: [{ id: 'worker', modelProfile: 'custom' }] },
+    execution: { choice: { modelProfile: 'custom' } },
   });
 });

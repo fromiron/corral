@@ -5,7 +5,7 @@ import { fauxAssistantMessage } from '@earendil-works/pi-ai';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CORRAL_EXTENSION, sdkSession } from './sdk-session.ts';
 
-// S4: a Corral session loads only the resources bound to the role.
+// S4: a Corral session loads only the resources bound to the request.
 // Pi's own discovery (personal ~/.pi/agent and ~/.agents, project .pi/ and .agents/, context
 // files such as AGENTS.md) must load nothing, even when those places are full of resources.
 
@@ -53,7 +53,7 @@ beforeEach(() => {
   write(join(work, '.agents/skills/trap-project2/SKILL.md'), skill('trap-project2', 'TRAP skill.'));
   write(join(work, 'AGENTS.md'), 'TRAP project AGENTS.md\n');
   write(join(work, 'CLAUDE.md'), 'TRAP project CLAUDE.md\n');
-  // What the role is bound to.
+  // Resources selected for this request.
   write(
     join(root, 'bound/extension.ts'),
     `export default function (pi) {
@@ -105,7 +105,7 @@ describe('S4: only bound resources load', () => {
     expect((globalThis as Record<string, unknown>)[TRAP]).toBeUndefined();
     expect(run.resourceLoader.getAgentsFiles().agentsFiles).toEqual([]);
     const request = run.log.requests[0]?.systemPrompt ?? '';
-    expect(request).toContain('You are one role of a Corral team.');
+    expect(request).toContain('You are the assistant for this Corral request.');
     expect(request).not.toContain('TRAP');
   });
 });

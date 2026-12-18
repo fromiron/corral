@@ -1,9 +1,9 @@
 import type { AgentHost, AgentStartInput, ToolOutcome } from '@corral/contracts';
-import { linearCorral } from '@corral/testkit';
+import { agentConfig } from '@corral/testkit';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PiAgentAdapter } from '../src/adapter.ts';
 import { memoryChannelPair } from '../src/channel.ts';
-import { LEGACY_PROTOCOL_VERSION as protocolVersion } from '../src/protocol.ts';
+import { CORE_PROTOCOL_VERSION as protocolVersion } from '../src/protocol.ts';
 import { recordingHost } from './harness.ts';
 
 const executionId = 'exec_pending';
@@ -22,23 +22,20 @@ function deferred<T>() {
 }
 
 function input(): AgentStartInput {
-  const role = linearCorral(['writer']).roles[0];
-  if (!role) throw new Error('test writer role is missing');
   return {
     runId: 'run_pending',
     executionId,
     taskId: 'task_pending',
-    nodeId: 'writer',
+    purpose: 'main',
     attemptNo: 1,
-    role,
+    agent: agentConfig(),
     modelProfile: 'model-a',
     mode: 'live',
     model: { profile: 'model-a', provider: 'openai', modelId: 'faux-1', auth: 'mock' },
     depth: 0,
-    round: null,
+    round: 1,
     criteriaVersionId: 'criteria_pending',
-    assignment: { kind: 'scheduled' },
-    capabilities: { delegateTo: [], askTo: [] },
+    assignment: { kind: 'main' },
     inputs: [],
   };
 }

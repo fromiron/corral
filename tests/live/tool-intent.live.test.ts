@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { RunEvent } from '@corral/contracts';
 import { InProcessTransport, parseWorkspaceConfig, waitForProjection } from '@corral/core';
 import { createLiveModels, startCorralServer } from '@corral/server';
-import { linearCorral } from '@corral/testkit';
+import { agentConfig, runRequest } from '@corral/testkit';
 import { expect, it } from 'vitest';
 import { ROOT } from '../../tools/release/candidate.ts';
 
@@ -17,15 +17,15 @@ for (const profileId of ['deepseek-hive', 'zai-org-glm-5.3-flash'])
     `${profileId}: tools declaring an intent field still run, and the intent stays out of the arguments`,
     async () => {
       const parsed = parseWorkspaceConfig(
-        JSON.parse(readFileSync(join(ROOT, '.corral/config.json'), 'utf8')),
+        JSON.parse(readFileSync(join(ROOT, '.corral-state/config.json'), 'utf8')),
       );
       if (!parsed.ok) throw new Error('invalid workspace config');
       const profile = parsed.config.modelProfiles?.find((row) => row.id === profileId);
       if (!profile) throw new Error(`${profileId} is not configured`);
       const directory = mkdtempSync(join(tmpdir(), 'corral-tool-intent-'));
-      mkdirSync(join(directory, '.corral'));
+      mkdirSync(join(directory, '.corral-state'));
       writeFileSync(
-        join(directory, '.corral/config.json'),
+        join(directory, '.corral-state/config.json'),
         JSON.stringify({
           schemaVersion: '0.1',
           modelProfiles: [profile],
@@ -60,19 +60,21 @@ for (const profileId of ['deepseek-hive', 'zai-org-glm-5.3-flash'])
       };
       const deadline = setTimeout(stop, 230000);
       try {
-        const definition = linearCorral(['writer'], 'tool-intent-check');
-        definition.input = {
-          brief:
-            'Write a two-line note on why short commit subjects help reviewers. Save it with write_artifact, then call submit_result with its version.',
-          criteria: ['A two-line note saved and submitted.'],
-        };
-        definition.roles[0]!.modelProfile = profile.id;
-        const started = coordinator.startRun({
-          schemaVersion: '0.1',
-          commandId: `intent_${randomUUID()}`,
-          definition,
-          mode: 'live',
-        });
+        const started = coordinator.startRun(
+          runRequest({
+            commandId: `intent_${randomUUID()}`,
+            main: agentConfig({
+              modelProfile: profile.id,
+              allowedCollaborationTools: ['read_artifact'],
+            }),
+            input: {
+              brief:
+                'Read the current criteria using read_artifact with the criteriaVersionId shown in the current state. Then write a two-line note on why short commit subjects help reviewers.',
+              criteria: ['A two-line note explaining the benefit to reviewers.'],
+            },
+            mode: 'live',
+          }),
+        );
         if (!started.runId)
           throw new Error(`the run could not start: ${started.receipt.error?.message ?? ''}`);
         runId = started.runId;
@@ -106,7 +108,8 @@ for (const profileId of ['deepseek-hive', 'zai-org-glm-5.3-flash'])
           JSON.stringify(report, null, 2),
         );
         expect(final.status).toBe('succeeded');
-        expect(requested.some((event) => event.payload.name === 'write_artifact')).toBe(true);
+        expect(requested.some((event) => event.payload.name === 'read_artifact')).toBe(true);
+        expect(final.output?.artifactVersionIds).toHaveLength(1);
         for (const event of requested) expect(event.payload.validatedArgs).not.toHaveProperty('i');
       } finally {
         clearTimeout(deadline);

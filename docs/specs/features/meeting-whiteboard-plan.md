@@ -142,4 +142,4 @@
 - 핵심 결정의 필드는 모두 선택이며, 없는 기존 기록은 그대로 읽는다. 실시간 정리 문서의 결정 지점·합의·이견·미확인 사실은 `importance`(`core` 또는 `detail`)를, 이견과 미확인 사실은 `contests`(맞서는 대안 묶음이나 카드의 ID)를 가질 수 있다. 보드의 카드는 `importance`와 `contests`를, 대안 묶음은 `topic`, `importance`, 그리고 그 묶음이 나온 응답 묶음의 `roundId`를 가질 수 있다. `MeetingBoardState.anchors`는 사람이 정한 고정 `{ targetId, anchored }[]`이고, 대상마다 하나다. 핵심 결정은 `anchors`에 대상이 있으면 그 값, 없으면 `importance`가 `core`인지로 정한다.
 - `MeetingView.liveNotes`는 `{ available, paused, readingRoundId, readings }`다. `readings`는 읽은 묶음마다 `{ roundId, createdAt, cardIds, error }`이고 `error`는 `unavailable`(모델 요청 실패) 또는 `unreadable`(읽을 수 없는 응답)이다.
 - 인계 준비는 원본 기준을 `{ itemId, text }[]`로 받는다. 선택한 ID 순서가 실행 기준 순서이며, 편집은 같은 ID의 문구를 바꾼다. 결정 메타데이터의 `index`와 거절 결과의 `offendingIndices`는 0부터, 인계 매핑의 `position`은 검토의 c1에 맞춰 1부터 센다.
-- 인계 서버는 선택한 작업 방식의 버전과 증빙 시나리오 등록 ID를 다시 확인한다. 접수한 인계는 같은 조건으로만 시작하며 대화 설정 변경으로 덮어쓰지 않는다. 독립 검토의 대상과 판정은 [런타임 계약](../llm-runtime.md#독립-검토)을 따른다.
+- 인계 서버는 선택한 작업 방식의 버전과 증빙 시나리오 등록 ID를 다시 확인한다. 접수한 인계는 같은 조건으로만 시작하며 대화 설정 변경으로 덮어쓰지 않는다. 요청에서 가지를 열어 다시 실행해도 처음 인계받은 대화와 채택한 결정의 연결을 유지한다. 독립 검토의 대상과 판정은 [런타임 계약](../llm-runtime.md#독립-검토)을 따른다.

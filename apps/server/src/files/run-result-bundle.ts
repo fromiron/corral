@@ -2,7 +2,6 @@ import {
   type BundleLineage,
   type ErrorCode,
   ModelAttempt,
-  RecipeStopReason,
   type RunEvidence,
   type RunResultBundle,
   type SessionResultReview,
@@ -258,7 +257,7 @@ export class ResultBundles {
     const candidateVersionId = candidates.size === 1 ? ([...candidates][0] ?? null) : null;
     const criteria = reviewInputs(
       projection,
-      snapshot.definition,
+      snapshot.input,
       snapshot.criteriaVersionId,
       (id) => this.store.getArtifactText(runId, id),
       new Set(candidateVersionId ? [candidateVersionId] : []),
@@ -357,10 +356,6 @@ export class ResultBundles {
       WHERE session_id=? AND json_extract(summary_json,'$.runId')=? ORDER BY created_at, rowid
     `)
       .all(sessionId, runId);
-    const recipe =
-      projection.status === 'failed' && projection.statusReason?.startsWith('review_recipe:')
-        ? RecipeStopReason.safeParse(projection.statusReason.slice('review_recipe:'.length))
-        : null;
     const evidence = this.evidence(runId);
     const ownerUnconfirmed = row?.owner_unconfirmed === 1;
     const claimed = checkClaims({
@@ -422,7 +417,7 @@ export class ResultBundles {
       changes,
       checks,
       criteria: {
-        source: meetingCriteriaSource(this.db, sessionId, projection.meetingHandoff, matrix.rows),
+        source: meetingCriteriaSource(this.db, projection.meetingHandoff, matrix.rows),
         versionId: criteria.version ?? null,
         candidateVersionId,
         rows: matrix.rows,
@@ -442,7 +437,6 @@ export class ResultBundles {
       ),
       integrations,
       proposals,
-      recipeStopReason: recipe?.success ? recipe.data : null,
       sessionReview: await this.sessionReview(sessionId, runId, source),
       advice,
       observation: evidence.levels,

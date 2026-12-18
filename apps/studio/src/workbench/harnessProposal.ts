@@ -1,10 +1,5 @@
-import type {
-  AgentRole,
-  CorralDefinition,
-  CreateProposal,
-  SharedConfigStatus,
-} from '@corral/contracts';
-import type { RunProjection } from '@corral/core';
+import type { CreateProposal, SharedConfigStatus, SkillRef } from '@corral/contracts';
+import type { RunProjection, RunSnapshot } from '@corral/core';
 
 export type ProposalSource = CreateProposal['source'];
 export type ProposalTarget = CreateProposal['target'];
@@ -15,10 +10,9 @@ export interface ProposalContext {
   sessionId: string;
   source: ProposalSource;
   runNumber: number | null;
-  roleName: string;
+  agentName: string;
+  skills: readonly SkillRef[];
   verbatim: boolean;
-  role: Pick<AgentRole, 'id' | 'skills'> | null;
-  team: CorralDefinition['sourceTeam'] | null;
 }
 
 export interface TargetChoice {
@@ -30,11 +24,9 @@ export interface TargetChoice {
 }
 
 export interface TargetLabels {
-  role: (role: string, crew: string) => string;
   skill: (skill: string) => string;
   worktree: (path: string) => string;
   noWorktree: string;
-  shared: (target: string) => string;
 }
 
 export const targetKey = (target: ProposalTarget) => {
@@ -44,8 +36,6 @@ export const targetKey = (target: ProposalTarget) => {
       return `${target.kind}:${target.path}`;
     case 'skill':
       return `skill:${target.key.resourceHash}:${target.key.entry}`;
-    case 'crew':
-      return `crew:${target.corralId}:${target.roleId}`;
   }
 };
 
@@ -67,22 +57,7 @@ export function targetChoices({
   labels: TargetLabels;
 }): TargetChoice[] {
   const choices: TargetChoice[] = [];
-  const { role, team } = context;
-  if (role && team) {
-    const label = labels.role(context.roleName, team.name);
-    const fromShared = shared?.trustedItems.some(
-      (item) => item.kind === 'crew' && item.definition.id === team.corralId,
-    );
-    const target: ProposalTarget = { kind: 'crew', corralId: team.corralId, roleId: role.id };
-    choices.push({
-      key: targetKey(target),
-      target,
-      label,
-      name: team.name,
-      disabled: fromShared ? labels.shared(label) : null,
-    });
-  }
-  const skills = context.source.kind === 'experience' ? installedSkills : (role?.skills ?? []);
+  const skills = context.source.kind === 'experience' ? installedSkills : context.skills;
   for (const ref of skills) {
     const target: ProposalTarget = {
       kind: 'skill',
@@ -144,18 +119,21 @@ type RunParts = Pick<RunProjection, 'executions' | 'tasks'>;
 
 export function stepOf(
   projection: RunParts,
-  definition: CorralDefinition | null,
+  snapshot: RunSnapshot | null,
   executionId: string | null | undefined,
 ) {
   const execution = executionId ? projection.executions[executionId] : undefined;
   const task = execution ? projection.tasks[execution.taskId] : undefined;
-  const role = task ? (definition?.roles.find((item) => item.id === task.roleId) ?? null) : null;
-  const node = execution ? definition?.nodes.find((item) => item.id === execution.nodeId) : null;
+  const agent =
+    execution?.purpose === 'main'
+      ? snapshot?.main
+      : execution?.purpose === 'advisor'
+        ? snapshot?.advisor
+        : undefined;
   return {
-    role,
-    roleName: role?.name ?? task?.label ?? '',
-    stepId: execution?.nodeId ?? null,
-    stepName: node?.label ?? task?.label ?? role?.name ?? '',
+    skills: agent?.skills ?? [],
+    stepId: execution?.executionId ?? null,
+    stepName: execution?.name ?? task?.label ?? '',
   };
 }
 
@@ -176,25 +154,3 @@ export function reviewFor(
 }
 
 export const criterionId = (index: number) => `c${index}`;
-
-export function changedInstructions(
-  before: Pick<CorralDefinition, 'roles'> | null,
-  after: Pick<CorralDefinition, 'roles'> | null,
-) {
-  if (!before || !after) return [];
-  return after.roles.filter((role) => {
-    const was = before.roles.find((item) => item.id === role.id);
-    return was && was.prompt !== role.prompt;
-  });
-}
-
-export function parentRunOf(
-  projection: Pick<RunProjection, 'forkedFrom' | 'branchedFrom' | 'startedFrom'>,
-) {
-  return (
-    projection.forkedFrom?.runId ??
-    projection.branchedFrom?.runId ??
-    projection.startedFrom?.runId ??
-    null
-  );
-}

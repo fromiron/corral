@@ -57,7 +57,7 @@ it("offers the advisor's control after a refusal of the advisor's model, and onl
   const html = renderToStaticMarkup(
     <IntlProvider locale="en" messages={messages}>
       <RefusalHelp
-        code="GRAPH_INVALID"
+        code="SCHEMA_INVALID"
         message="Advisor model model-x: no such model profile"
         onAdvisor={() => {}}
       />

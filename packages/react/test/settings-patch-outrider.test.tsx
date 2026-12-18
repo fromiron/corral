@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { SettingsPatchPanel } from '../src/components/SettingsPatchPanel.tsx';
 import en from '../src/messages/en.json' with { type: 'json' };
 import ko from '../src/messages/ko.json' with { type: 'json' };
-import { advisorNodeId, advisorRunSession } from '../src/stories/advisorRunFixture.ts';
+import { advisorRunSession } from '../src/stories/advisorRunFixture.ts';
 
 // The kit's select as a native one, so its options can be read and chosen here.
 vi.mock('../src/components/index.ts', async (original) => ({
@@ -37,27 +37,27 @@ vi.mock('../src/components/index.ts', async (original) => ({
 
 afterEach(cleanup);
 
-// A conversation's own Advisor has no name of its own: the settings change's node choice calls
+// A conversation's own Advisor has no name of its own: the settings change's purpose choice calls
 // it by the one word, never by the name stored for the model (features/advisor.md, 보이는 곳).
 it.each(['en', 'ko'] as const)(
-  'names the conversation’s Advisor by the one word among the nodes a change can target (%s)',
+  'names the conversation’s Advisor by the one word among the purposes a change can target (%s)',
   async (locale) => {
     const text = locale === 'ko' ? ko : en;
     render(
       <IntlProvider locale={locale} messages={locale === 'ko' ? ko : en} timeZone="UTC">
-        <SettingsPatchPanel session={advisorRunSession({ session: true })} />
+        <SettingsPatchPanel session={advisorRunSession()} />
       </IntlProvider>,
     );
     await act(async () =>
       fireEvent.click(screen.getByRole('button', { name: text.SettingsPatch.heading })),
     );
     const scope = screen.getByRole('combobox', { name: text.SettingsPatch.scope });
-    await act(async () => fireEvent.change(scope, { target: { value: 'node_future' } }));
-    const node = screen.getByRole('combobox', { name: text.SettingsPatch.node });
-    const options = [...node.querySelectorAll('option')];
-    const outrider = options.find((option) => option.value === advisorNodeId({ session: true }));
-    expect(outrider?.textContent).toBe(
-      `${text.Advice.advisor} · ${advisorNodeId({ session: true })}`,
+    await act(async () => fireEvent.change(scope, { target: { value: 'execution_future' } }));
+    const purpose = screen.getByRole('combobox', { name: text.SettingsPatch.purpose });
+    const options = [...purpose.querySelectorAll('option')];
+    expect(options.map((option) => option.value)).toEqual(['main', 'advisor']);
+    expect(options.find((option) => option.value === 'advisor')?.textContent).toBe(
+      text.Advice.advisor,
     );
     expect(options.map((option) => option.textContent).join('\n')).not.toContain('Stored observer');
   },

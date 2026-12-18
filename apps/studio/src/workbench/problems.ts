@@ -18,8 +18,7 @@ function inside(path: string) {
     !path.startsWith('/') &&
     !parts.includes('..') &&
     !parts.includes('node_modules') &&
-    parts[0] !== '.git' &&
-    parts[0] !== '.corral'
+    !['.git', '.corral', '.corral-state'].includes(parts[0]?.toLowerCase() ?? '')
   );
 }
 

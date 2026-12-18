@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { staticToolDescriptors } from '@corral/adapter-pi';
 import { canonicalJson, type PackageInspection } from '@corral/contracts';
 import { type Db, openDatabase } from '@corral/storage-sqlite';
 import { FakeClock } from '@corral/testkit';
@@ -60,7 +61,8 @@ async function library(packages: number, skillsEach: number) {
 it('fills only the room a snapshot has, newest packages first, and says it cut', async () => {
   const { service, hashes } = await library(5, 60);
   const picked = { resourceHash: hashes[0]!, entry: 'skills/p0-s00/SKILL.md' };
-  const snapshot = service.preview({ id: 'writer', skills: [picked] }, 'default').snapshot!;
+  const snapshot = service.preview({ purpose: 'main' as const, skills: [picked] }, 'default')
+    .snapshot!;
   expect(snapshot.resources).toHaveLength(CAP);
   expect(snapshot.resources).toContainEqual(
     expect.objectContaining({
@@ -81,7 +83,8 @@ it('fills only the room a snapshot has, newest packages first, and says it cut',
 it('a library just under the cap is bound whole with no diagnostic', async () => {
   const { service, hashes } = await library(4, 60);
   const picked = { resourceHash: hashes[0]!, entry: 'skills/p0-s00/SKILL.md' };
-  const snapshot = service.preview({ id: 'writer', skills: [picked] }, 'default').snapshot!;
+  const snapshot = service.preview({ purpose: 'main' as const, skills: [picked] }, 'default')
+    .snapshot!;
   expect(snapshot.resources).toHaveLength(240);
   expect(snapshot.diagnostics).not.toContain('library_skills_truncated');
 }, 60_000);
@@ -91,39 +94,72 @@ it('a library just under the cap is bound whole with no diagnostic', async () =>
 it('a fixed library resolves to one recorded snapshot', async () => {
   const { service, hashes } = await library(2, 2);
   const picked = { resourceHash: hashes[0]!, entry: 'skills/p0-s00/SKILL.md' };
-  const snapshot = service.preview({ id: 'writer', skills: [picked] }, 'default').snapshot!;
-  const skill = (pack: number, k: number, marks: object) => ({
-    pack,
+  const snapshot = service.preview({ purpose: 'main' as const, skills: [picked] }, 'default')
+    .snapshot!;
+  const binding = { profileId: 'selected-skills', revision: 1 };
+  const packages = [
+    'caa2a49bac3256273d4356320cb958e4561496a1686f38eadfe59c6db347260e',
+    'b0dcd6936172261bb073ed2a5e4c763c78b4a1ca6f144ba6d70cc20248da4a3d',
+  ];
+  expect(hashes).toEqual(packages);
+  const skill = (pack: number, index: number, marks: object) => ({
+    hash: packages[pack],
     name: `pack-${pack}`,
     version: '1.0.0',
     kind: 'skill',
     required: false,
-    entry: `skills/p${pack}-s0${k}/SKILL.md`,
+    entry: `skills/p${pack}-s0${index}/SKILL.md`,
     skillMode: 'auto',
-    skillName: `p${pack}-s0${k}`,
+    skillName: `p${pack}-s0${index}`,
     ...marks,
   });
-  expect(
-    snapshot.resources.map(({ hash, ...rest }) => ({ pack: hashes.indexOf(hash), ...rest })),
-  ).toEqual([
-    skill(0, 0, { selectedByRole: true }),
-    skill(0, 1, { library: true }),
-    skill(1, 0, { library: true }),
-    skill(1, 1, { library: true }),
-  ]);
-  expect(snapshot.diagnostics).toEqual([]);
-  expect(snapshot.binding).toEqual({ profileId: 'role-skills-minimal', revision: 2 });
-  expect(snapshot.snapshotHash).toBe(
-    'e8213c3b746e2693cdc61e5e66189854da5fb9e0a34e3f2a175cfd069fe96e88',
-  );
-  const { snapshotHash: _hash, ...legacy } = service.preview(
-    { id: 'writer', skills: [picked], harness: { profileId: 'role-skills-minimal', revision: 1 } },
-    'default',
-  ).snapshot!;
-  expect(legacy.resources).toEqual(snapshot.resources);
-  // An implicit binding also pins the no-startup-command policy.
-  const original = { ...legacy, startupCommandPolicy: 'none' };
-  expect(createHash('sha256').update(canonicalJson(original)).digest('hex')).toBe(
-    'a83890a2d0f13e997740cb070105ec885b2c007733f05a1369c95810318a5cd0',
-  );
+  const allowedTools = [
+    'search',
+    'read_document',
+    'generate_image',
+    'preview_file',
+    'preview_app',
+    'preview_action',
+    'list_files',
+    'read_file',
+    'write_file',
+    'delete_file',
+    'move_file',
+    'run_command',
+    'read_hashline',
+    'edit_hashline',
+    'ask_user',
+    'update_plan',
+    'spawn_subagents',
+    'await_tasks',
+    'ask',
+    'reply',
+    'read_artifact',
+    'advise',
+    'read',
+    'code_graph',
+    'read_batch',
+    'recall',
+  ];
+  const digest = (data: unknown) => createHash('sha256').update(canonicalJson(data)).digest('hex');
+  const tools = staticToolDescriptors(allowedTools);
+  expect(digest(tools)).toBe('7faa9f80c36b53870f571832f024d8d9e4d328a114dbdd5358fa5deed898a2a9');
+  const expected = {
+    binding,
+    policy: 'strict',
+    policyRevision: 1,
+    piVersion: '1.3.0',
+    startupCommandPolicy: 'none',
+    resources: [
+      skill(0, 0, { selectedByRole: true }),
+      skill(0, 1, { library: true }),
+      skill(1, 0, { library: true }),
+      skill(1, 1, { library: true }),
+    ],
+    allowedTools,
+    tools,
+    diagnostics: [],
+    layers: [{ scope: 'role', binding }],
+  };
+  expect(snapshot).toStrictEqual({ ...expected, snapshotHash: digest(expected) });
 });

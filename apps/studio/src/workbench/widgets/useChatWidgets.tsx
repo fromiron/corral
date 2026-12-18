@@ -13,10 +13,9 @@ import {
   type Presence,
   projectionPresence,
   type RunCostEstimate,
-  type RunSessionState,
   type RunSessionStore,
-  roleName,
   runResults,
+  useAgentName,
   useWorkPlanSnapshot,
 } from '@corral/react';
 import {
@@ -179,7 +178,7 @@ function useChatWidgetState(
     useShallow((state) => ({
       runId: state.runId,
       projection: state.projection,
-      definition: state.definition,
+      snapshot: state.snapshot,
       events: state.events,
       artifactTexts: state.artifactTexts,
       streamError: state.streamError,
@@ -297,20 +296,13 @@ function useChatWidgetState(
   ]);
 
   const plans = useMemo(() => planRefs(projection?.workPlans), [projection?.workPlans]);
-  // A conversation's own Outrider is named by the one word, never by its stored name.
-  const advisorWord = useTranslations('Advice')('advisor');
+  const agentName = useAgentName(view?.snapshot);
   const executions = useMemo(
-    () =>
-      executionFacts(
-        projection?.executions,
-        projection?.executionOrder,
-        view?.definition ?? null,
-        advisorWord,
-      ),
-    [projection?.executions, projection?.executionOrder, view?.definition, advisorWord],
+    () => executionFacts(projection?.executions, projection?.executionOrder, agentName),
+    [projection?.executions, projection?.executionOrder, agentName],
   );
   const [manualKey, setManualKey] = useRemembered<string | null>(
-    `corral:work-plan-role:v1:${sessionId}:${presentationRunId ?? 'none'}`,
+    `corral:work-plan-execution:${sessionId}:${presentationRunId ?? 'none'}`,
     null,
   );
   const selected = selectPresentedPlan({
@@ -433,7 +425,7 @@ function useChatWidgetState(
     compactions,
     executionIds,
     selectedExecutionId:
-      !selected.auto && selected.selectedKey && selected.selectedKey !== 'team'
+      !selected.auto && selected.selectedKey
         ? selected.selectedKey
         : executionIds.length === 1
           ? (executionIds[0] ?? null)
@@ -490,8 +482,7 @@ function useChatWidgetState(
   )
     .filter((item) => canReadArtifactBody(projection, item.artifactVersionId))
     .map((item) => {
-      const nodeId = projection?.executions[item.authorExecutionId]?.nodeId;
-      const author = view?.definition?.nodes.find((node) => node.id === nodeId)?.label ?? nodeId;
+      const author = executions.find((e) => e.executionId === item.authorExecutionId)?.name;
       const name = `${item.name} v${item.version}`;
       const madeBy = [
         author,
@@ -551,7 +542,7 @@ function useChatWidgetState(
   const simulated =
     projection?.mode === 'mock' || (mode === 'browser' && projection?.mode !== 'live');
   const restricted =
-    view?.definition?.input.taskScope === 'review_only' ||
+    view?.snapshot?.input.taskScope === 'review_only' ||
     Object.values(projection?.modelProfiles ?? {}).some((profile) => profile.workerIsolation);
   const chips = visibleWidgets({
     hasContext: Boolean(presentationRunId),
@@ -615,7 +606,7 @@ function useChatWidgetState(
       const awaits = projection && known ? executionAwaits(projection, known) : undefined;
       return {
         id: execution.executionId,
-        name: execution.roleName,
+        name: execution.name,
         status: execution.status,
         ...(awaits ? { awaits } : {}),
       };
@@ -714,21 +705,16 @@ function planRefs(workPlans: RunProjection['workPlans']): PlanRef[] {
 function executionFacts(
   executionViews: RunProjection['executions'] | undefined,
   executionOrder: RunProjection['executionOrder'] | undefined,
-  definition: RunSessionState['definition'],
-  advisorWord: string,
+  agentName: ReturnType<typeof useAgentName>,
 ) {
   if (!executionViews) return [];
   return (executionOrder ?? []).flatMap((id) => {
     const execution = executionViews[id];
     if (!execution) return [];
-    const node = definition?.nodes.find((item) => item.id === execution.nodeId);
-    const role =
-      node?.type === 'agent' ? definition?.roles.find((item) => item.id === node.roleId) : null;
     return [
       {
         executionId: id,
-        roleId: role?.id ?? execution.nodeId,
-        roleName: role ? roleName(definition, role.id, advisorWord) : (node?.label ?? id),
+        name: agentName(execution.purpose, execution.name),
         status: execution.status,
         attemptNo: execution.attemptNo,
         ended: TERMINAL_EXECUTION_STATUSES.has(execution.status),

@@ -1,7 +1,5 @@
 import { type ExecutionStatus, type RunEvent, TransientInterruption } from '@corral/contracts';
 import { useTranslations } from 'use-intl';
-import { defaultPathSentence, isDefaultPathReason } from '../run/default-path.ts';
-import type { RunFlowLoop } from '../run/flow.ts';
 import { executionWatching } from '../run/presence.ts';
 
 // Words for run facts (roadmap UX-A4). Event types and reason codes stay visible where they are
@@ -34,7 +32,7 @@ export interface EventContext {
 export function describeEvent(
   event: RunEvent,
   labelOf: (executionId: string | undefined) => string,
-  nodeLabel: (nodeId: string) => string,
+  nodeLabel: (purpose: string, recorded?: string) => string,
   { directiveOrigin = () => undefined, advisor = () => false }: EventContext = {},
 ): Described {
   const p = event.payload as Record<string, unknown>;
@@ -57,20 +55,20 @@ export function describeEvent(
     case 'run.interrupted':
       return of('runInterrupted');
     case 'execution.created':
-      return of('executionCreated', { node: nodeLabel(str(p.nodeId)) });
+      return of('executionCreated', { node: actor || nodeLabel(str(p.purpose), str(p.name)) });
     case 'execution.state_changed': {
       // An advisor resting between reviews watches (presence), not waits for an answer.
       const executionId = str(p.executionId) || (event.executionId ?? '');
       const watching = executionWatching({
         status: p.to as ExecutionStatus,
-        advisor: advisor(executionId),
+        purpose: advisor(executionId) ? 'advisor' : 'main',
       });
       return of('executionState', { node: actor, to: watching ? 'watching' : str(p.to) });
     }
     case 'execution.settled':
       return of('executionSettled', { node: actor, outcome: str(p.outcome) });
     case 'task.created':
-      return of('taskCreated', { node: nodeLabel(str(p.nodeId)) });
+      return of('taskCreated', { node: nodeLabel(str(p.purpose), str(p.name)) });
     case 'task.attempt_assigned':
       return of('taskAssigned', { node: actor });
     case 'task.submitted':
@@ -80,7 +78,7 @@ export function describeEvent(
     case 'message.question_created':
       return of('questionCreated', {
         node: labelOf(str(p.senderExecutionId)),
-        target: nodeLabel(str(p.targetNodeId)),
+        target: labelOf(str(p.targetExecutionId)),
       });
     case 'message.answer_committed':
       return of('answerCommitted', { node: labelOf(str(p.responderExecutionId)) });
@@ -98,18 +96,6 @@ export function describeEvent(
       return of('reviewRecorded', { verdict: str(p.verdict) });
     case 'review.stale':
       return of('reviewStale');
-    case 'workflow.default_selected':
-      return of(`defaultPath.${defaultPathSentence(str(p.reasonCode))}`);
-    case 'loop.iteration_started':
-      return of('roundStarted', { no: num(p.no), loop: nodeLabel(str(p.loopNodeId)) });
-    case 'loop.iteration_finished':
-      return of('roundFinished', { outcome: str(p.outcome), loop: nodeLabel(str(p.loopNodeId)) });
-    case 'loop.escalated':
-      return of('loopEscalated', {
-        loop: nodeLabel(str(p.loopNodeId)),
-        policy: str(p.policy),
-        model: str(p.modelProfile),
-      });
     case 'approval.requested':
       return of('approvalRequested', { kind: str(p.kind) });
     case 'approval.resolved':
@@ -206,7 +192,7 @@ export function EventText({
 }: {
   event: RunEvent;
   labelOf: (executionId: string | undefined) => string;
-  nodeLabel: (nodeId: string) => string;
+  nodeLabel: (purpose: string, recorded?: string) => string;
   context?: EventContext;
 }) {
   const t = useTranslations('Events');
@@ -246,7 +232,6 @@ const REASONS = new Set([
   'internal_error',
   'needs_user',
   'runner_finished_without_output',
-  'loop_exhausted',
   'rejected',
   'final_output_rejected',
 ]);
@@ -261,39 +246,11 @@ export function RunReason({
 }) {
   const t = useTranslations('RunReasons');
   const interruption = useTranslations('InterruptedWork.triggers');
-  const recipe = useTranslations('Recipe');
-  const events = useTranslations('Events');
-  if (isDefaultPathReason(code)) return <>{events(`defaultPath.${defaultPathSentence(code)}`)}</>;
-  // A run its review recipe stopped records `review_recipe:{reason}`; the recipe names it.
-  const stop = /^review_recipe:([a-z_]+)$/.exec(code)?.[1];
-  if (stop && recipe.has(`reasons.${stop}`)) return <>{recipe(`reasons.${stop}`)}</>;
   const at = code.indexOf(': ');
   const head = at < 0 ? code : code.slice(0, at);
   const rest = at < 0 ? '' : code.slice(at + 2);
   const cut = TransientInterruption.safeParse(head);
   if (cut.success) return <>{interruption(cut.data)}</>;
   if (!REASONS.has(head)) return <>{code}</>;
-  // `{node} {why}`: an exhausted Loop also names why it ran out (`cap_reached`, `stalled`).
-  const [first = '', second = ''] = rest.split(' ');
-  return <>{t(head, { detail: rest, node: nodeLabel(first), reason: second })}</>;
-}
-
-/** What a Loop's limit policy changed in its current entry, as one line of its group. */
-export function LoopEscalationText({
-  escalation,
-  modelName,
-}: {
-  escalation: RunFlowLoop['escalation'];
-  modelName: (profile: string) => string;
-}) {
-  const t = useTranslations('RunLoop');
-  const level = useTranslations('Reasoning.level');
-  if (!escalation) return null;
-  return (
-    <>
-      {escalation.policy === 'raise_reasoning'
-        ? t('raised', { level: level(escalation.level) })
-        : t('switched', { model: modelName(escalation.modelProfile) })}
-    </>
-  );
+  return <>{t(head, { detail: rest, node: nodeLabel(rest) })}</>;
 }

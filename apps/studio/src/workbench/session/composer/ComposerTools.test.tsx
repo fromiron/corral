@@ -1,16 +1,11 @@
 // @vitest-environment jsdom
-import type { CorralSummary } from '@corral/core';
-import { act } from 'react';
+import type { PlaybookSelection } from '@corral/contracts';
+import { act, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../../packages/react/src/messages/en.json' with { type: 'json' };
-import { TeamChoice } from './ComposerTools.tsx';
-
-vi.mock('@tanstack/react-router', () => ({
-  useNavigate: () => vi.fn(),
-  useRouter: () => ({ state: { location: { href: '/sessions/session' } } }),
-}));
+import { usePlaybookPicker } from './PlaybookPicker.tsx';
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -18,10 +13,47 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-const corral = (corralId: string, name: string) =>
-  ({ corralId, projectId: 'project', name, definitionRevision: 1 }) as CorralSummary;
-
-async function menuRows(corrals: CorralSummary[]) {
+function Picker() {
+  const [pinned, pin] = useState<PlaybookSelection | null>(null);
+  const [draft, setDraft] = useState<PlaybookSelection | null | undefined>();
+  const box = useRef<HTMLTextAreaElement | null>(null);
+  const picker = usePlaybookPicker({
+    draft,
+    pinned,
+    setDraft,
+    pin: async (value) => {
+      pin(value);
+      return true;
+    },
+    disabled: false,
+    returnTo: box,
+    onChoose: () => {},
+    error: null,
+  });
+  return (
+    <>
+      <button type="button" onClick={picker.open}>
+        Choose
+      </button>
+      {picker.chip}
+      {picker.dialog}
+      <textarea ref={box} />
+      <output>
+        {picker.current?.kind === 'saved' ? picker.current.ref.id : picker.current?.kind}
+      </output>
+    </>
+  );
+}
+it('selects once, pins, skips one request, then restores or removes the pin', async () => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    },
+  );
+  Element.prototype.getAnimations ??= () => [];
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
@@ -38,32 +70,40 @@ async function menuRows(corrals: CorralSummary[]) {
   await act(async () =>
     root.render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <TeamChoice
-          projectId="project"
-          team={null}
-          selection="none"
-          corrals={corrals}
-          policyChosen={false}
-          disabled={false}
-          open
-          onOpenChange={() => {}}
-          onSelect={() => {}}
-        />
+        <Picker />
       </IntlProvider>,
     ),
   );
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
-  return [
-    ...document.querySelectorAll('[role="listbox"] :is([role="separator"], [data-value])'),
-  ].map((row) => row.getAttribute('data-value') ?? '—');
-}
 
-it('keeps the two built-in choices together and sets the library link apart', async () => {
-  expect(await menuRows([])).toEqual(['none', 'auto', '—', 'manage']);
-});
-
-it('groups saved teams between the built-in choices and the library link', async () => {
-  expect(
-    await menuRows([corral('corral_review', 'Review team'), corral('corral_build', 'Build team')]),
-  ).toEqual(['none', 'auto', '—', 'corral:corral_review', 'corral:corral_build', '—', 'manage']);
+  const chip = () =>
+    container.querySelector<HTMLButtonElement>('[data-testid="playbook-selection"]');
+  const output = () => container.querySelector('output')?.textContent;
+  const click = async (name?: string) => {
+    const target = name
+      ? [...document.querySelectorAll('button')].find((button) =>
+          button.textContent?.startsWith(name),
+        )
+      : chip();
+    if (!target) throw new Error('Missing ' + name);
+    await act(async () => target.click());
+  };
+  const t = messages.Playbooks;
+  await click('Choose');
+  await click(t.names['fix-bug']);
+  expect(output()).toBe('fix-bug');
+  expect(chip()?.textContent).toContain(t.once);
+  await click();
+  await click(t.pin);
+  expect(chip()?.textContent).toContain(t.pinned);
+  await click();
+  await click(t.skip);
+  expect(output()).toBe('');
+  expect(chip()?.textContent).toContain(t.skipped);
+  await click();
+  await click(t.restore);
+  expect(output()).toBe('fix-bug');
+  await click();
+  await click(t.unpin);
+  expect(chip()).toBeNull();
+  expect(output()).toBe('');
 });

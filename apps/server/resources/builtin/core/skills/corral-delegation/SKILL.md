@@ -1,12 +1,14 @@
 ---
 name: corral-delegation
-description: "Delegates a bounded task to another Corral agent with a stated objective, scope, completion criteria and return format. Use when the role has Corral collaboration tools and part of the work can be done independently by someone else."
+description: "Splits independent questions into at most two read-only investigations when enabled. Use when separate modules or hypotheses can be examined independently with Corral collaboration tools."
 license: MIT
 compatibility: "Designed for Corral."
 ---
 
-First decide whether delegation helps this task. Do not create agents just to follow a ritual.
-Use only callable targets and spawn_subagents, await_tasks, ask and reply actually offered by Corral. Do not start a separate workflow engine, CLI agent, worktree or background process.
-For each delegation give the objective, immutable inputs, allowed scope, completion criteria and return format. Keep independent work independent and avoid conflicting file writes.
-Wait for the owned tasks and inspect their results. A message that work is done is not completion evidence. Report failed, cancelled or uncertain children accurately.
-Use ask for another agent. Use ask_user for a person when available. Delegation cannot transfer permissions, grant approval or increase the host budget.
+Handle ordinary work directly. Start investigations only if the person enabled them and the questions can be answered independently. Use only the tools offered for this request.
+
+Give each investigation a distinct question, a short title, the evidence to inspect and a clear stopping point. Use `spawn_subagents` for at most two read-only investigations in the whole request. Leave editing, integration and the final answer to the main agent. Investigators cannot delegate further.
+
+Use `ask` for a question to the parent and `reply` to answer a child when available. Use `ask_user` for a person. Wait for owned tasks with `await_tasks` and inspect the evidence. Report missing, failed, cancelled or uncertain results accurately.
+
+Do not create other agents or worktrees outside these tools. A delegated request conveys no new permissions or approval.

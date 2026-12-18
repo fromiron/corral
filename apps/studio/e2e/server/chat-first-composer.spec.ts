@@ -1,18 +1,18 @@
-import type { CorralSummary, WorkSession } from '@corral/core';
+import type { WorkSession } from '@corral/core';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
+import { Gate } from '@corral/testkit';
 import type { Page } from '@playwright/test';
 import {
   activityBar,
   newConversation,
   openPanelTab,
-  openProject,
   requestBox,
-  saveTemplateCopy,
+  selectPlaybook,
 } from '../workbench.ts';
 import { expect, type Harness, loadTools, test } from './harness.ts';
 
 // Use the real browser entry, server, adapter and Coordinator. Only the
-// provider response is deterministic; no session, Corral or run is injected.
+// provider response is deterministic; no session or run is injected.
 test.use({ live: true, codexLogin: true, reasoningApi: true });
 
 async function startChat(page: Page, corral: Harness) {
@@ -29,35 +29,118 @@ async function session(page: Page): Promise<WorkSession> {
   return response.json();
 }
 
-async function savedCorrals(page: Page): Promise<CorralSummary[]> {
-  const response = await page.request.get(new URL('/api/v1/corrals', page.url()).href);
-  expect(response.ok()).toBeTruthy();
-  return response.json();
+for (const key of ['Enter', 'Send'] as const) {
+  test(`the visible playbook is admitted once with ${key}, even while preparation is delayed`, async ({
+    page,
+    corral,
+  }) => {
+    test.setTimeout(60_000);
+    const path = await startChat(page, corral);
+    const text = requestBox(page);
+    const chip = page.getByTestId('playbook-selection');
+    const coordinator = corral.server.coordinator;
+    const expected = ['fix-bug', 'fix-bug', 'investigate', undefined];
+    for (const [index, id] of expected.entries()) {
+      const prompt = `Request ${index + 1}`;
+      const answer = `Result ${index + 1}.`;
+      corral.fake?.answerWith(answer);
+      await text.fill(prompt);
+      const response = new Gate();
+      await page.route(
+        '**/api/v1/runs/prepare',
+        async (route) => {
+          const result = await route.fetch();
+          await response.wait();
+          await route.fulfill({ response: result });
+        },
+        { times: 1 },
+      );
+      try {
+        await selectPlaybook(page, 'Fix a bug');
+        if (id === 'investigate') await selectPlaybook(page, 'Investigate a cause');
+        if (!id) {
+          await chip.click();
+          await page
+            .getByRole('dialog')
+            .getByRole('button', { name: 'Remove', exact: true })
+            .click();
+        }
+        if (key === 'Enter') await text.press('Enter');
+        else await page.getByRole('button', { name: 'Send', exact: true }).click();
+        await expect.poll(() => response.waiting).toBe(1);
+        expect(coordinator.listRuns()).toHaveLength(index);
+      } finally {
+        response.open();
+      }
+      await expect(page.getByTestId('chat-timeline')).toContainText(answer);
+      await expect(chip).toHaveCount(0);
+      const entries = (await session(page)).entries;
+      expect(entries).toHaveLength(index + 1);
+      const runId = entries.at(-1)?.runId;
+      if (!runId) throw new Error('Missing admitted run');
+      const run = coordinator.getRunSnapshot(runId);
+      expect(run?.playbook?.id).toBe(id);
+      const projection = coordinator.getSnapshot(runId).projection;
+      expect(projection.executionOrder).toHaveLength(1);
+      expect(Object.keys(projection.modelCalls)).toHaveLength(1);
+    }
+    expect(
+      new Set(
+        coordinator.listRuns().map((r) => coordinator.getRunSnapshot(r.runId)?.main.modelProfile),
+      ).size,
+    ).toBe(1);
+    expect(corral.fake?.seen.hostRequests).toHaveLength(0);
+    await page.goto('about:blank');
+    await corral.restart();
+    await corral.open(path);
+    await expect(page.getByTestId('entry-playbook')).toHaveCount(3);
+    const saved = (await session(page)).entries.map((e) =>
+      e.runId ? corral.server.coordinator.getRunSnapshot(e.runId)?.playbook : undefined,
+    );
+    expect(saved.map((book) => book?.id)).toEqual(expected);
+    expect(saved[0]).toMatchObject({ scope: 'builtin', hash: saved[1]?.hash });
+    expect(corral.errors).toEqual([]);
+  });
 }
 
-// the team for the next turn is a chip in the composer; there are no request options.
-const teamChip = (page: Page) =>
-  page
-    .getByRole('region', { name: 'Request', exact: true })
-    .getByRole('combobox', { name: 'Crew', exact: true });
+test('a blocked playbook keeps the draft and selection without starting work', async ({
+  page,
+  corral,
+}) => {
+  await startChat(page, corral);
+  await requestBox(page).fill('Keep this unsent change');
+  await selectPlaybook(page, 'Fix a bug');
+  const message = 'Choose the latest playbook version.';
+  await page.route(
+    '**/api/v1/runs/prepare',
+    (route) =>
+      route.fulfill({
+        json: {
+          ready: false,
+          problems: [{ field: 'playbook', code: 'REVISION_CONFLICT', message }],
+        },
+      }),
+    { times: 1 },
+  );
+  await requestBox(page).press('Enter');
+  await expect(page.getByRole('alert').filter({ hasText: message })).toBeVisible();
+  await expect(requestBox(page)).toHaveValue('Keep this unsent change');
+  await expect(page.getByTestId('playbook-selection')).toContainText('Fix a bug');
+  expect(corral.server.coordinator.listRuns()).toHaveLength(0);
+  expect((await session(page)).entries).toHaveLength(0);
+  expect(corral.fake?.seen.tokens).toHaveLength(0);
+  expect(corral.errors).toEqual([]);
+});
 
-async function chooseTeam(page: Page, name: string) {
-  await teamChip(page).click();
-  await page.getByRole('option', { name: new RegExp(`^${name}`) }).click();
-  await expect(teamChip(page)).toContainText(name);
-}
-
-test('a default chat starts with no team, one conversation turn and keeps its answer after reload', async ({
+test('a default chat starts without a playbook, one conversation turn and keeps its answer after reload', async ({
   page,
   corral,
 }) => {
   const path = await startChat(page, corral);
-  expect(await savedCorrals(page)).toEqual([]);
-  expect((await session(page)).corralId).toBeNull();
+  expect((await session(page)).playbook ?? null).toBeNull();
   expect((await session(page)).autoTitle).toBe(true);
 
   await expect(page.getByRole('button', { name: 'Request options', exact: true })).toHaveCount(0);
-  await expect(teamChip(page)).toContainText('No Crew');
   await expect(page.getByRole('button', { name: 'Attachments', exact: true })).toBeVisible();
   const model = page.getByRole('button', { name: /^Model(: .+)?$/ });
   await model.click();
@@ -110,20 +193,22 @@ test('a default chat starts with no team, one conversation turn and keeps its an
   await expect(
     page.getByRole('navigation', { name: 'Current location', exact: true }),
   ).toContainText(prompt);
-  expect(persisted.corralId).toBeNull();
+  expect(persisted.playbook ?? null).toBeNull();
   expect(persisted.entries[0]).toMatchObject({ text: prompt, state: 'started', intent: 'next' });
   const run = corral.server.coordinator.listRuns()[0];
   expect(persisted.entries[0]?.runId).toBe(run?.runId);
   // One lead answers directly: no auto choice, no write/submit round trip.
   const snapshot = run ? corral.server.coordinator.getRunSnapshot(run.runId) : null;
-  expect(snapshot?.autoRoute ?? null).toBeNull();
-  expect(snapshot?.definition.roles.map((role) => role.name)).toEqual(['Assistant', 'Helper']);
+  expect(snapshot?.playbook ?? null).toBeNull();
+  expect(snapshot?.main.name).toBe('Assistant');
+  expect(
+    run && corral.server.coordinator.getSnapshot(run.runId).projection.executionOrder,
+  ).toHaveLength(1);
   const calls = run
     ? Object.values(corral.server.coordinator.getSnapshot(run.runId).projection.modelCalls)
     : [];
   expect(calls).toHaveLength(1);
   expect(calls[0]?.reasoning).toMatchObject({ source: 'provider-default', resolved: null });
-  expect(await savedCorrals(page)).toEqual([]);
 
   // Reload keeps both the session identity and explicit conversation intent (compose=true).
   const beforeReload = new URL(page.url());
@@ -136,84 +221,6 @@ test('a default chat starts with no team, one conversation turn and keeps its an
     'Start by writing what you want to accomplish.',
   );
   await expect(requestBox(page)).toBeInViewport();
-  expect(corral.errors).toEqual([]);
-});
-
-test('the auto team survives reload and gives the lead its roster for the next turn', async ({
-  page,
-  corral,
-}) => {
-  await startChat(page, corral);
-  await requestBox(page).fill('Plan and review the launch checklist.');
-  await chooseTeam(page, 'Auto');
-  await page.reload();
-  await expect(requestBox(page)).toHaveValue('Plan and review the launch checklist.');
-  await expect(teamChip(page)).toContainText('Auto');
-  await page.setViewportSize({ width: 390, height: 844 });
-  await teamChip(page).focus();
-  await page.keyboard.press('Enter');
-  await expect(page.getByRole('option', { name: /^No Crew/ })).toBeInViewport();
-  await page.keyboard.press('Escape');
-  await expect(teamChip(page)).toBeFocused();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-
-  corral.fake?.answerWith('The checklist is planned and reviewed.');
-  await page.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect.poll(() => corral.server.coordinator.listRuns()[0]?.status).toBe('succeeded');
-  const run = corral.server.coordinator.listRuns()[0];
-  if (!run) throw new Error('The request must reach the Coordinator');
-  const definition = corral.server.coordinator.getRunSnapshot(run.runId)?.definition;
-  expect(definition?.roles.map((role) => role.name)).toEqual([
-    'Assistant',
-    'Planner',
-    'Researcher',
-    'Writer',
-    'Reviewer',
-  ]);
-  await expect(page.getByTestId('chat-result')).toContainText(
-    'The checklist is planned and reviewed.',
-  );
-  expect(await savedCorrals(page)).toEqual([]);
-  expect(corral.errors).toEqual([]);
-});
-
-test('a saved Crew is an optional choice that can be cleared back to a normal chat', async ({
-  page,
-  corral,
-}) => {
-  await corral.open('/');
-  await saveTemplateCopy(page);
-  const saved = await savedCorrals(page);
-  expect(saved).toHaveLength(1);
-  const custom = saved[0];
-  if (!custom) throw new Error('Creating a Crew from the template must persist it');
-  await openProject(page);
-  await newConversation(page);
-  await expect(page).toHaveURL(/\/sessions\/session_/);
-  expect((await session(page)).corralId).toBeNull();
-
-  await chooseTeam(page, custom.name);
-  await expect.poll(async () => (await session(page)).corralId).toBe(custom.corralId);
-  await page.reload();
-  await expect(teamChip(page)).toContainText(custom.name);
-  expect((await session(page)).corralId).toBe(custom.corralId);
-  await chooseTeam(page, 'No Crew');
-  await expect.poll(async () => (await session(page)).corralId).toBeNull();
-  await expect(page.getByRole('button', { name: /^Model(: .+)?$/ })).toBeVisible();
-
-  corral.fake?.answerWith('You can continue without selecting a Corral.');
-  await requestBox(page).fill('Continue as a normal chat.');
-  await page.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect.poll(() => corral.server.coordinator.listRuns()[0]?.status).toBe('succeeded');
-  const run = corral.server.coordinator.listRuns()[0];
-  if (!run) throw new Error('The default chat must create a run');
-  expect(corral.server.coordinator.getRunSnapshot(run.runId)?.definition.roles[0]?.name).toBe(
-    'Assistant',
-  );
-  expect(await savedCorrals(page)).toEqual(saved);
-  await expect(page.getByTestId('chat-result')).toContainText(
-    'You can continue without selecting a Corral.',
-  );
   expect(corral.errors).toEqual([]);
 });
 
@@ -315,7 +322,7 @@ test('the waiting question stays beside the draft while scrolling through an ear
 
 // features/composer-flow.md "화면 틀": beside an open panel the conversation is 560px, and there
 // what was not chosen gives its name up for a mark so the model's name shows whole.
-test('on a narrow composer the default policy leaves its mark, and a chosen policy keeps its name while “No Crew” leaves its mark', async ({
+test('on a narrow composer the default policy leaves its mark, and a chosen policy keeps its name', async ({
   page,
   corral,
 }) => {
@@ -341,15 +348,12 @@ test('on a narrow composer the default policy leaves its mark, and a chosen poli
   await openPanelTab(page, 'Results');
   await expect(policy.getByText('Auto', { exact: true })).toBeHidden();
   await expect(policy.locator('[data-policy-mark]')).toBeVisible();
-  await expect(teamChip(page).getByText('No Crew', { exact: true })).toBeVisible();
   expect(await nameWhole()).toBe(true);
 
   await policy.click();
   await page.getByRole('option', { name: /^Accept edits(?! &)/ }).click();
   await expect(policy.getByText('Accept edits', { exact: true })).toBeVisible();
   await expect(policy.locator('[data-policy-mark]')).toHaveCount(0);
-  await expect(teamChip(page).getByText('No Crew', { exact: true })).toBeHidden();
-  await expect(teamChip(page).locator('[data-team-mark]')).toBeVisible();
   expect(await nameWhole()).toBe(true);
   expect(corral.errors).toEqual([]);
 });

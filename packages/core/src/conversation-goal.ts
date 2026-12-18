@@ -12,6 +12,20 @@ import type {
 import type { SessionEntryStart } from './repository/index.ts';
 import type { UsageTotals } from './usage.ts';
 
+interface ContinuationOptions {
+  maxContinuations?: number;
+}
+
+export function effectiveContinuationLimit(
+  goal?: ContinuationOptions,
+  playbook?: ContinuationOptions,
+): number {
+  const byGoal = goal?.maxContinuations;
+  const byPlaybook = playbook?.maxContinuations;
+  if (byGoal !== undefined && byPlaybook !== undefined) return Math.min(byGoal, byPlaybook);
+  return byGoal ?? byPlaybook ?? (goal ? 5 : 0);
+}
+
 export type GoalWork =
   | { kind: 'set'; input: ConversationGoalInput; start: SessionEntryStart }
   | { kind: 'continue'; goalId: string };
@@ -120,7 +134,13 @@ export class ConversationGoals {
       ? null
       : goalError('REVISION_CONFLICT');
   }
-  started(sessionId: string, runId: string, work: GoalWork, judge: GoalJudge) {
+  started(
+    sessionId: string,
+    runId: string,
+    work: GoalWork,
+    judge: GoalJudge,
+    playbook?: ContinuationOptions,
+  ) {
     const now = this.clock.nowIso();
     const goal: GoalRecord =
       work.kind === 'set'
@@ -134,7 +154,7 @@ export class ConversationGoals {
             head: {
               goalId: runId,
               criteria: work.input.criteria,
-              maxContinuations: work.input.maxContinuations ?? 5,
+              maxContinuations: effectiveContinuationLimit(work.input, playbook),
               roundNo: 0,
               phase: 'working',
               judge,

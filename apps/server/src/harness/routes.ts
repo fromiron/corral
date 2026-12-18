@@ -2,10 +2,11 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
-  AgentRole,
+  AgentConfig,
   type CommandError,
   ContentHash,
   canonicalJson,
+  ExecutionPurpose,
   HarnessBindingRef,
   HarnessDocumentDraft,
   HarnessEntryKey,
@@ -293,14 +294,6 @@ export function registerHarnessRoutes(
     action(reply, async () => {
       await mcp().credentials.cancelOAuth(Identifier.parse(request.params.loginId));
       return { ok: true };
-    }),
-  );
-  app.post<ProjectParams>(`${prefix}/projects/:projectId/criteria-files`, (request, reply) =>
-    action(reply, () => {
-      const { paths } = z
-        .strictObject({ paths: z.array(ResourcePath).max(20) })
-        .parse(request.body);
-      return files.criteriaFiles(Identifier.parse(request.params.projectId), paths);
     }),
   );
   app.get<ProjectParams>(`${prefix}/projects/:projectId/tools`, (request, reply) =>
@@ -605,18 +598,18 @@ export function registerHarnessRoutes(
       const input = z
         .strictObject({
           binding: HarnessBindingRef.optional(),
-          roleId: Identifier.optional(),
+          purpose: ExecutionPurpose.optional(),
           target: ProjectMcpRoleTarget.optional(),
-          skills: AgentRole.shape.skills,
-          mcpTools: AgentRole.shape.mcpTools,
+          skills: AgentConfig.shape.skills,
+          mcpTools: AgentConfig.shape.mcpTools,
           projectId: Identifier,
           runOverride: HarnessBindingRef.optional(),
         })
         .parse(request.body);
-      if (input.roleId)
+      if (input.purpose)
         return service.preview(
           {
-            id: input.roleId,
+            purpose: input.purpose,
             target: input.target,
             harness: input.binding,
             skills: input.skills,
@@ -626,7 +619,7 @@ export function registerHarnessRoutes(
           input.runOverride,
         );
       if (!input.binding || input.skills || input.mcpTools || input.target)
-        throw new Error('role preview requires a role ID');
+        throw new Error('agent preview requires an execution purpose');
       return service.preview(input.binding, input.projectId, input.runOverride);
     }),
   );

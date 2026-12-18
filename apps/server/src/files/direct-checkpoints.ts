@@ -10,9 +10,9 @@ import {
 import { ToolRefusal } from '@corral/core';
 import { isSecretName } from './comparison-search.ts';
 import { GitError, git, gitText } from './git.ts';
-import type { JoinPath } from './join-apply.ts';
+import type { RestorePath } from './restore-paths.ts';
 
-type Entry = NonNullable<JoinPath['before']>;
+type Entry = NonNullable<RestorePath['before']>;
 type ReadFile = (
   root: string,
   path: string,
@@ -21,12 +21,20 @@ type ReadFile = (
 type Capture =
   | { tree: string; unavailable?: never }
   | { tree?: never; unavailable: RestorePointUnavailable };
-export type DirectCommandChanges = JoinPath[] | null;
+export type DirectCommandChanges = RestorePath[] | null;
 
 const env = { GIT_CONFIG_GLOBAL: '/dev/null' };
 const fileLimit = 8 * 1024 * 1024;
 const scopeLimit = 64 * 1024 * 1024;
-const skipped = new Set(['.git', '.corral', 'node_modules', '.ssh', '.aws', '.gnupg']);
+const skipped = new Set([
+  '.git',
+  '.corral',
+  '.corral-state',
+  'node_modules',
+  '.ssh',
+  '.aws',
+  '.gnupg',
+]);
 const same = (a: Entry | null, b: Entry | null) => a?.oid === b?.oid && a?.mode === b?.mode;
 
 export function observedFilePath(path: string) {
@@ -91,6 +99,7 @@ export class DirectCheckpointStore {
           '--exclude-standard',
           '--exclude=node_modules/',
           '--exclude=.corral/',
+          '--exclude=.corral-state/',
           '--',
           '.',
         ],
@@ -153,7 +162,7 @@ export class DirectCheckpointStore {
     };
   }
 
-  async changes(before: string, after: string): Promise<JoinPath[]> {
+  async changes(before: string, after: string): Promise<RestorePath[]> {
     if (before === after) return [];
     const { stdout } = await git(
       this.directory,
@@ -161,7 +170,7 @@ export class DirectCheckpointStore {
       { env },
     );
     const fields = stdout.toString().split('\0');
-    const changes: JoinPath[] = [];
+    const changes: RestorePath[] = [];
     for (let i = 0; i + 1 < fields.length; i += 2) {
       const [oldMode, newMode, oldOid, newOid] = fields[i]!.slice(1).split(' ');
       changes.push({
@@ -212,7 +221,7 @@ export class DirectCheckpointStore {
           latest.set(path, live.get(path) ?? null);
       }
     }
-    const changes: JoinPath[] = [];
+    const changes: RestorePath[] = [];
     const excludedPaths: NonNullable<CheckpointRestorePlan['excludedPaths']> = [];
     const excludedCounts = { ambiguous: 0, unfinished: 0 };
     for (const [path, post] of [...latest].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {

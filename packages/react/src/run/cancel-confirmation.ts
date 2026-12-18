@@ -1,4 +1,4 @@
-import { isCrewFlow } from '@corral/contracts';
+import { TERMINAL_EXECUTION_STATUSES } from '@corral/contracts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RunSessionState, RunSessionStore, SessionCommand } from './session.ts';
 
@@ -33,10 +33,15 @@ export const RUN_CANCEL: SessionCommand = {
 };
 
 export function stopAsks(
-  state: Pick<RunSessionState, 'runId' | 'definition'>,
+  state: Pick<RunSessionState, 'runId' | 'snapshot' | 'projection'>,
   runId: string | null,
 ): boolean {
-  return !runId || state.runId !== runId || !state.definition || isCrewFlow(state.definition);
+  if (!runId || state.runId !== runId || !state.snapshot || !state.projection) return true;
+  let active = 0;
+  for (const task of Object.values(state.projection.executions)) {
+    if (!TERMINAL_EXECUTION_STATUSES.has(task.status) && ++active > 1) return true;
+  }
+  return false;
 }
 
 export function stopFromCommand(session: RunSessionStore, runId: string): void {

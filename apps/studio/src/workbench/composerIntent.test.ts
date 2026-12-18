@@ -1,5 +1,4 @@
 import { emptyProjection, type RunProjection } from '@corral/core';
-import { linearCorral } from '@corral/testkit';
 import { describe, expect, it } from 'vitest';
 import { intentOf, resolveIntent, type SteerTarget, targetsOf } from './composerIntent.ts';
 
@@ -246,10 +245,11 @@ function projection(): RunProjection {
   const value = emptyProjection('run_live');
   value.status = 'running';
   value.executionOrder = ['exec_writer', 'exec_review', 'exec_check', 'exec_done', 'exec_second'];
-  const execution = (id: string, nodeId: string, status: string, waitingOn = null as unknown) =>
+  const execution = (id: string, name: string, status: string, waitingOn = null as unknown) =>
     ({
       executionId: id,
-      nodeId,
+      name,
+      purpose: id === 'exec_writer' ? 'main' : id === 'exec_check' ? 'review' : 'inspect',
       taskId: `task_${id}`,
       attemptNo: 1,
       status,
@@ -259,47 +259,23 @@ function projection(): RunProjection {
       error: null,
     }) as never;
   value.executions = {
-    exec_writer: execution('exec_writer', 'writer', 'active'),
-    exec_review: execution('exec_review', 'review', 'waiting_approval'),
+    exec_writer: execution('exec_writer', 'Writer', 'active'),
+    exec_review: execution('exec_review', 'Review', 'waiting_approval'),
     exec_check: execution('exec_check', 'check', 'active'),
-    exec_done: execution('exec_done', 'writer', 'succeeded'),
-    exec_second: execution('exec_second', 'writer', 'waiting_children'),
+    exec_done: execution('exec_done', 'Writer', 'succeeded'),
+    exec_second: execution('exec_second', 'Writer', 'waiting_children'),
   };
   return value;
 }
 
-function definition() {
-  const corral = linearCorral(['writer', 'review']);
-  return {
-    ...corral,
-    nodes: [
-      ...corral.nodes.map((node) =>
-        node.id === 'writer'
-          ? { ...node, label: 'Writer' }
-          : node.id === 'review'
-            ? { ...node, label: 'Review' }
-            : node,
-      ),
-      {
-        id: 'check',
-        label: 'Checks',
-        type: 'decision' as const,
-        mode: 'check' as const,
-        checkIds: ['lint'],
-        inputBindings: [],
-      },
-    ],
-  };
-}
-
 describe('targets read from the run projection', () => {
   it('lists the open executions that can take an instruction, and which of them can be cut', () => {
-    expect(targetsOf(projection(), definition() as never)).toEqual({
+    expect(targetsOf(projection())).toEqual({
       lead: 'exec_writer',
       targets: [
         { id: 'exec_writer', label: 'Writer · #1', interruptible: true, awaiting: false },
         { id: 'exec_review', label: 'Review', interruptible: false, awaiting: true },
-        // A check step calls no model: it takes no instruction.
+        // An independent review receives no instructions.
         { id: 'exec_second', label: 'Writer · #5', interruptible: false, awaiting: false },
       ],
     });
@@ -319,7 +295,7 @@ describe('targets read from the run projection', () => {
         required: true,
       },
     } as never;
-    expect(targetsOf(value, definition() as never).targets[0]).toEqual(
+    expect(targetsOf(value).targets[0]).toEqual(
       expect.objectContaining({ id: 'exec_writer', interruptible: false, awaiting: true }),
     );
   });
@@ -328,7 +304,7 @@ describe('targets read from the run projection', () => {
     for (const status of ['cancelling', 'succeeded', 'cancelled'] as const) {
       const value = projection();
       value.status = status;
-      expect(targetsOf(value, definition() as never).targets).toEqual([]);
+      expect(targetsOf(value).targets).toEqual([]);
     }
   });
 
@@ -338,14 +314,7 @@ describe('targets read from the run projection', () => {
       ...value.executions.exec_writer,
       status: 'cancelling',
     } as never;
-    expect(targetsOf(value, definition() as never).targets.map((item) => item.id)).toEqual([
-      'exec_review',
-      'exec_second',
-    ]);
-  });
-
-  it('names an execution by its node id while the definition is not read yet', () => {
-    expect(targetsOf(projection(), null).targets[0]?.label).toBe('writer · #1');
+    expect(targetsOf(value).targets.map((item) => item.id)).toEqual(['exec_review', 'exec_second']);
   });
 
   it('an advisor takes no instruction: it is no join target (features/advisor.md)', () => {
@@ -354,14 +323,13 @@ describe('targets read from the run projection', () => {
     value.executions.exec_advisor = {
       ...value.executions.exec_writer,
       executionId: 'exec_advisor',
-      nodeId: 'writer',
+      purpose: 'advisor',
       taskId: 'task_advisor',
       status: 'waiting_message',
-      advisor: true,
     } as never;
-    const targets = targetsOf(value, definition() as never).targets;
+    const targets = targetsOf(value).targets;
     expect(targets.map((item) => item.id)).not.toContain('exec_advisor');
-    // Nor does it make another of a role's name need its place to be told apart.
+    // Nor does it make another execution's name need its place to be told apart.
     expect(targets.map((item) => item.label)).toEqual(['Writer · #1', 'Review', 'Writer · #5']);
   });
 });

@@ -17,7 +17,7 @@ import {
   resolveProfileContext,
   waitForProjection,
 } from '@corral/core';
-import { FakeClock, Gate, linearCorral, SequentialIdFactory } from '@corral/testkit';
+import { agentConfig, FakeClock, Gate, runRequest, SequentialIdFactory } from '@corral/testkit';
 import type { StreamFn } from '@earendil-works/pi-agent-core';
 import {
   type AssistantMessageEvent,
@@ -59,7 +59,7 @@ const harness: EffectiveHarnessSnapshot = {
   policyRevision: 1,
   policy: 'trusted-native',
   resources: [],
-  allowedTools: ['write_artifact', 'submit_result'],
+  allowedTools: ['report_claims'],
   tools: [],
   diagnostics: [],
 };
@@ -79,27 +79,17 @@ const userTexts = (context: { messages: unknown[] }) =>
             .join(''),
     );
 
-function lastArtifactVersion(context: { messages: unknown[] }): string {
-  const found = JSON.stringify(context.messages).match(/artifactVersionId\\?":\\?"([^"\\]+)/g);
-  const last = found?.at(-1)?.match(/artifactVersionId\\?":\\?"([^"\\]+)/)?.[1];
-  if (!last) throw new Error('no write_artifact result in the transcript');
-  return last;
-}
-
-/** Writes and submits a result, then answers; `seen` records each request's context. */
-const writeThenSubmit = (seen: unknown[][] = []): FauxResponseStep[] => [
+const claimThenAnswer = (seen: unknown[][] = []): FauxResponseStep[] => [
   (context) => {
     seen.push(JSON.parse(JSON.stringify(context.messages)));
-    return fauxAssistantMessage([fauxToolCall('write_artifact', { text: 'Cited.' })], {
-      stopReason: 'toolUse',
-    });
+    return fauxAssistantMessage(
+      [fauxToolCall('report_claims', { claims: [{ kind: 'other', text: 'Cited.', cites: [] }] })],
+      {
+        stopReason: 'toolUse',
+      },
+    );
   },
-  (context) =>
-    fauxAssistantMessage(
-      [fauxToolCall('submit_result', { artifactVersionIds: [lastArtifactVersion(context)] })],
-      { stopReason: 'toolUse' },
-    ),
-  fauxAssistantMessage('Done.'),
+  fauxAssistantMessage('Cited.'),
 ];
 
 /**
@@ -231,16 +221,17 @@ function runtime(
       payload: { executionId: current.executionId, attemptNo: 1 },
     });
   const start = async (brief?: string) => {
-    const definition = linearCorral(['writer']);
-    if (brief) definition.input.brief = brief;
-    if (sdk) for (const role of definition.roles) role.harness = harness.binding;
-    const { runId, receipt } = await transport.startRun({
-      schemaVersion: '0.1',
+    const request = runRequest({
+      mode: 'live',
       commandId: 'cmd_live',
       ...(options.queue ? { sessionId: options.queue.sessionId } : {}),
-      definition,
-      mode: 'live',
+      main: agentConfig({
+        allowedCollaborationTools: [],
+        ...(sdk ? { harness: harness.binding } : {}),
+      }),
     });
+    if (brief) request.input.brief = brief;
+    const { runId, receipt } = await transport.startRun(request);
     if (!runId) throw new Error(JSON.stringify(receipt.error));
     const events: RunEvent[] = [];
     const published: { modelCallId: string; chunkIndex: number; text: string }[] = [];
@@ -291,7 +282,7 @@ describe('directives sent while the worker is starting', () => {
     async (worker) => {
       const gate = new Gate();
       const seen: unknown[][] = [];
-      const { transport, start } = runtime(writeThenSubmit(seen), { worker, workerGate: gate });
+      const { transport, start } = runtime(claimThenAnswer(seen), { worker, workerGate: gate });
       const { runId, executionId, events, steer, directiveOf } = await start();
       expect((await steer('Keep the API.', 'cmd_join')).status).toBe('queued');
       // The adapter handed the worker over before it sent `ready`: the interrupt is not lowered,
@@ -384,7 +375,7 @@ describe('a stream that breaks', () => {
           stopReason: 'error',
           errorMessage: 'fetch failed',
         }),
-        ...writeThenSubmit(),
+        ...claimThenAnswer(),
       ],
       { worker, wrapStream: holdFirstText(streamed, release) },
     );
@@ -446,7 +437,7 @@ describe('a stream that breaks', () => {
             await release.wait();
             return fauxAssistantMessage('', { stopReason: 'error', errorMessage: 'fetch failed' });
           },
-          ...writeThenSubmit(seen),
+          ...claimThenAnswer(seen),
         ],
         { worker },
       );
@@ -490,7 +481,7 @@ describe('a stream that breaks', () => {
           contexts.push(JSON.parse(JSON.stringify(context.messages)));
           return fauxAssistantMessage('', { stopReason: 'error', errorMessage: 'fetch failed' });
         },
-        ...writeThenSubmit(contexts),
+        ...claimThenAnswer(contexts),
       ],
       { workerGate: gate },
     );
@@ -521,11 +512,13 @@ describe('a response cut by an interrupt', () => {
         fauxAssistantMessage(
           [
             fauxText('A long answer the person did not want.'),
-            fauxToolCall('write_artifact', { text: 'Draft.' }),
+            fauxToolCall('report_claims', {
+              claims: [{ kind: 'other', text: 'Draft.', cites: [] }],
+            }),
           ],
           { stopReason: 'toolUse' },
         ),
-        ...writeThenSubmit(),
+        ...claimThenAnswer(),
       ],
       { worker, wrapStream: holdFirstText(streamed, release, deaf) },
     );
@@ -595,7 +588,7 @@ describe('what marks a call unfinished', () => {
       const { transport, start } = runtime(
         [
           fauxAssistantMessage('An answer cut by the output limit.', { stopReason: 'length' }),
-          ...writeThenSubmit(),
+          ...claimThenAnswer(),
         ],
         { worker },
       );
@@ -623,7 +616,7 @@ describe('what marks a call unfinished', () => {
           stopReason: 'error',
           errorMessage: 'fetch failed',
         }),
-        ...writeThenSubmit(),
+        ...claimThenAnswer(),
       ],
       {
         worker: 'sdk',
@@ -649,7 +642,7 @@ describe('what marks a call unfinished', () => {
 
   it('an SDK stream that throws after it showed text records no confirmed response', async () => {
     const { transport, coordinator, start } = runtime(
-      [fauxAssistantMessage('Partial answer, then the socket closed.'), ...writeThenSubmit()],
+      [fauxAssistantMessage('Partial answer, then the socket closed.'), ...claimThenAnswer()],
       {
         worker: 'sdk',
         wrapStream: firstStream(
@@ -689,14 +682,13 @@ describe('what marks a call unfinished', () => {
       contextPolicy: policy,
       ...(wrapStream ? { wrapStream } : {}),
     });
-    const definition = linearCorral(['writer']);
-    definition.input.brief = 'Keep this requirement. '.repeat(700);
-    const { runId, receipt } = await transport.startRun({
-      schemaVersion: '0.1',
-      commandId: 'cmd_live',
-      definition,
+    const request = runRequest({
       mode: 'live',
+      commandId: 'cmd_live',
+      main: agentConfig({ allowedCollaborationTools: [] }),
     });
+    request.input.brief = 'Keep this requirement. '.repeat(700);
+    const { runId, receipt } = await transport.startRun(request);
     if (!runId) throw new Error(JSON.stringify(receipt.error));
     const events: RunEvent[] = [];
     transport.subscribe(runId, 0, { onEvent: (e) => events.push(e), onFrame: () => {} });
@@ -712,7 +704,7 @@ describe('what marks a call unfinished', () => {
   it('a pi-core compaction summary that ends in an error records no confirmed response', async () => {
     const { final, summaries } = await compacting([
       fauxAssistantMessage('Partial summ', { stopReason: 'error', errorMessage: 'fetch failed' }),
-      ...writeThenSubmit(),
+      ...claimThenAnswer(),
     ]);
     expect(final.status).toBe('failed');
     expect(summaries.length).toBeGreaterThan(0);
@@ -722,7 +714,7 @@ describe('what marks a call unfinished', () => {
 
   it('a pi-core compaction summary whose stream throws records no confirmed response', async () => {
     const { final, summaries } = await compacting(
-      writeThenSubmit(),
+      claimThenAnswer(),
       firstStream(() => {
         throw new Error('socket closed');
       }),
@@ -809,7 +801,7 @@ describe('an automatic compaction whose summary fails', () => {
           : fauxAssistantMessage('Partial summary, then the socket closed.'),
         // What a run that went on anyway would use: a valid summary, then the task.
         fauxAssistantMessage('Summary: keep the requirement; nothing done yet.'),
-        ...writeThenSubmit(),
+        ...claimThenAnswer(),
       ],
       {
         worker,
@@ -868,7 +860,7 @@ describe('an automatic compaction whose summary fails', () => {
       const { transport, coordinator, start, streamFrames } = runtime(
         [
           fauxAssistantMessage('Summary: keep the requirement; nothing done yet.'),
-          ...writeThenSubmit(),
+          ...claimThenAnswer(),
         ],
         { worker, contextPolicy: contextPolicy('core-auto', 4000) },
       );
@@ -905,19 +897,31 @@ describe('a manual compaction waiting on the turn in flight', () => {
               errorMessage: 'fetch failed',
             })
           : fauxAssistantMessage(
-              [fauxText('Drafting first.'), fauxToolCall('write_artifact', { text: 'Draft.' })],
+              [
+                fauxText('Drafting first.'),
+                fauxToolCall('report_claims', {
+                  claims: [{ kind: 'other', text: 'Draft.', cites: [] }],
+                }),
+              ],
               { stopReason: 'toolUse' },
             ),
         // The SDK answers the interrupt in a turn of its own before it compacts.
         ...(first === 'cut' && worker === 'sdk'
           ? [
-              fauxAssistantMessage([fauxToolCall('write_artifact', { text: 'Cited draft.' })], {
-                stopReason: 'toolUse',
-              }),
+              fauxAssistantMessage(
+                [
+                  fauxToolCall('report_claims', {
+                    claims: [{ kind: 'other', text: 'Cited draft.', cites: [] }],
+                  }),
+                ],
+                {
+                  stopReason: 'toolUse',
+                },
+              ),
             ]
           : []),
         fauxAssistantMessage(SUMMARY),
-        ...writeThenSubmit(seen),
+        ...claimThenAnswer(seen),
       ],
       {
         worker,
@@ -1020,7 +1024,7 @@ describe('a directive that reaches the worker around the end of a turn', () => {
       stopReason: 'error',
       errorMessage: 'fetch failed',
     }),
-    ...writeThenSubmit(),
+    ...claimThenAnswer(),
   ];
   const microtasks = async (n: number) => {
     for (let i = 0; i < n; i++) await Promise.resolve();
@@ -1191,11 +1195,11 @@ describe('a directive that reaches the worker around the end of a turn', () => {
           fauxAssistantMessage(
             [
               fauxText('A long answer the person did not want.'),
-              fauxToolCall('write_artifact', { text: 'D.' }),
+              fauxToolCall('report_claims', { claims: [{ kind: 'other', text: 'D.', cites: [] }] }),
             ],
             { stopReason: 'toolUse' },
           ),
-          ...writeThenSubmit(),
+          ...claimThenAnswer(),
         ],
         { worker, wrapStream: cutWithout(ending, streamed, release) },
       );
@@ -1224,7 +1228,7 @@ describe('a directive that reaches the worker around the end of a turn', () => {
     const streamed = new Gate(),
       release = new Gate();
     const { transport, start } = runtime(
-      [fauxAssistantMessage('A first answer without any tool call.'), ...writeThenSubmit()],
+      [fauxAssistantMessage('A first answer without any tool call.'), ...claimThenAnswer()],
       { worker: 'sdk', wrapStream: holdFirstText(streamed, release) },
     );
     const { runId, executionId, steer, directiveOf } = await start();
@@ -1246,7 +1250,7 @@ describe('a directive that reaches the worker around the end of a turn', () => {
     'a directive that reaches the %s worker after a turn ended in a tool call rides the next request',
     async (worker) => {
       let sent: Promise<Receipt> | undefined;
-      const { transport, start, steerNow } = runtime(writeThenSubmit(), {
+      const { transport, start, steerNow } = runtime(claimThenAnswer(), {
         worker,
         onWorkerFrame: (frame) => {
           if (frame.type !== 'observe' || sent) return;
@@ -1280,7 +1284,7 @@ describe('a directive that reaches the worker around the end of a turn', () => {
               requestId: null,
             }),
           }),
-          ...writeThenSubmit(),
+          ...claimThenAnswer(),
         ],
         {
           worker,
@@ -1372,17 +1376,14 @@ describe('empty and whitespace-only text', () => {
         requestId: null,
       }),
     });
-  const submitAfterWrite: FauxResponseStep[] = [
-    (context) =>
-      fauxAssistantMessage(
-        [fauxToolCall('submit_result', { artifactVersionIds: [lastArtifactVersion(context)] })],
-        { stopReason: 'toolUse' },
-      ),
-    fauxAssistantMessage('Done.'),
-  ];
+  const answerAfterClaim: FauxResponseStep[] = [fauxAssistantMessage('Cited.')];
   const whitespaceThenText = () =>
     fauxAssistantMessage(
-      [fauxText('\n'), fauxText('Real text.'), fauxToolCall('write_artifact', { text: 'A.' })],
+      [
+        fauxText('\n'),
+        fauxText('Real text.'),
+        fauxToolCall('report_claims', { claims: [{ kind: 'other', text: 'A.', cites: [] }] }),
+      ],
       { stopReason: 'toolUse' },
     );
 
@@ -1406,13 +1407,17 @@ describe('empty and whitespace-only text', () => {
     async (worker) => {
       const { final, frames } = await streamed(worker, [
         fauxAssistantMessage(
-          [fauxText(''), fauxText('Hello there.'), fauxToolCall('write_artifact', { text: 'A.' })],
+          [
+            fauxText(''),
+            fauxText('Hello there.'),
+            fauxToolCall('report_claims', { claims: [{ kind: 'other', text: 'A.', cites: [] }] }),
+          ],
           { stopReason: 'toolUse' },
         ),
-        ...submitAfterWrite,
+        ...answerAfterClaim,
       ]);
       expect(final.status).toBe('succeeded');
-      expect(frames).toEqual(['call_0001#0="Hello there."']);
+      expect(frames).toEqual(['call_0001#0="Hello there."', 'call_0002#0="Cited."']);
     },
   );
 
@@ -1421,7 +1426,7 @@ describe('empty and whitespace-only text', () => {
     async (worker) => {
       const { final, frames, partial } = await streamed(worker, [
         failing('\n'),
-        ...writeThenSubmit(),
+        ...claimThenAnswer(),
       ]);
       expect(final.status).toBe('succeeded');
       const [retried] = Object.keys(final.modelCalls);
@@ -1458,7 +1463,7 @@ describe('empty and whitespace-only text', () => {
             requestId: null,
           }),
         }),
-        ...writeThenSubmit(),
+        ...claimThenAnswer(),
       ]);
       expect(final.status).toBe('failed');
       expect(frames).toEqual([]);
@@ -1472,9 +1477,16 @@ describe('empty and whitespace-only text', () => {
       const { final, frames, partial, calls } = await streamed(
         worker,
         [
-          fauxAssistantMessage([fauxToolCall('write_artifact', { text: 'First.' })], {
-            stopReason: 'toolUse',
-          }),
+          fauxAssistantMessage(
+            [
+              fauxToolCall('report_claims', {
+                claims: [{ kind: 'other', text: 'First.', cites: [] }],
+              }),
+            ],
+            {
+              stopReason: 'toolUse',
+            },
+          ),
           fauxAssistantMessage('\n', {
             stopReason: 'error',
             errorMessage: JSON.stringify({
@@ -1485,7 +1497,7 @@ describe('empty and whitespace-only text', () => {
             }),
           }),
           fauxAssistantMessage('Summary that keeps the required task.'),
-          ...writeThenSubmit(),
+          ...claimThenAnswer(),
         ],
         {
           contextPolicy: contextPolicy('core-auto', 64000),
@@ -1494,7 +1506,7 @@ describe('empty and whitespace-only text', () => {
       );
       expect(final.status).toBe('succeeded');
       expect(final.modelCalls[calls[1] ?? '']?.responseRef).toBeNull();
-      expect(frames).toEqual([]);
+      expect(frames).toEqual([`${calls.at(-1)}#0="Cited."`]);
       expect(partial).toEqual({});
     },
   );
@@ -1504,7 +1516,7 @@ describe('empty and whitespace-only text', () => {
     async (worker) => {
       const { final, frames, partial, calls } = await streamed(
         worker,
-        [whitespaceThenText(), ...writeThenSubmit()],
+        [whitespaceThenText(), ...claimThenAnswer()],
         {
           wrap: holdFirstText,
           act: ({ steer }) => steer('Stop and cite.', 'cmd_cut', 'interrupt'),
@@ -1522,7 +1534,7 @@ describe('empty and whitespace-only text', () => {
     async (worker) => {
       const { final, frames, partial } = await streamed(
         worker,
-        [whitespaceThenText(), ...writeThenSubmit()],
+        [whitespaceThenText(), ...claimThenAnswer()],
         { wrap: holdFirstText, act: ({ cancel }) => cancel() },
       );
       expect(final.status).toBe('cancelled');
@@ -1536,7 +1548,7 @@ describe('empty and whitespace-only text', () => {
     async (worker) => {
       const { final, frames, partial } = await streamed(
         worker,
-        [fauxAssistantMessage([fauxText('\n'), fauxText('Real text.')]), ...writeThenSubmit()],
+        [fauxAssistantMessage([fauxText('\n'), fauxText('Real text.')]), ...claimThenAnswer()],
         { wrap: throwAfterFirstText, act: async () => {} },
       );
       expect(final.status).toBe('failed');
@@ -1550,10 +1562,16 @@ describe('empty and whitespace-only text', () => {
     'whitespace before a %s tool call goes out when the response ends whole, on the same call',
     async (worker) => {
       const { final, frames, shown } = await streamed(worker, [
-        fauxAssistantMessage([fauxText('\n \n'), fauxToolCall('write_artifact', { text: 'A.' })], {
-          stopReason: 'toolUse',
-        }),
-        ...submitAfterWrite,
+        fauxAssistantMessage(
+          [
+            fauxText('\n \n'),
+            fauxToolCall('report_claims', { claims: [{ kind: 'other', text: 'A.', cites: [] }] }),
+          ],
+          {
+            stopReason: 'toolUse',
+          },
+        ),
+        ...answerAfterClaim,
       ]);
       expect(final.status).toBe('succeeded');
       expect(frames.filter((frame) => frame.startsWith('call_0001#'))).toEqual([
@@ -1570,11 +1588,17 @@ describe('empty and whitespace-only text', () => {
     'whitespace before a %s tool call is not sent when the response then fails',
     async (worker) => {
       const { final, frames, partial } = await streamed(worker, [
-        fauxAssistantMessage([fauxText('\n\n'), fauxToolCall('write_artifact', { text: 'A.' })], {
-          stopReason: 'error',
-          errorMessage: 'fetch failed',
-        }),
-        ...writeThenSubmit(),
+        fauxAssistantMessage(
+          [
+            fauxText('\n\n'),
+            fauxToolCall('report_claims', { claims: [{ kind: 'other', text: 'A.', cites: [] }] }),
+          ],
+          {
+            stopReason: 'error',
+            errorMessage: 'fetch failed',
+          },
+        ),
+        ...claimThenAnswer(),
       ]);
       expect(final.status).toBe('failed');
       expect(frames).toEqual([]);
@@ -1589,10 +1613,15 @@ describe('empty and whitespace-only text', () => {
         worker,
         [
           fauxAssistantMessage(
-            [fauxText('\n\n'), fauxToolCall('write_artifact', { text: 'A long draft.' })],
+            [
+              fauxText('\n\n'),
+              fauxToolCall('report_claims', {
+                claims: [{ kind: 'other', text: 'A long draft.', cites: [] }],
+              }),
+            ],
             { stopReason: 'toolUse' },
           ),
-          ...writeThenSubmit(),
+          ...claimThenAnswer(),
         ],
         {
           wrap: (streamed, release) => holdFirstText(streamed, release, false, 'toolcall_delta'),
@@ -1611,10 +1640,14 @@ describe('empty and whitespace-only text', () => {
     async (worker) => {
       const { final, frames } = await streamed(worker, [
         fauxAssistantMessage(
-          [fauxText('\n\n'), fauxToolCall('write_artifact', { text: 'A.' }), fauxText('Writing.')],
+          [
+            fauxText('\n\n'),
+            fauxToolCall('report_claims', { claims: [{ kind: 'other', text: 'A.', cites: [] }] }),
+            fauxText('Writing.'),
+          ],
           { stopReason: 'toolUse' },
         ),
-        ...submitAfterWrite,
+        ...answerAfterClaim,
       ]);
       expect(final.status).toBe('succeeded');
       expect(frames.filter((frame) => frame.startsWith('call_0001#'))).toEqual([
@@ -1629,7 +1662,7 @@ describe('empty and whitespace-only text', () => {
     async (worker) => {
       const { final, frames, calls } = await streamed(worker, [
         fauxAssistantMessage([fauxText('\n'), fauxText('\n')]),
-        ...writeThenSubmit(),
+        ...claimThenAnswer(),
       ]);
       expect(final.modelCalls[calls[0] ?? '']?.responseRef).not.toBeNull();
       expect(frames.filter((frame) => frame.startsWith('call_0001#'))).toEqual([
@@ -1647,7 +1680,7 @@ describe('empty and whitespace-only text', () => {
           stopReason: 'error',
           errorMessage: 'fetch failed',
         }),
-        ...writeThenSubmit(),
+        ...claimThenAnswer(),
       ]);
       expect(final.status).toBe('failed');
       expect(frames).toEqual([
@@ -1669,11 +1702,11 @@ describe('empty and whitespace-only text', () => {
           [
             fauxText('\n'),
             fauxText('Hello there.'),
-            fauxToolCall('write_artifact', { text: 'A.' }),
+            fauxToolCall('report_claims', { claims: [{ kind: 'other', text: 'A.', cites: [] }] }),
           ],
           { stopReason: 'toolUse' },
         ),
-        ...submitAfterWrite,
+        ...answerAfterClaim,
       ]);
       expect(final.status).toBe('succeeded');
       const [failed, retry] = calls;
@@ -1691,9 +1724,16 @@ describe('empty and whitespace-only text', () => {
       const { final, frames, calls } = await streamed(
         worker,
         [
-          fauxAssistantMessage([fauxToolCall('write_artifact', { text: 'First.' })], {
-            stopReason: 'toolUse',
-          }),
+          fauxAssistantMessage(
+            [
+              fauxToolCall('report_claims', {
+                claims: [{ kind: 'other', text: 'First.', cites: [] }],
+              }),
+            ],
+            {
+              stopReason: 'toolUse',
+            },
+          ),
           fauxAssistantMessage('\n', {
             stopReason: 'error',
             errorMessage: JSON.stringify({
@@ -1705,10 +1745,14 @@ describe('empty and whitespace-only text', () => {
           }),
           fauxAssistantMessage('Summary that keeps the required task.'),
           fauxAssistantMessage(
-            [fauxText('\n'), fauxText('Again.'), fauxToolCall('write_artifact', { text: 'B.' })],
+            [
+              fauxText('\n'),
+              fauxText('Again.'),
+              fauxToolCall('report_claims', { claims: [{ kind: 'other', text: 'B.', cites: [] }] }),
+            ],
             { stopReason: 'toolUse' },
           ),
-          ...submitAfterWrite,
+          ...answerAfterClaim,
         ],
         {
           contextPolicy: contextPolicy('core-auto', 64000),
@@ -1736,7 +1780,7 @@ describe('empty and whitespace-only text', () => {
               requestId: null,
             }),
           }),
-          ...writeThenSubmit(),
+          ...claimThenAnswer(),
         ],
         {
           // The provider never sends `done` or `error`; only the result says how it ended.
@@ -1768,10 +1812,13 @@ describe('empty and whitespace-only text', () => {
       const text = ['\n', ' \n', '\t', 'Hello there.', ' ', 'Again.'];
       const { final, frames } = await streamed(worker, [
         fauxAssistantMessage(
-          [...text.map((part) => fauxText(part)), fauxToolCall('write_artifact', { text: 'A.' })],
+          [
+            ...text.map((part) => fauxText(part)),
+            fauxToolCall('report_claims', { claims: [{ kind: 'other', text: 'A.', cites: [] }] }),
+          ],
           { stopReason: 'toolUse' },
         ),
-        ...submitAfterWrite,
+        ...answerAfterClaim,
       ]);
       expect(final.status).toBe('succeeded');
       const first = frames.filter((frame) => frame.startsWith('call_0001#'));
@@ -1818,7 +1865,7 @@ it.each([
     const seen: unknown[][] = [];
     let physical = 0,
       launches = 0;
-    const { transport, coordinator, start } = runtime(writeThenSubmit(seen), {
+    const { transport, coordinator, start } = runtime(claimThenAnswer(seen), {
       worker,
       workerGate,
       bridged,
@@ -1956,7 +2003,7 @@ it.each(['sdk', 'pi-core'] as const)(
 describe('an interrupt before the adapter hands the SDK worker over', () => {
   it('is lowered to the next request and rides the first request without cutting anything', async () => {
     const resources = new Gate();
-    const { transport, start, steerNow } = runtime(writeThenSubmit(), {
+    const { transport, start, steerNow } = runtime(claimThenAnswer(), {
       worker: 'sdk',
       harness: async () => {
         await resources.wait();

@@ -92,22 +92,29 @@ const version = (id: string, artifactId: string): ArtifactVersionView => ({
 
 it('lists a partial result the run no longer keeps as a row that cannot be opened', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-  // A failed run keeps each step's last submission (here the one its fork carried); the
-  // other version it made was released when it ended (api-contract.md, 산출물 본문 수명).
   const projection: RunProjection = {
     ...emptyProjection('run_a'),
     status: 'failed',
-    artifacts: { kept: version('kept', 'draft'), gone: version('gone', 'notes') },
-    forkedFrom: {
-      runId: 'run_0',
-      nodeId: 'write',
-      carried: [{ nodeId: 'write', artifactVersionIds: ['kept'] }],
+    tasks: {
+      draft: {
+        taskId: 'draft',
+        purpose: 'inspect',
+        name: 'Writer',
+        contract: 'draft',
+        status: 'completed',
+        activeExecutionId: null,
+        attemptCount: 1,
+        submittedArtifactVersionIds: ['kept'],
+      },
+    },
+    artifacts: {
+      kept: version('kept', 'draft'),
+      gone: { ...version('gone', 'notes'), bodyAvailable: false },
     },
   };
   fixture.services = {
     transport: {
       getSnapshot: async () => ({ projection }),
-      getRunDefinition: async () => ({ nodes: [] }),
     },
   };
   const runs = [{ runId: 'run_a', status: 'failed' } as RunSummary];
@@ -150,7 +157,8 @@ it('lists a partial result the run no longer keeps as a row that cannot be opene
 const summary = (runId: string, status: RunSummary['status']): RunSummary => ({
   runId,
   status,
-  corralId: 'team',
+  requestId: runId,
+  round: 1,
   projectId: 'project',
   sessionId: 'session',
   startedAt: '2026-11-16T00:00:00Z',
@@ -165,7 +173,7 @@ async function showRunPanel(
   followRun = false,
 ) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-  fixture.services = { transport: { getRunDefinition: async () => null } };
+  fixture.services = { transport: { getRunSnapshot: async () => null } };
   const setSearch = vi.fn();
   const onOpenRun = vi.fn();
   const container = document.createElement('div');
@@ -211,16 +219,11 @@ async function showRunPanel(
 const past = summary('run_past', 'succeeded');
 const going = summary('run_going', 'running');
 
-const results = async (
-  byRun: Record<string, RunProjection>,
-  runs: RunSummary[],
-  nodes: { id: string; label: string }[] = [],
-) => {
+const results = async (byRun: Record<string, RunProjection>, runs: RunSummary[]) => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   fixture.services = {
     transport: {
       getSnapshot: async (runId: string) => ({ projection: byRun[runId] }),
-      getRunDefinition: async () => ({ nodes }),
     },
   };
   const onOpen = vi.fn();
@@ -248,7 +251,7 @@ it('opens a run from its group heading, the way to a run whose results are no lo
     ...emptyProjection('run_1'),
     status: 'succeeded',
     artifacts: { old: { ...version('old', 'draft'), bodyAvailable: false } },
-    output: { nodeId: 'write', artifactVersionIds: ['old'] },
+    output: { artifactVersionIds: ['old'] },
   };
   const { container, onOpen, onOpenRun } = await results({ run_1: released }, [
     { runId: 'run_1', status: 'succeeded' } as RunSummary,
@@ -269,13 +272,13 @@ it('does not offer to open a final result an earlier run no longer keeps', async
     ...emptyProjection('run_1'),
     status: 'succeeded',
     artifacts: { old: { ...version('old', 'draft'), bodyAvailable: false } },
-    output: { nodeId: 'write', artifactVersionIds: ['old'] },
+    output: { artifactVersionIds: ['old'] },
   };
   const later: RunProjection = {
     ...emptyProjection('run_2'),
     status: 'succeeded',
     artifacts: { now: version('now', 'draft') },
-    output: { nodeId: 'write', artifactVersionIds: ['now'] },
+    output: { artifactVersionIds: ['now'] },
   };
   const { container, onOpen } = await results({ run_1: earlier, run_2: later }, [
     { runId: 'run_1', status: 'succeeded' } as RunSummary,
@@ -292,39 +295,23 @@ it('does not offer to open a final result an earlier run no longer keeps', async
 });
 
 it('groups results by run and keeps who made each and that its text is gone from being cut', async () => {
-  const nodes = [
-    { id: 'write', label: 'Assistant' },
-    { id: 'inv', label: 'Cause investigation' },
-  ];
   const by = (id: string, artifactId: string, executionId: string, kept: boolean) => ({
     ...version(id, artifactId),
     authorExecutionId: executionId,
     ...(kept ? {} : { bodyAvailable: false }),
   });
-  const run = (
-    runId: string,
-    artifacts: RunProjection['artifacts'],
-    final: string,
-    carried: string[],
-  ) =>
+  const run = (runId: string, artifacts: RunProjection['artifacts'], final: string) =>
     ({
       ...emptyProjection(runId),
       status: 'succeeded',
       artifacts,
       executions: {
-        exec_a: { nodeId: 'write' },
-        exec_b: { nodeId: 'inv' },
-        exec_c: { nodeId: 'inv' },
+        exec_a: { purpose: 'main', name: 'Assistant' },
+        exec_b: { purpose: 'inspect', name: 'Cause investigation' },
+        exec_c: { purpose: 'inspect', name: 'Cause investigation' },
       },
       executionOrder: ['exec_a', 'exec_b', 'exec_c'],
-      output: { nodeId: 'write', artifactVersionIds: [final] },
-      forkedFrom: carried.length
-        ? {
-            runId: 'run_0',
-            nodeId: 'write',
-            carried: [{ nodeId: 'inv', artifactVersionIds: carried }],
-          }
-        : null,
+      output: { artifactVersionIds: [final] },
     }) as unknown as RunProjection;
   const { container } = await results(
     {
@@ -336,7 +323,6 @@ it('groups results by run and keeps who made each and that its text is gone from
           n2: by('n2', 'findings', 'exec_c', false),
         },
         'd1',
-        [],
       ),
       run_2: run(
         'run_2',
@@ -346,14 +332,12 @@ it('groups results by run and keeps who made each and that its text is gone from
           m2: by('m2', 'findings', 'exec_c', true),
         },
         'd2',
-        ['m2'],
       ),
     },
     [
       { runId: 'run_1', status: 'succeeded' } as RunSummary,
       { runId: 'run_2', status: 'succeeded' } as RunSummary,
     ],
-    nodes,
   );
   // One group a run, newest first, each named once by its heading.
   const groups = [...container.querySelectorAll('section[aria-label]')];

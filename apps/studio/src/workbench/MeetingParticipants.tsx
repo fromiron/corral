@@ -1,4 +1,4 @@
-import { type AutoModelChoice, type MeetingView, SECRETARY_ID } from '@corral/contracts';
+import { type MeetingView, type ModelChoice, SECRETARY_ID } from '@corral/contracts';
 import { modelNameAlone } from '@corral/core';
 import {
   AgentAvatar,
@@ -15,11 +15,7 @@ import { useModelProfiles } from './useModels.ts';
 
 export function useMeetingModelLabel() {
   const profiles = useModelProfiles();
-  return (
-    { modelProfile: profileId, externalAgent }: AutoModelChoice,
-    name: string,
-    short = false,
-  ) => {
+  return ({ modelProfile: profileId, externalAgent }: ModelChoice, name: string, short = false) => {
     if (externalAgent) {
       const label = externalAgent.config?.model.value;
       return ['ACP', label === name ? null : label, externalAgent.config?.reasoning?.value]

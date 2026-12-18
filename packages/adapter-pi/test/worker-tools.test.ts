@@ -1,10 +1,4 @@
-import { createHash } from 'node:crypto';
-import {
-  HashlineEditInput,
-  PreviewFileArgs,
-  ReviewArtifact,
-  RunCommandArgs,
-} from '@corral/contracts';
+import { HashlineEditInput, PreviewFileArgs, RunCommandArgs } from '@corral/contracts';
 import Ajv from 'ajv';
 import { expect, it } from 'vitest';
 import { assertImagePayload, assertProtectedPayload } from '../src/request-record.ts';
@@ -19,9 +13,10 @@ import {
 
 const start = {
   type: 'start',
-  executionId: 'exec_review',
+  executionId: 'exec_main',
+  purpose: 'main',
   model: { provider: 'openai', modelId: 'fixture' },
-  role: { name: 'Reviewer', prompt: 'Review the draft.', outputContract: 'review' },
+  agent: { name: 'Assistant', prompt: 'Use supplied evidence.', outputContract: 'text' },
   inputs: [
     { name: 'draft', artifactVersionId: 'artv_actual', text: 'Draft.' },
     { name: 'brief', artifactVersionId: null, text: 'Write a short answer.' },
@@ -29,79 +24,41 @@ const start = {
   ],
   criteriaVersionId: 'crit_actual',
   round: 1,
-  tools: ['write_artifact', 'submit_result'],
-  assignment: { kind: 'scheduled' },
-  delegateTo: [],
-  askTo: [],
+  tools: [],
+  assignment: { kind: 'main' },
 } satisfies Parameters<typeof systemPrompt>[0];
 
-it('keeps the exact legacy system and user prompts for a step without an instruction', () => {
-  expect(createHash('sha256').update(systemPrompt(start)).digest('hex')).toBe(
-    'df19abbca723b61693ca803beb20f8db8be33b928f7e457f3caea1ae20a2d1bf',
-  );
-  expect(createHash('sha256').update(userPrompt(start)).digest('hex')).toBe(
-    'c22647bb2abc64cf8ffb12895aaadd5ce3c40b4e237a7ca6d63f9a4ee1424812',
-  );
-});
-
-it('keeps the role prompt and this step’s job in separate protected system sections', () => {
-  const input = { ...start, stepInstruction: 'Check the financial claims only.' };
+it('keeps one-off playbook guidance in the current assignment and preserves the system prefix', () => {
+  const guidance = 'Check the financial claims only.';
+  const input = { ...start, playbook: guidance };
   const sections = promptSections(input);
-  expect(sections.filter((section) => section.text.includes(input.role.prompt))).toMatchObject([
-    { name: 'corral_identity' },
-  ]);
-  expect(sections.filter((section) => section.text.includes(input.stepInstruction))).toMatchObject([
-    { name: 'corral_step_instruction', text: `## step_instruction\n${input.stepInstruction}` },
-  ]);
-  for (const text of [input.role.prompt, input.stepInstruction]) {
-    expect(systemPrompt(input).split(text)).toHaveLength(2);
-    expect(userPrompt(input)).not.toContain(text);
-  }
+  expect(sections.filter((section) => section.name !== 'corral_playbook')).toEqual(
+    promptSections(start),
+  );
+  expect(systemPrompt(input)).toContain('current request only');
+  expect(systemPrompt(input).split(guidance)).toHaveLength(2);
+  expect(userPrompt(input)).not.toContain(guidance);
+  expect(userPrompt(start)).not.toContain(guidance);
+  expect(userPrompt(start)).not.toContain(start.agent.prompt);
 });
 
-it('distinguishes a requested artifact review from general questions with attachments', () => {
-  const asker = {
-    ...start,
-    tools: ['ask'],
-    role: { ...start.role, outputContract: 'text' },
-    askTo: [
-      { nodeId: 'expert', label: 'Expert', artifactReview: true as const },
-      { nodeId: 'peer', label: 'Peer' },
-    ],
-  };
-  expect(systemPrompt(asker)).toContain('reviewArtifactVersionId');
-  expect(systemPrompt({ ...asker, askTo: [{ nodeId: 'expert', label: 'Expert' }] })).not.toContain(
-    'reviewArtifactVersionId',
-  );
-  const responder = {
-    ...asker,
-    tools: ['reply'],
-    askTo: [],
-    assignment: {
-      kind: 'question' as const,
-      questionId: 'q1',
-      body: 'Check my draft.',
-      reviewArtifactVersionId: 'v1',
-    },
-    inputs: [
-      { name: 'reference', artifactVersionId: 'background', text: 'Background evidence' },
-      { name: 'reference', artifactVersionId: 'v1', text: 'Requested draft' },
-    ],
-  };
-  expect(userPrompt(responder)).toContain('"reviewArtifactVersionId":"v1"');
-  expect(
-    userPrompt({
-      ...responder,
-      assignment: { kind: 'question', questionId: 'q1', body: 'Check my draft.' },
-    }),
-  ).not.toContain('reviewArtifactVersionId');
+it('requests at most two investigations by brief and addresses questions only to their parent', () => {
+  const ajv = new Ajv();
+  const spawn = ajv.compile(parametersOf('spawn_subagents', start));
+  const task = { title: 'Usage', brief: 'Inspect the usage.' };
+  expect(spawn({ tasks: [task, { brief: 'Inspect the tests.' }] })).toBe(true);
+  expect(spawn({ tasks: [task, task, task] })).toBe(false);
+  expect(spawn({ tasks: [{ ...task, targetNodeId: 'expert' }] })).toBe(false);
+  const ask = ajv.compile(parametersOf('ask', start));
+  expect(ask({ body: 'Which scope?', artifactRefs: ['v1'] })).toBe(true);
+  expect(ask({ body: 'Which scope?', targetNodeId: 'expert' })).toBe(false);
 });
 
 it('a marked meeting response is a conversation instead of a work report', () => {
   const input = {
     ...start,
     meeting: { sessionId: 'session_chat', roundId: 'message_1', participantId: 'participant_1' },
-    role: { name: 'GPT', prompt: 'Give your own opinion.', outputContract: 'text' },
+    agent: { name: 'GPT', prompt: 'Give your own opinion.', outputContract: 'text' },
     tools: [...start.tools, 'update_plan'],
   };
   const prompt = systemPrompt(input);
@@ -118,7 +75,7 @@ it('a marked meeting response is a conversation instead of a work report', () =>
 
   const ordinary = systemPrompt({ ...input, meeting: undefined });
   expect(ordinary).toContain('Complete the requested work');
-  expect(ordinary).toContain('When your work is complete, call write_artifact');
+  expect(ordinary).toContain('Reply to the person directly');
   expect(ordinary).not.toContain('Your display name in this shared conversation');
 });
 
@@ -126,7 +83,7 @@ it('a secretary keeps its explicit structured format without a work submission p
   const prompt = systemPrompt({
     ...start,
     meeting: { sessionId: 'session_chat', roundId: 'message_2', participantId: 'secretary' },
-    role: {
+    agent: {
       name: 'Secretary',
       prompt: 'Summarize the supplied conversation as JSON with summary and decisions.',
       outputContract: 'text',
@@ -142,7 +99,7 @@ it('a secretary keeps its explicit structured format without a work submission p
 it('supplies the configured image profile and structured generator schema to the model', () => {
   const prompt = systemPrompt({
     ...start,
-    role: { ...start.role, imageProfile: 'images_default' },
+    agent: { ...start.agent, imageProfile: 'images_default' },
     tools: ['generate_image'],
   });
   expect(prompt).toContain('use profileId "images_default"');
@@ -245,31 +202,6 @@ it('an image removed or replaced with base64 prose is not image delivery', () =>
   expect(() => assertImagePayload({ messages: [] }, images)).toThrow(/image/);
 });
 
-it('tells reviewers what both evidenceRefs arrays can contain', () => {
-  const prompt = systemPrompt(start);
-  expect(prompt).toContain('For both evidenceRefs arrays');
-  expect(prompt).toContain('evidence identifiers actually supplied in the inputs or tool results');
-  expect(prompt).toContain('artifactVersionId, sourceId, or documentId');
-  expect(prompt).toContain('^[A-Za-z][A-Za-z0-9_.:-]{0,119}$');
-  expect(prompt).toContain('Do not invent IDs or use headings, quoted prose, or URLs');
-  expect(prompt).toContain('use [] for brief or criteria without a supplied evidence identifier');
-  expect(userPrompt(start)).toContain('"targetArtifactVersionId":"artv_actual"');
-  expect(userPrompt(start)).toContain('"criteriaVersionId":"crit_actual"');
-});
-
-it('keeps prose and URLs invalid while allowing provided artifact and source IDs', () => {
-  const review = {
-    targetArtifactVersionId: 'artv_actual',
-    criteriaVersionId: 'crit_actual',
-    verdict: 'pass',
-    issues: [],
-    evidenceRefs: ['artv_actual', 'source_actual', 'document_actual'],
-  };
-  expect(ReviewArtifact.safeParse(review).success).toBe(true);
-  for (const reference of ['brief: Write a short answer.', 'https://example.test/source'])
-    expect(ReviewArtifact.safeParse({ ...review, evidenceRefs: [reference] }).success).toBe(false);
-});
-
 it('preserves the output contract and refuses an oversized protected prompt instead of truncating it', () => {
   expect(userPrompt(start)).toContain('artv_actual');
   expect(userPrompt(start)).toContain('crit_actual');
@@ -281,7 +213,7 @@ it('preserves the output contract and refuses an oversized protected prompt inst
     /removed/,
   );
   expect(() =>
-    systemPrompt({ ...start, role: { ...start.role, prompt: '큰'.repeat(100_000) } }),
+    systemPrompt({ ...start, agent: { ...start.agent, prompt: '큰'.repeat(100_000) } }),
   ).toThrow(/prompt.*limit/i);
 });
 
@@ -298,7 +230,7 @@ it('current criteria and artifact revisions do not rewrite the stable system pre
   expect(userPrompt(changed)).toContain('isolated item 2 of 3');
 });
 
-it('identifies the configured model separately from the role, without credentials or endpoint details', () => {
+it('identifies the configured model separately from the current assignment, without credentials or endpoint details', () => {
   const input = {
     ...start,
     model: {
@@ -323,7 +255,7 @@ it('model instructions show resource limits and no usage budget', async () => {
     version: 1 as const,
     inputHash: 'a'.repeat(64),
     criteriaVersionId: 'criteria',
-    assignment: 'scheduled' as const,
+    assignment: 'main' as const,
     outputContract: 'text' as const,
     taskScope: 'work' as const,
     verificationScope: 'targeted' as const,
@@ -336,7 +268,7 @@ it('model instructions show resource limits and no usage budget', async () => {
   expect(prompt).toContain('maxSpawns');
   const assignment = sessionAssignment({
     ...start,
-    role: { ...start.role, answer: 'final_reply', outputContract: 'text' },
+    agent: { ...start.agent, outputContract: 'text' },
     taskBrief: brief,
     conversation: {
       turns: [],
@@ -366,9 +298,8 @@ it('model instructions show resource limits and no usage budget', async () => {
 it('keeps skill permission boundaries with any skill and drops only inapplicable chat guidance', () => {
   const chat = {
     ...start,
-    round: null,
     inputs: [start.inputs[1]!],
-    role: { ...start.role, outputContract: 'text', answer: 'final_reply' as const },
+    agent: { ...start.agent, outputContract: 'text' },
     conversation: { turns: [], omittedTurns: 0 },
     resources: { skills: [] },
   };

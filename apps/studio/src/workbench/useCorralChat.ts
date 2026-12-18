@@ -217,7 +217,7 @@ export function useCorralRun(
     };
   return {
     store,
-    state: current ?? { ...state, projection: null, definition: null, streamError: null },
+    state: current ?? { ...state, projection: null, snapshot: null, streamError: null },
     conversationTurn,
     bodyMetadataCurrent,
     bodyCheckFailed,
@@ -229,7 +229,7 @@ type RunSession = ReturnType<typeof createRunSession>;
 type RunView = Awaited<ReturnType<typeof readRunView>>;
 type ViewData = Pick<
   RunSessionState,
-  'runId' | 'projection' | 'definition' | 'events' | 'streams' | 'artifactTexts'
+  'runId' | 'projection' | 'snapshot' | 'events' | 'streams' | 'artifactTexts'
 >;
 type KeptView = {
   /** The artifact metadata version its bodies were confirmed for. */
@@ -285,14 +285,14 @@ function keepRunView(
   turn: StoredConversationTurn | null,
   revision: string | undefined,
 ) {
-  const { projection, definition, events, streams, artifactTexts } = state;
+  const { projection, snapshot, events, streams, artifactTexts } = state;
   const prior = runViews.get(runId);
   if (
     prior &&
     prior.revision === revision &&
     prior.turn === turn &&
     prior.view.projection === projection &&
-    prior.view.definition === definition &&
+    prior.view.snapshot === snapshot &&
     prior.view.events === events &&
     prior.view.streams === streams &&
     prior.view.artifactTexts === artifactTexts
@@ -302,7 +302,7 @@ function keepRunView(
   runViews.set(runId, {
     revision,
     turn,
-    view: { runId, projection, definition, events, streams, artifactTexts },
+    view: { runId, projection, snapshot, events, streams, artifactTexts },
   });
   while (runViews.size > RUN_VIEW_LIMIT) {
     const oldest = runViews.keys().next().value;

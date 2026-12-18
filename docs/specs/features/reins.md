@@ -91,6 +91,8 @@ accepted → queued → attached_to_request → delivered
 
 patch의 `applied`(정책 commit, `patch.committed`)와 미래 실행이 실제로 쓴 사실(`patch.activated`)은 다르다. UI는 둘을 구분해 표시한다.
 
+전체 중지를 확인하는 동안 다른 명령 ID로 전체 중지를 다시 요청하면 같은 종료를 기다린다. 작업자를 두 번 중지하지 않는다. 종료를 확인한 뒤 접수 순서대로 각 명령의 영수증과 종료 근거를 함께 기록하고 요청을 마친다.
+
 실행 단위 하나를 가리키는 취소 명령의 영수증은 접수·적용·거절 모두 `commandType: "cancel"`과 `target: "execution:<executionId>"`로 요청한 실행 단위를 가리킨다. 작업 범위는 `task:<taskId>`, 전체 실행 범위는 `run:<runId>`다. 거절된 명령은 실행이나 작업 상태를 바꾸지 않는다.
 
 ### 요청 제어와 결과 채택

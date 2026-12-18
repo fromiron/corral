@@ -6,8 +6,9 @@ import { isAbsolute, join, relative, resolve } from 'node:path';
 
 export function userConfigDir(env: NodeJS.ProcessEnv = process.env): string {
   if (env.CORRAL_CONFIG_DIR) return resolve(env.CORRAL_CONFIG_DIR);
-  if (process.platform === 'win32' && env.APPDATA) return join(env.APPDATA, 'corral');
-  return join(env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'corral');
+  if (process.platform === 'win32' && env.APPDATA)
+    return join(env.APPDATA, 'corral', 'playbook-profile');
+  return join(env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'corral', 'playbook-profile');
 }
 
 export function assertOutsideWorkspace(configDir: string, workspace: string) {

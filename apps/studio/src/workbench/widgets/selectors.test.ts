@@ -24,11 +24,7 @@ import {
   workPlanPreferenceKey,
 } from './selectors.ts';
 
-const plan = (
-  revision: number,
-  executionId: string,
-  scope: 'execution' | 'team' = 'execution',
-) => ({
+const plan = (revision: number, executionId: string, scope: 'execution' = 'execution') => ({
   scope,
   executionId,
   attemptNo: 1,
@@ -245,20 +241,18 @@ describe('chat widget selectors', () => {
     expect(stale.state).toBe('stale-criteria');
   });
 
-  it('PLAN-09 PLAN-10 follows the live execution plan, not a finished team plan', () => {
-    const plans = [plan(4, 'exec_planner', 'team'), plan(2, 'exec_worker')];
+  it('PLAN-09 PLAN-10 follows the live execution plan, not a completed plan', () => {
+    const plans = [plan(4, 'exec_planner'), plan(2, 'exec_worker')];
     const executions = [
       {
         executionId: 'exec_planner',
-        roleId: 'planner',
-        roleName: 'Planner',
+        name: 'Planner',
         status: 'succeeded',
         ended: true,
       },
       {
         executionId: 'exec_worker',
-        roleId: 'writer',
-        roleName: 'Writer',
+        name: 'Writer',
         status: 'active',
         ended: false,
       },
@@ -266,11 +260,10 @@ describe('chat widget selectors', () => {
     const auto = selectPresentedPlan({ plans, executions, manualKey: null });
     expect(auto.selected?.executionId).toBe('exec_worker');
     expect(auto.selected?.scope).toBe('execution');
-    expect(auto.choices.find((choice) => choice.key === 'team')?.lastTeam).toBe(true);
-    expect(auto.choices.find((choice) => choice.key === 'team')?.live).toBe(false);
+    expect(auto.choices.find((choice) => choice.key === 'exec_planner')?.live).toBe(false);
 
-    const manual = selectPresentedPlan({ plans, executions, manualKey: 'team' });
-    expect(manual.selected?.scope).toBe('team');
+    const manual = selectPresentedPlan({ plans, executions, manualKey: 'exec_planner' });
+    expect(manual.selected?.executionId).toBe('exec_planner');
     expect(manual.auto).toBe(false);
 
     const laterEvent = selectPresentedPlan({
@@ -278,15 +271,13 @@ describe('chat widget selectors', () => {
       executions: [
         {
           executionId: 'exec_worker',
-          roleId: 'writer',
-          roleName: 'Writer',
+          name: 'Writer',
           status: 'active',
           ended: false,
         },
         {
           executionId: 'exec_other',
-          roleId: 'reviewer',
-          roleName: 'Reviewer',
+          name: 'Reviewer',
           status: 'active',
           ended: false,
         },
@@ -300,20 +291,18 @@ describe('chat widget selectors', () => {
     const executions = [
       {
         executionId: 'exec_planner',
-        roleId: 'planner',
-        roleName: 'Planner',
+        name: 'Planner',
         status: 'succeeded',
         ended: true,
       },
       {
         executionId: 'exec_worker',
-        roleId: 'writer',
-        roleName: 'Writer',
+        name: 'Writer',
         status: 'active',
         ended: false,
       },
     ];
-    const plans = [plan(1, 'exec_planner'), plan(2, 'exec_planner', 'team')];
+    const plans = [plan(1, 'exec_planner'), plan(2, 'exec_completed')];
     const selected = selectPresentedPlan({ plans, executions, manualKey: null });
     expect(selected.selected).toBeNull();
     expect(selected.choices).toHaveLength(2);
@@ -328,8 +317,7 @@ describe('chat widget selectors', () => {
       executions: [
         {
           executionId: 'exec_worker',
-          roleId: 'writer',
-          roleName: 'Writer',
+          name: 'Writer',
           status: 'active',
           ended: false,
         },
@@ -347,15 +335,13 @@ describe('chat widget selectors', () => {
       executions: [
         {
           executionId: 'exec_parent',
-          roleId: 'planner',
-          roleName: 'Planner',
+          name: 'Planner',
           status: 'waiting_child',
           ended: false,
         },
         {
           executionId: 'exec_worker',
-          roleId: 'writer',
-          roleName: 'Writer',
+          name: 'Writer',
           status: 'active',
           ended: false,
         },
@@ -578,8 +564,7 @@ describe('chat widget selectors', () => {
       'succeeded',
     ].map((status, index) => ({
       executionId: `exec_${index}`,
-      roleId: `role_${index}`,
-      roleName: `Role ${index}`,
+      name: `Role ${index}`,
       status,
       ended: status === 'failed' || status === 'succeeded',
     }));
@@ -763,11 +748,12 @@ it('shows a declined planned command as blocked in the turn head and log without
       {
         executionId: 'writer',
         parentExecutionId: null,
-        nodeId: 'writer',
+        purpose: 'main',
+        name: 'writer',
         taskId: 'task',
         attemptNo: 1,
         depth: 0,
-        iterationId: null,
+
         modelProfile: 'model',
       },
     ],

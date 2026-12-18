@@ -1,12 +1,5 @@
-import { linearCorral } from '@corral/testkit';
 import type { Page } from '@playwright/test';
-import {
-  lastRunSucceeded,
-  newConversationFromShortcut,
-  openLibraryTeams,
-  requestBox,
-  selectSessionTeam,
-} from '../workbench.ts';
+import { lastRunSucceeded, newConversationFromShortcut, requestBox } from '../workbench.ts';
 import { expect, type Harness, test } from './harness.ts';
 
 // Workbench UX review: pinpoint checks of the fixes
@@ -14,17 +7,8 @@ import { expect, type Harness, test } from './harness.ts';
 
 async function session(page: Page, corral: Harness) {
   await corral.open('/');
-  await openLibraryTeams(page);
-  await page.locator('input[type=file]').setInputFiles({
-    name: 'review.corral.json',
-    mimeType: 'application/json',
-    buffer: Buffer.from(JSON.stringify(linearCorral(['writer']))),
-  });
-  await expect(page).toHaveURL(/\/edit$/);
   await newConversationFromShortcut(page);
   await expect(page).toHaveURL(/\/sessions\/session_/);
-  // these checks run the imported team; the session conversation starts it.
-  await selectSessionTeam(page, linearCorral(['writer']).name);
 }
 
 test('a referenced result keeps its exact version through a reload', async ({
@@ -42,7 +26,7 @@ test('a referenced result keeps its exact version through a reload', async ({
     const committed = new Promise<void>((resolve) => {
       entered = resolve;
     });
-    await page.route('**/api/v1/runs/auto', async (route) => {
+    await page.route('**/api/v1/runs', async (route) => {
       if (route.request().method() !== 'POST' || heldOnce) return route.fallback();
       heldOnce = true;
       const response = await route.fetch();
@@ -52,7 +36,7 @@ test('a referenced result keeps its exact version through a reload', async ({
     });
     const finished = page.waitForResponse(
       (response) =>
-        response.url().endsWith('/api/v1/runs/auto') && response.request().method() === 'POST',
+        response.url().endsWith('/api/v1/runs') && response.request().method() === 'POST',
     );
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     await committed;
@@ -67,7 +51,7 @@ test('a referenced result keeps its exact version through a reload', async ({
     if (nextDraft === undefined)
       await page.getByRole('button', { name: 'Close settings', exact: true }).click();
     await expect(requestBox(page)).toHaveValue(nextDraft ?? '');
-    await page.unroute('**/api/v1/runs/auto');
+    await page.unroute('**/api/v1/runs');
   };
   await requestBox(page).fill('First draft');
   await sendAcrossSettings();
@@ -99,8 +83,7 @@ test('a referenced result keeps its exact version through a reload', async ({
   await expect.poll(() => corral.server.coordinator.listRuns().length).toBe(2);
   const second = corral.server.coordinator.listRuns().find((r) => r.runId !== first?.runId);
   // The reference reached the run as that exact version: its text is in the new brief.
-  const brief = corral.server.coordinator.getRunSnapshot(second?.runId as string)?.definition.input
-    .brief;
+  const brief = corral.server.coordinator.getRunSnapshot(second?.runId as string)?.input.brief;
   expect(brief).toContain('References');
   expect(brief).toContain(text as string);
   expect(corral.errors).toEqual([]);
@@ -108,7 +91,7 @@ test('a referenced result keeps its exact version through a reload', async ({
 
 test.describe('live models', () => {
   test.use({ live: true });
-  test('a role whose model is not connected stops the request before it is sent', async ({
+  test('a model that is not connected stops the request before it is sent', async ({
     page,
     corral,
   }) => {
@@ -117,9 +100,9 @@ test.describe('live models', () => {
     // with live models possible, a session runs live; it offers no simulated way out.
     await expect(page.getByRole('combobox', { name: 'Run mode' })).toHaveCount(0);
     const notReady = page.getByTestId('models-not-ready');
-    // The banner names the role and its model; the Connect button says where to go, so no
+    // The banner names the model; the Connect button says where to go, so no
     // sentence repeats it, and a live session is not told to send with simulated agents.
-    await expect(notReady).toContainText('Not connected: writer (model-a)');
+    await expect(notReady).toContainText('is not connected');
     await expect(notReady).not.toContainText('Settings');
     await expect(notReady).not.toContainText(/simulated/i);
     await expect(
@@ -143,10 +126,12 @@ test.describe('live models', () => {
     await expect(connect).toBeFocused();
     await expect(page.getByRole('button', { name: 'Use simulated agents' })).toHaveCount(0);
     await expect(requestBox(page)).toHaveValue('Use the live model');
-    // /model shows each role's model and that it needs a sign-in.
     await requestBox(page).fill('/model');
     await requestBox(page).press('Enter');
-    await expect(page.getByTestId('model-assignments')).toContainText('Sign-in needed');
+    await expect(page.getByTestId('session-model')).not.toBeEmpty();
+    await expect(
+      page.getByRole('dialog').getByRole('link', { name: 'Model settings' }),
+    ).toBeVisible();
     expect(corral.server.coordinator.listRuns()).toHaveLength(0);
   });
 });

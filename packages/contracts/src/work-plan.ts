@@ -28,7 +28,7 @@ export const WorkPlanItems = z
 const UPDATE_FIELDS = ['scope', 'expectedRevision', 'criteriaVersionId', 'items'] as const;
 
 export const WorkPlanUpdate = z.strictObject({
-  scope: z.enum(['execution', 'team']),
+  scope: z.literal('execution'),
   expectedRevision: z.int().min(0).max(1000),
   criteriaVersionId: Identifier,
   items: WorkPlanItems,

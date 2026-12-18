@@ -34,7 +34,6 @@ const TOKEN = 'test-page-annotation-0123456789abcdef';
 const START: SessionEntryStart = {
   choice: { modelProfile: 'model-a' },
   mode: 'mock',
-  team: 'none',
 };
 
 async function boot() {
@@ -155,7 +154,8 @@ it('a recorded request whose page note carries a query, a fragment or credential
 
 /** A running request in the conversation and its execution, for a steer to reach. */
 async function running(s: Awaited<ReturnType<typeof boot>>) {
-  const started = await s.transport.startAuto({
+  const started = await s.transport.startRun({
+    schemaVersion: '0.1',
     ...START,
     commandId: 'cmd_running',
     sessionId: s.sessionId,
@@ -210,7 +210,8 @@ it('a started request takes its page note among its references, and the run read
   const s = await boot();
   s.hold.open();
   const attachment = note();
-  const started = await s.transport.startAuto({
+  const started = await s.transport.startRun({
+    schemaVersion: '0.1',
     ...START,
     commandId: 'cmd_note',
     sessionId: s.sessionId,
@@ -218,7 +219,7 @@ it('a started request takes its page note among its references, and the run read
     references: [attachment],
   });
   expect(started.receipt.error ?? null).toBeNull();
-  const brief = (await s.transport.getRunDefinition(started.runId ?? ''))?.input.brief ?? '';
+  const brief = (await s.transport.getRunSnapshot(started.runId ?? ''))?.input.brief ?? '';
   const { listing, body: attached } = textAttachmentSource(attachment);
   for (const part of [...listing, attached]) expect(brief).toContain(part);
   expect(brief).toContain(canonicalJson(attachment.provenance));
@@ -227,7 +228,7 @@ it('a started request takes its page note among its references, and the run read
 it('a started request whose page note carries a query, a fragment or credentials is refused (반례)', async () => {
   const s = await boot();
   for (const [index, provenance] of BAD.entries()) {
-    const started = await s.send('POST', '/runs/auto', {
+    const started = await s.send('POST', '/runs', {
       schemaVersion: SCHEMA_VERSION,
       ...START,
       commandId: `cmd_bad_${index}`,
@@ -238,7 +239,7 @@ it('a started request whose page note carries a query, a fragment or credentials
     expect(started.status).toBe(400);
   }
   // The same request with a clean page note goes through: the refusals are the provenance's.
-  const clean = await s.send('POST', '/runs/auto', {
+  const clean = await s.send('POST', '/runs', {
     schemaVersion: SCHEMA_VERSION,
     ...START,
     commandId: 'cmd_clean',

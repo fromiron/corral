@@ -140,14 +140,13 @@ it('scans and imports only on request, keeps 200 visible messages, and carries a
   expect(history.body.messages[1]?.text).toBe('Reply 1');
   expect(JSON.stringify(history.body)).not.toMatch(/RAW_TOOL|Reply 0|private/);
   expect(await send('/sessions?projectId=default')).toMatchObject({ body: [{ sessionId: id }] });
-  const run = await send('/runs/auto', 'POST', {
+  const run = await send('/runs', 'POST', {
     schemaVersion: '0.1',
     commandId: 'continue_import',
     sessionId: id,
     brief: 'Continue the work',
     mode: 'mock',
     choice: { modelProfile: 'model-a' },
-    team: 'none',
   });
   expect(run).toMatchObject({ status: 201 });
   expect(run.body.runId).toBeTruthy();
@@ -236,7 +235,7 @@ it('rejects symlinks, path input, and another project’s candidate and skips fi
   );
 });
 
-it('enforces the injected total byte ceiling and imports a Codex transcript across migration replay', async () => {
+it('enforces the injected total byte ceiling and imports a Codex transcript after a server restart', async () => {
   const f = fixture();
   const record = (type: string, payload: unknown) =>
     JSON.stringify({ type, payload, timestamp: at });
@@ -273,9 +272,6 @@ it('enforces the injected total byte ceiling and imports a Codex transcript acro
     'Codex answer',
   ]);
   await app.close();
-  const db = openDatabase(join(f.workspace, '.corral', 'corral.db'));
-  db.pragma('user_version=64');
-  db.close();
   const reopened = await f.boot();
   await reopened.send(scanner, 'POST');
   const again = await reopened.send(importer, 'POST', { candidateId });
@@ -290,7 +286,7 @@ it('aggregates the whole usage window once per physical attempt, preserving pric
   const { send } = await f.boot();
   const session = await send('/sessions', 'POST', { projectId: 'default', title: 'Private title' });
   const sessionId = session.body.session.sessionId;
-  const db = openDatabase(join(f.workspace, '.corral', 'corral.db'));
+  const db = openDatabase(join(f.workspace, '.corral-state', 'corral.db'));
   const base: ModelAttempt = {
     version: 2,
     attemptId: 'a',

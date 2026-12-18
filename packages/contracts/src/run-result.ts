@@ -11,7 +11,6 @@ import type {
   MeetingCriteriaSource,
   VisualCapturePair,
 } from './proof-brief.ts';
-import type { RecipeStopReason } from './review-recipe.ts';
 import type { RunVerdictSummary } from './verdict.ts';
 import type { VerificationReport } from './verification.ts';
 import { WorkspaceTarget } from './workbench.ts';
@@ -237,7 +236,6 @@ export interface RunResultBundle {
     revert: { state: RunIntegrationRevert['state'] } | null;
   }[];
   proposals: Pick<LspProposalSummary, 'proposalId' | 'executionId' | 'title' | 'hash' | 'state'>[];
-  recipeStopReason: RecipeStopReason | null;
   sessionReview: SessionResultReview | null;
   advice: {
     adviceId: string;

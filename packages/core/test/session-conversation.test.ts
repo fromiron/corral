@@ -1,8 +1,9 @@
-import { type AgentStartInput, isWorkAgent, type ModelProfileSnapshot } from '@corral/contracts';
+import type { AgentStartInput, ModelProfileSnapshot, StartRunRequest } from '@corral/contracts';
 import {
+  agentConfig,
   FakeClock,
   Gate,
-  linearCorral,
+  runRequest,
   ScriptedAgentAdapter,
   SequentialIdFactory,
 } from '@corral/testkit';
@@ -11,7 +12,7 @@ import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { describe, expect, it } from 'vitest';
 import { canonicalJson } from '../src/canonical-json.ts';
 import {
-  asideDefinition,
+  asideRun,
   Coordinator,
   createTextAttachment,
   exportRunArchive,
@@ -24,6 +25,7 @@ import {
 } from '../src/index.ts';
 import { buildProviderHandoff, continuationTarget } from '../src/provider-handoff.ts';
 import { redactPortableText } from '../src/redact.ts';
+import { investigationRequest, request } from './request-fixtures.ts';
 
 // a session follow-up carries the session's earlier requests and answers as turns the
 // Coordinator copies from its own records, instead of "Start from this earlier version".
@@ -65,7 +67,7 @@ function setup(
               },
             }),
           },
-          admitExternalRoles: () => ({ writer: false }),
+          admitExternalAgents: () => ({ writer: false }),
         }
       : {}),
     policy: {
@@ -105,47 +107,35 @@ function setup(
 
 type Setup = ReturnType<typeof setup>;
 
-function begin(
-  s: Setup,
-  commandId: string,
-  brief: string,
-  extra: Record<string, unknown> = {},
-  agents = ['writer'],
-) {
-  const definition = linearCorral(agents);
-  if (optionsForProviders(extra)) {
-    const { profile, externalAgentId, ...rest } = extra;
-    for (const role of definition.roles) {
-      role.modelProfile = profile;
-      if (typeof externalAgentId === 'string') role.externalAgentId = externalAgentId;
-    }
-    extra = rest;
-  }
-  definition.input = { ...definition.input, brief };
-  return s.coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId,
-    definition,
-    mode: 'mock',
-    sessionId: SESSION,
-    ...extra,
-  } as Parameters<Coordinator['startRun']>[0]);
+type TurnOptions = Partial<
+  Pick<
+    StartRunRequest,
+    'conversation' | 'mode' | 'sessionId' | 'references' | 'startFrom' | 'aside'
+  >
+> & { profile?: string; externalAgentId?: string; investigate?: true; reviewOnly?: true };
+function begin(s: Setup, commandId: string, brief: string, extra: TurnOptions = {}) {
+  const { profile = 'model-a', externalAgentId, investigate, reviewOnly, ...rest } = extra;
+  const base = { commandId, sessionId: SESSION, ...rest };
+  return s.coordinator.startRun(
+    investigate
+      ? investigationRequest({ ...base, brief })
+      : runRequest({
+          ...base,
+          input: {
+            brief,
+            criteria: ['Cite sources.'],
+            ...(reviewOnly ? { taskScope: 'review_only' } : {}),
+          },
+          main: agentConfig({
+            modelProfile: profile,
+            ...(externalAgentId ? { externalAgentId } : {}),
+          }),
+        }),
+  );
 }
 
-function optionsForProviders(
-  extra: Record<string, unknown>,
-): extra is { profile: string } & Record<string, unknown> {
-  return typeof extra.profile === 'string';
-}
-
-async function turn(
-  s: Setup,
-  commandId: string,
-  brief: string,
-  extra: Record<string, unknown> = {},
-  agents?: string[],
-) {
-  const result = begin(s, commandId, brief, extra, agents);
+async function turn(s: Setup, commandId: string, brief: string, extra: TurnOptions = {}) {
+  const result = begin(s, commandId, brief, extra);
   if (!result.runId) return { result, projection: null, runId: '' };
   const projection = await waitForProjection(s.transport, result.runId, (p) => ended(p.status));
   return { result, projection, runId: result.runId };
@@ -241,92 +231,48 @@ describe('session conversation continuity', () => {
     );
   });
 
-  it('keeps the provider boundary across an intervening run without a brief binding', async () => {
-    for (const interveningProfile of ['first', 'second'] as const) {
-      const s = setup({
-        providers: true,
-        namespace: `criteria_${interveningProfile}`,
-        answer: 'Observed /home/private/answer',
-      });
-      const first = await turn(s, 'brief_a', 'Authored on A', {
-        profile: 'first',
-        references: [createTextAttachment('secret.txt', 'text/plain', 'ATTACHMENT_SECRET')],
-      });
-      const criteriaOnly = linearCorral(['writer']);
-      for (const role of criteriaOnly.roles) role.modelProfile = interveningProfile;
-      for (const node of criteriaOnly.nodes)
-        if (isWorkAgent(node)) node.inputBindings = [{ kind: 'run_input', name: 'criteria' }];
-      criteriaOnly.input = { ...criteriaOnly.input, brief: 'Criteria only step' };
-      const middle = s.coordinator.startRun({
-        schemaVersion: '0.1',
-        commandId: 'criteria_mid',
-        definition: criteriaOnly,
-        mode: 'mock',
-        sessionId: SESSION,
-        conversation: { throughRunId: first.runId },
-      });
-      if (!middle.runId) throw new Error(middle.receipt.error?.message ?? 'middle failed');
-      await waitForProjection(s.transport, middle.runId, (p) => ended(p.status));
-      const next = await turn(s, 'brief_b', 'Now on B', {
-        profile: 'second',
-        conversation: { throughRunId: middle.runId },
-      });
-      expect(started(s, next.runId).providerHandoff).toMatchObject({
-        sourceProviderId: 'first',
-        sourceRunId: interveningProfile === 'first' ? middle.runId : first.runId,
-      });
-      const [input] = startOf(s, next.runId);
-      expect(input?.conversation).toBeUndefined();
-      expect(handoffOf(input)).toContain('Authored on A');
-      expect(JSON.stringify(input)).not.toMatch(/ATTACHMENT_SECRET|\/home\/private\/answer/);
-    }
-  });
-
-  it('creates a handoff when legacy built-in history crosses transports across an intervening run', async () => {
-    const v1Identity = '3'.repeat(64);
-    let upgraded = false;
-    const s = setup({
-      namespace: 'legacy_openrouter_transport',
-      answer: 'Recorded reply',
-      resolveModel: (profile) =>
-        profile === 'openrouter-api'
-          ? {
-              profile,
-              provider: 'openrouter',
-              modelId: '~anthropic/claude-fable-latest',
-              auth: 'api_key',
-            }
-          : {
-              profile,
-              provider: 'openrouter',
-              modelId: '~deepseek/deepseek-flash-latest',
-              auth: 'api_key',
-              ...(upgraded ? { endpointIdentity: v1Identity } : {}),
-            },
+  it('keeps private attachments and paths off a new provider after another turn on the same endpoint', async () => {
+    const s = setup({ providers: true, answer: 'Observed /home/private/answer' });
+    const first = await turn(s, 'brief_a', 'Authored on A', {
+      profile: 'first',
+      references: [createTextAttachment('secret.txt', 'text/plain', 'ATTACHMENT_SECRET')],
     });
-    const first = await turn(s, 'legacy_or_1', 'Question on anthropic route', {
-      profile: 'openrouter-api',
-      references: [createTextAttachment('note.txt', 'text/plain', 'ATTACHMENT_OPENROUTER_API')],
-    });
-    const criteriaOnly = linearCorral(['writer']);
-    for (const role of criteriaOnly.roles) role.modelProfile = 'openrouter-v1';
-    for (const node of criteriaOnly.nodes)
-      if (isWorkAgent(node)) node.inputBindings = [{ kind: 'run_input', name: 'criteria' }];
-    criteriaOnly.input = { ...criteriaOnly.input, brief: 'Criteria only on openai route' };
-    const middle = s.coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId: 'legacy_or_2',
-      definition: criteriaOnly,
-      mode: 'mock',
-      sessionId: SESSION,
+    const middle = await turn(s, 'brief_again', 'Summarize', {
+      profile: 'first',
       conversation: { throughRunId: first.runId },
     });
-    if (!middle.runId) throw new Error(middle.receipt.error?.message ?? 'middle failed');
-    await waitForProjection(s.transport, middle.runId, (p) => ended(p.status));
-    upgraded = true;
-    const next = await turn(s, 'legacy_or_3', 'Upgraded on openai route', {
-      profile: 'openrouter-v1',
+    const next = await turn(s, 'brief_b', 'Now on B', {
+      profile: 'second',
       conversation: { throughRunId: middle.runId },
+    });
+    expect(started(s, next.runId).providerHandoff).toMatchObject({
+      sourceProviderId: 'first',
+      sourceRunId: middle.runId,
+    });
+    const [input] = startOf(s, next.runId);
+    expect(input?.conversation).toBeUndefined();
+    expect(handoffOf(input)).toContain('Authored on A');
+    expect(JSON.stringify(input)).not.toMatch(/ATTACHMENT_SECRET|\/home\/private\/answer/);
+  });
+
+  it('builds a redacted packet when the endpoint changes under the same provider', async () => {
+    const s = setup({
+      resolveModel: (profile) => ({
+        profile,
+        provider: 'openrouter',
+        modelId: profile,
+        auth: 'api_key',
+        endpointIdentity: (profile === 'first' ? '3' : '4').repeat(64),
+      }),
+      answer: 'Recorded reply',
+    });
+    const first = await turn(s, 'endpoint_a', 'Question on first route', {
+      profile: 'first',
+      references: [createTextAttachment('note.txt', 'text/plain', 'ATTACHMENT_OPENROUTER_API')],
+    });
+    const next = await turn(s, 'endpoint_b', 'Switch route', {
+      profile: 'second',
+      conversation: { throughRunId: first.runId },
     });
     expect(started(s, next.runId).providerHandoff).toMatchObject({
       sourceProviderId: 'openrouter',
@@ -334,7 +280,7 @@ describe('session conversation continuity', () => {
     });
     const [input] = startOf(s, next.runId);
     expect(input?.conversation).toBeUndefined();
-    expect(handoffOf(input)).toContain('Question on anthropic route');
+    expect(handoffOf(input)).toContain('Question on first route');
     expect(JSON.stringify(input)).not.toContain('ATTACHMENT_OPENROUTER_API');
   });
 
@@ -497,11 +443,11 @@ describe('session conversation continuity', () => {
   });
 
   it('identifies a compatible endpoint independently of its selected model', () => {
-    const definition = linearCorral(['writer']);
-    const profile = definition.roles[0]?.modelProfile ?? 'model-a';
+    const agent = agentConfig();
+    const profile = agent.modelProfile;
     const endpoint = (id: string, identity: string) =>
       continuationTarget(
-        definition,
+        agent,
         {
           [profile]: {
             profile,
@@ -540,7 +486,7 @@ describe('session conversation continuity', () => {
           messages,
         },
       },
-      { kind: 'pi', key: 'test', label: 'Test', nodeId: 'writer' },
+      { kind: 'pi', key: 'test', label: 'Test' },
       new Date(0).toISOString(),
       16_384,
     );
@@ -850,7 +796,7 @@ describe('session conversation continuity', () => {
     ]);
   });
 
-  it('a rerun of a rerun, and a fork of one, find the turns in the conversation they came from', async () => {
+  it('a rerun of a rerun finds the turns in the conversation they came from', async () => {
     const s = setup();
     const first = await turn(s, 'cmd_one', 'First question');
     const second = await turn(s, 'cmd_two', 'Second question', {
@@ -869,20 +815,12 @@ describe('session conversation continuity', () => {
     const once = await again(second.runId, 'cmd_again', 'session_again');
     const twice = await again(once, 'cmd_again_again', 'session_again_again');
     expect(startOf(s, twice)[0]?.conversation).toEqual(startOf(s, second.runId)[0]?.conversation);
-    const fork = await turn(s, 'cmd_fork_again', 'Second question', {
-      sessionId: 'session_again',
-      forkFrom: { runId: once, nodeId: 'writer' },
-    });
-    expect(fork.projection?.status).toBe('succeeded');
-    expect(startOf(s, fork.runId)[0]?.conversation?.turns.map((t) => t.request)).toEqual([
-      'First question',
-    ]);
   });
 
   it('a rerun carries what its origin began with even when an earlier run ended only afterwards', async () => {
     const gate = new Gate();
     const s = setup({ gate });
-    const held = begin(s, 'cmd_held', 'HOLD');
+    const held = begin(s, 'cmd_held', 'HOLD', { reviewOnly: true });
     const first = await turn(s, 'cmd_one', 'First question');
     const second = await turn(s, 'cmd_two', 'Second question', {
       conversation: { throughRunId: first.runId },
@@ -903,22 +841,9 @@ describe('session conversation continuity', () => {
     );
   });
 
-  it('a fork does not take another conversation, and a run outside a conversation is not run again', async () => {
+  it('a run outside a conversation is not run again', async () => {
     const s = setup();
-    const first = await turn(s, 'cmd_one', 'First question');
-    const second = await turn(s, 'cmd_two', 'Second question');
-    const forked = begin(s, 'cmd_fork', 'First question', {
-      forkFrom: { runId: first.runId, nodeId: 'writer' },
-      conversation: { throughRunId: second.runId },
-    });
-    expect(forked.receipt.error?.code).toBe('SCHEMA_INVALID');
-    const definition = linearCorral(['writer']);
-    const started = s.coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId: 'cmd_loose',
-      definition,
-      mode: 'mock',
-    });
+    const started = s.coordinator.startRun(runRequest({ commandId: 'cmd_loose' }));
     const loose = { runId: started.runId ?? '' };
     await waitForProjection(s.transport, loose.runId, (p) => ended(p.status));
     expect(() =>
@@ -956,21 +881,6 @@ describe('session conversation continuity', () => {
     ).toBe('context_only');
   });
 
-  it('a fork of the first step carries the turns its origin began with', async () => {
-    const s = setup();
-    const first = await turn(s, 'cmd_one', 'First question');
-    const second = await turn(s, 'cmd_two', 'Second question', {
-      conversation: { throughRunId: first.runId },
-    });
-    const fork = await turn(s, 'cmd_fork', 'Second question', {
-      forkFrom: { runId: second.runId, nodeId: 'writer' },
-    });
-    expect(fork.projection?.status).toBe('succeeded');
-    expect(startOf(s, fork.runId)[0]?.conversation).toEqual(
-      startOf(s, second.runId)[0]?.conversation,
-    );
-  });
-
   it('the recorded request of an earlier start-from run is sent without its copied start point', async () => {
     const s = setup();
     const first = await turn(s, 'cmd_a', 'Write a haiku.');
@@ -990,27 +900,25 @@ describe('session conversation continuity', () => {
     ]);
   });
 
-  it('a request without a result contributes its status, and later agents get no turns', async () => {
+  it('a request without a result contributes its status, and investigators get no turns', async () => {
     const s = setup();
     const failed = await turn(s, 'cmd_fail', 'FAIL');
     expect(failed.projection?.status).toBe('failed');
-    const next = await turn(
-      s,
-      'cmd_after',
-      'Try again.',
-      { conversation: { throughRunId: failed.runId } },
-      ['writer', 'editor'],
-    );
-    const [writer, editor] = startOf(s, next.runId);
-    expect(writer?.conversation?.turns).toEqual([
+    const next = await turn(s, 'cmd_after', 'Try again.', {
+      conversation: { throughRunId: failed.runId },
+      investigate: true,
+    });
+    const starts = startOf(s, next.runId);
+    const main = starts.find((input) => input.purpose === 'main');
+    expect(main?.conversation?.turns).toEqual([
       { runId: failed.runId, request: 'FAIL', answer: null, status: 'failed' },
     ]);
     expect(started(s, next.runId).conversation).toMatchObject({
       turns: [{ runId: failed.runId, artifactVersionId: null }],
     });
-    // The editor binds the writer's output, not the brief.
-    expect(editor?.nodeId).toBe('editor');
-    expect(editor?.conversation).toBeUndefined();
+    const investigators = starts.filter((input) => input.purpose === 'inspect');
+    expect(investigators).toHaveLength(2);
+    for (const input of investigators) expect(input.conversation).toBeUndefined();
   });
 
   it('oversized history drops the oldest turns and then the newest answer', async () => {
@@ -1055,28 +963,20 @@ describe('session conversation continuity', () => {
     const gate = new Gate();
     const s = setup({ gate });
     const first = await turn(s, 'cmd_first', 'hello');
-    const other = s.coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId: 'cmd_other_session',
-      definition: linearCorral(['writer']),
-      mode: 'mock',
-      sessionId: 'session_other',
-    });
+    const other = s.coordinator.startRun(
+      runRequest({ commandId: 'cmd_other_session', sessionId: 'session_other' }),
+    );
     await waitForProjection(s.transport, other.runId!, (p) => ended(p.status));
-    const active = begin(s, 'cmd_active', 'HOLD');
+    const active = begin(s, 'cmd_active', 'HOLD', { reviewOnly: true });
     expect(active.runId).not.toBeNull();
     const before = s.coordinator.listRuns().length;
     const refused = [
       begin(s, 'cmd_missing', 'x', { conversation: { throughRunId: 'run_missing' } }),
-      begin(s, 'cmd_foreign', 'x', { conversation: { throughRunId: other.runId } }),
-      begin(s, 'cmd_unended', 'x', { conversation: { throughRunId: active.runId } }),
-      s.coordinator.startRun({
-        schemaVersion: '0.1',
-        commandId: 'cmd_no_session',
-        definition: linearCorral(['writer']),
-        mode: 'mock',
-        conversation: { throughRunId: first.runId },
-      } as Parameters<Coordinator['startRun']>[0]),
+      begin(s, 'cmd_foreign', 'x', { conversation: { throughRunId: other.runId! } }),
+      begin(s, 'cmd_unended', 'x', { conversation: { throughRunId: active.runId! } }),
+      s.coordinator.startRun(
+        runRequest({ commandId: 'cmd_no_session', conversation: { throughRunId: first.runId } }),
+      ),
     ];
     for (const result of refused) {
       expect(result.runId).toBeNull();
@@ -1109,15 +1009,23 @@ describe('session conversation continuity', () => {
 });
 
 describe('side question (features/transparent-context.md 곁질문)', () => {
-  const ask = (s: Setup, commandId: string, question: string, extra: Record<string, unknown>) =>
+  const ask = (
+    s: Setup,
+    commandId: string,
+    question: string,
+    extra: Pick<StartRunRequest, 'conversation' | 'aside'>,
+  ) =>
     s.coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId,
-      definition: asideDefinition({ sessionId: SESSION, question, modelProfile: 'mock-default' }),
-      mode: 'mock',
-      sessionId: SESSION,
+      ...asideRun(
+        request({
+          commandId,
+          sessionId: SESSION,
+          brief: question,
+          choice: { modelProfile: 'mock-default' },
+        }),
+      ),
       ...extra,
-    } as Parameters<Coordinator['startRun']>[0]);
+    });
 
   it('reads the ended turns, and stays out of run lists and the turns a follow-up carries', async () => {
     const s = setup();
@@ -1208,16 +1116,14 @@ describe('side question (features/transparent-context.md 곁질문)', () => {
     ).toBe('IDEMPOTENCY_CONFLICT');
   });
 
-  it('keeps an ordinary team named aside_planner visible and refuses ordinary definitions flagged as aside', async () => {
+  it('keeps an ordinary agent named aside_planner visible and refuses tool-enabled requests flagged as aside', async () => {
     const s = setup();
-    const planner = linearCorral(['writer']);
-    planner.id = 'aside_planner';
+    const planner = runRequest();
+    planner.main.name = 'aside_planner';
     planner.input = { ...planner.input, brief: '계획 세우기' };
     const started = s.coordinator.startRun({
-      schemaVersion: '0.1',
+      ...planner,
       commandId: 'cmd_aside_planner',
-      definition: planner,
-      mode: 'mock',
       sessionId: SESSION,
     });
     expect(started.receipt.error).toBeUndefined();

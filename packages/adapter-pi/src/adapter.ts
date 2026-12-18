@@ -17,8 +17,8 @@ import type { Channel } from './channel.ts';
 import type { EndpointSpec } from './endpoint.ts';
 import { providerFailure } from './ported/dsh/retry.ts';
 import {
-  LEGACY_PROTOCOL_VERSION,
-  PROTOCOL_VERSION,
+  CORE_PROTOCOL_VERSION,
+  SDK_PROTOCOL_VERSION,
   SdkResources,
   SdkWorkerFrame,
   WorkerFrame,
@@ -66,18 +66,18 @@ export class PiAgentAdapter implements AgentAdapter {
   async start(input: AgentStartInput, host: AgentHost): Promise<AgentHandle> {
     let resources: SdkResources | undefined;
     const binding =
-      input.role.harness ??
-      (input.role.skills !== undefined ? ROLE_SKILLS_MINIMAL_BINDING : undefined);
-    // An advisor starts without its role's work style (features/advisor.md, 계약), so it runs on
+      input.agent.harness ??
+      (input.agent.skills !== undefined ? ROLE_SKILLS_MINIMAL_BINDING : undefined);
+    // An advisor starts without its agent's work style (features/advisor.md, 계약), so it runs on
     // the core worker only; one handed a work style is a host error, not an SDK execution.
     if (
       input.assignment.kind === 'advisor' &&
-      (binding || input.harness || input.role.mcpTools !== undefined)
+      (binding || input.harness || input.agent.mcpTools !== undefined)
     )
       throw new Error('an advisor runs without a work style');
     if (input.assignment.kind === 'advisor' && !host.nextReview)
       throw new Error('the host gives this advisor no reviews');
-    if (binding || input.role.mcpTools?.length) {
+    if (binding || input.agent.mcpTools?.length) {
       if (
         !binding ||
         !input.harness ||
@@ -90,8 +90,8 @@ export class PiAgentAdapter implements AgentAdapter {
         !EffectiveHarnessSnapshot.safeParse(input.harness).success ||
         input.harness.binding.profileId !== binding.profileId ||
         input.harness.binding.revision !== binding.revision ||
-        (!input.role.harness && input.harness.policy !== 'strict') ||
-        !matchesRoleMcpSelection(input.role, input.harness)
+        (!input.agent.harness && input.harness.policy !== 'strict') ||
+        !matchesRoleMcpSelection(input.agent, input.harness)
       )
         throw new Error('the harness runtime is unavailable or unresolved');
       try {
@@ -258,7 +258,7 @@ class WorkerExecution {
   private send(frame: Record<string, unknown>) {
     this.channel.send({
       ...frame,
-      protocolVersion: this.resources ? PROTOCOL_VERSION : LEGACY_PROTOCOL_VERSION,
+      protocolVersion: this.resources ? SDK_PROTOCOL_VERSION : CORE_PROTOCOL_VERSION,
       executionId: this.input.executionId,
     });
   }
@@ -358,7 +358,11 @@ class WorkerExecution {
     if (frame.type === 'ready') {
       if (this.state !== 'starting') return this.violation();
       this.state = 'running';
-      const { role } = this.input;
+      const { agent } = this.input;
+      const playbook = this.input.inputs.find(
+        (input) =>
+          this.input.purpose === 'main' && input.kind === 'run_input' && input.name === 'playbook',
+      );
       const advisor = this.input.assignment.kind === 'advisor';
       this.send({
         type: 'start',
@@ -367,20 +371,22 @@ class WorkerExecution {
         ...(this.input.model.reasoning
           ? { reasoningCapabilities: this.input.model.reasoning }
           : {}),
-        role: {
-          name: role.name,
-          prompt: role.prompt,
-          outputContract: role.outputContract,
-          ...(role.imageProfile ? { imageProfile: role.imageProfile } : {}),
-          ...(role.answer ? { answer: role.answer } : {}),
-          ...(role.webSourcesOnly ? { webSourcesOnly: true } : {}),
+        purpose: this.input.purpose,
+        agent: {
+          name: agent.name,
+          prompt: agent.prompt,
+          outputContract: agent.outputContract,
+          ...(agent.imageProfile ? { imageProfile: agent.imageProfile } : {}),
+          ...(agent.webSourcesOnly ? { webSourcesOnly: true } : {}),
         },
-        ...(this.input.stepInstruction ? { stepInstruction: this.input.stepInstruction } : {}),
-        inputs: this.input.inputs.map(({ name, artifactVersionId, text }) => ({
-          name,
-          artifactVersionId,
-          text,
-        })),
+        ...(playbook ? { playbook: playbook.text } : {}),
+        inputs: this.input.inputs
+          .filter((input) => input !== playbook)
+          .map(({ name, artifactVersionId, text }) => ({
+            name,
+            artifactVersionId,
+            text,
+          })),
         ...(this.input.model.contextPolicy
           ? {
               compaction: {
@@ -391,7 +397,7 @@ class WorkerExecution {
           : {}),
         criteriaVersionId: this.input.criteriaVersionId,
         // An advisor reads only its review input (features/advisor.md, 계약): the run's images,
-        // the earlier conversation and a resumed context are the watched role's, not its own.
+        // the earlier conversation and a resumed context are the watched agent's, not its own.
         ...(this.input.resumeContext && !advisor
           ? { resumeContext: this.input.resumeContext }
           : {}),
@@ -400,10 +406,7 @@ class WorkerExecution {
           : {}),
         ...(this.input.taskBrief ? { taskBrief: this.input.taskBrief } : {}),
         ...(this.input.images?.length && !advisor ? { images: this.input.images } : {}),
-        ...(this.input.teamPlanOwner ? { teamPlanOwner: true } : {}),
         round: this.input.round,
-        // Only the tools this role may use, and that its links make meaningful, are offered;
-        // the host still checks every call.
         tools: advisor ? advisorTools(this.input) : piExecutionTools(this.input),
         assignment:
           this.input.assignment.kind === 'delegated'
@@ -413,21 +416,15 @@ class WorkerExecution {
                   kind: 'question',
                   questionId: this.input.assignment.questionId,
                   body: this.input.assignment.body,
-                  ...(this.input.assignment.reviewArtifactVersionId
-                    ? { reviewArtifactVersionId: this.input.assignment.reviewArtifactVersionId }
-                    : {}),
                 }
               : this.input.assignment.kind === 'advisor'
                 ? { kind: 'advisor', watches: this.input.assignment.watches }
-                : { kind: 'scheduled' },
+                : { kind: 'main' },
         ...(this.input.item ? { item: this.input.item } : {}),
-        delegateTo: this.input.capabilities.delegateTo,
-        askTo: this.input.capabilities.askTo,
-        ...(this.input.capabilities.replyToChildren ? { replyToChildren: true } : {}),
+        ...(this.input.canDelegate ? { canDelegate: true } : {}),
         ...(this.resources
           ? {
               harness: this.input.harness,
-              ...(role.mcpTools !== undefined ? { roleMcpSelection: true } : {}),
               resources: this.resources,
               ...(this.input.model.contextPolicy
                 ? {
@@ -694,11 +691,9 @@ class WorkerExecution {
                 JSON.stringify({
                   session:
                     this.input.sessionId ?? this.input.meeting?.sessionId ?? this.input.runId,
-                  role: this.input.role.id,
+                  purpose: this.input.purpose,
                   participant: this.input.meeting?.participantId ?? null,
                   profile: this.input.modelProfile,
-                  // Ultra candidates are gone; null keeps the provider cache key unchanged.
-                  candidate: null,
                   harness: this.input.harness ?? null,
                 }),
               )
@@ -847,17 +842,17 @@ const ADVISOR_READ_TOOLS: readonly WorkerTool[] = [
 ];
 
 /**
- * An advisor's tools are what its role was given (the Coordinator's advisor role): its read tools,
- * `read_artifact` and `advise`. No working tool is offered, whatever else the role lists.
+ * An advisor's tools are what its agent was given (the Coordinator's advisor agent): its read tools,
+ * `read_artifact` and `advise`. No working tool is offered, whatever else the agent lists.
  */
 function advisorTools(input: AgentStartInput): WorkerTool[] {
-  const { role } = input;
+  const { agent } = input;
   return [
     ...ADVISOR_READ_TOOLS.filter((tool) =>
-      (role.allowedWorkTools as readonly string[]).includes(tool),
+      (agent.allowedWorkTools as readonly string[]).includes(tool),
     ),
     ...(['read_artifact', 'advise'] as const).filter((tool) =>
-      (role.allowedCollaborationTools as readonly string[]).includes(tool),
+      (agent.allowedCollaborationTools as readonly string[]).includes(tool),
     ),
   ];
 }

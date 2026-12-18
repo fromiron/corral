@@ -1,9 +1,19 @@
 import './csp.ts';
 import { ApiError } from '@corral/client';
-import { type CorralDefinition, TERMINAL_RUN_STATUSES } from '@corral/contracts';
-import { Coordinator, exportRunArchive, InMemoryRunStore, InProcessTransport } from '@corral/core';
+import {
+  type CreateRunRequest,
+  type StartRunRequest,
+  TERMINAL_RUN_STATUSES,
+} from '@corral/contracts';
+import {
+  Coordinator,
+  createWorkStarter,
+  exportRunArchive,
+  InMemoryRunStore,
+  InProcessTransport,
+  type WorkStartContext,
+} from '@corral/core';
 import { ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
-import { guidePause } from './demo/guide-pause.ts';
 import { createDemoReply, DEMO_TURNS, demoPlansFor, publishDemoPlan } from './demo/script.ts';
 import { DemoWorkspace } from './demo/workspace.ts';
 import {
@@ -17,53 +27,56 @@ let delayMs = 1500;
 const store = new InMemoryRunStore();
 // The demo's work folder and the file tools on it.
 const files = new DemoWorkspace(store);
-const teamRevisions = new Map<string, CorralDefinition>();
-const guide = guidePause((command) => transport.sendCommand(command));
-const transport = new InProcessTransport(
-  new Coordinator({
-    store,
-    files,
-    corrals: {
-      getDefinition: (id, revision) => teamRevisions.get(JSON.stringify([id, revision])) ?? null,
+const coordinator = new Coordinator({
+  store,
+  files,
+  clock: { nowIso: () => new Date().toISOString(), monotonicMs: () => performance.now() },
+  // A namespace per page load: demo runs vanish on reload, and a session saved in this
+  // browser must not mistake a new run for an old one with the same number.
+  ids: new SequentialIdFactory(crypto.randomUUID().slice(0, 4)),
+  timers: {
+    after(ms, fn) {
+      const timer = setTimeout(fn, ms);
+      return () => clearTimeout(timer);
     },
-    clock: { nowIso: () => new Date().toISOString(), monotonicMs: () => performance.now() },
-    // A namespace per page load: demo runs vanish on reload, and a session saved in this
-    // browser must not mistake a new run for an old one with the same number.
-    ids: new SequentialIdFactory(crypto.randomUUID().slice(0, 4)),
-    timers: {
-      after(ms, fn) {
-        const timer = setTimeout(fn, ms);
-        return () => clearTimeout(timer);
-      },
+  },
+  agents: new ScriptedAgentAdapter({
+    turns: DEMO_TURNS,
+    simulated: true,
+    reply: createDemoReply(),
+    // The demo writes answers and versions read into its replies (demo/script.ts).
+    appendNotes: false,
+    beforeReply: () => {
+      return new Promise((resolve) => setTimeout(resolve, delayMs));
     },
-    agents: new ScriptedAgentAdapter({
-      turns: DEMO_TURNS,
-      simulated: true,
-      reply: createDemoReply(),
-      // The demo writes answers and versions read into its replies (demo/script.ts).
-      appendNotes: false,
-      beforeReply: (_turn, input) => {
-        guide.beforeReply(input);
-        return new Promise((resolve) => setTimeout(resolve, delayMs));
-      },
-      // A multi-step request publishes a real checklist; a short reply returns null and stays plan-free.
-      script: async (input, host) => {
-        if (demoPlansFor(input)) {
-          await publishDemoPlan(input, host, undefined, delayMs);
-        }
-        return null;
-      },
-    }),
+    // A multi-step request publishes a real checklist; a short reply returns null and stays plan-free.
+    script: async (input, host) => {
+      if (demoPlansFor(input)) {
+        await publishDemoPlan(input, host, undefined, delayMs);
+      }
+      return null;
+    },
   }),
-);
+});
+const transport = new InProcessTransport(coordinator);
+const starter = createWorkStarter({
+  fileTools: ({ sessionId }) =>
+    sessionId && files.worktree(sessionId)
+      ? { mode: 'copy' }
+      : { mode: 'none', reason: 'unlinked' },
+  startRun: (request, _signal, models, options) => coordinator.startRun(request, models, options),
+  previousStart: (commandId, requestHash, sessionId) =>
+    coordinator.startResult(commandId, requestHash, sessionId),
+});
 const subscriptions = new Map<number, () => void>();
 const send = (message: DemoResponse) => self.postMessage(message);
 
 /** A run in a session with a working copy gets start and end snapshots, as on the server. */
-async function startRun(...args: Parameters<typeof transport.startRun>) {
-  const sessionId = args[0].sessionId;
+async function startRun(input: CreateRunRequest | StartRunRequest, context?: WorkStartContext) {
+  const sessionId = input.sessionId;
   const startTree = files.runStarting(sessionId);
-  const result = await transport.startRun(...args);
+  const result =
+    'main' in input ? await transport.startRun(input) : await starter.start(input, context);
   if (result.runId && startTree && sessionId) {
     const runId = result.runId;
     files.runStarted(runId, sessionId, startTree);
@@ -82,10 +95,13 @@ async function startRun(...args: Parameters<typeof transport.startRun>) {
 function request(message: DemoRequest): Promise<unknown> {
   switch (message.method) {
     case 'startRun':
-      teamRevisions.clear();
-      for (const { corralId, revision, definition } of message.revisions ?? [])
-        teamRevisions.set(JSON.stringify([corralId, revision]), definition);
       return startRun(...message.args);
+    case 'prepareRun':
+      return starter.prepare(...message.args);
+    case 'cancelStart':
+      return transport.cancelStart(...message.args);
+    case 'getWorkRequest':
+      return transport.getWorkRequest(...message.args);
     case 'sendCommand':
       return transport.sendCommand(...message.args);
     case 'getReceipt':
@@ -100,10 +116,8 @@ function request(message: DemoRequest): Promise<unknown> {
       return transport.getMeetingAnswer(...message.args);
     case 'listRuns':
       return transport.listRuns(...message.args);
-    case 'getRunDefinition':
-      return transport.getRunDefinition(...message.args);
-    case 'getRunSource':
-      return transport.getRunSource(...message.args);
+    case 'getRunSnapshot':
+      return transport.getRunSnapshot(...message.args);
     case 'getRunStats':
       return transport.getRunStats(...message.args);
   }
@@ -115,8 +129,6 @@ self.addEventListener('message', (event: MessageEvent<DemoMessage>) => {
     if (Number.isFinite(message.delayMs) && message.delayMs >= 0 && message.delayMs <= 60_000) {
       delayMs = message.delayMs;
     }
-  } else if (message.type === 'guidePause') {
-    guide.arm(message.armed === true);
   } else if (message.type === 'unsubscribe') {
     subscriptions.get(message.id)?.();
     subscriptions.delete(message.id);

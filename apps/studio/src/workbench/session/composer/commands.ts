@@ -1,5 +1,5 @@
 import { ApiError, type ModelsApi } from '@corral/client';
-import type { CorralSummary, RunSummary } from '@corral/core';
+import type { RunSummary } from '@corral/core';
 import {
   Gauge,
   ListEnd,
@@ -9,7 +9,6 @@ import {
   Send,
   Sparkles,
   Square,
-  Users,
   Zap,
 } from '@corral/react/icons';
 import type { AppCommand } from '../../../commandRegistry.ts';
@@ -21,7 +20,7 @@ import { parseContextWindow } from '../../contextWindowText.ts';
 import { withProfileWindow } from '../../profileWindow.ts';
 
 // The composer's slash commands (`/next`, `/steer`, `/interrupt`, `/pause`, `/resume`,
-// `/compact`, `/stop`, `/team`, `/model`, `/autocompaction`) and the commands they send.
+// `/compact`, `/stop`, `/playbook`, `/model`, `/autocompaction`) and the commands they send.
 
 type Say = (key: string, values?: Record<string, string | number>) => string;
 
@@ -195,37 +194,33 @@ export async function autoCompaction(
 
 /** The composer's commands for the command menu and the slash list. */
 export function composerCommands({
-  t,
   tc,
   tr,
   tStatus,
   available,
   ownActive,
-  corrals,
   chooseIntent,
   focus,
   run,
   compact,
   autocompaction,
   requestStop,
-  openTeam,
+  playbooks,
   openModels,
 }: {
-  t: Say;
   tc: Say;
   tr: Say;
   tStatus: Say;
   /** The sends that can be picked now. */
   available: Record<SendChoice, boolean>;
   ownActive: RunSummary | null;
-  corrals: CorralSummary[];
   chooseIntent: (value: SendChoice) => void;
   focus: () => void;
   run: (type: 'pause' | 'resume') => void;
   compact: () => void;
   autocompaction: (value?: string) => void;
   requestStop: () => void;
-  openTeam: () => void;
+  playbooks: AppCommand[];
   openModels: () => void;
 }): AppCommand[] {
   return [
@@ -297,15 +292,7 @@ export function composerCommands({
       hint: ownActive ? undefined : tc('needsActive'),
       run: requestStop,
     },
-    {
-      id: 'composer:team',
-      title: t('chooseTeam'),
-      group: tc('groupRequest'),
-      slash: 'team',
-      icon: Users,
-      keywords: [tc('teamNone'), tc('teamAuto'), ...corrals.map((c) => c.name)],
-      run: openTeam,
-    },
+    ...playbooks,
     {
       id: 'composer:models',
       title: tc('models.title'),

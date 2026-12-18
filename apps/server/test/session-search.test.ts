@@ -10,7 +10,7 @@ it('searches private multilingual entries literally and rebuilds without revivin
       { entryId: 'entry_one', text: '설정 확인 日本語 src/work_plan.ts token_identifier' },
     ];
     db.prepare(
-      "INSERT INTO work_sessions (id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES ('session_search','default',NULL,'Metadata title','Objective',0,1,'x','x',NULL,?)",
+      "INSERT INTO work_sessions (id,project_id,playbook_json,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES ('session_search','default',NULL,'Metadata title','Objective',0,1,'x','x',NULL,?)",
     ).run(JSON.stringify(entries));
     const search = new SessionSearch(db);
     expect(search.search({ query: '설정', includeTranscript: false }).hits).toHaveLength(0);
@@ -51,7 +51,7 @@ it('searches private multilingual entries literally and rebuilds without revivin
 function transcriptFixture() {
   const db = openDatabase(':memory:');
   db.prepare(
-    "INSERT INTO work_sessions (id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES ('session','default',NULL,'Metadata','Objective',0,1,'x','x',NULL,?)",
+    "INSERT INTO work_sessions (id,project_id,playbook_json,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES ('session','default',NULL,'Metadata','Objective',0,1,'x','x',NULL,?)",
   ).run(JSON.stringify([{ entryId: 'entry', text: 'ordinaryrequest' }]));
   const projection = emptyProjection('run');
   projection.status = 'succeeded';
@@ -73,9 +73,9 @@ function transcriptFixture() {
       criteriaVersionId: null,
       inputArtifactVersionIds: [],
     };
-  projection.output = { nodeId: 'output', artifactVersionIds: ['retired', 'current'] };
+  projection.output = { artifactVersionIds: ['retired', 'current'] };
   db.prepare(
-    "INSERT INTO runs (id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,session_id) VALUES ('run','corral','hash','{}','succeeded',2,?,'x','session')",
+    "INSERT INTO runs (id,request_id,spec_hash,snapshot_json,status,last_seq,projection_json,started_at,session_id) VALUES ('run','request','hash','{}','succeeded',2,?,'x','session')",
   ).run(JSON.stringify(projection));
   for (const [index, id] of ['retired', 'current'].entries()) {
     db.prepare('INSERT INTO artifact_texts VALUES (?,?,?)').run('run', id, `${id}bodytoken`);
@@ -208,7 +208,7 @@ it('keeps a side question out of the transcript it reads (features/transparent-c
     const projection = emptyProjection('run_aside');
     projection.status = 'succeeded';
     db.prepare(
-      `INSERT INTO runs (id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,session_id) VALUES ('run_aside','aside_session','hash','{"aside":true}','succeeded',1,?,'y','session')`,
+      `INSERT INTO runs (id,request_id,spec_hash,snapshot_json,status,last_seq,projection_json,started_at,session_id) VALUES ('run_aside','aside_session','hash','{"aside":true}','succeeded',1,?,'y','session')`,
     ).run(JSON.stringify(projection));
     db.prepare('INSERT INTO artifact_texts VALUES (?,?,?)').run(
       'run_aside',
@@ -250,7 +250,7 @@ it('numbers runs without the asides and never returns an aside row indexed earli
     const projection = emptyProjection('run_aside');
     projection.status = 'succeeded';
     db.prepare(
-      `INSERT INTO runs (id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,session_id) VALUES ('run_aside','aside_session','hash','{"aside":true}','succeeded',0,?,'w','session')`,
+      `INSERT INTO runs (id,request_id,spec_hash,snapshot_json,status,last_seq,projection_json,started_at,session_id) VALUES ('run_aside','aside_session','hash','{"aside":true}','succeeded',0,?,'w','session')`,
     ).run(JSON.stringify(projection));
     db.prepare(
       'INSERT INTO session_search_v1(id,session_id,run_id,entry_id,artifact_id,sequence,kind,normalized,source_text,source_hash) VALUES (?,?,?,?,?,?,?,?,?,?)',
@@ -275,13 +275,13 @@ it('numbers runs without the asides and never returns an aside row indexed earli
   }
 });
 
-it('keeps pre-existing ordinary runs whose team id starts with aside_ visible and numbered', () => {
+it('keeps ordinary runs whose request id starts with aside_ visible and numbered', () => {
   const { db, search } = transcriptFixture();
   try {
     const projection = emptyProjection('run_planner');
     projection.status = 'succeeded';
     db.prepare(
-      "INSERT INTO runs (id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,session_id) VALUES ('run_planner','aside_planner','hash','{}','succeeded',0,?,'w','session')",
+      "INSERT INTO runs (id,request_id,spec_hash,snapshot_json,status,last_seq,projection_json,started_at,session_id) VALUES ('run_planner','aside_planner','hash','{}','succeeded',0,?,'w','session')",
     ).run(JSON.stringify(projection));
     new SqliteRunStore(db).putConversationTurn('run_planner', {
       runId: 'run_planner',
@@ -346,7 +346,7 @@ it('finds sessions by title and purpose, never by their internal ID, including r
   const db = openDatabase(':memory:');
   try {
     db.prepare(
-      "INSERT INTO work_sessions (id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES ('session_internal','default',NULL,'Café plan','Ship it',0,1,'x','x',NULL,'[]')",
+      "INSERT INTO work_sessions (id,project_id,playbook_json,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES ('session_internal','default',NULL,'Café plan','Ship it',0,1,'x','x',NULL,'[]')",
     ).run();
     const text = 'Default\nCafé plan\nShip it\nsession_internal';
     db.prepare(

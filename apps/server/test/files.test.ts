@@ -30,9 +30,10 @@ import {
   SqliteRunStore,
 } from '@corral/storage-sqlite';
 import {
+  agentConfig,
   FakeClock,
   Gate,
-  linearCorral,
+  runRequest,
   ScriptedAgentAdapter,
   SequentialIdFactory,
 } from '@corral/testkit';
@@ -82,12 +83,12 @@ async function setup(
   git('commit', '-q', '-m', 'first');
   const db = openDatabase(':memory:');
   db.prepare(
-    "INSERT INTO work_sessions (id, project_id, corral_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_1', 'default', NULL, 't', '', 0, 1, 'x', 'x', NULL, '[]')",
+    "INSERT INTO work_sessions (id, project_id, playbook_json, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_1', 'default', NULL, 't', '', 0, 1, 'x', 'x', NULL, '[]')",
   ).run();
   db.prepare(
-    `INSERT INTO runs (id, corral_id, definition_hash, snapshot_json, status, last_seq,
+    `INSERT INTO runs (id, request_id, spec_hash, snapshot_json, status, last_seq,
        projection_json, started_at, project_id, session_id)
-     VALUES ('run_1', 'c', 'h', '{}', 'running', 0, '{}', 'x', 'default', 'session_1')`,
+     VALUES ('run_1', 'request_run_1', 'h', '{}', 'running', 0, '{}', 'x', 'default', 'session_1')`,
   ).run();
   const clock = new FakeClock();
   const service = new WorkspaceService({
@@ -143,12 +144,12 @@ it('a newly linked folder takes saved checks, a worktree and a check run with no
   git('commit', '-q', '-m', 'first');
   const db = openDatabase(':memory:');
   db.prepare(
-    "INSERT INTO work_sessions (id, project_id, corral_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_1', 'default', NULL, 't', '', 0, 1, 'x', 'x', NULL, '[]')",
+    "INSERT INTO work_sessions (id, project_id, playbook_json, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_1', 'default', NULL, 't', '', 0, 1, 'x', 'x', NULL, '[]')",
   ).run();
   db.prepare(
-    `INSERT INTO runs (id, corral_id, definition_hash, snapshot_json, status, last_seq,
+    `INSERT INTO runs (id, request_id, spec_hash, snapshot_json, status, last_seq,
        projection_json, started_at, project_id, session_id)
-     VALUES ('run_1', 'c', 'h', '{}', 'running', 0, '{}', 'x', 'default', 'session_1')`,
+     VALUES ('run_1', 'request_run_1', 'h', '{}', 'running', 0, '{}', 'x', 'default', 'session_1')`,
   ).run();
   const service = new WorkspaceService({
     db,
@@ -245,7 +246,7 @@ describe('repository execution trust', () => {
       grant: false,
     },
     {
-      title: 'a named role ask still waits when the repository content is trusted',
+      title: 'an explicit harness ask still waits when the repository content is trusted',
       ask: true,
       grant: false,
     },
@@ -277,8 +278,9 @@ describe('repository execution trust', () => {
           : {}),
         startupCommands: [],
       });
-      const definition = linearCorral(['reviewer']);
-      definition.roles[0]!.harness = { profileId: profile.profileId, revision: profile.revision };
+      const main = agentConfig({
+        harness: { profileId: profile.profileId, revision: profile.revision },
+      });
       const outcomes: ToolOutcome[] = [];
       const agents = new ScriptedAgentAdapter({
         turns: 0,
@@ -315,14 +317,14 @@ describe('repository execution trust', () => {
         agents,
       });
       const transport = new InProcessTransport(coordinator);
-      const { runId, receipt } = await transport.startRun({
-        schemaVersion: '0.1',
-        commandId: 'reviewed_checks',
-        sessionId: 'session_1',
-        mode: 'mock',
-        permissionMode: grant ? 'ask' : 'accept_checks',
-        definition,
-      });
+      const { runId, receipt } = await transport.startRun(
+        runRequest({
+          commandId: 'reviewed_checks',
+          sessionId: 'session_1',
+          permissionMode: grant ? 'ask' : 'accept_checks',
+          main,
+        }),
+      );
       if (!runId) throw new Error(receipt.error?.message);
       const prompts: string[] = [];
       detach = transport.subscribe(runId, 0, {
@@ -569,8 +571,9 @@ describe('repository execution trust', () => {
         checkIds: [check.id],
         startupCommands: [],
       });
-      const definition = linearCorral(['writer']);
-      definition.roles[0]!.harness = { profileId: profile.profileId, revision: profile.revision };
+      const main = agentConfig({
+        harness: { profileId: profile.profileId, revision: profile.revision },
+      });
       const coordinator = new Coordinator({
         clock: s.clock,
         timers: s.clock,
@@ -593,14 +596,14 @@ describe('repository execution trust', () => {
         }),
       });
       const transport = new InProcessTransport(coordinator);
-      const started = await transport.startRun({
-        schemaVersion: '0.1',
-        commandId: 'cancel_waiting_check',
-        sessionId: 'session_1',
-        mode: 'mock',
-        permissionMode: 'auto',
-        definition,
-      });
+      const started = await transport.startRun(
+        runRequest({
+          commandId: 'cancel_waiting_check',
+          sessionId: 'session_1',
+          permissionMode: 'auto',
+          main,
+        }),
+      );
       if (!started.runId) throw new Error(started.receipt.error?.message);
       const runId = started.runId;
       await vi.waitFor(() => expect(result).toBeDefined(), { timeout: 10_000 });
@@ -1108,19 +1111,18 @@ describe('file broker', () => {
           },
         }),
       });
-      const definition = linearCorral(['editor']);
-      Object.assign(definition.roles[0]!, {
+      const main = agentConfig({
         harness: harness.binding,
         allowedWorkTools: ['read_file', 'write_file'],
       });
-      const start = coordinator.startRun({
-        schemaVersion: '0.1',
-        commandId: 'edit_deadline',
-        sessionId: 'session_1',
-        mode: 'mock',
-        permissionMode: 'auto',
-        definition,
-      });
+      const start = coordinator.startRun(
+        runRequest({
+          commandId: 'edit_deadline',
+          sessionId: 'session_1',
+          permissionMode: 'auto',
+          main,
+        }),
+      );
       if (!start.runId) throw new Error(start.receipt.error?.message);
       const projection = await waitForProjection(
         new InProcessTransport(coordinator),
@@ -1176,16 +1178,15 @@ describe('file broker', () => {
           },
         }),
       });
-      const definition = linearCorral(['editor']);
-      definition.roles[0]!.allowedWorkTools = ['read_file', 'delete_file'];
-      const start = coordinator.startRun({
-        schemaVersion: '0.1',
-        commandId: 'delete',
-        sessionId: 'session_1',
-        mode: 'mock',
-        permissionMode: 'auto',
-        definition,
-      });
+      const main = agentConfig({ allowedWorkTools: ['read_file', 'delete_file'] });
+      const start = coordinator.startRun(
+        runRequest({
+          commandId: 'delete',
+          sessionId: 'session_1',
+          permissionMode: 'auto',
+          main,
+        }),
+      );
       if (!start.runId) throw new Error(start.receipt.error?.message);
       await waitForProjection(new InProcessTransport(coordinator), start.runId, (p) =>
         TERMINAL_RUN_STATUSES.has(p.status),
@@ -1548,7 +1549,7 @@ describe('file broker', () => {
       expect(await s.service.verifyRuntimeFiles('run_1', reference)).toBe(false);
       s.db
         .prepare(
-          "INSERT INTO work_sessions (id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES ('session_branch','default',NULL,'Branch','',0,1,'x','x',NULL,'[]')",
+          "INSERT INTO work_sessions (id,project_id,playbook_json,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES ('session_branch','default',NULL,'Branch','',0,1,'x','x',NULL,'[]')",
         )
         .run();
       expect(
@@ -1820,19 +1821,6 @@ describe('file broker', () => {
       s.db.close();
     }
   });
-  it('concurrent criteria pinning cannot replace the first immutable set', async () => {
-    const s = await setup();
-    const file = await s.call('read_file', { path: 'a.txt' });
-    const results = await Promise.allSettled([
-      s.service.pinCriteria('run_1', [{ path: 'a.txt', sha256: String(file.sha256) }]),
-      s.service.pinCriteria('run_1', []),
-    ]);
-    expect(results.map((result) => result.status)).toEqual(['fulfilled', 'rejected']);
-    await expect(s.call('write_file', { path: 'a.txt', text: 'changed' })).rejects.toThrow(
-      /criteria/,
-    );
-    s.db.close();
-  });
   it('MCP launch trust is tied to pinned configuration, working copy code and authentication scope', async () => {
     const s = await setup();
     try {
@@ -1933,7 +1921,7 @@ describe('file broker', () => {
       );
       s.db
         .prepare(
-          "INSERT INTO work_sessions (id, project_id, corral_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_2', 'default', NULL, 't', '', 0, 1, 'x', 'x', NULL, '[]')",
+          "INSERT INTO work_sessions (id, project_id, playbook_json, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_2', 'default', NULL, 't', '', 0, 1, 'x', 'x', NULL, '[]')",
         )
         .run();
       const second = await s.service.createWorktree('session_2', 'default', first);
@@ -1942,33 +1930,6 @@ describe('file broker', () => {
         'one\n',
       );
       expect(readFileSync(join(s.original, 'a.txt'), 'utf8')).toBe('new source\n');
-    } finally {
-      s.db.close();
-    }
-  });
-  it('pins recipe criteria without lending read evidence and rejects changes or a new baseline', async () => {
-    const s = await setup();
-    try {
-      const source = { sha256: createHash('sha256').update('one\n').digest('hex') };
-      await s.service.pinCriteria('run_1', [{ path: 'a.txt', sha256: source.sha256 }]);
-      expect(await s.service.validateCriteria('run_1')).toBe(true);
-      await expect(s.call('write_file', { path: 'a.txt', text: 'weaker' })).rejects.toThrow(
-        /criteria/,
-      );
-      await s.call('read_file', { path: 'a.txt' });
-      for (const [name, args] of [
-        ['write_file', { path: 'a.txt', text: 'weaker' }],
-        ['delete_file', { path: 'a.txt' }],
-        ['move_file', { from: 'a.txt', to: 'b.txt' }],
-      ] as const)
-        await expect(s.call(name, args)).rejects.toThrow(/criteria/);
-      await expect(
-        s.service.pinCriteria('run_1', [{ path: 'a.txt', sha256: 'a'.repeat(64) }]),
-      ).rejects.toThrow(/criteria/);
-      const root = s.service.copyOf('session_1')?.worktree;
-      if (!root) throw new Error('no copy');
-      writeFileSync(join(root, 'a.txt'), 'native mutation');
-      expect(await s.service.validateCriteria('run_1')).toBe(false);
     } finally {
       s.db.close();
     }
@@ -2763,16 +2724,15 @@ describe('file broker', () => {
             },
           },
         });
-        const definition = linearCorral(['writer']);
-        definition.roles[0]!.harness = harness.binding;
-        const start = coordinator.startRun({
-          schemaVersion: '0.1',
-          commandId: 'run_registered_check',
-          sessionId: 'session_1',
-          mode: 'mock',
-          permissionMode: waitsForApproval ? 'accept_checks' : 'auto',
-          definition,
-        });
+        const main = agentConfig({ harness: harness.binding });
+        const start = coordinator.startRun(
+          runRequest({
+            commandId: 'run_registered_check',
+            sessionId: 'session_1',
+            permissionMode: waitsForApproval ? 'accept_checks' : 'auto',
+            main,
+          }),
+        );
         if (!start.runId) throw new Error(start.receipt.error?.message);
         await ready.wait();
         await host.reportHarness!({
@@ -3206,6 +3166,9 @@ describe('file broker', () => {
       '.git/config',
       'sub/.GIT/x',
       '.corral/corral.db',
+      '.corral-state/corral.db',
+      'project/.corral-state/corral.db',
+      '.CORRAL-STATE/config.json',
       'a\\b',
     ]) {
       expect(() => safeRelative(bad)).toThrow();
@@ -3612,9 +3575,9 @@ describe('changes grouped by run', () => {
   const secondRun = (s: Awaited<ReturnType<typeof setup>>) =>
     s.db
       .prepare(
-        `INSERT INTO runs (id, corral_id, definition_hash, snapshot_json, status, last_seq,
+        `INSERT INTO runs (id, request_id, spec_hash, snapshot_json, status, last_seq,
            projection_json, started_at, project_id, session_id)
-         VALUES ('run_2', 'c', 'h', '{}', 'running', 0, '{}', 'x', 'default', 'session_1')`,
+         VALUES ('run_2', 'request_run_2', 'h', '{}', 'running', 0, '{}', 'x', 'default', 'session_1')`,
       )
       .run();
   const span = async (
@@ -3886,9 +3849,9 @@ describe('pulled-in files', () => {
       ).toEqual({ 'unknown-time.txt': 'external_observed' });
       s.db
         .prepare(
-          `INSERT INTO runs (id, corral_id, definition_hash, snapshot_json, status, last_seq,
+          `INSERT INTO runs (id, request_id, spec_hash, snapshot_json, status, last_seq,
              projection_json, started_at, project_id, session_id)
-           VALUES ('run_2', 'c', 'h', '{}', 'running', 0, '{}', 'x', 'default', 'session_1')`,
+           VALUES ('run_2', 'request_run_2', 'h', '{}', 'running', 0, '{}', 'x', 'default', 'session_1')`,
         )
         .run();
       ahead(s);
@@ -4158,7 +4121,7 @@ describe('review scopes for a call, another run and Git', () => {
     try {
       s.db
         .prepare(
-          "INSERT INTO work_sessions (id, project_id, corral_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_2', 'default', NULL, 't', '', 0, 1, 'x', 'x', NULL, '[]')",
+          "INSERT INTO work_sessions (id, project_id, playbook_json, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_2', 'default', NULL, 't', '', 0, 1, 'x', 'x', NULL, '[]')",
         )
         .run();
       s.db
@@ -4168,17 +4131,17 @@ describe('review scopes for a call, another run and Git', () => {
         .run();
       s.db
         .prepare(
-          "INSERT INTO work_sessions (id, project_id, corral_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_other', 'other', NULL, 't', '', 0, 1, 'x', 'x', NULL, '[]')",
+          "INSERT INTO work_sessions (id, project_id, playbook_json, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_other', 'other', NULL, 't', '', 0, 1, 'x', 'x', NULL, '[]')",
         )
         .run();
       const run = s.db.prepare(
-        `INSERT INTO runs (id, corral_id, definition_hash, snapshot_json, status, last_seq,
+        `INSERT INTO runs (id, request_id, spec_hash, snapshot_json, status, last_seq,
            projection_json, started_at, project_id, session_id)
-         VALUES (?, 'c', 'h', '{}', 'running', 0, '{}', 'x', ?, ?)`,
+         VALUES (?, ?, 'h', '{}', 'running', 0, '{}', 'x', ?, ?)`,
       );
-      run.run('run_2', 'default', 'session_2');
-      run.run('run_other', 'other', 'session_other');
-      run.run('run_open', 'default', 'session_2');
+      run.run('run_2', 'request_2', 'default', 'session_2');
+      run.run('run_other', 'request_other', 'other', 'session_other');
+      run.run('run_open', 'request_open', 'default', 'session_2');
       await s.service.createWorktree('session_2', 'default');
       await s.service.snapshotRun('run_1', 'session_1', 'start');
       writeFileSync(join(copy(s), 'a.txt'), 'first attempt\n');

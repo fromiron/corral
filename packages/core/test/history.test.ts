@@ -1,32 +1,30 @@
-import { AUTO_TEMPLATE_VERSION, type AutoRoute, canonicalJson } from '@corral/contracts';
 import {
-  collaborationCorral,
   FakeClock,
   Gate,
-  linearCorral,
+  runRequest,
   ScriptedAgentAdapter,
   SequentialIdFactory,
 } from '@corral/testkit';
 import { describe, expect, it } from 'vitest';
-import researchTeam from '../../../examples/research-team.corral.json' with { type: 'json' };
+import { buildRunRequest } from '../src/execution.ts';
 import { exportRunArchive, openRunArchive } from '../src/history.ts';
 import {
-  autoDefinition,
   Coordinator,
-  createAutoStarter,
   InMemoryRunStore,
   InProcessTransport,
-  sha256Hex,
   waitForProjection,
 } from '../src/index.ts';
+import { builtinPlaybooks, playbookSnapshot } from '../src/playbooks.ts';
+import { investigationRequest, request } from './request-fixtures.ts';
 
 async function recordedRun() {
   const store = new InMemoryRunStore();
-  const definition = linearCorral(['writer']);
-  definition.name = 'private-title';
-  const role = definition.roles[0];
-  if (!role) throw new Error('role expected');
-  role.prompt = 'private prompt /home/private key=sk-private';
+  const content = {
+    ...builtinPlaybooks()[0]!.content,
+    name: 'private-title',
+    instructions: 'private prompt /home/private key=sk-private',
+  };
+  const playbook = playbookSnapshot('draft', content);
   const runtime = new InProcessTransport(
     new Coordinator({
       store,
@@ -35,16 +33,15 @@ async function recordedRun() {
       agents: new ScriptedAgentAdapter({ turns: 1 }),
     }),
   );
-  const { runId } = await runtime.startRun({
-    schemaVersion: '0.1',
-    commandId: 'cmd_archive',
-    definition,
-    mode: 'mock',
-  });
+  const { runId } = await runtime.startRun(
+    buildRunRequest(request({ commandId: 'cmd_archive', playbook: { kind: 'draft', content } }), {
+      playbook,
+    }),
+  );
   if (!runId) throw new Error('run not started');
   await waitForProjection(runtime, runId, (p) => p.status === 'succeeded');
   const { projection } = await runtime.getSnapshot(runId);
-  return { store, runId, projection };
+  return { store, runId, projection, playbook };
 }
 
 describe('record archives', () => {
@@ -58,12 +55,9 @@ describe('record archives', () => {
         agents: new ScriptedAgentAdapter({ turns: 1 }),
       }),
     );
-    const { runId } = await runtime.startRun({
-      schemaVersion: '0.1',
-      commandId: 'archive_team',
-      definition: collaborationCorral(),
-      mode: 'mock',
-    });
+    const { runId } = await runtime.startRun(
+      investigationRequest({ commandId: 'archive_questions' }),
+    );
     if (!runId) throw new Error('run not started');
     await waitForProjection(runtime, runId, (p) => p.status === 'succeeded');
     const { projection: final } = await runtime.getSnapshot(runId);
@@ -83,32 +77,6 @@ describe('record archives', () => {
     expect(() => openRunArchive({ ...archive, events: badEvents })).toThrow(/question/);
   });
 
-  it.each([undefined, 'accept_edits'] as const)(
-    'reports the retirement code for a private archive with historical mode %s',
-    async (mode) => {
-      const { store, runId } = await recordedRun();
-      const archive = exportRunArchive(store, runId, { privateTranscript: true });
-      if (archive.visibility !== 'private') throw new Error('expected private archive');
-      const {
-        permissionMode: _mode,
-        permissionModeSource: _source,
-        ...snapshot
-      } = archive.snapshot;
-      const events = archive.events.map((event) => {
-        if (event.type !== 'run.started') return event;
-        const { permissionMode: _mode, permissionModeSource: _source, ...payload } = event.payload;
-        return { ...event, payload: { ...payload, ...(mode ? { permissionMode: mode } : {}) } };
-      });
-      expect(() =>
-        openRunArchive({
-          ...archive,
-          snapshot: { ...snapshot, ...(mode ? { permissionMode: mode } : {}) },
-          events,
-        }),
-      ).toThrowError(expect.objectContaining({ code: 'ARCHIVE_FORMAT_RETIRED' }));
-    },
-  );
-
   it('reopens private history without a runtime or reissuing effects', async () => {
     const { store, runId, projection } = await recordedRun();
     const archive = exportRunArchive(store, runId, { privateTranscript: true });
@@ -122,93 +90,39 @@ describe('record archives', () => {
     expect(Object.isFrozen(reopened.projection)).toBe(true);
   });
 
-  it('reopens a completed auto run and rejects changed or missing route metadata', async () => {
-    const store = new InMemoryRunStore();
-    const coordinator = new Coordinator({
-      store,
-      clock: new FakeClock(),
-      ids: new SequentialIdFactory(),
-      agents: new ScriptedAgentAdapter({ turns: 1 }),
-    });
-    const runtime = new InProcessTransport(coordinator);
-    const request = {
-      commandId: 'cmd_auto_archive',
-      brief: 'What is a run?',
-      mode: 'mock' as const,
-      choice: { modelProfile: 'model-a', reasoning: { mode: 'provider_default' as const } },
-    };
-    const previousChoice = { modelProfile: 'model-a', reasoning: { mode: 'route' as const } };
-    const autoRoute: AutoRoute = {
-      template: 'single',
-      templateVersion: AUTO_TEMPLATE_VERSION,
-      source: 'local',
-      reason: 'One answer.',
-      modelProfile: previousChoice.modelProfile,
-      reasoning: previousChoice.reasoning,
-      reasoningChoice: { level: 'medium', source: 'local' },
-      usage: null,
-      inputHash: sha256Hex(request.brief),
-      requestHash: sha256Hex(canonicalJson({ ...request, choice: previousChoice })),
-    };
-    const { runId } = coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId: request.commandId,
-      mode: request.mode,
-      autoRoute,
-      definition: autoDefinition({
-        id: 'auto_archive',
-        template: 'single',
-        brief: request.brief,
-        choice: { modelProfile: 'model-a', reasoning: { mode: 'fixed', level: 'medium' } },
-        fileTools: false,
-      }),
-    });
-    if (!runId) throw new Error('archived run expected');
-    const starter = createAutoStarter({
-      startRun: () => {
-        throw new Error('a repeated command must keep the original run');
-      },
-      previousStart: (id, hash, original) => {
-        const previous = coordinator.startResult(id, hash, original);
-        return (
-          previous && {
-            ...previous,
-            autoRoute: previous.runId
-              ? (coordinator.getRunSnapshot(previous.runId)?.autoRoute ?? null)
-              : null,
-          }
-        );
-      },
-    });
-    expect(await starter.start(request, { fileTools: false })).toMatchObject({ runId, autoRoute });
-    expect(
-      (await starter.start({ ...request, brief: 'A different request' }, { fileTools: false }))
-        .receipt.error?.code,
-    ).toBe('IDEMPOTENCY_CONFLICT');
-    await waitForProjection(runtime, runId, (p) => p.status === 'succeeded');
-    const { projection: final } = await runtime.getSnapshot(runId);
+  it('rejects changed or missing Playbook metadata in private history', async () => {
+    const { store, runId, projection: final, playbook } = await recordedRun();
     const archive = exportRunArchive(store, runId, { privateTranscript: true });
     if (archive.visibility !== 'private') throw new Error('private archive expected');
     const opened = openRunArchive(JSON.parse(JSON.stringify(archive)));
     if (opened.visibility !== 'private') throw new Error('private archive expected');
-    expect(opened.snapshot.autoRoute).toEqual(autoRoute);
+    expect(opened.snapshot.playbook).toEqual(playbook);
     expect(opened.projection).toEqual(final);
-    for (const altered of [undefined, { ...autoRoute, reason: 'Changed choice.' }]) {
+    for (const hash of [undefined, '0'.repeat(64)]) {
+      const altered = hash ? { ...playbook, hash } : undefined;
+      const ref = hash ? { id: playbook.id, scope: playbook.scope, hash } : undefined;
       expect(() =>
-        openRunArchive({ ...archive, snapshot: { ...archive.snapshot, autoRoute: altered } }),
+        openRunArchive({ ...archive, snapshot: { ...archive.snapshot, playbook: altered } }),
       ).toThrow(/snapshot does not match its run start/);
       expect(() =>
         openRunArchive({
           ...archive,
           events: archive.events.map((event) =>
             event.type === 'run.started'
-              ? { ...event, payload: { ...event.payload, autoRoute: altered } }
+              ? { ...event, payload: { ...event.payload, playbook: ref } }
               : event,
           ),
         }),
       ).toThrow(/snapshot does not match its run start/);
     }
-    expect(JSON.stringify(exportRunArchive(store, runId))).not.toContain('autoRoute');
+    const first = exportRunArchive(store, runId).events[0];
+    if (!first || !('payload' in first) || first.type !== 'run.started')
+      throw new Error('run start expected');
+    expect(first.payload.playbook).toEqual({
+      scope: 'draft',
+      id: expect.stringMatching(/^ref_[a-f0-9]{24}$/),
+      hash: playbook.hash,
+    });
   });
 
   it('exports only the current final artifact and declares internal response bodies unavailable', async () => {
@@ -268,21 +182,15 @@ describe('record archives', () => {
       ids: new SequentialIdFactory(),
       agents: new ScriptedAgentAdapter({
         turns: 1,
-        beforeReply: (_turn, input) =>
-          input.role.outputContract === 'review' ? gate.wait() : Promise.resolve(),
+        beforeReply: () => gate.wait(),
       }),
     });
     const transport = new InProcessTransport(coordinator);
-    const { runId } = coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId: 'criteria_history',
-      definition: CorralDefinition.parse(researchTeam),
-      mode: 'mock',
-    });
+    const { runId } = coordinator.startRun(runRequest({ commandId: 'criteria_history' }));
     if (!runId) throw new Error('run expected');
     const active = await waitForProjection(transport, runId, (p) =>
       Object.values(p.executions).some(
-        (execution) => execution.nodeId === 'review' && execution.modelCallIds.length > 0,
+        (execution) => execution.purpose === 'main' && execution.modelCallIds.length > 0,
       ),
     );
     const receipt = coordinator.submit({
@@ -347,7 +255,7 @@ describe('record archives', () => {
         ...archive,
         snapshot: {
           ...archive.snapshot,
-          definition: { ...archive.snapshot.definition, name: 'tampered' },
+          main: { ...archive.snapshot.main, prompt: 'tampered' },
         },
       }),
     ).toThrow();
@@ -361,8 +269,6 @@ describe('record archives', () => {
     expect(() => exportRunArchive(store, 'missing')).toThrow();
   });
 });
-
-import { CorralDefinition } from '@corral/contracts';
 
 it('opens a scrubbed public run at an earlier sequence without a server', async () => {
   const { store, runId } = await recordedRun();

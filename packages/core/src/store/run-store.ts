@@ -1,25 +1,33 @@
 import type {
-  AutoRoute,
+  AdvisorReview,
+  AgentConfig,
   BranchedFrom,
   ContinuedConversation,
   ConversationGrant,
   ConversationTurn,
-  CorralDefinition,
   EffectiveHarnessSnapshot,
+  ExecutionPurpose,
   ImageAttachment,
   ImageGenerationProfile,
   MeetingHandoffOrigin,
   MeetingRunOrigin,
+  ModelChoice,
   ModelProfileSnapshot,
   PermissionMode,
   PermissionModeSource,
+  PlaybookRef,
+  PlaybookSnapshot,
   ProviderContinuationTarget,
   ProviderHandoffMetadata,
   Receipt,
   ResumedFrom,
   RunEvent,
+  RunInput,
+  RunLimits,
   RunReference,
   RunStatus,
+  SkillRef,
+  WorkRequest,
 } from '@corral/contracts';
 import { utf8ToBytes } from '@noble/hashes/utils.js';
 import { isTierBBody } from '../artifact-retention.ts';
@@ -32,36 +40,33 @@ import type { RunProjection } from '../projection.ts';
 
 /** What a run was started with, fixed for its whole life. */
 export interface RunSnapshot {
-  invokedSkill?: import('@corral/contracts').RoleSkillRef & { name: string; nodeId: string };
-  /** Callable workers created from shared consultation policies in this run's expanded copy. */
-  sharedOutriderNodeIds?: string[];
-  /** Shared responders permitted to review an explicitly named version in this run. */
-  artifactReviewNodeIds?: string[];
-  /** Strict decision IDs and candidate sources, including those in expanded, pinned teams. */
-  requiredReviewSources?: Record<string, string[]>;
+  invokedSkill?: SkillRef & { name: string };
+  requestId: string;
+  round: number;
+  input: RunInput;
+  main: AgentConfig;
+  advisor?: AgentConfig;
+  advisorReview?: AdvisorReview;
+  reviewer?: ModelChoice;
+  limits: RunLimits;
+  specHash: string;
+  playbook?: PlaybookSnapshot;
   imageProfiles?: Record<string, ImageGenerationProfile>;
   permissionMode: PermissionMode;
   permissionModeSource: PermissionModeSource;
   recoveryOf?: import('@corral/contracts').RecoveryOf;
   resumedFrom?: ResumedFrom;
   branchedFrom?: BranchedFrom;
-  /** The definition as run, with the run input applied. Later edits never reach it. */
-  definition: CorralDefinition;
-  definitionHash: string;
-  /** The saved revision it came from; null for inline definitions (in-process runtime). */
-  source: { corralId: string; definitionRevision: number } | null;
   /** Immutable version of the completion criteria the run started with. */
   criteriaVersionId: string;
   mode: 'mock' | 'live';
   /** What each model profile resolved to at start; the run never re-resolves. */
   models: Record<string, ModelProfileSnapshot>;
-  /** Role IDs to pinned harnesses; absent for legacy runs. */
+  /** Pinned harnesses by execution purpose. */
   harnesses?: Record<string, EffectiveHarnessSnapshot>;
   externalMcpSelections?: Record<string, NonNullable<EffectiveHarnessSnapshot['projectTools']>>;
-  /** The session project's checks the run's check Decisions run; absent when it has none. */
+
   checks?: NonNullable<EffectiveHarnessSnapshot['projectTools']>;
-  /** The auto choice the definition came from; absent for chosen teams. */
-  autoRoute?: AutoRoute;
   /** the meeting answer this Run is. */
   meeting?: MeetingRunOrigin;
   meetingHandoff?: MeetingHandoffOrigin;
@@ -88,7 +93,7 @@ export interface StoredCommand {
   scope: string;
   commandId: string;
   payloadHash: string;
-  /** Original auto request identity, including refusals that have no run snapshot. */
+  /** Original request identity, including refusals that have no run snapshot. */
   originalRequestHash?: string;
   receipt: Receipt;
   runId: string | null;
@@ -98,11 +103,13 @@ export interface StoredCommand {
 export interface RunSummary {
   runId: string;
   status: RunStatus;
-  corralId: string;
+  requestId: string;
+  round: number;
+  playbook?: PlaybookRef;
   startedAt: string;
   /**
    * The project the run started in, fixed at start. Null where the store does not
-   * record it (the in-browser runtime): the Corral's project stands in.
+   * record it (the in-browser runtime): the project is unknown.
    */
   projectId: string | null;
   /** The work session it belongs to, or null. */
@@ -145,12 +152,15 @@ export interface StoredConversationGrant
     ConversationGrantKey {
   summary?: string;
   originEventId: string;
-  roleId: string;
+  purpose: ExecutionPurpose;
 }
 
 export type GrantRetirement = 'revoked' | 'superseded';
 
 export interface RunStore {
+  getWorkRequest(requestId: string): WorkRequest | null;
+  putWorkRequest(request: WorkRequest): void;
+  listWorkRequests(): WorkRequest[];
   listConversationGrants(sessionId: string, fingerprint?: string): StoredConversationGrant[];
   putConversationGrant(grant: StoredConversationGrant): void;
   retireConversationGrant(
@@ -190,6 +200,7 @@ export interface RunStore {
 
 /** Store for tests and the in-browser runtime. Rolls back by restoring a copy on failure. */
 export class InMemoryRunStore implements RunStore {
+  private requests = new Map<string, WorkRequest>();
   private runs = new Map<string, StoredRun>();
   private events = new Map<string, RunEvent[]>();
   private commands = new Map<string, StoredCommand>();
@@ -209,6 +220,7 @@ export class InMemoryRunStore implements RunStore {
     const saved = {
       conversationGrants: new Map(this.conversationGrants),
       runs: new Map(this.runs),
+      requests: new Map(this.requests),
       events: new Map([...this.events].map(([k, v]) => [k, [...v]])),
       commands: new Map(this.commands),
       artifacts: new Map(this.artifacts),
@@ -255,6 +267,19 @@ export class InMemoryRunStore implements RunStore {
     const row = this.conversationGrants.get(id);
     if (row?.state === 'active') this.conversationGrants.set(id, { ...row, state: reason });
     return !!row;
+  }
+
+  getWorkRequest(requestId: string) {
+    const request = this.requests.get(requestId);
+    return request ? (JSON.parse(JSON.stringify(request)) as WorkRequest) : null;
+  }
+
+  putWorkRequest(request: WorkRequest) {
+    this.requests.set(request.requestId, JSON.parse(JSON.stringify(request)));
+  }
+
+  listWorkRequests() {
+    return [...this.requests.keys()].reverse().map((id) => this.getWorkRequest(id)!);
   }
 
   insertRun(run: StoredRun) {
@@ -370,7 +395,17 @@ export class InMemoryRunStore implements RunStore {
     return [...this.runs.values()].reverse().map((run) => ({
       runId: run.runId,
       status: run.projection.status,
-      corralId: run.snapshot.definition.id,
+      requestId: run.snapshot.requestId,
+      round: run.snapshot.round,
+      ...(run.snapshot.playbook
+        ? {
+            playbook: {
+              scope: run.snapshot.playbook.scope,
+              id: run.snapshot.playbook.id,
+              hash: run.snapshot.playbook.hash,
+            },
+          }
+        : {}),
       startedAt: run.snapshot.startedAt,
       projectId: null,
       sessionId: run.sessionId ?? null,

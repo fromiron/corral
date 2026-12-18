@@ -21,7 +21,7 @@ import { type RefObject, useId, useRef, useState } from 'react';
 import { useFormatter, useTimeZone, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { newCommandId } from '../../sessionActions.ts';
-import { autoChoiceFor, sessionRunMode } from '../../workbench/autoChoice.ts';
+import { modelChoiceFor, sessionRunMode } from '../../workbench/modelChoice.ts';
 import { useSettingsNavigation } from '../../workbench/navigation.ts';
 import { useScheduleOccurrences, useSchedules } from '../../workbench/scheduleData.ts';
 import { useModelProfiles } from '../../workbench/useModels.ts';
@@ -609,7 +609,7 @@ function ScheduleDialog({
   const rule = ruleOf(form);
   const fresh = !form.where.startsWith('session:');
   const format = useFormatter();
-  const model = form.model || autoChoiceFor(null, profiles).modelProfile;
+  const model = form.model || modelChoiceFor(null, profiles).modelProfile;
   const submit = async () => {
     if (!rule) return;
     setBusy(true);
