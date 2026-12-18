@@ -476,8 +476,7 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 
 - `answer_user`의 `UserAnswers` 각 항목은 기존 답에 선택적으로 `attachments`를 받는다. 첨부는 명령 안에서만 해당 `runId`·`executionId`·`requestId`·`questionId`·`attemptNo`·`schemaHash`·`expectedControlRevision`에 귀속된다. 외부 파일 경로와 저장된 첨부 ID는 입력으로 받지 않는다. Coordinator가 현재 소유권과 스키마를 확인한 뒤 [파일 한도](features/composer-flow.md#지금-필요한-것)를 검사한다. 답변과 첨부 참조를 비공개 본문에, 파일 내용을 별도 비공개 본문에 같은 트랜잭션으로 저장한다. 대기 중인 실행은 응답의 텍스트와 파일 내용을 이어지는 모델 요청으로 받는다. 공개 기록과 export는 첨부 이름·본문·바이트·로컬 경로를 싣지 않는다. 첨부 없는 기존 응답 파일과 명령은 그대로 읽는다.
 
-- 승인은 사람이 넣은 Decision·최종 결과·중단점, 권한·비밀·명시적 한도에 쓰인다. 그래프 기본 길은 승인을 만들지 않는다.
-- 그래프의 경로·격리 Join은 사람의 route 승인 응답을 받지 않는다.
+- Run의 승인 요청은 `approval.requested`에 기록한 대상과 종류(`final_output`·`user_action`·`check`)로 식별한다.
 - 도구 승인 범위와 근거의 전송 형식은 [도구 승인의 범위](#도구-승인의-범위)를 따른다.
 - `resolve_approval`의 `subjectVersionId`는 `subjectVersions[0]`이어야 한다. 검사 순서: 없는 승인 `TARGET_NOT_FOUND` → 이미 해결 `APPROVAL_STALE` → `expectedControlRevision` 불일치 `STALE_CONTROL_REVISION` → 다른 버전 `APPROVAL_STALE`. 같은 commandId 재전송은 처음 receipt를 돌려준다.
 - [검토](llm-runtime.md#독립-검토)는 대상 회차와 버전, 시도를 확인한다. 미확인·실패·취소 판정을 통과로 바꾸지 않는다.

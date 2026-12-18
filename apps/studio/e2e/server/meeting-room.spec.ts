@@ -769,7 +769,9 @@ test('handoffs preserve existing input and start work only when requested', asyn
   expect((await session(page, started.targetSessionId)).entries).toContainEqual(
     expect.objectContaining({ runId: started.runId, state: 'started' }),
   );
-  await expect(page.getByRole('link', { name: 'Open run · Completed', exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('link', { name: 'Open run · Request completed', exact: true }),
+  ).toBeVisible();
   await page.getByRole('button', { name: 'Discuss this result', exact: true }).click();
   await expect.poll(async () => (await meeting(page, id)).rounds.length).toBe(3);
   const discussion = (await meeting(page, id)).rounds[2]?.message;

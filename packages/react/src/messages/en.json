@@ -7999,7 +7999,8 @@
     "checks": "Checks",
     "visual": "Visual comparison",
     "review": "Review changes",
-    "runSteps": "Total steps"
+    "runSteps": "Total steps",
+    "roundFinished": "Round {round} finished"
   },
   "RunSummary": {
     "outputTruncated": "The command output was truncated.",

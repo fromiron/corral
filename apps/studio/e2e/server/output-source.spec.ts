@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { BUILTIN_PLAYBOOKS } from '@corral/contracts';
+import { buildRunRequest, playbookSnapshot } from '@corral/core';
+import { investigation } from '../playbook.ts';
 import { expect, test } from './harness.ts';
 
 test.use({
@@ -15,25 +16,20 @@ for (const width of [1280, 390]) {
     corral,
   }, testInfo) => {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
-    await corral.open('/');
-    const content = BUILTIN_PLAYBOOKS.find((book) => book.id === 'investigate');
-    assert(content);
-    const { csrfToken } = await (
-      await page.request.get(`${corral.server.url}/api/v1/session`)
-    ).json();
-    const response = await page.request.post(`${corral.server.url}/api/v1/runs`, {
-      headers: { origin: corral.server.url, 'x-corral-csrf': csrfToken },
-      data: {
-        schemaVersion: '0.1',
-        commandId: 'output_source',
-        mode: 'mock',
-        brief: 'Compare the evidence.',
-        choice: { modelProfile: 'model-a' },
-        playbook: { kind: 'draft', content: { ...content, parallelInvestigation: true } },
-      },
-    });
-    expect(response.ok()).toBe(true);
-    const { runId } = await response.json();
+    const { runId } = corral.server.coordinator.startRun(
+      buildRunRequest(
+        {
+          schemaVersion: '0.1',
+          commandId: 'output_source',
+          mode: 'mock',
+          brief: 'Compare the evidence.',
+          choice: { modelProfile: 'model-a' },
+          playbook: investigation,
+        },
+        { playbook: playbookSnapshot('draft', investigation.content) },
+      ),
+    );
+    assert(runId);
     const projection = () => corral.server.coordinator.getSnapshot(runId).projection;
     await expect.poll(() => projection().status).toBe('succeeded');
     const p = projection();

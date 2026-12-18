@@ -7999,7 +7999,8 @@
     "checks": "검사",
     "visual": "시각 비교",
     "review": "변경 검토",
-    "runSteps": "전체 단계"
+    "runSteps": "전체 단계",
+    "roundFinished": "{round}회차 실행 완료"
   },
   "RunSummary": {
     "outputTruncated": "명령 출력이 잘렸습니다.",

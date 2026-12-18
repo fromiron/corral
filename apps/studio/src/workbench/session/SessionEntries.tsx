@@ -386,6 +386,7 @@ export const RunCard = memo(function RunCard({
   );
   const t = useTranslations('Sessions');
   const ended = TERMINAL_RUN_STATUSES.has(run.status);
+  const revised = runs.some((item) => item.requestId === run.requestId && item.round > run.round);
   const sessionId = run.sessionId ?? null;
   const name = number > 0 ? t('runNumber', { number }) : run.runId;
   const result = useRunResult(ended ? (run.sessionId ?? null) : null, run.runId, run.status);
@@ -418,7 +419,7 @@ export const RunCard = memo(function RunCard({
           resultRef &&
           run.status === 'succeeded' &&
           !pendingWork(run) &&
-          !runs.some((item) => item.requestId === run.requestId && item.round > run.round) &&
+          !revised &&
           (transport?.savePlaybook || mode === 'browser') ? (
             <>
               {live && !run.aside && transport.reviewOnce && transport.reviewHistory ? (
@@ -474,6 +475,7 @@ export const RunCard = memo(function RunCard({
       ) : null}
       {ended && sessionId ? (
         <RunResult
+          workRound={run.work || revised ? run.round : undefined}
           result={result}
           sessionId={sessionId}
           runId={run.runId}

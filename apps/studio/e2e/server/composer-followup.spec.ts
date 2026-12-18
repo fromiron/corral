@@ -1,4 +1,5 @@
-import { requestBox, slash, stopRun } from '../workbench.ts';
+import { prepareInvestigation } from '../playbook.ts';
+import { lastRunSucceeded, newConversation, requestBox, slash, stopRun } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test.describe('saved requests with a stale instruction draft', () => {
@@ -80,39 +81,32 @@ test.describe('saved requests with a stale instruction draft', () => {
   }
 });
 
-// Needs a new scenario: once Run #2 succeeds, Run #1's results are released (api-contract.md
-// 산출물 본문 수명) and leave the @ menu, so two same-name results no longer come from two runs.
-test.fixme('same-name result references stay distinct after reload and deleting one', async ({
+test('same-name result references stay distinct after reload and deleting one', async ({
   page,
   corral,
 }) => {
   await corral.open('/');
-  await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+  await newConversation(page);
+  await prepareInvestigation(page);
   const box = requestBox(page);
-  for (const [index, text] of ['First result', 'Second result'].entries()) {
-    await box.fill(text);
-    await page.getByRole('button', { name: 'Send', exact: true }).click();
-    await expect.poll(() => corral.server.coordinator.listRuns().length).toBe(index + 1);
-    await expect.poll(() => corral.server.coordinator.listRuns()[0]?.status).toBe('succeeded');
-    await expect(page.getByTestId('composer-destination')).toContainText(
-      'new run in this conversation · new request',
-    );
-  }
-  await box.fill('@notes');
+  await box.fill('Collect two independent sources');
+  await box.press('Enter');
+  await expect(lastRunSucceeded(page)).toBeVisible();
+  await expect(page.getByTestId('composer-destination')).toContainText(
+    'new run in this conversation · new request',
+  );
   const results = page.getByRole('listbox', { name: 'References', exact: true });
-  await results
-    .getByRole('option')
-    .filter({ hasText: /notes v1 · Run #2/ })
-    .first()
-    .click();
+  const findings = results.getByRole('option').filter({ hasText: /findings v1 · Run #1/ });
+  await box.fill('@findings');
+  await expect(findings).toHaveCount(2);
+  const [first, second] = await findings.allTextContents();
+  if (!second) throw new Error('Missing the second investigation result');
+  expect(first).not.toBe(second);
+  await findings.first().click();
   await box.press('End');
   await box.press('Space');
   await box.press('@');
-  await results
-    .getByRole('option')
-    .filter({ hasText: /notes v1 · Run #1/ })
-    .first()
-    .click();
+  await results.getByRole('option').filter({ hasText: second }).click();
   const remove = page.getByRole('list', { name: 'References', exact: true }).getByRole('button');
   await expect(remove).toHaveCount(2);
   expect(await remove.nth(0).getAttribute('aria-label')).not.toBe(
@@ -122,6 +116,9 @@ test.fixme('same-name result references stay distinct after reload and deleting 
   const before = await page.evaluate(
     (id) => JSON.parse(localStorage.getItem(`corral:session-draft:${id}`) ?? '{}'),
     sessionId,
+  );
+  expect(before.references[0].reference.artifactVersionId).not.toEqual(
+    before.references[1].reference.artifactVersionId,
   );
   await page.reload();
   await expect(remove).toHaveCount(2);
@@ -137,12 +134,12 @@ test.fixme('same-name result references stay distinct after reload and deleting 
   await expect(results).toHaveCount(0);
   let submitted: { references: unknown[] } | undefined;
   await page.route('**/api/v1/runs', async (route) => {
-    submitted = route.request().postDataJSON();
+    if (route.request().method() === 'POST') submitted = route.request().postDataJSON();
     await route.continue();
   });
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect.poll(() => submitted?.references).toEqual([before.references[1].reference]);
-  await expect.poll(() => corral.server.coordinator.listRuns().length).toBe(3);
+  await expect.poll(() => corral.server.coordinator.listRuns().length).toBe(2);
   await expect(remove).toHaveCount(0);
   expect(corral.errors).toEqual([]);
 });

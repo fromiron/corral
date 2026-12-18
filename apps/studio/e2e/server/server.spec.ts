@@ -53,6 +53,8 @@ test.describe('slow replies', () => {
     const runPath = '/runs/' + corral.server.coordinator.listRuns()[0]?.runId;
     await corral.restart();
     await corral.open(runPath);
+    await expect(page.getByTestId('chat-timeline')).toContainText('Interrupted');
+    await openExecutionTrace(page);
     await expect(page.getByTestId('run-status')).toContainText('Interrupted');
     // Nothing runs after the restart: the status stays and no output appears.
     await page.waitForTimeout(2500);

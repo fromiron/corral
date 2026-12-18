@@ -1,5 +1,5 @@
 import { BUILTIN_PLAYBOOKS } from '@corral/contracts';
-import { Gate } from '@corral/testkit';
+import { Gate, runRequest } from '@corral/testkit';
 import {
   activityBar,
   activityLine,
@@ -15,7 +15,6 @@ import {
   panelToggle,
   requestBox,
   restorePanel,
-  runGoing,
   sendPlaceStop,
   sessionPanel,
   slash,
@@ -1496,8 +1495,8 @@ test.describe('cancel recovery', () => {
   test.use({
     agentReply: {
       reply: () => 'Retry response',
-      beforeReply: () =>
-        holdLifecycleReplies
+      beforeReply: (_, input) =>
+        holdLifecycleReplies && !input.canDelegate
           ? new Promise<void>((resolve) => lifecycleReplies.push(resolve))
           : Promise.resolve(),
     },
@@ -1527,11 +1526,13 @@ test.describe('cancel recovery', () => {
         .poll(() =>
           Object.values(
             corral.server.coordinator.getSnapshot(target.runId).projection.toolCalls,
-          ).some((tool) => tool.name === 'await_tasks'),
+          ).some((tool) => tool.name === 'await_tasks' && tool.phase === 'running'),
         )
         .toBe(true);
       await corral.open(`/sessions/${target.sessionId}`);
       await sendPlaceStop(page).click();
+      await expect(stopConfirmation(page)).toContainText('The stop has not been sent.');
+      await confirmStop(page);
       await expect(stopConfirmation(page)).toHaveCount(0);
       holdLifecycleReplies = false;
       for (const release of lifecycleReplies.splice(0)) release();
@@ -1560,7 +1561,7 @@ test.describe('cancel recovery', () => {
       }
       const waiting = Object.values(
         corral.server.coordinator.getSnapshot(target.runId).projection.toolCalls,
-      ).find((tool) => tool.name === 'await_tasks');
+      ).find((tool) => tool.name === 'await_tasks' && tool.reason === 'tool_cancelled');
       if (!waiting) throw new Error('The waiting tool is missing');
       await page.goto(
         `${corral.server.url}/sessions/${target.sessionId}?panel=run&run=${target.runId}&view=run&execution=${waiting.executionId}`,
@@ -1588,8 +1589,9 @@ test.describe('cancel recovery', () => {
     await requestBox(page).fill('Retry this cancelled request');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     await expect.poll(() => lifecycleReplies.length).toBeGreaterThan(0);
-    await expect(runGoing(page)).toBeVisible();
     await expect.poll(() => gate.waiting).toBeGreaterThan(0);
+    await expect(activityBar(page)).toBeVisible();
+    await expect(sendPlaceStop(page)).toBeEnabled();
     await slash(page, 'stop');
     const confirmation = stopConfirmation(page);
     await expect(page.getByRole('dialog')).toHaveCount(1);
@@ -1623,19 +1625,13 @@ for (const locale of ['en', 'ko'] as const) {
     const base = corral.server.url;
     const status = (id: string) => corral.server.coordinator.getSnapshot(id).projection.status;
     await expect.poll(() => status(started.runId)).toBe('succeeded');
-    const { csrfToken } = await (await page.request.get(`${base}/api/v1/session`)).json();
-    const loose = await page.request.post(`${base}/api/v1/runs`, {
-      headers: { origin: base, 'x-corral-csrf': csrfToken },
-      data: {
-        schemaVersion: '0.1',
+    const { runId: standalone } = corral.server.coordinator.startRun(
+      runRequest({
         commandId: 'standalone-playback',
-        brief: 'Verify the release.',
-        choice: { modelProfile: 'model-a' },
-        mode: 'mock',
-      },
-    });
-    expect(loose.ok()).toBe(true);
-    const standalone = (await loose.json()).runId as string;
+        input: { brief: 'Verify the release.', criteria: ['Check the result.'] },
+      }),
+    );
+    if (!standalone) throw new Error('Missing standalone playback run');
     await expect.poll(() => status(standalone)).toBe('succeeded');
     await page.addInitScript((value) => localStorage.setItem('corral:locale', value), locale);
     const l =

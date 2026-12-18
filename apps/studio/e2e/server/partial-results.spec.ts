@@ -9,7 +9,12 @@ test.use({
   agentReply: {
     reply: defaultReply,
     beforeReply: async (turn, input) => {
-      if (input.purpose === 'main' && turn === 2) {
+      if (
+        input.purpose === 'inspect' &&
+        turn === 2 &&
+        input.assignment.kind === 'delegated' &&
+        input.assignment.brief.includes('part 2')
+      ) {
         read.resolve();
         await hold.promise;
       }
@@ -29,13 +34,24 @@ test('a cancelled run keeps completed investigations as partial results', async 
   await read.promise;
   const run = corral.server.coordinator.listRuns()[0];
   if (!run) throw new Error('No active run.');
+  const projection = () => corral.server.coordinator.getSnapshot(run.runId).projection;
+  await expect
+    .poll(() =>
+      Object.values(projection().executions).filter(
+        (exec) => exec.purpose === 'inspect' && exec.status === 'succeeded',
+      ),
+    )
+    .toHaveLength(1);
   await openExecutionTrace(page);
   const controls = page.getByRole('region', { name: 'Run controls', exact: true });
   const stop = controls.getByRole('button', { name: 'Stop the run', exact: true });
   await stop.click();
-  await expect(controls.getByRole('status')).toContainText('The stop has not been sent.');
-  await expect(controls.getByRole('button', { name: 'Keep running', exact: true })).toBeFocused();
-  await stop.last().click();
+  const confirm = page.getByRole('dialog', { name: 'Stop the run', exact: true });
+  await expect(confirm.getByRole('status')).toContainText('The stop has not been sent.');
+  await expect(confirm.getByRole('button', { name: 'Keep running', exact: true })).toBeFocused();
+  await confirm.getByRole('button', { name: 'Stop the run', exact: true }).click();
+  await expect.poll(() => projection().status).toBe('cancelling');
+  hold.resolve();
   await expect(page.getByTestId('run-status')).toContainText('Cancelled', { timeout: 15_000 });
 
   await expect(page.getByTestId('run-work-flow')).toBeVisible();

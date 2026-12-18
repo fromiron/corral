@@ -479,7 +479,7 @@
     "apps/studio/src/pages/performance/PerformancePage.tsx": 1,
     "apps/studio/src/pages/projects/ProjectsPage.tsx": 12,
     "apps/studio/src/pages/projects/WorkspacePage.tsx": 82,
-    "apps/studio/src/pages/run/RunPage.tsx": 101,
+    "apps/studio/src/pages/run/RunPage.tsx": 100,
     "apps/studio/src/pages/session/SessionPage.tsx": 125,
     "apps/studio/src/pages/session/sessionShell.fixture.tsx": 83,
     "apps/studio/src/pages/settings/AppearanceSettings.tsx": 18,

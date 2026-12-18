@@ -490,7 +490,7 @@ test('compares two Pi choices and a local ACP agent from the same starting tree'
   );
   await expect(page.getByRole('heading', { name: 'Compare runs', exact: true })).toBeVisible();
   await expect(
-    page.getByText(`Permissions · Auto · Start files ${tree.slice(0, 7)} · Inputs`, {
+    page.getByText(`Permissions · Auto · Start files ${tree.slice(0, 7)} · Conversation · Inputs`, {
       exact: true,
     }),
   ).toBeVisible();
@@ -1080,6 +1080,9 @@ test('keeps both rounds next to the original message before the next request on 
     const cards = timeline.locator('[data-testid^="run-card-"]');
     await expect(cards).toHaveCount(3);
     await expect(timeline.getByText('Give an example.', { exact: true })).toHaveCount(1);
+    await expect(cards.nth(0).getByTestId('run-result-line')).toContainText('Round 1 finished');
+    await expect(cards.nth(1).getByTestId('run-result-line')).toContainText('Round 2 finished');
+    await expect(cards.nth(2).getByTestId('run-result-line')).not.toContainText('Round 1 finished');
     expect(
       await cards.evaluateAll((items) => items.map((item) => item.getAttribute('data-testid'))),
     ).toEqual([first, second, next].map((r) => 'run-card-' + r.runId));

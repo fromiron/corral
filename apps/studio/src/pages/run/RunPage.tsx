@@ -1754,10 +1754,9 @@ function RunWorkspace({
 }
 
 /**
- * The smallest zoom at which the map's names stay readable: its 12px labels at 9px. A narrower
- * stage starts the graph view as the list.
+ * Start with the list if fitting the map across the stage shrinks its 12px labels below 10px.
  */
-const READABLE_MAP_ZOOM = 0.75;
+const READABLE_MAP_ZOOM = 10 / 12;
 
 /** A draft belongs to its explicitly opened execution, independently of inspected nodes. */
 function RunInstructions({

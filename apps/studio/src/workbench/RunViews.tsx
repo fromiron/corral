@@ -174,7 +174,7 @@ export function RunViews({
       <div
         data-run-view-row=""
         hidden={cover !== undefined}
-        className="@container/run-views flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-2 py-2 sm:px-4"
+        className="@container/run-views flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-1 py-2 sm:px-4"
       >
         <TabsList aria-label={t('views')} className={tabStripList}>
           {primary.map((view) => (
@@ -182,7 +182,7 @@ export function RunViews({
               key={view.id}
               value={view.id}
               label={view.label}
-              className={`${tabStripItem} @max-[25rem]/run-views:px-1`}
+              className={`${tabStripItem} @max-[25rem]/run-views:px-0.5`}
               // The view shown as chosen while reading is not a change of value; it still
               // leaves the document.
               {...(readingView !== null && view.id === activePrimary

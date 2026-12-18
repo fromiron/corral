@@ -425,6 +425,10 @@ test('holds a queued follow-up through paused adoption and sends it once on resu
   await dialog.getByRole('checkbox', { name: 'User approval' }).click();
   await dialog.getByRole('button', { name: 'Use once', exact: true }).click();
   await text.press('Enter');
+  const pending = page.locator('[data-work-phase="awaiting_approval"]');
+  await expect(pending).toContainText('Waiting for your decision');
+  await expect(page.getByTestId('run-result-line')).toContainText('Round 1 finished');
+  await expect(pending).not.toContainText('Request completed');
   await page.getByRole('button', { name: 'Pause request', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Resume request', exact: true })).toBeVisible();
   corral.fake?.answerWith('Second version.');
