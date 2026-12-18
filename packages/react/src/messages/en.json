@@ -8301,7 +8301,10 @@
     "existingDraft": "Send or clear this draft before addressing findings.",
     "busyDraft": "Finish the current request before addressing findings.",
     "findingDraft": "Check the following feedback on the linked run and address the issues that apply.\n\n{feedback}",
-    "registeredChecks": "Required checks"
+    "registeredChecks": "Required checks",
+    "saveReviewer": "Save review model",
+    "reviewerSaved": "Saved the review model on this device.",
+    "reviewerStorage": "Could not save the review model on this device. Check browser storage and try again."
   },
   "WorkResult": {
     "conditions": "Completion conditions",

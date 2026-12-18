@@ -103,6 +103,7 @@ export function usePlaybookPicker({
     close();
     returnTo.current?.focus();
   };
+  const remove = () => select(draft === undefined && pinned ? null : undefined);
   const open = () => {
     library.refresh();
     setDialog('pick');
@@ -282,16 +283,20 @@ export function usePlaybookPicker({
             ) : (
               <>
                 <DialogHeader className="shrink-0">
-                  <DialogTitle>{name}</DialogTitle>
+                  <DialogTitle>{loading && !snapshot ? t('title') : name}</DialogTitle>
                   <DialogDescription>{scope}</DialogDescription>
                 </DialogHeader>
-                {selectedFile && !selectedFile.trusted && !skipped ? (
+                {loading && !snapshot && !skipped ? (
+                  <DialogPanel>
+                    <span role="status">{t('loadingLibrary')}</span>
+                  </DialogPanel>
+                ) : selectedFile && !selectedFile.trusted && !skipped ? (
                   <>
                     <DialogPanel>
                       <BookOrigin file={selectedFile} />
                     </DialogPanel>
                     <DialogFooter className="shrink-0 flex-wrap">
-                      <Button variant="secondary" onClick={() => select(pinned ? null : undefined)}>
+                      <Button variant="secondary" onClick={remove}>
                         {t('remove')}
                       </Button>
                       <Button
@@ -326,7 +331,7 @@ export function usePlaybookPicker({
                           }
                         : undefined
                     }
-                    onRemove={() => select(draft === undefined ? null : undefined)}
+                    onRemove={remove}
                   />
                 ) : (
                   <>
@@ -351,11 +356,7 @@ export function usePlaybookPicker({
                       <Button variant="secondary" disabled={disabled} onClick={open}>
                         {t('change')}
                       </Button>
-                      <Button
-                        variant="primary"
-                        disabled={disabled}
-                        onClick={() => select(skipped ? undefined : pinned ? null : undefined)}
-                      >
+                      <Button variant="primary" disabled={disabled} onClick={remove}>
                         {skipped ? t('restore') : t('remove')}
                       </Button>
                     </DialogFooter>

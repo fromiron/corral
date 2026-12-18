@@ -9,7 +9,7 @@ import {
   type PlaybookPreview,
   type PlaybookSnapshot,
 } from '@corral/contracts';
-import { effectiveContinuationLimit } from '@corral/core';
+import { canonicalJson, effectiveContinuationLimit, sha256Hex } from '@corral/core';
 import {
   Button,
   Dialog,
@@ -72,7 +72,11 @@ const newBook = (): PlaybookContent => ({
 export function usePlaybookEditor(props: EditorProps) {
   const [source, setSource] = useState<Source | null>(null);
   const drafts = useRef(new Map<string, Draft>());
-  const key = `${props.projectId}/${props.sessionId ?? ''}/${source?.runId ?? (source?.book ? bookKey(source.book) : 'new')}`;
+  const origin = source?.runId ?? (source?.book ? bookKey(source.book) : 'new');
+  const edits = source?.content
+    ? sha256Hex(canonicalJson([source.content, source.reviewer ?? null]))
+    : '';
+  const key = `${props.projectId}/${props.sessionId ?? ''}/${origin}/${edits}`;
   return {
     open: (next: Source = {}) => setSource(next),
     dialog: source ? (
@@ -134,7 +138,7 @@ function Editor({
         )
       : undefined;
     const selected = book ? preferenceOf(book) : null;
-    const reviewer = source.reviewer ?? record?.reviewer ?? selected?.reviewer;
+    const reviewer = source.content ? source.reviewer : (record?.reviewer ?? selected?.reviewer);
     const target =
       file?.target ??
       catalog.locations.find((loc) => loc.scope === 'project') ??
@@ -343,8 +347,19 @@ function EditFields({
     instructions: content.instructions.trim(),
   };
   const chosen = clean.independentReview ? reviewer : undefined;
-  const valid =
-    !!clean.name && !!clean.instructions && PlaybookFileId.safeParse(content.id).success;
+  const valid = !!clean.name && !!clean.instructions;
+  const fileNameValid = PlaybookFileId.safeParse(content.id).success;
+  const [savedReviewer] = useState(
+    () => initial.base && preferenceOf(initial.base.snapshot).reviewer,
+  );
+  const priorReviewer = updating && savedReviewer;
+  const reviewerChanged = canonicalJson(priorReviewer ?? null) !== canonicalJson(chosen ?? null);
+  const deviceOnly = preview?.proposal.alreadyPresent && updating && reviewerChanged;
+  const label = (model?: ModelChoice) =>
+    model
+      ? (context.profiles?.find((profile) => profile.profileId === model.modelProfile)?.label ??
+        model.modelProfile)
+      : t('sameWriter');
   const apply = (selection: PlaybookPreference) => {
     close();
     onApply({ ...selection, ...(chosen ? { reviewer: chosen } : {}) });
@@ -355,7 +370,8 @@ function EditFields({
     ...(sessionId ? { sessionId } : {}),
   };
   const submit = async () => {
-    if (busy || !valid || !transport.previewPlaybook || !transport.savePlaybook) return;
+    if (busy || !valid || !fileNameValid || !transport.previewPlaybook || !transport.savePlaybook)
+      return;
     setBusy(true);
     setError(null);
     try {
@@ -367,12 +383,18 @@ function EditFields({
         });
         setPreview({ proposal, commandId: `book_${crypto.randomUUID()}` });
       } else {
-        const file = await transport.savePlaybook(projectId, {
-          ...location,
-          content: preview.proposal.content,
-          commandId: preview.commandId,
-        });
-        if (!saveReviewer(file.snapshot, chosen) && chosen) setError('storage');
+        if (preview.proposal.alreadyPresent && !deviceOnly) return;
+        const file = deviceOnly
+          ? updating
+          : await transport.savePlaybook(projectId, {
+              ...location,
+              content: preview.proposal.content,
+              commandId: preview.commandId,
+            });
+        if (!saveReviewer(file.snapshot, chosen) && (chosen || deviceOnly)) {
+          setError('reviewerStorage');
+          return;
+        }
         current.current = undefined;
         setSaved(file);
         refresh();
@@ -397,7 +419,7 @@ function EditFields({
         {saved ? (
           <div className="grid min-w-0 gap-2">
             <strong role="status" className="break-words">
-              {t('saved', { name: saved.snapshot.content.name })}
+              {deviceOnly ? t('reviewerSaved') : t('saved', { name: saved.snapshot.content.name })}
             </strong>
             <p className="m-0 text-muted-foreground">
               {t(saved.trusted ? 'savedHint' : 'sharedSaved')}
@@ -417,12 +439,26 @@ function EditFields({
             <p className="m-0 text-caption text-muted-foreground">{t('suggestDraft')}</p>
           </>
         ) : preview ? (
-          <PreviewChanges
-            proposal={preview.proposal}
-            original={updating?.snapshot.content ?? original}
-            context={context}
-            target={target}
-          />
+          <>
+            {!deviceOnly ? (
+              <PreviewChanges
+                proposal={preview.proposal}
+                original={updating?.snapshot.content ?? original}
+                context={context}
+                target={target}
+              />
+            ) : null}
+            {clean.independentReview && reviewerChanged ? (
+              <div className="grid gap-1 wrap-anywhere">
+                <strong>{t('reviewer')}</strong>
+                {updating ? (
+                  <del className="text-muted-foreground">{label(priorReviewer)}</del>
+                ) : null}
+                <span>{label(chosen)}</span>
+                <span className="text-caption text-muted-foreground">{t('modelDevice')}</span>
+              </div>
+            ) : null}
+          </>
         ) : (
           <>
             {changed ? (
@@ -490,7 +526,13 @@ function EditFields({
                       target: next,
                       content: {
                         ...content,
-                        id: base?.target.key === key ? base.snapshot.id : draft.copyId,
+                        id:
+                          base?.target.key === key
+                            ? base.snapshot.id
+                            : next.scope === 'repository' ||
+                                PlaybookFileId.safeParse(draft.copyId).success
+                              ? draft.copyId
+                              : newFileId(),
                       },
                     });
                 }}
@@ -513,7 +555,7 @@ function EditFields({
                     }
                   />
                 </label>
-                {!PlaybookFileId.safeParse(content.id).success ? (
+                {!fileNameValid ? (
                   <p role="alert" className="text-caption text-danger">
                     {t('fileIdHint')}
                   </p>
@@ -614,7 +656,12 @@ function EditFields({
                   !valid || waiting || !!(context.external && clean.independentReview && !reviewer)
                 }
                 onClick={() =>
-                  apply({ kind: 'draft', content: preview?.proposal.content ?? clean })
+                  apply({
+                    kind: 'draft',
+                    content:
+                      preview?.proposal.content ??
+                      (fileNameValid ? clean : { ...clean, id: newFileId() }),
+                  })
                 }
               >
                 {t('apply')}
@@ -622,10 +669,16 @@ function EditFields({
             ) : null}
             <Button
               variant="primary"
-              disabled={waiting || !valid || preview?.proposal.alreadyPresent || error === 'stale'}
+              disabled={
+                waiting ||
+                !valid ||
+                !fileNameValid ||
+                (preview?.proposal.alreadyPresent && !deviceOnly) ||
+                error === 'stale'
+              }
               onClick={submit}
             >
-              {t(preview ? 'save' : 'preview')}
+              {t(deviceOnly ? 'saveReviewer' : preview ? 'save' : 'preview')}
             </Button>
           </>
         )}

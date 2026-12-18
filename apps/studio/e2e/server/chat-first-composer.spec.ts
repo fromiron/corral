@@ -700,6 +700,126 @@ test('saves from a plain reply without importing conversation text and reviews t
   expect(corral.errors).toEqual([]);
 });
 
+test('saves and clears a device review model without creating another file version', async ({
+  page,
+  corral,
+}) => {
+  await startChat(page, corral);
+  let writes = 0;
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/playbooks')) writes++;
+  });
+  await selectPlaybook(page, 'Fix a bug');
+  const chip = page.getByTestId('playbook-selection');
+  const dialog = page.getByRole('dialog');
+  const model = dialog.getByRole('combobox', { name: 'Review model' });
+  const press = (name: string) =>
+    dialog.getByRole('button', { name, exact: true }).click({ timeout: 4000 });
+  await chip.click();
+  await press('Save a copy');
+  await dialog.getByRole('textbox', { name: 'Playbook name' }).fill('Review model example');
+  await dialog.getByRole('checkbox', { name: 'Independent review' }).click();
+  await press('Preview changes');
+  await press('Save playbook');
+  await press('Use once');
+  for (const choose of ['explicit', 'default']) {
+    await chip.click();
+    await model.click();
+    const option =
+      choose === 'explicit' ? page.getByRole('option').last() : page.getByRole('option').first();
+    const expected = (await option.innerText()).trim();
+    await option.click();
+    await press('Save playbook');
+    await expect(model).toContainText(expected);
+    await press('Preview changes');
+    await expect(dialog).toContainText(expected);
+    await press('Save review model');
+    await expect(dialog.getByRole('status')).toHaveText('Saved the review model on this device.', {
+      timeout: 2000,
+    });
+    await press('Done');
+    await page.reload();
+    await selectPlaybook(page, 'Review model example');
+    await chip.click();
+    await expect(model).toContainText(expected);
+    await press('Use once');
+  }
+  expect(writes).toBe(1);
+  expect(corral.fake?.seen.tokens).toHaveLength(0);
+  expect(corral.errors).toEqual([]);
+});
+
+test('uses new edits over a cancelled copy and allows a one-off draft without a file name', async ({
+  page,
+  corral,
+}) => {
+  await projectWithCheck(page, corral);
+  await selectPlaybook(page, 'Fix a bug');
+  const dialog = page.getByRole('dialog');
+  const instructions = dialog.getByRole('textbox', { name: 'Instructions', exact: true });
+  const chip = page.getByTestId('playbook-selection');
+  await chip.click();
+  await dialog.getByRole('button', { name: 'Save a copy' }).click();
+  await instructions.fill('Abandoned draft');
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await chip.click();
+  await instructions.fill('Use this newer direction.');
+  await dialog.getByRole('button', { name: 'Save a copy' }).click();
+  await expect.soft(instructions).toHaveValue('Use this newer direction.', { timeout: 1800 });
+  await dialog.getByRole('combobox', { name: 'Save to' }).click();
+  await page.getByRole('option', { name: 'Share in repository' }).click();
+  await dialog.getByRole('textbox', { name: 'File name' }).fill('');
+  await expect(dialog.getByRole('button', { name: 'Preview changes' })).toBeDisabled();
+  const use = dialog.getByRole('button', { name: 'Use once', exact: true });
+  await expect(use).toBeEnabled({ timeout: 1500 });
+  await use.click();
+  await chip.click();
+  await expect(instructions).toHaveValue('Use this newer direction.');
+  expect(corral.fake?.seen.tokens).toHaveLength(0);
+  expect(corral.errors).toEqual([]);
+});
+
+test('waits for a saved override to load and restores the pin when a missing override is removed', async ({
+  page,
+  corral,
+}) => {
+  await startChat(page, corral);
+  const chip = page.getByTestId('playbook-selection');
+  const dialog = page.getByRole('dialog');
+  await selectPlaybook(page, 'Fix a bug');
+  await chip.click();
+  await dialog.getByRole('button', { name: 'Pin to this conversation' }).click();
+  await expect(chip).toContainText('Pinned to this conversation');
+  await selectPlaybook(page, 'Investigate a cause');
+  await chip.click();
+  await dialog.getByRole('button', { name: 'Save a copy' }).click();
+  await dialog.getByRole('textbox', { name: 'Playbook name' }).fill('Temporary choice');
+  await dialog.getByRole('button', { name: 'Preview changes' }).click();
+  await dialog.getByRole('button', { name: 'Save playbook', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Use once', exact: true }).click();
+  await expect(chip).toContainText('Temporary choice');
+  const gate = new Gate();
+  await page.route('**/projects/*/playbooks?*', async (route) => {
+    const result = await route.fetch();
+    await gate.wait();
+    await route.fulfill({ response: result, json: { ...(await result.json()), files: [] } });
+  });
+  await page.route('**/playbooks/versions?*', (route) => route.fulfill({ json: [] }));
+  try {
+    await page.reload();
+    await chip.click();
+    await expect(dialog).toContainText('Loading playbooks');
+    await expect.soft(dialog).not.toContainText('This version is unavailable', { timeout: 1000 });
+  } finally {
+    gate.open();
+  }
+  await expect(dialog).toContainText('This version is unavailable');
+  await dialog.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(chip).toContainText('Pinned to this conversation');
+  await expect(chip).toContainText('Fix a bug');
+  expect(corral.errors).toEqual([]);
+});
+
 test('counts the same saved version from composer and library and keeps earlier evidence after editing', async ({
   page,
   corral,
