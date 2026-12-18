@@ -119,10 +119,10 @@ test('the isolated demo applies a chosen playbook and sends no provider request'
   await expect(page.getByTestId('entry-playbook')).toContainText('Fix a bug');
   const outcome = page.locator('[data-work-phase="completed"]');
   await expect(
-    outcome.getByRole('button', { name: /Round 1 · demo-login · Failed/ }),
+    outcome.getByRole('button', { name: /Round 1 · Demo · Sign in after logout · Failed/ }),
   ).toBeVisible();
   await expect(
-    outcome.getByRole('button', { name: /Round 2 · demo-login · Passed/ }),
+    outcome.getByRole('button', { name: /Round 2 · Demo · Sign in after logout · Passed/ }),
   ).toBeVisible();
   await expect(page.getByTestId('chat-timeline')).not.toContainText('Checks not configured');
   await expect(page.getByTestId('chat-timeline')).toContainText('Cleared the previous session');

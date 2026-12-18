@@ -97,6 +97,7 @@ export const ReviewOnce = z.strictObject({
 export type ReviewOnce = z.infer<typeof ReviewOnce>;
 
 export const WorkCheck = z.strictObject({
+  name: z.string().min(1).max(80).optional(),
   runId: Identifier,
   commandId: Identifier,
   verificationId: Identifier.optional(),

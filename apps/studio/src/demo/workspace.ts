@@ -629,13 +629,15 @@ export class DemoWorkspace implements FileTools {
     return { ...report, stale: false };
   }
   workChecks(runId: string, tree: string | null): WorkCheck[] {
-    const report = this.reports.get(runId)?.report;
+    const check = this.reports.get(runId);
+    const report = check?.report;
     if (!report || report.tree !== tree || report.owner.kind !== 'execution') return [];
     const { commandId, verificationId, configRevision, fingerprint, verdict } = report;
     return [
       {
         runId,
         commandId,
+        name: check.name,
         tree,
         verificationId,
         configRevision,

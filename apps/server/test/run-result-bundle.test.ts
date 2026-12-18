@@ -18,6 +18,7 @@ import { join } from 'node:path';
 import { HarnessApi, RestCorralRepository, TerminalsApi, WorkspacesApi } from '@corral/client';
 import {
   type AgentHost,
+  type AgentStartInput,
   type ReportClaimsArgs,
   type VerificationOwner,
   VerificationReport,
@@ -66,7 +67,7 @@ async function setup(worktree = true, files: Record<string, string> = {}, shared
     writeFileSync(join(original, path), contents);
   git('add', '.');
   git('commit', '-qm', 'base');
-  let during: (host: AgentHost) => Promise<unknown> | void = () => {};
+  let during: (host: AgentHost, input: AgentStartInput) => Promise<unknown> | void = () => {};
   const clock = new FakeClock(stamp);
   const server = await startCorralServer({
     workspace,
@@ -89,7 +90,7 @@ async function setup(worktree = true, files: Record<string, string> = {}, shared
       script: async (_input, host) => {
         const permit = await host.prepareModelRequest();
         await host.modelRequestDispatched?.(permit.modelCallId);
-        await during(host);
+        await during(host, _input);
         await host.observe({
           kind: 'model_completed',
           modelCallId: permit.modelCallId,
@@ -3336,7 +3337,7 @@ async function registerChecks(s: Fixture, cases: Record<string, string>, trusted
     {
       checks: Object.keys(cases).map((id) => ({
         id,
-        name: id.slice(0, 80),
+        name: ('Check ' + id).slice(0, 80),
         argv: [process.execPath, id + '.cjs'],
         timeoutMs: 5000,
       })),
@@ -3423,11 +3424,19 @@ it('prechecks the exact registered command and working copy without giving it tr
 it('checks the corrected tree in a second run and preserves the first failing verification', async () => {
   const s = await setup();
   await registerChecks(s, {
-    test: "process.exit(require('node:fs').readFileSync('base.txt','utf8')==='fixed' ? 0:1)",
+    test: `if (require('node:fs').readFileSync('base.txt','utf8') !== 'fixed') {
+      console.log('x'.repeat(5010));
+      console.error('Expected: fixed, received: initial', process.cwd(), 'Authorization: Bearer xyzFakeBearer1234');
+      process.exit(1)
+    }`,
   });
   let count = 0;
-  s.duringRun(() => {
-    if (++count === 2) writeFileSync(join(s.copy, 'base.txt'), 'fixed');
+  let revision = '';
+  s.duringRun((_, input) => {
+    if (++count === 2) {
+      revision = input.inputs.find((x) => x.name === 'Revision request')?.text ?? '';
+      writeFileSync(join(s.copy, 'base.txt'), 'fixed');
+    }
   });
   const { read, runId } = await requiredRun(s, ['test'], { maxContinuations: 2 });
   await vi.waitFor(() => expect(read().phase).toBe('completed'), { timeout: 9000 });
@@ -3439,6 +3448,12 @@ it('checks the corrected tree in a second run and preserves the first failing ve
       { runId: read().currentRunId, verdict: 'pass' },
     ],
   });
+  expect.soft(revision).toContain('Expected: fixed, received: initial');
+  expect(revision).not.toContain('xyzFakeBearer1234');
+  expect(revision).not.toContain(s.copy);
+  expect(revision.length).toBeLessThan(4500);
+  expect(JSON.stringify(read())).not.toContain('Expected: fixed, received: initial');
+  expect(read().checks?.map((x) => x.name)).toEqual(['Check test', 'Check test']);
   expect(read().checks![0]!.tree).not.toBe(read().checks![1]!.tree);
   const first = await (await s.bundle(runId)).json();
   expect(first.checks).toMatchObject([{ qualifiesForRunEnd: true, verdict: 'fail' }]);

@@ -11,6 +11,7 @@ import {
   Button,
   CancelExecutionButton,
   cn,
+  FailureNotice,
   focusRing,
   fontWeights,
   Tooltip,
@@ -120,7 +121,7 @@ export function DelegationLines({
             className={cn(
               'group/line flex min-w-0 items-center gap-x-2',
               (canOpen || children.length > 0) && 'min-h-(--control-height-compact)',
-              children.length > 1 && 'flex-wrap',
+              (children.length > 1 || execution?.status === 'failed') && 'flex-wrap',
             )}
           >
             <Tooltip content={state} side="right">
@@ -220,6 +221,9 @@ export function DelegationLines({
                   sourceAttemptNo: execution.attemptNo,
                 }}
               />
+            ) : null}
+            {execution?.status === 'failed' && execution.error ? (
+              <FailureNotice message={execution.error} />
             ) : null}
           </li>
         );

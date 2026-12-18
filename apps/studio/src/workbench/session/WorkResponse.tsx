@@ -6,7 +6,8 @@ import {
   type WorkReview,
 } from '@corral/contracts';
 import type { RunSummary } from '@corral/core';
-import { Button, fontWeights, Tooltip } from '@corral/react/components';
+import { useAgentName } from '@corral/react';
+import { Button, fontWeights, RunReason, Tooltip } from '@corral/react/components';
 import { Pause, Play, Square } from '@corral/react/icons';
 import { type RefObject, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -235,6 +236,7 @@ export function WorkOutcome({
 }) {
   const t = useTranslations('WorkResult');
   const { work, failed, retry } = useCurrentWork(run);
+  const label = useAgentName(null);
   const phase = run.work?.phase;
   if (!phase) return null;
   const reason = work?.reason;
@@ -243,7 +245,7 @@ export function WorkOutcome({
     phase === 'needs_revision'
       ? work?.failures?.find((item) => item.runId === run.runId)
       : undefined;
-  const important = phase === 'unverified' || phase === 'needs_revision' || phase === 'rejected';
+  const important = TERMINAL_WORK_PHASES.has(phase) && phase !== 'completed';
   const review = last?.status === 'submitted' ? last.submission : undefined;
   return (
     <section
@@ -269,7 +271,13 @@ export function WorkOutcome({
         ) : null}
       </div>
       {important && reason ? (
-        <p>{t.has('reasons.' + reason) ? t('reasons.' + reason) : t('unconfirmed', { reason })}</p>
+        <p className="wrap-anywhere">
+          {t.has('reasons.' + reason) ? (
+            t('reasons.' + reason)
+          ) : (
+            <RunReason code={reason} nodeLabel={label} />
+          )}
+        </p>
       ) : null}
       {failed ? (
         <Button variant="tertiary" size="compact" onClick={retry}>
@@ -280,7 +288,11 @@ export function WorkOutcome({
         <div className="grid justify-items-start gap-0.5">
           {work.checks.map((check) => (
             <Button
-              key={check.runId + '-' + check.commandId}
+              key={JSON.stringify([
+                check.runId,
+                check.commandId,
+                check.verificationId ?? check.executionId,
+              ])}
               size="compact"
               variant="ghost"
               className="h-auto max-w-full whitespace-normal break-all text-left"
@@ -288,7 +300,7 @@ export function WorkOutcome({
             >
               {t('check', {
                 round: work.runIds.indexOf(check.runId) + 1,
-                name: check.commandId,
+                name: check.name ?? check.commandId,
                 result: t('verdict.' + check.verdict),
               })}
               {check.tree ? ' · ' + check.tree.slice(0, 8) : ''}
@@ -342,8 +354,12 @@ export function ReviewFindings({
   const t = useTranslations('WorkResult');
   const { submission } = item;
   if (!submission)
-    return item.reason && t.has('reasons.' + item.reason) ? (
-      <span>{t('reasons.' + item.reason)}</span>
+    return item.reason ? (
+      <span className="wrap-anywhere">
+        {t.has('reasons.' + item.reason)
+          ? t('reasons.' + item.reason)
+          : t('unconfirmed', { reason: item.reason })}
+      </span>
     ) : null;
   const findings = submission.findings
     .map((f) => t('finding', { n: f.criterion, text: f.issue }))

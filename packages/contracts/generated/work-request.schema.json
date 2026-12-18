@@ -876,6 +876,11 @@
       "items": {
         "type": "object",
         "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
           "runId": {
             "type": "string",
             "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"

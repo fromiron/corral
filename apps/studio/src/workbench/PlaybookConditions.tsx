@@ -23,7 +23,7 @@ export function PlaybookConditions({
     independentReview && (model ? `${t('review')} (${model})` : t('review')),
     userApproval && t('approval'),
     parallelInvestigation && t('investigations'),
-    !!maxContinuations && t('max', { count: maxContinuations }),
+    maxContinuations !== undefined && t('max', { count: maxContinuations }),
   ].filter(Boolean);
   return conditions.length ? (
     <p className="m-0 text-caption text-muted-foreground wrap-anywhere">

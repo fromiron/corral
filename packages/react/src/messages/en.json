@@ -8377,7 +8377,8 @@
       "configuration_changed": "The check settings changed. Check the current settings and run again.",
       "cleanup_unconfirmed": "Corral could not confirm that the check ended.",
       "result_unavailable": "The result could not be provided for review.",
-      "snapshot_missing": "There is no saved copy of the files to verify."
+      "snapshot_missing": "There is no saved copy of the files to verify.",
+      "user": "Stopped at your request."
     },
     "late": "This review arrived after the stop request. It did not change the result.",
     "revise": "Address findings",

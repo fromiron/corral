@@ -938,6 +938,7 @@ async function createCorralServer(
     },
     evidence,
     onRunStarted: () => backgroundChecks.preempt(),
+    failedCheckOutput: (check) => files.runEndEvidence.failedCheckOutput(check),
     workChecks: (projection, tree, selection, final) =>
       files.runEndEvidence.selectedChecks(projection, tree, selection, final),
     onWorkEnded: (work) => {

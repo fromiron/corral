@@ -348,6 +348,16 @@ export class RunEndEvidence {
     this.files = files;
     this.copiesRoot = copiesRoot;
   }
+  failedCheckOutput(check: WorkCheck) {
+    if (check.verdict !== 'fail' || !check.verificationId) return;
+    return this.db
+      .prepare<[string, string, string], { text: string }>(
+        `SELECT json_extract(report_json,'$.output.text') text FROM verifications
+       WHERE id=? AND command_id=? AND json_extract(report_json,'$.owner.runId')=?`,
+      )
+      .get(check.verificationId, check.commandId, check.runId)?.text;
+  }
+
   selectedChecks(
     projection: RunProjection,
     tree: string | null,
@@ -359,20 +369,26 @@ export class RunEndEvidence {
       .prepare<[string], RunEvidenceRow>('SELECT * FROM result_run_targets WHERE run_id=?')
       .get(runId);
     const reports = this.db
-      .prepare<[string], { report: string }>(
-        `SELECT json_set(report_json,'$.output.text','') report FROM verifications
+      .prepare<[string], { report: string; name: string }>(
+        `SELECT json_extract(command_json,'$.name') name, json_set(report_json,'$.output.text','') report FROM verifications
        WHERE json_extract(report_json,'$.owner.runId')=? AND id=json_extract(report_json,'$.verificationId') ORDER BY rowid`,
       )
       .all(runId);
-    const latest = new Map<string, VerificationReport>();
+    const latest = new Map<string, { report: VerificationReport; name: string }>();
     for (const record of reports) {
       const parsed = VerificationReport.safeParse(JSON.parse(record.report));
       if (parsed.success && parsed.data.owner.kind === 'execution')
-        latest.set(parsed.data.commandId, parsed.data);
+        latest.set(parsed.data.commandId, { report: parsed.data, name: record.name });
     }
     return selection.checkIds.map((commandId): WorkCheck => {
-      const r = latest.get(commandId);
-      const missing = { runId, commandId, verdict: 'unverified' } as const;
+      const entry = latest.get(commandId);
+      const r = entry?.report;
+      const missing = {
+        runId,
+        commandId,
+        ...(entry?.name && r?.configRevision === selection.revision ? { name: entry.name } : {}),
+        verdict: 'unverified',
+      } as const;
       const host = Object.values(projection.executions).findLast(
         (e) => e.purpose === 'check' && projection.tasks[e.taskId]?.checkId === commandId,
       );

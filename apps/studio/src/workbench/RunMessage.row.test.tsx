@@ -1430,6 +1430,20 @@ const lineName = (giver: string, receiver: string, task: string | null, state: s
     state,
   ].join(' · ');
 
+it('explains a failed investigation below its task even with the activity log closed', async () => {
+  const projection = running();
+  delegated(projection, 'd1', 'Helper', {
+    label: 'Find sources',
+    status: 'failed',
+    error: 'the model request failed: RATE_LIMIT',
+  });
+  const f = await show(projection);
+  const [line] = delegationLines(f.container);
+  expect(line?.textContent).toContain(messages.Failure.provider.RATE_LIMIT);
+  expect(line?.textContent).toContain(messages.Failure.recovery.RATE_LIMIT);
+  expect(toggle(f.container)?.getAttribute('aria-expanded')).toBe('false');
+});
+
 it('shows a line a delegated task under the head, in order, with the mark, the role and the task name', async () => {
   const projection = running();
   delegated(projection, 'd1', 'Helper', { label: 'Sources for part 1' });

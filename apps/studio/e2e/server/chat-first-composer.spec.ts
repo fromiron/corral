@@ -526,7 +526,7 @@ test('reviews required check inputs from the draft, preserves the unsent request
   corral.fake?.answerWith('The agent has written the response.');
   await box.press('Enter');
   const facts = page.locator('[data-work-phase="completed"]');
-  await expect(facts).toContainText('smoke · Passed', { timeout: 15000 });
+  await expect(facts).toContainText('Sample tests · Passed', { timeout: 15000 });
   const runs = corral.server.coordinator.listRuns();
   expect(runs).toHaveLength(1);
   const work = corral.server.coordinator.getWorkRequest(runs[0]!.requestId);
@@ -573,9 +573,12 @@ test('improves a finished playbook into a project version and uses its check onc
   await dialog.getByRole('button', { name: 'Trust this version' }).click();
   corral.fake?.answerWith('Second attempt is ready.');
   await box.press('Enter');
-  await expect(page.locator('[data-work-phase="completed"]')).toContainText('smoke · Passed', {
-    timeout: 15000,
-  });
+  await expect(page.locator('[data-work-phase="completed"]')).toContainText(
+    'Sample tests · Passed',
+    {
+      timeout: 15000,
+    },
+  );
   await expect(page.getByTestId('playbook-selection')).toHaveCount(0);
   const runs = corral.server.coordinator.listRuns().filter((run) => run.sessionId === id);
   expect(runs).toHaveLength(2);
