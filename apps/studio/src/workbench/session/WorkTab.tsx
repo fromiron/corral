@@ -151,9 +151,26 @@ export function WorkTab({
     void liveSession.getState().open(liveRunId);
     return release;
   }, [liveSession, liveRunId, retainRun]);
-  // Entries in order; runs that no entry names (started elsewhere) are shown after them.
-  const named = new Set(session.entries.flatMap((e) => (e.runId ? [e.runId] : [])));
-  const loose = runs.filter((r) => !named.has(r.runId));
+  const anchors = session.entries.filter(
+    (entry) => entry.intent !== 'steer' && inConversation(entry) && entry.runId,
+  );
+  const named = new Map(anchors.map((entry) => [entry.runId, entry.entryId]));
+  const anchorByRequest = new Map(
+    runs
+      .filter((run) => run.round === 1 && named.has(run.runId))
+      .map((run) => [run.requestId, named.get(run.runId)!]),
+  );
+  const loose = runs.filter((run) => !named.has(run.runId));
+  const followUps = new Map<string, RunSummary[]>();
+  const unplaced = loose.filter((run) => {
+    const anchor = run.round > 1 && anchorByRequest.get(run.requestId);
+    if (!anchor) return true;
+    const list = followUps.get(anchor) ?? [];
+    list.push(run);
+    followUps.set(anchor, list);
+    return false;
+  });
+  for (const rounds of followUps.values()) rounds.sort((a, b) => a.round - b.round);
   // In the order they start: carried requests first (features/composer-flow.md).
   const queued = queuedEntriesInStartOrder(session);
   const arriving = useArrivingRuns(session.entries, runs, sessionReads);
@@ -180,7 +197,7 @@ export function WorkTab({
   );
   const folderAccess = folder.access;
   const folderAction = folderAccess === 'unlinked' || folderAccess === 'missing';
-  const rowOf = (runId: string) => runRow(session.entries, loose, runId);
+  const rowOf = (runId: string) => runRow(anchors, loose, runId);
   const [landing, setLanding] = useState<string | null | undefined>(undefined);
   if (landing === undefined && runsListed && seenAtEntry !== undefined) {
     const runId = unseenAnswerRun(runs, seenAtEntry);
@@ -212,6 +229,19 @@ export function WorkTab({
     const held = seen && sessionReads.read <= seen.at ? { heldAs: seen.before } : {};
     return { record, ...held };
   };
+  const runItem = (run: RunSummary) => ({
+    id: run.runId,
+    content: (
+      <RunCard
+        resultRef={resultRef}
+        run={run}
+        number={runs.findIndex((item) => item.runId === run.runId) + 1}
+        runs={runs}
+        artifactMetadataVersion={artifactMetadataVersion}
+        onPanel={onPanel}
+      />
+    ),
+  });
   const groupItem = (reading: (typeof groups)[number]) => ({
     id: `attempts:${reading.group.groupId}`,
     content: <AttemptGroupRow sessionId={session.sessionId} reading={reading} />,
@@ -352,20 +382,9 @@ export function WorkTab({
                   />
                 ),
               },
+              ...(followUps.get(entry.entryId) ?? []).map(runItem),
             ]),
-            ...loose.map((run) => ({
-              id: run.runId,
-              content: (
-                <RunCard
-                  resultRef={resultRef}
-                  run={run}
-                  number={runs.findIndex((item) => item.runId === run.runId) + 1}
-                  runs={runs}
-                  artifactMetadataVersion={artifactMetadataVersion}
-                  onPanel={onPanel}
-                />
-              ),
-            })),
+            ...unplaced.map(runItem),
             ...groups
               .filter(
                 ({ group }) =>

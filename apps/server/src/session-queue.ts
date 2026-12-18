@@ -44,6 +44,7 @@ export type QueuedStartOutcome =
     };
 
 export interface QueueRun {
+  aside?: boolean;
   runId: string;
   sessionId?: string | null;
   status: RunStatus;
@@ -75,7 +76,7 @@ export interface SessionQueueDeps {
  */
 export function conversationRun(runs: readonly QueueRun[], sessionId: string): string | null {
   const ordered = runs
-    .filter((run) => run.sessionId === sessionId)
+    .filter((run) => !run.aside && run.sessionId === sessionId)
     .reverse()
     .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
   return ordered.findLast((run) => TERMINAL_RUN_STATUSES.has(run.status))?.runId ?? null;
@@ -90,7 +91,10 @@ export function createSessionQueue(deps: SessionQueueDeps) {
     deps.setupRunning?.(sessionId) === true ||
     deps
       .runs()
-      .some((run) => run.sessionId === sessionId && !TERMINAL_RUN_STATUSES.has(run.status));
+      .some(
+        (run) =>
+          !run.aside && run.sessionId === sessionId && !TERMINAL_RUN_STATUSES.has(run.status),
+      );
 
   // A carried request starts without autoStart unless the person cancelled the run it came from.
   const carriedPast = (sessionId: string, directiveId: string | undefined) => {

@@ -75,7 +75,10 @@ async function fixture() {
     starts.set(input.commandId, result);
     return result;
   });
-  const cancelStart = vi.fn(async () => {});
+  let cancelled = false;
+  const cancelStart = vi.fn(async () => {
+    cancelled = true;
+  });
   const deps = {
     clock,
     start,
@@ -84,8 +87,9 @@ async function fixture() {
     previous: (id: string) => starts.get(id) ?? null,
     runResult: (runId: string) => ({
       runId,
-      phase: 'working' as const,
-      status: 'running' as const,
+      phase: cancelled ? ('cancelled' as const) : ('working' as const),
+      status: cancelled ? ('cancelled' as const) : ('running' as const),
+      conditions: { round: 1 },
       artifactVersionId: null,
       text: null,
     }),

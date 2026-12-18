@@ -8,6 +8,7 @@ import {
   DialogHeader,
   DialogPanel,
   DialogTitle,
+  fontWeights,
 } from '@corral/react/components';
 import { useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -118,7 +119,10 @@ export function BookOrigin({ file }: { file: PlaybookFile }) {
   const t = useTranslations('Playbooks');
   const missing = [...file.missing.checkIds, ...file.missing.skills.map((ref) => ref.entry)];
   return (
-    <span className="block break-words text-caption font-normal text-muted-foreground">
+    <span
+      className="block break-words text-caption text-muted-foreground"
+      style={{ fontVariationSettings: fontWeights.normal }}
+    >
       {t(`origin.${file.target.scope}`)} ·{' '}
       {t('version', { n: file.version.revision, hash: file.snapshot.hash.slice(0, 8) })}
       {!file.trusted ? ` · ${t('needsReview')}` : null}
@@ -158,7 +162,7 @@ export function useBookTrust(
   const [request, setRequest] = useState<{ id: string; key: string } | null>(null);
   const change = async (file: PlaybookFile) => {
     if (posting || !transport.trustPlaybook) return false;
-    const key = `${file.target.key}/${file.snapshot.id}/${file.version.revision}/${file.trusted}`;
+    const key = `${file.target.key}/${file.snapshot.id}/${file.version.revision}/${file.decisionRevision}`;
     const id = request?.key === key ? request.id : `review_${crypto.randomUUID()}`;
     setRequest({ key, id });
     setPosting(true);
@@ -169,6 +173,7 @@ export function useBookTrust(
         target: file.target,
         id: file.snapshot.id,
         expected: file.version,
+        decisionRevision: file.decisionRevision,
         trusted: !file.trusted,
         commandId: id,
       });
@@ -179,6 +184,8 @@ export function useBookTrust(
       if (
         !confirmed ||
         confirmed.version.fileHash !== file.version.fileHash ||
+        confirmed.version.revision !== file.version.revision ||
+        confirmed.decisionRevision !== file.decisionRevision + 1 ||
         confirmed.trusted === file.trusted
       )
         throw Error();

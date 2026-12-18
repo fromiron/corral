@@ -234,6 +234,29 @@ describe('saved playbook usage', () => {
       partial: false,
     });
     expect(stats.totalOutputTokens).toBe(40);
+    request.judgements = [
+      {
+        runId: request.currentRunId,
+        modelCallId: null,
+        verdict: 'undetermined',
+        inputTokens: null,
+        outputTokens: null,
+      },
+    ];
+    expect(read().runs[0]).toMatchObject({
+      outputTokens: 36,
+      partial: false,
+      goal: 'undetermined',
+    });
+    request.judgements = [
+      {
+        runId: request.currentRunId,
+        modelCallId: 'judge',
+        verdict: 'met',
+        inputTokens: 10,
+        outputTokens: 4,
+      },
+    ];
     request.reviews[0]!.outputTokens = null;
     request.checks.pop();
     expect(read().runs[0]).toMatchObject({

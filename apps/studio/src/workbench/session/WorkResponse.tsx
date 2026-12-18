@@ -6,7 +6,7 @@ import {
   type WorkReview,
 } from '@corral/contracts';
 import type { RunSummary } from '@corral/core';
-import { Button, Tooltip } from '@corral/react/components';
+import { Button, fontWeights, Tooltip } from '@corral/react/components';
 import { Pause, Play, Square } from '@corral/react/icons';
 import { type RefObject, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -159,7 +159,7 @@ export function useWorkResponse({
         >
           {choosing ? (
             <>
-              <span className="font-medium">{t('decide')}</span>
+              <span style={{ fontVariationSettings: fontWeights.semibold }}>{t('decide')}</span>
               <span className="text-caption text-muted-foreground">{t('adoptionHint')}</span>
             </>
           ) : null}
@@ -252,7 +252,10 @@ export function WorkOutcome({
       className="grid min-w-0 gap-1 text-caption text-muted-foreground"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <span className={important ? 'font-medium text-warning' : 'font-medium text-foreground'}>
+        <span
+          className={important ? 'text-warning' : 'text-foreground'}
+          style={{ fontVariationSettings: fontWeights.semibold }}
+        >
           {t(
             run.work?.paused
               ? 'paused'

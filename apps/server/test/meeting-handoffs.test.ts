@@ -81,7 +81,10 @@ async function setup(path = ':memory:') {
     return result;
   });
   const activeRun = vi.fn(() => false);
-  const cancelStart = vi.fn(async () => {});
+  let cancelled = false;
+  const cancelStart = vi.fn(async () => {
+    if (starts.size > 0) cancelled = true;
+  });
   const discuss = vi.fn(async () => ({
     ok: true as const,
     outcome: 'started' as const,
@@ -96,8 +99,9 @@ async function setup(path = ':memory:') {
     discuss,
     runResult: (runId) => ({
       runId,
-      phase: 'completed',
-      status: 'succeeded' as const,
+      phase: cancelled ? 'cancelled' : cancelStart.mock.calls.length ? 'working' : 'completed',
+      status: cancelled ? 'cancelled' : cancelStart.mock.calls.length ? 'running' : 'succeeded',
+      conditions: { round: 1 },
       artifactVersionId: 'version_1',
       text: 'The report.',
     }),
@@ -277,9 +281,12 @@ it('cancellation wins a start race and later resends never restart it', async ()
   const f = await setup();
   let finish!: (value: { runId: string; receipt: Receipt }) => void;
   f.start.mockImplementationOnce(
-    () =>
+    (input) =>
       new Promise((resolve) => {
-        finish = resolve;
+        finish = (result) => {
+          f.starts.set(input.commandId, result);
+          resolve(result);
+        };
       }),
   );
   const sending = f.service.send(f.source.sessionId, f.request);
@@ -292,6 +299,33 @@ it('cancellation wins a start race and later resends never restart it', async ()
   expect(await f.service.send(f.source.sessionId, f.request)).toMatchObject({ state: 'cancelled' });
   expect(f.cancelStart).toHaveBeenCalledTimes(2);
   expect(f.start).toHaveBeenCalledTimes(1);
+});
+
+it('keeps a multiround cancellation pending until the runtime confirms cleanup', async () => {
+  const f = await setup();
+  await f.service.send(f.source.sessionId, f.request);
+  let stopped = false;
+  f.deps.runResult = () => ({
+    runId: 'run_2',
+    conditions: { round: 2 },
+    phase: stopped ? 'cancelled' : 'stopping',
+    status: stopped ? 'cancelled' : 'cancelling',
+    artifactVersionId: null,
+    text: null,
+  });
+  const cancel = await f.service.cancel(f.source.sessionId, f.request.commandId);
+  expect(cancel).toMatchObject({
+    state: 'uncertain',
+    runId: 'run_1',
+    result: { phase: 'stopping' },
+  });
+  expect((await f.repository.getSession(f.target.sessionId))?.entries[0]?.state).toBe('started');
+  stopped = true;
+  expect(f.service.receipt(f.source.sessionId, f.request.commandId)).toMatchObject({
+    state: 'cancelled',
+    result: { phase: 'cancelled', runId: 'run_2' },
+  });
+  expect((await f.repository.getSession(f.target.sessionId))?.entries[0]?.state).toBe('dismissed');
 });
 
 it('reads never start a round and explicit rediscussion pins the terminal result', async () => {
@@ -324,6 +358,36 @@ it('discusses the last revision while preserving the handoff start identity', as
     status: 'succeeded',
     artifactVersionId: 'version_2',
     text: 'Latest report.',
+    conditions: {
+      round: 2,
+      reason: 'repeated_failure',
+      checks: [
+        { runId: 'run_1', commandId: 'build', verdict: 'fail' },
+        { runId: 'run_2', commandId: 'build', verdict: 'pass' },
+      ],
+      judgements: [
+        { runId: 'run_2', verdict: 'unmet', modelCallId: 'judge', inputTokens: 1, outputTokens: 1 },
+      ],
+      reviews: [
+        {
+          attemptId: 'attempt',
+          modelProfile: 'model-a',
+          criteriaVersionId: 'v2',
+          target: { runId: 'run_2', artifactVersionId: 'version_2' },
+          status: 'submitted',
+          submission: {
+            attemptId: 'attempt',
+            criteriaVersionId: 'v2',
+            artifactVersionId: 'version_2',
+            verdict: 'pass',
+            summary: 'OK',
+            evidenceRefs: ['version_2'],
+            findings: [],
+          },
+        },
+      ],
+      approval: { attemptId: 'user' },
+    },
   });
   const receipt = f.service.receipt(f.source.sessionId, f.request.commandId);
   expect(receipt).toMatchObject({
@@ -334,6 +398,17 @@ it('discusses the last revision while preserving the handoff start identity', as
     commandId: 'new_round',
     mode: 'mock',
   });
+  const prompt = JSON.stringify(f.discuss.mock.calls[0]);
+  for (const fact of [
+    'Rounds: 2',
+    'build: pass',
+    'Independent review: pass',
+    'Goal: unmet',
+    'Adoption: not decided',
+    'repeated_failure',
+  ])
+    expect(prompt).toContain(fact);
+  expect(prompt).not.toContain('build: fail');
   expect(f.discuss).toHaveBeenCalledWith(
     f.source.sessionId,
     expect.objectContaining({

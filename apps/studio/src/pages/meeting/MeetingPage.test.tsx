@@ -11,6 +11,7 @@ const liveAnswer = vi.hoisted(() => ({ current: {} as Record<string, unknown> })
 const search = vi.hoisted(() => ({ current: {} as Record<string, string> }));
 const chatRows = vi.hoisted(() => ({ placed: [] as string[] }));
 vi.mock('use-intl', () => ({
+  useLocale: () => 'en',
   useTranslations: () => translate,
   useFormatter: () => ({ dateTime: () => 'local-date' }),
 }));

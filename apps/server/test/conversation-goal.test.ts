@@ -13,6 +13,7 @@ import {
   SequentialIdFactory,
 } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
+import { RunEndEvidence } from '../src/files/run-end-evidence.ts';
 import { startCorralServer } from '../src/index.ts';
 import { FAKE_PROFILES, fakeOpenAI, fauxAssistantMessage, fauxToolCall } from '../src/testing.ts';
 
@@ -1333,6 +1334,159 @@ it.each([false, true])(
     await vi.waitFor(() => expect(s.runs(id)).toHaveLength(2));
     expect(s.inputs.map((i) => i.round)).toEqual([1, 1]);
     expect(read().remainingContinuations).toBe(1);
+  },
+);
+
+it.each(['revising', 'awaiting_approval'])(
+  'holds the queue through target validation when stopping during %s',
+  async (phase) => {
+    const s = await setup({ review: (p) => submitReview(p, 'revise') });
+    const id = await s.session();
+    const blocked = gate();
+    const c = s.server.coordinator;
+    const original = RunEndEvidence.prototype.readRunEndEvidence;
+    const read = vi
+      .spyOn(RunEndEvidence.prototype, 'readRunEndEvidence')
+      .mockImplementation(async function (this: RunEndEvidence, ...args) {
+        const first = s.runs(id)[0];
+        if (first && c.getWorkRequest(first.requestId)?.phase === phase) await blocked.wait();
+        return original.apply(this, args);
+      });
+    closes.push(() => {
+      read.mockRestore();
+      blocked.open();
+    });
+    const start = await s.work(
+      id,
+      'hold_guard',
+      'Check the answer.',
+      phase === 'revising' ? reviewChoice : approvalChoice,
+    );
+    const { requestId, runId } = start.body;
+    const work = () => c.getWorkRequest(requestId)!;
+    if (phase === 'awaiting_approval')
+      await vi.waitFor(() => expect(work().phase).toBe(phase), wait);
+    const adoption =
+      phase === 'awaiting_approval'
+        ? c.controlWork({
+            requestId,
+            runId,
+            revision: work().revision,
+            commandId: 'adopt',
+            action: 'adopt',
+            attemptId: work().approval!.attemptId,
+            target: work().target!,
+          })
+        : null;
+    await vi.waitFor(() => expect(blocked.waiting).toBeGreaterThan(0), wait);
+    expect(
+      (
+        await s.send('POST', '/sessions/' + id + '/entries', {
+          intent: 'queue',
+          state: 'queued',
+          text: 'Next.',
+          start: { mode: 'mock', choice: { modelProfile: 'model-a' } },
+        })
+      ).ok,
+    ).toBe(true);
+    const response = await c.controlWork({
+      requestId,
+      runId,
+      revision: work().revision,
+      commandId: 'stop_target_guard',
+      action: 'stop',
+    });
+    expect(work().phase).toBe('stopping');
+    expect(response.status).toBe('accepted');
+    expect(s.runs(id)).toHaveLength(1);
+    expect((await s.read(id)).entries.at(-1)).toMatchObject({ state: 'queued' });
+    blocked.open();
+    if (adoption) expect((await adoption).error?.code).toBe('REVISION_CONFLICT');
+    await vi.waitFor(() => expect(work().phase).toBe('cancelled'), wait);
+    expect(work().approval?.decision).toBeUndefined();
+    await vi.waitFor(() => expect(s.runs(id)).toHaveLength(2), wait);
+    await vi.waitFor(() => expect(s.inputs.map((i) => i.round)).toEqual([1, 1]), wait);
+    expect((await s.read(id)).entries.at(-1)).toMatchObject({ state: 'started' });
+  },
+);
+
+const approvalChoice = {
+  playbook: { kind: 'draft', content: { ...BUILTIN_PLAYBOOKS[0]!, userApproval: true } },
+};
+it.each(['review_only', 'work'])(
+  'post-run approval of %s work holds the opposite manual task scope',
+  async (taskScope) => {
+    const s = await setup();
+    const id = await s.session();
+    const start = await s.work(id, 'before', 'Check the answer.', { ...approvalChoice, taskScope });
+    expect(start.status).toBe(201);
+    const c = s.server.coordinator;
+    await vi.waitFor(
+      () => expect(c.getWorkRequest(start.body.requestId)?.phase).toBe('awaiting_approval'),
+      wait,
+    );
+    const another = await s.work(id, 'during_approval', 'Later.', {
+      taskScope: taskScope === 'work' ? 'review_only' : 'work',
+    });
+    expect(reason(another)).toBe('RUN_ALREADY_ACTIVE');
+    expect(s.runs(id)).toHaveLength(1);
+  },
+);
+
+it.each(['reviewing', 'awaiting_approval', 'revised'])(
+  'the start cancellation route follows the original request through %s',
+  async (phase) => {
+    const blocked = gate();
+    const s = await setup({
+      review: async (p, n) => {
+        if (phase === 'reviewing') await blocked.wait();
+        return submitReview(p, n === 1 ? 'revise' : 'pass');
+      },
+    });
+    const id = await s.session();
+    const start = await s.work(
+      id,
+      'follow_cancel',
+      'Check the answer.',
+      phase === 'awaiting_approval'
+        ? approvalChoice
+        : {
+            ...reviewChoice,
+            playbook: {
+              kind: 'draft',
+              content: { ...reviewChoice.playbook.content, userApproval: true },
+            },
+          },
+    );
+    const c = s.server.coordinator;
+    const work = () => c.getWorkRequest(start.body.requestId)!;
+    await vi.waitFor(
+      () =>
+        expect(work()).toMatchObject({
+          phase: phase === 'reviewing' ? 'reviewing' : 'awaiting_approval',
+          round: phase === 'revised' ? 2 : 1,
+        }),
+      wait,
+    );
+    const cancel = () =>
+      s.send('POST', '/runs/follow_cancel/cancel', {
+        sessionId: id,
+        cancelCommandId: 'stop_current',
+      });
+    try {
+      const first = await cancel();
+      expect(first.body.start.runId).toBe(start.body.runId);
+      expect(first.body.cancellation).toMatchObject({
+        commandId: 'stop_current',
+        runId: work().currentRunId,
+      });
+      blocked.open();
+      await vi.waitFor(() => expect(work().phase).toBe('cancelled'), wait);
+      expect((await cancel()).body).toEqual(first.body);
+      expect(work().approval?.decision).toBeUndefined();
+    } finally {
+      blocked.open();
+    }
   },
 );
 

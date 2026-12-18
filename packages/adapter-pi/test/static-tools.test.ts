@@ -21,9 +21,11 @@ it('keeps cached Pi schemas identical to the installed public factories', () => 
       describeTool({ ...tool, annotations }, 'corral'),
     ]);
   }
-  expect(staticToolDescriptors(['ask', 'spawn_subagents', 'codemode', 'mcp__docs__echo'])).toEqual(
-    [],
-  );
+  expect(staticToolDescriptors(['ask', 'spawn_subagents'])).toMatchObject([
+    { source: 'corral', name: 'ask', sideEffect: 'unknown' },
+    { source: 'corral', name: 'spawn_subagents', sideEffect: 'unknown' },
+  ]);
+  expect(staticToolDescriptors(['reply', 'codemode', 'mcp__docs__echo'])).toEqual([]);
 });
 
 it('classifies shell and hashline tools without weakening their side effects', () => {

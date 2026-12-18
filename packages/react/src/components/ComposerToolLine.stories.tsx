@@ -19,7 +19,7 @@ import { OverviewStoryRouter } from '../../../../apps/studio/src/workbench/widge
 // composer-flow.md "화면 틀" and "전송": shortcuts appear on demand. The model can shrink,
 // but icon buttons keep their square and a chosen permission keeps its name.
 
-const LONG = 'provider-a/reasoning-model-2026-10-preview-with-long-context';
+const LONG = 'provider-a/reasoning-model-2026-10-preview-with-long-context-and-extended-thinking';
 
 function profilesNamed(label: string): ProfileInfo[] {
   return [
@@ -222,7 +222,22 @@ export const ChosenPolicyKeepsItsName: Story = {
     expect(permission.getBoundingClientRect().right).toBeLessThanOrEqual(
       lineEnd(canvasElement) + 0.5,
     );
-    expect(drawn(canvasElement.querySelector('[data-playbook-mark]'))).toBe(true);
+    const canvas = within(canvasElement);
+    expect(canvas.queryByTestId('playbook-selection')).not.toBeInTheDocument();
+    const attachments = canvas.getByRole('button', { name: 'Attachments' });
+    attachments.focus();
+    await userEvent.keyboard('{Enter}');
+    const popup = within(canvasElement.ownerDocument.body);
+    const menuItem = await popup.findByRole('menuitem', { name: /Playbooks/ });
+    expect(menuItem).toBeVisible();
+    expect(menuItem).toHaveTextContent('/playbook');
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(menuItem).not.toBeInTheDocument());
+    expect(attachments).toHaveFocus();
+    canvas.getByRole('textbox', { name: 'Request' }).focus();
+    await waitFor(() =>
+      expect(popup.queryByRole('tooltip', { hidden: true })).not.toBeInTheDocument(),
+    );
     expect(name?.clientWidth ?? 0).toBeLessThan(name?.scrollWidth ?? 0);
   },
 };
@@ -248,7 +263,7 @@ export const ShortNameShowsTheHint: Story = {
 };
 
 export const ChipCutToAStub: Story = {
-  args: { width: 316, policy: 'accept_edits', playbook: 'Release review' },
+  args: { width: 282, policy: 'accept_edits', playbook: 'Release review' },
   play: async ({ canvasElement }) => {
     const trigger = within(canvasElement).getByRole('button', { name: /^Model(: .+)?$/ });
     const permission = permissionSelect(canvasElement);
@@ -293,7 +308,9 @@ export const LongPlaybookAndModelNames: Story = {
     expect(selects[selects.length - 1]?.contains(atPermission)).toBe(true);
     const book = canvas.getByTestId('playbook-selection');
     expect(book).toHaveAccessibleName(expect.stringContaining(PLAYBOOK));
-    expect(book.getBoundingClientRect().right).toBeLessThanOrEqual(lineEnd(canvasElement) + 0.5);
+    const column = canvas.getByTestId('column').getBoundingClientRect();
+    expect(book.getBoundingClientRect().left).toBeGreaterThanOrEqual(column.left - 0.5);
+    expect(book.getBoundingClientRect().right).toBeLessThanOrEqual(column.right + 0.5);
     expect(book.getBoundingClientRect().bottom).toBeLessThanOrEqual(permission.top);
     const label = within(book).getByText(PLAYBOOK);
     expect(label.scrollWidth).toBeGreaterThan(label.clientWidth);

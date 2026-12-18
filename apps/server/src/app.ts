@@ -2433,7 +2433,10 @@ async function createCorralServer(
     coordinator.hasPendingWork(sessionId) ||
     coordinator
       .listRuns()
-      .some((run) => run.sessionId === sessionId && !TERMINAL_RUN_STATUSES.has(run.status));
+      .some(
+        (run) =>
+          !run.aside && run.sessionId === sessionId && !TERMINAL_RUN_STATUSES.has(run.status),
+      );
   const admission: Pick<import('@corral/core').WorkStarterDeps, 'precheck' | 'resolvePlaybook'> = {
     resolvePlaybook: (selection, request, newSession) => {
       if (
@@ -2728,11 +2731,11 @@ async function createCorralServer(
             runId,
             revision: work.revision,
             action: 'stop',
-            commandId: `${commandId}_stop`,
+            commandId: `${commandId}_stop_${work.round}_${work.revision}`,
           })
         : coordinator.submit({
             schemaVersion: SCHEMA_VERSION,
-            commandId: `${commandId}_cancel`,
+            commandId: `${commandId}_cancel_${work.round}_${projection.controlRevision}`,
             runId,
             expectedControlRevision: projection.controlRevision,
             type: 'cancel',
@@ -2752,7 +2755,11 @@ async function createCorralServer(
         phase: work.phase,
         status: projection.status,
         artifactVersionId,
-        text: artifactVersionId ? coordinator.getArtifactText(runId, artifactVersionId) : null,
+        conditions: work,
+        text:
+          (artifactVersionId ? coordinator.getArtifactText(runId, artifactVersionId) : null) ??
+          coordinator.getConversationTurn(runId)?.answer ??
+          null,
       };
     },
     discuss: (sessionId, request) => meetings.send(sessionId, request),
@@ -3030,17 +3037,11 @@ async function createCorralServer(
       const committed = coordinator.listRuns().find((run) => run.runId === stopped.runId);
       if (committed?.sessionId !== body.sessionId)
         return fail(reply, 'TARGET_NOT_FOUND', 'no such request in this session');
-      const cancellation =
-        !TERMINAL_RUN_STATUSES.has(committed.status) ||
-        coordinator.getReceipt(stopped.runId, body.cancelCommandId)
-          ? coordinator.submit({
-              schemaVersion: SCHEMA_VERSION,
-              commandId: body.cancelCommandId,
-              runId: stopped.runId,
-              type: 'cancel',
-              payload: { scope: { kind: 'run' }, reason: 'User cancelled the request' },
-            })
-          : null;
+      const cancellation = await coordinator.cancelStartedRequest(
+        stopped.runId,
+        body.sessionId,
+        body.cancelCommandId,
+      );
       return { start: stopped, cancellation };
     },
   );

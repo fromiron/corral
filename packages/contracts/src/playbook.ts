@@ -15,29 +15,34 @@ export const PlaybookRef = z.strictObject({
 });
 export type PlaybookRef = z.infer<typeof PlaybookRef>;
 
-export const PlaybookContent = z.strictObject({
-  version: z.literal(1),
-  id: Identifier,
-  name: z
-    .string()
-    .trim()
-    .min(1)
-    .max(120)
-    .regex(/^[^\0\r\n]*$/u),
-  instructions: z
-    .string()
-    .overwrite((text) => text.replace(/\r\n?/g, '\n'))
-    .trim()
-    .min(1)
-    .max(20_000)
-    .regex(/^[^\0]*$/u),
-  skills: z.array(SkillRef).max(64),
-  checkIds: z.array(Identifier).max(64),
-  independentReview: z.boolean(),
-  userApproval: z.boolean(),
-  maxContinuations: z.int().min(0).max(20).optional(),
-  parallelInvestigation: z.boolean(),
-});
+export const PlaybookContent = z
+  .strictObject({
+    version: z.literal(1),
+    id: Identifier,
+    name: z
+      .string()
+      .trim()
+      .min(1)
+      .max(120)
+      .regex(/^[^\0\r\n]*$/u),
+    instructions: z
+      .string()
+      .overwrite((text) => text.replace(/\r\n?/g, '\n'))
+      .trim()
+      .min(1)
+      .max(20_000)
+      .regex(/^[^\0]*$/u),
+    skills: z.array(SkillRef).max(64),
+    checkIds: z.array(Identifier).max(64),
+    independentReview: z.boolean(),
+    userApproval: z.boolean(),
+    maxContinuations: z.int().min(0).max(20).optional(),
+    parallelInvestigation: z.boolean(),
+  })
+  .overwrite((content) => {
+    if (content.maxContinuations === undefined) delete content.maxContinuations;
+    return content;
+  });
 export type PlaybookContent = z.infer<typeof PlaybookContent>;
 
 export const PlaybookSelection = z.discriminatedUnion('kind', [
@@ -115,7 +120,7 @@ const PlaybookEdit = z.strictObject({
   sessionId: Identifier.optional(),
   target: PlaybookLocation,
   expected: PlaybookVersion.nullable(),
-  content: PlaybookContent.extend({ id: PlaybookFileId }),
+  content: PlaybookContent.safeExtend({ id: PlaybookFileId }),
 });
 export const PreviewPlaybook = PlaybookEdit.extend({
   feedback: z.string().trim().min(1).max(10_000).optional(),
@@ -140,6 +145,7 @@ export const TrustPlaybook = z.strictObject({
   target: PlaybookLocation.refine((target) => target.scope === 'repository'),
   id: PlaybookFileId,
   expected: PlaybookVersion,
+  decisionRevision: z.int().nonnegative(),
   trusted: z.boolean(),
 });
 export type TrustPlaybook = z.infer<typeof TrustPlaybook>;
@@ -150,6 +156,7 @@ export interface PlaybookVersionEntry {
 export interface PlaybookFile extends PlaybookVersionEntry {
   target: PlaybookLocation;
   path: string;
+  decisionRevision: number;
   trusted: boolean;
   missing: { checkIds: string[]; skills: SkillRef[] };
   text?: string;

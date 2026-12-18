@@ -696,9 +696,10 @@ CREATE INDEX playbook_content ON playbook_versions(scope_key,id,content_hash);
 CREATE TABLE playbook_trust (
   scope_key TEXT NOT NULL,
   id TEXT NOT NULL,
-  revision INTEGER NOT NULL,
-  PRIMARY KEY(scope_key,id),
-  FOREIGN KEY(scope_key,id,revision) REFERENCES playbook_versions(scope_key,id,revision)
+  file_hash TEXT,
+  decision_revision INTEGER NOT NULL,
+  trusted INTEGER NOT NULL CHECK(trusted IN (0,1) AND (trusted = 0 OR file_hash IS NOT NULL)),
+  PRIMARY KEY(scope_key,id)
 ) STRICT;
 
 CREATE TABLE playbook_receipts (

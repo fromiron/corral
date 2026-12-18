@@ -143,7 +143,7 @@ test('sidebar keeps drafts separate across projects and reloads', async ({ page,
       "INSERT INTO projects (id,name,description,revision,created_at,updated_at,archived_at) VALUES('beta','Paper Street','',1,?,?,NULL)",
     ).run(time, time);
     const insert = db.prepare(
-      "INSERT INTO work_sessions (id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES(?,?,NULL,?,'',0,1,?,?,?,'[]')",
+      "INSERT INTO work_sessions (id,project_id,playbook_json,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES(?,?,NULL,?,'',0,1,?,?,?,'[]')",
     );
     insert.run('session_a', 'default', 'Notes', time, time, null);
     insert.run('session_b', 'beta', 'Notes', time, time, null);
@@ -185,7 +185,7 @@ test('sidebar reentry restores draft selection in a pinned conversation', async 
   const time = '2026-12-11T08:15:00.000Z';
   seedWorkspace(corral, (db) => {
     const insert = db.prepare(
-      "INSERT INTO work_sessions (id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES(?,'default',NULL,?,'',?,1,?,?,NULL,?)",
+      "INSERT INTO work_sessions (id,project_id,playbook_json,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES(?,'default',NULL,?,'',?,1,?,?,NULL,?)",
     );
     for (const [id, title, pinned] of [
       ['session_notes', 'Notes', 1],

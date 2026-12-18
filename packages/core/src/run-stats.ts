@@ -101,6 +101,7 @@ export function runStats(
       if (observed) outputTokens = (outputTokens ?? 0) + usage.outputTokens;
     }
     for (const extra of [...(request.reviews ?? []), ...(request.judgements ?? [])]) {
+      if ('modelCallId' in extra && extra.modelCallId === null) continue;
       if (extra.outputTokens == null) partial = true;
       else outputTokens = (outputTokens ?? 0) + extra.outputTokens;
     }

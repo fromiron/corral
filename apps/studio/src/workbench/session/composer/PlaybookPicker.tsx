@@ -15,6 +15,7 @@ import {
   DialogHeader,
   DialogPanel,
   DialogTitle,
+  fontWeights,
 } from '@corral/react/components';
 import { BookOpen, Pin } from '@corral/react/icons';
 import { type RefObject, useState } from 'react';
@@ -207,7 +208,10 @@ export function usePlaybookPicker({
                         >
                           <span className="grid min-w-0 gap-1">
                             <span>{title(book)}</span>
-                            <span className="text-caption font-normal text-muted-foreground">
+                            <span
+                              className="text-caption text-muted-foreground"
+                              style={{ fontVariationSettings: fontWeights.normal }}
+                            >
                               {summary(book)}
                             </span>
                           </span>
@@ -231,7 +235,10 @@ export function usePlaybookPicker({
                           <span className="grid min-w-0 gap-1">
                             <span className="break-words">{title(file.snapshot)}</span>
                             <BookOrigin file={file} />
-                            <span className="line-clamp-2 text-caption font-normal text-muted-foreground">
+                            <span
+                              className="line-clamp-2 text-caption text-muted-foreground"
+                              style={{ fontVariationSettings: fontWeights.normal }}
+                            >
                               {summary(file.snapshot)}
                             </span>
                           </span>

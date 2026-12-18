@@ -1,7 +1,7 @@
 import type { HarnessApi } from '@corral/client';
 import type { ModelChoice, PlaybookContent, RegisteredCheck } from '@corral/contracts';
 import { effectiveContinuationLimit } from '@corral/core';
-import { Button, Checkbox, Input, Select, Textarea } from '@corral/react/components';
+import { Button, Checkbox, fontWeights, Input, Select, Textarea } from '@corral/react/components';
 import { type ReactNode, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useReading } from './reading.ts';
@@ -68,7 +68,9 @@ export function PlaybookFields({
         update={update}
       />
       <fieldset className="m-0 grid min-w-0 gap-1 border-0 p-0">
-        <legend className="mb-1 font-medium">{t('conditions')}</legend>
+        <legend className="mb-1" style={{ fontVariationSettings: fontWeights.semibold }}>
+          {t('conditions')}
+        </legend>
         {checks?.map((check) => (
           <Checkbox
             key={check.id}

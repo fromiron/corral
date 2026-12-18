@@ -428,11 +428,7 @@ export const RunCard = memo(function RunCard({
                 />
               ) : null}
               {run.playbook ? (
-                <Button
-                  variant="ghost"
-                  size="compact"
-                  onClick={() => resultRef.current?.improve(run.runId)}
-                >
+                <Button variant="ghost" onClick={() => resultRef.current?.improve(run.runId)}>
                   <BookOpen />
                   {improveLabel}
                 </Button>

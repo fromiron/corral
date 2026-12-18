@@ -43,7 +43,7 @@
 | GET /projects/:projectId/playbooks/versions | `sessionId?`, `scope`, `id` | 해당 범위에서 읽은 파일의 이전 판과 현재 판 |
 | POST /projects/:projectId/playbooks/preview | 저장 범위와 기준 판, 편집한 내용, 선택적 피드백 | 변경할 상대 경로, 지침·설정 차이와 저장할 내용. 파일을 쓰지 않는다 |
 | POST /projects/:projectId/playbooks | 명령 ID, 저장 범위, 내용과 기준 판 | 생성·편집·복원한 버전. 같은 이름으로 원본을 덮지 않는다. 같은 명령의 재전송에는 처음 결과를 반환한다 |
-| POST /projects/:projectId/playbooks/trust | 명령 ID, 검토한 파일의 범위·판·해시와 사용 여부 | 검토한 파일 한 건을 허용하거나 철회한다. 중복 요청으로 권한을 복구하지 않는다 |
+| POST /projects/:projectId/playbooks/trust | 명령 ID, 검토한 파일의 범위·판·해시, 신뢰 결정 번호(`decisionRevision`)와 사용 여부 | 검토한 파일 한 건을 허용하거나 철회한다. 중복 요청으로 권한을 복구하지 않는다 |
 | POST /runs/prepare | 시작 입력 | 필요한 연결·권한·작업 사본·스킬·검사와 해결 동작. 실행을 만들거나 모델을 부르거나 파일을 쓰지 않는다 |
 | POST /playbooks/suggest | `SuggestPlaybook` | [지침 편집 제안](features/harness-diff.md). 선택한 모델에 지침과 피드백만 전달하고 제안 문구를 반환한다. 동일 작업 ID로 중복 호출하지 않는다 |
 | GET /playbooks/stats | 저장된 출처와 ID, 버전 해시 | [사용 기록](features/run-stats.md)의 최근 요청과 최종 조건, 부분 합계 여부. 메시지와 지침은 포함하지 않는다 |
@@ -141,7 +141,7 @@ Studio는 시작할 때 `GET /session`으로 확인한 CSRF 값을 같은 서버
 | GET · POST /projects/:id/tasks | 조회 또는 `{commandId,expectedRevision,name,command}` | 조회는 `{revision,tasks}`, 등록은 `{revision,task:{taskId,name,command}}`다. 명령을 재전송하면 원래 결과를 돌려준다. 사본의 작업 조회는 `candidates.projectTasks`, 명시적 시작은 기존 몸체에 `projectTaskId`를 받는다. |
 | POST /projects/:id/commands | `{type:"pin_project",pinned,commandId,expectedRevision}` 또는 `{type:"remove_project",commandId,expectedRevision}` | 같은 명령의 원래 결과인 `{projectId,commandId,type,revision,pinnedAt,deletedAt}`를 읽는다. 고정과 제거는 각각 `project.meta-updated`와 `project.deleted`로 기록된다. 프로젝트 목록은 `pinnedAt`을 포함하고 제거된 프로젝트를 제외한다. |
 | POST /cli/runs | 명령 ID, 모드, 요청, 모델과 선택적 작업 방식 | 인증한 CLI가 일반 대화와 같은 절차로 시작한다 |
-| POST /runs/:commandId/cancel | `{sessionId,cancelCommandId}` | 시작 전 취소는 세션 범위의 영구 명령으로 저장하고 시작을 중단한다. 아직 실행이 없는 경우 파일 준비를 기다리지 않고 취소를 확인한다. 원래 시작 명령을 확인한다. 이미 시작됐으면 기존 Coordinator cancel 경로를 사용하며 `{start,cancellation}` receipt를 돌려줘 UI가 확정된 실행을 놓치지 않게 한다 |
+| POST /runs/:commandId/cancel | `{sessionId,cancelCommandId}` | 시작 전 취소는 세션 범위의 영구 명령으로 저장하고 시작을 중단한다. 아직 실행이 없는 경우 파일 준비를 기다리지 않고 취소를 확인한다. 원래 시작 명령을 확인한다. 이미 시작됐으면 기존 Coordinator에서 그 요청의 현재 회차나 후속 검토·승인·보완을 중지하며 `{start,cancellation}` receipt를 돌려줘 UI가 확정된 실행을 놓치지 않게 한다 |
 | GET·PUT·PATCH·DELETE /projects/:id/workspace | PUT `{path}`, PATCH `{verifyCommands?}` | 작업 폴더 연결·검증 명령. Corral 데이터 안 폴더는 `CAPABILITY_DENIED`. 준비 명령의 필드는 [준비 명령](features/paddock-setup.md#계약) |
 | GET …/git/commits | head?, offset=0, limit=25 | 프로젝트 workspace 또는 세션 worktree에서 `{head,commits:[{sha,subject,committedAt}],nextOffset,truncated}`. 최대 100개, 한 페이지 최대 100개. unborn HEAD는 빈 목록이다. |
 | GET …/git/comparison | commit 또는 baseRef 중 하나, ignoreWhitespace=0/1, offset=0, limit=50, path?, from?, to? | 같은 범위에서 고른 커밋 또는 기준 브랜치를 비교한다. `{kind:"files",from,to,files:[{path,status,additions,deletions,binary}],nextOffset}` 또는 한 경로의 `{kind:"patch",from,to,path,patch,truncated,binary}`. 목록 한 페이지 최대 100개, 전체 메타데이터 16 MiB, 파일 패치 256 KiB다. 다음 페이지와 파일 조회에는 첫 응답의 from·to를 함께 보낸다. 바뀌면 409 REVISION_CONFLICT. |

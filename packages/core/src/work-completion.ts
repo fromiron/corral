@@ -119,6 +119,7 @@ export interface CompletionDeps {
 
 export class WorkCompletion {
   private readonly deps: CompletionDeps;
+  private readonly validating = new Map<string, number>();
   private readonly pending = new Map<string, () => void>();
   constructor(deps: CompletionDeps) {
     this.deps = deps;
@@ -272,11 +273,34 @@ export class WorkCompletion {
     this.advance(next);
   }
 
+  private async guard<T>(work: WorkRequest, commit: () => T) {
+    if (!this.deps.guardWorkTarget) return { status: 'current' as const, value: commit() };
+    const { requestId } = work;
+    this.validating.set(requestId, (this.validating.get(requestId) ?? 0) + 1);
+    try {
+      return await this.deps.guardWorkTarget(work, commit);
+    } finally {
+      const count = this.validating.get(requestId);
+      if (count === 1) {
+        this.validating.delete(requestId);
+        const now = this.deps.store.getWorkRequest(requestId);
+        if (now?.currentRunId === work.currentRunId) {
+          if (now.phase === 'stopping') {
+            const stopped = { ...now, revision: now.revision + 1, phase: 'cancelled' as const };
+            this.deps.persist(() => {
+              this.closeGoal(now, 'stopped', 'user');
+              this.deps.store.putWorkRequest(stopped);
+            });
+            this.advance(stopped);
+          } else if (now.phase === 'revising' && now.revision !== work.revision) this.advance(now);
+        }
+      } else if (count) this.validating.set(requestId, count - 1);
+    }
+  }
+
   private async revise(work: WorkRequest) {
     const commit = () => (this.current(work) ? this.deps.revise(work) : null);
-    const result = this.deps.guardWorkTarget
-      ? await this.deps.guardWorkTarget(work, commit)
-      : { status: 'current' as const, value: commit() };
+    const result = await this.guard(work, commit);
     const reason = result.status === 'current' ? result.value : result.status;
     if (reason) this.unavailable(work, reason);
   }
@@ -394,6 +418,7 @@ export class WorkCompletion {
   close() {
     for (const cancel of this.pending.values()) cancel();
     this.pending.clear();
+    this.validating.clear();
   }
 
   recover() {
@@ -406,7 +431,7 @@ export class WorkCompletion {
   }
 
   advance(work: WorkRequest) {
-    if (work.paused) return;
+    if (work.paused || this.validating.has(work.requestId)) return;
     const cancel = this.pending.get(work.requestId);
     if (cancel) {
       if (work.phase === 'stopping') cancel();
@@ -419,11 +444,13 @@ export class WorkCompletion {
     else if (TERMINAL_WORK_PHASES.has(work.phase)) this.deps.onWorkEnded?.(work);
   }
 
-  async control(command: WorkCommand): Promise<Receipt> {
+  async control(command: WorkCommand, startRunId?: string): Promise<Receipt> {
     const { store } = this.deps;
     const { requestId, runId, commandId, action } = command;
     const scope = `work:${requestId}`;
-    const payloadHash = sha256Hex(canonicalJson(command));
+    const payloadHash = sha256Hex(
+      canonicalJson(startRunId ? { requestId, runId, commandId, action, startRunId } : command),
+    );
     const receipt = (error?: CommandError): Receipt => ({
       commandId,
       runId,
@@ -480,7 +507,8 @@ export class WorkCompletion {
         return receipt(stale);
       next.approval = { ...work.approval, decision: command.action, commandId };
     } else if (action === 'stop') {
-      next.phase = this.pending.has(requestId) ? 'stopping' : 'cancelled';
+      next.phase =
+        this.pending.has(requestId) || this.validating.has(requestId) ? 'stopping' : 'cancelled';
       delete next.resumePhase;
       next.paused = false;
       next.reason = 'user';
@@ -517,10 +545,9 @@ export class WorkCompletion {
     };
     const commit = () =>
       write(next, next.phase === 'stopping' ? { ...receipt(), status: 'accepted' } : receipt());
-    const guard = this.deps.guardWorkTarget;
     const outcome =
-      guard && ('attemptId' in command || next.phase === 'completed')
-        ? await guard(work, commit)
+      'attemptId' in command || next.phase === 'completed'
+        ? await this.guard(work, commit)
         : { status: 'current' as const, value: commit() };
     const result =
       outcome.status === 'current'

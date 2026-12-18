@@ -229,6 +229,10 @@ it('adopts secretary minutes over HTTP, starts one pinned handoff, and explicitl
       },
       { timeout: 10_000 },
     );
+    expect(server.coordinator.getConversationTurn(handoff.runId!)?.answer).toEqual(
+      'The report is ready.',
+    );
+    const released = vi.spyOn(server.coordinator, 'getArtifactText').mockReturnValue(null);
     expect(
       (
         await call('POST', `${path}/handoffs/handoff_1/rediscuss`, {
@@ -237,8 +241,10 @@ it('adopts secretary minutes over HTTP, starts one pinned handoff, and explicitl
         })
       ).status,
     ).toBe(200);
+    released.mockRestore();
     const discussed = (await (await call('GET', path)).json()) as MeetingView;
     expect(discussed.rounds.at(-1)?.message).toContain('The report is ready.');
+    expect(discussed.rounds.at(-1)?.message).toContain('Rounds: 1');
   } finally {
     await server.close();
     rmSync(directory, { recursive: true, force: true });

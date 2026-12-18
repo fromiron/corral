@@ -12,6 +12,7 @@ import {
   type MeetingRoundRequest,
   type Receipt,
   TERMINAL_WORK_PHASES,
+  type WorkRequest,
 } from '@corral/contracts';
 import {
   activeMeetingDecision,
@@ -39,6 +40,43 @@ export interface MeetingHandoffStart {
   execution: MeetingHandoffRequest['execution'];
 }
 type StartResult = { runId: string | null; receipt: Receipt; requestId?: string };
+type ResultConditions = Pick<
+  WorkRequest,
+  'round' | 'reason' | 'checks' | 'judgements' | 'reviews' | 'approval' | 'playbook'
+>;
+function conditionSummary(runId: string, work: ResultConditions) {
+  const checks = work.checks?.filter((check) => check.runId === runId) ?? [];
+  const names = new Set([
+    ...(work.playbook?.content.checkIds ?? []),
+    ...checks.map((check) => check.commandId),
+  ]);
+  const review = work.reviews?.findLast((item) => item.target.runId === runId);
+  const goal = work.judgements?.findLast((item) => item.runId === runId);
+  return [
+    'Rounds: ' + work.round,
+    ...[...names].map((id) => {
+      const check = checks.findLast((c) => c.commandId === id);
+      return (
+        'Required check ' +
+        id +
+        ': ' +
+        (check?.verdict ?? 'not run') +
+        (check?.reason ? ' (' + check.reason + ')' : '')
+      );
+    }),
+    ...(review || work.playbook?.content.independentReview
+      ? [
+          'Independent review: ' +
+            (review?.submission?.verdict ?? review?.reason ?? review?.status ?? 'not run'),
+        ]
+      : []),
+    ...(goal ? ['Goal: ' + goal.verdict] : []),
+    ...(work.approval || work.playbook?.content.userApproval
+      ? ['Adoption: ' + (work.approval?.decision ?? 'not decided')]
+      : []),
+    ...(work.reason ? ['Reason: ' + work.reason] : []),
+  ].join('\n');
+}
 export interface MeetingHandoffDeps {
   registeredScenarioIds?(projectId: string): string[];
   clock: Clock;
@@ -46,9 +84,12 @@ export interface MeetingHandoffDeps {
   previous(commandId: string): StartResult | null;
   activeRun(sessionId: string): boolean;
   cancelStart(commandId: string, sessionId: string): Promise<void>;
-  runResult(
-    runId: string,
-  ): (NonNullable<MeetingHandoffReceipt['result']> & { text: string | null }) | null;
+  runResult(runId: string):
+    | (NonNullable<MeetingHandoffReceipt['result']> & {
+        text: string | null;
+        conditions: ResultConditions;
+      })
+    | null;
   discuss(sessionId: string, request: MeetingRoundRequest): Promise<MeetingResult>;
 }
 type Stored = {
@@ -485,6 +526,13 @@ export class MeetingHandoffService {
     if (!stored) throw new MeetingHandoffError('The handoff does not exist.', 404);
     stored = this.reconcile(stored);
     const state = stored.receipt.state;
+    const current = stored.receipt.runId && this.deps.runResult(stored.receipt.runId);
+    if (
+      state === 'refused' ||
+      (current && TERMINAL_WORK_PHASES.has(current.phase)) ||
+      (!stored.cancelRequested && state === 'cancelled')
+    )
+      return this.view(stored);
     stored.cancelRequested = true;
     stored.receipt.state = 'uncertain';
     stored.receipt.detail = 'Cancellation was requested; the runtime has not confirmed it yet.';
@@ -499,11 +547,26 @@ export class MeetingHandoffService {
       );
     }
     stored = this.stored(sourceSessionId, commandId) ?? stored;
-    stored.receipt.state = 'cancelled';
-    stored.receipt.detail = 'The person cancelled this handoff.';
-    this.save(stored);
-    this.updateEntry(stored);
+    const known = this.deps.previous(stored.start.commandId);
+    if (known && known.runId !== stored.receipt.runId) this.settle(stored, known);
+    this.confirmCancellation(stored);
     return this.view(stored);
+  }
+
+  private confirmCancellation(stored: Stored) {
+    const { runId } = stored.receipt;
+    const result = runId ? this.deps.runResult(runId) : null;
+    if (runId && (!result || !TERMINAL_WORK_PHASES.has(result.phase))) return;
+    const cancelled = !runId || result?.phase === 'cancelled';
+    if (runId) delete stored.cancelRequested;
+    stored.receipt.state = cancelled ? 'cancelled' : 'started';
+    stored.receipt.detail = cancelled ? 'The person cancelled this handoff.' : null;
+    this.db
+      .transaction(() => {
+        this.save(stored);
+        this.updateEntry(stored);
+      })
+      .immediate();
   }
 
   async rediscuss(
@@ -515,7 +578,7 @@ export class MeetingHandoffService {
     const result = receipt?.runId ? this.deps.runResult(receipt.runId) : null;
     if (!receipt?.runId || !result || !TERMINAL_WORK_PHASES.has(result.phase))
       throw new MeetingHandoffError('Wait for a terminal work result before discussing it.', 409);
-    const text = `Discuss this work result.\nDecision: ${receipt.decisionVersionId}\nSession: ${receipt.targetSessionId}\nRun: ${result.runId}\nStatus: ${result.status}\nRequest: ${result.phase}\nArtifact: ${result.artifactVersionId ?? '(none)'}\n\n${result.text ?? '(No final artifact was produced.)'}`;
+    const text = `Discuss this work result.\nDecision: ${receipt.decisionVersionId}\nSession: ${receipt.targetSessionId}\nRun: ${result.runId}\nStatus: ${result.status}\nRequest: ${result.phase}\n${conditionSummary(result.runId, result.conditions)}\nArtifact: ${result.artifactVersionId ?? '(none)'}\n\n${result.text ?? '(No final artifact was produced.)'}`;
     if (text.length > 20_000)
       throw new MeetingHandoffError('This result is too long for a meeting message.');
     return this.deps.discuss(sourceSessionId, { kind: 'message', ...request, text });
@@ -541,8 +604,10 @@ export class MeetingHandoffService {
   private reconcile(stored: Stored): Stored {
     if (['starting', 'uncertain', 'cancelled'].includes(stored.receipt.state)) {
       const known = this.deps.previous(stored.start.commandId);
-      if (known) this.settle(stored, known);
+      if (known && (!stored.cancelRequested || known.runId !== stored.receipt.runId))
+        this.settle(stored, known);
     }
+    if (stored.cancelRequested && stored.receipt.runId) this.confirmCancellation(stored);
     return stored;
   }
 
@@ -562,8 +627,9 @@ export class MeetingHandoffService {
                   : 'refused';
           stored.receipt.detail = result.receipt.error?.message ?? null;
         }
+        if (stored.cancelRequested && result.runId) stored.receipt.state = 'uncertain';
         this.save(stored);
-        this.updateEntry(stored);
+        if (!stored.cancelRequested) this.updateEntry(stored);
       })
       .immediate();
   }

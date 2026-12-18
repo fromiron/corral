@@ -2506,19 +2506,16 @@ export class Coordinator {
         code: 'REVISION_CONFLICT',
         message: 'Only the coordinator can continue an existing request.',
       });
-    if (
-      request.sessionId &&
-      !aside &&
-      !request.meeting &&
-      request.input.taskScope !== 'review_only'
-    ) {
+    if (request.sessionId && !aside && !request.meeting) {
       const holder = this.store
         .pendingWorkRequests(request.sessionId)
         .find(
           (work) =>
             work.currentRunId !== continuation?.work.sourceRunId &&
             work.requestId !== revisionOf?.work.requestId &&
-            work.input.taskScope !== 'review_only' &&
+            (work.phase !== 'working' ||
+              (request.input.taskScope !== 'review_only' &&
+                work.input.taskScope !== 'review_only')) &&
             !this.store.getRun(work.currentRunId)?.snapshot.aside,
         );
       if (holder)
@@ -5457,8 +5454,44 @@ export class Coordinator {
   controlWork(command: WorkCommand) {
     return this.completion.control(command);
   }
+  async cancelStartedRequest(
+    firstRunId: string,
+    sessionId: string,
+    commandId: string,
+  ): Promise<Receipt | null> {
+    const first = this.store.getRun(firstRunId);
+    if (!first || first.sessionId !== sessionId) return null;
+    const work = this.getWorkRequest(first.snapshot.requestId);
+    if (!work || work.sessionId !== sessionId || !work.runIds.includes(firstRunId)) return null;
+    const { requestId, currentRunId: runId, revision } = work;
+    const run = this.store.getRun(runId);
+    if (!run || run.sessionId !== sessionId || run.snapshot.requestId !== requestId) return null;
+    if (
+      !TERMINAL_RUN_STATUSES.has(run.projection.status) ||
+      this.store.getCommand(runId, commandId)
+    ) {
+      return this.submit({
+        schemaVersion: '0.1',
+        commandId,
+        runId,
+        type: 'cancel',
+        payload: { scope: { kind: 'run' }, reason: 'User cancelled the request' },
+      });
+    }
+    if (
+      (TERMINAL_WORK_PHASES.has(work.phase) || work.phase === 'stopping') &&
+      !this.store.getCommand(`work:${requestId}`, commandId)
+    )
+      return null;
+    return this.completion.control(
+      { action: 'stop', requestId, runId, commandId, revision },
+      firstRunId,
+    );
+  }
   hasPendingWork(sessionId: string) {
-    return this.store.pendingWorkRequests(sessionId).length > 0;
+    return this.store
+      .pendingWorkRequests(sessionId)
+      .some((work) => !this.store.getRun(work.currentRunId)?.snapshot.aside);
   }
   getWorkRequest(requestId: string): WorkRequest | null {
     return this.store.getWorkRequest(requestId);
@@ -8891,7 +8924,7 @@ export class Coordinator {
         descriptor,
         lease ? 'owned_worktree' : undefined,
       );
-      if (advisor && decision.action === 'ask')
+      if (decision.action === 'ask' && (advisor || (readOnly && decision.namedAsk)))
         return { ...decision, action: 'deny' as const, blockedReason: 'mode_restricted' as const };
       return { ...decision, blockedReason: 'policy_denied' as const };
     };

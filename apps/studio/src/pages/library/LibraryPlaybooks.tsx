@@ -1,5 +1,5 @@
 import type { PlaybookFile, PlaybookPreference } from '@corral/contracts';
-import { Button, Input } from '@corral/react/components';
+import { Button, fontWeights, Input } from '@corral/react/components';
 import { useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -147,7 +147,12 @@ export function LibraryPlaybooks({
             <li key={key} className="min-w-0 py-4">
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                 <div className="min-w-48 flex-1">
-                  <h3 className="m-0 break-words text-body font-semibold">{title(book)}</h3>
+                  <h3
+                    className="m-0 break-words text-body"
+                    style={{ fontVariationSettings: fontWeights.semibold }}
+                  >
+                    {title(book)}
+                  </h3>
                   {file ? <BookOrigin file={file} /> : null}
                   <p className="mb-0 mt-1 line-clamp-3 break-words text-body text-muted-foreground">
                     {summary(book)}

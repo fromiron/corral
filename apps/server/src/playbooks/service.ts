@@ -128,11 +128,44 @@ export class Playbooks {
       .run(key, id, version.revision, version.fileHash, book.hash, JSON.stringify(book));
     return { version, snapshot: book };
   }
-  private approved(key: string, id: string, fileHash: string) {
-    return !!this.db
-      .prepare(`SELECT 1 FROM playbook_trust t JOIN playbook_versions v USING (scope_key,id,revision)
-     WHERE t.scope_key=? AND t.id=? AND v.file_hash=? AND t.revision=(SELECT MAX(revision) FROM playbook_versions WHERE scope_key=t.scope_key AND id=t.id)`)
-      .get(key, id, fileHash);
+  private inspect(dir: Directory) {
+    const result = inspectPlaybooks(dir.root, dir.directory, dir.target.scope);
+    if (dir.target.scope === 'repository') {
+      const rows = this.db
+        .prepare<[string], { id: string; file_hash: string }>(
+          'SELECT id,file_hash FROM playbook_trust WHERE scope_key=? AND file_hash IS NOT NULL',
+        )
+        .all(dir.target.key);
+      for (const row of rows) {
+        if (result.documents.get(row.id)?.fileHash !== row.file_hash) {
+          this.db
+            .prepare(
+              'UPDATE playbook_trust SET trusted=0, file_hash=NULL, decision_revision=decision_revision+1 WHERE scope_key=? AND id=? AND file_hash=?',
+            )
+            .run(dir.target.key, row.id, row.file_hash);
+        }
+      }
+    }
+    return result;
+  }
+  private decision(dir: Directory, doc: PlaybookDocument) {
+    if (dir.target.scope !== 'repository') return { trusted: true, decisionRevision: 0 };
+    const key = dir.target.key;
+    const id = doc.content.id;
+    const row = this.db
+      .prepare<
+        [string, string],
+        { file_hash: string | null; trusted: number; decision_revision: number }
+      >('SELECT file_hash,trusted,decision_revision FROM playbook_trust WHERE scope_key=? AND id=?')
+      .get(key, id);
+    if (row?.file_hash === doc.fileHash)
+      return { trusted: !!row.trusted, decisionRevision: row.decision_revision };
+    const decisionRevision = (row?.decision_revision ?? 0) + (row?.file_hash ? 1 : 0);
+    this.db
+      .prepare(`INSERT INTO playbook_trust(scope_key,id,file_hash,decision_revision,trusted) VALUES(?,?,?,?,0)
+      ON CONFLICT(scope_key,id) DO UPDATE SET file_hash=excluded.file_hash,decision_revision=excluded.decision_revision,trusted=0`)
+      .run(key, id, doc.fileHash, decisionRevision);
+    return { trusted: false, decisionRevision };
   }
   private file(
     dir: Directory,
@@ -150,7 +183,7 @@ export class Playbooks {
       target: dir.target,
       path: doc.path,
       ...(repository ? { text: doc.text } : {}),
-      trusted: !repository || this.approved(dir.target.key, doc.content.id, doc.fileHash),
+      ...this.decision(dir, doc),
       missing: {
         checkIds: checkIds.filter((id) => !checks?.some((check) => check.id === id)),
         skills: skills.filter(
@@ -173,7 +206,7 @@ export class Playbooks {
     };
     for (const dir of this.directories(projectId, sessionId)) {
       if (dir.writable) catalog.locations.push(dir.target);
-      const { documents, issues } = inspectPlaybooks(dir.root, dir.directory, dir.target.scope);
+      const { documents, issues } = this.inspect(dir);
       catalog.issues.push(...issues);
       for (const item of documents.values())
         catalog.files.push(this.file(dir, item, projectId, sessionId));
@@ -184,7 +217,7 @@ export class Playbooks {
   versions(projectId: string, scope: PlaybookLocation['scope'], id: string, sessionId?: string) {
     const dir = this.directories(projectId, sessionId).find((d) => d.target.scope === scope);
     if (!dir) throw missing('No such source');
-    const { documents } = inspectPlaybooks(dir.root, dir.directory, scope);
+    const { documents } = this.inspect(dir);
     const doc = documents.get(id);
     if (doc) this.index(dir, doc);
     return this.db
@@ -212,9 +245,9 @@ export class Playbooks {
       (d) => d.target.scope === scope && d.source === source,
     );
     if (!dir) return null;
-    const doc = inspectPlaybooks(dir.root, dir.directory, dir.target.scope).documents.get(id);
+    const doc = this.inspect(dir).documents.get(id);
     if (scope === 'repository') {
-      if (!doc || !this.approved(dir.target.key, id, doc.fileHash))
+      if (!doc || !this.decision(dir, doc).trusted)
         return {
           error: {
             code: 'REPOSITORY_TRUST_REQUIRED' as const,
@@ -245,7 +278,7 @@ export class Playbooks {
     if (write && !dir.writable)
       throw new FeatureError(409, 'WORKTREE_REQUIRED', 'Share in a writable working copy');
     const path = `${dir.directory}/${id}.md`;
-    const { documents, issues } = inspectPlaybooks(dir.root, dir.directory, target.scope);
+    const { documents, issues } = this.inspect(dir);
     if (issues.some((issue) => issue.path === path || issue.path === dir.directory))
       throw conflict();
     const base = documents.get(id);
@@ -299,8 +332,12 @@ export class Playbooks {
     };
   }
 
-  private command<T>(projectId: string, input: SavePlaybook | TrustPlaybook, apply: () => T): T {
-    return this.db
+  private command<T>(
+    projectId: string,
+    input: SavePlaybook | TrustPlaybook,
+    apply: (target: ReturnType<Playbooks['target']>) => T,
+  ): T {
+    const result = this.db
       .transaction(() => {
         const fingerprint = hashValue(input);
         const first = this.db
@@ -313,18 +350,26 @@ export class Playbooks {
             throw conflict('The same command ID was already used');
           return JSON.parse(first.result_json) as T;
         }
-        const value = apply();
+        let target: ReturnType<Playbooks['target']>;
+        try {
+          target = this.target(projectId, input, 'content' in input);
+        } catch (error) {
+          if (error instanceof FeatureError) return error;
+          throw error;
+        }
+        const value = apply(target);
         this.db
           .prepare('INSERT INTO playbook_receipts VALUES(?,?,?,?)')
           .run(projectId, input.commandId, fingerprint, JSON.stringify(value));
         return value;
       })
       .immediate();
+    if (result instanceof FeatureError) throw result;
+    return result;
   }
 
   save(projectId: string, input: SavePlaybook) {
-    return this.command(projectId, input, () => {
-      const { dir, base, path } = this.target(projectId, input, true);
+    return this.command(projectId, input, ({ dir, base, path }) => {
       const { content, sessionId } = input;
       if (base && hashValue(base.content) === hashValue(content))
         throw conflict('These changes are already present');
@@ -339,15 +384,14 @@ export class Playbooks {
   }
 
   trust(projectId: string, input: TrustPlaybook) {
-    return this.command(projectId, input, () => {
-      const { dir, base } = this.target(projectId, input, false);
+    return this.command(projectId, input, ({ dir, base }) => {
       if (!base) throw conflict();
       const { key } = dir.target;
-      this.db.prepare('DELETE FROM playbook_trust WHERE scope_key=? AND id=?').run(key, input.id);
-      if (input.trusted)
-        this.db
-          .prepare('INSERT INTO playbook_trust VALUES(?,?,?)')
-          .run(key, input.id, input.expected.revision);
+      const update = this.db
+        .prepare(`UPDATE playbook_trust SET trusted=?,decision_revision=decision_revision+1
+       WHERE scope_key=? AND id=? AND file_hash=? AND decision_revision=?`)
+        .run(Number(input.trusted), key, input.id, base.fileHash, input.decisionRevision);
+      if (update.changes !== 1) throw conflict();
       return { recorded: true as const };
     });
   }

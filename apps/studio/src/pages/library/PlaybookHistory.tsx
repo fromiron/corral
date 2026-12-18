@@ -1,6 +1,6 @@
 import type { PlaybookFile, PlaybookSnapshot } from '@corral/contracts';
 import { playbookRef, type RunStatsRun } from '@corral/core';
-import { Button, Select } from '@corral/react/components';
+import { Button, fontWeights, Select } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
@@ -114,14 +114,14 @@ function HistoryEntry({ run }: { run: RunStatsRun }) {
   ];
   const label = (
     <>
-      <span className="font-medium">
+      <span style={{ fontVariationSettings: fontWeights.semibold }}>
         {format.dateTime(new Date(run.startedAt), { dateStyle: 'medium', timeStyle: 'short' })}
       </span>{' '}
       · {facts.join(' · ')}
     </>
   );
   const className =
-    'block break-words rounded-md py-1 text-foreground hover:underline focus-visible:underline';
+    'block break-words rounded-lg py-1 text-foreground hover:underline focus-visible:underline';
   return run.sessionId ? (
     <Link
       className={className}

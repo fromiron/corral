@@ -31,9 +31,15 @@ function projection(status: RunProjection['status'], executions: [string, string
   p.status = status;
   p.executionOrder = executions.map(([id]) => id);
   p.executions = Object.fromEntries(
-    executions.map(([executionId, nodeId, state]) => [
+    executions.map(([executionId, name, state]) => [
       executionId,
-      { executionId, nodeId, status: state, modelCallIds: [] },
+      {
+        executionId,
+        name,
+        purpose: executionId === 'lead' ? 'main' : 'inspect',
+        status: state,
+        modelCallIds: [],
+      },
     ]),
   ) as unknown as RunProjection['executions'];
   return p;
@@ -243,7 +249,7 @@ describe('buildTurnProcess', () => {
         ['child', 'helper', 'active'],
       ]),
       {} as never,
-      (id) => (id === 'helper' ? 'Helper' : id),
+      (purpose, name) => (name === 'helper' ? 'Helper' : purpose),
     );
     expect(team.rows).toMatchObject([
       { kind: 'agent', id: 'child', label: 'Helper', status: 'active', active: true },

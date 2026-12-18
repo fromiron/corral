@@ -19,6 +19,7 @@ import {
   DialogHeader,
   DialogPanel,
   DialogTitle,
+  fontWeights,
   Input,
   Select,
   Textarea,
@@ -788,7 +789,7 @@ function PreviewChanges({
         <dl className="m-0 grid min-w-0 gap-2">
           {rows.map((key) => (
             <div key={key}>
-              <dt className="font-medium">{t(key)}</dt>
+              <dt style={{ fontVariationSettings: fontWeights.semibold }}>{t(key)}</dt>
               {prior && changed.length ? (
                 <dd className="m-0 whitespace-pre-wrap break-words text-muted-foreground line-through">
                   {prior[key]}

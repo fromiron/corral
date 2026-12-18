@@ -1630,12 +1630,7 @@ function SessionComposer({
                   ['reviewer', 'checkIds', 'parallelInvestigation', 'playbook', 'skills'].includes(
                     refusal.field,
                   ) ? (
-                    <Button
-                      variant="tertiary"
-                      size="compact"
-                      disabled={busy}
-                      onClick={playbook.edit}
-                    >
+                    <Button variant="tertiary" disabled={busy} onClick={playbook.edit}>
                       {tBooks('editSelection')}
                     </Button>
                   ) : null}

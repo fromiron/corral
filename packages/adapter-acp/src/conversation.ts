@@ -1059,12 +1059,13 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
           rawUsage,
         } = parseTurnUsage('result' in outcome ? outcome.result.usage : undefined);
         if ('result' in outcome) host.reportExternalTurn?.(counts);
-        const v2Stop = v2 && 'result' in outcome ? outcome.result.stopReason : undefined;
-        if (v2Stop === 'cancelled' && !cut) state.cancelled = true;
+        const stop = 'result' in outcome ? outcome.result.stopReason : undefined;
+        if (stop === 'cancelled' && !cut) state.cancelled = true;
+        const incomplete = 'result' in outcome && !cut && !state.cancelled && stop !== 'end_turn';
         const lost =
           active.permissionDenied ||
           timedOut ||
-          v2Stop === 'error' ||
+          incomplete ||
           ('error' in outcome && !(cut && (state.cancelled || state.interrupted)));
         const progressText = v2?.progressText();
         await host.observe({
@@ -1090,7 +1091,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
           };
         if ('error' in outcome) {
           if (lost) throw outcome.error;
-        } else if (v2Stop === 'error') {
+        } else if (incomplete) {
           throw new Error('ACP foreground work failed');
         } else if (!cut && !state.cancelled) finalTextModelCallId = permit.modelCallId;
       }

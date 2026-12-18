@@ -2,11 +2,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BUILTIN_PLAYBOOKS, type MeetingView } from '@corral/contracts';
-import { ScriptedAgentAdapter } from '@corral/testkit';
+import { Gate, ScriptedAgentAdapter } from '@corral/testkit';
 import { expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
 
-it.each([true, false])(
+it.each([true, false, 'running'] as const)(
   'protects the original handoff request and cancels the active result (approval %s)',
   async (approval) => {
     const root = mkdtempSync(join(tmpdir(), 'corral-handoff-boundary-'));
@@ -22,6 +22,8 @@ it.each([true, false])(
       actions: ['Write'],
       rejectedAlternatives: [],
     };
+    const wait = new Gate();
+    let hold = false;
     const server = await startCorralServer({
       workspace: root,
       worktreeRoot: join(root, 'copies'),
@@ -29,6 +31,9 @@ it.each([true, false])(
       bootstrapToken: token,
       agents: new ScriptedAgentAdapter({
         turns: 1,
+        beforeReply: async () => {
+          if (hold) await wait.wait();
+        },
         collaborate: false,
         appendNotes: false,
         reply: () =>
@@ -121,7 +126,7 @@ it.each([true, false])(
           action: 'draft',
           execution: {
             choice: { modelProfile: 'model-a' },
-            ...(approval
+            ...(approval === true
               ? {
                   playbook: {
                     kind: 'draft',
@@ -204,6 +209,7 @@ it.each([true, false])(
       expect(server.coordinator.listRuns()).toHaveLength(before);
       const receipt = await (await call('GET', `${path}/handoffs/handoff`)).json();
       expect(receipt.handoff).toMatchObject({ state: 'drafted', runId: null });
+      hold = approval === 'running';
       const started = await (
         await call('POST', `${path}/handoffs/handoff/start`, {
           commandId: 'launch',
@@ -211,6 +217,52 @@ it.each([true, false])(
         })
       ).json();
       expect(started.handoff.state).toBe('started');
+      if (approval === 'running') {
+        const c = server.coordinator;
+        const runId = started.handoff.runId;
+        await vi.waitFor(() => expect(c.getSnapshot(runId).projection.status).toBe('running'));
+        const submit = c.submit.bind(c);
+        let changed = false;
+        const spy = vi.spyOn(c, 'submit').mockImplementation((command) => {
+          if (!changed && command.type === 'cancel' && command.runId === runId) {
+            changed = true;
+            submit({
+              type: 'patch',
+              commandId: 'patch_before_stop',
+              schemaVersion: '0.1',
+              expectedControlRevision: 0,
+              runId,
+              payload: {
+                kind: 'execution_future',
+                purpose: 'main',
+                prompt: 'Updated instructions',
+              },
+            });
+          }
+          return submit(command);
+        });
+        const stop = () => call('POST', `${path}/handoffs/handoff/cancel`, {});
+        const first = await stop();
+        spy.mockRestore();
+        expect(changed).toBe(true);
+        expect(first.status).toBe(503);
+        const pending = await (await call('GET', `${path}/handoffs/handoff`)).json();
+        expect(pending.handoff.state).toBe('uncertain');
+        const again = await stop();
+        expect(again.status).toBe(200);
+        const after = (await again.json()).handoff;
+        if (after.result.phase !== 'cancelled') expect(after.state).toBe('uncertain');
+        wait.open();
+        await vi.waitFor(async () => {
+          const current = await (await call('GET', `${path}/handoffs/handoff`)).json();
+          expect(current.handoff).toMatchObject({
+            state: 'cancelled',
+            runId,
+            result: { phase: 'cancelled' },
+          });
+        });
+        return;
+      }
       await vi.waitFor(() =>
         expect(server.coordinator.getSnapshot(started.handoff.runId).projection.status).toBe(
           'succeeded',
@@ -245,10 +297,16 @@ it.each([true, false])(
           'cancelled',
         );
       expect((await stopped.json()).handoff).toMatchObject({
-        state: 'cancelled',
+        state: approval ? 'cancelled' : 'started',
+        result: { phase: approval ? 'cancelled' : 'completed' },
         runId: started.handoff.runId,
       });
+      const detail = await (await call('GET', '/sessions/' + target.session.sessionId)).json();
+      expect(
+        detail.entries.find((e: { runId: string }) => e.runId === started.handoff.runId),
+      ).toMatchObject({ state: approval ? 'dismissed' : 'started' });
     } finally {
+      wait.open();
       await server.close();
       rmSync(root, { recursive: true, force: true });
     }

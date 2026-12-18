@@ -17,11 +17,12 @@ import {
   RestCorralRepository,
   WorkspacesApi,
 } from '@corral/client';
-import { builtinPlaybooks, emptyProjection, playbookRef } from '@corral/core';
+import { builtinPlaybooks, emptyProjection, playbookRef, playbookSnapshot } from '@corral/core';
 import { openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
 import { runSnapshot, ScriptedAgentAdapter } from '@corral/testkit';
 import { expect, onTestFinished, test, vi } from 'vitest';
 import { startCorralServer } from '../src/app.ts';
+import { readPlaybook, writePlaybook } from '../src/playbooks/markdown.ts';
 import { FAKE_PROFILES, fakeOpenAI } from '../src/testing.ts';
 
 const content = '---\nname: source-check\ndescription: Read the source.\n---\nKeep citations.';
@@ -593,6 +594,16 @@ test('playbook edits preview only requested changes, reject stale writes and res
   expect(await client.listPlaybooks(other)).toContainEqual(shared.snapshot);
 });
 
+test('unsetting the continuation limit round trips with the same identity, separately from zero', () => {
+  const { maxContinuations: _, ...implicit } = { ...loginMethod, maxContinuations: 0 };
+  const unset = { ...implicit, maxContinuations: undefined };
+  const zero = { ...implicit, maxContinuations: 0 };
+  expect(readPlaybook(writePlaybook(unset))).toEqual(implicit);
+  expect(playbookSnapshot('project', unset)).toEqual(playbookSnapshot('project', implicit));
+  expect(readPlaybook(writePlaybook(zero))).toEqual(zero);
+  expect(playbookSnapshot('project', zero).hash).not.toBe(playbookSnapshot('project', unset).hash);
+});
+
 test('sharing a playbook writes only the selected copy and cannot accept a changed, revoked or different copy', async () => {
   const { session, options, sourceDir, copy, repo, files, api, server } = await harnessFixture();
   const client = new HttpSseTransport(options);
@@ -628,6 +639,7 @@ test('sharing a playbook writes only the selected copy and cannot accept a chang
     id: 'sign-in',
     target,
     expected: first.version,
+    decisionRevision: first.decisionRevision,
     commandId: 'trust',
     trusted: true,
   };
@@ -637,7 +649,12 @@ test('sharing a playbook writes only the selected copy and cannot accept a chang
   const current = (await client.playbookCatalog('default', session)).files[0]!;
   expect(current.snapshot.hash).toEqual(first.snapshot.hash);
   expect(current.version.fileHash).not.toEqual(first.version.fileHash);
-  const decision = { ...trust, expected: current.version, commandId: 'trust_current' };
+  const decision = {
+    ...trust,
+    expected: current.version,
+    decisionRevision: current.decisionRevision,
+    commandId: 'trust_current',
+  };
   await client.trustPlaybook('default', decision);
   expect(await client.prepareRun(run)).toMatchObject({ ready: true });
   expect((await api.sharedConfig('default')).trustedHash).toBeNull();
@@ -658,7 +675,17 @@ test('sharing a playbook writes only the selected copy and cannot accept a chang
       commandId: 'cross_copy',
     }),
   ).rejects.toMatchObject({ status: 409 });
-  await client.trustPlaybook('default', { ...decision, commandId: 'revoke', trusted: false });
+  const refresh = async () =>
+    (await client.playbookCatalog('default', session)).files.find(
+      (f) => f.snapshot.id === decision.id,
+    )!;
+  const approved = await refresh();
+  await client.trustPlaybook('default', {
+    ...decision,
+    decisionRevision: approved.decisionRevision,
+    commandId: 'revoke',
+    trusted: false,
+  });
   await client.trustPlaybook('default', decision);
   expect((await client.prepareRun(run)).ready).toBe(false);
   await expect(
@@ -667,7 +694,18 @@ test('sharing a playbook writes only the selected copy and cannot accept a chang
   expect(
     server.coordinator.listRuns().filter((item) => item.playbook?.scope === 'repository'),
   ).toHaveLength(1);
-  await client.trustPlaybook('default', { ...decision, commandId: 'reapprove' });
+  await expect(
+    client.trustPlaybook('default', { ...decision, commandId: 'late_decision' }),
+  ).rejects.toMatchObject({ status: 409, code: 'REVISION_CONFLICT' });
+  expect((await client.prepareRun(run)).ready).toBe(false);
+  const revoked = await refresh();
+  expect(revoked.version).toEqual(current.version);
+  await client.trustPlaybook('default', {
+    ...decision,
+    decisionRevision: revoked.decisionRevision,
+    commandId: 'reapprove',
+  });
+  expect((await client.prepareRun(run)).ready).toBe(true);
   writeFileSync(file, text + '\nChanged outside Corral.');
   expect((await client.prepareRun(run)).ready).toBe(false);
   await expect(
@@ -679,6 +717,66 @@ test('sharing a playbook writes only the selected copy and cannot accept a chang
   ).rejects.toMatchObject({ status: 409 });
   expect(readFileSync(file, 'utf8')).toContain('Changed outside Corral.');
 });
+
+test.each(['missing', 'invalid', 'different'])(
+  'an observed %s shared playbook cannot silently regain trust on restore',
+  async (change) => {
+    const { session, options, copy } = await harnessFixture();
+    const client = new HttpSseTransport(options);
+    const catalog = () => client.playbookCatalog('default', session);
+    const target = (await catalog()).locations.find((loc) => loc.scope === 'repository')!;
+    const first = await client.savePlaybook('default', {
+      target,
+      sessionId: session,
+      content: loginMethod,
+      expected: null,
+      commandId: 'share',
+    });
+    const file = join(copy, first.path);
+    const text = readFileSync(file, 'utf8');
+    const trust = {
+      target,
+      sessionId: session,
+      id: first.snapshot.id,
+      expected: first.version,
+      decisionRevision: first.decisionRevision,
+      commandId: 'trust',
+      trusted: true,
+    };
+    await client.trustPlaybook('default', trust);
+    const run = {
+      sessionId: session,
+      schemaVersion: '0.1' as const,
+      commandId: 'test_read',
+      brief: 'Check.',
+      choice: { modelProfile: 'model-a' },
+      mode: 'mock' as const,
+      playbook: { kind: 'saved' as const, ref: playbookRef(first.snapshot) },
+    };
+    expect((await client.prepareRun(run)).ready).toBe(true);
+    if (change === 'missing') rmSync(file);
+    else writeFileSync(file, change === 'invalid' ? 'invalid' : text + '\n');
+    if (change === 'invalid') expect((await catalog()).issues).not.toHaveLength(0);
+    else expect((await client.prepareRun(run)).ready).toBe(false);
+    writeFileSync(file, text);
+    expect(await client.prepareRun(run)).toMatchObject({
+      ready: false,
+      problems: [{ code: 'REPOSITORY_TRUST_REQUIRED' }],
+    });
+    const restored = (await catalog()).files[0]!;
+    expect(restored.trusted).toBe(false);
+    await expect(
+      client.trustPlaybook('default', { ...trust, commandId: 'late' }),
+    ).rejects.toMatchObject({ status: 409 });
+    await client.trustPlaybook('default', {
+      ...trust,
+      expected: restored.version,
+      decisionRevision: restored.decisionRevision,
+      commandId: 'new_decision',
+    });
+    expect((await client.prepareRun(run)).ready).toBe(true);
+  },
+);
 
 test('playbook discovery reports individual unsafe paths, duplicate definitions and missing references without hiding siblings', async () => {
   const { session, options, sourceDir, copy } = await harnessFixture();

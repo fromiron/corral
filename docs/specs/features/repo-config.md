@@ -16,9 +16,11 @@ Inspection walks only the shared definition roots above. Private runtime entries
 
 ### Playbook trust
 
+`corral config inspect` lists shared Playbook paths and content hashes separately, without instructions or trust. Invalid files produce a nonzero exit code. Playbook files do not enter the hash used to authorize a registered check.
+
 Check the [file format and allowed references](playbook.md#계약) for each entry. Report errors on the affected file, including a duplicate ID, a mismatch between file name and ID, an invalid reference or a path outside the shared directory. Show the file's source, exact version and proposed change before use.
 
-Discovering, saving or proposing a Playbook grants no authority. **검토한 버전 사용** records a decision for that Playbook alone after the server reads the same file again and checks its SHA-256 against the reviewed bytes. Bind the decision to its source, project, folder binding and, in a working copy, session and copy generation. A changed or revoked version, a replacement binding and another copy all require fresh review. Reject a stale decision without changing the active one. A retry cannot restore revoked authority. This decision never accepts referenced skills, checks, MCP servers or other files. Shared configuration review of those entries cannot accept a Playbook for the user.
+Discovering, saving or proposing a Playbook grants no authority. **검토한 버전 사용** records a decision for that Playbook alone after the server reads the same file again and checks its SHA-256 against the reviewed bytes. Bind the decision to its source, project, folder binding and, in a working copy, session and copy generation. A changed or revoked version, a replacement binding and another copy all require fresh review. Reject a stale decision without changing the active one. File revisions describe content. Each grant or revocation advances a separate decision revision. Observing a changed, missing or invalid file invalidates the decision even if the same bytes later return. A retry cannot restore revoked authority. This decision never accepts referenced skills, checks, MCP servers or other files. Shared configuration review of those entries cannot accept a Playbook for the user.
 
 ### Execution content and scope
 

@@ -63,7 +63,7 @@ function finishedRun(runId: string, mode: 'mock' | 'live'): StoredRun {
   };
 }
 
-async function seededWorkspace() {
+async function seededWorkspace(deleted = false) {
   const workspace = tempDir();
   mkdirSync(join(workspace, '.corral-state'), { recursive: true });
   const db = openDatabase(join(workspace, '.corral-state', 'corral.db'));
@@ -91,6 +91,12 @@ async function seededWorkspace() {
       remainingContinuations: 0,
     });
   }
+  if (deleted) {
+    db.prepare(
+      "INSERT INTO projects(id,name,description,revision,created_at,updated_at,deleted_at) VALUES ('deleted','Removed','',1,'2026-11-07','2026-11-09','2026-11-09')",
+    ).run();
+    db.prepare("UPDATE runs SET project_id='deleted' WHERE id='run_live'").run();
+  }
   db.close();
   return workspace;
 }
@@ -113,6 +119,24 @@ async function signedIn(server: CorralServer) {
 }
 
 describe('run stats API', () => {
+  it('omits deleted projects even for a built-in shared across projects', async () => {
+    const server = await startCorralServer({
+      workspace: await seededWorkspace(true),
+      port: 0,
+      agents: new ScriptedAgentAdapter({ turns: 1 }),
+      bootstrapToken: TOKEN,
+      worktreeRoot: join(tempDir(), 'copies'),
+    });
+    servers.push(server);
+    const transport = new HttpSseTransport({ baseUrl: server.url, fetch: await signedIn(server) });
+    expect(await transport.getRunStats(ref)).toEqual({
+      ref,
+      runs: [],
+      partial: false,
+      totalOutputTokens: null,
+    });
+  });
+
   it('serves the finished live runs of a saved revision without bodies', async () => {
     const server = await startCorralServer({
       workspace: await seededWorkspace(),

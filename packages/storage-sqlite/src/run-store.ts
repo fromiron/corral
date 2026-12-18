@@ -195,6 +195,7 @@ export class SqliteRunStore implements RunStore {
       AND json_extract(record_json,'$.playbook.id')=?
       AND json_extract(record_json,'$.playbook.scope')=?
       AND json_extract(record_json,'$.playbook.source') IS ?
+      AND NOT EXISTS (SELECT 1 FROM runs r JOIN projects p ON p.id=r.project_id WHERE r.id=work_requests.current_run_id AND p.deleted_at IS NOT NULL)
       ORDER BY rowid DESC`)
         .all(ref.hash, ref.id, ref.scope, ref.source ?? null)
         .map((row) => JSON.parse(row.record_json));

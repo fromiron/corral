@@ -285,6 +285,22 @@ describe('acpConversation', () => {
     expect(result.permissions[0]?.request.rawInput).toBeUndefined();
   });
 
+  it.each(['v1', 'v2'] as const)(
+    'does not publish a partial %s turn as the final answer',
+    async (version) => {
+      const { conversation } = open({ caps: version, protocolPreference: version });
+      for (const reason of ['max_tokens', 'max_turn_requests', 'refusal', 'cancelled', 'unknown']) {
+        const result = await ask(conversation, '@say partial\n@stop ' + reason);
+        expect(result.streamed.join('')).not.toBe('');
+        expect(result.settlement.outcome, reason).toBe(
+          reason === 'cancelled' ? 'cancelled' : 'failed',
+        );
+        expect(result.settlement.finalTextModelCallId).toBeUndefined();
+        if (reason !== 'cancelled') expect(result.observed.at(-1)).toMatchObject({ failed: true });
+      }
+    },
+  );
+
   it('fails ACP v2 turns on a foreground error and on disconnect after prompt acknowledgement', async () => {
     const { conversation } = open({ caps: 'v2', protocolPreference: 'v2' });
     const error = await ask(conversation, '@v2-error');

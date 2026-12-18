@@ -342,6 +342,16 @@ it('continues through the ended run that started last, as the screen does', asyn
   );
 });
 
+it('an aside does not block the queue or become context for the next entry', async () => {
+  const h = harness();
+  h.runs.push(
+    { ...run('aside', '2026-01-01T00:00:09Z', 'running'), aside: true },
+    { ...run('ended_aside', '2026-01-01T00:00:08Z'), aside: true },
+  );
+  await h.queue.onRunEnded('run_a');
+  expect(h.starts[0]?.conversation).toEqual({ throughRunId: 'run_b' });
+});
+
 it('chooses the conversation run like the screen, open runs and other sessions aside', () => {
   const runs: QueueRun[] = [
     run('run_late_open', '2026-01-01T00:00:09Z', 'running'),

@@ -1033,11 +1033,7 @@ test('prepares an editable linked revision and leaves the previous result and ex
   expect(corral.errors).toEqual([]);
 });
 
-test('compares two candidates with the selected reviewer and opens the rounds of the revised result', async ({
-  page,
-  corral,
-}) => {
-  test.setTimeout(60_000);
+async function revisedExample(page: Page, corral: Harness) {
   const reviews = reviseFirstResult(corral);
   await corral.open('/');
   await newConversation(page);
@@ -1051,6 +1047,47 @@ test('compares two candidates with the selected reviewer and opens the rounds of
   await page.getByRole('option', { name: 'Up to 1 revision', exact: true }).click();
   await editor.getByRole('button', { name: 'Use once', exact: true }).click();
   await requestBox(page).fill('Give an example.');
+  return reviews;
+}
+
+test('keeps both rounds next to the original message before the next request on reload', async ({
+  page,
+  corral,
+}) => {
+  const reviews = await revisedExample(page, corral);
+  const box = requestBox(page);
+  await box.press('Enter');
+  await expect.poll(reviews).toBe(2);
+  await expect(page.locator('[data-work-phase="completed"]')).toContainText('Matches.');
+  await box.fill('Now show another example.');
+  await box.press('Enter');
+  const host = corral.server.coordinator;
+  await expect.poll(() => host.listRuns().filter((r) => r.status === 'succeeded')).toHaveLength(3);
+  const runs = host.listRuns();
+  const second = runs.find((r) => r.round === 2)!;
+  const first = runs.find((r) => r.requestId === second.requestId && r.round === 1)!;
+  const next = runs.find((r) => r.requestId !== second.requestId)!;
+  const order = async () => {
+    const timeline = page.getByTestId('chat-timeline');
+    const cards = timeline.locator('[data-testid^="run-card-"]');
+    await expect(cards).toHaveCount(3);
+    await expect(timeline.getByText('Give an example.', { exact: true })).toHaveCount(1);
+    expect(
+      await cards.evaluateAll((items) => items.map((item) => item.getAttribute('data-testid'))),
+    ).toEqual([first, second, next].map((r) => 'run-card-' + r.runId));
+  };
+  await order();
+  await page.reload();
+  await order();
+  expect(corral.errors).toEqual([]);
+});
+
+test('compares two candidates with the selected reviewer and opens the rounds of the revised result', async ({
+  page,
+  corral,
+}) => {
+  test.setTimeout(60_000);
+  const reviews = await revisedExample(page, corral);
   const response = page.waitForResponse(
     (r) => r.request().method() === 'POST' && r.url().endsWith('/compare-launch'),
   );

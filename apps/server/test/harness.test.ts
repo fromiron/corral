@@ -15,6 +15,7 @@ import { type Db, openDatabase, SqliteProjectToolStore } from '@corral/storage-s
 import { agentConfig, FakeClock } from '@corral/testkit';
 import { afterEach, describe, expect, it } from 'vitest';
 import { HarnessService } from '../src/harness/service.ts';
+import { SharedConfig } from '../src/repo-config/service.ts';
 
 const roots: string[] = [];
 const databases: Db[] = [];
@@ -610,16 +611,28 @@ describe('resource discovery, trust and resolution (H3)', () => {
     expect(() => service.preview(binding, 'default')).toThrow(/registered/);
   });
   it('pins the project checks a request names, and only registered ones', () => {
-    const { service, db } = setup();
+    const { service, db, source } = setup();
     const tools = new SqliteProjectToolStore(db, new FakeClock());
     const check = (id: string) => ({ id, name: id, argv: ['node', 'check.mjs'], timeoutMs: 1000 });
-    const config = tools.save('default', 0, {
-      checks: [check('one'), check('two')],
-      lspServers: [],
-    });
+    mkdirSync(join(source, '.corral'));
+    writeFileSync(
+      join(source, '.corral', 'checks.json'),
+      JSON.stringify([check('one'), check('two')]),
+    );
+    writeFileSync(join(source, 'check.mjs'), 'process.exitCode=0;');
+    const shared = new SharedConfig(db, tools);
     db.exec(
       "INSERT INTO work_sessions(id,project_id,title,objective,pinned,revision,created_at,updated_at,entries_json) VALUES('s1','default','t','',0,1,'x','x','[]')",
     );
+    db.prepare(
+      "INSERT INTO workspace_bindings(id,project_id,root_path,is_git,verify_json,created_at,updated_at) VALUES('binding','default',?,1,'[]','now','now')",
+    ).run(source);
+    shared.trust('default', source, shared.status('default', source).diskHash!);
+    const config = tools.latest('default')!;
+    expect(() => service.projectChecks('s1', ['two'])).toThrow(/copy/);
+    db.prepare(
+      "INSERT INTO session_worktrees(session_id,binding_id,worktree_path,base_commit,base_tree,created_at,copy_generation) VALUES ('s1','binding',?,'commit','tree','now',1)",
+    ).run(source);
     expect(service.projectChecks('s1', ['two'])).toEqual({
       projectId: 'default',
       revision: 1,
