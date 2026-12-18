@@ -32,11 +32,12 @@
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
     "@corral/server": "workspace:*",
-    "@playwright/test": "1.65.2",
+    "@playwright/test": "1.66.0",
     "@tailwindcss/vite": "4.3.5",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
+    "playwright-core": "1.66.0",
     "tailwindcss": "4.3.5",
     "vite": "8.4.1"
   }

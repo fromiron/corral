@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-14T09:27:50.184Z",
+  "generatedAt": "2026-12-18T10:16:29.952Z",
   "node": "v26.14.0",
   "packageManager": "pnpm@12.26.0",
   "note": "Registry facts for pinned direct dependencies. Compatibility evidence is the CI gate result, not this file.",
@@ -278,7 +278,23 @@
       "peerDependencies": null,
       "scope": "development",
       "usedBy": [
-        "@corral/desktop",
+        "@corral/desktop"
+      ]
+    },
+    {
+      "name": "@playwright/test",
+      "version": "1.66.0",
+      "license": "Apache-2.0",
+      "integrity": "sha512-P+EWb/ZNUIcVi5ohPAEZaNk1udV7Q+aW+AuQ4P2QKKOrU90AGjBL4TV0zZKNTON7KkEX6i7OQJisgwIqfozbAw==",
+      "published": "2026-12-10T19:55:20.615Z",
+      "repository": "git+https://github.com/microsoft/playwright.git",
+      "gitHead": "3c14ce782706e0a5c474a7034e5eafbd4fe0b7a4",
+      "engines": {
+        "node": ">=20"
+      },
+      "peerDependencies": null,
+      "scope": "development",
+      "usedBy": [
         "@corral/studio"
       ]
     },
@@ -988,6 +1004,23 @@
       "usedBy": [
         "@corral/react",
         "@corral/server"
+      ]
+    },
+    {
+      "name": "playwright-core",
+      "version": "1.66.0",
+      "license": "Apache-2.0",
+      "integrity": "sha512-VjAtmvoI0E5oNYeas7l4sVNybr2Q0fW67YLQGdXQgYvG4YV2DivtSDRaKnVuJuRYhqE6lBs/Mbq7B0FELupSjA==",
+      "published": "2026-12-10T19:57:13.051Z",
+      "repository": "git+https://github.com/microsoft/playwright.git",
+      "gitHead": "3c14ce782706e0a5c474a7034e5eafbd4fe0b7a4",
+      "engines": {
+        "node": ">=20"
+      },
+      "peerDependencies": null,
+      "scope": "development",
+      "usedBy": [
+        "@corral/studio"
       ]
     },
     {
