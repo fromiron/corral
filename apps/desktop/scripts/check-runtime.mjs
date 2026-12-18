@@ -231,10 +231,11 @@ const processEntry = resolved('@corral/adapter-pi/processes');
 for (const name of ['windows-job.ps1', 'windows-job.cs'])
   contained(join(dirname(processEntry), name));
 for (const [entry, start, protocol] of [
-  [pi.WORKER_ENTRY, pi.processChannel, pi.LEGACY_PROTOCOL_VERSION],
-  [pi.SDK_WORKER_ENTRY, pi.sdkProcessChannel, pi.PROTOCOL_VERSION],
+  [pi.WORKER_ENTRY, pi.processChannel, pi.CORE_PROTOCOL_VERSION],
+  [pi.SDK_WORKER_ENTRY, pi.sdkProcessChannel, pi.SDK_PROTOCOL_VERSION],
 ]) {
   assert(entry.endsWith('.js'), 'Pi worker must be compiled');
+  assert(Number.isInteger(protocol), 'Pi worker protocol version must be exported');
   contained(entry);
   const channel = start(entry);
   await new Promise((resolve, reject) => {
