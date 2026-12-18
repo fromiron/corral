@@ -1,4 +1,4 @@
-import { requestBox, selectPlaybook } from '../workbench.ts';
+import { newConversation, requestBox, selectPlaybook } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test.describe('conversation smoke', () => {
@@ -6,7 +6,7 @@ test.describe('conversation smoke', () => {
 
   test('a request receives an answer and survives reload', async ({ page, corral }) => {
     await corral.open('/');
-    await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+    await newConversation(page);
     corral.fake?.answerWith('Smoke answer.');
     await requestBox(page).fill('Answer the smoke request.');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -18,7 +18,7 @@ test.describe('conversation smoke', () => {
 
   test('a playbook applies to one request and stays on its record', async ({ page, corral }) => {
     await corral.open('/');
-    await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+    await newConversation(page);
     await selectPlaybook(page, 'Fix a bug');
     await expect(page.getByTestId('playbook-selection')).toContainText('This request');
     corral.fake?.answerWith('Fixed the issue.');

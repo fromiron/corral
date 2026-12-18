@@ -267,15 +267,16 @@ export async function startSession(page: Page, purpose: string) {
   await expect(page).toHaveURL(/\/sessions\/session_/);
 }
 
-/** The mounted request box; hidden views are included for draft-preservation assertions. */
 export async function selectPlaybook(page: Page, name: string) {
-  await page.getByRole('button', { name: 'Attachments', exact: true }).click();
+  const request = page.getByRole('region', { name: 'Request', exact: true });
+  await request.getByRole('button', { name: 'Attachments', exact: true }).click();
   await page.getByRole('menuitem', { name: /Playbooks/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Playbooks' });
-  await dialog.getByRole('button', { name: new RegExp('^' + name) }).click();
+  await dialog.getByRole('button', { name: new RegExp(`^${name}`) }).click();
   await expect(page.getByTestId('playbook-selection')).toContainText(name);
 }
 
+/** The mounted request box; hidden views are included for draft-preservation assertions. */
 export const requestBox = (page: Page) =>
   page.getByRole('combobox', { name: 'Request', exact: true, includeHidden: true });
 
