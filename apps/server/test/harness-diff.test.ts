@@ -44,6 +44,7 @@ test('worktree proposals check actual target at apply and retain past evidence a
     const before = JSON.stringify(record);
     let counter = 0;
     const service = new HarnessProposals({
+      work: () => null,
       folderIdentity: () => 'original',
       db,
       worktree: () => root,
@@ -369,6 +370,7 @@ test('experience candidates block credential/prose check names, reject cross-ses
     };
     let seq = 0;
     const service = new HarnessProposals({
+      work: () => null,
       folderIdentity: () => 'orig_1',
       db,
       worktree: () => null,
@@ -698,6 +700,7 @@ test('experience candidates accept production 32-hex IDs, redact short imperativ
     }
 
     const service = new HarnessProposals({
+      work: () => null,
       folderIdentity: () => 'orig_1',
       db,
       worktree: () => null,

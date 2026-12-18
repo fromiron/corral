@@ -920,15 +920,12 @@ function reviseFirstResult(corral: Harness) {
       const content = context.messages.find((m) => m.role === 'user')?.content;
       const text =
         typeof content === 'string' ? content : content?.find((c) => c.type === 'text')?.text;
-      const { attemptId, artifactVersionId, criteriaVersionId, evidence } = JSON.parse(text!);
+      const { evidence } = JSON.parse(text!);
       const refs = evidence.map((ref: { id: string }) => ref.id);
       const revise = ++reviews === 1;
       return fauxAssistantMessage(
         [
           fauxToolCall('submit_review', {
-            attemptId,
-            artifactVersionId,
-            criteriaVersionId,
             verdict: revise ? 'revise' : 'pass',
             summary: revise ? 'Include the example.' : 'Matches.',
             evidenceRefs: refs,

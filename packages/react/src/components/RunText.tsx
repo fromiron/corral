@@ -92,10 +92,6 @@ export function describeEvent(
       });
     case 'artifact.read':
       return of('versionRead', { node: actor });
-    case 'review.recorded':
-      return of('reviewRecorded', { verdict: str(p.verdict) });
-    case 'review.stale':
-      return of('reviewStale');
     case 'approval.requested':
       return of('approvalRequested', { kind: str(p.kind) });
     case 'approval.resolved':

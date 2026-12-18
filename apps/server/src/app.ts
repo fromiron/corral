@@ -1440,6 +1440,7 @@ async function createCorralServer(
       worktree: (id) => files.copyOf(id)?.worktree ?? null,
       assertWritable,
       run: (id) => store.getRun(id),
+      work: (id) => store.getWorkRequest(id),
     }),
     now,
     (id) => !!db.prepare(`SELECT 1 FROM ${publishedWorkSessions} WHERE id=?`).get(id),

@@ -777,11 +777,7 @@
     "headTree": "9c2e4a6b8d0f1e3c5a7b9d1f3e5c7a9b2d4f6e8a",
     "latestVerdict": "pass",
     "overallProvenance": {
-      "kind": "observed",
-      "tree": "9c2e4a6b8d0f1e3c5a7b9d1f3e5c7a9b2d4f6e8a",
-      "sourceKind": "review_record",
-      "sourceId": "review_round_2",
-      "recordedAt": "2026-12-01T09:30:00.000Z"
+      "kind": "agent_summary"
     },
     "criteriaMatrix": {
       "kind": "criteria_matrix",
@@ -793,10 +789,11 @@
           "reviewFindings": [
             {
               "runId": "run_0001",
-              "executionId": "exec_0001",
               "round": 1,
-              "text": "The budget resets on every redirect, so a redirect loop retries forever.",
-              "severity": "required"
+              "text": "Keep the redirect-loop test to catch any future reset of the retry budget.",
+              "attemptId": "review_round_1",
+              "artifactVersionId": "artv_0001",
+              "severity": "advisory"
             }
           ],
           "counterFindings": [],
@@ -842,11 +839,7 @@
       ],
       "latestVerdict": "pass",
       "provenance": {
-        "kind": "observed",
-        "tree": "9c2e4a6b8d0f1e3c5a7b9d1f3e5c7a9b2d4f6e8a",
-        "sourceKind": "review_record",
-        "sourceId": "review_round_2",
-        "recordedAt": "2026-12-01T09:30:00.000Z"
+        "kind": "agent_summary"
       }
     },
     "checksCompare": {

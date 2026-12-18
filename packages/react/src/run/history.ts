@@ -65,7 +65,6 @@ const STOPS: ReadonlySet<RunEvent['type']> = new Set([
   'task.created',
   'tool.finished',
   'artifact.version_created',
-  'review.recorded',
   'approval.requested',
   'approval.resolved',
   'user_input.requested',

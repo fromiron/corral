@@ -290,7 +290,8 @@ it('says a finished run’s result in one line and reads no plan until the perso
             reviewFindings: [
               {
                 runId: 'run_2',
-                executionId: 'e',
+                attemptId: 'review',
+                artifactVersionId: 'answer',
                 round: 1,
                 text: 'Too long',
                 severity: 'required',

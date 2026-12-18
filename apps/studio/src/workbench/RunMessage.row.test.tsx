@@ -505,16 +505,16 @@ function withArtifact(projection: RunProjection, id: string, name: string, execu
   return projection;
 }
 
-/** A recorded review of the answer, which the conversation folds as its own block. */
-function reviewed(projection: RunProjection, id: string) {
-  projection.reviews[id] = {
-    stale: false,
-    newCriteriaVersionId: null,
-    reviewVersionId: id,
-    targetVersionId: 'answer',
-    criteriaVersionId: 'criteria',
-    verdict: 'pass',
-    issues: [],
+function withImage(projection: RunProjection, id: string) {
+  projection.artifacts[id]!.media = {
+    version: 1,
+    kind: 'image',
+    mime: 'image/png',
+    width: 10,
+    height: 10,
+    bytes: 1024,
+    sha256: 'a'.repeat(64),
+    blobRef: 'image_' + id,
   };
   return projection;
 }
@@ -556,7 +556,7 @@ it.each([
     () => ({ ...answered(running()), status: 'cancelled' as const, output: null }),
     'Partial result',
   ],
-  ['final', () => reviewed(answered(running()), 'answer'), 'Result'],
+  ['final', () => withImage(answered(running()), 'answer'), 'Result'],
 ])('one %s result block stands under its kind’s name too', async (_kind, projection, name) => {
   const f = await show(projection());
   const list = f.container.querySelector('ul[aria-labelledby]');
@@ -572,7 +572,7 @@ it('a row whose answer is in its body has no kind name', async () => {
 });
 
 it('a block’s look comes from the row’s data alone, whether or not it was seen working', async () => {
-  const done = reviewed(answered(running()), 'answer');
+  const done = withImage(answered(running()), 'answer');
   const seen = await show({ ...done, status: 'running', endedAt: null });
   await seen.set(done);
   const seenLook = {
@@ -590,14 +590,14 @@ it('a block’s look comes from the row’s data alone, whether or not it was se
 it('a working run’s result blocks keep their place and their line as more arrive', async () => {
   // The first block comes with its kind's name; the second changes only that name's number, so
   // it neither pushes the first block down nor changes its line.
-  const first = reviewed(answered(running()), 'answer');
+  const first = withImage(answered(running()), 'answer');
   const working = { ...first, status: 'running' as const, endedAt: null };
   const f = await show(working);
   const label = () => kindLabel(f.container);
   const before = { label: label(), line: summaries(f.container)[0] };
   expect(before.label?.textContent).toBe('Result');
   expect(before.line).toBe('Answer v1 · writer #1');
-  const more = reviewed(
+  const more = withImage(
     withArtifact(structuredClone(working), 'second', 'Second', 'helper'),
     'second',
   );

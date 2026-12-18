@@ -86,7 +86,7 @@ Studio는 시작할 때 `GET /session`으로 확인한 CSRF 값을 같은 서버
 | GET /model-config | — | `modelProfiles`, `modelProviders`, `modelContextWindows`, `usingDefaults`, `revision`(설정 파일 내용 해시) |
 | PUT /model-config | revision, modelProfiles, modelProviders | 두 키만 교체해 저장·즉시 반영. 검사 실패 `SCHEMA_INVALID`(필드 이름만), 다른 revision `REVISION_CONFLICT` |
 | PUT /model-context-window | revision, provider, model, contextWindow(정수 또는 지울 때 `null`) | [모델 단위 컨텍스트 창](features/model-connections.md#모델-단위-컨텍스트-창) 한 쌍을 적거나 지우고 즉시 반영. `modelContextWindows`와 새 `revision`을 준다. 다른 키는 그대로. 모르는 공급자·모델 `TARGET_NOT_FOUND`, 관계를 어기는 값 `SCHEMA_INVALID`, 다른 revision `REVISION_CONFLICT` |
-| GET /runs/:id | — | RunSnapshot: 실행에 쓴 정의·definitionHash·출처 revision·criteriaVersionId·mode |
+| GET /runs/:id | — | RunSnapshot: 실행 사양·specHash·선택한 작업 방식·criteriaVersionId·mode |
 | GET /runs/:id/artifact-versions/:artifactVersionId | — | 불변 본문 `{text}`. 이 run의 산출물 버전과 기준 버전만 |
 | GET /runs/:id/artifact-versions/:artifactVersionId/preview | — | 산출물 버전이 HTML 문서일 때만 `text/html` 본문. 응답 CSP `sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:` 등, `frame-ancestors 'self'`. 그 밖에는 `TARGET_NOT_FOUND` |
 | GET /projects | — | 프로젝트 목록: 기본 프로젝트 먼저, 보관 포함(`archivedAt`) |
@@ -412,8 +412,6 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 | `message.closed` | questionId,answer|cancel|timeout. 닫힌 뒤의 reply는 `observation.late`(originalEventType `reply`)로만 남는다 |
 | `artifact.version_created` | artifactId,version,bodyRef,hash,parentVersion,authorExecutionId,modelCallId,contextSnapshotId |
 | `artifact.read` | requestedRef,resolvedVersionId,consumerExecutionId |
-| `review.recorded` | reviewVersion,targetVersion,criteriaVersion,verdict,issues |
-| `review.stale` | reviewVersion,newCriteriaVersion,cause |
 | `approval.requested` | approvalId, kind, subjectVersions, criteriaVersion |
 | `approval.resolved` | decision, actor, subjectVersions. 허용 범위와 이미 기다리던 호출을 닫는 이유는 [도구 승인의 범위](#도구-승인의-범위)를 따른다. 취소·만료·시도 종료는 runtime actor와 cancelled/timeout/execution_ended를 남긴다 |
 | `directive.accepted` | directiveId,targetExecutionId,text,delivery(`next_request`·`interrupt`),origin(`user`·`advice`),attachments(선택, 텍스트 첨부 전체). 명령 ID는 envelope에 있다 |

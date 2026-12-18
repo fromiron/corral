@@ -249,18 +249,19 @@ export class ResultBundles {
       )
       .all(runId)
       .map(({ record }) => ModelAttempt.parse(JSON.parse(record)));
-    const candidates = new Set(
-      (projection.output?.artifactVersionIds ?? []).map(
-        (id) => projection.reviews[id]?.targetVersionId ?? id,
-      ),
-    );
+    const candidates = new Set(projection.output?.artifactVersionIds ?? []);
     const candidateVersionId = candidates.size === 1 ? ([...candidates][0] ?? null) : null;
+    const work = this.store.getWorkRequest(snapshot.requestId);
+    const earlier = new Set(work?.runIds.slice(0, projection.round - 1));
+    const earlierReviews = work?.reviews?.filter(
+      (r) => r.status === 'submitted' && earlier.has(r.target.runId),
+    ).length;
     const criteria = reviewInputs(
       projection,
       snapshot.input,
       snapshot.criteriaVersionId,
       (id) => this.store.getArtifactText(runId, id),
-      new Set(candidateVersionId ? [candidateVersionId] : []),
+      work,
     );
     const matrix = criteriaMatrix(
       criteria.lines,
@@ -422,6 +423,11 @@ export class ResultBundles {
         candidateVersionId,
         rows: matrix.rows,
         latestVerdict: matrix.latestVerdict,
+        ...(earlierReviews ? { earlierReviews } : {}),
+        ...(criteria.review ? { review: criteria.review } : {}),
+        ...(work?.currentRunId === runId && work.phase === 'reviewing'
+          ? { reviewPending: true as const }
+          : {}),
       },
       captures,
       restorePoint: before

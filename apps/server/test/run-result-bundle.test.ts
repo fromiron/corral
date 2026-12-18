@@ -2204,31 +2204,49 @@ it('ties the verdict to both the visible candidate and its final criteria versio
   const run = await s.finishRun();
   const snapshot = s.server.coordinator.getRunSnapshot(run);
   assert(snapshot);
-  const review = (candidate: string, version: string, verdict: string, id: string) => ({
-    targetVersionId: candidate,
+  const review = (
+    candidate: string,
+    version: string,
+    verdict: 'pass' | 'revise' | 'inconclusive',
+    id: string,
+    runId = run,
+  ) => ({
+    attemptId: id,
+    modelProfile: 'model-a',
+    status: 'submitted',
+    target: { runId, artifactVersionId: candidate },
     criteriaVersionId: version,
-    verdict,
-    reviewVersionId: id,
-    issues: [],
+    submission: {
+      attemptId: id,
+      criteriaVersionId: version,
+      artifactVersionId: candidate,
+      verdict,
+      summary: 'Checked.',
+      findings:
+        verdict === 'revise' ? [{ criterion: 1, issue: 'Update', evidenceRefs: [candidate] }] : [],
+      evidenceRefs: [candidate],
+    },
   });
   s.db
     .prepare(
-      "UPDATE runs SET projection_json=json_set(projection_json,'$.output',json(?),'$.reviews',json(?)) WHERE id=?",
+      "UPDATE runs SET projection_json=json_set(projection_json,'$.output',json(?)) WHERE id=?",
     )
-    .run(
-      JSON.stringify({ artifactVersionIds: ['candidate_a'] }),
-      JSON.stringify({
-        review_a: review('candidate_a', snapshot.criteriaVersionId, 'pass', 'review_a'),
-        other_candidate: review(
-          'candidate_b',
-          snapshot.criteriaVersionId,
-          'revise',
-          'other_candidate',
-        ),
-        other_version: review('candidate_a', 'criteria_old', 'inconclusive', 'other_version'),
-      }),
-      run,
-    );
+    .run(JSON.stringify({ artifactVersionIds: ['candidate_a'] }), run);
+  const reviews = [
+    review('candidate_a', snapshot.criteriaVersionId, 'pass', 'review_a'),
+    review('candidate_b', snapshot.criteriaVersionId, 'revise', 'other_candidate'),
+    review('candidate_a', 'criteria_old', 'inconclusive', 'other_version'),
+    review('candidate_a', snapshot.criteriaVersionId, 'revise', 'another_run', 'unrelated'),
+    {
+      ...review('candidate_a', snapshot.criteriaVersionId, 'revise', 'after_stop'),
+      status: 'cancelled',
+    },
+  ];
+  s.db
+    .prepare(
+      "UPDATE work_requests SET record_json=json_set(record_json,'$.reviews',json(?)) WHERE request_id=?",
+    )
+    .run(JSON.stringify(reviews), snapshot.requestId);
   expect((await (await s.bundle(run)).json()).criteria).toMatchObject({
     candidateVersionId: 'candidate_a',
     versionId: snapshot.criteriaVersionId,
@@ -2559,6 +2577,8 @@ it('reads prior pinned trees and unchanged named end files within one private re
   const a = await s.finishRun({ 'one.txt': 'first accepted' });
   const b = await s.finishRun({
     'two.txt': 'second',
+    'reviewable.txt': 'text\n'.repeat(9000),
+    'too-large.txt': 'text\n'.repeat(13500),
     'private.key': 'SECRET_KEY',
     '.env': 'PASSWORD_PRIVATE',
     'unicode.txt': '한글'.repeat(100),
@@ -2577,6 +2597,11 @@ it('reads prior pinned trees and unchanged named end files within one private re
   const future = await s.evidence.readRunEndEvidence({ sessionId: s.sessionId, runId: later });
   assert(future.endTree);
   const args = { observationId: end.observationId, maxFiles: 32, maxBytes: 32768 };
+  const load = (path: string, maxBytes: number) =>
+    s.evidence.readPinnedChanges({ ...args, paths: [path], maxBytes });
+  expect((await load('reviewable.txt', 32768)).status).toBe('truncated');
+  expect((await load('reviewable.txt', 65536)).status).toBe('complete');
+  expect((await load('too-large.txt', 100000)).status).toBe('truncated');
   const named = await s.evidence.readPinnedChanges({ ...args, paths: ['one.txt', 'two.txt'] });
   expect(named.status).toBe('complete');
   expect(named.files).toMatchObject([

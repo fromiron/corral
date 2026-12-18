@@ -6,7 +6,7 @@ import reviewPass from '../../../examples/review-pass.json' with { type: 'json' 
 import reviewRevise from '../../../examples/review-revise.json' with { type: 'json' };
 import generatedCommand from '../generated/command.schema.json' with { type: 'json' };
 import generatedPlaybook from '../generated/playbook.schema.json' with { type: 'json' };
-import generatedReview from '../generated/review.schema.json' with { type: 'json' };
+import generatedReview from '../generated/review-submission.schema.json' with { type: 'json' };
 import generatedEvent from '../generated/run-event.schema.json' with { type: 'json' };
 import secretResponse from '../generated/secret-response.schema.json' with { type: 'json' };
 import generatedWorkRequest from '../generated/work-request.schema.json' with { type: 'json' };
@@ -14,7 +14,7 @@ import {
   BUILTIN_PLAYBOOKS,
   generateJsonSchemas,
   PlaybookContent,
-  ReviewArtifact,
+  ReviewSubmission,
   RUN_EVENT_TYPES,
   RunCommand,
   RunEvent,
@@ -100,12 +100,12 @@ describe('command contract', () => {
   });
 });
 
-describe('review artifact contract', () => {
-  it('a revise verdict without issues is not a valid review', () => {
-    expectParity(generatedReview, ReviewArtifact, [
+describe('independent review contract', () => {
+  it('a revise verdict without findings is not a valid review', () => {
+    expectParity(generatedReview, ReviewSubmission, [
       ['review-pass', reviewPass, true],
       ['review-revise', reviewRevise, true],
-      ['revise without issues', mutate(reviewRevise, (r) => (r.issues = [])), false],
+      ['revise without findings', mutate(reviewRevise, (r) => (r.findings = [])), false],
       ['unknown verdict', mutate(reviewPass, (r) => (r.verdict = 'approve')), false],
       ['extra field', mutate(reviewPass, (r) => (r.score = 10)), false],
     ]);
@@ -219,16 +219,6 @@ describe('event contract', () => {
           modelProfile: 'custom-one',
         },
       },
-      {
-        type: 'review.recorded',
-        payload: {
-          reviewVersionId: 'artv_2',
-          targetVersionId: 'artv_1',
-          criteriaVersionId: 'criteria_1',
-          verdict: 'revise',
-          issues: reviewRevise.issues,
-        },
-      },
     ];
     for (const sample of samples) {
       const event = { ...base, ...sample };
@@ -253,6 +243,6 @@ describe('codegen', () => {
     expect(fresh['playbook.schema.json']).toEqual(generatedPlaybook);
     expect(fresh['work-request.schema.json']).toEqual(generatedWorkRequest);
     expect(fresh['run-event.schema.json']).toEqual(generatedEvent);
-    expect(fresh['review.schema.json']).toEqual(generatedReview);
+    expect(fresh['review-submission.schema.json']).toEqual(generatedReview);
   });
 });

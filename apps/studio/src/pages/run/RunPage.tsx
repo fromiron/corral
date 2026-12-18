@@ -1187,6 +1187,7 @@ function RunWorkspace({
                       {documentOpen ? (
                         artifact ? (
                           <ArtifactViewer
+                            review={resultBundle?.criteria.review}
                             session={session}
                             versionId={artifact}
                             onOpen={openArtifact}
@@ -1194,6 +1195,7 @@ function RunWorkspace({
                           />
                         ) : (
                           <RunResults
+                            review={resultBundle?.criteria.review}
                             session={session}
                             headed={false}
                             embedded
@@ -1547,6 +1549,8 @@ function RunWorkspace({
                         onValueChange={setInfoOpen}
                       >
                         <RunCriteria
+                          earlierReviews={resultBundle?.criteria.earlierReviews}
+                          review={resultBundle?.criteria.review}
                           session={session}
                           sessionId={sessionId}
                           onOpenArtifact={openArtifact}

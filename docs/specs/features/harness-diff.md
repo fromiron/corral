@@ -12,6 +12,8 @@ POST to the session's regression-evals collection writes a version-one JSON case
 
 ## Project experience candidates
 
+A review finding refers to the submitted independent review by run, attempt ID and 1-based criterion number. Only findings for the same result and criteria can supply instructions.
+
 Opening the project's materials reads existing evidence asynchronously. No run waits for collection or review. The server groups completed registered checks by project, current workspace binding, recorded original folder identity, check definition, configuration revision and launch fingerprint. Different working copies can contribute to the same group. The run, its recorded target and the verification owner must agree on the session and project. Missing identity, cancelled, inconclusive, unowned and unconfirmed results contribute nothing.
 
 Within one session and copy generation, a failure followed by a passing check in that group counts as one recovery. The pass must start after the failure ends. Each failure without such a pass before the next failure counts once as a disconfirmation, including later unresolved failures. A pass cannot recover two failures. A candidate requires recoveries in at least two distinct sessions and runs. Reading again recomputes the counts and evidence from the records, including late completions. Each observation identifies the session, failed verification and run, and any recovering verification and run. Intervening programs are observations only. Their presence does not establish a cause.

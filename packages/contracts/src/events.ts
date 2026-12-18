@@ -28,13 +28,12 @@ import { PreviewControlReleased, PreviewControlTaken } from './preview-control.t
 import { ProviderHandoffMetadata } from './provider-portability.ts';
 import { QueuedDirectiveSource } from './queue-steering.ts';
 import { ReasoningCapabilities, ReasoningResolution } from './reasoning.ts';
-import { DesignReviewEvidence, ReviewIssue } from './review.ts';
 import { RecoveryDecision, RecoveryOf } from './run-recovery.ts';
 import { ResumedFrom, RuntimeCheckpointRecord, RuntimeFiles } from './runtime-checkpoints.ts';
 import { ScheduledRunOrigin } from './schedules.ts';
 import { SecretEnvSlots, SecretRequest, SecretResponseRecord } from './secret-requests.ts';
 import { BranchedFrom, ContinuedConversation } from './session-continuity.ts';
-import { ExecutionActivity, ExecutionStatus, ReviewVerdict, RunStatus } from './states.ts';
+import { ExecutionActivity, ExecutionStatus, RunStatus } from './states.ts';
 import { WorkspaceRef } from './workspace-ref.ts';
 
 const envelope = {
@@ -269,7 +268,7 @@ export const MessageClosed = event(
   }),
 );
 
-// ── artifacts and review ─────────────────────────────────────────────────────
+// ── artifacts ─────────────────────────────────────────────────────
 export const ArtifactVersionCreated = event(
   'artifact.version_created',
   z.strictObject({
@@ -303,26 +302,6 @@ export const ArtifactRead = event(
     requestedRef: z.string().min(1),
     resolvedVersionId: Identifier,
     consumerExecutionId: Identifier,
-  }),
-);
-export const ReviewRecorded = event(
-  'review.recorded',
-  z.strictObject({
-    valid: z.boolean().optional(),
-    reviewVersionId: Identifier,
-    targetVersionId: Identifier,
-    criteriaVersionId: Identifier,
-    verdict: ReviewVerdict,
-    issues: z.array(ReviewIssue).max(20),
-    design: DesignReviewEvidence.optional(),
-  }),
-);
-export const ReviewStale = event(
-  'review.stale',
-  z.strictObject({
-    reviewVersionId: Identifier,
-    newCriteriaVersionId: Identifier,
-    cause: z.string().min(1),
   }),
 );
 export const ApprovalRequested = event(
@@ -987,8 +966,6 @@ export const RunEvent = z.discriminatedUnion('type', [
   ArtifactVersionCreated,
   ArtifactContentReleased,
   ArtifactRead,
-  ReviewRecorded,
-  ReviewStale,
   ApprovalRequested,
   ApprovalResolved,
   SecretInjected,

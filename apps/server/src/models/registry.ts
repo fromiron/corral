@@ -18,7 +18,7 @@ import type {
   ReasoningCapabilities,
   ReasoningPolicy,
 } from '@corral/contracts';
-import { canonicalJson, ReviewSubmission } from '@corral/contracts';
+import { canonicalJson, ReviewDecision } from '@corral/contracts';
 import {
   FALLBACK_OUTPUT_TOKENS,
   fixedReasoning,
@@ -804,8 +804,8 @@ export class ModelRegistry implements ModelResolver {
                   {
                     name: 'submit_review',
                     description:
-                      'Submit one verdict bound to the supplied attempt, result and criteria. Cite evidence IDs from the packet. Number criteria starting at 1.',
-                    parameters: z.toJSONSchema(ReviewSubmission, { target: 'draft-7' }),
+                      'Submit one verdict. Cite evidence IDs from this packet. Number criteria starting at 1.',
+                    parameters: z.toJSONSchema(ReviewDecision, { target: 'draft-7' }),
                   },
                 ],
               }

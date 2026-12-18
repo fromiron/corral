@@ -13,6 +13,7 @@ import type {
 } from './proof-brief.ts';
 import type { RunVerdictSummary } from './verdict.ts';
 import type { VerificationReport } from './verification.ts';
+import type { ReviewSubmission } from './work-request.ts';
 import { WorkspaceTarget } from './workbench.ts';
 
 export const WholeCopyApply = z.strictObject({
@@ -223,6 +224,9 @@ export interface RunResultBundle {
     source?: MeetingCriteriaSource | undefined;
     versionId: string | null;
     candidateVersionId: string | null;
+    review?: ReviewSubmission;
+    reviewPending?: true;
+    earlierReviews?: number;
   };
   captures: VisualCapturePair[];
   restorePoint: (BundlePoint & { latestRestore: CheckpointRestore | null }) | null;

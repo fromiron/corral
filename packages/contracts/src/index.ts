@@ -61,7 +61,6 @@ export * from './recall.ts';
 export * from './receipt.ts';
 export * from './repo-config.ts';
 export { retryClass } from './retry-class.ts';
-export * from './review.ts';
 export * from './run-recovery.ts';
 export * from './run-result.ts';
 export * from './runtime-checkpoints.ts';

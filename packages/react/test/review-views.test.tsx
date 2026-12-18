@@ -12,14 +12,12 @@ import { createRunSession } from '../src/run/session.ts';
 import { projectionWith } from '../src/stories/fixtures.tsx';
 
 const snapshot = runSnapshot();
-const issue = (criterionId: string, reason: string, evidenceRefs: string[] = []) => ({
-  criterionId,
-  reason,
-  severity: 'required' as const,
+const issue = (criterion: number, text: string, evidenceRefs: string[] = ['draft_2']) => ({
+  criterion,
+  issue: text,
   evidenceRefs,
 });
-
-function reviewEvidence(issues = [issue('c1', 'Cite a primary source')]) {
+function reviewEvidence(findings = [issue(1, 'Cite a primary source')]) {
   const criteriaVersionId = snapshot.criteriaVersionId;
   const runId = 'run_review';
   const artifactTexts: Record<string, string> = {
@@ -38,17 +36,6 @@ function reviewEvidence(issues = [issue('c1', 'Cite a primary source')]) {
         subjectVersionIds: ['draft_2'],
         criteriaVersionId,
         status: 'pending',
-      },
-    },
-    reviews: {
-      review_1: {
-        reviewVersionId: 'review_1',
-        targetVersionId: 'draft_1',
-        criteriaVersionId,
-        verdict: 'revise',
-        issues,
-        stale: false,
-        newCriteriaVersionId: null,
       },
     },
   });
@@ -75,7 +62,7 @@ function reviewEvidence(issues = [issue('c1', 'Cite a primary source')]) {
       name,
       version,
       parentVersionId: version === 2 ? 'draft_1' : null,
-      contract: name === 'review' ? 'review' : 'draft',
+      contract: 'draft',
       contentHash: 'b'.repeat(64),
       byteLength: 10,
       authorExecutionId: executionId,
@@ -88,9 +75,8 @@ function reviewEvidence(issues = [issue('c1', 'Cite a primary source')]) {
       bodyAvailable: id === 'draft_2',
     };
   }
-  record('draft_2', 'draft', 2, ['review_1']);
+  record('draft_2', 'draft', 2, ['draft_1']);
   record('draft_1', 'draft', 1, []);
-  record('review_1', 'review', 1, ['draft_1']);
   const sendCommand = vi.fn(
     async (command: RunCommand): Promise<Receipt> => ({
       commandId: command.commandId,
@@ -107,7 +93,22 @@ function reviewEvidence(issues = [issue('c1', 'Cite a primary source')]) {
     getArtifactText: async (_run: string, id: string) => artifactTexts[id] ?? null,
   } as never);
   session.setState({ runId, projection, snapshot, artifactTexts });
-  return { projection, session, sendCommand };
+  const review: import('@corral/contracts').ReviewSubmission = {
+    attemptId: 'attempt_1',
+    artifactVersionId: 'draft_2',
+    criteriaVersionId,
+    verdict: 'revise',
+    summary: 'Check the source',
+    evidenceRefs: ['draft_2'],
+    findings,
+  };
+  function reviewed() {
+    projection.status = 'succeeded';
+    projection.output = { artifactVersionIds: ['draft_2'] };
+    projection.approvals = {};
+    return { projection, session, review };
+  }
+  return { projection, session, sendCommand, reviewed };
 }
 
 const wrap = (ui: React.ReactNode) =>
@@ -199,13 +200,14 @@ describe('approvals and reviews in Studio', () => {
   });
 
   it('keeps recorded review evidence without opening older artifact bodies', async () => {
-    const { session, projection } = reviewEvidence();
+    const { session, projection, review } = reviewEvidence().reviewed();
     const drafts = Object.values(projection.artifacts).filter((a) => a.name === 'draft');
     const [draft1, draft2] = drafts.sort((a, b) => a.version - b.version);
-    const review1 = Object.values(projection.reviews)[0];
+    const earlier = draft1!.artifactVersionId;
     wrap(
       <ArtifactViewer
         session={session}
+        review={review}
         versionId={draft2?.artifactVersionId ?? ''}
         onClose={vi.fn()}
       />,
@@ -213,56 +215,55 @@ describe('approvals and reviews in Studio', () => {
     const viewer = await screen.findByTestId('artifact-viewer');
     expect(viewer).toHaveTextContent('Version 2');
     // The observed input remains as metadata; its older body is not a navigation target.
-    expect(viewer).toHaveTextContent(review1?.reviewVersionId ?? 'missing');
-    expect(within(viewer).queryByRole('button', { name: review1?.reviewVersionId })).toBeNull();
+    expect(viewer).toHaveTextContent(earlier);
+    expect(within(viewer).queryByRole('button', { name: earlier })).toBeNull();
     expect(within(viewer).queryByRole('button', { name: /Compare with|New run from/ })).toBeNull();
     expect(viewer.querySelector('[data-diff]')).toBeNull();
 
-    // A review renders as its verdict and issues, about the version it names.
-    const reviewView = wrap(
-      <ArtifactViewer
-        session={session}
-        versionId={review1?.reviewVersionId ?? ''}
-        onClose={vi.fn()}
-      />,
-    );
-    await waitFor(() => expect(reviewView.container).toHaveTextContent('Revise'));
-    expect(reviewView.container).toHaveTextContent('Cite a primary source');
-    expect(reviewView.container).toHaveTextContent(draft1?.artifactVersionId ?? 'missing');
+    expect(viewer).toHaveTextContent('Revise');
+    expect(viewer).toHaveTextContent('Cite a primary source');
+    await waitFor(() => expect(viewer).toHaveTextContent('Revised draft'));
   });
-
+  it('retains the verdict when the reviewed body is released, never assigning it to an earlier result', async () => {
+    const { session, projection, review } = reviewEvidence().reviewed();
+    projection.artifacts.draft_2!.bodyAvailable = false;
+    const current = wrap(
+      <ArtifactViewer session={session} versionId="draft_2" review={review} onClose={vi.fn()} />,
+    );
+    expect(await screen.findByTestId('review-verdict')).toHaveTextContent('Cite a primary source');
+    expect(current.container).not.toHaveTextContent('Revised draft');
+    current.unmount();
+    const old = wrap(
+      <ArtifactViewer session={session} versionId="draft_1" review={review} onClose={vi.fn()} />,
+    );
+    expect(old.container).not.toHaveTextContent('Cite a primary source');
+  });
   it('lists what an issue cites without opening an id the run never made', async () => {
-    const { session, projection } = reviewEvidence([
-      issue('c1', 'Cite the source.', ['draft_1', 'note_7']),
-    ]);
-    const review = Object.values(projection.reviews)[0];
+    const { session, review } = reviewEvidence([
+      issue(1, 'Cite the source.', ['draft_1', 'note_7']),
+    ]).reviewed();
     wrap(
       <ArtifactViewer
         session={session}
-        versionId={review?.reviewVersionId ?? ''}
+        review={review}
+        versionId={review.artifactVersionId}
         onClose={vi.fn()}
       />,
     );
     const viewer = await screen.findByTestId('artifact-viewer');
     await waitFor(() => expect(viewer).toHaveTextContent('Cite the source.'));
-    expect(viewer).toHaveTextContent(`Cited · ${review?.targetVersionId} · note_7`);
-    // The run is still live, where an id it never made would otherwise read as openable.
-    expect(projection.status).toBe('awaiting_user');
+    expect(viewer).toHaveTextContent('Cited · draft_1 · note_7');
     expect(within(viewer).queryByRole('button', { name: 'note_7' })).toBeNull();
   });
 
   it('writes on each issue the criterion its record names, and says so when it names none', async () => {
-    const { session, projection } = reviewEvidence([
-      issue('c1', 'First.'),
-      issue('c9', 'Ninth.'),
-      issue('general', 'Elsewhere.'),
-    ]);
-    const review = Object.values(projection.reviews)[0];
+    const { session, review } = reviewEvidence([issue(1, 'First.'), issue(9, 'Ninth.')]).reviewed();
     const first = session.getState().snapshot?.input.criteria[0] ?? 'missing';
     wrap(
       <ArtifactViewer
         session={session}
-        versionId={review?.reviewVersionId ?? ''}
+        review={review}
+        versionId={review.artifactVersionId}
         onClose={vi.fn()}
       />,
     );
@@ -271,7 +272,6 @@ describe('approvals and reviews in Studio', () => {
     const item = (reason: string) => within(viewer).getByText(reason).closest('li');
     expect(item('First.')).toHaveTextContent(`Required · Criterion 1 · ${first}`);
     expect(item('Ninth.')).toHaveTextContent('Required · No such criterion (c9)');
-    expect(item('Elsewhere.')).toHaveTextContent('Required · Outside the criteria');
   });
 });
 

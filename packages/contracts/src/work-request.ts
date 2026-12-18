@@ -41,10 +41,7 @@ export const WorkTarget = z.strictObject({
 export type WorkTarget = z.infer<typeof WorkTarget>;
 
 const References = z.array(Identifier).max(128);
-export const ReviewSubmission = z.strictObject({
-  attemptId: Identifier,
-  artifactVersionId: Identifier,
-  criteriaVersionId: Identifier,
+export const ReviewDecision = z.strictObject({
   verdict: z.enum(['pass', 'revise', 'inconclusive']),
   summary: z.string().trim().min(1).max(3000),
   evidenceRefs: References,
@@ -58,6 +55,20 @@ export const ReviewSubmission = z.strictObject({
     )
     .max(32),
 });
+const submitted = ReviewDecision.extend({
+  attemptId: Identifier,
+  artifactVersionId: Identifier,
+  criteriaVersionId: Identifier,
+});
+export const ReviewSubmission = z.discriminatedUnion('verdict', [
+  submitted.extend({
+    verdict: z.literal('revise'),
+    findings: submitted.shape.findings.min(1),
+    evidenceRefs: References.min(1),
+  }),
+  submitted.extend({ verdict: z.literal('pass'), evidenceRefs: References.min(1) }),
+  submitted.extend({ verdict: z.literal('inconclusive') }),
+]);
 export type ReviewSubmission = z.infer<typeof ReviewSubmission>;
 
 export const WorkReview = z.strictObject({

@@ -85,14 +85,7 @@ describe('current artifact body access', () => {
 
   it('opens the current final result without previous-version or reuse actions', async () => {
     const { session, loadArtifact } = fixture();
-    wrap(
-      <RunResults
-        session={session}
-        selectedId="current"
-        onSelect={vi.fn()}
-        onStartFrom={vi.fn()}
-      />,
-    );
+    wrap(<RunResults session={session} selectedId="current" onSelect={vi.fn()} />);
     await waitFor(() =>
       expect(screen.getByTestId('result-body')).toHaveTextContent('Current final report'),
     );
@@ -103,14 +96,7 @@ describe('current artifact body access', () => {
 
   it('does not turn current artifact metadata into links to retired bodies', async () => {
     const { session } = fixture();
-    wrap(
-      <ArtifactViewer
-        session={session}
-        versionId="current"
-        onClose={vi.fn()}
-        onStartFrom={vi.fn()}
-      />,
-    );
+    wrap(<ArtifactViewer session={session} versionId="current" onClose={vi.fn()} />);
     await waitFor(() =>
       expect(screen.getByTestId('artifact-viewer')).toHaveTextContent('Current final report'),
     );

@@ -389,7 +389,6 @@ function recordReferences(events: readonly RunEvent[]): Set<string> {
     if (event.type === 'message.question_created') questions.add(event.payload.questionId);
     if (event.type === 'message.answer_committed') answered.add(event.payload.questionId);
     if ('criteriaVersionId' in event.payload) add(event.payload.criteriaVersionId);
-    if (event.type === 'review.stale') add(event.payload.newCriteriaVersionId);
     if (event.type === 'patch.committed' && event.payload.kind === 'criteria') {
       add(event.payload.before.criteriaVersionId);
       add(event.payload.after.criteriaVersionId);

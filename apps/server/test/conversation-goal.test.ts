@@ -885,9 +885,6 @@ it('refuses a stale or foreign control without stopping active work', async () =
 });
 
 interface ReviewPacket {
-  attemptId: string;
-  artifactVersionId: string;
-  criteriaVersionId: string;
   criteria: string[];
   evidence: { id: string }[];
 }
@@ -900,9 +897,6 @@ function submitReview(
   return fauxAssistantMessage(
     [
       fauxToolCall('submit_review', {
-        attemptId: packet.attemptId,
-        artifactVersionId: packet.artifactVersionId,
-        criteriaVersionId: packet.criteriaVersionId,
         verdict,
         summary: verdict === 'revise' ? 'Include the missing example.' : 'Checked the answer.',
         evidenceRefs: refs,
@@ -973,7 +967,13 @@ it('shares only the requested lines and files actually read by the writer, froze
     },
     review: (packet) => {
       packets.push(packet);
-      return submitReview(packet);
+      return packets.length === 1
+        ? submitReview(packet, 'pass', {
+            findings: [
+              { criterion: 1, issue: 'Optional example', evidenceRefs: [packet.evidence[0]!.id] },
+            ],
+          })
+        : submitReview(packet, 'revise');
     },
   });
   const id = await s.session();
@@ -1023,6 +1023,9 @@ it('shares only the requested lines and files actually read by the writer, froze
       expect(JSON.stringify(packet)).not.toContain(secret);
   };
   check(packets[0]!);
+  expect(packets[0]!.evidence.map((item) => item.id)).toEqual(['e1', 'e2', 'e3']);
+  for (const key of ['attemptId', 'artifactVersionId', 'criteriaVersionId'])
+    expect(packets[0]).not.toHaveProperty(key);
   writeFileSync(join(dir, 'shown.txt'), 'later replacement');
   const path = '/work-requests/' + requestId + '/reviews';
   const {
@@ -1037,6 +1040,24 @@ it('shares only the requested lines and files actually read by the writer, froze
   });
   expect(next.body.status).toBe('submitted');
   check(packets[1]!);
+  const submitted = work.reviews[0];
+  expect(submitted.submission).toMatchObject({
+    attemptId: submitted.attemptId,
+    criteriaVersionId,
+    artifactVersionId: work.target.artifactVersionId,
+    verdict: 'pass',
+    findings: [{ evidenceRefs: [work.target.artifactVersionId] }],
+  });
+  const brief = await s.send('GET', '/sessions/' + id + '/proof-brief');
+  expect(brief.body.criteriaMatrix).toMatchObject({ latestVerdict: 'pass' });
+  expect(brief.body.criteriaMatrix.rows[0].reviewFindings).toMatchObject([
+    {
+      attemptId: submitted.attemptId,
+      artifactVersionId: work.target.artifactVersionId,
+      text: 'Optional example',
+      severity: 'advisory',
+    },
+  ]);
 });
 
 it('reviews a fixed result once per operation without reopening or changing the work', async () => {
@@ -1250,6 +1271,23 @@ it('reviews a pinned version in a fresh context, revises once, and judges the go
     expect.objectContaining({ intent: expect.objectContaining({ purpose: 'independent_review' }) }),
   );
   expect(goal).toMatchObject({ roundNo: 2, stopReason: 'met' });
+  const bundle = async (runId: string) =>
+    (await s.send('GET', `/sessions/${id}/runs/${runId}/result-bundle`)).body.criteria;
+  const original = await bundle(run);
+  const final = await bundle(goal.latestResultRunId!);
+  expect(original?.latestVerdict).toBe('revise');
+  expect(original.review).toMatchObject({
+    verdict: 'revise',
+    findings: [{ criterion: 1, issue: 'Missing example' }],
+  });
+  expect(original.rows[0].reviewFindings).toMatchObject([
+    { runId: run, round: 1, text: 'Missing example', severity: 'required' },
+  ]);
+  expect(final.latestVerdict).toBe('pass');
+  expect(final.earlierReviews).toBe(1);
+  expect(final.review).toMatchObject({ verdict: 'pass', findings: [] });
+  expect(final.reviewPending).toBeUndefined();
+  expect(final.rows[0].reviewFindings).toEqual([]);
 });
 
 it.each([
@@ -1302,6 +1340,10 @@ it.each([false, true])(
     const read = () => s.server.coordinator.getWorkRequest(requestId)!;
     await vi.waitFor(() => expect(waitReview.waiting).toBe(1));
     expect(read().phase).toBe('reviewing');
+    const pending = (await s.send('GET', `/sessions/${id}/runs/${first.body.runId}/result-bundle`))
+      .body.criteria;
+    expect(pending).toMatchObject({ reviewPending: true, latestVerdict: null });
+    expect(pending.review).toBeUndefined();
     const queued = await s.send('POST', '/sessions/' + id + '/entries', {
       intent: 'queue',
       state: 'queued',

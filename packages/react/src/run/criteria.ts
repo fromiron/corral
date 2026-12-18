@@ -1,5 +1,6 @@
-import type { AdviceSeverity } from '@corral/contracts';
+import type { AdviceSeverity, ReviewSubmission } from '@corral/contracts';
 import type { RunProjection, RunSnapshot } from '@corral/core';
+import { currentReview } from './results.ts';
 
 export interface CriteriaVersion {
   criteriaVersionId: string;
@@ -14,12 +15,11 @@ export type CriterionRef =
   | { kind: 'none'; id: string };
 
 export interface BoardIssue {
-  reviewVersionId: string;
+  artifactVersionId: string;
   round: number | null;
   severity: 'required' | 'advisory';
   reason: string;
   criterionId: string;
-  latest: boolean;
 }
 
 export interface BoardAdvice {
@@ -42,7 +42,7 @@ export interface CriteriaBoard {
   lines: { no: number; text: string; issues: BoardIssue[]; advice: BoardAdvice[] }[];
   outside: BoardIssue[];
   outsideAdvice: BoardAdvice[];
-  last: { reviewVersionId: string; verdict: string; round: number | null } | null;
+  last: { artifactVersionId: string; verdict: string; round: number | null } | null;
   earlier: number;
   changed: boolean;
   pending: boolean;
@@ -112,6 +112,8 @@ export function criteriaBoard(
   projection: RunProjection | null,
   snapshot: RunSnapshot | null,
   handoff: HandoffCriteria | null,
+  submission?: ReviewSubmission,
+  earlier = 0,
 ): CriteriaBoard | null {
   if (!projection || !snapshot) return null;
   const versions = criteriaVersions(projection, snapshot);
@@ -121,8 +123,6 @@ export function criteriaBoard(
   const current = versions.get(running ?? '');
   if (!current) return null;
   const start = versions.get(startId ?? '');
-  const roundOf = (reviewVersionId: string) =>
-    projection.artifacts[reviewVersionId] ? projection.round : null;
   const lines = current.lines.map((text, index) => ({
     no: index + 1,
     text,
@@ -130,22 +130,17 @@ export function criteriaBoard(
     advice: [] as BoardAdvice[],
   }));
   const outside: BoardIssue[] = [];
-  const reviews = Object.values(projection.reviews);
-  const inForce = reviews.filter(
-    (review) => review.criteriaVersionId === current.criteriaVersionId,
-  );
-  const last = inForce.at(-1);
-  for (const review of inForce.toReversed()) {
-    const round = roundOf(review.reviewVersionId);
-    for (const issue of review.issues) {
-      const ref = criterionRef(versions, review.criteriaVersionId, issue.criterionId);
+  const last = currentReview(projection, submission);
+  if (last && last.criteriaVersionId === current.criteriaVersionId) {
+    for (const finding of last.findings) {
+      const criterionId = 'c' + finding.criterion;
+      const ref = criterionRef(versions, last.criteriaVersionId, criterionId);
       const placed: BoardIssue = {
-        reviewVersionId: review.reviewVersionId,
-        round,
-        severity: issue.severity,
-        reason: issue.reason,
-        criterionId: issue.criterionId,
-        latest: review === last,
+        artifactVersionId: last.artifactVersionId,
+        round: projection.round,
+        severity: last.verdict === 'revise' ? 'required' : 'advisory',
+        reason: finding.issue,
+        criterionId,
       };
       (ref.kind === 'line' ? (lines[ref.no - 1]?.issues ?? outside) : outside).push(placed);
     }
@@ -181,14 +176,15 @@ export function criteriaBoard(
     lines,
     outside,
     outsideAdvice,
-    last: last
-      ? {
-          reviewVersionId: last.reviewVersionId,
-          verdict: last.verdict,
-          round: roundOf(last.reviewVersionId),
-        }
-      : null,
-    earlier: reviews.length - inForce.length,
+    last:
+      last?.criteriaVersionId === current.criteriaVersionId
+        ? {
+            artifactVersionId: last.artifactVersionId,
+            verdict: last.verdict,
+            round: projection.round,
+          }
+        : null,
+    earlier,
     changed: current.criteriaVersionId !== startId,
     pending: projection.currentCriteriaVersionId !== current.criteriaVersionId,
     judged: snapshot.playbook?.content.independentReview === true,

@@ -138,21 +138,3 @@ export function stepOf(
     stepName: execution?.name ?? task?.label ?? '',
   };
 }
-
-export function reviewFor(
-  projection: Pick<RunProjection, 'reviews' | 'artifacts'>,
-  reviewerExecutionId: string,
-  criterionId: string,
-) {
-  return (
-    Object.values(projection.reviews)
-      .filter(
-        (review) =>
-          projection.artifacts[review.reviewVersionId]?.authorExecutionId === reviewerExecutionId &&
-          review.issues.some((issue) => issue.criterionId === criterionId),
-      )
-      .at(-1) ?? null
-  );
-}
-
-export const criterionId = (index: number) => `c${index}`;

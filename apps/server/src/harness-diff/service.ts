@@ -15,6 +15,7 @@ import {
   type HarnessProposal,
   type SharedItem,
 } from '@corral/contracts';
+import { reviewForRun } from '@corral/core';
 import type { Db, SqliteRunStore } from '@corral/storage-sqlite';
 import type { HarnessService } from '../harness/service.ts';
 import { readPlaybook, writePlaybook } from '../playbooks/markdown.ts';
@@ -32,6 +33,7 @@ type Deps = {
   sharedItem: (session: string, path: string) => SharedItem | null;
   assertWritable?: (id: string) => void;
   run: SqliteRunStore['getRun'];
+  work: SqliteRunStore['getWorkRequest'];
   id: () => string;
   now: () => string;
   harness: HarnessService;
@@ -135,10 +137,11 @@ export class HarnessProposals {
       const d = run.projection.directives[source.directiveId];
       if (d?.origin === 'user' && d.status === 'delivered') return d.text;
     } else if (source.kind === 'finding') {
-      const issues = run.projection.reviews[source.reviewVersionId]?.issues.filter(
-        (i) => i.criterionId === source.criterionId,
-      );
-      if (issues?.length) return issues.map((i) => i.reason).join('\n');
+      const review = reviewForRun(run.projection, this.deps.work(run.snapshot.requestId));
+      if (review?.attemptId === source.attemptId) {
+        const issues = review.findings.filter((f) => f.criterion === source.criterion);
+        if (issues.length) return issues.map((i) => i.issue).join('\n');
+      }
     }
     throw missing('No matching delivered instruction or review finding');
   }

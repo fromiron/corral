@@ -273,9 +273,7 @@ export function loadedConversationReplies(runId: string, revision: string) {
   return runResults(projection).final.flatMap((result) => {
     const id = result.artifactVersionId;
     const text = artifactTexts[id];
-    return !result.media && !projection.reviews[id] && canReadArtifactBody(projection, id) && text
-      ? [text]
-      : [];
+    return !result.media && canReadArtifactBody(projection, id) && text ? [text] : [];
   });
 }
 

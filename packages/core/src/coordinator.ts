@@ -1315,7 +1315,6 @@ export class Coordinator {
       !snapshot.advisor &&
       !snapshot.playbook?.content.parallelInvestigation &&
       !snapshot.main.externalAgentId &&
-      snapshot.main.outputContract !== 'review' &&
       (!harness ||
         (harness.policy === 'strict' &&
           !harness.resources.some((resource) => resource.kind === 'extension') &&
@@ -4382,17 +4381,6 @@ export class Coordinator {
         },
       },
     ];
-    if (change.kind === 'criteria')
-      for (const r of Object.values(run.projection.reviews))
-        if (!r.stale)
-          drafts.push({
-            type: 'review.stale',
-            payload: {
-              reviewVersionId: r.reviewVersionId,
-              newCriteriaVersionId: String(after.criteriaVersionId),
-              cause: 'criteria_changed',
-            },
-          });
     const receipt = this.controlReceipt(
       run,
       command,
@@ -8785,13 +8773,6 @@ export class Coordinator {
             ? { ...input.taskBrief, resources: sessionResources }
             : (input.taskBrief ?? null),
         item: input.item ?? null,
-        targetArtifactVersionId:
-          input.agent.outputContract === 'review'
-            ? ((
-                input.inputs.find((item) => item.name === 'draft' && item.artifactVersionId) ??
-                input.inputs.find((item) => item.artifactVersionId)
-              )?.artifactVersionId ?? null)
-            : null,
         references: input.inputs.map((item) => ({
           name: item.name,
           kind: item.kind,

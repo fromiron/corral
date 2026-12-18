@@ -8,10 +8,9 @@ import type { CriteriaBoard as Board } from '../src/run/criteria.ts';
 
 // docs/specs/features/criteria-links.md: Run info's criteria.
 
-const issue = (reviewVersionId: string, round: number, reason: string, criterionId: string) => ({
-  reviewVersionId,
+const issue = (artifactVersionId: string, round: number, reason: string, criterionId: string) => ({
+  artifactVersionId,
   round,
-  latest: reviewVersionId === 'rev_2',
   severity: 'required' as const,
   reason,
   criterionId,
@@ -29,7 +28,7 @@ const board = (more: Partial<Board> = {}): Board => ({
   ],
   outside: [issue('rev_2', 2, 'Typos.', 'general')],
   outsideAdvice: [],
-  last: { reviewVersionId: 'rev_2', verdict: 'revise', round: 2 },
+  last: { artifactVersionId: 'rev_2', verdict: 'revise', round: 2 },
   earlier: 0,
   changed: false,
   pending: false,

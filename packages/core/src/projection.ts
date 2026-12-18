@@ -207,23 +207,6 @@ export interface PatchView extends EventPayload<'patch.committed'> {
   executionIds: string[];
 }
 
-export interface ReviewView {
-  valid?: boolean;
-  design?: EventPayload<'review.recorded'>['design'];
-  stale: boolean;
-  newCriteriaVersionId: string | null;
-  reviewVersionId: string;
-  targetVersionId: string;
-  criteriaVersionId: string;
-  verdict: 'pass' | 'revise' | 'inconclusive';
-  issues: {
-    criterionId: string;
-    reason: string;
-    severity: 'required' | 'advisory';
-    evidenceRefs: string[];
-  }[];
-}
-
 export interface PreviewControlInterval {
   leaseId: string;
   takenEpoch: number;
@@ -291,8 +274,6 @@ export interface RunProjection {
   runtimeCheckpoints?: Record<string, EventPayload<'runtime.checkpoint_created'>>;
   compactions?: Record<string, EventPayload<'context.compaction_changed'>>;
   workPlans?: Record<string, EventPayload<'work_plan.updated'>>;
-  /** Reviews as recorded by the runtime, in order. */
-  reviews: Record<string, ReviewView>;
   /** Bumped by control changes (patches, P6); approvals and patches must name it. */
   controlRevision: number;
   patches: Record<string, PatchView>;
@@ -372,7 +353,6 @@ export function emptyProjection(runId: string): RunProjection {
     effects: {},
     questions: {},
     approvals: {},
-    reviews: {},
     controlRevision: 0,
     patches: {},
     currentCriteriaVersionId: null,
@@ -823,31 +803,6 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         },
       };
     }
-    case 'review.recorded': {
-      const { reviewVersionId, targetVersionId, criteriaVersionId, verdict, issues } =
-        event.payload;
-      const review: ReviewView = {
-        ...(event.payload.design ? { design: event.payload.design } : {}),
-        ...(event.payload.valid !== undefined ? { valid: event.payload.valid } : {}),
-        stale: false,
-        newCriteriaVersionId: null,
-        reviewVersionId,
-        targetVersionId,
-        criteriaVersionId,
-        verdict,
-        issues: issues.map(({ criterionId, reason, severity, evidenceRefs }) => ({
-          criterionId,
-          reason,
-          severity,
-          evidenceRefs,
-        })),
-      };
-      // Recorded again, it is the latest: it moves to the end of the key order.
-      const reviews = { ...p.reviews };
-      delete reviews[reviewVersionId];
-      reviews[reviewVersionId] = review;
-      return { ...p, reviews };
-    }
     case 'run.interrupted':
       return {
         ...p,
@@ -921,22 +876,6 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
           ],
         },
       };
-    }
-    case 'review.stale': {
-      const review = p.reviews[event.payload.reviewVersionId];
-      return review
-        ? {
-            ...p,
-            reviews: {
-              ...p.reviews,
-              [review.reviewVersionId]: {
-                ...review,
-                stale: true,
-                newCriteriaVersionId: event.payload.newCriteriaVersionId,
-              },
-            },
-          }
-        : p;
     }
     case 'patch.committed': {
       const patch = event.payload;

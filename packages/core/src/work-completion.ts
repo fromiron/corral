@@ -17,6 +17,7 @@ import {
 } from '@corral/contracts';
 import type { ConversationGoals, GoalRoundUsage } from './conversation-goal.ts';
 import { sha256Hex } from './definition-hash.ts';
+import type { RunProjection } from './projection.ts';
 import type { RunSnapshot, RunStore } from './store/run-store.ts';
 import { usageTotals } from './usage.ts';
 
@@ -67,6 +68,32 @@ export function reviewAttempt(
   };
 }
 
+export function reviewForRun(projection: RunProjection, work?: WorkRequest | null) {
+  const ids = projection.output?.artifactVersionIds;
+  if (
+    !work ||
+    projection.status !== 'succeeded' ||
+    projection.requestId !== work.requestId ||
+    work.runIds[projection.round - 1] !== projection.runId ||
+    ids?.length !== 1
+  )
+    return null;
+  return (
+    work.reviews?.findLast((attempt) => {
+      const { target, criteriaVersionId, submission } = attempt;
+      return (
+        attempt.status === 'submitted' &&
+        target.runId === projection.runId &&
+        target.artifactVersionId === ids[0] &&
+        criteriaVersionId === projection.currentCriteriaVersionId &&
+        submission?.attemptId === attempt.attemptId &&
+        submission.artifactVersionId === target.artifactVersionId &&
+        submission.criteriaVersionId === criteriaVersionId
+      );
+    })?.submission ?? null
+  );
+}
+
 export function reviewRecord(
   now: WorkRequest,
   attempt: WorkReview,
@@ -83,9 +110,6 @@ export function reviewRecord(
     review.criteriaVersionId === attempt.criteriaVersionId &&
     now.currentRunId === version.runId &&
     now.target?.artifactVersionId === version.artifactVersionId &&
-    (review.verdict === 'inconclusive' || review.evidenceRefs.length > 0) &&
-    (review.verdict !== 'revise' || review.findings.length > 0) &&
-    (review.verdict !== 'pass' || !review.findings.length) &&
     review.evidenceRefs.every((ref) => refs.has(ref)) &&
     review.findings.every(
       (f) =>

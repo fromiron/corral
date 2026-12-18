@@ -24,7 +24,7 @@ export {
   type AnnotationContentsProps,
 } from './AnnotationContents.tsx';
 export { ApprovalPanel, callLine, waitingToolPlan } from './ApprovalPanel.tsx';
-export { ArtifactViewer, GeneratedImage, ReviewSummary } from './ArtifactViewer.tsx';
+export { ArtifactViewer, GeneratedImage } from './ArtifactViewer.tsx';
 export { type Attempt, AttemptsTable } from './AttemptsTable.tsx';
 export {
   type AgentCheckpoint,

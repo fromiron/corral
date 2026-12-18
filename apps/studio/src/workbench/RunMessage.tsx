@@ -30,7 +30,6 @@ import {
   PresenceBadge,
   presenceTextClass,
   ReasoningSummary,
-  ReviewSummary,
   RunActions,
   RunReason,
   SafeMarkdown,
@@ -471,16 +470,10 @@ export function RunMessage({
     (sessionId
       ? !bodyCheckFailed &&
         (live || !settled || bodiesPending) &&
-        visible.some(
-          (result) =>
-            !result.media &&
-            !projection.reviews[result.artifactVersionId] &&
-            textOf(result) === undefined,
-        )
+        visible.some((result) => !result.media && textOf(result) === undefined)
       : visible.some(
           (result) =>
             !result.media &&
-            !projection.reviews[result.artifactVersionId] &&
             result.artifactVersionId !== preservedTurn?.artifactVersionId &&
             bodyMetadataCurrent &&
             canReadArtifactBody(projection, result.artifactVersionId) &&
@@ -718,13 +711,12 @@ export function RunMessage({
     const cutOff =
       kept !== null && shownText !== undefined && !projection.modelCalls[shownText[0]]?.responseRef;
     // The answer the conversation shows as it is: the body itself, not a result to count.
-    const inline = (result: ResultItem) =>
-      !partial && !result.media && !projection.reviews[result.artifactVersionId];
+    const inline = (result: ResultItem) => !partial && !result.media;
     // The one such answer hands its icon actions to the tail.
     const sole = shownResults.length === 1 ? shownResults[0] : undefined;
     const tailResult = sole && inline(sole) ? sole : undefined;
     const changes = fileChangeCount(toolCalls);
-    // Results drawn as their own folded blocks: images, reviews, partial results.
+    // Images and partial results have their own folded blocks.
     const blocks = visible.filter((result) => !inline(result)).length;
     const shownBlocks = shownResults.filter((result) => !inline(result));
     const resultBlock = (result: ResultItem, index: number) => (
@@ -733,7 +725,6 @@ export function RunMessage({
         result={result}
         text={textOf(result)}
         projection={projection}
-        criteria={criteria}
         bodyMetadataCurrent={bodyMetadataCurrent}
         readEnded={bodyCheckFailed || resultError}
         label={label}
@@ -1218,7 +1209,6 @@ export function RunMessage({
           result={result}
           text={textOf(result)}
           projection={projection}
-          criteria={criteria}
           bodyMetadataCurrent={bodyMetadataCurrent}
           readEnded={bodyCheckFailed || resultError}
           label={label}
@@ -1326,7 +1316,6 @@ function ChatResult({
   result,
   text,
   projection,
-  criteria,
   label,
   sessionId,
   partial,
@@ -1339,7 +1328,6 @@ function ChatResult({
   result: ResultItem;
   text: string | undefined;
   projection: RunProjection;
-  criteria: ReturnType<typeof criteriaVersions>;
   label: (purpose: string, recorded?: string) => string;
   sessionId: string | null;
   partial: boolean;
@@ -1365,17 +1353,9 @@ function ChatResult({
     if ((open === true || inline) && (text !== undefined || result.media)) markRunReviewed();
   }, [open, inline, text, result.media]);
   const author = projection.executions[result.authorExecutionId];
-  const review = projection.reviews[result.artifactVersionId];
   const readable = bodyMetadataCurrent && canReadArtifactBody(projection, result.artifactVersionId);
-  const target = review ? projection.artifacts[review.targetVersionId] : null;
   // No body is on its way: what is unconfirmed or readable but unread waits for nothing.
-  const unread = readEnded && (!bodyMetadataCurrent || (readable && !result.media && !review));
-  const { location, search } = resultLink(projection, sessionId);
-  const artifactLink = (id: string) => (
-    <Link {...location} search={search(id)} className="underline">
-      {projection.artifacts[id]?.name ?? id} · {id}
-    </Link>
-  );
+  const unread = readEnded && (!bodyMetadataCurrent || (readable && !result.media));
   const actions = actionsInTail ? null : (
     <ResultActions
       projection={projection}
@@ -1388,7 +1368,7 @@ function ChatResult({
   // The model call that wrote the answer: a quote of it counts in its drawn text.
   const replyCall = projection.artifacts[result.artifactVersionId]?.modelCallId;
   // in a conversation the answer is always visible, without a version header.
-  if (sessionId && !partial && !result.media && !review)
+  if (sessionId && !partial && !result.media)
     return (
       <div className="flex min-w-0 flex-col gap-1 wrap-anywhere" data-testid="chat-result">
         {text !== undefined ? (
@@ -1441,22 +1421,6 @@ function ChatResult({
               versionId={result.artifactVersionId}
               name={result.name}
               media={result.media}
-            />
-          ) : review ? (
-            <ReviewSummary
-              review={review}
-              criteria={criteria}
-              artifactLink={artifactLink}
-              evidenceLink={(id) => (projection.artifacts[id] ? artifactLink(id) : null)}
-              target={
-                <Link
-                  {...location}
-                  search={search(review.targetVersionId)}
-                  className="underline-offset-2 hover:underline"
-                >
-                  {target ? `${target.name} v${target.version}` : review.targetVersionId}
-                </Link>
-              }
             />
           ) : text === undefined ? (
             <p className="text-caption text-muted-foreground">{ta('loading')}</p>

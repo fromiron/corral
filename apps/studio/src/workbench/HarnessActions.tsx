@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { useHarnessProposal } from './HarnessProposalDialog.tsx';
-import { criterionId, reviewFor, stepOf } from './harnessProposal.ts';
+import { stepOf } from './harnessProposal.ts';
 import { useRegressionEval } from './RegressionEvalDialog.tsx';
 import { runIdentity, summary } from './runIdentity.ts';
 
@@ -118,22 +118,16 @@ export function InstructionHarnessActions({
 }
 
 async function readFinding(transport: Transport, row: CriterionRow, unread: string) {
-  const findings = [...row.reviewFindings.toReversed(), ...row.counterFindings.toReversed()];
-  const criterion = criterionId(row.index);
-  for (const finding of findings) {
-    const run = await readRun(transport, finding.runId);
-    const review = reviewFor(run.projection, finding.executionId, criterion);
-    if (!review) continue;
-    const author = run.projection.artifacts[review.targetVersionId]?.authorExecutionId;
-    return {
-      ...run,
-      runId: finding.runId,
-      review,
-      criterion,
-      step: stepOf(run.projection, run.snapshot, author),
-    };
-  }
-  throw new Error(unread);
+  const latest = row.reviewFindings.at(-1);
+  if (!latest) throw new Error(unread);
+  const run = await readRun(transport, latest.runId);
+  const author = run.projection.artifacts[latest.artifactVersionId]?.authorExecutionId;
+  return {
+    ...run,
+    runId: latest.runId,
+    attemptId: latest.attemptId,
+    step: stepOf(run.projection, run.snapshot, author),
+  };
 }
 
 export function CriterionHarnessActions({
@@ -149,7 +143,7 @@ export function CriterionHarnessActions({
   const proposal = useHarnessProposal();
   const regression = useRegressionEval();
   const unread = useTranslations('Compare')('readFailed');
-  const findings = [...row.reviewFindings, ...row.counterFindings];
+  const findings = row.reviewFindings;
   if (!shown || findings.length === 0) return null;
   return (
     <span className="inline-flex items-center gap-0.5" data-criterion-actions={row.index}>
@@ -164,8 +158,8 @@ export function CriterionHarnessActions({
               source: {
                 kind: 'finding',
                 runId: found.runId,
-                reviewVersionId: found.review.reviewVersionId,
-                criterionId: found.criterion,
+                attemptId: found.attemptId,
+                criterion: row.index,
               },
               runNumber: found.number,
               agentName: found.step.stepName,

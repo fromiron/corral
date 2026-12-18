@@ -97,27 +97,43 @@ async function harnessFixture(fake?: ReturnType<typeof fakeOpenAI>) {
   const store = new SqliteRunStore(db),
     projection = emptyProjection('run_fixture');
   projection.status = 'succeeded';
-  projection.reviews.review = {
-    reviewVersionId: 'review',
-    targetVersionId: 'artifact',
-    criteriaVersionId: 'criteria',
-    verdict: 'revise',
-    issues: [
+  const snapshot = runSnapshot({ criteriaVersionId: 'criteria' });
+  projection.requestId = snapshot.requestId;
+  projection.output = { artifactVersionIds: ['artifact'] };
+  projection.currentCriteriaVersionId = snapshot.criteriaVersionId;
+  store.insertRun({ runId: projection.runId, sessionId: session, projection, snapshot });
+  store.putWorkRequest({
+    requestId: snapshot.requestId,
+    sessionId: session,
+    commandId: 'cmd',
+    input: snapshot.input,
+    options: { mode: 'mock', choice: { modelProfile: snapshot.main.modelProfile } },
+    round: 1,
+    revision: 1,
+    phase: 'needs_revision',
+    paused: false,
+    runIds: [projection.runId],
+    currentRunId: projection.runId,
+    maxContinuations: 0,
+    remainingContinuations: 0,
+    reviews: [
       {
-        criterionId: 'accuracy',
-        reason: 'Check the source.',
-        severity: 'required',
-        evidenceRefs: [],
+        attemptId: 'review',
+        criteriaVersionId: 'criteria',
+        modelProfile: 'model-a',
+        target: { runId: projection.runId, artifactVersionId: 'artifact' },
+        status: 'submitted',
+        submission: {
+          attemptId: 'review',
+          artifactVersionId: 'artifact',
+          criteriaVersionId: 'criteria',
+          verdict: 'revise',
+          summary: 'Review references.',
+          evidenceRefs: ['artifact'],
+          findings: [{ criterion: 1, issue: 'Check the source.', evidenceRefs: ['artifact'] }],
+        },
       },
     ],
-    stale: false,
-    newCriteriaVersionId: null,
-  };
-  store.insertRun({
-    runId: projection.runId,
-    sessionId: session,
-    projection,
-    snapshot: runSnapshot({ criteriaVersionId: 'criteria' }),
   });
   const original = store.getRun(projection.runId);
   const target = { kind: 'worktree', path: 'guidance.md' } as const;
@@ -191,9 +207,15 @@ test('authenticated SDK trusts only reviewed bytes, creates new Paddock and libr
   const source = {
     kind: 'finding',
     runId: projection.runId,
-    reviewVersionId: 'review',
-    criterionId: 'accuracy',
+    attemptId: 'review',
+    criterion: 1,
   } as const;
+  await expect(
+    api.createHarnessProposal(session, { source: { ...source, attemptId: 'another' }, target }),
+  ).rejects.toMatchObject({ status: 404 });
+  await expect(
+    api.createHarnessProposal(session, { source: { ...source, criterion: 2 }, target }),
+  ).rejects.toMatchObject({ status: 404 });
   const first = await api.createHarnessProposal(session, { source, target }),
     stale = await api.createHarnessProposal(session, { source, target });
   await api.editHarnessProposal(session, first.proposalId, 'Always cite the source.');

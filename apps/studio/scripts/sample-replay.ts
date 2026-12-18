@@ -59,7 +59,7 @@ const run = await waitForProjection(transport, first.runId, finished);
 if (run.status !== 'succeeded') throw new Error(run.statusReason ?? run.status);
 
 const observed = (
-  sourceKind: 'verification_report' | 'review_record',
+  sourceKind: 'verification_report',
   sourceId: string,
   tree = HEAD,
 ): ProofProvenance => ({
@@ -69,14 +69,14 @@ const observed = (
   sourceId,
   recordedAt: RECORDED,
 });
-const writer = run.executionOrder.find((id) => run.executions[id]?.purpose === 'main');
-if (!writer) throw new Error('Missing execution');
+const answer = run.output?.artifactVersionIds[0];
+if (!answer) throw new Error('Missing result');
 const proof: ProofBriefView = {
   sessionId: SESSION,
   baseTree: BASE,
   headTree: HEAD,
   latestVerdict: 'pass',
-  overallProvenance: observed('review_record', 'review_round_2'),
+  overallProvenance: { kind: 'agent_summary' },
   criteriaMatrix: {
     kind: 'criteria_matrix',
     rows: [
@@ -87,10 +87,11 @@ const proof: ProofBriefView = {
         reviewFindings: [
           {
             runId: first.runId,
-            executionId: writer,
+            attemptId: 'review_round_1',
+            artifactVersionId: answer,
             round: 1,
-            text: 'The budget resets on every redirect, so a redirect loop retries forever.',
-            severity: 'required',
+            text: 'Keep the redirect-loop test to catch any future reset of the retry budget.',
+            severity: 'advisory',
           },
         ],
         counterFindings: [],
@@ -123,7 +124,7 @@ const proof: ProofBriefView = {
       },
     ],
     latestVerdict: 'pass',
-    provenance: observed('review_record', 'review_round_2'),
+    provenance: { kind: 'agent_summary' },
   },
   checksCompare: {
     kind: 'checks_compare',

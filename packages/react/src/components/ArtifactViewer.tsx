@@ -1,10 +1,11 @@
-import { type BinaryArtifact, ImageInput } from '@corral/contracts';
-import { artifactLineage, canReadArtifactBody, type RunProjection } from '@corral/core';
+import { type BinaryArtifact, ImageInput, type ReviewSubmission } from '@corral/contracts';
+import { artifactLineage, canReadArtifactBody } from '@corral/core';
 import { Fragment, type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import { type CriteriaVersion, criteriaVersions, criterionRef } from '../run/criteria.ts';
 import { useRunDisplay } from '../run/display.tsx';
+import { currentReview } from '../run/results.ts';
 import type { RunSessionStore } from '../run/session.ts';
 import { CriterionLabel } from './CriteriaBoard.tsx';
 import {
@@ -29,6 +30,7 @@ import { SafeMarkdown } from './SafeMarkdown.tsx';
  */
 export function ArtifactViewer({
   session,
+  review: submission,
   versionId,
   onClose,
   onOpen,
@@ -38,8 +40,7 @@ export function ArtifactViewer({
   onClose: () => void;
   /** Opens another currently available reference; retired bodies never become links. */
   onOpen?: (artifactVersionId: string) => void;
-  /** Compatibility callback; historical artifact reuse is no longer offered. */
-  onStartFrom?: (from: { runId: string; artifactVersionId: string; label: string }) => void;
+  review?: ReviewSubmission | undefined;
 }) {
   const t = useTranslations('Artifact');
   const headingId = useId();
@@ -53,7 +54,8 @@ export function ArtifactViewer({
   const currentProjection = useStore(session, (s) => s.projection);
   const artifact = useRunDisplay(session, (s) => s.projection?.artifacts[shownId]);
   const text = useStore(session, (s) => s.artifactTexts[shownId]);
-  const review = useRunDisplay(session, (s) => s.projection?.reviews[shownId]);
+  const submitted = currentReview(projection, submission);
+  const review = submitted?.artifactVersionId === shownId ? submitted : null;
   const lineage = projection ? artifactLineage(projection, shownId) : null;
   const madeFrom = lineage?.inputArtifactVersionIds;
   const snapshot = useStore(session, (s) => s.snapshot);
@@ -71,9 +73,6 @@ export function ArtifactViewer({
         projection.currentCriteriaVersionId === shownId ||
         Object.values(projection.artifacts).some((value) => value.criteriaVersionId === shownId) ||
         Object.values(projection.executions).some((value) => value.criteriaVersionId === shownId) ||
-        Object.values(projection.reviews).some(
-          (value) => value.criteriaVersionId === shownId || value.newCriteriaVersionId === shownId,
-        ) ||
         Object.values(projection.approvals).some(
           (value) => value.criteriaVersionId === shownId || value.tool?.bodyRef === shownId,
         ) ||
@@ -240,8 +239,7 @@ export function ArtifactViewer({
           <ReviewSummary
             review={review}
             criteria={criteria}
-            target={link(review.targetVersionId)}
-            artifactLink={link}
+            target={artifact.name}
             evidenceLink={(id) => (currentProjection?.artifacts[id] ? link(id) : null)}
           />
         ) : null}
@@ -263,7 +261,7 @@ export function ArtifactViewer({
           />
         ) : text === undefined ? (
           <p className="text-caption text-muted-foreground">{t('loading')}</p>
-        ) : review ? null : (
+        ) : (
           <SafeMarkdown text={text} />
         )}
       </CardContent>
@@ -331,21 +329,16 @@ export function GeneratedImage({
   );
 }
 
-/** The same committed verdict in artifact detail and the conversation. */
-export function ReviewSummary({
+function ReviewSummary({
   review,
   target,
   criteria,
-  artifactLink,
   evidenceLink,
-  issueNote,
 }: {
-  review: RunProjection['reviews'][string];
+  review: ReviewSubmission;
   target: ReactNode;
   criteria?: ReadonlyMap<string, CriteriaVersion> | undefined;
-  artifactLink?: (id: string) => ReactNode;
   evidenceLink?: (id: string) => ReactNode | null;
-  issueNote?: (issue: RunProjection['reviews'][string]['issues'][number]) => ReactNode;
 }) {
   const t = useTranslations('Artifact');
   const c = useTranslations('Criteria');
@@ -358,62 +351,26 @@ export function ReviewSummary({
         <span className="text-muted-foreground"> · {t('reviewOf')} </span>
         {target}
       </p>
-      {review.stale ? (
-        <p role="status" className="text-warning">
-          {t('staleReview', {
-            previous: review.criteriaVersionId,
-            current: review.newCriteriaVersionId ?? '—',
-          })}
-        </p>
-      ) : null}
-      {review.design ? (
-        <div className="space-y-1 border-l border-border pl-2 text-muted-foreground">
-          <p>{t(review.design.scope === 'targeted' ? 'designTargeted' : 'designReleaseReport')}</p>
-          <p>{t('designEvidenceNote')}</p>
-          <p>
-            {t('designReport')} ·{' '}
-            {artifactLink?.(review.design.reportVersionId) ?? review.design.reportVersionId}
-          </p>
-          {review.design.tokenProposalVersionId ? (
-            <p>
-              {t('tokenProposal')} ·{' '}
-              {artifactLink?.(review.design.tokenProposalVersionId) ??
-                review.design.tokenProposalVersionId}
-            </p>
-          ) : null}
-          {review.design.preferenceSources.map((source, index) => (
-            <p
-              key={
-                source.origin === 'user_answer'
-                  ? `${source.requestId}:${source.questionId}`
-                  : `ai:${index}`
-              }
-            >
-              {t(source.origin === 'user_answer' ? 'preferenceAnswer' : 'preferenceAi')}
-              {source.origin === 'user_answer' ? ` · ${source.requestId}/${source.questionId}` : ''}
-            </p>
-          ))}
-        </div>
-      ) : null}
-      {review.issues.length > 0 ? (
+      <p className="whitespace-pre-wrap wrap-anywhere">{review.summary}</p>
+      {review.findings.length > 0 ? (
         <div>
           <p className="text-muted-foreground">{t('issues')}</p>
           <ul className="list-disc pl-5">
-            {review.issues.map((issue) => (
-              <li key={`${issue.criterionId}:${issue.reason}`}>
+            {review.findings.map((issue) => (
+              <li key={`${review.attemptId}:${issue.criterion}:${issue.issue}`}>
                 <p className="text-caption text-muted-foreground wrap-anywhere">
-                  {c(`severity.${issue.severity}`)}
+                  {c(review.verdict === 'revise' ? 'severity.required' : 'severity.advisory')}
                   {criteria ? (
                     <CriterionLabel
                       criterion={criterionRef(
                         criteria,
                         review.criteriaVersionId,
-                        issue.criterionId,
+                        'c' + issue.criterion,
                       )}
                     />
                   ) : null}
                 </p>
-                {issue.reason}
+                {issue.issue}
                 {issue.evidenceRefs.length > 0 ? (
                   <p className="text-caption text-muted-foreground">
                     {t('cited')}
@@ -425,14 +382,10 @@ export function ReviewSummary({
                     ))}
                   </p>
                 ) : null}
-                {issueNote?.(issue)}
               </li>
             ))}
           </ul>
         </div>
-      ) : null}
-      {review.verdict === 'inconclusive' && review.issues.length === 0 ? (
-        <p className="text-muted-foreground">{t('notAReview')}</p>
       ) : null}
     </div>
   );

@@ -36,8 +36,8 @@ export const ProposalSource = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('finding'),
     runId: Identifier,
-    reviewVersionId: Identifier,
-    criterionId: Identifier,
+    attemptId: Identifier,
+    criterion: z.int().positive(),
   }),
 ]);
 export const ProposalTarget = z.discriminatedUnion('kind', [

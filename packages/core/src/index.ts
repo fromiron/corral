@@ -124,5 +124,5 @@ export {
 export * from './transport.ts';
 export * from './usage.ts';
 export * from './usage-limit-resend.ts';
-export { reviewAttempt, reviewRecord } from './work-completion.ts';
+export { reviewAttempt, reviewForRun, reviewRecord } from './work-completion.ts';
 export * from './work-start.ts';

@@ -69,7 +69,7 @@ export const CollaborationTool = z.enum([
 ]);
 export type CollaborationTool = z.infer<typeof CollaborationTool>;
 
-export const OutputContract = z.enum(['text', 'notes', 'draft', 'review']);
+export const OutputContract = z.enum(['text', 'notes', 'draft']);
 export type OutputContract = z.infer<typeof OutputContract>;
 
 export const McpToolRef = z

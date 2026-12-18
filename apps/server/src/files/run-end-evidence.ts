@@ -646,7 +646,7 @@ export class RunEndEvidence {
     const limit = (n: number, max: number) =>
       Number.isFinite(n) ? Math.max(0, Math.min(max, Math.floor(n))) : 0;
     const maxFiles = limit(input.maxFiles, 32);
-    let remaining = limit(input.maxBytes, 32768);
+    let remaining = limit(input.maxBytes, 65536);
     const files: PinnedFile[] = [];
     for (const p of paths.sort((a, b) => order(a.path, b.path))) {
       if (!observedFilePath(p.path) || proofLabel(p.path) !== p.path) {
