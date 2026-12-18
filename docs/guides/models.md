@@ -1,6 +1,8 @@
 # Model connections
 
-Connect model providers on the **Connections** tab of the **Models** settings. To open the built screens from a source checkout, run `pnpm serve` or `pnpm corral dev`; to use them while editing the screens, run `pnpm dev --live`. `pnpm dev --live` does not build Studio; open the `http://localhost:5173/#bootstrap=…` link it prints in the terminal. **Add provider** lists every provider Pi supports, OpenAI-compatible addresses and external ACP agents. Models of a connected provider appear in the model picker without a profile ([spec](../specs/features/model-connections.md)). Credentials are stored only in `credentials.json` (mode 0600) in the user configuration folder outside the workspace: `$XDG_CONFIG_HOME/corral` or `~/.config/corral`, and `%APPDATA%\corral` on Windows. They never appear in Corral definitions, SQLite, events, exports or the screens.
+Connect model providers on the **Connections** tab of the **Models** settings. To open the built screens from a source checkout, run `pnpm serve` or `pnpm corral dev`; to use them while editing the screens, run `pnpm dev --live`. `pnpm dev --live` does not build Studio; open the `http://localhost:5173/#bootstrap=…` link it prints in the terminal. **Add provider** lists every provider Pi supports, OpenAI-compatible addresses and external ACP agents. Models of a connected provider appear in the model picker without a profile ([spec](../specs/features/model-connections.md)).
+
+Corral stores credentials in `credentials.json` (mode 0600) outside the workspace. The default folder is `$XDG_CONFIG_HOME/corral/playbook-profile` or `~/.config/corral/playbook-profile` on Unix and `%APPDATA%\corral\playbook-profile` on Windows. Set `CORRAL_CONFIG_DIR` to specify a different folder. Credentials stay out of Playbook files, SQLite, events, exports and screens.
 
 A Korean version of this guide is in [models.ko.md](models.ko.md).
 
@@ -148,6 +150,6 @@ Besides the entered values, the screen shows the effective values, their sources
 
 Core and the SDK use the same compaction engine. It uses the SDK's public request-preparation hook and session compaction entries, and it never runs alongside the SDK's internal automatic compaction or retry. This setting does not raise the provider's actual context limit.
 
-The values are fixed for a run before its first automatic-choice call. If the settings change during a run, later roles, sub-agents and resumed support keep the original values. The new values apply from the next run and from queued requests that actually start. A run whose past policy was not recorded is not assumed to have the current settings.
+Corral fixes these values before the first model call. If you change the settings during a run, later calls and parallel investigations in that run keep the original values. The new values apply from the next run and from queued requests that actually start. A run whose past policy was not recorded is not assumed to have the current settings.
 
 If another setting is saved while you edit, saving the earlier draft is refused as a conflict. The input stays, but cancel and reopen to edit from the latest settings. A failed save never changes the policy of a run already in progress.

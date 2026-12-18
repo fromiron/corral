@@ -271,7 +271,7 @@ WorkPlanPanel의 본문 로딩·검증을 공용 useWorkPlanSnapshot/selector로
 - UI에서 자연어 체크박스를 파싱하거나 도구 호출 횟수·시간 지연으로 항목을 체크하지 않는다.
 - 테스트용 script는 실제 host.invokeTool(update_plan) 경로로 revision을 만들고 Coordinator 이벤트를 UI가 받아야 한다. setState로 가짜 진행을 주입한 Storybook만으로 완료하지 않는다.
 - 실제 LLM의 계획 발행 여부는 별도 opt-in·기존 한도 내 smoke로 확인한다. 일반 CI는 결정적 fixture를 사용한다. 실제 LLM이 계획을 발행하지 않은 경우 UI에 가짜 계획을 생성하지 않는다.
-- 계획은 진행 표시다. 항목은 제목과 상태(pending/in_progress/completed)만 가지며 검증 필수 표시나 증거 참조가 없다. Coordinator는 계획 갱신을 검사 결과와 대조하지 않는다. 검증 여부는 계획이 아니라 실행 결과의 검사 표시, 변경의 검사 보기, 팀의 검사 노드가 실제 검사 기록으로 보인다. 계획의 완료는 작업의 제출·완료·검증을 뜻하지 않는다.
+- 계획은 진행 표시다. 항목은 제목과 상태(pending/in_progress/completed)만 가지며 검증 필수 표시나 증거 참조가 없다. Coordinator는 계획 갱신을 검사 결과와 대조하지 않는다. 실행 결과와 변경 탭의 검사 보기에서는 [필수 검사](features/proof-brief.md)의 실제 기록을 확인할 수 있다. 계획의 완료는 작업의 제출·완료·검증을 뜻하지 않는다.
 
 ### 5.5 실행별 계획
 

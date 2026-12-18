@@ -68,7 +68,9 @@ Open a linked PR from **Session details**. **Brief** shows evidence for the comp
 
 In a **New meeting**, use **Blind round** to collect independent answers. Compare proposals and dissent on the whiteboard, adopt a decision and hand its criteria to a conversation as a draft or start work immediately.
 
-Choose **Fix a bug**, **Review changes** or **Investigate a cause** in the composer for one request. Open **Improve playbook** from the result to adjust instructions, skills and completion conditions. Save it for this project or all your projects.
+In the composer, open **+ → Playbooks** or type `/playbook`. Choose **Fix a bug**, **Review changes** or **Investigate a cause** for one request. To keep using it, select its name and choose **Pin to this conversation**.
+
+Open **Improve playbook** on the result to adjust instructions, skills and completion conditions. Choose **Preview changes** and save it for this project or all your projects. If you share a file in the repository, review it in the working copy where you want to use it.
 
 Add a registered check or independent review to see what was verified and what remains. Accepting a result leaves file approval in **Changes** up to you.
 

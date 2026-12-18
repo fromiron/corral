@@ -8,7 +8,7 @@ Start with one model and one request. This guide follows a checkout bug from a c
 
 Open **Settings → Models → Connections → Add provider**. Sign in with a supported subscription, enter an API key or add an OpenAI-compatible endpoint. [Model connections](models.md) covers the options and where credentials are stored. Live requests may incur charges.
 
-You can also register an [ACP agent](../specs/features/acp-adapter.md) through **Add provider**. Select it in the composer for a whole conversation or assign it to one team role. It runs on the host with its own tools, isolation and approval policies. It may write files and reach outside the worktree. Corral adds no sandbox and handles supported permission requests only when the agent sends them. It distinguishes reported activity from file changes observed through snapshots. Internal model requests and full context remain unobserved. See [Known limits](../../README.md#known-limits).
+You can also register an [ACP agent](../specs/features/acp-adapter.md) through **Add provider**. Choose it in the composer to handle the conversation. If you enable independent review, select a separate review model that Corral can restrict to read-only access. It runs on the host with its own tools, isolation and approval policies. It may write files and reach outside the worktree. Corral adds no sandbox and handles supported permission requests only when the agent sends them. It distinguishes reported activity from file changes observed through snapshots. Internal model requests and full context remain unobserved. See [Known limits](../../README.md#known-limits).
 
 ## 2. Start a conversation
 
@@ -64,7 +64,14 @@ Returning to a saved file link restores the selection even when the file is on a
 
 ## Optional Playbooks and meetings
 
-Choose a Playbook in the composer to apply it once. Check the conditions before sending. Afterward, open the result to review evidence or save your changes for future requests.
+### Try a Playbook and refine it
+
+1. Open **+ → Playbooks** in the composer, or type `/playbook`. Choose **Fix a bug** for the payment example. It uses your current model.
+2. Select the name in the composer to read the instructions. Choose **Use once** after any edits, then send your request. Your next request starts without that selection.
+3. On the result, choose **Improve playbook**. Give your copy a name and add an instruction such as “Include the failing test output before the fix.” If a regression check is registered, select it under **Required checks** to have Corral verify the change.
+4. Choose **Preview changes**, then **Save playbook**. Choose **Use once** to apply it to your next draft. To keep using it, select its name and choose **Pin to this conversation**. **Skip once** leaves the pin in place.
+
+The result shows the checks that ran. When **User approval** is on, **Adopt result** accepts that request's result. Review and approve file changes separately in **Changes**.
 
 ### Decide in a meeting
 

@@ -630,6 +630,24 @@ it('checks external drivers and playbook constraints before spawning any agent',
     reviewer: { modelProfile: 'missing-pi' },
     playbook: { kind: 'draft' as const, content },
   };
+  const repository = f.repository();
+  const setAdvisor = async (modelProfile: string | null) => {
+    const session = await repository.getSession(f.sessionId);
+    if (!session) throw new Error('Missing ACP conversation');
+    const saved = await repository.updateSession(f.sessionId, {
+      expectedRevision: session.revision,
+      advisor: modelProfile ? { modelProfile } : null,
+    });
+    expect(saved.ok).toBe(true);
+  };
+  await setAdvisor('missing-pi');
+  expect(await transport.prepareRun(unused)).toMatchObject({
+    ready: false,
+    problems: [{ field: 'advisor' }],
+  });
+  await setAdvisor('model-a');
+  expect(await transport.prepareRun(unused)).toEqual({ ready: true, problems: [] });
+  await setAdvisor(null);
   expect(await transport.prepareRun(unused)).toEqual({ ready: true, problems: [] });
   const review = { kind: 'draft', content: { ...content, independentReview: true } } as const;
   expect(await transport.prepareRun({ ...request, playbook: review })).toMatchObject(

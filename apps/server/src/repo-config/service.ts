@@ -91,7 +91,7 @@ export class SharedConfig {
         `SELECT s.project_id,EXISTS(SELECT 1 FROM conversation_branch_drafts d WHERE d.session_id=s.id) AS independent_review,s.review_pr_origin_json,w.binding_id,w.copy_generation,w.worktree_path,w.review_config_json,w.pinned_head_tree,w.base_tree FROM work_sessions s LEFT JOIN session_worktrees w ON w.session_id=s.id AND w.removed_at IS NULL WHERE s.id=?`,
       )
       .get(sessionId);
-    if (!row) throw new ToolRefusal('CAPABILITY_DENIED', 'The review target is unavailable');
+    if (!row) throw new ToolRefusal('CAPABILITY_DENIED', 'The work session is unavailable');
     const project = this.projectScope(row.project_id);
     if (!row.worktree_path) {
       if (

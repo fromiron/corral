@@ -156,12 +156,23 @@ test('the Korean built-in shown in the composer stays pinned to the same instruc
   expect(corral.errors).toEqual([]);
 });
 
-test('a blocked playbook keeps the draft and selection without starting work', async ({
+test('a blocked playbook keeps the draft, attachment and selection until one successful retry', async ({
   page,
   corral,
 }) => {
   await startChat(page, corral);
   await requestBox(page).fill('Keep this unsent change');
+  const request = page.getByRole('region', { name: 'Request', exact: true });
+  await request.getByRole('button', { name: 'Attachments', exact: true }).click();
+  const file = page.waitForEvent('filechooser');
+  await page.getByRole('menuitem', { name: 'Attach files', exact: true }).click();
+  await (await file).setFiles({
+    name: 'failure.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('Duplicate payment warning'),
+  });
+  const attachment = request.getByRole('button', { name: 'Remove failure.txt', exact: true });
+  await expect(attachment).toBeVisible();
   await selectPlaybook(page, 'Fix a bug');
   const message = 'Choose the latest playbook version.';
   await page.route(
@@ -182,6 +193,20 @@ test('a blocked playbook keeps the draft and selection without starting work', a
   expect(corral.server.coordinator.listRuns()).toHaveLength(0);
   expect((await session(page)).entries).toHaveLength(0);
   expect(corral.fake?.seen.tokens).toHaveLength(0);
+  await expect(attachment).toBeVisible();
+  corral.fake?.answerWith('The request was retried.');
+  await request.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(page.getByTestId('chat-timeline')).toContainText('The request was retried.');
+  expect((await session(page)).entries).toMatchObject([
+    { text: 'Keep this unsent change', attachments: [{ name: 'failure.txt' }] },
+  ]);
+  const runs = corral.server.coordinator.listRuns();
+  expect(runs).toHaveLength(1);
+  expect(corral.server.coordinator.getRunSnapshot(runs[0]?.runId ?? '')?.playbook?.id).toBe(
+    'fix-bug',
+  );
+  await expect(attachment).toHaveCount(0);
+  await expect(page.getByTestId('playbook-selection')).toHaveCount(0);
   expect(corral.errors).toEqual([]);
 });
 

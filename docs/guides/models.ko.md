@@ -2,7 +2,9 @@
 
 영문 [models.md](models.md)가 정본이다. 두 문서가 다르면 영문을 따른다.
 
-로컬 서버의 **Models** 화면 **연결** 탭에서 모델 공급자에 연결한다. 빌드된 화면은 `pnpm serve` 또는 `pnpm corral dev`로 열고, 화면을 고치면서 쓰려면 `pnpm dev --live`로 연다. `pnpm dev --live`는 Studio를 빌드하지 않으며, 터미널에 나온 `http://localhost:5173/#bootstrap=…`로 연다. **공급자 추가**는 Pi가 지원하는 모든 공급자, OpenAI 호환 주소, 외부 ACP 에이전트를 보여 준다. 연결된 공급자의 모델은 프로필을 만들지 않아도 모델 선택기에 나온다([명세](../specs/features/model-connections.md)). 자격 증명은 작업 공간 밖 사용자 설정 디렉터리(`$XDG_CONFIG_HOME/corral` 또는 `~/.config/corral`, Windows `%APPDATA%\corral`)의 `credentials.json`(0600)에만 저장한다. Corral 정의·SQLite·이벤트·export·화면에는 나오지 않는다.
+로컬 서버의 **Models** 화면 **연결** 탭에서 모델 공급자에 연결한다. 빌드된 화면은 `pnpm serve` 또는 `pnpm corral dev`로 열고, 화면을 고치면서 쓰려면 `pnpm dev --live`로 연다. `pnpm dev --live`는 Studio를 빌드하지 않으며, 터미널에 나온 `http://localhost:5173/#bootstrap=…`로 연다. **공급자 추가**는 Pi가 지원하는 모든 공급자, OpenAI 호환 주소, 외부 ACP 에이전트를 보여 준다. 연결된 공급자의 모델은 프로필을 만들지 않아도 모델 선택기에 나온다([명세](../specs/features/model-connections.md)).
+
+자격 증명은 작업 공간 밖의 `credentials.json`(0600)에 저장한다. 기본 설정 폴더는 `$XDG_CONFIG_HOME/corral/playbook-profile` 또는 `~/.config/corral/playbook-profile`이고, Windows에서는 `%APPDATA%\corral\playbook-profile`이다. `CORRAL_CONFIG_DIR`을 지정하면 그 폴더를 쓴다. 작업 방식 파일, SQLite, 이벤트, 내보낸 기록이나 화면에 자격 증명을 포함하지 않는다.
 
 ## 연결 방법
 
@@ -17,7 +19,7 @@
 
 ## 프로필
 
-프로필은 모델에 붙인 이름이다(`model-a`, `model-b` 등). 기본 팀은 이 이름으로 모델을 가리키고, 프로필마다 컨텍스트와 압축 값을 따로 정할 수 있다. 연결된 공급자의 다른 모델은 프로필 없이 바로 고를 수 있으므로, 이름이나 모델별 설정이 필요할 때만 프로필을 만든다. 프로필 수에는 한도가 없다. Models 화면의 **모델 편집**에서 고르거나, 작업 공간의 `.corral-state/config.json`을 직접 고친다. 화면에서 저장하면 두 키(`modelProfiles`, `modelProviders`)만 바뀌고 서버를 다시 시작하지 않아도 다음 Run부터 쓰인다.
+프로필은 모델에 붙인 이름이다(`model-a`, `model-b` 등). 프로필마다 컨텍스트와 압축 값을 따로 정할 수 있다. 연결된 공급자의 다른 모델은 프로필 없이 바로 고를 수 있으므로, 이름이나 모델별 설정이 필요할 때만 프로필을 만든다. 프로필 수에는 한도가 없다. Models 화면의 **모델 편집**에서 고르거나, 작업 공간의 `.corral-state/config.json`을 직접 고친다. 화면에서 저장하면 두 키(`modelProfiles`, `modelProviders`)만 바뀌고 서버를 다시 시작하지 않아도 다음 Run부터 쓰인다.
 
 ```json
 {
@@ -148,6 +150,6 @@ Models → 모델 편집에서 엔드포인트와 프로필을 추가한다. 이
 
 Core와 SDK에 같은 압축 엔진을 적용한다. SDK 공개 요청 준비 hook과 session compaction entry를 사용하며 SDK 내부 자동 압축·retry와 중복 실행하지 않는다. 이 설정은 공급자의 실제 컨텍스트 한도를 늘리지 않는다.
 
-값은 최초 모델 호출 전부터 Run에 고정된다. 실행 중 설정을 바꿔도 후속 실행·하위 에이전트·지원 재개는 원래 값을 사용한다. 다음 Run과 실제 시작되는 대기 요청부터 새 값을 쓴다. 과거 정책이 기록되지 않은 Run은 현재 설정으로 추정하지 않는다.
+값은 최초 모델 호출 전부터 Run에 고정된다. 실행 중 설정을 바꿔도 같은 실행의 후속 호출과 병렬 조사는 원래 값을 사용한다. 다음 Run과 실제 시작되는 대기 요청부터 새 값을 쓴다. 과거 정책이 기록되지 않은 Run은 현재 설정으로 추정하지 않는다.
 
 편집 중 다른 설정을 저장하면 기존 초안 저장은 충돌로 거절된다. 입력은 남지만, 취소 후 다시 열어 최신 설정에서 편집해야 한다. 저장 실패가 이미 실행 중인 Run 정책을 바꾸지는 않는다.
