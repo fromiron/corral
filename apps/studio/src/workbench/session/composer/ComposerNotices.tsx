@@ -185,6 +185,11 @@ export function ComposerNotices({
               {refusal.message}
             </p>
           )}
+          {refusal.field === 'advisor' && onAdvisor ? (
+            <Button variant="secondary" disabled={busy} onClick={onAdvisor}>
+              {tr('chooseAdvisor')}
+            </Button>
+          ) : null}
           {prepareActions}
         </div>
       ) : refusal?.recorded ? (

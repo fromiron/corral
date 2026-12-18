@@ -1,11 +1,13 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { MeetingHandoffReceipt, MeetingView } from '@corral/contracts';
-import { builtinPlaybooks } from '@corral/core';
+import { builtinPlaybooks, playbookRef } from '@corral/core';
 import { ScriptedAgentAdapter } from '@corral/testkit';
 import { expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
+import { writePlaybook } from '../src/playbooks/markdown.ts';
 import { criteriaMatrix, reviewInputs } from '../src/proof-brief/assemble.ts';
 
 it('adopts secretary minutes over HTTP, starts one pinned handoff, and explicitly discusses its result', async () => {
@@ -245,6 +247,67 @@ it('adopts secretary minutes over HTTP, starts one pinned handoff, and explicitl
     const discussed = (await (await call('GET', path)).json()) as MeetingView;
     expect(discussed.rounds.at(-1)?.message).toContain('The report is ready.');
     expect(discussed.rounds.at(-1)?.message).toContain('Rounds: 1');
+    const folder = join(directory, 'source');
+    const books = join(folder, '.corral', 'playbooks');
+    mkdirSync(books, { recursive: true });
+    writeFileSync(
+      join(books, 'sample.md'),
+      writePlaybook({ ...builtinPlaybooks()[0]!.content, id: 'sample' }),
+    );
+    const git = (...args: string[]) =>
+      execFileSync(
+        'git',
+        ['-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid', ...args],
+        { cwd: folder },
+      );
+    git('init', '-q', '-b', 'main');
+    git('add', '.');
+    git('commit', '-qm', 'initial');
+    const project = '/api/v1/projects/default';
+    const linked = await call('PUT', project + '/workspace', { path: folder });
+    expect(linked.ok).toBe(true);
+    const file = (await (await call('GET', project + '/playbooks?details=1')).json()).files[0];
+    expect(file.trusted).toBe(false);
+    const decision = await call('POST', project + '/playbooks/trust', {
+      commandId: 'review_book',
+      target: file.target,
+      id: 'sample',
+      expected: file.version,
+      decisionRevision: file.decisionRevision,
+      trusted: true,
+    });
+    expect(decision.ok).toBe(true);
+    const shared = {
+      ...request,
+      commandId: 'original_only',
+      execution: {
+        ...request.execution,
+        playbook: { kind: 'saved', ref: playbookRef(file.snapshot) },
+      },
+    };
+    const original = await call('POST', `${path}/handoffs`, shared);
+    const received = await original.json();
+    expect(received).toMatchObject({ handoff: { state: 'started', runId: expect.any(String) } });
+    expect(server.coordinator.getRunSnapshot(received.handoff.runId)?.playbook?.hash).toEqual(
+      file.snapshot.hash,
+    );
+    await vi.waitFor(() =>
+      expect(server.coordinator.getSnapshot(received.handoff.runId).projection.status).toBe(
+        'succeeded',
+      ),
+    );
+    const copy = await call('POST', `/api/v1/sessions/${handoff.targetSessionId}/worktree`, {});
+    expect(copy.ok).toBe(true);
+    const rejected = await call('POST', `${path}/handoffs`, {
+      ...shared,
+      commandId: 'other_copy',
+      target: { kind: 'existing', sessionId: handoff.targetSessionId },
+    });
+    expect((await rejected.json()).handoff).toMatchObject({
+      state: 'refused',
+      runId: null,
+      detail: expect.stringContaining('working copy'),
+    });
   } finally {
     await server.close();
     rmSync(directory, { recursive: true, force: true });

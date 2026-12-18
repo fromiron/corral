@@ -92,6 +92,7 @@ export function useRequestTools({
     },
   };
   return {
+    title: t('title'),
     open,
     chip: value ? (
       <Button

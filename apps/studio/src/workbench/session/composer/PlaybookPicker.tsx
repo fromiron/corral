@@ -148,6 +148,19 @@ export function usePlaybookPicker({
   };
   return {
     current: current ?? undefined,
+    snapshot: current ? snapshot : null,
+    loading,
+    skipChecks:
+      current &&
+      snapshot?.content.checkIds.length &&
+      (snapshot.scope !== 'repository' || selectedFile?.trusted)
+        ? () =>
+            select({
+              kind: 'draft',
+              content: { ...snapshot.content, checkIds: [] },
+              ...(current.reviewer ? { reviewer: current.reviewer } : {}),
+            })
+        : undefined,
     improve: (runId: string) => editor.open({ runId }),
     edit,
     open,

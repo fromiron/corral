@@ -6,9 +6,11 @@ import {
   ModelChoice,
   type PermissionMode,
   type PlaybookPreference,
+  type PlaybookSnapshot,
   type RunReference,
 } from '@corral/contracts';
 import { sha256Hex } from '@corral/core';
+import { usePlaybookName } from '@corral/react';
 import {
   Banner,
   BannerTitle,
@@ -33,6 +35,7 @@ import { useServices } from '../../../services.tsx';
 import { AutoModelMenu } from '../../AutoModelMenu.tsx';
 import { useExternalAgents } from '../../automation.ts';
 import { externalModelOptionId, useExternalModelOptions } from '../../externalModelOptions.ts';
+import { PlaybookConditions } from '../../PlaybookConditions.tsx';
 import type { ProfileInfo } from '../../useModels.ts';
 import { readWorkspaceAgain } from '../../workspaceEvents.ts';
 import { newCommandId } from './send.ts';
@@ -65,6 +68,8 @@ export function CompareLaunch({
   references,
   unresolved,
   playbook,
+  snapshot,
+  loadingPlaybook,
   profiles,
   preferred,
   permissionMode,
@@ -75,6 +80,8 @@ export function CompareLaunch({
   references: RunReference[];
   unresolved: boolean;
   playbook?: PlaybookPreference | undefined;
+  snapshot: PlaybookSnapshot | null;
+  loadingPlaybook: boolean;
   profiles: ProfileInfo[] | null;
   preferred: string;
   permissionMode: PermissionMode | undefined;
@@ -82,6 +89,8 @@ export function CompareLaunch({
 }) {
   const t = useTranslations('Compare');
   const ta = useTranslations('Attempts');
+  const tb = useTranslations('Playbooks');
+  const title = usePlaybookName();
   const { workspaces, workspaceId } = useServices();
   const connected = (profiles ?? []).filter((profile) => profile.available);
   const agents = useExternalAgents().value?.agents ?? [];
@@ -235,6 +244,16 @@ export function CompareLaunch({
           <DialogDescription>{t('launchDescription')}</DialogDescription>
         </DialogHeader>
         <DialogPanel className="flex flex-col gap-3">
+          {snapshot ? (
+            <div className="grid min-w-0 gap-1 wrap-anywhere">
+              <strong>{title(snapshot)}</strong>
+              <PlaybookConditions book={snapshot} reviewer={reviewer} profiles={profiles} />
+            </div>
+          ) : playbook ? (
+            <span role="status" className="text-caption">
+              {tb(loadingPlaybook ? 'loadingLibrary' : 'missing')}
+            </span>
+          ) : null}
           {selected.map((value, index) => (
             <div
               // biome-ignore lint/suspicious/noArrayIndexKey: a model may be chosen twice
@@ -330,7 +349,7 @@ export function CompareLaunch({
           {!allStarted || incompleteEntry ? (
             <Button
               variant={result ? 'secondary' : 'primary'}
-              disabled={!ready || busy}
+              disabled={!ready || busy || (!!playbook && !snapshot && !pending)}
               loading={busy}
               onClick={() => void launch()}
             >

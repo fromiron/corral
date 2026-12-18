@@ -1421,7 +1421,7 @@
     "evidenceEnd": "검사 기준 끝 트리",
     "continuedStatus": "이어간 실행: {status}",
     "continuationUnread": "이어간 실행을 확인하지 못했습니다.",
-    "launchDescription": "같은 초안을 모델마다 별도 서브세션으로 보냅니다.",
+    "launchDescription": "같은 초안을 모델마다 별도 서브세션으로 보냅니다. 실행마다 추가 비용이 들 수 있습니다.",
     "launchModel": "모델 {index, number}",
     "launchAdd": "모델 추가",
     "launchRemove": "모델 {index, number} 빼기",
@@ -8304,7 +8304,8 @@
     "registeredChecks": "필수 검사",
     "saveReviewer": "검토 모델 저장",
     "reviewerSaved": "이 기기에 검토 모델을 저장했습니다.",
-    "reviewerStorage": "검토 모델을 저장하지 못했습니다. 브라우저 저장소를 확인하고 다시 시도하세요."
+    "reviewerStorage": "검토 모델을 저장하지 못했습니다. 브라우저 저장소를 확인하고 다시 시도하세요.",
+    "skipChecks": "이번만 검사 제외"
   },
   "WorkResult": {
     "conditions": "완료 조건",

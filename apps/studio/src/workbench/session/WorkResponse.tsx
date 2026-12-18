@@ -17,7 +17,10 @@ import type { PanelResponse } from './PendingTray.tsx';
 
 export type ResultActions = {
   improve: (runId: string) => void;
-  revise: (work: WorkRequest, feedback: string) => void;
+  revise: (
+    work: WorkRequest,
+    feedback: string,
+  ) => { input: HTMLTextAreaElement | null } | 'existingDraft' | 'busyDraft' | undefined;
 };
 
 export function pendingWork(run: RunSummary) {

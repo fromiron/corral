@@ -14,7 +14,7 @@ import {
   Tooltip,
 } from '@corral/react/components';
 import { ScanEye } from '@corral/react/icons';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { useReading } from '../reading.ts';
@@ -48,6 +48,8 @@ function ReviewOnceDialog({ run, onRevise, close }: Props & { close: () => void 
   const { transport } = useServices();
   const t = useTranslations('WorkResult');
   const books = useTranslations('Playbooks');
+  const composer = useRef<HTMLTextAreaElement | null>(null);
+  const [blocked, setBlocked] = useState<string>();
   const profiles = useModelProfiles(true);
   const available = (profiles && profiles !== 'failed' ? profiles : []).filter(
     (profile) => profile.available,
@@ -116,7 +118,7 @@ function ReviewOnceDialog({ run, onRevise, close }: Props & { close: () => void 
         }
       }}
     >
-      <DialogContent className="flex flex-col">
+      <DialogContent className="flex flex-col" finalFocus={() => composer.current ?? true}>
         <DialogHeader className="shrink-0">
           <DialogTitle>{t('once')}</DialogTitle>
           <DialogDescription>{t('scope')}</DialogDescription>
@@ -188,8 +190,13 @@ function ReviewOnceDialog({ run, onRevise, close }: Props & { close: () => void 
                     {...(!pending
                       ? {
                           onRevise: (feedback: string) => {
+                            const result = onRevise(context.work, feedback);
+                            if (!result || typeof result === 'string') {
+                              setBlocked(books(result ?? 'busyDraft'));
+                              return;
+                            }
+                            composer.current = result.input;
                             close();
-                            onRevise(context.work, feedback);
                           },
                         }
                       : {})}
@@ -198,6 +205,11 @@ function ReviewOnceDialog({ run, onRevise, close }: Props & { close: () => void 
               ))}
             </>
           )}
+          {blocked ? (
+            <span role="alert" className="text-caption text-warning">
+              {blocked}
+            </span>
+          ) : null}
         </DialogPanel>
         <DialogFooter className="shrink-0 flex-wrap">
           <Button variant={reviewed ? 'primary' : 'secondary'} disabled={!!pending} onClick={close}>

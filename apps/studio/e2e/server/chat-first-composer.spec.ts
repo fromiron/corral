@@ -446,7 +446,7 @@ test('holds a queued follow-up through paused adoption and sends it once on resu
   expect(corral.errors).toEqual([]);
 });
 
-async function projectWithCheck(page: Page, corral: Harness) {
+async function projectWithCheck(page: Page, corral: Harness, copy = true) {
   const source = join(corral.workspace, 'sample');
   mkdirSync(source);
   const git = (...args: string[]) =>
@@ -461,7 +461,7 @@ async function projectWithCheck(page: Page, corral: Harness) {
   git('commit', '-qm', 'fixture');
   await corral.open('/');
   const id = await page.evaluate(
-    async ({ path, node }) => {
+    async ({ path, node, copy }) => {
       const { csrfToken } = await (await fetch('/api/v1/session')).json();
       const call = async (path: string, body: unknown, method = 'POST') => {
         const response = await fetch('/api/v1' + path, {
@@ -477,7 +477,7 @@ async function projectWithCheck(page: Page, corral: Harness) {
         projectId: 'default',
         title: 'Check this example',
       });
-      await call('/sessions/' + session.sessionId + '/worktree', {});
+      if (copy) await call('/sessions/' + session.sessionId + '/worktree', {});
       await call(
         '/harness/projects/default/tools',
         {
@@ -495,11 +495,107 @@ async function projectWithCheck(page: Page, corral: Harness) {
       );
       return session.sessionId as string;
     },
-    { path: source, node: process.execPath },
+    { path: source, node: process.execPath, copy },
   );
   await corral.open('/sessions/' + id);
   return id;
 }
+
+test('keeps the direct folder on preparation failure and removes only the pinned check for one request', async ({
+  page,
+  corral,
+}) => {
+  await projectWithCheck(page, corral, false);
+  const where = page.getByRole('combobox', { name: 'Where the next request runs' });
+  await where.click();
+  await page.getByRole('option', { name: /^Source folder/ }).click();
+  const box = requestBox(page);
+  await box.fill('Review this example.');
+  await selectPlaybook(page, 'Fix a bug');
+  const chip = page.getByTestId('playbook-selection');
+  const dialog = page.getByRole('dialog');
+  await chip.click();
+  const check = dialog.getByRole('checkbox', { name: 'Sample tests' });
+  await check.click();
+  await dialog.getByRole('checkbox', { name: 'User approval' }).click({ timeout: 2000 });
+  await dialog.getByRole('button', { name: 'Pin to this conversation' }).click();
+  await expect(chip).toContainText('Pinned to this conversation');
+  await box.press('Enter');
+  const make = page.getByRole('button', { name: 'Prepare worktree' });
+  await expect(make).toBeVisible();
+  let copies = 0;
+  await page.route('**/sessions/*/worktree', (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    copies++;
+    return route.fulfill({
+      status: 409,
+      json: { error: { code: 'REVISION_CONFLICT', message: 'Sample folder unavailable' } },
+    });
+  });
+  await make.click();
+  await expect(page.getByTestId('worktree-admission-failed')).toBeVisible();
+  await expect.soft(where).toContainText('Source folder', { timeout: 1300 });
+  expect(corral.server.coordinator.listRuns()).toHaveLength(0);
+  const skip = page.getByRole('button', { name: 'Skip checks this time' });
+  await skip.click({ timeout: 1800 });
+  await expect(box).toHaveValue('Review this example.');
+  await expect(page.getByTestId('worktree-admission-failed')).toHaveCount(0);
+  corral.fake?.answerWith('Looks good.');
+  await box.press('Enter');
+  await expect(page.getByRole('button', { name: 'Adopt result', exact: true })).toBeVisible();
+  expect(copies).toBe(1);
+  const coordinator = corral.server.coordinator;
+  const runs = coordinator.listRuns();
+  expect(runs).toHaveLength(1);
+  expect(coordinator.getRunSnapshot(runs[0]!.runId)?.playbook?.content).toMatchObject({
+    name: 'Fix a bug',
+    checkIds: [],
+    userApproval: true,
+  });
+  await page.getByRole('button', { name: 'Adopt result', exact: true }).click();
+  await expect(chip).toContainText('Pinned to this conversation');
+  await chip.click();
+  await expect(check).toBeChecked();
+  expect(corral.errors).toEqual([
+    'Failed to load resource: the server responded with a status of 409 (Conflict)',
+  ]);
+});
+
+test('links model and tool preparation failures to their controls without sending the draft', async ({
+  page,
+  corral,
+}) => {
+  await startChat(page, corral);
+  const box = requestBox(page);
+  await box.fill('Keep this draft.');
+  for (const field of ['advisor', 'mcpTools', 'harness']) {
+    const message = 'Unavailable ' + field;
+    await page.route(
+      '**/api/v1/runs/prepare',
+      (route) =>
+        route.fulfill({
+          json: { ready: false, problems: [{ field, code: 'CAPABILITY_DENIED', message }] },
+        }),
+      { times: 1 },
+    );
+    await box.press('Enter');
+    await expect(page.getByRole('alert').filter({ hasText: message })).toBeVisible();
+    if (field === 'advisor') {
+      await page.getByRole('button', { name: 'Change or turn off' }).click({ timeout: 2000 });
+      await expect(page.getByRole('switch', { name: 'Advisor' })).toBeVisible();
+    } else {
+      await page
+        .getByRole('button', { name: 'Request tools', exact: true })
+        .click({ timeout: 2000 });
+      await expect(page.getByRole('dialog', { name: 'Request tools' })).toBeVisible();
+    }
+    await page.keyboard.press('Escape');
+    await expect(box).toHaveValue('Keep this draft.');
+  }
+  expect(corral.server.coordinator.listRuns()).toHaveLength(0);
+  expect(corral.fake?.seen.tokens).toHaveLength(0);
+  expect(corral.errors).toEqual([]);
+});
 
 test('reviews required check inputs from the draft, preserves the unsent request and shows the verified tree', async ({
   page,

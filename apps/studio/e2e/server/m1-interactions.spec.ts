@@ -964,6 +964,17 @@ test('asks for a one-time review only after showing the scope, then reopens the 
   await expect(dialog).toContainText('Missing example.');
   expect(reviews()).toBe(1);
   expect(host.getWorkRequest(host.listRuns()[0]!.requestId)).toEqual(original);
+  await dialog.getByRole('button', { name: 'Done', exact: true }).click();
+  await box.fill('Unsaved draft.');
+  await action.click();
+  await dialog.getByRole('button', { name: 'Address findings' }).click();
+  await expect(dialog).toContainText('Send or clear this draft before addressing findings.', {
+    timeout: 2000,
+  });
+  await expect(dialog).toContainText('Missing example.');
+  await dialog.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(box).toHaveValue('Unsaved draft.');
+  await box.fill('');
   await page.reload();
   await action.click();
   await expect(dialog).toContainText('Missing example.');
@@ -1088,7 +1099,13 @@ test('compares two candidates with the selected reviewer and opens the rounds of
   const response = page.waitForResponse(
     (r) => r.request().method() === 'POST' && r.url().endsWith('/compare-launch'),
   );
-  const dialog = await startModelComparison(page);
+  await page.getByRole('button', { name: 'Compare models', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Compare models', exact: true });
+  await expect(dialog).toContainText('Additional charges may apply', { timeout: 2000 });
+  await expect(dialog).toContainText('Fix a bug');
+  await expect(dialog).toContainText('Independent review');
+  await expect(dialog).toContainText('Up to 1 revision');
+  await dialog.getByRole('button', { name: 'Start 2 runs', exact: true }).click();
   const started = await response;
   const request = started.request().postDataJSON();
   expect(request.reviewer).toMatchObject({ modelProfile: expect.any(String) });

@@ -1421,7 +1421,7 @@
     "evidenceEnd": "Final tree for checks",
     "continuedStatus": "Continued run: {status}",
     "continuationUnread": "Could not confirm the continued run.",
-    "launchDescription": "Send the same draft to each model in its own sub-session.",
+    "launchDescription": "Send the same draft to each model in its own sub-session. Additional charges may apply for each run.",
     "launchModel": "Model {index, number}",
     "launchAdd": "Add a model",
     "launchRemove": "Remove model {index, number}",
@@ -8304,7 +8304,8 @@
     "registeredChecks": "Required checks",
     "saveReviewer": "Save review model",
     "reviewerSaved": "Saved the review model on this device.",
-    "reviewerStorage": "Could not save the review model on this device. Check browser storage and try again."
+    "reviewerStorage": "Could not save the review model on this device. Check browser storage and try again.",
+    "skipChecks": "Skip checks this time"
   },
   "WorkResult": {
     "conditions": "Completion conditions",

@@ -394,7 +394,17 @@ function SessionComposer({
     !going &&
     !holder &&
     (sendIntent === 'next' || sendIntent === 'queue') &&
-    (worktreeChosen || admission.failure !== null);
+    (worktreeChosen || (admission.failure !== null && folder.access !== 'direct'));
+  const prepareCopy = async () => {
+    if (busy || admission.busy) return;
+    setBusy(true);
+    const ready = await admission.admit();
+    if (!mounted.current || currentSession.current !== session.sessionId) return;
+    setBusy(false);
+    if (!ready) return;
+    setWorkPlace('worktree');
+    setRefusal(null);
+  };
   const draft = useComposerDraft({
     session,
     runs,
@@ -473,6 +483,7 @@ function SessionComposer({
     error: refusal?.field ? refusal.message : error,
     returnTo: input,
     onChoose: () => {
+      if (workPlace === 'direct' && folder.access === 'direct') admission.clear();
       setRefusal(null);
       setError(null);
       if (intent === 'steer') chooseIntent('queue');
@@ -743,8 +754,8 @@ function SessionComposer({
     (): ResultActions => ({
       improve: playbook.improve,
       revise: (work, feedback) => {
-        if (work.sessionId !== session.sessionId) return;
         if (
+          work.sessionId !== session.sessionId ||
           busy ||
           admission.busy ||
           waitingOn ||
@@ -753,7 +764,7 @@ function SessionComposer({
           draft.imagesBusy
         ) {
           setNotice(tBooks('busyDraft'));
-          return;
+          return 'busyDraft';
         }
         if (
           text ||
@@ -766,7 +777,7 @@ function SessionComposer({
         ) {
           setNotice(tBooks('existingDraft'));
           input.current?.focus();
-          return;
+          return 'existingDraft';
         }
         draft.restoreInputs({
           text: tBooks('findingDraft', { feedback }),
@@ -781,6 +792,7 @@ function SessionComposer({
         setError(null);
         setNotice(null);
         input.current?.focus();
+        return { input: input.current };
       },
     }),
   );
@@ -1375,6 +1387,8 @@ function SessionComposer({
           sessionId={session.sessionId}
           prompt={text.trim()}
           playbook={playbook.current}
+          snapshot={playbook.snapshot}
+          loadingPlaybook={playbook.loading}
           references={[...references, ...attachments, ...images]}
           unresolved={missingChips.length > 0}
           profiles={profiles}
@@ -1560,7 +1574,7 @@ function SessionComposer({
               failure={admission.failure}
               disabled={busy}
               onOutput={admission.openOutput}
-              onRetry={() => void send(lastPick.current)}
+              onRetry={workPlace === 'direct' ? prepareCopy : () => void send(lastPick.current)}
               onReadOnly={() => void send(lastPick.current, true)}
             />
           ) : null}
@@ -1614,22 +1628,45 @@ function SessionComposer({
                       onChanged={onChange}
                       onTrusted={() => setRefusal(null)}
                     />
-                  ) : refusal.field === 'checkIds' && folder.access === 'direct' && folder.git ? (
+                  ) : refusal.field === 'checkIds' &&
+                    folder.access === 'direct' &&
+                    folder.git &&
+                    !admission.failure ? (
                     <Button
                       variant="secondary"
                       disabled={busy || admission.busy}
-                      onClick={async () => {
-                        setWorkPlace('worktree');
-                        if (await admission.admit()) setRefusal(null);
-                      }}
+                      onClick={prepareCopy}
                     >
                       {tBooks('makeCopy')}
                     </Button>
                   ) : null}
+                  {refusal.field === 'checkIds' && playbook.skipChecks ? (
+                    <Button
+                      variant="secondary"
+                      disabled={busy || admission.busy}
+                      onClick={playbook.skipChecks}
+                    >
+                      {tBooks('skipChecks')}
+                    </Button>
+                  ) : null}
+                  {refusal.field === 'mcpTools' || refusal.field === 'harness' ? (
+                    <Button
+                      variant="secondary"
+                      disabled={busy || admission.busy}
+                      onClick={tools.open}
+                    >
+                      {tools.title}
+                    </Button>
+                  ) : null}
                   {playbook.current &&
-                  ['reviewer', 'checkIds', 'parallelInvestigation', 'playbook', 'skills'].includes(
-                    refusal.field,
-                  ) ? (
+                  [
+                    'reviewer',
+                    'checkIds',
+                    'parallelInvestigation',
+                    'playbook',
+                    'skills',
+                    'harness',
+                  ].includes(refusal.field) ? (
                     <Button variant="tertiary" disabled={busy} onClick={playbook.edit}>
                       {tBooks('editSelection')}
                     </Button>
