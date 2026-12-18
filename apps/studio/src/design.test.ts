@@ -309,13 +309,7 @@ describe('design guard (Workbench polish P0)', () => {
     const found = [...text].flatMap(([path, body]) =>
       themeColorLiterals(where(path), body).map((hex) => `${where(path)}: ${hex}`),
     );
-    // Known: the team editor's container tint predates themes and has no token yet, so it stays
-    // teal under every theme. Only these two literals in that file are tolerated.
-    const known = [
-      'packages/react/src/team-editor/TeamGraphCanvas.tsx: #3b82f6',
-      'packages/react/src/team-editor/TeamGraphCanvas.tsx: #14b8a6',
-    ];
-    expect(found.filter((each) => !known.includes(each))).toEqual([]);
+    expect(found).toEqual([]);
   });
 
   it('finds a color literal in a component but not in the theme module or the token files', () => {

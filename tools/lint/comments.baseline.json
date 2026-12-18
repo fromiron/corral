@@ -279,7 +279,7 @@
     "packages/react/src/components/ui/splitter.tsx": 36,
     "packages/react/src/components/ui/switch.tsx": 42,
     "packages/react/src/components/ui/table.tsx": 20,
-    "packages/react/src/components/ui/tabs-closable.stories.tsx": 87,
+    "packages/react/src/components/ui/tabs-closable.stories.tsx": 84,
     "packages/react/src/components/ui/tabs-closable.tsx": 184,
     "packages/react/src/components/ui/tabs-subtle.tsx": 27,
     "packages/react/src/components/ui/tabs.tsx": 57,
