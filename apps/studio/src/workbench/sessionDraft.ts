@@ -1,7 +1,7 @@
 import {
   type ImageAttachment,
   ImageAttachments,
-  PlaybookSelection,
+  PlaybookPreference,
   SkillRef,
   type TextAttachment,
   textAttachmentKey,
@@ -50,7 +50,7 @@ export function requestTools(value: unknown): ToolSettings | undefined {
 }
 
 export interface ComposerDraft extends ToolSettings {
-  playbook?: PlaybookSelection | null;
+  playbook?: PlaybookPreference | null;
   skill?: ComposerSkill;
   meetingMentions?: string[];
   images?: ImageAttachment[];
@@ -115,7 +115,7 @@ export function parseComposerDraft(raw: string | null): ComposerDraft {
   if (!raw.startsWith('{"v":2')) return empty(raw);
   try {
     const value = JSON.parse(raw) as Record<string, unknown>;
-    const playbook = PlaybookSelection.nullable().safeParse(value.playbook);
+    const playbook = PlaybookPreference.nullable().safeParse(value.playbook);
     const selected = value.skill as Partial<ComposerSkill> | null | undefined;
     const skill = SkillRef.safeParse({
       resourceHash: selected?.resourceHash,

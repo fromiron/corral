@@ -18,7 +18,7 @@ import type {
   ReasoningCapabilities,
   ReasoningPolicy,
 } from '@corral/contracts';
-import { canonicalJson } from '@corral/contracts';
+import { canonicalJson, ReviewSubmission } from '@corral/contracts';
 import {
   FALLBACK_OUTPUT_TOKENS,
   fixedReasoning,
@@ -39,6 +39,7 @@ import type {
   Models,
   MutableModels,
 } from '@earendil-works/pi-ai';
+import { z } from 'zod';
 import { credentialsDamage } from '../startup-errors.ts';
 import type { ModelCatalogService } from './catalog-service.ts';
 import { connectionProfileId } from './connection-models.ts';
@@ -358,7 +359,9 @@ export class ModelRegistry implements ModelResolver {
         throw error;
       }
     };
-    return admitted || intent.purpose === 'goal_judgement'
+    return admitted ||
+      intent.purpose === 'goal_judgement' ||
+      intent.purpose === 'independent_review'
       ? open()
       : managedRetryStream({
           model,
@@ -725,6 +728,8 @@ export class ModelRegistry implements ModelResolver {
       reasoning?: ReasoningPolicy;
       sessionId?: string;
       goalRunId?: string;
+      pinned?: ModelProfileSnapshot;
+      review?: { runId: string; round: number };
       onDispatch?: () => (() => void) | null;
       maxTokens?: number;
     },
@@ -734,9 +739,10 @@ export class ModelRegistry implements ModelResolver {
       text: string;
       stopReason: AssistantMessage['stopReason'];
       modelName: string;
+      reviewSubmission?: unknown;
     }>
   > {
-    const { systemPrompt, operationId } = request;
+    const { systemPrompt, operationId, review } = request;
     const profile = this.textProfile(request.profileId, request.exactProfile);
     const resolution = profile ? this.resolve(profile.profileId, 'live') : null;
     if (!resolution?.ok || !resolution.snapshot.provider || !resolution.snapshot.modelId) {
@@ -746,6 +752,12 @@ export class ModelRegistry implements ModelResolver {
         message: resolution && !resolution.ok ? resolution.reason : 'no model profile',
       };
     }
+    if (request.pinned && canonicalJson(request.pinned) !== canonicalJson(resolution.snapshot))
+      return {
+        ok: false,
+        code: 'CAPABILITY_DENIED',
+        message: 'The selected model changed after the request started.',
+      };
     const { provider, modelId } = resolution.snapshot;
     const model = this.models.getModel(provider, modelId);
     if (!model) return { ok: false, code: 'CAPABILITY_DENIED', message: 'no such model' };
@@ -766,7 +778,7 @@ export class ModelRegistry implements ModelResolver {
       {
         maxTokens: Math.min(request.maxTokens ?? Infinity, TEXT_MAX_OUTPUT_TOKENS),
         cacheRetention: resolution.snapshot.cachePolicy?.retention,
-        ...(request.goalRunId
+        ...(request.goalRunId || review
           ? { signal, sessionId: operationId }
           : {
               signal: signal
@@ -786,18 +798,31 @@ export class ModelRegistry implements ModelResolver {
         {
           systemPrompt,
           messages: [{ role: 'user', content: request.content, timestamp: this.now() }],
+          ...(review
+            ? {
+                tools: [
+                  {
+                    name: 'submit_review',
+                    description:
+                      'Submit one verdict bound to the supplied attempt, result and criteria. Cite evidence IDs from the packet. Number criteria starting at 1.',
+                    parameters: z.toJSONSchema(ReviewSubmission, { target: 'draft-7' }),
+                  },
+                ],
+              }
+            : {}),
         },
         sent.options,
         {
           requestId: operationId,
           owner: {
-            kind: request.goalRunId ? 'goal_judge' : 'draft',
+            kind: review ? 'work_review' : request.goalRunId ? 'goal_judge' : 'draft',
+            ...(review ? { runId: review.runId, modelCallId: operationId } : {}),
             ...(request.goalRunId ? { runId: request.goalRunId, modelCallId: operationId } : {}),
             id: operationId,
             ...(request.sessionId && { sessionId: request.sessionId }),
           },
-          purpose: request.goalRunId ? 'goal_judgement' : 'draft',
-          revision: 0,
+          purpose: review ? 'independent_review' : request.goalRunId ? 'goal_judgement' : 'draft',
+          revision: review?.round ?? 0,
         },
         false,
         resolution.snapshot,
@@ -817,6 +842,22 @@ export class ModelRegistry implements ModelResolver {
             : 'The model request failed.',
           uncertain,
         );
+      }
+      if (review) {
+        const calls = answer.content.filter((part) => part.type === 'toolCall');
+        const submission = calls[0];
+        const valid =
+          answer.stopReason === 'toolUse' &&
+          calls.length === 1 &&
+          submission?.name === 'submit_review' &&
+          !submission.argumentsError;
+        return {
+          ok: true,
+          text: '',
+          stopReason: answer.stopReason,
+          modelName: model.name,
+          ...(valid ? { reviewSubmission: submission.arguments } : {}),
+        };
       }
       text = answer.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
       stopReason = answer.stopReason;

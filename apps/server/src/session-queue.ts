@@ -53,6 +53,7 @@ export interface QueueRun {
 export interface SessionQueueDeps {
   repository: Pick<CorralRepository, 'getSession' | 'updateSessionEntry' | 'addSessionEntry'>;
   runs(): readonly QueueRun[];
+  workPending?(sessionId: string): boolean;
   setupRunning?(sessionId: string): boolean;
   /** The run of the session a directive was sent in, read from the runs' records. */
   directiveRun(sessionId: string, directiveId: string): string | null;
@@ -85,6 +86,7 @@ export function createSessionQueue(deps: SessionQueueDeps) {
   const passes = new Map<string, Promise<void>>();
   let closed = false;
   const open = (sessionId: string) =>
+    deps.workPending?.(sessionId) === true ||
     deps.setupRunning?.(sessionId) === true ||
     deps
       .runs()

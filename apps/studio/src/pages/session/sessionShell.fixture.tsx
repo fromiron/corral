@@ -221,6 +221,7 @@ export async function createShellWorld(options: ShellWorldOptions = {}): Promise
       return inner.listRuns();
     },
     getRunSnapshot: (...args) => inner.getRunSnapshot(...args),
+    controlWork: (...args) => inner.controlWork(...args),
     getWorkRequest: (...args) => inner.getWorkRequest(...args),
     prepareRun: (request) => inner.prepareRun(request),
     cancelStart: (request) => inner.cancelStart(request),

@@ -60,7 +60,11 @@ export interface PanelResponse {
   details: boolean;
   showDetails: () => void;
   runId: string;
-  kind: Item['kind'] | 'notice';
+  kind: Item['kind'] | 'notice' | 'work';
+  work?: {
+    phase: import('@corral/contracts').WorkPhase;
+    line: import('@corral/react/components').ActivityBarLine;
+  };
   expanded: boolean;
   setExpanded: (value: boolean) => void;
   navigation: ReactNode;

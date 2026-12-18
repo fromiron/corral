@@ -440,7 +440,16 @@ export function useComposerDraft({
   const takeBack = (entry: SessionEntry) => {
     bringBack(entry);
     setTools(requestTools(entry.start));
-    setPlaybook(entry.start?.playbook ?? (session.playbook ? null : undefined));
+    setPlaybook(
+      entry.start?.playbook
+        ? {
+            ...entry.start.playbook,
+            ...(entry.start.reviewer ? { reviewer: entry.start.reviewer } : {}),
+          }
+        : session.playbook
+          ? null
+          : undefined,
+    );
     // Sent again, it is a next request: it waits while a run is going, else it starts. The send
     // key sends it as one, never as a join that would drop its permission mode and images.
     setChosen('queue');

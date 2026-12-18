@@ -1,5 +1,10 @@
-import type { PlaybookSelection, PlaybookSnapshot } from '@corral/contracts';
-import { resolveBuiltinPlaybook } from '@corral/core';
+import type {
+  ModelChoice,
+  PlaybookPreference,
+  PlaybookSnapshot,
+  RegisteredCheck,
+} from '@corral/contracts';
+import { canonicalJson, effectiveContinuationLimit, resolveBuiltinPlaybook } from '@corral/core';
 import {
   Button,
   Dialog,
@@ -9,19 +14,21 @@ import {
   DialogHeader,
   DialogPanel,
   DialogTitle,
-  Textarea,
 } from '@corral/react/components';
 import { BookOpen, Pin } from '@corral/react/icons';
 import { type RefObject, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import type { AppCommand } from '../../../commandRegistry.ts';
+import { type PlaybookContext, PlaybookFields } from '../../PlaybookFields.tsx';
 import { builtinChoices, selectionOf, usePlaybookText } from '../../playbook.ts';
 
 export type PlaybookDialog = 'pick' | 'edit' | null;
 
-type Selection = PlaybookSelection | null | undefined;
+type Selection = PlaybookPreference | null | undefined;
 
 export function usePlaybookPicker({
+  context = {},
+  loadChecks,
   draft,
   pinned,
   setDraft,
@@ -31,10 +38,12 @@ export function usePlaybookPicker({
   onChoose,
   error,
 }: {
+  context?: PlaybookContext;
+  loadChecks?: () => Promise<RegisteredCheck[]>;
   draft: Selection;
-  pinned: PlaybookSelection | null;
+  pinned: PlaybookPreference | null;
   setDraft: (value: Selection) => void;
-  pin?: (value: PlaybookSelection | null) => Promise<boolean>;
+  pin?: (value: PlaybookPreference | null) => Promise<boolean>;
   disabled: boolean;
   returnTo: RefObject<HTMLTextAreaElement | null>;
   onChoose: () => void;
@@ -43,6 +52,16 @@ export function usePlaybookPicker({
   const t = useTranslations('Playbooks');
   const { title, label, summary } = usePlaybookText();
   const [dialog, setDialog] = useState<PlaybookDialog>(null);
+  const [checkLoad, setChecks] = useState<{ checks?: RegisteredCheck[] | null }>({});
+  const edit = () => {
+    setDialog('edit');
+    if (!loadChecks) return;
+    const pending = {};
+    setChecks(pending);
+    const show = (checks: RegisteredCheck[] | null) =>
+      setChecks((current) => (current === pending ? { checks } : current));
+    void loadChecks().then(show, () => show(null));
+  };
   const current = draft === undefined ? pinned : draft;
   const item = current ?? pinned;
   const snapshot = item ? resolveBuiltinPlaybook(item) : null;
@@ -80,7 +99,7 @@ export function usePlaybookPicker({
       run: () => select(selectionOf(book)),
     })),
   ];
-  const updatePin = async (value: PlaybookSelection | null) => {
+  const updatePin = async (value: PlaybookPreference | null) => {
     if (pin && (await pin(value))) {
       setDraft(undefined);
       onChoose();
@@ -89,7 +108,12 @@ export function usePlaybookPicker({
   };
   return {
     current: current ?? undefined,
+    edit,
     open,
+    limit: effectiveContinuationLimit(
+      context.hasGoal ? {} : undefined,
+      skipped ? undefined : snapshot?.content,
+    ),
     commands,
     chip: item ? (
       <Button
@@ -99,7 +123,7 @@ export function usePlaybookPicker({
         data-testid="playbook-selection"
         aria-haspopup="dialog"
         className="mb-1 max-w-full"
-        onClick={() => setDialog('edit')}
+        onClick={edit}
       >
         {draft === undefined ? <Pin /> : <BookOpen />}
         <span className="min-w-0 truncate">{label(item)}</span>
@@ -150,6 +174,7 @@ export function usePlaybookPicker({
               {snapshot && !skipped ? (
                 <PlaybookDetails
                   key={snapshot.hash}
+                  context={{ ...context, ...checkLoad }}
                   book={snapshot}
                   selection={item}
                   name={label(item)}
@@ -203,6 +228,7 @@ export function usePlaybookPicker({
 }
 
 function PlaybookDetails({
+  context,
   book,
   selection,
   name,
@@ -214,64 +240,43 @@ function PlaybookDetails({
   onPick,
   error,
 }: {
+  context: PlaybookContext;
   book: PlaybookSnapshot;
-  selection: PlaybookSelection;
+  selection: PlaybookPreference;
   name: string;
   pinned: boolean;
   disabled: boolean;
-  onPin: ((value: PlaybookSelection | null) => Promise<void>) | undefined;
-  onApply: (value: PlaybookSelection) => void;
+  onPin: ((value: PlaybookPreference | null) => Promise<void>) | undefined;
+  onApply: (value: PlaybookPreference) => void;
   onRemove: () => void;
   onPick: () => void;
   error: string | null;
 }) {
   const t = useTranslations('Playbooks');
-  const content = book.content;
-  const [text, setText] = useState(content.instructions);
-  const instructions = text.trim();
-  const valid = instructions.length > 0;
-  const changed = content.instructions !== instructions;
-  const selected: PlaybookSelection = changed
-    ? { kind: 'draft', content: { ...content, name, instructions } }
-    : selection;
-  const conditions = [
-    ...content.checkIds,
-    ...(content.independentReview ? [t('review')] : []),
-    ...(content.userApproval ? [t('approval')] : []),
-  ];
+  const [content, setContent] = useState(book.content);
+  const [reviewer, setReviewer] = useState<ModelChoice | undefined>(selection.reviewer);
+  const clean = { ...content, instructions: content.instructions.trim() };
+  const valid =
+    !!clean.instructions && !(content.independentReview && context.external && !reviewer);
+  const { reviewer: previous, ...original } = selection;
+  const model = content.independentReview ? reviewer : undefined;
+  const edited = canonicalJson(book.content) !== canonicalJson(clean);
+  const changed = edited || canonicalJson(previous ?? null) !== canonicalJson(model ?? null);
+  const selected: PlaybookPreference = {
+    ...(edited ? { kind: 'draft' as const, content: { ...clean, name } } : original),
+    ...(model ? { reviewer: model } : {}),
+  };
   return (
     <>
       <DialogPanel className="grid gap-3">
-        <label className="grid gap-1">
-          {t('instructions')}
-          <Textarea
-            rows={6}
-            value={text}
-            maxLength={20000}
-            disabled={disabled}
-            onChange={(event) => setText(event.currentTarget.value)}
-          />
-        </label>
-        <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-caption">
-          <dt>{t('skills')}</dt>
-          <dd className="m-0 break-words text-muted-foreground">
-            {content.skills.map((skill) => skill.entry).join(', ') || t('none')}
-          </dd>
-          <dt>{t('conditions')}</dt>
-          <dd className="m-0 break-words text-muted-foreground">
-            {conditions.join(', ') || t('none')}
-          </dd>
-          <dt>{t('continuations')}</dt>
-          <dd className="m-0 text-muted-foreground">
-            {t('max', { count: content.maxContinuations ?? 0 })}
-          </dd>
-          <dt>{t('calls')}</dt>
-          <dd className="m-0 text-muted-foreground">
-            {content.independentReview || content.parallelInvestigation || content.maxContinuations
-              ? t('possible')
-              : t('none')}
-          </dd>
-        </dl>
+        <PlaybookFields
+          context={context}
+          content={content}
+          setContent={setContent}
+          reviewer={reviewer}
+          setReviewer={setReviewer}
+          disabled={disabled}
+        />
         <div className="flex flex-wrap gap-1">
           <Button variant="tertiary" size="compact" disabled={disabled} onClick={onPick}>
             {t('change')}

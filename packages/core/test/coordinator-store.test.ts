@@ -78,6 +78,7 @@ class FailingStore implements RunStore {
   readonly inner = new InMemoryRunStore();
   getWorkRequest = this.inner.getWorkRequest.bind(this.inner);
   putWorkRequest = this.inner.putWorkRequest.bind(this.inner);
+  pendingWorkRequests = this.inner.pendingWorkRequests.bind(this.inner);
   listWorkRequests = this.inner.listWorkRequests.bind(this.inner);
   getConversationSummary = this.inner.getConversationSummary.bind(this.inner);
   putConversationSummary = this.inner.putConversationSummary.bind(this.inner);

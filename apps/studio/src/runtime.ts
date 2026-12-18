@@ -117,6 +117,7 @@ export function createDemoRuntime(repository?: Pick<CorralRepository, 'getSessio
       return request('prepareRun', [input, context]);
     },
     cancelStart: (...args) => request('cancelStart', args),
+    controlWork: (...args) => request('controlWork', args),
     getWorkRequest: (...args) => request('getWorkRequest', args),
     sendCommand: (...args) => request('sendCommand', args),
     getReceipt: (...args) => request('getReceipt', args),

@@ -142,6 +142,23 @@ const input = (overrides: Partial<SendInput> = {}): SendInput => ({
 
 describe('composer send paths', () => {
   it.each(['next', 'queue'] as const)(
+    'keeps the local reviewer on the %s request without writing it into the playbook',
+    async (intent) => {
+      const reviewer = { modelProfile: 'review-only' };
+      const playbook = {
+        kind: 'saved' as const,
+        ref: { scope: 'project' as const, id: 'release', hash: 'b'.repeat(64) },
+      };
+      const h = harness({ playbook: { ...playbook, reviewer } });
+      expect((await sendRequest(h.deps, input({ intent }))).sent).toBe(true);
+      const entry = h.addSessionEntry.mock.calls[0]?.[1];
+      expect(entry).toMatchObject({ start: { reviewer, playbook } });
+      expect((entry as { start?: { playbook: unknown } })?.start?.playbook).toEqual(playbook);
+      if (intent === 'next')
+        expect(h.startRun.mock.calls[0]?.[0]).toMatchObject({ reviewer, playbook });
+    },
+  );
+  it.each(['next', 'queue'] as const)(
     'pins the chosen playbook and model on the %s request',
     async (intent) => {
       const playbook = {

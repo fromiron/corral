@@ -582,6 +582,7 @@ export class SharedConfig {
       sideTree?: string;
       readTree?: boolean;
       automatic?: boolean;
+      preview?: boolean;
       candidate?: SharedRegistrationPreview;
     } = {},
   ): RegisteredExecutionRecord | null {
@@ -625,7 +626,8 @@ export class SharedConfig {
     const project = scope.key === binding.key ? null : this.decisions.active(binding.key);
     const last = own ?? project;
     const skip = (outcome: RegisteredLaunchOutcome): never => {
-      this.decisions.blocked(scope, owner, entry, last?.snapshot.entries[key], tree, outcome);
+      if (!options.preview)
+        this.decisions.blocked(scope, owner, entry, last?.snapshot.entries[key], tree, outcome);
       throw new ContentReviewRequired();
     };
     if (!repository) {
@@ -648,7 +650,7 @@ export class SharedConfig {
       ? this.priorEntry(accepted, key, entry.digest)
       : last?.snapshot.entries[key];
     const changed = changedInputs(previous, entry);
-    if (changed.length) this.decisions.remember(previous, entry);
+    if (!options.preview && changed.length) this.decisions.remember(previous, entry);
     return {
       source: 'repository',
       digest: entry.digest,

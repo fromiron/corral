@@ -87,7 +87,7 @@
     "packages/core/src/attachments.ts": 10,
     "packages/core/src/config.ts": 14,
     "packages/core/src/context-checkpoint.ts": 1,
-    "packages/core/src/coordinator.ts": 258,
+    "packages/core/src/coordinator.ts": 254,
     "packages/core/src/design-review.ts": 2,
     "packages/core/src/directive-carry.ts": 13,
     "packages/core/src/evaluation.ts": 9,

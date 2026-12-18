@@ -69,8 +69,8 @@ import {
   OpenedSession,
   OpenPullRequest,
   PermissionMode,
+  PlaybookPreference,
   PlaybookRef,
-  PlaybookSelection,
   ProjectLifecycleCommand,
   ProjectPullRequestFilter,
   type ProofAuthProfile,
@@ -111,7 +111,7 @@ import {
   TrustSharedConfig,
   UsageQuery,
   WholeCopyApply,
-  WorkOptions,
+  WorkCommand,
   WorkspaceTarget,
   WorktreeCleanupSettings,
 } from '@corral/contracts';
@@ -310,6 +310,7 @@ import {
   recordBranchRequest,
   recordComparisonMembers,
 } from './sub-sessions.ts';
+import { beginWorkReview } from './work-review.ts';
 import {
   configRevision,
   openWorkspaceDatabase,
@@ -501,7 +502,7 @@ const CreateSession = z.strictObject({
   autoTitle: z.boolean().optional(),
   objective: z.string().max(20_000).optional(),
   criteria: CriteriaBody,
-  playbook: PlaybookSelection.nullable().optional(),
+  playbook: PlaybookPreference.nullable().optional(),
   /** creates a meeting with these participants. */
   meeting: MeetingConfig.optional(),
 });
@@ -517,7 +518,7 @@ const UpdateSession = z.strictObject({
   title: z.string().optional(),
   objective: z.string().max(20_000).optional(),
   criteria: CriteriaBody,
-  playbook: PlaybookSelection.nullable().optional(),
+  playbook: PlaybookPreference.nullable().optional(),
   choice: ModelChoice.nullable().optional(),
   pinned: z.boolean().optional(),
   archived: z.boolean().optional(),
@@ -577,7 +578,6 @@ const ExplainRequest = z.strictObject({
   startFrom: StartFrom.optional(),
   aside: z.literal(true).optional(),
 });
-const GoalStartOptions = WorkOptions.omit({ goal: true }).strip();
 const SessionRunRequest = CreateRunRequest.extend({ sessionId: Identifier });
 const CreateProject = z.strictObject({
   name: z.string().max(200),
@@ -897,7 +897,20 @@ async function createCorralServer(
     recall: recall.search.bind(recall),
     meetingBudgets,
     continuations,
-    goalStore: new SqliteGoalStore(db, corrals, clock),
+    goalStore: new SqliteGoalStore(db),
+    judgeGoal: (work) => goalRunner?.judge(work),
+    reviewWork: (work, attempt) =>
+      beginWorkReview(
+        {
+          coordinator,
+          registry,
+          files,
+          attempts: modelAttempts,
+          timers: options.timers ?? systemTimers,
+        },
+        work,
+        attempt,
+      ),
     draftConversation: drafts.context,
     queueSteering: {
       readSession: (id) => corrals.session(id),
@@ -910,6 +923,24 @@ async function createCorralServer(
     comparisonPermission: permissionSettings.comparisonPermission,
     evidence,
     onRunStarted: () => backgroundChecks.preempt(),
+    workChecks: (projection, tree, selection, final) =>
+      files.runEndEvidence.selectedChecks(projection, tree, selection, final),
+    onWorkEnded: (work) => {
+      if (work.sessionId) void sessionQueue?.onEntryQueued(work.sessionId);
+    },
+    guardWorkTarget: async (work, commit) => {
+      if (!work.sessionId) return { status: 'current', value: commit() };
+      const evidence = await files.runEndEvidence.readRunEndEvidence({
+        sessionId: work.sessionId,
+        runId: work.currentRunId,
+      });
+      if (!evidence.observationId)
+        return files.sessionFiles(work.sessionId).mode === 'none' && !work.target?.tree
+          ? { status: 'current', value: commit() }
+          : { status: 'unavailable' };
+      if (evidence.endTree !== (work.target?.tree ?? null)) return { status: 'target_changed' };
+      return files.runEndEvidence.withCurrentRunEndTarget(evidence.observationId, commit);
+    },
     onRunEnded: (runId) => {
       evidence.ended(runId);
       backgroundChecks.runEnded(runId);
@@ -2103,6 +2134,19 @@ async function createCorralServer(
     if (!parsed.success) return fail(reply, 'SCHEMA_INVALID', 'invalid playbook reference');
     return coordinator.runStats(parsed.data);
   });
+  app.post<{ Params: { requestId: string } }>(
+    '/api/v1/work-requests/:requestId/commands',
+    async (request, reply) => {
+      const input = WorkCommand.safeParse(request.body);
+      if (!input.success || input.data.requestId !== request.params.requestId)
+        return fail(reply, 'SCHEMA_INVALID', 'Invalid work command.');
+      const receipt = await coordinator.controlWork(input.data);
+      return reply
+        .header('Cache-Control', 'private, no-store')
+        .code(receiptStatus(receipt))
+        .send(receipt);
+    },
+  );
   app.get<{ Params: { requestId: string } }>(
     '/api/v1/work-requests/:requestId',
     async (request, reply) => {
@@ -2256,6 +2300,34 @@ async function createCorralServer(
       .some((run) => run.sessionId === sessionId && !TERMINAL_RUN_STATUSES.has(run.status));
   const admission: Pick<import('@corral/core').WorkStarterDeps, 'precheck' | 'resolvePlaybook'> = {
     precheck: (request, playbook) => {
+      const checks = playbook?.content.checkIds;
+      if (checks?.length) {
+        if (!request.sessionId || files.sessionFiles(request.sessionId).mode !== 'copy')
+          return {
+            field: 'checkIds',
+            error: { code: 'CAPABILITY_DENIED', message: 'Required checks need a working copy' },
+          };
+        try {
+          harnesses.projectChecks(request.sessionId, checks);
+        } catch (error) {
+          if (error instanceof Error && error.name === 'SqliteError') throw error;
+          if (error instanceof ContentReviewRequired)
+            return {
+              field: 'checkIds',
+              error: {
+                code: 'REPOSITORY_TRUST_REQUIRED',
+                message: 'Review the registered check and its inputs for this working copy.',
+              },
+            };
+          return {
+            field: 'checkIds',
+            error: {
+              code: 'CAPABILITY_DENIED',
+              message: 'The project must register all required checks',
+            },
+          };
+        }
+      }
       if (
         request.imageProfile &&
         (request.mode !== 'live' || !imageProfiles.resolve(request.imageProfile))
@@ -2598,17 +2670,8 @@ async function createCorralServer(
           owner: setup,
         };
     }
-    const pendingGoal = coordinator.goals!.pending(body.sessionId, body.commandId);
-    const goalWork = body.goal
-      ? {
-          kind: 'set' as const,
-          input: body.goal,
-          start: GoalStartOptions.parse(body),
-        }
-      : pendingGoal
-        ? { kind: 'continue' as const, goalId: pendingGoal.head.goalId }
-        : undefined;
-    sessionCriteria = body.goal?.criteria ?? pendingGoal?.head.criteria ?? sessionCriteria;
+    const goalWork = body.goal ? { kind: 'set' as const, input: body.goal } : undefined;
+    sessionCriteria = body.goal?.criteria ?? sessionCriteria;
     const work = workStarter.start(body, {
       goalWork,
       signal,
@@ -2688,6 +2751,7 @@ async function createCorralServer(
   sessionQueue = createSessionQueue({
     repository: corrals,
     runs: () => coordinator.listRuns(),
+    workPending: (sessionId) => coordinator.hasPendingWork(sessionId),
     setupRunning: (sessionId) => !!files.setupHolder(sessionId),
     directiveRun: (sessionId, directiveId) =>
       coordinator
@@ -2708,23 +2772,6 @@ async function createCorralServer(
         undefined,
         queued,
       ).finally(() => queueStarts.delete(controller));
-      const failure = started.ok ? started.result.receipt.error?.code : started.code;
-      if (
-        failure &&
-        failure !== 'IDEMPOTENCY_CONFLICT' &&
-        coordinator.goals!.pending(request.sessionId, request.commandId)
-      ) {
-        if (!started.ok) {
-          if (['RUN_ALREADY_ACTIVE', 'RESOURCE_CAPACITY', 'REVISION_CONFLICT'].includes(failure))
-            return { ok: false, code: failure };
-          await corrals.updateSessionEntry(request.sessionId, queued.entryId, {
-            state: 'refused',
-            detail: started.message,
-            refusal: { code: started.code, message: started.message },
-          });
-        }
-        coordinator.goals!.queueEnded(request.sessionId, request.commandId, 'work_failed', failure);
-      }
       if (!started.ok) return { ok: false, code: started.code };
       return {
         ok: true,
@@ -2754,9 +2801,9 @@ async function createCorralServer(
     clock,
     timers: options.timers ?? systemTimers,
     ids,
-    wake: (sessionId) => void sessionQueue?.onEntryQueued(sessionId),
   });
   resources.defer(() => goalRunner?.close());
+  resources.defer(() => coordinator.closeWorkRequests());
   goalRunner.resume();
   void (async () => {
     const projects = await corrals.listProjects();
@@ -5370,16 +5417,6 @@ async function createCorralServer(
         request.params.entryId,
         body,
       );
-      if (saved.ok && body.state === 'dismissed') {
-        const entry = saved.session.entries.find((e) => e.entryId === request.params.entryId);
-        if (entry?.goalContinuation && entry.commandId)
-          coordinator.goals!.queueEnded(
-            request.params.sessionId,
-            entry.commandId,
-            'stopped',
-            body.dismissal?.reason ?? 'dismissed',
-          );
-      }
       if (saved.ok && body.runId)
         void sessionQueue?.onEntryRecorded(request.params.sessionId, body.runId);
       return sessionReply(reply, saved, false);

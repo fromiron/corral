@@ -2,6 +2,7 @@ import {
   ConversationGrant,
   type RunEvent,
   type RunStatus,
+  TERMINAL_WORK_PHASES,
   ToolGrantTarget,
   type WorkRequest,
 } from '@corral/contracts';
@@ -16,6 +17,7 @@ import {
   type StoredConversationTurn,
   type StoredRun,
   TIER_B_BODY_PREFIXES,
+  workIndicator,
 } from '@corral/core';
 import type { Db } from './database.ts';
 
@@ -43,8 +45,15 @@ export class SqliteRunStore implements RunStore {
         'SELECT record_json FROM work_requests WHERE request_id=?',
       ),
       putWorkRequest: db.prepare(
-        `INSERT INTO work_requests (request_id, session_id, record_json) VALUES (?,?,?)
-         ON CONFLICT(request_id) DO UPDATE SET session_id=excluded.session_id, record_json=excluded.record_json`,
+        `INSERT INTO work_requests (request_id, session_id, record_json, pending, current_run_id, indicator_json) VALUES (?,?,?,?,?,?)
+         ON CONFLICT(request_id) DO UPDATE SET session_id=excluded.session_id, record_json=excluded.record_json,
+         pending=excluded.pending, current_run_id=excluded.current_run_id, indicator_json=excluded.indicator_json`,
+      ),
+      pendingWork: db.prepare<[], { record_json: string }>(
+        'SELECT record_json FROM work_requests WHERE pending=1 ORDER BY rowid DESC',
+      ),
+      pendingInSession: db.prepare<[string], { record_json: string }>(
+        'SELECT record_json FROM work_requests WHERE session_id=? AND pending=1 ORDER BY rowid DESC',
       ),
       listWorkRequests: db.prepare<[], { record_json: string }>(
         'SELECT record_json FROM work_requests ORDER BY rowid DESC',
@@ -81,11 +90,11 @@ export class SqliteRunStore implements RunStore {
         'SELECT snapshot_json, projection_json, session_id FROM runs WHERE id = ?',
       ),
       listRuns: db.prepare(
-        `SELECT id, status, request_id, round, started_at, project_id, session_id,
+        `SELECT id, status, runs.request_id, round, started_at, project_id, runs.session_id, indicator_json,
            json_remove(json_extract(snapshot_json, '$.playbook'), '$.content') AS playbook_ref,
            COALESCE(json_extract(snapshot_json, '$.aside'), 0) AS is_aside
-         FROM runs
-         ORDER BY started_at DESC, rowid DESC`,
+         FROM runs LEFT JOIN work_requests w ON w.request_id=runs.request_id AND w.current_run_id=runs.id
+         ORDER BY started_at DESC, runs.rowid DESC`,
       ),
       readEvents: db.prepare(
         'SELECT event_json FROM run_events WHERE run_id = ? AND seq > ? ORDER BY seq LIMIT ?',
@@ -161,7 +170,15 @@ export class SqliteRunStore implements RunStore {
       request.requestId,
       request.sessionId ?? null,
       JSON.stringify(request),
+      Number(!TERMINAL_WORK_PHASES.has(request.phase)),
+      request.currentRunId,
+      JSON.stringify(workIndicator(request)) ?? null,
     );
+  }
+
+  pendingWorkRequests(sessionId?: string): WorkRequest[] {
+    const rows = sessionId ? this.sql.pendingInSession.all(sessionId) : this.sql.pendingWork.all();
+    return rows.map((row) => JSON.parse(row.record_json));
   }
 
   listWorkRequests(): WorkRequest[] {
@@ -357,6 +374,7 @@ export class SqliteRunStore implements RunStore {
       status: RunStatus;
       request_id: string;
       round: number;
+      indicator_json: string | null;
       playbook_ref: string | null;
       started_at: string;
       project_id: string | null;
@@ -368,6 +386,7 @@ export class SqliteRunStore implements RunStore {
       status: row.status,
       requestId: row.request_id,
       round: row.round,
+      ...(row.indicator_json ? { work: JSON.parse(row.indicator_json) } : {}),
       ...(row.playbook_ref ? { playbook: JSON.parse(row.playbook_ref) } : {}),
       startedAt: row.started_at,
       projectId: row.project_id ?? 'default',

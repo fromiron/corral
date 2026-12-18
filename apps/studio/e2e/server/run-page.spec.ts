@@ -80,6 +80,7 @@ async function startRun(
       });
       return {
         projectId,
+        requestId: started.requestId as string,
         runId: started.runId as string,
         sessionId: session.sessionId as string,
       };
@@ -736,82 +737,97 @@ test('opens trace from the run snapshot and returns to chat after reloading trac
   expect(corral.errors).toEqual([]);
 });
 
-test('live event counts keep event filters, selection and scroll in the primary workspace', async ({
-  page,
-  corral,
-}) => {
-  await page.setViewportSize({ width: 1600, height: 900 });
-  const { runId } = await startRun(page, corral, { approval: true });
-  await corral.open(`/runs/${runId}`);
-  // Maximized, the run's record has the room for its response area: the run waits, and the record
-  // reads the request and sends the person to the conversation's tray to answer it.
-  await maximizePanel(page);
-  await expect(page.getByTestId('run-side').getByTestId('respond-in-conversation')).toBeVisible({
-    timeout: 30_000,
-  });
-  // The decision comes from elsewhere (another client), so events arrive while this view stays.
-  const approve = () =>
-    page.evaluate(
-      async ({ runId, approval }) => {
-        const { csrfToken } = await (await fetch('/api/v1/session')).json();
-        const response = await fetch(`/api/v1/runs/${runId}/commands`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
-          body: JSON.stringify({
-            schemaVersion: '0.1',
-            commandId: 'live-events-approval',
-            runId,
-            type: 'resolve_approval',
-            expectedControlRevision: approval.controlRevision,
-            payload: {
-              approvalId: approval.approvalId,
-              decision: 'approve',
-              subjectVersionId: approval.subjectVersionId,
-            },
-          }),
-        });
-        if (!response.ok) throw new Error(`approve: ${response.status}`);
+test.describe('question after investigation', () => {
+  let main: import('@corral/contracts').AgentHost;
+  test.use({
+    agentReply: {
+      reply: () => 'Recorded reply',
+      script: async (input, host) => {
+        if (input.purpose === 'main') main = host;
+        return null;
       },
-      (() => {
-        const { projection } = corral.server.coordinator.getSnapshot(runId);
-        const waiting = Object.values(projection.approvals).find(
-          (item) => item.status === 'pending',
-        );
-        if (!waiting) throw new Error('no waiting approval');
-        return {
-          runId,
-          approval: {
-            approvalId: waiting.approvalId,
-            subjectVersionId: waiting.subjectVersionIds[0] ?? '',
-            controlRevision: projection.controlRevision,
+      beforeReply: async (turn, input) => {
+        if (turn !== 1 || input.purpose !== 'main') return;
+        const result = await main.invokeTool({
+          name: 'ask_user',
+          args: {
+            key: 'summary',
+            timeoutMs: 60000,
+            questions: [{ id: 'format', kind: 'text', prompt: 'What format should I use?' }],
           },
-        };
-      })(),
-    );
-  const monitor = page.getByTestId('run-monitor');
-  const tab = monitor.getByRole('tab', { name: /^Events \d+$/ });
-  await tab.click();
-  const events = monitor.locator('[data-run-workspace-view="events"]');
-  const kind = events.getByRole('combobox', { name: 'Kind', exact: true });
-  await kind.click();
-  await page.getByRole('option', { name: 'tool', exact: true }).click();
-  const scroll = events.getByTestId('timeline-scroll');
-  await scroll.getByRole('button').first().click();
-  const selected = events.getByTestId('timeline-selected');
-  const selectedText = await selected.textContent();
-  await scroll.hover();
-  await page.mouse.wheel(0, 180);
-  await expect.poll(() => scroll.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
-  const top = await scroll.evaluate((element) => element.scrollTop);
-  const count = await tab.textContent();
-  await approve();
-  await expect(tab).not.toHaveText(count ?? '');
-  await expect(kind).toContainText('tool');
-  await expect(selected).toHaveText(selectedText ?? '');
-  await expect.poll(() => scroll.evaluate((element) => element.scrollTop)).toBe(top);
-  await expect(tab).toHaveAttribute('aria-selected', 'true');
-  await page.screenshot({ path: test.info().outputPath('run-workspace-live-events.png') });
-  expect(corral.errors).toEqual([]);
+        });
+        if (!result.ok) throw Error(result.error.message);
+      },
+    },
+  });
+  test('live event counts keep event filters, selection and scroll in the primary workspace', async ({
+    page,
+    corral,
+  }) => {
+    await page.setViewportSize({ width: 1600, height: 900 });
+    const { runId } = await startRun(page, corral);
+    await corral.open(`/runs/${runId}`);
+    // Maximized, the run's record has the room for its response area: the run waits, and the record
+    // reads the request and sends the person to the conversation's tray to answer it.
+    await maximizePanel(page);
+    await expect(page.getByTestId('run-side').getByTestId('respond-in-conversation')).toBeVisible({
+      timeout: 30_000,
+    });
+    const answer = () =>
+      new Promise<void>((resolve, reject) => {
+        const coordinator = corral.server.coordinator;
+        const unsubscribe = coordinator.subscribe(
+          runId,
+          0,
+          (event) => {
+            if (event.type !== 'user_input.requested') return;
+            unsubscribe();
+            const { requestId, executionId, attemptNo, schemaHash } = event.payload;
+            const result = coordinator.submit({
+              schemaVersion: '0.1',
+              runId,
+              commandId: 'live-events-answer',
+              type: 'answer_user',
+              expectedControlRevision: coordinator.getSnapshot(runId).projection.controlRevision,
+              payload: {
+                requestId,
+                executionId,
+                attemptNo,
+                schemaHash,
+                answers: [{ questionId: 'format', text: 'Summary' }],
+              },
+            });
+            if (result.status !== 'applied') reject(Error(result.status));
+            else resolve();
+          },
+          reject,
+        );
+      });
+    const monitor = page.getByTestId('run-monitor');
+    const tab = monitor.getByRole('tab', { name: /^Events \d+$/ });
+    await tab.click();
+    const events = monitor.locator('[data-run-workspace-view="events"]');
+    const kind = events.getByRole('combobox', { name: 'Kind', exact: true });
+    await kind.click();
+    await page.getByRole('option', { name: 'tool', exact: true }).click();
+    const scroll = events.getByTestId('timeline-scroll');
+    await scroll.getByRole('button').first().click();
+    const selected = events.getByTestId('timeline-selected');
+    const selectedText = await selected.textContent();
+    await scroll.hover();
+    await page.mouse.wheel(0, 180);
+    await expect.poll(() => scroll.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+    const top = await scroll.evaluate((element) => element.scrollTop);
+    const count = await tab.textContent();
+    await answer();
+    await expect(tab).not.toHaveText(count ?? '');
+    await expect(kind).toContainText('tool');
+    await expect(selected).toHaveText(selectedText ?? '');
+    await expect.poll(() => scroll.evaluate((element) => element.scrollTop)).toBe(top);
+    await expect(tab).toHaveAttribute('aria-selected', 'true');
+    await page.screenshot({ path: test.info().outputPath('run-workspace-live-events.png') });
+    expect(corral.errors).toEqual([]);
+  });
 });
 
 test('switching workspace views and reading a result preserves selection, scroll and graph state', async ({
@@ -1214,19 +1230,19 @@ test('scrolling a narrow conversation keeps the approval in one dock and leaves 
   await corral.open(`/sessions/${started.sessionId}`);
   const tray = page.locator('[data-pending-tray]');
   const card = tray.locator('[data-testid^="approval-"]');
-  await expect(card.getByRole('button', { name: 'Confirm as final result' })).toBeVisible({
+  await expect(card.getByRole('button', { name: 'Adopt result' })).toBeVisible({
     timeout: 30_000,
   });
   // The card on screen answers it: the bar does not repeat it.
   const bar = activityBar(page);
-  await expect(bar).toHaveAttribute('data-run', 'awaiting_user');
+  await expect(bar).toHaveAttribute('data-run', 'awaiting_approval');
   await expect(bar).not.toHaveAttribute('data-line', 'waiting');
   const toggle = bar.locator('[data-activity-toggle]');
   const timeline = page.getByTestId('chat-timeline');
-  const approve = card.getByRole('button', { name: 'Confirm as final result' });
+  const approve = card.getByRole('button', { name: 'Adopt result' });
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await expect(bar).toHaveAttribute('data-panel-run', started.runId);
-  await expect(page.getByRole('button', { name: /^Confirm as final result/ })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: /^Adopt result/ })).toHaveCount(1);
   const before = await timeline.evaluate((node) => node.scrollTop);
   // The dock covers the bottom of the timeline. Scroll on the visible transcript,
   // not a fixed Y coordinate that can fall on the disclosure at 390×600.
@@ -1241,10 +1257,8 @@ test('scrolling a narrow conversation keeps the approval in one dock and leaves 
   await expect.poll(() => timeline.evaluate((node) => node.scrollTop)).toBeLessThan(before);
   await expect(tray).toBeInViewport();
   await expect(card).toContainText('Your decision');
-  await expect(
-    activityLine(page).getByRole('button', { name: /^Confirm as final result/ }),
-  ).toHaveCount(0);
-  await expect(activityLine(page).getByRole('button', { name: /^Reject and stop/ })).toHaveCount(0);
+  await expect(activityLine(page).getByRole('button', { name: /^Adopt result/ })).toHaveCount(0);
+  await expect(activityLine(page).getByRole('button', { name: /^Reject result/ })).toHaveCount(0);
   // Folding and reopening this panel, including Escape, decides nothing.
   await toggle.press('Enter');
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
@@ -1253,25 +1267,17 @@ test('scrolling a narrow conversation keeps the approval in one dock and leaves 
   await expect(approve).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  const [decided] = Object.values(
-    corral.server.coordinator.getSnapshot(started.runId).projection.approvals,
-  );
-  if (!decided) throw new Error('The approval is missing');
-  expect(decided.status).toBe('pending');
+  const read = () => corral.server.coordinator.getWorkRequest(started.requestId);
+  const waiting = read();
+  expect(waiting?.phase).toBe('awaiting_approval');
+  expect(waiting?.approval?.decision).toBeUndefined();
   await toggle.press('Enter');
-  await expect(tray.getByTestId(`approval-${decided.approvalId}`)).toBeVisible();
+  await expect(tray.getByTestId(`approval-${waiting?.approval?.attemptId}`)).toBeVisible();
   await expect(approve).toBeInViewport();
   await approve.click();
-  await expect
-    .poll(
-      () =>
-        corral.server.coordinator.getSnapshot(started.runId).projection.approvals[
-          decided.approvalId
-        ]?.status,
-    )
-    .not.toBe('pending');
-  // Its card leaves the tray; the run may ask for its next decision there.
-  await expect(tray.getByTestId(`approval-${decided.approvalId}`)).toHaveCount(0);
+  await expect.poll(() => read()?.phase).toBe('completed');
+  expect(read()?.approval?.decision).toBe('adopt');
+  await expect(tray.getByTestId(`approval-${waiting?.approval?.attemptId}`)).toHaveCount(0);
   expect(corral.errors).toEqual([]);
 });
 
@@ -1300,19 +1306,18 @@ test('a waiting approval shows its state once (the run row) and its decision onc
   const started = await startRun(page, corral, { approval: true });
   await corral.open(`/sessions/${started.sessionId}`);
   const card = page.locator('[data-testid^="approval-"]');
-  await expect(card.getByRole('button', { name: 'Confirm as final result' })).toBeVisible({
+  await expect(card.getByRole('button', { name: 'Adopt result' })).toBeVisible({
     timeout: 30_000,
   });
   // The top bar has no run state; the run row's head says the wait in words, once, and the
   // activity bar, with the row and the card on screen, repeats neither.
   await expect(page.getByRole('banner')).not.toContainText('Waiting for you');
-  await expect(activityBar(page)).toHaveAttribute('data-run', 'awaiting_user');
+  await expect(activityBar(page)).toHaveAttribute('data-run', 'awaiting_approval');
   await expect(activityBar(page)).not.toHaveAttribute('data-line', 'waiting');
   const shown = await mainText(page);
-  // "Waiting for you", not the start of "Waiting for your decision".
-  expect(shown.match(/Waiting for you(?!r)/g)).toHaveLength(1);
+  expect(shown.match(/Waiting for your decision/g)).toHaveLength(1);
   expect(shown.match(/Your decision/g)).toHaveLength(1);
-  expect(shown.match(/Confirm as final result/g)).toHaveLength(1);
+  expect(shown.match(/Adopt result/g)).toHaveLength(1);
   expect(shown).not.toContain('Reason:');
   expect(shown).not.toContain('Approval needed');
   expect(corral.errors).toEqual([]);
@@ -1326,7 +1331,7 @@ test('a decision sent from the conversation’s card hands focus on instead of d
   await corral.open(`/sessions/${started.sessionId}`);
   const decide = page
     .locator('[data-testid^="approval-"]')
-    .getByRole('button', { name: 'Confirm as final result' });
+    .getByRole('button', { name: 'Adopt result' });
   await expect(decide).toBeVisible({ timeout: 30_000 });
   await decide.focus();
   await page.keyboard.press('Enter');
@@ -1339,7 +1344,7 @@ test('a decision sent from the conversation’s card hands focus on instead of d
         const active = document.activeElement;
         if (!active || active === document.body) return 'page';
         if (active.matches('[data-testid="chat-composer"] textarea')) return 'request';
-        if (active.textContent === 'Confirm as final result') return 'final';
+        if (active.textContent === 'Adopt result') return 'final';
         return active.outerHTML.slice(0, 120);
       }),
     )
@@ -1354,15 +1359,15 @@ test('ACTION-01 opens one scoped response host and keeps later typing focus', as
   const started = await startRun(page, corral, { approval: true });
   await corral.open(`/sessions/${started.sessionId}`);
   // The conversation's needed-now tray holds the response; nothing else offers it.
-  await expect(activityBar(page)).toHaveAttribute('data-run', 'awaiting_user', {
+  await expect(activityBar(page)).toHaveAttribute('data-run', 'awaiting_approval', {
     timeout: 30_000,
   });
   const tray = page.locator('[data-pending-tray]');
   await expect(tray).toBeInViewport();
   const response = tray.locator('[data-run-response]');
-  await expect(page.getByRole('button', { name: 'Confirm as final result' })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Adopt result' })).toHaveCount(1);
   // A subject opens beside the conversation, and the tray keeps the decision.
-  await response.getByRole('button', { name: 'answer v1', exact: true }).click();
+  await response.getByRole('button', { name: 'View result', exact: true }).click();
   await expect(
     page
       .getByTestId('run-monitor')
@@ -1375,7 +1380,7 @@ test('ACTION-01 opens one scoped response host and keeps later typing focus', as
     .getByRole('button', { name: 'Close', exact: true })
     .click();
   await expect(
-    page.getByTestId('run-monitor').getByRole('button', { name: 'Confirm as final result' }),
+    page.getByTestId('run-monitor').getByRole('button', { name: 'Adopt result' }),
   ).toHaveCount(0);
   await closePanel(page);
   await expect(response).toBeVisible();
@@ -1385,25 +1390,30 @@ test('ACTION-01 opens one scoped response host and keeps later typing focus', as
   const approvalReady = new Promise<void>((resolve) => {
     releaseApproval = resolve;
   });
-  await page.route('**/api/v1/runs/*/commands', async (route) => {
-    if (route.request().postDataJSON()?.type === 'resolve_approval') await approvalReady;
+  await page.route('**/api/v1/work-requests/*/commands', async (route) => {
+    if (route.request().postDataJSON()?.action === 'adopt') await approvalReady;
     await route.continue();
   });
   try {
     const posted = page.waitForRequest(
       (request) =>
-        request.url().endsWith('/commands') && request.postDataJSON()?.type === 'resolve_approval',
+        request.url().endsWith('/commands') && request.postDataJSON()?.action === 'adopt',
     );
-    await response.getByRole('button', { name: 'Confirm as final result' }).click();
+    await response.getByRole('button', { name: 'Adopt result' }).click();
     await posted;
     // While the decision waits for its receipt, the person goes on typing.
     await input.fill('Keep typing while the run continues');
     await expect(input).toBeFocused();
     releaseApproval();
     await expect(
-      response.getByRole('button', { name: 'Confirm as final result', includeHidden: true }),
-    ).toHaveCount(1);
-    await expect(activityBar(page)).toHaveAttribute('data-run', 'awaiting_user');
+      response.getByRole('button', { name: 'Adopt result', includeHidden: true }),
+    ).toHaveCount(0);
+    await expect
+      .poll(() => corral.server.coordinator.getWorkRequest(started.requestId)?.phase)
+      .toBe('completed');
+    expect(corral.server.coordinator.getWorkRequest(started.requestId)?.approval?.decision).toBe(
+      'adopt',
+    );
     await expect(input).toHaveValue('Keep typing while the run continues');
     await expect(input).toBeFocused();
   } finally {

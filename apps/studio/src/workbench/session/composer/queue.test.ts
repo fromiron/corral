@@ -216,3 +216,23 @@ describe('sending a join again', () => {
     expect(start.mock.calls[0]?.[0]).toMatchObject({ text: join.text, attachments: [notes] });
   });
 });
+
+it.each([true, false])(
+  'checks the queued model, even when its readiness is %s and the current draft is the opposite',
+  async (ready) => {
+    const h = deps();
+    const problem = {
+      field: 'model',
+      code: 'CAPABILITY_DENIED',
+      message: 'Reconnect the queued model.',
+    };
+    h.deps.services.transport.prepareRun = async (request) => ({
+      ready: (request.choice.modelProfile === 'model-a') === ready,
+      problems: ready ? [] : [problem],
+    });
+    await startQueued(h.deps, entry);
+    expect(h.startRun).toHaveBeenCalledTimes(ready ? 1 : 0);
+    if (!ready) expect(h.deps.setError).toHaveBeenCalledWith(problem.message);
+    expect(h.deps.commands.pending.current).toBeNull();
+  },
+);

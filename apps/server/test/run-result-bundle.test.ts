@@ -23,7 +23,7 @@ import {
   VerificationReport,
   VisualCompareBlock,
 } from '@corral/contracts';
-import { usageTotals } from '@corral/core';
+import { builtinPlaybooks, usageTotals } from '@corral/core';
 import { openDatabase } from '@corral/storage-sqlite';
 import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -240,6 +240,9 @@ async function setup(worktree = true, files: Record<string, string> = {}, shared
     api,
     start,
     finishRun,
+    duringRun: (fn: typeof during) => {
+      during = fn;
+    },
     command,
     count,
     bundle: (run: string) => get(`/runs/${run}/result-bundle`),
@@ -3236,3 +3239,244 @@ it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
     }
   },
 );
+
+async function requiredRun(
+  s: Fixture,
+  checkIds: string[],
+  options: { userApproval?: boolean; maxContinuations?: number; independentReview?: boolean } = {},
+  until: 'checking' | 'succeeded' = 'succeeded',
+) {
+  const body = {
+    schemaVersion: '0.1',
+    commandId: 'with_conditions',
+    sessionId: s.sessionId,
+    brief: 'Propose a fix.',
+    mode: 'mock',
+    permissionMode: 'auto',
+    choice: { modelProfile: 'model-a' },
+    playbook: {
+      kind: 'draft',
+      content: { ...builtinPlaybooks()[0]!.content, checkIds, ...options },
+    },
+  };
+  const prepared = await (await s.post(s.api + '/runs/prepare', body)).json();
+  expect(prepared).toMatchObject({ ready: true });
+  const response = await s.post(s.api + '/runs', body);
+  const started = (await response.json()) as { requestId: string; runId: string };
+  expect(started).toMatchObject({ runId: expect.any(String), requestId: expect.any(String) });
+  const read = () => s.server.coordinator.getWorkRequest(started.requestId)!;
+  await vi.waitFor(
+    () =>
+      until === 'checking'
+        ? expect(read().phase).toBe('checking')
+        : expect(s.server.coordinator.getSnapshot(started.runId).projection.status).toBe(
+            'succeeded',
+          ),
+    { timeout: 8000 },
+  );
+  return { read, ...started };
+}
+
+it('refuses to adopt an edited tree and keeps the saved output and file review independent', async () => {
+  const s = await setup();
+  const { read, requestId, runId } = await requiredRun(s, [], { userApproval: true });
+  const { target, revision, approval } = read();
+  expect(target?.tree).toMatch(/^[a-f0-9]+$/);
+  writeFileSync(join(s.copy, 'other.txt'), 'changed after completion');
+  const command = {
+    commandId: 'decision',
+    requestId,
+    runId,
+    target,
+    revision,
+    attemptId: approval!.attemptId,
+    action: 'adopt',
+  };
+  const result = await s.post(s.api + '/work-requests/' + requestId + '/commands', command);
+  expect(await result.json()).toMatchObject({
+    status: 'rejected',
+    error: { code: 'APPROVAL_STALE' },
+  });
+  expect(read()).toMatchObject({ phase: 'unverified', reason: 'target_changed', target });
+  expect(s.count('review_decisions')).toBe(0);
+  expect(s.count('integrations')).toBe(0);
+});
+
+async function registerChecks(s: Fixture, cases: Record<string, string>, trusted = true) {
+  for (const [id, content] of Object.entries(cases))
+    writeFileSync(join(s.copy, id + '.cjs'), content);
+  await s.harness.saveProjectTools(
+    'default',
+    (await s.harness.projectTools('default'))?.revision ?? 0,
+    {
+      checks: Object.keys(cases).map((id) => ({
+        id,
+        name: id.slice(0, 80),
+        argv: [process.execPath, id + '.cjs'],
+        timeoutMs: 5000,
+      })),
+      lspServers: [],
+      previewServices: [],
+      visualScenarios: [],
+    },
+  );
+  if (trusted) {
+    const config = await (await s.get('/shared-config')).json();
+    expect(config.diskHash).toBeTruthy();
+    const accepted = await s.post(s.base + '/shared-config/trust', {
+      expectedHash: config.diskHash,
+    });
+    expect(accepted.ok).toBe(true);
+  }
+}
+
+it('runs a required check on the host without a second model and links its verified result', async () => {
+  const s = await setup();
+  await registerChecks(s, { test: "console.log('checked')" });
+  const { read, runId } = await requiredRun(s, ['test']);
+  await vi.waitFor(() => expect(read()).toMatchObject({ phase: 'completed' }));
+  const result = await (await s.bundle(runId)).json();
+  expect(result.checks).toMatchObject([
+    { commandId: 'test', verdict: 'pass', qualifiesForRunEnd: true },
+  ]);
+  const projection = s.server.coordinator.getSnapshot(runId).projection;
+  expect(Object.values(projection.executions).map((e) => e.purpose)).toEqual(['main', 'check']);
+  expect(read().checks).toMatchObject([
+    { runId, commandId: 'test', verificationId: result.checks[0].verificationId, verdict: 'pass' },
+  ]);
+});
+
+it('collects both failing checks before asking for one revision and never asks for adoption', async () => {
+  const s = await setup();
+  await registerChecks(s, { unit: 'process.exit(1)', integration: 'process.exit(1)' });
+  const { read } = await requiredRun(s, ['unit', 'integration'], {
+    userApproval: true,
+    maxContinuations: 1,
+  });
+  await vi.waitFor(
+    () => expect(['unverified', 'failed', 'completed', 'needs_revision']).toContain(read().phase),
+    { timeout: 12000 },
+  );
+  expect(read(), JSON.stringify([read().reason, read().checks])).toMatchObject({
+    phase: 'needs_revision',
+    round: 2,
+    remainingContinuations: 0,
+  });
+  expect(read().checks?.map((c) => [c.commandId, c.verdict])).toEqual([
+    ['unit', 'fail'],
+    ['integration', 'fail'],
+    ['unit', 'fail'],
+    ['integration', 'fail'],
+  ]);
+  expect(read().approval).toBeUndefined();
+  expect(s.server.coordinator.listRuns()).toHaveLength(2);
+}, 20000);
+
+it('prechecks the exact registered command and working copy without giving it trust or starting a run', async () => {
+  const s = await setup();
+  await registerChecks(s, { test: "console.log('do not execute')" }, false);
+  const request = {
+    schemaVersion: '0.1',
+    commandId: 'untrusted',
+    sessionId: s.sessionId,
+    mode: 'mock',
+    brief: 'Check the file.',
+    choice: { modelProfile: 'model-a' },
+    playbook: { kind: 'draft', content: { ...builtinPlaybooks()[0]!.content, checkIds: ['test'] } },
+  };
+  const preview = await (await s.post(s.api + '/runs/prepare', request)).json();
+  expect(preview).toMatchObject({
+    ready: false,
+    problems: [{ field: 'checkIds', code: 'REPOSITORY_TRUST_REQUIRED' }],
+  });
+  const start = await (await s.post(s.api + '/runs', request)).json();
+  expect(start.receipt.error).toMatchObject({ code: preview.problems[0].code });
+  expect(s.server.coordinator.listRuns()).toEqual([]);
+  expect(s.count('verifications')).toBe(0);
+});
+
+it('checks the corrected tree in a second run and preserves the first failing verification', async () => {
+  const s = await setup();
+  await registerChecks(s, {
+    test: "process.exit(require('node:fs').readFileSync('base.txt','utf8')==='fixed' ? 0:1)",
+  });
+  let count = 0;
+  s.duringRun(() => {
+    if (++count === 2) writeFileSync(join(s.copy, 'base.txt'), 'fixed');
+  });
+  const { read, runId } = await requiredRun(s, ['test'], { maxContinuations: 2 });
+  await vi.waitFor(() => expect(read().phase).toBe('completed'), { timeout: 9000 });
+  expect(read()).toMatchObject({
+    round: 2,
+    remainingContinuations: 1,
+    checks: [
+      { runId, verdict: 'fail' },
+      { runId: read().currentRunId, verdict: 'pass' },
+    ],
+  });
+  expect(read().checks![0]!.tree).not.toBe(read().checks![1]!.tree);
+  const first = await (await s.bundle(runId)).json();
+  expect(first.checks).toMatchObject([{ qualifiesForRunEnd: true, verdict: 'fail' }]);
+}, 15000);
+
+it('stops when registered input trust changes during the main execution and explains the missing check', async () => {
+  const s = await setup();
+  const id = 'check_' + 'x'.repeat(114);
+  await registerChecks(s, { [id]: "console.log('safe')" });
+  s.duringRun(() => writeFileSync(join(s.copy, id + '.cjs'), "console.log('other')"));
+  const { read } = await requiredRun(s, [id], { maxContinuations: 1 });
+  expect(read()).toMatchObject({
+    phase: 'unverified',
+    reason: 'REPOSITORY_TRUST_REQUIRED',
+    checks: [
+      { commandId: id, reason: 'REPOSITORY_TRUST_REQUIRED', executionId: expect.any(String) },
+    ],
+    remainingContinuations: 1,
+  });
+  expect(s.count('verifications')).toBe(0);
+});
+
+it('cancels a running host check without starting a revision, second check or adoption', async () => {
+  const s = await setup();
+  await registerChecks(s, {
+    slow: 'setTimeout(()=>process.exit(1),4500)',
+    second: 'process.exit(0)',
+  });
+  const { read, runId } = await requiredRun(
+    s,
+    ['slow', 'second'],
+    { maxContinuations: 2, userApproval: true },
+    'checking',
+  );
+  const coordinator = s.server.coordinator;
+  const p = () => coordinator.getSnapshot(runId).projection;
+  await vi.waitFor(
+    () =>
+      expect(
+        Object.values(p().toolCalls).some(
+          (call) => call.name === 'run_check' && call.phase === 'running',
+        ),
+      ).toBe(true),
+    { timeout: 3000 },
+  );
+  const receipt = coordinator.submit({
+    schemaVersion: '0.1',
+    commandId: 'stop_check',
+    type: 'cancel',
+    runId,
+    expectedControlRevision: p().controlRevision,
+    payload: { scope: { kind: 'run' }, reason: 'user' },
+  });
+  expect(receipt.status).not.toBe('rejected');
+  await vi.waitFor(() => expect(read().phase).toBe('cancelled'), { timeout: 5000 });
+  expect(p().status).toBe('cancelled');
+  expect(read().round).toBe(1);
+  expect(read().approval).toBeUndefined();
+  expect(
+    Object.values(p().executions).filter((execution) => execution.purpose === 'check'),
+  ).toHaveLength(1);
+  const bundle = await (await s.bundle(runId)).json();
+  expect(
+    bundle.checks.some((check: { qualifiesForRunEnd: boolean }) => check.qualifiesForRunEnd),
+  ).toBe(false);
+}, 15000);

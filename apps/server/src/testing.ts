@@ -46,6 +46,7 @@ export function fakeOpenAI(
     imageInput?: boolean;
     /** Deterministic slow streaming for cancellation and follow-scroll browser tests. */
     tokensPerSecond?: number;
+    finishHostResponseAfterAbort?: boolean;
     /**
      * Model metadata requests (endpoint `/models`, models.dev). By default only this computer is
      * reached: a test endpoint on 127.0.0.1 answers, anything else fails as offline.
@@ -155,7 +156,13 @@ export function fakeOpenAI(
             maxTokens: streamOptions?.maxTokens,
             text: JSON.stringify(context.messages),
           });
-          return faux.streamSimple(model, context, streamOptions);
+          return faux.streamSimple(
+            model,
+            context,
+            options.finishHostResponseAfterAbort
+              ? { ...streamOptions, signal: undefined }
+              : streamOptions,
+          );
         },
       },
     }),

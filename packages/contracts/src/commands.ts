@@ -257,6 +257,12 @@ export const RunReferences = z
     'invalid attachment count or duplicates',
   );
 
+export const PlaybookPreference = z.discriminatedUnion('kind', [
+  PlaybookSelection.options[0].extend({ reviewer: ModelChoice.optional() }),
+  PlaybookSelection.options[1].extend({ reviewer: ModelChoice.optional() }),
+]);
+export type PlaybookPreference = z.infer<typeof PlaybookPreference>;
+
 export const WorkOptions = z.strictObject({
   choice: ModelChoice,
   mcpTools: AgentConfig.shape.mcpTools,

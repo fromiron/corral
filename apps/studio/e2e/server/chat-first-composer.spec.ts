@@ -1,3 +1,6 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { WorkSession } from '@corral/core';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import { Gate } from '@corral/testkit';
@@ -355,5 +358,129 @@ test('on a narrow composer the default policy leaves its mark, and a chosen poli
   await expect(policy.getByText('Accept edits', { exact: true })).toBeVisible();
   await expect(policy.locator('[data-policy-mark]')).toHaveCount(0);
   expect(await nameWhole()).toBe(true);
+  expect(corral.errors).toEqual([]);
+});
+
+test('holds a queued follow-up through paused adoption and sends it once on resume after reload', async ({
+  page,
+  corral,
+}) => {
+  await startChat(page, corral);
+  corral.fake?.answerWith('First version.');
+  const text = requestBox(page);
+  await text.fill('Write the first answer');
+  await selectPlaybook(page, 'Fix a bug');
+  await page.getByTestId('playbook-selection').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('checkbox', { name: 'User approval' }).click();
+  await dialog.getByRole('button', { name: 'Use once', exact: true }).click();
+  await text.press('Enter');
+  await page.getByRole('button', { name: 'Pause request', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Resume request', exact: true })).toBeVisible();
+  corral.fake?.answerWith('Second version.');
+  await text.fill('Then the second answer.');
+  await text.press('Enter');
+  await expect.poll(async () => (await session(page)).entries.at(-1)?.state).toBe('queued');
+  await page.getByRole('button', { name: 'Adopt result', exact: true }).click();
+  await expect(page.getByText('Adoption recorded. Resume to finish.')).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('Adoption recorded. Resume to finish.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Adopt result' })).toHaveCount(0);
+  expect(corral.server.coordinator.listRuns()).toHaveLength(1);
+  await page.getByRole('button', { name: 'Resume request', exact: true }).click();
+  await expect(page.getByTestId('chat-timeline')).toContainText('Second version.');
+  const runs = corral.server.coordinator.listRuns();
+  expect(runs).toHaveLength(2);
+  expect(runs[1]?.work?.phase).toBe('completed');
+  expect(runs[0]?.playbook).toBeUndefined();
+  expect(corral.errors).toEqual([]);
+});
+
+async function projectWithCheck(page: Page, corral: Harness) {
+  const source = join(corral.workspace, 'sample');
+  mkdirSync(source);
+  const git = (...args: string[]) =>
+    execFileSync(
+      'git',
+      ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', ...args],
+      { cwd: source },
+    );
+  git('init', '-q', '-b', 'main');
+  writeFileSync(join(source, 'test.cjs'), "console.log('Checked sample')");
+  git('add', '.');
+  git('commit', '-qm', 'fixture');
+  await corral.open('/');
+  const id = await page.evaluate(
+    async ({ path, node }) => {
+      const { csrfToken } = await (await fetch('/api/v1/session')).json();
+      const call = async (path: string, body: unknown, method = 'POST') => {
+        const response = await fetch('/api/v1' + path, {
+          method,
+          headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
+          body: JSON.stringify(body),
+        });
+        if (!response.ok) throw Error(path + ' ' + response.status);
+        return response.json();
+      };
+      await call('/projects/default/workspace', { path }, 'PUT');
+      const { session } = await call('/sessions', {
+        projectId: 'default',
+        title: 'Check this example',
+      });
+      await call('/sessions/' + session.sessionId + '/worktree', {});
+      await call(
+        '/harness/projects/default/tools',
+        {
+          expectedRevision: 0,
+          config: {
+            checks: [
+              { id: 'smoke', name: 'Sample tests', argv: [node, 'test.cjs'], timeoutMs: 5000 },
+            ],
+            lspServers: [],
+            previewServices: [],
+            visualScenarios: [],
+          },
+        },
+        'PUT',
+      );
+      return session.sessionId as string;
+    },
+    { path: source, node: process.execPath },
+  );
+  await corral.open('/sessions/' + id);
+  return id;
+}
+
+test('reviews required check inputs from the draft, preserves the unsent request and shows the verified tree', async ({
+  page,
+  corral,
+}) => {
+  await projectWithCheck(page, corral);
+  const box = requestBox(page);
+  await box.fill('Verify this result.');
+  await selectPlaybook(page, 'Fix a bug');
+  await page.getByTestId('playbook-selection').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('checkbox', { name: 'Sample tests' }).click();
+  await dialog.getByRole('button', { name: 'Use once', exact: true }).click();
+  await box.press('Enter');
+  await expect(page.getByRole('alert').filter({ hasText: /check/i })).toBeVisible();
+  expect(corral.server.coordinator.listRuns()).toHaveLength(0);
+  expect(corral.fake?.seen.tokens).toHaveLength(0);
+  await page.getByRole('button', { name: 'Review and trust' }).click({ timeout: 5000 });
+  await expect(dialog).toContainText('test.cjs');
+  await dialog.getByRole('button', { name: 'Trust this version' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(box).toHaveValue('Verify this result.');
+  expect(corral.server.coordinator.listRuns()).toHaveLength(0);
+  corral.fake?.answerWith('The agent has written the response.');
+  await box.press('Enter');
+  const facts = page.locator('[data-work-phase="completed"]');
+  await expect(facts).toContainText('smoke · Passed', { timeout: 15000 });
+  const runs = corral.server.coordinator.listRuns();
+  expect(runs).toHaveLength(1);
+  const work = corral.server.coordinator.getWorkRequest(runs[0]!.requestId);
+  expect(work?.checks?.[0]?.tree).toMatch(/^[a-f0-9]+$/);
+  await expect(facts).toContainText(work!.checks![0]!.tree!.slice(0, 8));
   expect(corral.errors).toEqual([]);
 });

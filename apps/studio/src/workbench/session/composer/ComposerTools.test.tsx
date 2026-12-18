@@ -44,7 +44,7 @@ function Picker() {
     </>
   );
 }
-it('selects once, pins, skips one request, then restores or removes the pin', async () => {
+async function renderPicker() {
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -80,14 +80,38 @@ it('selects once, pins, skips one request, then restores or removes the pin', as
   const output = () => container.querySelector('output')?.textContent;
   const click = async (name?: string) => {
     const target = name
-      ? [...document.querySelectorAll('button')].find((button) =>
-          button.textContent?.startsWith(name),
-        )
+      ? [
+          ...(document.querySelector('[role="dialog"]') ?? document).querySelectorAll('button'),
+        ].find((button) => button.textContent?.startsWith(name))
       : chip();
     if (!target) throw new Error('Missing ' + name);
     await act(async () => target.click());
   };
-  const t = messages.Playbooks;
+  return { output, click, chip, t: messages.Playbooks };
+}
+it('edits conditions on the draft and drops them when switching back to the original', async () => {
+  const { click, output, t } = await renderPicker();
+  await click('Choose');
+  await click(t.names['fix-bug']);
+  await click();
+  const approval = () =>
+    [...document.querySelectorAll<HTMLElement>('[role="checkbox"]')].find(
+      (el) => el.getAttribute('aria-label') === t.approval,
+    );
+  if (!approval()) throw Error('Missing adoption control');
+  await act(async () => approval()!.click());
+  await click(t.apply);
+  expect(output()).toBe('draft');
+  await click();
+  expect(approval()!.getAttribute('aria-checked')).toBe('true');
+  await click(t.change);
+  await click(t.names['fix-bug']);
+  expect(output()).toBe('fix-bug');
+  await click();
+  expect(approval()!.getAttribute('aria-checked')).toBe('false');
+});
+it('selects once, pins, skips one request, then restores or removes the pin', async () => {
+  const { click, output, chip, t } = await renderPicker();
   await click('Choose');
   await click(t.names['fix-bug']);
   expect(output()).toBe('fix-bug');

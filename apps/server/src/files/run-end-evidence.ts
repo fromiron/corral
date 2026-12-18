@@ -7,10 +7,11 @@ import {
   type RunResultBundle,
   TERMINAL_RUN_STATUSES,
   VerificationReport,
+  type WorkCheck,
   type WorkspaceRef,
   type WorkspaceTarget,
 } from '@corral/contracts';
-import type { RunProjection } from '@corral/core';
+import type { RunProjection, RunSnapshot } from '@corral/core';
 import { type Db, directCheckpointDirectory } from '@corral/storage-sqlite';
 import { proofLabel } from '../proof-brief/extra-block.ts';
 import { observedFilePath } from './direct-checkpoints.ts';
@@ -347,6 +348,64 @@ export class RunEndEvidence {
     this.files = files;
     this.copiesRoot = copiesRoot;
   }
+  selectedChecks(
+    projection: RunProjection,
+    tree: string | null,
+    selection: NonNullable<RunSnapshot['checks']>,
+    final: boolean,
+  ): WorkCheck[] {
+    const { runId } = projection;
+    const row = this.db
+      .prepare<[string], RunEvidenceRow>('SELECT * FROM result_run_targets WHERE run_id=?')
+      .get(runId);
+    const reports = this.db
+      .prepare<[string], { report: string }>(
+        `SELECT json_set(report_json,'$.output.text','') report FROM verifications
+       WHERE json_extract(report_json,'$.owner.runId')=? AND id=json_extract(report_json,'$.verificationId') ORDER BY rowid`,
+      )
+      .all(runId);
+    const latest = new Map<string, VerificationReport>();
+    for (const record of reports) {
+      const parsed = VerificationReport.safeParse(JSON.parse(record.report));
+      if (parsed.success && parsed.data.owner.kind === 'execution')
+        latest.set(parsed.data.commandId, parsed.data);
+    }
+    return selection.checkIds.map((commandId): WorkCheck => {
+      const r = latest.get(commandId);
+      const missing = { runId, commandId, verdict: 'unverified' } as const;
+      const host = Object.values(projection.executions).findLast(
+        (e) => e.purpose === 'check' && projection.tasks[e.taskId]?.checkId === commandId,
+      );
+      if (host && host.status !== 'succeeded')
+        return {
+          ...missing,
+          executionId: host.executionId,
+          reason: host.status === 'cancelled' ? 'cancelled' : (host.error ?? 'not_run'),
+        };
+      if (!r || r.owner.kind !== 'execution') return { ...missing, reason: 'not_run' };
+      const result = {
+        ...missing,
+        verificationId: r.verificationId,
+        executionId: r.owner.executionId,
+        tree: r.tree,
+        configRevision: r.configRevision,
+        fingerprint: r.fingerprint,
+      };
+      if (r.configRevision !== selection.revision)
+        return { ...result, reason: 'configuration_changed' };
+      if (!r.cleanupConfirmed) return { ...result, reason: 'cleanup_unconfirmed' };
+      if (r.timedOut) return { ...result, reason: 'timed_out' };
+      if (r.state !== 'completed') return { ...result, reason: r.state };
+      if (!tree || (final && (!row?.end_confirmed || row.end_tree !== tree || !row.start_tree)))
+        return { ...result, reason: 'snapshot_missing' };
+      if (r.tree !== tree || !r.targetUnchanged) return { ...result, reason: 'target_changed' };
+      const check = qualifiedEndCheck(this.db, row, projection, tree, r);
+      if (!check || (r.verdict !== 'pass' && r.verdict !== 'fail'))
+        return { ...result, reason: 'unverified' };
+      return { ...result, verdict: r.verdict };
+    });
+  }
+
   private observation(id: string) {
     return this.db
       .prepare<[string], RunEvidenceRow>('SELECT * FROM result_run_targets WHERE observation_id=?')

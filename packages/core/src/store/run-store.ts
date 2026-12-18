@@ -29,6 +29,7 @@ import type {
   SkillRef,
   WorkRequest,
 } from '@corral/contracts';
+import { TERMINAL_WORK_PHASES } from '@corral/contracts';
 import { utf8ToBytes } from '@noble/hashes/utils.js';
 import { isTierBBody } from '../artifact-retention.ts';
 import type { RunProjection } from '../projection.ts';
@@ -43,6 +44,7 @@ export interface RunSnapshot {
   invokedSkill?: SkillRef & { name: string };
   requestId: string;
   round: number;
+  externalPolicy?: import('@corral/contracts').HarnessBindingRef;
   input: RunInput;
   main: AgentConfig;
   advisor?: AgentConfig;
@@ -100,7 +102,24 @@ export interface StoredCommand {
   directiveId: string | null;
 }
 
+export function workIndicator(work: WorkRequest | undefined) {
+  if (!work) return undefined;
+  const rules = work.playbook?.content;
+  if (
+    !(
+      rules?.checkIds.length ||
+      rules?.independentReview ||
+      rules?.userApproval ||
+      work.options.goal
+    )
+  )
+    return undefined;
+  const { phase, paused, revision } = work;
+  return { phase, paused, revision };
+}
+
 export interface RunSummary {
+  work?: Pick<WorkRequest, 'phase' | 'revision' | 'paused'> | undefined;
   runId: string;
   status: RunStatus;
   requestId: string;
@@ -161,6 +180,7 @@ export interface RunStore {
   getWorkRequest(requestId: string): WorkRequest | null;
   putWorkRequest(request: WorkRequest): void;
   listWorkRequests(): WorkRequest[];
+  pendingWorkRequests(sessionId?: string): WorkRequest[];
   listConversationGrants(sessionId: string, fingerprint?: string): StoredConversationGrant[];
   putConversationGrant(grant: StoredConversationGrant): void;
   retireConversationGrant(
@@ -276,6 +296,16 @@ export class InMemoryRunStore implements RunStore {
 
   putWorkRequest(request: WorkRequest) {
     this.requests.set(request.requestId, JSON.parse(JSON.stringify(request)));
+  }
+
+  pendingWorkRequests(sessionId?: string) {
+    return [...this.requests.values()]
+      .filter(
+        (work) =>
+          (!sessionId || work.sessionId === sessionId) && !TERMINAL_WORK_PHASES.has(work.phase),
+      )
+      .reverse()
+      .map((work) => this.getWorkRequest(work.requestId)!);
   }
 
   listWorkRequests() {
@@ -397,6 +427,9 @@ export class InMemoryRunStore implements RunStore {
       status: run.projection.status,
       requestId: run.snapshot.requestId,
       round: run.snapshot.round,
+      ...(this.requests.get(run.snapshot.requestId)?.currentRunId === run.runId
+        ? { work: workIndicator(this.requests.get(run.snapshot.requestId)) }
+        : {}),
       ...(run.snapshot.playbook
         ? {
             playbook: {

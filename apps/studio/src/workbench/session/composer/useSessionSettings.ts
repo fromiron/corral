@@ -1,4 +1,4 @@
-import type { ModelChoice, PlaybookSelection } from '@corral/contracts';
+import type { ModelChoice, PlaybookPreference } from '@corral/contracts';
 import type { SessionAdvisor, WorkSession } from '@corral/core';
 import { useRouter } from '@tanstack/react-router';
 import { useState } from 'react';
@@ -161,7 +161,7 @@ export function useSessionSettings({
     choice,
     updateChoice: (choice: ModelChoice) => save({ choice }),
     pinned,
-    pin: (playbook: PlaybookSelection | null) => save({ playbook }),
+    pin: (playbook: PlaybookPreference | null) => save({ playbook }),
     autoStart,
     updateAutoStart: (autoStart: boolean) => save({ autoStart }),
     advisor,

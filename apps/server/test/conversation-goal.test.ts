@@ -14,7 +14,7 @@ import {
 } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
-import { FAKE_PROFILES, fakeOpenAI, fauxAssistantMessage } from '../src/testing.ts';
+import { FAKE_PROFILES, fakeOpenAI, fauxAssistantMessage, fauxToolCall } from '../src/testing.ts';
 
 type Verdict = 'met' | 'unmet' | 'undetermined';
 type Reply = (text: string, index: number) => Promise<string> | string;
@@ -56,14 +56,23 @@ async function setup(
     root?: string;
     clock?: FakeClock;
     namespace?: string;
+    lateResponse?: boolean;
     reply?: Reply;
+    review?: (
+      packet: ReviewPacket,
+      index: number,
+    ) => Promise<ReturnType<typeof fauxAssistantMessage>> | ReturnType<typeof fauxAssistantMessage>;
     script?: ScriptedAgentOptions['script'];
   } = {},
 ) {
   const root = opts.root ?? mkdtempSync(join(tmpdir(), 'corral-goal-'));
   if (!opts.root) closes.push(() => rmSync(root, { recursive: true, force: true }));
   const clock = opts.clock ?? new FakeClock();
-  const fake = fakeOpenAI({ configDir: join(root, 'model'), codexLogin: {} });
+  const fake = fakeOpenAI({
+    configDir: join(root, 'model'),
+    codexLogin: {},
+    finishHostResponseAfterAbort: !!opts.lateResponse,
+  });
   const calls: { text: string; tools: string[]; model: string }[] = [];
   const inputs: AgentStartInput[] = [];
   fake.setResponses(
@@ -76,6 +85,13 @@ async function setup(
           m.role === 'system' ? (m.toolsAdded ?? []).map((t) => t.name) : [],
         ),
       });
+      if (opts.review && calls.at(-1)!.tools.includes('submit_review')) {
+        const message = context.messages.find((m) => m.role === 'user');
+        const content = message?.content;
+        const user =
+          typeof content === 'string' ? content : content?.find((p) => p.type === 'text')?.text;
+        return opts.review(JSON.parse(user!), calls.length);
+      }
       return fauxAssistantMessage(
         opts.reply ? await opts.reply(text, calls.length) : assessment('met'),
       );
@@ -400,17 +416,12 @@ it('supplies the submitted result and a bounded existing changed-file list to th
   expect(prompt).not.toContain('private file body');
   expect(prompt).toContain('truncated');
 });
-it('puts the next round ahead of ordinary queued requests and resolves settings anew', async () => {
-  const judge = gate(),
-    ordinary = gate();
+it('keeps one request ahead of the queue and applies changed permission defaults only to new requests', async () => {
+  const judge = gate();
   const s = await setup({
       reply: async (_t, n) => {
         if (n === 1) await judge.wait();
         return assessment(n === 1 ? 'unmet' : 'met');
-      },
-      script: async (input) => {
-        if (input.inputs.some((i) => i.text === 'Already running')) await ordinary.wait();
-        return null;
       },
     }),
     id = await s.session();
@@ -420,7 +431,7 @@ it('puts the next round ahead of ordinary queued requests and resolves settings 
   const first = await admitted(s, id);
   await s.phase(id, 'judging');
   const inFlight = await s.work(id, 'other', 'Already running');
-  expect(inFlight.status).toBe(201);
+  expect(reason(inFlight)).toBe('RUN_ALREADY_ACTIVE');
   const queue = async (text: string) =>
     s.send('POST', `/sessions/${id}/entries`, {
       intent: 'queue',
@@ -441,15 +452,6 @@ it('puts the next round ahead of ordinary queued requests and resolves settings 
   const current = await s.send('GET', prefs);
   await s.send('POST', prefs, { expectedRevision: current.body.revision, permissionMode: 'ask' });
   judge.open();
-  expect(await s.phase(id, 'queued')).toMatchObject({ latestResultRunId: first, roundNo: 1 });
-  const waiting = await s.read(id);
-  const successor = waiting.entries.find(
-    (entry: { goalContinuation?: string }) => entry.goalContinuation === first,
-  );
-  const ordinaryEntry = waiting.entries.find((entry: { text: string }) => entry.text === 'Later A');
-  expect(waiting.queueSteeringOffers[successor.entryId].reason).toBe('run_only_request');
-  expect(waiting.queueSteeringOffers[ordinaryEntry.entryId].reason).toBeNull();
-  ordinary.open();
   const end = await s.phase(id, 'stopped');
   expect(end).toMatchObject({ roundNo: 2, stopReason: 'met' });
   expect((await s.send('GET', `/sessions/${id}/attempt-groups`)).body).toMatchObject([
@@ -463,15 +465,30 @@ it('puts the next round ahead of ordinary queued requests and resolves settings 
     },
   ]);
   expect(s.server.coordinator.getRunSnapshot(end.latestResultRunId)).toMatchObject({
-    permissionMode: 'ask',
+    permissionMode: 'auto',
     permissionModeSource: 'conversation',
     input: { criteria },
   });
-  await vi.waitFor(() => expect(s.runs(id)).toHaveLength(5), wait);
+  await vi.waitFor(() => expect(s.runs(id)).toHaveLength(4), wait);
   const order = s.inputs.map((i) => i.runId);
-  expect(order.indexOf(inFlight.body.runId)).toBeLessThan(order.indexOf(end.latestResultRunId));
+  expect(order.slice(0, 2)).toEqual([first, end.latestResultRunId]);
+  const requestId = s.server.coordinator.getRunSnapshot(first)!.requestId;
+  expect(s.server.coordinator.getWorkRequest(requestId)).toMatchObject({
+    phase: 'completed',
+    round: 2,
+    runIds: [first, end.latestResultRunId],
+  });
+  expect(s.server.coordinator.getRunSnapshot(end.latestResultRunId)?.requestId).toBe(requestId);
+  expect((await s.read(id)).entries.map((e: { text: string }) => e.text)).toEqual([
+    'Later A',
+    'Later B',
+  ]);
   const briefs = s.inputs.map((i) => s.server.coordinator.getRunSnapshot(i.runId)?.input.brief);
   expect(briefs.slice(-2)).toEqual(['Later A', 'Later B']);
+  expect(s.server.coordinator.getRunSnapshot(order.at(-1)!)).toMatchObject({
+    permissionMode: 'ask',
+    permissionModeSource: 'conversation',
+  });
   expect(s.calls).toHaveLength(2);
 });
 it.each(['stop_goal', 'clear_goal'] as const)(
@@ -589,7 +606,7 @@ it('counts slot wait towards a five-minute judge deadline', async () => {
     for (const release of releases) release();
   }
 });
-it('asks once on reopening the same workspace when a goal was waiting for judgement', async () => {
+it('does not resend a goal judgement with an uncertain outcome after restart', async () => {
   const old = gate(),
     before = await setup({
       reply: async () => {
@@ -604,8 +621,15 @@ it('asks once on reopening the same workspace when a goal was waiting for judgem
   const after = await setup({ root: before.root, clock: before.clock, namespace: 'boot' });
   old.open();
   const head = await after.phase(id, 'stopped');
-  expect(head).toMatchObject({ roundNo: 1, latestResultRunId: run, stopReason: 'met' });
-  expect(after.calls).toHaveLength(1);
+  expect(head).toMatchObject({
+    roundNo: 1,
+    latestResultRunId: run,
+    stopReason: 'judgement_unavailable',
+  });
+  expect(after.calls).toHaveLength(0);
+  expect(after.server.coordinator.getWorkRequest(after.runs(id)[0]!.requestId)?.phase).toBe(
+    'unverified',
+  );
   expect(after.runs(id)).toHaveLength(1);
   expect(
     (await after.events(id, head.goalId)).filter((e) => e.type === 'goal.round_finished'),
@@ -637,29 +661,78 @@ it('stops the working Run through the goal command without judging its late resu
   expect(s.calls).toHaveLength(0);
 });
 
-it('can clear a queued continuation and still start ordinary requests afterwards', async () => {
-  const s = await setup({ reply: () => assessment('unmet') }),
-    id = await s.session();
+it('continues a goal within its request with queue auto-start off, without creating a hidden entry', async () => {
+  const s = await setup({ reply: (_text, index) => assessment(index === 1 ? 'unmet' : 'met') });
+  const id = await s.session();
   const changed = await s.send('PATCH', '/sessions/' + id, {
     expectedRevision: (await s.read(id)).revision,
     autoStart: false,
   });
   expect(changed.ok).toBe(true);
   const first = await admitted(s, id);
-  await s.phase(id, 'queued');
-  const pending = (await s.read(id)).entries.find(
-    (e: { goalContinuation?: string }) => e.goalContinuation === first,
-  );
-  expect(pending.state).toBe('queued');
-  expect((await s.control(id, 'clear_goal', 'clear_waiting')).ok).toBe(true);
-  const state = await s.read(id);
-  expect(state.goal).toBeNull();
+  const goal = await s.phase(id, 'stopped');
+  expect(goal).toMatchObject({ stopReason: 'met', roundNo: 2 });
+  expect((await s.read(id)).entries).toEqual([]);
+  expect((await s.control(id, 'clear_goal', 'clear_finished')).ok).toBe(true);
+  expect((await s.read(id)).goal).toBeNull();
   expect(
-    state.entries.find((e: { entryId: string }) => e.entryId === pending.entryId),
-  ).toMatchObject({ state: 'dismissed', dismissal: { by: 'person', reason: 'removed' } });
+    s.server.coordinator.getWorkRequest(s.server.coordinator.getRunSnapshot(first)!.requestId)
+      ?.runIds,
+  ).toEqual([first, goal.latestResultRunId]);
   expect((await s.work(id, 'ordinary_after', 'New ordinary request')).body.runId).toBeTruthy();
-  expect(s.runs(id)).toHaveLength(2);
+  expect(s.runs(id)).toHaveLength(3);
+  expect(s.calls).toHaveLength(2);
+});
+
+it('stops on undetermined and never uses a remaining revision to retry the judge', async () => {
+  const s = await setup({ reply: () => assessment('undetermined') });
+  const id = await s.session();
+  const first = await admitted(s, id, 3);
+  expect(await s.phase(id, 'stopped')).toMatchObject({
+    roundNo: 1,
+    stopReason: 'judgement_unavailable',
+  });
   expect(s.calls).toHaveLength(1);
+  const requestId = s.server.coordinator.getRunSnapshot(first)!.requestId;
+  expect(s.server.coordinator.getWorkRequest(requestId)).toMatchObject({
+    phase: 'unverified',
+    remainingContinuations: 3,
+  });
+});
+
+it('shares one revision between a playbook and a goal, then waits for adoption of the second version', async () => {
+  const s = await setup({ reply: (_text, n) => assessment(n === 1 ? 'unmet' : 'met') });
+  const id = await s.session();
+  const runId = await admitted(s, id, 4, {
+    playbook: {
+      kind: 'draft',
+      content: { ...BUILTIN_PLAYBOOKS[0]!, maxContinuations: 1, userApproval: true },
+    },
+  });
+  const goal = await s.phase(id, 'stopped');
+  expect(goal).toMatchObject({ roundNo: 2, maxContinuations: 1, stopReason: 'met' });
+  const requestId = s.server.coordinator.getRunSnapshot(runId)!.requestId;
+  const work = s.server.coordinator.getWorkRequest(requestId)!;
+  expect(work).toMatchObject({
+    phase: 'awaiting_approval',
+    remainingContinuations: 0,
+    runIds: [runId, goal.latestResultRunId],
+    target: { runId: goal.latestResultRunId },
+  });
+  expect(
+    (
+      await s.send('POST', '/work-requests/' + requestId + '/commands', {
+        requestId,
+        commandId: 'ok',
+        runId: goal.latestResultRunId,
+        action: 'adopt',
+        revision: work.revision,
+        attemptId: work.approval!.attemptId,
+        target: work.target,
+      })
+    ).ok,
+  ).toBe(true);
+  expect(s.server.coordinator.getWorkRequest(requestId)!.phase).toBe('completed');
 });
 
 it('closes interrupted work with its recorded cause when startup has no recovery successor', async () => {
@@ -804,3 +877,174 @@ it('refuses a stale or foreign control without stopping active work', async () =
   hold.open();
   expect((await s.phase(id, 'stopped')).stopReason).toBe('met');
 });
+
+interface ReviewPacket {
+  attemptId: string;
+  artifactVersionId: string;
+  criteriaVersionId: string;
+  criteria: string[];
+  evidence: { id: string }[];
+}
+function submitReview(
+  packet: ReviewPacket,
+  verdict: 'pass' | 'revise' | 'inconclusive' = 'pass',
+  overrides = {},
+) {
+  const refs = packet.evidence.map((item) => item.id);
+  return fauxAssistantMessage(
+    [
+      fauxToolCall('submit_review', {
+        attemptId: packet.attemptId,
+        artifactVersionId: packet.artifactVersionId,
+        criteriaVersionId: packet.criteriaVersionId,
+        verdict,
+        summary: verdict === 'revise' ? 'Include the missing example.' : 'Checked the answer.',
+        evidenceRefs: refs,
+        findings:
+          verdict === 'revise'
+            ? [{ criterion: 1, issue: 'Missing example', evidenceRefs: refs }]
+            : [],
+        ...overrides,
+      }),
+    ],
+    { stopReason: 'toolUse' },
+  );
+}
+const reviewChoice = {
+  playbook: {
+    kind: 'draft',
+    content: {
+      ...BUILTIN_PLAYBOOKS[0]!,
+      independentReview: true,
+      instructions: 'private drafting instruction',
+      maxContinuations: 1,
+    },
+  },
+  reviewer: { modelProfile: 'model-b' },
+};
+
+it('reviews a pinned version in a fresh context, revises once, and judges the goal only after a passing review', async () => {
+  const s = await setup({
+    review: (packet, n) => submitReview(packet, n === 1 ? 'revise' : 'pass'),
+  });
+  const id = await s.session();
+  const run = await admitted(s, id, 3, reviewChoice);
+  const goal = await s.phase(id, 'stopped');
+  const requestId = s.server.coordinator.getRunSnapshot(run)!.requestId;
+  expect(s.server.coordinator.getWorkRequest(requestId)).toMatchObject({
+    phase: 'completed',
+    round: 2,
+    remainingContinuations: 0,
+    runIds: [run, goal.latestResultRunId],
+    reviews: [
+      {
+        target: { runId: run },
+        sameModel: false,
+        modelProfile: 'model-b',
+        submission: { verdict: 'revise' },
+      },
+      { target: { runId: goal.latestResultRunId }, submission: { verdict: 'pass' } },
+    ],
+  });
+  expect(s.calls.map((c) => [c.model, c.tools])).toEqual([
+    ['gpt-test-b', ['submit_review']],
+    ['gpt-test-b', ['submit_review']],
+    ['gpt-test-a', []],
+  ]);
+  expect(s.calls[0]!.text).toContain(criteria[0]);
+  expect(s.calls[0]!.text).not.toContain('private drafting instruction');
+  expect(s.calls[1]!.text).not.toContain('Include the missing example');
+  expect(s.inputs[1]!.inputs.some((i) => i.text.includes('Include the missing example'))).toBe(
+    true,
+  );
+  const ledger = (await s.send('GET', '/model-attempts?runId=' + run)).body.items;
+  expect(ledger).toContainEqual(
+    expect.objectContaining({ intent: expect.objectContaining({ purpose: 'independent_review' }) }),
+  );
+  expect(goal).toMatchObject({ roundNo: 2, stopReason: 'met' });
+});
+
+it.each([
+  'text',
+  'wrong criterion',
+  'wrong version',
+  'wrong evidence',
+  'write attempt',
+  'inconclusive',
+] as const)('never passes or retries an invalid review (%s)', async (kind) => {
+  const s = await setup({
+    review: (p) => {
+      if (kind === 'text') return fauxAssistantMessage('pass');
+      if (kind === 'write attempt')
+        return fauxAssistantMessage([fauxToolCall('write_file', { path: 'bad', text: 'bad' })], {
+          stopReason: 'toolUse',
+        });
+      if (kind === 'wrong criterion')
+        return submitReview(p, 'revise', {
+          findings: [{ criterion: 42, issue: 'bad', evidenceRefs: [p.evidence[0]!.id] }],
+        });
+      if (kind === 'wrong version') return submitReview(p, 'pass', { artifactVersionId: 'other' });
+      if (kind === 'wrong evidence') return submitReview(p, 'pass', { evidenceRefs: ['fake'] });
+      return submitReview(p, 'inconclusive');
+    },
+  });
+  const id = await s.session();
+  const first = await s.work(id, 'review', 'Write an answer.', reviewChoice);
+  const read = () => s.server.coordinator.getWorkRequest(first.body.requestId)!;
+  await vi.waitFor(() => expect(read()?.phase).toBe('unverified'));
+  expect(read().round).toBe(1);
+  expect(s.calls).toHaveLength(1);
+  expect(read().reviews?.[0]?.status).toBe(kind === 'inconclusive' ? 'submitted' : 'invalid');
+});
+
+it.each([false, true])(
+  'keeps the queue held until review cancellation settles (late provider response %s)',
+  async (lateResponse) => {
+    const waitReview = gate();
+    const s = await setup({
+      lateResponse,
+      review: async (p) => {
+        await waitReview.wait();
+        return submitReview(p, 'revise');
+      },
+    });
+    const id = await s.session();
+    const first = await s.work(id, 'review', 'Write a draft.', reviewChoice);
+    const requestId = first.body.requestId;
+    const read = () => s.server.coordinator.getWorkRequest(requestId)!;
+    await vi.waitFor(() => expect(waitReview.waiting).toBe(1));
+    expect(read().phase).toBe('reviewing');
+    const queued = await s.send('POST', '/sessions/' + id + '/entries', {
+      intent: 'queue',
+      state: 'queued',
+      text: 'Later',
+      start: { mode: 'mock', choice: { modelProfile: 'model-a' } },
+    });
+    expect(queued.ok).toBe(true);
+    expect(reason(await s.work(id, 'manual', 'Later'))).toBe('RUN_ALREADY_ACTIVE');
+    const stop = {
+      requestId,
+      commandId: 'stop',
+      runId: first.body.runId,
+      revision: read().revision,
+      action: 'stop',
+    };
+    const result = await s.send('POST', '/work-requests/' + requestId + '/commands', stop);
+    expect(result.body.status).toBe('accepted');
+    const replay = await s.send('POST', '/work-requests/' + requestId + '/commands', stop);
+    expect(replay.body).toEqual(result.body);
+    expect(read().phase).toBe('stopping');
+    expect(s.runs(id)).toHaveLength(1);
+    expect(reason(await s.work(id, 'during_cancel', 'Do not jump the queue.'))).toBe(
+      'RUN_ALREADY_ACTIVE',
+    );
+    waitReview.open();
+    await vi.waitFor(() => expect(read().phase).toBe('cancelled'));
+    expect(read().reviews?.[0]?.status).toBe('cancelled');
+    if (lateResponse) expect(read().reviews?.[0]?.submission?.verdict).toBe('revise');
+    else expect(read().reviews?.[0]?.submission).toBeUndefined();
+    await vi.waitFor(() => expect(s.runs(id)).toHaveLength(2));
+    expect(s.inputs.map((i) => i.round)).toEqual([1, 1]);
+    expect(read().remainingContinuations).toBe(1);
+  },
+);

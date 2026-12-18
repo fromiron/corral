@@ -77,6 +77,7 @@ import {
   type StashRefusal,
   usePromptStash,
 } from '../promptStash.ts';
+import { ReviewSetup } from '../ReviewSetup.tsx';
 import {
   clearSentComposerDraft,
   composerDraftRevision,
@@ -142,6 +143,7 @@ import { useSessionSettings } from './composer/useSessionSettings.ts';
 import type { PanelResponse } from './PendingTray.tsx';
 import { useSettledAppearance } from './settle.ts';
 import { useCommandSending, useStopAsks } from './useActivity.ts';
+import { pendingWork, useWorkResponse } from './WorkResponse.tsx';
 
 const GOAL_COMMAND = 'composer:goal';
 
@@ -188,7 +190,8 @@ function SessionComposer({
   folder = UNKNOWN_FOLDER,
   onFolderAction,
   answerRef,
-  response = null,
+  response: pendingResponse = null,
+  openArtifact,
 }: {
   branchDraft?: ConversationBranchDraft;
   session: WorkSession;
@@ -220,6 +223,7 @@ function SessionComposer({
   onFolderAction?: () => void;
   answerRef?: Ref<AnswerAsRequest>;
   response?: PanelResponse | null;
+  openArtifact?: (run: string, id: string) => void;
 }) {
   useShortcutBindings();
   const t = useTranslations('Sessions');
@@ -363,7 +367,15 @@ function SessionComposer({
   // Once the run's own record says it ended, the composer is idle at once, before the run list
   // says so: a send is a new request that carries the conversation through that run.
   const going = ended ? null : ownActive;
-  const waitingOn = ended && active?.runId === ownActive?.runId ? null : active;
+  const holder = runs.findLast(pendingWork);
+  const waitingOn = holder ?? (ended && active?.runId === ownActive?.runId ? null : active);
+  const postRun = useWorkResponse({
+    run: holder && TERMINAL_RUN_STATUSES.has(holder.status) ? holder : undefined,
+    onChange,
+    input,
+    openArtifact,
+  });
+  const response = pendingResponse ?? postRun?.response ?? null;
   const throughRunId = (ended ? ownActive?.runId : lastEnded?.runId) ?? null;
   const worktreeChosen = folder.access === 'direct' && folder.git && workPlace === 'worktree';
   const permission = useConversationPermission(session.sessionId, {
@@ -378,6 +390,7 @@ function SessionComposer({
   const grantsFrom = useRef<HTMLElement | null>(null);
   const admits = (sendIntent: SessionIntent) =>
     !going &&
+    !holder &&
     (sendIntent === 'next' || sendIntent === 'queue') &&
     (worktreeChosen || admission.failure !== null);
   const draft = useComposerDraft({
@@ -427,13 +440,24 @@ function SessionComposer({
     active: waitingOn,
     followUp: prefs.followUp,
   });
+  const tBooks = useTranslations('Playbooks');
+  const hasGoal =
+    mode === 'server' &&
+    parseGoalCommand(text, [...draft.references, ...attachments, ...images])?.kind === 'set';
   const playbook = usePlaybookPicker({
+    context: { profiles, external: !!choice.externalAgent, hasGoal },
+    ...(services.harnesses
+      ? {
+          loadChecks: async () =>
+            (await services.harnesses?.projectTools(session.projectId))?.checks ?? [],
+        }
+      : {}),
     draft: draft.playbook,
     pinned,
     pin,
     setDraft: draft.setPlaybook,
     disabled: busy || admission.busy,
-    error,
+    error: refusal?.field ? refusal.message : error,
     returnTo: input,
     onChoose: () => {
       setRefusal(null);
@@ -783,6 +807,7 @@ function SessionComposer({
     else void runCommand(runDeps, 'cancel', ownActive.runId);
   };
   const requestStop = () => {
+    if (postRun) return void postRun.send('stop');
     if (routeStop?.()) return;
     stopRun();
   };
@@ -800,7 +825,7 @@ function SessionComposer({
     deps: {
       ...startDeps,
       busy,
-      active: Boolean(active),
+      active: Boolean(active || holder),
       settingsSaving,
     },
     runs,
@@ -1230,9 +1255,11 @@ function SessionComposer({
       // `/next` while nothing runs is a new request, as every key is then.
       available: { ...menuSends(situation), queue: true },
       ownActive,
+      postRun,
       chooseIntent,
       focus: () => input.current?.focus(),
-      run: (type) => void runCommand(runDeps, type, ownActive?.runId),
+      run: (type) =>
+        postRun ? void postRun.send(type) : void runCommand(runDeps, type, ownActive?.runId),
       compact: () => void compactContext({ ...runDeps, ownActive, tStatus }),
       autocompaction: (value) =>
         void autoCompaction(
@@ -1499,6 +1526,11 @@ function SessionComposer({
           ) : null}
           {intent !== 'steer' ? playbook.chip : null}
           {intent !== 'steer' ? tools.chip : null}
+          {hasGoal && intent === 'next' ? (
+            <span className="text-caption text-muted-foreground">
+              {tBooks('limit', { count: playbook.limit })}
+            </span>
+          ) : null}
           <ComposerNotices
             sessionId={session.sessionId}
             intent={intent}
@@ -1510,6 +1542,47 @@ function SessionComposer({
             blockedModel={modelBlocked ? (profile?.label ?? choice.modelProfile) : null}
             connectRef={connectModel}
             refusal={refusal}
+            prepareActions={
+              refusal?.field ? (
+                <>
+                  {refusal.field === 'checkIds' && refusal.code === 'REPOSITORY_TRUST_REQUIRED' ? (
+                    <ReviewSetup
+                      sessionId={session.sessionId}
+                      projectId={session.projectId}
+                      setup={null}
+                      setupCommand={null}
+                      configShown
+                      onChanged={onChange}
+                      onTrusted={() => setRefusal(null)}
+                    />
+                  ) : refusal.field === 'checkIds' && folder.access === 'direct' && folder.git ? (
+                    <Button
+                      variant="secondary"
+                      disabled={busy || admission.busy}
+                      onClick={async () => {
+                        setWorkPlace('worktree');
+                        if (await admission.admit()) setRefusal(null);
+                      }}
+                    >
+                      {tBooks('makeCopy')}
+                    </Button>
+                  ) : null}
+                  {playbook.current &&
+                  ['reviewer', 'checkIds', 'parallelInvestigation', 'playbook', 'skills'].includes(
+                    refusal.field,
+                  ) ? (
+                    <Button
+                      variant="tertiary"
+                      size="compact"
+                      disabled={busy}
+                      onClick={playbook.edit}
+                    >
+                      {tBooks('editSelection')}
+                    </Button>
+                  ) : null}
+                </>
+              ) : null
+            }
             onRetry={() => void send(lastPick.current)}
             onAdvisor={openAdvisorControl}
             missingChipCount={missingChips.length}
@@ -1644,7 +1717,7 @@ function SessionComposer({
             // Auto start is the server's; the browser demo has none, so it has no such setting.
             autoStartShown={services.mode !== 'browser'}
             onAutoStartChange={(value) => void updateAutoStart(value)}
-            running={Boolean(active)}
+            running={Boolean(active || holder)}
             startDisabled={busy}
             promotion={{ ...promotion, destination: queueDestination }}
             onStart={(entry) => void queue.start(entry)}

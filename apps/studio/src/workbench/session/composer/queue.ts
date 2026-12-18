@@ -10,6 +10,7 @@ import {
   clearPending,
   commandFor,
   entryStart,
+  PreparationError,
   type Ref,
   type StartDeps,
   startNext,
@@ -118,7 +119,10 @@ export async function startQueued(deps: QueueDeps, entry: SessionEntry, resend =
   } catch (failure) {
     if (failure instanceof DOMException && failure.name === 'AbortError')
       clearPending(deps.commands);
-    else if (waitsForSetup(failure)) {
+    else if (failure instanceof PreparationError) {
+      clearPending(deps.commands);
+      deps.setError(failure.problem.message);
+    } else if (waitsForSetup(failure)) {
       clearPending(deps.commands);
       deps.setError(deps.messages.settingUp);
     } else

@@ -263,3 +263,98 @@ it.each(['ask', 'deny'] as const)(
     expect(coordinator.getConversationTurn(runId!)?.answer).toBe('This is the answer.');
   },
 );
+
+async function waitingApproval() {
+  const fixture = setup();
+  const input = request();
+  const content = { ...builtinPlaybooks()[0]!.content, userApproval: true, maxContinuations: 1 };
+  input.options.playbook = { kind: 'draft', content };
+  input.playbook = playbookSnapshot('draft', content);
+  const { requestId, runId } = fixture.coordinator.startRun(input);
+  await waitForProjection(fixture.transport, runId!, (p) => p.status === 'succeeded');
+  const work = fixture.store.getWorkRequest(requestId!)!;
+  expect(work.phase).toBe('awaiting_approval');
+  expect(work.approval?.attemptId).toBeTruthy();
+  const identity = { requestId: requestId!, runId: runId!, revision: work.revision };
+  const decide = {
+    ...identity,
+    commandId: 'adopt',
+    action: 'adopt' as const,
+    attemptId: work.approval!.attemptId,
+    target: work.target!,
+  };
+  return { ...fixture, identity, decide };
+}
+
+it('holds the next request across restart, pause and duplicate adoption until explicit resume', async () => {
+  const { store, coordinator, identity, decide } = await waitingApproval();
+  expect(coordinator.listRuns()[0]?.work).toEqual({
+    phase: 'awaiting_approval',
+    revision: identity.revision,
+    paused: false,
+  });
+  const next = { ...request(), commandId: 'queued' };
+  expect(coordinator.startRun(next).receipt.error?.code).toBe('RUN_ALREADY_ACTIVE');
+  const pause = await coordinator.controlWork({ ...identity, commandId: 'pause', action: 'pause' });
+  expect(pause.status).toBe('applied');
+  const read = () => store.getWorkRequest(identity.requestId)!;
+  const command = { ...decide, revision: read().revision };
+  const first = await coordinator.controlWork(command);
+  expect(first.status).toBe('applied');
+  const saved = read();
+  expect(saved).toMatchObject({
+    paused: true,
+    phase: 'awaiting_approval',
+    approval: { decision: 'adopt' },
+  });
+  const recovered = new Coordinator({
+    store,
+    agents: new ScriptedAgentAdapter({ turns: 1 }),
+    ids: new SequentialIdFactory('restart'),
+    clock: new FakeClock(),
+  });
+  expect(await recovered.controlWork(command)).toEqual(first);
+  expect(read()).toEqual(saved);
+  expect((await recovered.controlWork({ ...command, action: 'reject' })).error?.code).toBe(
+    'IDEMPOTENCY_CONFLICT',
+  );
+  expect(recovered.startRun(next).receipt.error?.code).toBe('RUN_ALREADY_ACTIVE');
+  expect(
+    (
+      await recovered.controlWork({
+        ...identity,
+        commandId: 'resume',
+        action: 'resume',
+        revision: saved.revision,
+      })
+    ).status,
+  ).toBe('applied');
+  expect(read().phase).toBe('completed');
+  expect(recovered.startRun({ ...next, commandId: 'next' }).runId).toBeTruthy();
+  expect(store.getRun(identity.runId)!.projection.status).toBe('succeeded');
+});
+
+it('rejects stale attempts and result versions, and a rejection cannot spend a continuation', async () => {
+  const { coordinator, store, decide } = await waitingApproval();
+  for (const wrong of [
+    { attemptId: 'different' },
+    { target: { ...decide.target, artifactVersionId: 'different' } },
+  ]) {
+    expect(
+      (
+        await coordinator.controlWork({
+          ...decide,
+          ...wrong,
+          commandId: 'stale-' + Object.keys(wrong)[0],
+        })
+      ).error?.code,
+    ).toBe('APPROVAL_STALE');
+  }
+  expect((await coordinator.controlWork({ ...decide, action: 'reject' })).status).toBe('applied');
+  expect(store.getWorkRequest(decide.requestId)).toMatchObject({
+    phase: 'rejected',
+    remainingContinuations: 1,
+    round: 1,
+  });
+  expect(store.listRuns()).toHaveLength(1);
+});

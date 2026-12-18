@@ -3,7 +3,7 @@ import { Identifier } from './ids.ts';
 
 export const ModelAuth = z.enum(['oauth', 'api_key', 'mock', 'external_acp']);
 export const ModelRequestOwner = z.strictObject({
-  kind: z.enum(['execution', 'draft', 'image', 'evaluation', 'goal_judge']),
+  kind: z.enum(['execution', 'draft', 'image', 'evaluation', 'goal_judge', 'work_review']),
   id: z.string().min(1).max(256),
   runId: Identifier.optional(),
   sessionId: Identifier.optional(),
@@ -14,7 +14,16 @@ export const ModelRequestIntent = z.strictObject({
   requestId: z.string().min(1).max(256),
   retryIndex: z.int().min(0).max(2).optional(),
   owner: ModelRequestOwner,
-  purpose: z.enum(['turn', 'retry', 'compaction', 'extension', 'draft', 'image', 'goal_judgement']),
+  purpose: z.enum([
+    'turn',
+    'retry',
+    'compaction',
+    'extension',
+    'draft',
+    'image',
+    'goal_judgement',
+    'independent_review',
+  ]),
   revision: z.int().nonnegative(),
 });
 export type ModelRequestIntent = z.infer<typeof ModelRequestIntent>;

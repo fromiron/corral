@@ -1,0 +1,322 @@
+import {
+  TERMINAL_RUN_STATUSES,
+  TERMINAL_WORK_PHASES,
+  type WorkCommand,
+  type WorkRequest,
+} from '@corral/contracts';
+import type { RunSummary } from '@corral/core';
+import { Button, Tooltip } from '@corral/react/components';
+import { Pause, Play, Square } from '@corral/react/icons';
+import { type RefObject, useRef, useState } from 'react';
+import { useTranslations } from 'use-intl';
+import { useServices } from '../../services.tsx';
+import { useReading } from '../reading.ts';
+import type { PanelResponse } from './PendingTray.tsx';
+
+export function pendingWork(run: RunSummary) {
+  return !!run.work && !TERMINAL_WORK_PHASES.has(run.work.phase);
+}
+
+function useCurrentWork(run: RunSummary | undefined) {
+  const { transport } = useServices();
+  const [attempt, retry] = useState(0);
+  const read = useReading(run?.requestId ?? '', String(run?.work?.revision) + '/' + attempt, () =>
+    run ? transport.getWorkRequest(run.requestId) : Promise.resolve(null),
+  );
+  const work = read.value;
+  return {
+    failed: read.state === 'failed' || (read.state === 'ready' && !work),
+    retry: () => retry((n) => n + 1),
+    work:
+      work && work.currentRunId === run?.runId && work.revision === run.work?.revision
+        ? work
+        : null,
+  };
+}
+
+export function useWorkResponse({
+  run,
+  onChange,
+  input,
+  openArtifact,
+}: {
+  run: RunSummary | undefined;
+  onChange: () => void;
+  input: RefObject<HTMLTextAreaElement | null>;
+  openArtifact: ((run: string, id: string) => void) | undefined;
+}) {
+  const { transport } = useServices();
+  const t = useTranslations('WorkResult');
+  const { work, failed, retry } = useCurrentWork(run);
+  const [folded, fold] = useState<string | null>(null);
+  const [posting, post] = useState<string | null>(null);
+  const [problem, showProblem] = useState<{ key: string; message: string } | null>(null);
+  const sending = useRef(false);
+  const key = run?.requestId + '/' + run?.work?.revision;
+  const disabled = posting === key || run?.work?.phase === 'stopping';
+  const send = async (action: WorkCommand['action']) => {
+    if (!run?.work || disabled || sending.current) return;
+    const { requestId, runId } = run;
+    const revision = run.work.revision;
+    const header = { requestId, runId, revision, commandId: `control_${revision}_${action}` };
+    let command: WorkCommand;
+    if (action === 'adopt' || action === 'reject') {
+      if (!work?.approval || !work.target) return;
+      command = { ...header, action, attemptId: work.approval.attemptId, target: work.target };
+    } else command = { ...header, action };
+    sending.current = true;
+    post(key);
+    showProblem(null);
+    const from = document.activeElement;
+    try {
+      const receipt = await transport.controlWork(command);
+      if (receipt.status === 'rejected') {
+        showProblem({
+          key,
+          message: t(receipt.error?.code === 'APPROVAL_STALE' ? 'changed' : 'stale'),
+        });
+        post(null);
+      } else if (
+        from?.closest('[data-work-controls]') &&
+        (document.activeElement === from || document.activeElement === document.body)
+      ) {
+        input.current?.focus({ preventScroll: true });
+      }
+    } catch {
+      showProblem({ key, message: t('lost') });
+      post(null);
+    } finally {
+      sending.current = false;
+      onChange();
+    }
+  };
+  if (!run?.work || !TERMINAL_RUN_STATUSES.has(run.status)) return null;
+  const { phase, paused } = run.work;
+  const awaiting = phase === 'awaiting_approval';
+  const decision = work?.approval?.decision;
+  const choosing = awaiting && work?.approval && !decision;
+  const error = problem?.key === key ? problem.message : null;
+  const pause = paused ? 'resume' : 'pause';
+  const expanded = !!error || folded !== run.requestId;
+  const response: PanelResponse = {
+    runId: run.runId,
+    kind: 'work',
+    details: false,
+    showDetails: () => {},
+    expanded,
+    setExpanded: (open) => fold(open ? null : run.requestId),
+    work: {
+      phase,
+      line: {
+        glyph: paused || awaiting ? 'waiting' : 'running',
+        tone: paused || awaiting ? 'warning' : 'neutral',
+        text: paused ? t('paused') : awaiting && expanded ? t('result') : t(phase),
+      },
+    },
+    navigation: (
+      <span data-work-controls="" className="flex shrink-0 gap-0.5">
+        <Tooltip content={t(pause)}>
+          <Button
+            variant="ghost"
+            size="icon-compact"
+            aria-label={t(pause)}
+            disabled={disabled}
+            onClick={() => void send(pause)}
+          >
+            {paused ? <Play /> : <Pause />}
+          </Button>
+        </Tooltip>
+        <Tooltip content={t('stop')}>
+          <Button
+            variant="ghost"
+            size="icon-compact"
+            aria-label={t('stop')}
+            disabled={disabled}
+            onClick={() => void send('stop')}
+          >
+            <Square />
+          </Button>
+        </Tooltip>
+      </span>
+    ),
+    body: (
+      <section
+        data-pending-tray=""
+        data-work-controls=""
+        aria-label={t('result')}
+        className="grid min-w-0 gap-1.5 px-2 pb-2"
+      >
+        <div
+          data-run-response={run.runId}
+          data-testid={choosing ? `approval-${work.approval?.attemptId}` : undefined}
+          className="grid gap-1.5"
+        >
+          {choosing ? (
+            <>
+              <span className="font-medium">{t('decide')}</span>
+              <span className="text-caption text-muted-foreground">{t('adoptionHint')}</span>
+            </>
+          ) : null}
+          {decision ? (
+            <span role="status">{t(decision === 'adopt' ? 'adoptHeld' : 'rejectHeld')}</span>
+          ) : null}
+          {work ? (
+            <div className="flex flex-wrap items-center gap-1">
+              {work.target && openArtifact ? (
+                <Button
+                  variant="tertiary"
+                  size="compact"
+                  onClick={() => openArtifact(run.runId, work.target!.artifactVersionId)}
+                >
+                  {t('view')}
+                </Button>
+              ) : null}
+              {choosing ? (
+                <>
+                  <Button
+                    variant="secondary"
+                    size="compact"
+                    disabled={disabled}
+                    onClick={() => void send('reject')}
+                  >
+                    {t('reject')}
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="compact"
+                    disabled={disabled}
+                    onClick={() => void send('adopt')}
+                  >
+                    {t('adopt')}
+                  </Button>
+                </>
+              ) : null}
+              {!choosing && !decision ? (
+                <span className="text-caption text-muted-foreground">
+                  {t('round', { round: work.round, count: work.remainingContinuations })}
+                </span>
+              ) : null}
+            </div>
+          ) : failed ? (
+            <Button variant="secondary" onClick={retry}>
+              {t('reload')}
+            </Button>
+          ) : (
+            <span role="status">{t('loading')}</span>
+          )}
+          {error ? (
+            <p role="alert" className="text-caption text-destructive">
+              {error}
+            </p>
+          ) : null}
+        </div>
+      </section>
+    ),
+  };
+  return { response, send, paused, disabled };
+}
+
+export function WorkOutcome({
+  run,
+  onRun,
+  onChecks,
+}: {
+  run: RunSummary;
+  onRun: (id: string) => void;
+  onChecks: () => void;
+}) {
+  const t = useTranslations('WorkResult');
+  const { work, failed, retry } = useCurrentWork(run);
+  const phase = run.work?.phase;
+  if (!phase) return null;
+  const reason = work?.reason;
+  const last = work?.reviews?.at(-1);
+  const important = phase === 'unverified' || phase === 'needs_revision' || phase === 'rejected';
+  const review = last?.status === 'submitted' ? last.submission : undefined;
+  return (
+    <section
+      data-work-phase={phase}
+      aria-label={t('conditions')}
+      className="grid min-w-0 gap-1 text-caption text-muted-foreground"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <span className={important ? 'font-medium text-warning' : 'font-medium text-foreground'}>
+          {t(
+            run.work?.paused
+              ? 'paused'
+              : work?.approval?.decision === 'adopt' && phase === 'completed'
+                ? 'adopted'
+                : phase,
+          )}
+        </span>
+        {work && work.runIds.length > 1 ? (
+          <span>{t('round', { round: work.round, count: work.remainingContinuations })}</span>
+        ) : null}
+      </div>
+      {important && reason ? (
+        <p>{t.has('reasons.' + reason) ? t('reasons.' + reason) : t('unconfirmed', { reason })}</p>
+      ) : null}
+      {failed ? (
+        <Button variant="tertiary" size="compact" onClick={retry}>
+          {t('reload')}
+        </Button>
+      ) : null}
+      {work?.checks?.length ? (
+        <div className="grid justify-items-start gap-0.5">
+          {work.checks.map((check) => (
+            <Button
+              key={check.runId + '-' + check.commandId}
+              size="compact"
+              variant="ghost"
+              className="h-auto max-w-full whitespace-normal break-all text-left"
+              onClick={() => onRun(check.runId)}
+            >
+              {t('check', {
+                round: work.runIds.indexOf(check.runId) + 1,
+                name: check.commandId,
+                result: t('verdict.' + check.verdict),
+              })}
+              {check.tree ? ' · ' + check.tree.slice(0, 8) : ''}
+            </Button>
+          ))}
+          <Button variant="tertiary" size="compact" onClick={onChecks}>
+            {t('reports')}
+          </Button>
+        </div>
+      ) : null}
+      {last ? (
+        <details className="min-w-0" open={important || undefined}>
+          <summary className="cursor-pointer break-words">
+            {t('review', {
+              model: last.modelId ?? last.modelProfile,
+              result: t('verdict.' + (review?.verdict ?? last.status)),
+            })}
+            {last.sameModel !== undefined ? ' · ' + t(last.sameModel ? 'same' : 'different') : ''}
+          </summary>
+          {work?.reviews?.map((item) => (
+            <div key={item.attemptId} className="grid justify-items-start gap-1 break-words py-1">
+              <Button variant="tertiary" size="compact" onClick={() => onRun(item.target.runId)}>
+                {t('reviewRound', { round: work.runIds.indexOf(item.target.runId) + 1 })}
+              </Button>
+              {item.status === 'cancelled' && item.submission ? <span>{t('late')}</span> : null}
+              {item.submission ? (
+                <>
+                  <p className="whitespace-pre-wrap">{item.submission.summary}</p>
+                  {item.submission.findings.length ? (
+                    <p className="whitespace-pre-wrap">
+                      {item.submission.findings
+                        .map((finding) =>
+                          t('finding', { n: finding.criterion, text: finding.issue }),
+                        )
+                        .join('\n')}
+                    </p>
+                  ) : null}
+                </>
+              ) : null}
+            </div>
+          ))}
+        </details>
+      ) : null}
+    </section>
+  );
+}

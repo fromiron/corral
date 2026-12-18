@@ -1794,26 +1794,14 @@ describe('Stop in the status panel', () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
-  it('stops a conversation turn whose lead has called a helper at once, beside its Advisor', async () => {
-    const advised = projection({
-      exec_writer: 'active',
-      exec_review: 'active',
-      exec_adv: 'active',
-    });
-    const f = await mount({ runState: { projection: advised } });
-    await act(async () => stop(f.container)?.click());
-    expect(cancels(f.sendCommand)).toHaveLength(1);
-    expect(cancels(f.sendCommand)[0]?.[0]).toMatchObject({ runId: 'run_live', type: 'cancel' });
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
-  });
-
-  // composer-flow.md "활동 바": a stop given as a command (the palette, `/stop`, the shortcut)
-  // asks when Stop itself would, and only then.
-  it.each(['shortcut', 'slash'] as const)(
-    'a stop given as a command (%s) stops a conversation turn at once while its helper works',
+  it.each(['stop', 'shortcut', 'slash'] as const)(
+    'asks once before stopping concurrent work by %s, and stops the whole request on confirmation',
     async (way) => {
-      const f = await mount({ executions: { exec_writer: 'active', exec_review: 'active' } });
-      if (way === 'shortcut') await act(async () => void runShortcut('run.stop'));
+      const f = await mount({
+        executions: { exec_writer: 'active', exec_review: 'active', exec_adv: 'active' },
+      });
+      if (way === 'stop') await act(async () => stop(f.container)?.click());
+      else if (way === 'shortcut') await act(async () => void runShortcut('run.stop'));
       else {
         await f.type('/stop');
         const option = [...document.querySelectorAll('[role="option"]')].find((node) =>
@@ -1824,10 +1812,26 @@ describe('Stop in the status panel', () => {
           option?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
         });
       }
+      expect(cancels(f.sendCommand)).toHaveLength(0);
+      expect(asked()).toBe(messages.Reins.cancelRunQuestion);
+      await act(async () => confirmButton()?.click());
       expect(cancels(f.sendCommand)).toHaveLength(1);
+      expect(cancels(f.sendCommand)[0]?.[0]).toMatchObject({
+        runId: 'run_live',
+        type: 'cancel',
+        payload: { scope: { kind: 'run' } },
+      });
+      await until(() => !document.querySelector('[role="dialog"]'));
       expect(document.querySelector('[role="dialog"]')).toBeNull();
     },
   );
+
+  it('stops at once when only the main execution remains', async () => {
+    const f = await mount({ executions: { exec_writer: 'active', exec_review: 'succeeded' } });
+    await act(async () => stop(f.container)?.click());
+    expect(cancels(f.sendCommand)).toHaveLength(1);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
 
   it.each(['stop', 'shortcut', 'slash'] as const)(
     'asked by %s, a request without a loaded snapshot sends nothing until confirmed',

@@ -44,7 +44,7 @@
 | POST /projects/:projectId/playbooks/trust | 검토한 파일과 범위, 해시 | 현재 내용과 일치할 때만 해당 파일을 신뢰한다 |
 | POST /runs/prepare | 시작 입력 | 필요한 연결·권한·작업 사본·스킬·검사와 해결 동작. 실행을 만들거나 모델을 부르거나 파일을 쓰지 않는다 |
 | GET /work-requests/:id | — | 요청 revision, 시작 조건, 회차별 Run, 남은 조건과 결과 |
-| POST /work-requests/:id/commands | 명령 ID, 대상 요청과 revision, 동작, 필요시 결과 버전 | 중지·결과 채택·반려의 접수와 실제 처리를 구분한다 |
+| POST /work-requests/:id/commands | 명령 ID, 요청과 최신 Run의 ID, 요청 revision, 동작. 채택과 반려는 승인 시도 ID와 대상 버전도 필요하다 | 일시정지·재개·중지·결과 채택·반려의 접수와 실제 처리를 구분한다. 같은 요청과 명령 ID로 같은 내용을 다시 보내면 처음 영수증을 돌려준다 |
 | POST /runs | 대화, 명령 ID, 요청·모델 선택과 선택적 작업 방식, 목표, 첨부, 출처 | requestId, runId와 영수증. 준비 상태를 재검사하고 실제 사용 조건을 고정한다 |
 | POST /runs/fork/preview | 분기할 원래 요청과 파일 기준 | [분기 가능 여부와 거절 원인](features/request-fork.md) |
 | GET /runs/:id/snapshot | — | read model + snapshotSeq |
@@ -75,7 +75,7 @@ Studio는 시작할 때 `GET /session`으로 확인한 CSRF 값을 같은 서버
 | GET /health | — | `ok`, schemaVersion, version, backendSessionId, workspaceId(작업공간의 고정 ID), agents(`mock`), `pathEngine: {engine: 'fff'｜'builtIn', reason?: 'loadFailed'｜'noBinary'｜'indexCap'｜'callFailed'｜'timeBudget'}`([파일 경로 검색](features/file-search.md)), `sharedDevelopment`(이 host가 워크트리를 공유하는가: 로컬 host는 true, [공유 개발 모드](workbench.md#공유-개발-모드)). 읽기만 하며 secret·경로 없음 |
 | POST /session | `{token}` | 서버 실행 중 유효한 bootstrap token을 교환해 HttpOnly·SameSite=Strict 세션 cookie. 잘못된 token은 401 |
 | GET /session | — | 세션 cookie가 유효하면 `{ok:true,csrfToken}`. 모든 변경 요청은 `x-corral-csrf` 헤더로 이 값을 보낸다 |
-| GET /runs | — | 실행 이력(최신 먼저): runId, status, requestId, round, playbook, startedAt, projectId(시작할 때의 프로젝트), sessionId. 세션의 응답 트레이에 열린 승인이나 질문이 있으면 `hasPendingInteractions: true`를 싣는다. |
+| GET /runs | — | 실행 이력(최신 먼저): runId, status, requestId, round, playbook, startedAt, projectId(시작할 때의 프로젝트), sessionId. 완료 조건이나 대화 목표가 있는 마지막 회차에는 요청의 단계, 일시정지 여부, revision을 `work`로 보낸다. 결과 본문은 포함하지 않는다. 세션의 응답 트레이에 열린 승인이나 질문이 있으면 `hasPendingInteractions: true`를 싣는다. |
 | GET /model-catalog | — | 내장 provider·엔드포인트와 모델 목록, provider별 연결 방법(`oauth`·`apiKey`). 엔드포인트의 모델은 `limits`(contextWindow·maxOutput·reasoning·imageInput 각각 `{value, source}`; source는 `config`·`known`·`response`·`catalog`·`default`)를 가진다. 자격 증명·상태 없음 |
 | GET /model-config | — | `modelProfiles`, `modelProviders`, `modelContextWindows`, `usingDefaults`, `revision`(설정 파일 내용 해시) |
 | PUT /model-config | revision, modelProfiles, modelProviders | 두 키만 교체해 저장·즉시 반영. 검사 실패 `SCHEMA_INVALID`(필드 이름만), 다른 revision `REVISION_CONFLICT` |
@@ -395,7 +395,7 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 | `execution.created` | parentExecutionId, purpose, taskId, attemptNo, depth |
 | `execution.state_changed` | from,to,activity,waitingOn |
 | `execution.settled` | outcome,terminationMode,error |
-| `task.created` | role,node,contract,dependencies,label([작업 이름](features/delegation-view.md#계약), 위임에만) |
+| `task.created` | taskId, purpose, name, contract, dependsOnTaskIds, checkId(호스트 검사에만), label([작업 이름](features/delegation-view.md#계약), 위임에만) |
 | `task.attempt_assigned` | executionId,attemptNo |
 | `task.submitted` | artifactVersionIds |
 | `task.completed` | completionEvidence |

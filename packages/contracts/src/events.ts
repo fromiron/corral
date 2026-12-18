@@ -217,6 +217,7 @@ export const TaskCreated = event(
     name: z.string().min(1),
     contract: OutputContract,
     dependsOnTaskIds: Ids,
+    checkId: Identifier.optional(),
     label: z.string().min(1).max(80).optional(),
   }),
 );

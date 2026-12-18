@@ -41,6 +41,7 @@ import { DecisionBrief } from './DecisionBrief.tsx';
 import { EntryStatus } from './EntryStatus.tsx';
 import { type SteerRecord, steerMeta } from './entryMeta.ts';
 import { useRecordRead } from './runRecords.ts';
+import { pendingWork, WorkOutcome } from './WorkResponse.tsx';
 
 // The conversation rows: each request, the run it started, and what became of an instruction.
 
@@ -106,7 +107,9 @@ export const EntryCard = memo(function EntryCard({
     window.dispatchEvent(
       new CustomEvent(RESEND_REQUEST, { detail: { sessionId, entryId: entry.entryId } }),
     );
-  const canResend = !runs.some((item) => !TERMINAL_RUN_STATUSES.has(item.status));
+  const canResend = !runs.some(
+    (item) => !TERMINAL_RUN_STATUSES.has(item.status) || pendingWork(item),
+  );
   // Drawn, an instruction to an ended run has its run's record read (once while the app runs).
   useRecordRead(entry.intent === 'steer' ? entry.runId : null, runs, runsListed);
   const steer =
@@ -408,6 +411,13 @@ export const RunCard = memo(function RunCard({
           </Tooltip>
         }
       />
+      {ended && run.work ? (
+        <WorkOutcome
+          run={run}
+          onRun={(id) => onPanel('run', { run: id, view: 'run' })}
+          onChecks={() => onPanel('checks')}
+        />
+      ) : null}
       {ended && sessionId ? (
         <RunResult
           result={result}

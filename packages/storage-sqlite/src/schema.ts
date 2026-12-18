@@ -120,11 +120,14 @@ CREATE TABLE work_sessions (
 
 CREATE TABLE work_requests (
   request_id TEXT PRIMARY KEY,
+  pending INTEGER NOT NULL CHECK (pending IN (0,1)),
+  current_run_id TEXT NOT NULL,
+  indicator_json TEXT,
   session_id TEXT REFERENCES work_sessions(id) ON DELETE CASCADE,
   record_json TEXT NOT NULL CHECK (json_valid(record_json) AND json_extract(record_json,'$.requestId') IS request_id)
 ) STRICT;
 
-CREATE INDEX work_requests_by_session ON work_requests (session_id);
+CREATE INDEX work_requests_by_session ON work_requests (session_id) WHERE pending = 1;
 
 CREATE INDEX work_sessions_by_project ON work_sessions (project_id, updated_at DESC);
 

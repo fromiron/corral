@@ -234,6 +234,7 @@ import {
   TerminalStreamMessage,
   type TextAttachment,
   type VerificationReport,
+  type WorkCommand,
   WorkRequest,
 } from '@corral/contracts';
 import type {
@@ -970,6 +971,16 @@ export class HttpSseTransport implements RuntimeTransport {
 
   listRuns(): Promise<RunSummary[]> {
     return this.http.json('/runs');
+  }
+
+  async controlWork(command: WorkCommand): Promise<Receipt> {
+    const response = await this.http.request(
+      `/work-requests/${encodeURIComponent(command.requestId)}/commands`,
+      { method: 'POST', body: JSON.stringify(command) },
+    );
+    const body = (await response.json()) as Receipt;
+    if (!('status' in body)) throw await apiErrorFrom(response, body);
+    return body;
   }
 
   async getWorkRequest(requestId: string): Promise<WorkRequest | null> {

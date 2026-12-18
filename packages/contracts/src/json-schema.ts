@@ -72,7 +72,7 @@ import {
 import { WholeCopyApply } from './run-result.ts';
 import { Schedule, ScheduleDraft, ScheduledOccurrence } from './schedules.ts';
 import { CreateSessionWorktree, WorktreeSourceReason } from './user-git.ts';
-import { WorkRequest } from './work-request.ts';
+import { WorkCommand, WorkRequest } from './work-request.ts';
 
 // JSON Schema is generated from the Zod source. The files under
 // packages/contracts/generated are build output: regenerate with `pnpm contracts:generate`.
@@ -356,6 +356,7 @@ const SOURCES = {
     'urn:corral:playbook-selection:1',
     'PlaybookSelection',
   ],
+  'work-command.schema.json': [WorkCommand, 'urn:corral:work-command:1', 'WorkCommand'],
   'work-request.schema.json': [WorkRequest, 'urn:corral:work-request:1', 'WorkRequest'],
   'command.schema.json': [RunCommand, 'urn:corral:command:0.1', 'RunCommand'],
   'create-run.schema.json': [CreateRunRequest, 'urn:corral:create-run:0.1', 'CreateRunRequest'],

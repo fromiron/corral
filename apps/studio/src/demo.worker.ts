@@ -100,6 +100,8 @@ function request(message: DemoRequest): Promise<unknown> {
       return starter.prepare(...message.args);
     case 'cancelStart':
       return transport.cancelStart(...message.args);
+    case 'controlWork':
+      return transport.controlWork(...message.args);
     case 'getWorkRequest':
       return transport.getWorkRequest(...message.args);
     case 'sendCommand':

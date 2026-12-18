@@ -199,6 +199,7 @@ export function composerCommands({
   tStatus,
   available,
   ownActive,
+  postRun,
   chooseIntent,
   focus,
   run,
@@ -214,6 +215,7 @@ export function composerCommands({
   /** The sends that can be picked now. */
   available: Record<SendChoice, boolean>;
   ownActive: RunSummary | null;
+  postRun?: { paused: boolean; disabled: boolean } | null;
   chooseIntent: (value: SendChoice) => void;
   focus: () => void;
   run: (type: 'pause' | 'resume') => void;
@@ -223,6 +225,9 @@ export function composerCommands({
   playbooks: AppCommand[];
   openModels: () => void;
 }): AppCommand[] {
+  const canPause = postRun ? !postRun.paused && !postRun.disabled : ownActive?.status === 'running';
+  const canResume = postRun ? postRun.paused && !postRun.disabled : ownActive?.status === 'paused';
+  const canStop = postRun ? !postRun.disabled : !!ownActive;
   return [
     // Each picks its send for the next send only (features/composer-flow.md "전송").
     ...(
@@ -255,8 +260,8 @@ export function composerCommands({
       group: tc('groupRun'),
       slash: 'pause',
       icon: Pause,
-      disabled: ownActive?.status !== 'running',
-      hint: ownActive?.status === 'running' ? undefined : tc('needsRunning'),
+      disabled: !canPause,
+      hint: canPause ? undefined : tc('needsRunning'),
       run: () => run('pause'),
     },
     {
@@ -265,8 +270,8 @@ export function composerCommands({
       group: tc('groupRun'),
       slash: 'resume',
       icon: Play,
-      disabled: ownActive?.status !== 'paused',
-      hint: ownActive?.status === 'paused' ? undefined : tc('needsPaused'),
+      disabled: !canResume,
+      hint: canResume ? undefined : tc('needsPaused'),
       run: () => run('resume'),
     },
     {
@@ -288,8 +293,8 @@ export function composerCommands({
       keywords: ['stop', '중지', 'cancel', '취소'],
       shortcutId: 'run.stop',
       shortcut: shortcutLabel('run.stop'),
-      disabled: !ownActive,
-      hint: ownActive ? undefined : tc('needsActive'),
+      disabled: !canStop,
+      hint: canStop ? undefined : tc('needsActive'),
       run: requestStop,
     },
     ...playbooks,

@@ -60,6 +60,7 @@ export interface TaskView {
   name: string;
   contract: OutputContract;
   label?: string;
+  checkId?: string;
   status: TaskStatus;
   activeExecutionId: string | null;
   attemptCount: number;
@@ -499,13 +500,14 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
       };
     }
     case 'task.created': {
-      const { taskId, purpose, name, contract, label } = event.payload;
+      const { taskId, purpose, name, contract, label, checkId } = event.payload;
       const task: TaskView = {
         taskId,
         purpose,
         name,
         contract,
         ...(label ? { label } : {}),
+        ...(checkId ? { checkId } : {}),
         status: 'queued',
         activeExecutionId: null,
         attemptCount: 0,

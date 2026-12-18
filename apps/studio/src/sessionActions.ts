@@ -2,7 +2,7 @@ import {
   type CreateRunRequest,
   type ModelChoice,
   type PermissionMode,
-  type PlaybookSelection,
+  type PlaybookPreference,
   type RunReference,
   TERMINAL_EXECUTION_STATUSES,
 } from '@corral/contracts';
@@ -21,16 +21,19 @@ export function conversationRequest(
     commandId: string;
     brief: string;
     choice: ModelChoice;
-    playbook?: PlaybookSelection;
+    playbook?: PlaybookPreference;
     throughRunId?: string;
     permissionMode?: PermissionMode;
     references?: RunReference[];
   },
 ): CreateRunRequest {
-  const { throughRunId, ...request } = input;
+  const { throughRunId, playbook, ...request } = input;
+  const { reviewer, ...selection } = playbook ?? {};
   return {
     schemaVersion: '0.1',
     ...request,
+    ...('kind' in selection ? { playbook: selection } : {}),
+    ...(reviewer ? { reviewer } : {}),
     sessionId: session.sessionId,
     mode: sessionRunMode(services.mode, services.live),
     ...(throughRunId ? { conversation: { throughRunId } } : {}),

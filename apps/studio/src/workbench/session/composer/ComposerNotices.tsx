@@ -3,7 +3,7 @@ import type { SessionIntent } from '@corral/core';
 import { Banner, BannerActions, BannerTitle, Button } from '@corral/react/components';
 import { X } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
-import type { RefObject } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import { useTranslations } from 'use-intl';
 import { rememberDemoOrigin } from '../../../demo/navigation.ts';
 import { NoteChips } from '../../browser/NoteChips.tsx';
@@ -74,6 +74,7 @@ export function ComposerNotices({
   blockedModel,
   connectRef,
   refusal,
+  prepareActions,
   onRetry,
   onAdvisor,
   missingChipCount,
@@ -97,6 +98,7 @@ export function ComposerNotices({
   blockedModel: string | null;
   connectRef?: RefObject<HTMLButtonElement | null>;
   refusal: Refusal | null;
+  prepareActions?: ReactNode;
   onRetry: () => void;
   /** Opens the advisor control, after a refusal of the advisor's model. */
   onAdvisor?: () => void;
@@ -175,9 +177,16 @@ export function ComposerNotices({
         />
       ) : null}
       {refusal?.field ? (
-        <p role="alert" className="text-caption text-warning">
-          {refusal.message}
-        </p>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {refusal.field === 'reviewer' || refusal.field === 'model' ? (
+            <ConnectModels testId="connect-required-model" title={refusal.message} />
+          ) : (
+            <p role="alert" className="text-caption text-warning">
+              {refusal.message}
+            </p>
+          )}
+          {prepareActions}
+        </div>
       ) : refusal?.recorded ? (
         // Said once, on the refused message's meta line; told here to assistive tech alone.
         <p role="alert" data-testid="refusal-said" className="sr-only">

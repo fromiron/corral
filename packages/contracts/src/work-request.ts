@@ -39,6 +39,74 @@ export const WorkTarget = z.strictObject({
 });
 export type WorkTarget = z.infer<typeof WorkTarget>;
 
+const References = z.array(Identifier).max(128);
+export const ReviewSubmission = z.strictObject({
+  attemptId: Identifier,
+  artifactVersionId: Identifier,
+  criteriaVersionId: Identifier,
+  verdict: z.enum(['pass', 'revise', 'inconclusive']),
+  summary: z.string().trim().min(1).max(3000),
+  evidenceRefs: References,
+  findings: z
+    .array(
+      z.strictObject({
+        criterion: z.int().positive(),
+        issue: z.string().trim().min(1).max(1000),
+        evidenceRefs: References.min(1),
+      }),
+    )
+    .max(32),
+});
+export type ReviewSubmission = z.infer<typeof ReviewSubmission>;
+
+export const WorkReview = z.strictObject({
+  attemptId: Identifier,
+  target: WorkTarget,
+  criteriaVersionId: Identifier,
+  modelProfile: Identifier,
+  provider: Identifier.optional(),
+  modelId: z.string().optional(),
+  sameModel: z.boolean().optional(),
+  status: z.enum(['running', 'submitted', 'invalid', 'unavailable', 'cancelled']),
+  submission: ReviewSubmission.optional(),
+  reason: z.string().optional(),
+  inputTokens: z.int().nonnegative().nullable().optional(),
+  outputTokens: z.int().nonnegative().nullable().optional(),
+});
+export type WorkReview = z.infer<typeof WorkReview>;
+
+export const WorkCheck = z.strictObject({
+  runId: Identifier,
+  commandId: Identifier,
+  verificationId: Identifier.optional(),
+  executionId: Identifier.optional(),
+  configRevision: z.int().positive().optional(),
+  fingerprint: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+  tree: WorkTarget.shape.tree,
+  verdict: z.enum(['pass', 'fail', 'unverified']),
+  reason: z.string().optional(),
+});
+export type WorkCheck = z.infer<typeof WorkCheck>;
+
+const WorkControl = z.strictObject({
+  commandId: Identifier,
+  requestId: Identifier,
+  runId: Identifier,
+  revision: z.int().nonnegative(),
+});
+export const WorkCommand = z.union([
+  WorkControl.extend({ action: z.enum(['pause', 'resume', 'stop']) }),
+  WorkControl.extend({
+    action: z.enum(['adopt', 'reject']),
+    attemptId: Identifier,
+    target: WorkTarget,
+  }),
+]);
+export type WorkCommand = z.infer<typeof WorkCommand>;
+
 export const WorkRequest = z
   .strictObject({
     requestId: Identifier,
@@ -53,9 +121,29 @@ export const WorkRequest = z
     currentRunId: Identifier,
     phase: WorkPhase,
     paused: z.boolean(),
+    resumePhase: WorkPhase.optional(),
     maxContinuations: z.int().min(0).max(20),
     remainingContinuations: z.int().min(0).max(20),
     target: WorkTarget.optional(),
+    checks: z.array(WorkCheck).optional(),
+    reviews: z.array(WorkReview).optional(),
+    failures: z
+      .array(
+        z.strictObject({
+          runId: Identifier,
+          condition: z.enum(['checks', 'review', 'goal']),
+          digest: z.string().regex(/^[a-f0-9]{64}$/),
+          summary: z.string().min(1).max(20000),
+        }),
+      )
+      .optional(),
+    approval: z
+      .strictObject({
+        attemptId: Identifier,
+        decision: z.enum(['adopt', 'reject']).optional(),
+        commandId: Identifier.optional(),
+      })
+      .optional(),
     reason: z.string().optional(),
   })
   .refine(

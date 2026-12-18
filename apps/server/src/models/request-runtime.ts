@@ -78,6 +78,8 @@ export class ModelRequestRuntime {
     onDispatch?: () => (() => void) | null,
   ) {
     const out = createAssistantMessageEventStream();
+    const completesWork =
+      intent.purpose === 'independent_review' || intent.purpose === 'goal_judgement';
     const now = () => (this.options.now?.() ?? new Date()).toISOString();
     const quotaRevision = this.options.quotaRevision?.(model.provider);
     const signal = options.signal ?? new AbortController().signal;
@@ -232,7 +234,7 @@ export class ModelRequestRuntime {
         } catch {
           terminate('STORAGE_ERROR');
         } finally {
-          terminate('CANCELLED');
+          if (!completesWork) terminate('CANCELLED');
         }
       };
       try {
@@ -372,7 +374,7 @@ export class ModelRequestRuntime {
         for await (const event of stream) {
           if ('delta' in event || event.type === 'done') attempt.firstEventAt ??= now();
           if (event.type !== 'done' && event.type !== 'error') responseStarted = true;
-          if (!ended)
+          if (!ended && !completesWork)
             out.push(
               event.type === 'error'
                 ? {

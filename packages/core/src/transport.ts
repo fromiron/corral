@@ -8,6 +8,7 @@ import type {
   SecretResponseSubmission,
   StartRunRequest,
   StreamFrame,
+  WorkCommand,
   WorkRequest,
 } from '@corral/contracts';
 import type { Coordinator, StartRunResult } from './coordinator.ts';
@@ -48,6 +49,7 @@ export interface RuntimeTransport {
   prepareRun(request: CreateRunRequest, signal?: TransportSignal): Promise<RunReadiness>;
   cancelStart(request: CancelStartRequest): Promise<CancelStartResult>;
   getWorkRequest(requestId: string): Promise<WorkRequest | null>;
+  controlWork(command: WorkCommand): Promise<Receipt>;
   sendCommand(command: RunCommand): Promise<Receipt>;
   sendSecretResponse?(runId: string, submission: SecretResponseSubmission): Promise<Receipt>;
   getReceipt(runId: string, commandId: string): Promise<Receipt | null>;
@@ -122,6 +124,10 @@ export class InProcessTransport implements RuntimeTransport {
 
   async getWorkRequest(requestId: string) {
     return this.coordinator.getWorkRequest(requestId);
+  }
+
+  async controlWork(command: WorkCommand) {
+    return this.coordinator.controlWork(command);
   }
 
   async sendCommand(command: RunCommand): Promise<Receipt> {

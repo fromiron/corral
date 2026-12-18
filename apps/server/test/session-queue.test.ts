@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { HttpSseTransport, RestCorralRepository } from '@corral/client';
 import {
   type AgentAdapter,
+  type CreateRunRequest,
   type DeliveredDirective,
   type ImageAttachment,
   type RunCommand,
@@ -13,6 +14,7 @@ import {
   type TextAttachment,
 } from '@corral/contracts';
 import {
+  builtinPlaybooks,
   createTextAttachment,
   entryStartReferences,
   type NewSessionEntry,
@@ -1600,5 +1602,135 @@ it.each(['accepted', 'attached'] as const)(
       receipt,
     );
     expect(reopened.interrupted).toEqual([]);
+  },
+);
+
+it('blocks manual and automatic queue starts while waiting for adoption, even across restart', async () => {
+  const s = await setup();
+  const { sessionId } = await s.session();
+  const first = await s.transport.startRun({
+    ...START,
+    schemaVersion: SCHEMA_VERSION,
+    commandId: 'proposal',
+    sessionId,
+    brief: 'Report the change.',
+    playbook: { kind: 'draft', content: { ...builtinPlaybooks()[0]!.content, userApproval: true } },
+  });
+  await s.ended(first.runId);
+  const entry = await s.queue(sessionId, 'After the result.', { start: START });
+  await s.close();
+  const again = await boot(s.root);
+  const { transport, repository } = again;
+  const work = (await transport.getWorkRequest(first.requestId!))!;
+  expect(work.phase).toBe('awaiting_approval');
+  const pending = () =>
+    repository
+      .getSession(sessionId)
+      .then((session) => session?.entries.find((e) => e.entryId === entry.entryId));
+  const attempt = await transport.startRun({
+    ...START,
+    schemaVersion: SCHEMA_VERSION,
+    sessionId,
+    commandId: queuedSessionCommandId(sessionId, entry),
+    brief: entry.text,
+    conversation: { throughRunId: first.runId! },
+  });
+  expect(attempt.receipt.error?.code).toBe('RUN_ALREADY_ACTIVE');
+  const identity = { requestId: work.requestId, runId: work.currentRunId };
+  const pause = await transport.controlWork({
+    ...identity,
+    commandId: 'pause',
+    action: 'pause',
+    revision: work.revision,
+  });
+  expect(pause.status).toBe('applied');
+  const listed = (await transport.listRuns()).find((run) => run.runId === work.currentRunId);
+  expect(listed?.status).toBe('succeeded');
+  expect(listed?.work).toEqual({
+    phase: 'awaiting_approval',
+    paused: true,
+    revision: work.revision + 1,
+  });
+  const current = async () => (await transport.getWorkRequest(first.requestId!))!;
+  const command = {
+    ...identity,
+    commandId: 'adopt',
+    action: 'adopt' as const,
+    revision: (await current()).revision,
+    attemptId: work.approval!.attemptId,
+    target: work.target!,
+  };
+  const [one, two] = await Promise.all([
+    transport.controlWork(command),
+    transport.controlWork(command),
+  ]);
+  expect(one).toMatchObject({ status: 'applied' });
+  expect(two).toEqual(one);
+  expect(await pending()).toMatchObject({ state: 'queued' });
+  expect((await transport.listRuns()).filter((r) => r.sessionId === sessionId)).toHaveLength(1);
+  const resume = await transport.controlWork({
+    ...identity,
+    commandId: 'resume',
+    action: 'resume',
+    revision: (await current()).revision,
+  });
+  expect(resume.status).toBe('applied');
+  await vi.waitFor(async () => expect(await pending()).toMatchObject({ state: 'started' }));
+  expect((await transport.listRuns()).filter((r) => r.sessionId === sessionId)).toHaveLength(2);
+});
+
+it.each([true, false])(
+  'rechecks the saved request with required checks %s independently of the opposite conversation default',
+  async (required) => {
+    const s = await setup();
+    const { sessionId, revision } = await s.session();
+    const book = (checks: boolean) => ({
+      kind: 'draft' as const,
+      content: { ...builtinPlaybooks()[0]!.content, checkIds: checks ? ['project-test'] : [] },
+    });
+    const saved = await s.repository.updateSession(sessionId, {
+      expectedRevision: revision,
+      playbook: book(!required),
+      autoStart: true,
+    });
+    expect(saved.ok).toBe(true);
+    const gate = s.hold();
+    const first = await s.ask(sessionId, 'before');
+    const start = { ...START, playbook: book(required) };
+    const entry = await s.queue(sessionId, 'Queued instructions.', { start });
+    const manual: CreateRunRequest = {
+      ...start,
+      sessionId,
+      schemaVersion: SCHEMA_VERSION,
+      commandId: queuedSessionCommandId(sessionId, entry),
+      brief: entry.text,
+      conversation: { throughRunId: first.runId! },
+    };
+    const check = await s.transport.prepareRun(manual);
+    const current = await s.transport.prepareRun({
+      ...manual,
+      commandId: 'not_sent',
+      playbook: book(!required),
+    });
+    expect(current.ready).toBe(required);
+    expect(check.ready).toBe(!required);
+    gate.open();
+    await s.ended(first.runId);
+    const auto = await s.settledEntry(sessionId, entry.entryId);
+    if (required) {
+      expect(check.problems[0]?.field).toBe('checkIds');
+      expect(auto).toMatchObject({
+        state: 'refused',
+        detail: check.problems[0]!.message,
+        refusal: { code: check.problems[0]!.code },
+      });
+      expect(s.runsOf(sessionId)).toHaveLength(1);
+    } else {
+      expect(auto?.state).toBe('started');
+      expect(s.server.coordinator.getRunSnapshot(auto!.runId!)?.playbook?.content).toEqual(
+        start.playbook.content,
+      );
+      expect(s.runsOf(sessionId)).toHaveLength(2);
+    }
   },
 );

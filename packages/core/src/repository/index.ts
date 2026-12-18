@@ -12,7 +12,7 @@ import {
   MeetingState,
   ModelChoice,
   PermissionMode,
-  PlaybookSelection,
+  PlaybookPreference,
   type QueueDeliveryFailure,
   type QueuedSteeringReceipt,
   RunInput,
@@ -110,7 +110,6 @@ export type SessionEntrySteering = QueuedSteeringReceipt & { runId: string; comm
 
 export interface SessionEntry {
   answerLayout?: AnswerLayout;
-  goalContinuation?: string;
   steering?: SessionEntrySteering;
   dismissal?: SessionEntryDismissal;
   /** A handoff can only be launched through its pinned receipt, never generic entry retry. */
@@ -169,7 +168,7 @@ export interface WorkSession {
   sessionId: string;
   projectId: string;
   choice: ModelChoice | null;
-  playbook?: PlaybookSelection | null;
+  playbook?: PlaybookPreference | null;
   title: string;
   /** True only until the first request names a session explicitly created without a user title. */
   autoTitle?: boolean;
@@ -246,7 +245,7 @@ export interface SessionChange {
   /** replaces the session's completion criteria; [] clears them. */
   criteria?: string[];
   choice?: ModelChoice | null;
-  playbook?: PlaybookSelection | null;
+  playbook?: PlaybookPreference | null;
   pinned?: boolean;
   archived?: boolean;
   autoStart?: boolean;
@@ -332,7 +331,7 @@ export interface NewSession {
   /** a work session's completion criteria; a meeting refuses any. */
   criteria?: string[];
   choice?: ModelChoice | null;
-  playbook?: PlaybookSelection | null;
+  playbook?: PlaybookPreference | null;
   /** creates a meeting with these participants. */
   meeting?: MeetingConfig;
 }
@@ -342,7 +341,7 @@ const MEETING_CRITERIA = 'A meeting has no completion criteria.';
 
 const SessionDefaults = z.object({
   choice: ModelChoice.nullish(),
-  playbook: PlaybookSelection.nullish(),
+  playbook: PlaybookPreference.nullish(),
 });
 const invalidDefaults = {
   ok: false,
@@ -722,10 +721,8 @@ export function planSessionEntry(
 }
 
 export function queuedEntriesInStartOrder(session: WorkSession): SessionEntry[] {
-  const all = session.entries.filter((entry) => entry.state === 'queued');
-  const queued = all.filter((entry) => !entry.goalContinuation);
+  const queued = session.entries.filter((entry) => entry.state === 'queued');
   return [
-    ...all.filter((entry) => entry.goalContinuation),
     ...queued.filter((entry) => entry.resend),
     ...queued.filter((entry) => !entry.resend && entry.carriedFrom),
     ...queued.filter((entry) => !entry.resend && !entry.carriedFrom && entry.afterSetup),
@@ -805,7 +802,6 @@ function queueSteeringIneligible(entry: SessionEntry) {
   if (entry.images?.length) return 'images_not_supported';
   if (entry.references?.length) return 'references_not_supported';
   if (
-    entry.goalContinuation ||
     entry.start?.goal ||
     entry.taskScope ||
     entry.verificationScope ||

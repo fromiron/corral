@@ -1487,6 +1487,12 @@ export class HarnessService {
     const config = this.checkConfig(session.project_id, sessionId);
     if (!config || checkIds.some((id) => !config.checks.some((check) => check.id === id)))
       throw new Error('selected project tool is not registered');
+    const shared = new SharedConfig(this.db, this.projectTools);
+    const scope = shared.sessionScope(sessionId);
+    for (const commandId of new Set(checkIds)) {
+      const command = shared.resolveCheck(scope, config, commandId, true);
+      shared.execution(scope, 'check', commandId, command, command.argv, { preview: true });
+    }
     return {
       projectId: session.project_id,
       revision: config.revision,

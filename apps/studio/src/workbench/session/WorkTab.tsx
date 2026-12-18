@@ -388,6 +388,9 @@ export function WorkTab({
               render={(response) => (
                 <Composer
                   response={response}
+                  openArtifact={(run, artifact) =>
+                    onPanel('run', { run, view: 'run', artifact, result: undefined })
+                  }
                   answerRef={answers}
                   {...(branch ? { branchDraft: branch } : {})}
                   conversationInoperable={conversationInoperable}

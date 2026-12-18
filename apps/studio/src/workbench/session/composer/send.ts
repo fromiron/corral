@@ -6,7 +6,7 @@ import type {
   ImageAttachment,
   ModelChoice,
   PermissionMode,
-  PlaybookSelection,
+  PlaybookPreference,
   RunReadiness,
   RunReference,
   SkillRef,
@@ -92,7 +92,7 @@ export interface StartDeps {
   services: Pick<StudioServices, 'mode' | 'live' | 'transport'>;
   session: WorkSession;
   choice: ModelChoice;
-  playbook?: PlaybookSelection | undefined;
+  playbook?: PlaybookPreference | undefined;
   tools?: import('../../sessionDraft.ts').ToolSettings | undefined;
   /** A follow-up carries the session's turns through the newest ended run. */
   throughRunId: string | null;
@@ -148,7 +148,7 @@ export function queuedStart(
   );
 }
 
-class PreparationError extends Error {
+export class PreparationError extends Error {
   readonly problem: RunReadiness['problems'][number];
   constructor(problem: RunReadiness['problems'][number]) {
     super(problem.message);

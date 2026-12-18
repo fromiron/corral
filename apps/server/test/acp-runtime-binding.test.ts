@@ -616,6 +616,12 @@ it('checks external drivers and playbook constraints before spawning any agent',
       playbook: { kind: 'draft', content: { ...content, parallelInvestigation: true } },
     }),
   ).toMatchObject(denied('parallelInvestigation'));
+  const unused = {
+    ...request,
+    reviewer: { modelProfile: 'missing-pi' },
+    playbook: { kind: 'draft' as const, content },
+  };
+  expect(await transport.prepareRun(unused)).toEqual({ ready: true, problems: [] });
   const review = { kind: 'draft', content: { ...content, independentReview: true } } as const;
   expect(await transport.prepareRun({ ...request, playbook: review })).toMatchObject(
     denied('reviewer'),
@@ -627,9 +633,26 @@ it('checks external drivers and playbook constraints before spawning any agent',
       reviewer: { modelProfile: 'missing-pi' },
     }),
   ).toMatchObject({ ready: false, problems: [{ field: 'reviewer' }] });
+  expect(f.log()).toEqual([]);
+  const started = await transport.startRun(unused);
+  expect(started.runId).toBeTruthy();
+  await vi.waitFor(
+    () => expect(f.server.coordinator.getWorkRequest(started.requestId!)?.phase).toBe('completed'),
+    { timeout: 15000 },
+  );
+  expect(f.server.coordinator.getRunSnapshot(started.runId!)?.reviewer).toBeUndefined();
+  expect(f.log().map((e) => e.event)).toEqual([
+    'spawn',
+    'initialize',
+    'spawn',
+    'initialize',
+    'new',
+    'prompt',
+    'prompt_done',
+  ]);
   await f.api().removeExternalAgent(agent.agentId);
   expect(await transport.prepareRun(request)).toMatchObject(denied('model'));
-  expect(f.log()).toEqual([]);
+  expect(f.log().filter((e) => e.event === 'prompt')).toHaveLength(1);
 });
 
 it('admits an agent whatever its check says, refuses an unknown one, and spawns nothing in mock mode', async () => {
