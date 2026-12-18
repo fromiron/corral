@@ -46,10 +46,12 @@
 | POST /projects/:projectId/playbooks/trust | 명령 ID, 검토한 파일의 범위·판·해시, 신뢰 결정 번호(`decisionRevision`)와 사용 여부 | 검토한 파일 한 건을 허용하거나 철회한다. 중복 요청으로 권한을 복구하지 않는다 |
 | POST /runs/prepare | 시작 입력 | 필요한 연결·권한·작업 사본·스킬·검사와 해결 동작. 실행을 만들거나 모델을 부르거나 파일을 쓰지 않는다 |
 | POST /playbooks/suggest | `SuggestPlaybook` | [지침 편집 제안](features/harness-diff.md). 선택한 모델에 지침과 피드백만 전달하고 제안 문구를 반환한다. 동일 작업 ID로 중복 호출하지 않는다 |
+| POST /playbooks/suggest/cancel | `SuggestPlaybook` | 같은 ID와 원래 입력에 대한 [중지](llm-runtime.md#request-ownership-and-transport) |
 | GET /playbooks/stats | 저장된 출처와 ID, 버전 해시 | [사용 기록](features/run-stats.md)의 최근 요청과 최종 조건, 부분 합계 여부. 메시지와 지침은 포함하지 않는다 |
 | GET /work-requests/:id | — | 요청 revision, 시작 조건, 회차별 Run, 남은 조건과 결과 |
 | GET /work-requests/:id/reviews | — | [종료 후 한 번 검토](llm-runtime.md#독립-검토)의 대상 요청과 기준 버전, 별도 시도 기록. 모델을 호출하지 않는다. |
 | POST /work-requests/:id/reviews | `ReviewOnce` | 요청 revision과 대상 결과·기준 버전이 일치할 때 지정한 모델로 한 번 검토한다. 같은 작업 ID와 입력에는 기존 검토 기록을 반환한다. |
+| POST /work-requests/:id/reviews/cancel | `ReviewOnce` | 원래 요청과 결과, 기준, 검토 작업 ID를 대조한 뒤 [중지](llm-runtime.md#request-ownership-and-transport) |
 | POST /work-requests/:id/commands | 명령 ID, 요청과 최신 Run의 ID, 요청 revision, 동작. 채택과 반려는 승인 시도 ID와 대상 버전도 필요하다 | 일시정지·재개·중지·결과 채택·반려의 접수와 실제 처리를 구분한다. 같은 요청과 명령 ID로 같은 내용을 다시 보내면 처음 영수증을 돌려준다 |
 | POST /runs | 대화, 명령 ID, 요청·모델 선택과 선택적 작업 방식, 목표, 첨부, 출처 | requestId, runId와 영수증. 준비 상태를 재검사하고 실제 사용 조건을 고정한다 |
 | POST /runs/fork/preview | 분기할 원래 요청과 파일 기준 | [분기 가능 여부와 거절 원인](features/request-fork.md) |

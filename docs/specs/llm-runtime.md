@@ -46,6 +46,8 @@
 
 ## Request ownership and transport
 
+A lost HTTP connection to a Playbook suggestion or one-time review leaves the accepted operation running. Resending the identical ID and input joins the pending operation or reads the stored outcome. If the host lost the outcome, it returns `REQUEST_OUTCOME_UNKNOWN` without dispatching another call. An explicit stop uses the corresponding `/cancel` endpoint with the same operation ID and input. The SDK sends that request on an explicit abort. A different input or target conflicts. The response says `stopping` while cancellation is pending or `settled` if there is nothing left to stop. A stop that arrives first records a cancellation to prevent a delayed start. A late stop preserves an outcome already recorded.
+
 Core and SDK use the host ModelRegistry → ModelRequestRuntime path in normal and isolated workers. Intent identifies the logical request, owner, purpose and revision; each physical retry gets a separate attempt and retains the logical ID. Coordinator alone accepts task completion, revisions and file effects. Drafting operations have their own identity and do not create synthetic Runs. The SQLite attempt/event ledger also receives image operation observations.
 
 Workers measure for compaction; the execution broker's host meter uses actual sent context and reported usage for the final output allowance. Bridge enforces permit/model ceilings without replacing that measurement with a separate density estimate. Broker lifetime isolates anchors between executions.

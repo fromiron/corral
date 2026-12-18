@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { HttpSseTransport } from '@corral/client';
 import type { AgentHost, AgentStartInput } from '@corral/contracts';
 import { BUILTIN_PLAYBOOKS } from '@corral/contracts';
 import { executeOnce, InProcessTransport, SPEC_HARD_CAPS, usageTotals } from '@corral/core';
@@ -207,6 +208,15 @@ async function setup(
     server,
     calls,
     inputs,
+    transport: () =>
+      new HttpSseTransport({
+        baseUrl: server.url,
+        fetch: ((url, init) =>
+          fetch(url, {
+            ...init,
+            headers: { ...headers, ...Object.fromEntries(new Headers(init?.headers)) },
+          })) as typeof fetch,
+      }),
     send,
     session,
     read,
@@ -1119,6 +1129,78 @@ it('reviews a fixed result once per operation without reopening or changing the 
   expect(read()).toEqual(original);
 });
 
+it.each(['suggest', 'review'] as const)(
+  'recovers a disconnected %s with the original operation and keeps a late stop from changing it',
+  async (kind) => {
+    const blocked = gate();
+    const s = await setup({
+      reply: async () => {
+        await blocked.wait();
+        return 'Checked instructions.';
+      },
+      review: async (p) => {
+        await blocked.wait();
+        return submitReview(p, 'pass');
+      },
+    });
+    const id = await s.session();
+    const {
+      body: { requestId },
+    } = await s.work(id, 'finish_before', 'Resolve.');
+    const read = () => s.server.coordinator.getWorkRequest(requestId)!;
+    await vi.waitFor(() => expect(read().phase).toBe('completed'));
+    const path =
+      kind === 'review' ? '/work-requests/' + requestId + '/reviews' : '/playbooks/suggest';
+    const input = {
+      operationId: 'dropped_' + kind,
+      profileId: 'model-a',
+      ...(kind === 'review'
+        ? {
+            target: read().target,
+            revision: read().revision,
+            criteriaVersionId: (await s.send('GET', path)).body.criteriaVersionId,
+          }
+        : { instructions: 'Check.', feedback: 'Be clear.' }),
+    };
+    const disconnect = new AbortController();
+    const lost = s.send('POST', path, input, disconnect.signal);
+    await vi.waitFor(() => expect(blocked.waiting).toBe(1));
+    disconnect.abort();
+    await expect(lost).rejects.toMatchObject({ name: 'AbortError' });
+    const conflict = await s.send('POST', path + '/cancel', { ...input, profileId: 'model-b' });
+    blocked.open();
+    const response = await s.send('POST', path, input);
+    expect(response.body).toMatchObject(
+      kind === 'review'
+        ? { status: 'submitted', submission: { verdict: 'pass' } }
+        : { instructions: 'Checked instructions.' },
+    );
+    expect(conflict.status).toBe(409);
+    expect((await s.send('POST', path + '/cancel', input)).body).toEqual({ status: 'settled' });
+    expect(await s.send('POST', path, input)).toEqual(response);
+    expect(s.calls).toHaveLength(1);
+  },
+);
+
+it('records a stop before a delayed suggestion starts and never reuses its id for different content', async () => {
+  const s = await setup();
+  const path = '/playbooks/suggest';
+  const input = {
+    operationId: 'early',
+    profileId: 'model-a',
+    instructions: 'Check.',
+    feedback: 'Be clear.',
+  };
+  const cancel = () => s.send('POST', path + '/cancel', input);
+  expect((await cancel()).body).toEqual({ status: 'settled' });
+  expect(reason(await s.send('POST', path, input))).toBe('TARGET_TERMINAL');
+  expect((await cancel()).body).toEqual({ status: 'settled' });
+  expect(reason(await s.send('POST', path, { ...input, feedback: 'Another suggestion.' }))).toBe(
+    'REVISION_CONFLICT',
+  );
+  expect(s.calls).toEqual([]);
+});
+
 it('keeps a late one-time verdict cancelled and never launches a revision', async () => {
   const waitReview = gate();
   const s = await setup({
@@ -1142,11 +1224,11 @@ it('keeps a late one-time verdict cancelled and never launches a revision', asyn
     operationId: 'stop_review',
     profileId: 'model-a',
     revision: original.revision,
-    target: original.target,
+    target: original.target!,
     criteriaVersionId: context.body.criteriaVersionId,
   };
   const controller = new AbortController();
-  const pending = s.send('POST', path, input, controller.signal);
+  const pending = s.transport().reviewOnce(requestId, input, controller.signal);
   await vi.waitFor(() => expect(waitReview.waiting).toBe(1));
   controller.abort();
   await expect(pending).rejects.toMatchObject({ name: 'AbortError' });

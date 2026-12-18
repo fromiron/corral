@@ -679,7 +679,7 @@ function SuggestInstructions({
         show(result.instructions);
       }
     } catch (error) {
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted || error !== controller.signal.reason) {
         const uncertain =
           !(error instanceof ApiError) ||
           error.code === 'REQUEST_OUTCOME_UNKNOWN' ||

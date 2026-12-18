@@ -990,17 +990,32 @@ export class HttpSseTransport implements RuntimeTransport {
       await this.http.json(`/work-requests/${encodeURIComponent(requestId)}/reviews`),
     );
   }
+  private async modelOperation<T>(
+    path: string,
+    input: ReviewOnce | SuggestPlaybook,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    signal?.throwIfAborted();
+    const request = { method: 'POST', body: JSON.stringify(input) };
+    try {
+      return await this.http.json<T>(path, { ...request, signal });
+    } catch (error) {
+      if (!signal?.aborted) throw error;
+      await this.http.json(path + '/cancel', request);
+      throw signal.reason;
+    }
+  }
   async reviewOnce(
     requestId: string,
     input: ReviewOnce,
     signal?: AbortSignal,
   ): Promise<WorkReview> {
     return WorkReview.parse(
-      await this.http.json(`/work-requests/${encodeURIComponent(requestId)}/reviews`, {
-        method: 'POST',
-        body: JSON.stringify(input),
-        ...(signal ? { signal } : {}),
-      }),
+      await this.modelOperation(
+        `/work-requests/${encodeURIComponent(requestId)}/reviews`,
+        input,
+        signal,
+      ),
     );
   }
   async controlWork(command: WorkCommand): Promise<Receipt> {
@@ -1034,11 +1049,7 @@ export class HttpSseTransport implements RuntimeTransport {
     return this.http.json(`/projects/${encodeURIComponent(projectId)}/playbooks/versions?${query}`);
   }
   suggestPlaybook(input: SuggestPlaybook, signal?: AbortSignal): Promise<{ instructions: string }> {
-    return this.http.json('/playbooks/suggest', {
-      method: 'POST',
-      body: JSON.stringify(input),
-      ...(signal ? { signal } : {}),
-    });
+    return this.modelOperation('/playbooks/suggest', input, signal);
   }
   previewPlaybook(projectId: string, input: PreviewPlaybook): Promise<PlaybookPreview> {
     return this.http.json(`/projects/${encodeURIComponent(projectId)}/playbooks/preview`, {

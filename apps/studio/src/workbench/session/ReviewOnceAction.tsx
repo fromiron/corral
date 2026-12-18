@@ -90,7 +90,7 @@ function ReviewOnceDialog({ run, onRevise, close }: Props & { close: () => void 
         recover(undefined);
       }
     } catch (error) {
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted || error !== controller.signal.reason) {
         if (
           !(error instanceof ApiError) ||
           error.code === 'REQUEST_OUTCOME_UNKNOWN' ||
