@@ -1,5 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
-import { openBrowserRun } from './playbook.ts';
+import { openBrowserRun, runGraphNode } from './playbook.ts';
 
 async function finishedRun(page: Page) {
   await openBrowserRun(page, true);
@@ -61,9 +61,9 @@ test('the Run page shows the graph with execution counts, and a node leads to it
   await finishedRun(page);
   const nodes = graph(page).locator('[data-agent-id]');
   await expect(nodes).toHaveCount(3);
-  await expect(nodes.filter({ hasText: 'Sources for part 1' })).toHaveCount(1);
-  await expect(nodes.filter({ hasText: 'Sources for part 2' })).toHaveCount(1);
-  const writer = nodes.filter({ hasText: 'Assistant' });
+  await expect(runGraphNode(page, /^Sources for part 1 ·/)).toHaveCount(1);
+  await expect(runGraphNode(page, /^Sources for part 2 ·/)).toHaveCount(1);
+  const writer = runGraphNode(page, /^Assistant ·/);
   await expect(writer.locator('[data-run-status]')).toHaveAttribute('data-run-status', 'done');
 
   const writerButton = writer.getByRole('button');
@@ -107,24 +107,20 @@ test('the Run page shows the graph with execution counts, and a node leads to it
     .first()
     .click();
   await monitor.getByRole('tab', { name: 'Graph', exact: true }).click();
-  await expect(
-    graph(page)
-      .locator('[data-agent-id]')
-      .filter({ hasText: 'Sources for part 1' })
-      .getByRole('button'),
-  ).toHaveAttribute('aria-pressed', 'true');
+  await expect(runGraphNode(page, /^Sources for part 1 ·/).getByRole('button')).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
   await expect(writer.getByRole('button')).toHaveAttribute('aria-pressed', 'false');
   await page.goBack();
   await expect(writer.getByRole('button')).toHaveAttribute('aria-pressed', 'true');
   await expect(page).toHaveURL(new RegExp(`execution=${executionId}`));
   await expect(side.getByRole('heading', { name: 'Assistant', exact: true })).toBeVisible();
   await page.goForward();
-  await expect(
-    graph(page)
-      .locator('[data-agent-id]')
-      .filter({ hasText: 'Sources for part 1' })
-      .getByRole('button'),
-  ).toHaveAttribute('aria-pressed', 'true');
+  await expect(runGraphNode(page, /^Sources for part 1 ·/).getByRole('button')).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
   await expect(writer.getByRole('button')).toHaveAttribute('aria-pressed', 'false');
 });
 
@@ -135,14 +131,8 @@ test('quick inspection keeps the graph size and the existing execution inspector
   const monitor = page.getByTestId('run-monitor');
   const side = monitor.getByTestId('run-side');
   const canvas = graph(page);
-  const writer = canvas
-    .locator('[data-agent-id]')
-    .filter({ hasText: 'Assistant' })
-    .getByRole('button');
-  const research = canvas
-    .locator('[data-agent-id]')
-    .filter({ hasText: 'Sources for part 1' })
-    .getByRole('button');
+  const writer = runGraphNode(page, /^Assistant ·/).getByRole('button');
+  const research = runGraphNode(page, /^Sources for part 1 ·/).getByRole('button');
   const width = (await canvas.boundingBox())?.width;
   await writer.click();
   const writerList = page.getByRole('region', { name: 'Assistant executions' });
@@ -178,10 +168,7 @@ test('quick inspection keeps the graph size and the existing execution inspector
 test('keyboard, outside click and graph movement dismiss quick information', async ({ page }) => {
   await finishedRun(page);
   const canvas = graph(page);
-  const writer = canvas
-    .locator('[data-agent-id]')
-    .filter({ hasText: 'Assistant' })
-    .getByRole('button');
+  const writer = runGraphNode(page, /^Assistant ·/).getByRole('button');
   const list = page.getByRole('region', { name: 'Assistant executions' });
   const viewport = canvas.locator('[data-graph-stage]');
   await canvas.getByRole('button', { name: /^zoom in$/i }).click();
@@ -225,10 +212,7 @@ test('dismissing quick information on an outside control keeps focus on that con
   page,
 }) => {
   await finishedRun(page);
-  const writer = graph(page)
-    .locator('[data-agent-id]')
-    .filter({ hasText: 'Assistant' })
-    .getByRole('button');
+  const writer = runGraphNode(page, /^Assistant ·/).getByRole('button');
   await writer.click();
   const list = page.getByRole('region', { name: 'Assistant executions' });
   await expect(list).toBeVisible();
@@ -242,7 +226,7 @@ test('dismissing quick information on an outside control keeps focus on that con
 
 test('Escape after opening a node quick view restores focus to its node', async ({ page }) => {
   await finishedRun(page);
-  const writer = graph(page).locator('[data-agent-id]').filter({ hasText: 'Assistant' });
+  const writer = runGraphNode(page, /^Assistant ·/);
   const runInfo = page.getByRole('button', { name: 'Run info', exact: true });
   await runInfo.focus();
   await writer.getByRole('button').click();
@@ -256,7 +240,7 @@ test('Escape after opening a node quick view restores focus to its node', async 
 
 test('the Run graph cannot be edited: dragging and Delete change nothing', async ({ page }) => {
   await finishedRun(page);
-  const writer = graph(page).locator('[data-agent-id]').filter({ hasText: 'Assistant' });
+  const writer = runGraphNode(page, /^Assistant ·/);
   // A node's place in the graph is its own transform; dragging may pan the view, not move it.
   const position = await writer.getAttribute('style');
   const box = await writer.boundingBox();

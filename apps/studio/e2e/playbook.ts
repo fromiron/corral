@@ -1,6 +1,12 @@
 import { BUILTIN_PLAYBOOKS, type PlaybookSelection } from '@corral/contracts';
 import { expect, type Page } from '@playwright/test';
-import { lastRunSucceeded, newConversation, requestBox, runGoing } from './workbench.ts';
+import {
+  lastRunSucceeded,
+  newConversation,
+  requestBox,
+  runGoing,
+  selectPlaybook,
+} from './workbench.ts';
 
 const base = BUILTIN_PLAYBOOKS.find((book) => book.id === 'investigate');
 if (!base) throw new Error('No investigation playbook.');
@@ -10,26 +16,19 @@ export const investigation = {
 } satisfies PlaybookSelection;
 
 export async function prepareInvestigation(page: Page) {
-  const id = new URL(page.url()).pathname.split('/').at(-1);
-  await page.evaluate(
-    ({ id, playbook }) =>
-      localStorage.setItem(
-        'corral:session-draft:' + id,
-        JSON.stringify({
-          v: 2,
-          text: '',
-          intent: null,
-          target: null,
-          targetLabel: null,
-          references: [],
-          playbook,
-        }),
-      ),
-    { id, playbook: investigation },
-  );
-  await page.reload();
-  await expect(page.getByTestId('playbook-selection')).toContainText('Investigate a cause');
+  await selectPlaybook(page, 'Investigate a cause');
+  await page.getByTestId('playbook-selection').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('checkbox', { name: 'Allow parallel investigation' }).check();
+  await dialog.getByRole('button', { name: 'Use once', exact: true }).click();
+  await expect(dialog).toBeHidden();
 }
+
+export const runGraphNode = (page: Page, name: RegExp) =>
+  page
+    .getByRole('group', { name: 'Run graph', exact: true })
+    .locator('[data-agent-id]')
+    .filter({ has: page.getByRole('button', { name }) });
 
 export async function openBrowserRun(page: Page, parallel = false, active = false) {
   const size = page.viewportSize();

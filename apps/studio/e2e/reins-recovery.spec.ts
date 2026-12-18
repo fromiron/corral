@@ -1,17 +1,14 @@
 import { expect, test } from '@playwright/test';
-import { openBrowserRun } from './playbook.ts';
+import { openBrowserRun, runGraphNode } from './playbook.ts';
 
 test('an unsent instruction stays bound to its original execution', async ({ page }) => {
   test.setTimeout(90000);
   await openBrowserRun(page, true, true);
   await page.getByRole('tab', { name: 'Graph', exact: true }).click();
-  const graph = page.getByRole('group', { name: 'Run graph', exact: true });
   const panel = page.getByTestId('run-instructions');
-  const input = panel.getByLabel('Instruction', { exact: true });
+  const input = panel.getByRole('textbox', { name: 'Instruction', exact: true });
   const choose = async (part: number) => {
-    await graph
-      .locator('[data-agent-id]')
-      .filter({ hasText: `Sources for part ${part}` })
+    await runGraphNode(page, new RegExp(`^Sources for part ${part} ·`))
       .getByRole('button')
       .click();
     await page

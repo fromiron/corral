@@ -280,6 +280,9 @@ test('the open activity panel keeps each role row’s actions whole at 320px', a
       },
     )
     .toBeGreaterThanOrEqual(2);
+  await expect(rows.first().getByTitle(en.Presence.detail.waiting_agents)).toBeAttached({
+    timeout: 30_000,
+  });
   await page.setViewportSize({ width: 320, height: 720 });
   await page.mouse.move(2, 2);
   /** Per row: whether anything drawn passes its right edge, its actions, and its visible name. */
@@ -376,7 +379,7 @@ test('the open activity panel keeps each role row’s actions whole at 320px', a
   // agents) is not drawn either, though assistive technology still reads it.
   for (const row of before) expect(row.clockSeen).toBe(false);
   const lead = before[0]?.activity;
-  expect(lead?.text).toBeTruthy();
+  expect(lead?.text).toBe(en.Presence.detail.waiting_agents);
   expect(lead).toMatchObject({ seen: false, inTree: true });
   // One long name: it ends in an ellipsis, with its whole as the tooltip, and nothing moves.
   // The name's text is the part of the shown name that shortens.

@@ -28,7 +28,9 @@ test('two investigators ask the main agent and record their submitted results', 
   const workflow = monitor.getByRole('group', { name: 'Run graph' });
   await expect(workflow).toBeVisible();
   for (const helper of helpers)
-    await expect(workflow.locator(`[data-agent-id="${helper.taskId}"]`)).toBeVisible();
+    await expect(
+      workflow.locator(`[data-agent-id="${helper.taskId}"]`).getByRole('button'),
+    ).toBeVisible();
   await monitor.getByRole('button', { name: 'Run info', exact: true }).click();
   const details = monitor.getByRole('tabpanel', { name: 'Overview', exact: true });
   await details.getByRole('button', { name: /^Questions/ }).click();

@@ -1,13 +1,16 @@
 import { expect, test } from '@playwright/test';
-import { lastRunSucceeded, newConversation, openProject, requestBox } from './workbench.ts';
-
-// Roadmap 16: runs of a Corral side by side, picked from the workspace's run list.
+import {
+  lastRunSucceeded,
+  newConversationFromSidebar,
+  openProject,
+  requestBox,
+} from './workbench.ts';
 
 test('compares runs with readable narrow figures and accessible identities', async ({ page }) => {
   await page.goto('/compare?delay=50');
   await page.getByRole('link', { name: 'Choose runs', exact: true }).click();
   await expect(page.getByRole('tab', { name: /^Runs/ })).toHaveAttribute('aria-selected', 'true');
-  await newConversation(page);
+  await newConversationFromSidebar(page);
   for (const [index, brief] of ['Compare two pens.', 'Compare three pens.'].entries()) {
     await requestBox(page).fill(brief);
     await requestBox(page).press('Enter');
@@ -17,8 +20,8 @@ test('compares runs with readable narrow figures and accessible identities', asy
   await openProject(page);
   await page.getByRole('tab', { name: /^Runs/ }).click();
   const runs = page.getByRole('region', { name: 'Runs' });
-  await expect(runs.getByRole('link', { name: 'Compare two pens.', exact: true })).toBeVisible();
-  await expect(runs.getByRole('link', { name: 'Compare three pens.', exact: true })).toBeVisible();
+  await expect(runs.getByRole('link', { name: /Run #1 · Compare two pens\.$/ })).toBeVisible();
+  await expect(runs.getByRole('link', { name: /Run #2 · Compare three pens\.$/ })).toBeVisible();
   await runs.getByRole('checkbox').nth(0).check();
   await runs.getByRole('checkbox').nth(1).check();
   await runs.getByRole('button', { name: 'Compare 2 runs' }).click();

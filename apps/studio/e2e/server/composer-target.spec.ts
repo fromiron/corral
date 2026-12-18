@@ -520,6 +520,8 @@ test.describe('viewed and active execution', () => {
       const sessionPath = new URL(page.url()).pathname;
       await page.reload();
       await expect(confirm).toBeVisible();
+      await openPanelTab(page, 'Runs', { run: 1 });
+      await expect(panelTabNamed(page, 'Run #1')).toHaveAttribute('aria-selected', 'true');
       const base = corral.server.url;
       const { csrfToken } = await (await page.request.get(`${base}/api/v1/session`)).json();
       const session = await (await page.request.get(`${base}/api/v1${sessionPath}`)).json();
