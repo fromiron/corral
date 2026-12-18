@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 
+import { builtinPlaybooks } from '@corral/core';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createStudioServices } from './services.tsx';
-import { builtinChoices, selectionOf } from './workbench/playbook.ts';
+import { selectionOf } from './workbench/playbook.ts';
 
 vi.stubGlobal(
   'Worker',
@@ -33,7 +34,7 @@ it.each([
     const project = await services.repository.createProject({ name: 'My project' });
     if (!project.ok) throw new Error(project.message);
     const { projectId } = project.project;
-    const book = builtinChoices[0];
+    const book = builtinPlaybooks()[0];
     if (!book) throw new Error('No built-in playbook');
     const made = await services.repository.createSession({
       projectId,

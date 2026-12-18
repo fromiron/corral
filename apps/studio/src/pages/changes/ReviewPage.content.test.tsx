@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
+
 import { ApiError, type FileOperationView } from '@corral/client';
 import type { WorkSession } from '@corral/core';
 import { act, type ReactNode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ReviewSearch } from '../../workbench/panels/routes.ts';
 import { WORKSPACE_CHANGED } from '../../workbench/workspaceEvents.ts';
@@ -142,7 +144,13 @@ async function mount({
     await act(async () => root.unmount());
     container.remove();
   });
-  await act(async () => root.render(<Embedded />));
+  await act(async () =>
+    root.render(
+      <IntlProvider locale="en">
+        <Embedded />
+      </IntlProvider>,
+    ),
+  );
   return {
     container,
     prepare,

@@ -2,7 +2,7 @@ import type { ModelChoice } from '@corral/contracts';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useRef, useState } from 'react';
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
-import { builtinChoices } from '../../../../apps/studio/src/workbench/playbook.ts';
+import { usePlaybookText } from '../../../../apps/studio/src/workbench/playbook.ts';
 import { AdvisorControl } from '../../../../apps/studio/src/workbench/session/composer/AdvisorControl.tsx';
 import {
   ComposerCard,
@@ -56,7 +56,7 @@ function ToolLine({
   const [text, setText] = useState('');
   const [choice, setChoice] = useState<ModelChoice>({ modelProfile: 'first' });
   const profiles = profilesNamed(name);
-  const book = builtinChoices[0];
+  const book = usePlaybookText().builtinChoices[0];
   const picker = usePlaybookPicker({
     draft:
       playbook && book

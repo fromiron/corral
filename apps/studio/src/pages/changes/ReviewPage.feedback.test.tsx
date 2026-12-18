@@ -3,11 +3,13 @@
 import type { ReviewCommentView } from '@corral/client';
 import type { CreateRunRequest } from '@corral/contracts';
 import type { RunSummary, WorkSession } from '@corral/core';
+import { builtinPlaybooks } from '@corral/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
-import { builtinChoices, selectionOf } from '../../workbench/playbook.ts';
+import { selectionOf } from '../../workbench/playbook.ts';
 import type { ProfileInfo } from '../../workbench/useModels.ts';
 import { CommentsPanel, ReviewContent } from './ReviewPage.tsx';
 
@@ -218,26 +220,28 @@ async function mount(
   const render = async (runs = [run('latest'), run('older')]) => {
     await act(async () =>
       root.render(
-        options.page ? (
-          options.onSessionChange ? (
-            <ReviewContent
-              session={session}
-              search={{}}
-              onSearch={() => {}}
-              onSessionChange={options.onSessionChange}
-            />
+        <IntlProvider locale="en">
+          {options.page ? (
+            options.onSessionChange ? (
+              <ReviewContent
+                session={session}
+                search={{}}
+                onSearch={() => {}}
+                onSessionChange={options.onSessionChange}
+              />
+            ) : (
+              <ReviewContent session={session} search={{}} onSearch={() => {}} />
+            )
           ) : (
-            <ReviewContent session={session} search={{}} onSearch={() => {}} />
-          )
-        ) : (
-          <CommentsPanel
-            session={session}
-            runs={runs}
-            comments={comments}
-            current={null}
-            onChange={async () => {}}
-          />
-        ),
+            <CommentsPanel
+              session={session}
+              runs={runs}
+              comments={comments}
+              current={null}
+              onChange={async () => {}}
+            />
+          )}
+        </IntlProvider>,
       ),
     );
   };
@@ -291,7 +295,7 @@ async function mount(
   };
 }
 
-const selected = selectionOf(builtinChoices[0]!);
+const selected = selectionOf(builtinPlaybooks()[0]!);
 it.each([
   { name: 'plain conversation', playbook: null, mode: 'server' as const, expectedMode: 'live' },
   { name: 'pinned playbook', playbook: selected, mode: 'server' as const, expectedMode: 'live' },
@@ -620,10 +624,10 @@ it('previews the saved checks, review, approval and limit from the request behin
   );
   expect(send?.disabled).toBe(true);
   const saved = {
-    ...builtinChoices[1]!,
+    ...builtinPlaybooks()[1]!,
     scope: 'project' as const,
     content: {
-      ...builtinChoices[1]!.content,
+      ...builtinPlaybooks()[1]!.content,
       name: 'Local checks',
       checkIds: ['check-tax'],
       independentReview: true,

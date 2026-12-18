@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
+
 import type { SessionEvidenceView, WorkspaceBindingView, WorktreeView } from '@corral/client';
 import type { NeedsYouItem } from '@corral/contracts';
 import type { NewSession, ProjectSummary, RunSummary, WorkSession } from '@corral/core';
-import { createTextAttachment } from '@corral/core';
+import { builtinPlaybooks, createTextAttachment } from '@corral/core';
 import { tabStripItem, tabStripList } from '@corral/react/components';
 import {
   createMemoryHistory,
@@ -20,7 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import ko from '../../../../../packages/react/src/messages/ko.json' with { type: 'json' };
 import { SettingsNavigationContext } from '../../workbench/navigation.ts';
-import { builtinChoices, selectionOf } from '../../workbench/playbook.ts';
+import { selectionOf } from '../../workbench/playbook.ts';
 import { readComposerDraft, writeComposerDraft } from '../../workbench/sessionDraft.ts';
 import { forgetSharedPresenceHolds } from '../../workbench/useSettledPresence.ts';
 import { WorkspacePage } from './WorkspacePage.tsx';
@@ -532,7 +533,7 @@ it('opens the newest empty conversation instead of making another', async () => 
     blank('session_meeting', later, { meeting: {} as WorkSession['meeting'] }),
     blank('session_child', later, { parentSessionId: 'session_old' }),
     blank('session_purpose', later, { objective: 'Ship it' }),
-    blank('session_pinned', later, { playbook: selectionOf(builtinChoices[0]!) }),
+    blank('session_pinned', later, { playbook: selectionOf(builtinPlaybooks()[0]!) }),
     blank('session_criteria', later, { criteria: ['Tests pass'] }),
     // A conversation someone named is not empty, even without a request.
     { ...session('session_named', 'Plan'), updatedAt: later },

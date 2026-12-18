@@ -1,20 +1,23 @@
 // @vitest-environment jsdom
+
 import { ApiError } from '@corral/client';
 import {
   type MeetingHandoffReceipt,
   MeetingHandoffRequest,
   type MeetingView,
 } from '@corral/contracts';
-import { playbookSnapshot, type WorkSession } from '@corral/core';
+import { builtinPlaybooks, playbookSnapshot, type WorkSession } from '@corral/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
-import { bookKey, builtinChoices, saveReviewer, selectionOf } from './playbook.ts';
+import { bookKey, saveReviewer, selectionOf } from './playbook.ts';
 import { readDraft, writeDraft } from './sessionDraft.ts';
 
 const fixture = vi.hoisted(() => ({ services: {} as any }));
 vi.mock('../services.tsx', () => ({ useServices: () => fixture.services }));
-vi.mock('use-intl', () => ({
+vi.mock('use-intl', async (original) => ({
+  ...(await original<typeof import('use-intl')>()),
   useTranslations: () => Object.assign((key: string) => key, { has: () => true }),
   useFormatter: () => ({ dateTime: () => 'time' }),
 }));
@@ -164,22 +167,24 @@ async function mount(links = false, savedReceipt = receipt, source = false, onCl
   const session = { sessionId: 'meeting', projectId: 'project' } as WorkSession;
   await act(async () =>
     root.render(
-      links ? (
-        <MeetingHandoffLinks sessionId={source ? 'meeting' : 'work'} />
-      ) : (
-        <MeetingHandoff
-          session={session}
-          decision={
-            {
-              versionId: 'v1',
-              content: { goal: 'Do work', acceptanceCriteria: [] as string[] },
-            } as NonNullable<MeetingView['decisions']>[number]
-          }
-          onChange={async () => {}}
-          startOpen={Boolean(onClose)}
-          onClose={onClose}
-        />
-      ),
+      <IntlProvider locale="en">
+        {links ? (
+          <MeetingHandoffLinks sessionId={source ? 'meeting' : 'work'} />
+        ) : (
+          <MeetingHandoff
+            session={session}
+            decision={
+              {
+                versionId: 'v1',
+                content: { goal: 'Do work', acceptanceCriteria: [] as string[] },
+              } as NonNullable<MeetingView['decisions']>[number]
+            }
+            onChange={async () => {}}
+            startOpen={Boolean(onClose)}
+            onClose={onClose}
+          />
+        )}
+      </IntlProvider>,
     ),
   );
   cleanup.push(async () => {
@@ -402,7 +407,7 @@ it('reopening an uncertain handoff shows its frozen target instead of new-reques
 it('offers trusted playbooks in the target conversation and carries the exact selected version and review model', async () => {
   const f = await mount();
   const book = playbookSnapshot('project', {
-    ...builtinChoices[0]!.content,
+    ...builtinPlaybooks()[0]!.content,
     id: 'account',
     name: 'Project account checks',
     checkIds: ['login-flow'],

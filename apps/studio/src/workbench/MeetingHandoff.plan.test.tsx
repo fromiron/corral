@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
+
 import type { MeetingView } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const fixture = vi.hoisted(() => ({ services: {} as any }));
@@ -14,7 +16,8 @@ const translate = vi.hoisted(() =>
   ),
 );
 vi.mock('../services.tsx', () => ({ useServices: () => fixture.services }));
-vi.mock('use-intl', () => ({
+vi.mock('use-intl', async (original) => ({
+  ...(await original<typeof import('use-intl')>()),
   useTranslations: () => translate,
   useFormatter: () => ({ dateTime: () => 'time' }),
 }));
@@ -78,11 +81,15 @@ async function mount(criteria: string[]) {
   } as unknown as NonNullable<MeetingView['decisions']>[number];
   await act(async () =>
     root?.render(
-      <MeetingHandoff
-        session={{ sessionId: 'meeting', projectId: 'project' } as WorkSession}
-        decision={decision}
-        onChange={async () => {}}
-      />,
+      <IntlProvider locale="en">
+        {
+          <MeetingHandoff
+            session={{ sessionId: 'meeting', projectId: 'project' } as WorkSession}
+            decision={decision}
+            onChange={async () => {}}
+          />
+        }
+      </IntlProvider>,
     ),
   );
   const button = (text: string) =>
