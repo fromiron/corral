@@ -26,7 +26,7 @@ export function useMainReceiver(ownActive: RunSummary | null) {
     store ?? EMPTY_STORE,
     useShallow((state) => ({
       runId: state.runId,
-      projection: state.projection,
+      projection: state.initialLoadSeq === undefined ? state.projection : null,
       failed: Boolean(state.streamError || state.missingRunId),
     })),
   );

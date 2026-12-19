@@ -3,8 +3,7 @@ import { join } from 'node:path';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
 import { expect, test } from '../server/harness.ts';
-import { newConversation, requestBox, runGoing } from '../workbench.ts';
-import { holdFinalReview } from './advisor-session.ts';
+import { newConversation, requestBox, runGoing, stopRun } from '../workbench.ts';
 import { createProbe, type ShiftResult, waitForStill } from './probe.ts';
 
 // The run row's fixed parts (docs/specs/features/composer-flow.md, "튐 없는 본문" rule 3): the
@@ -460,22 +459,48 @@ test('a run that fails after its words holds its head and its body’s top edge'
 });
 
 test.describe('a row with one result block', () => {
-  test.use({ streamTokensPerSecond: 0 });
+  const second = hold();
+  test.use({
+    live: false,
+    codexLogin: false,
+    investigations: true,
+    agentReply: {
+      reply: () => `# Release plan\n\n${'A recorded result. '.repeat(12)}`,
+      beforeReply: async (turn, input) => {
+        if (
+          turn === 2 &&
+          input.assignment.kind === 'delegated' &&
+          input.assignment.brief.includes('part 2')
+        ) {
+          second.reach();
+          await second.opened;
+        }
+      },
+    },
+  });
+  test.afterEach(() => second.open());
 
   test('returns at the height it left with', async ({ page, corral }) => {
     test.setTimeout(180_000);
-    const started = await holdFinalReview(
-      page,
-      corral,
-      'Review the plan',
-      `# Release plan\n\n${'A recorded result. '.repeat(12)}`,
-    );
-    await started.stop();
+    await corral.open('/');
+    await newConversation(page);
+    await requestBox(page).fill('Investigate the release plan.');
+    await requestBox(page).press('Enter');
+    await second.reached;
+    const started = corral.server.coordinator.listRuns()[0];
+    if (!started?.sessionId) throw new Error('Missing investigation');
+    const projection = () => corral.server.coordinator.getSnapshot(started.runId).projection;
     await expect
-      .poll(() => corral.server.coordinator.getSnapshot(started.runId).projection.status, {
-        timeout: 30_000,
-      })
-      .toBe('cancelled');
+      .poll(() =>
+        Object.values(projection().executions).filter(
+          (item) => item.purpose === 'inspect' && item.status === 'succeeded',
+        ),
+      )
+      .toHaveLength(1);
+    await stopRun(page);
+    await expect.poll(() => projection().status).toBe('cancelling');
+    second.open();
+    await expect.poll(() => projection().status, { timeout: 30_000 }).toBe('cancelled');
     await fillers(page, started.sessionId);
     await corral.open(`/sessions/${started.sessionId}`);
     await expect(page.locator('[data-chat-item]').first()).toBeVisible();

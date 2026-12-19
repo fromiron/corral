@@ -141,6 +141,7 @@ function projection(
 type RunState = {
   runId: string;
   projection: RunProjection | null;
+  initialLoadSeq?: number | null | undefined;
   snapshot: ReturnType<typeof runSnapshot> | null;
   streamError: string | null;
   missingRunId: string | null;
@@ -1045,6 +1046,27 @@ describe('while the run’s record is read', () => {
     runId: 'run_other',
     projection: projection({ exec_other: 'active' }, 'run_other'),
   };
+
+  it('keeps the draft without a delivery warning or a send to a partially loaded run', async () => {
+    const f = await mount({ runState: { projection: projection({}), initialLoadSeq: null } });
+    expect(f.container.textContent).not.toContain(messages.Composer.targetNone);
+    await f.type('Keep this draft');
+    await f.press();
+    await act(async () =>
+      f.store.setState({ projection: projection({ exec_earlier: 'active' }), initialLoadSeq: 42 }),
+    );
+    expect(f.container.textContent).not.toContain(messages.Composer.targetNone);
+    await f.press();
+    await act(async () =>
+      f.store.setState({ projection: projection(), initialLoadSeq: undefined }),
+    );
+    expect(f.sendCommand).not.toHaveBeenCalled();
+    expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
+    expect(f.box().value).toBe('Keep this draft');
+    await f.press();
+    expect(f.sendCommand).toHaveBeenCalledTimes(1);
+    expect(steerPayload(f.sendCommand)).toMatchObject({ targetExecutionId: 'exec_writer' });
+  });
 
   it('shows no request settings: what a send is is not known yet', async () => {
     const f = await mount({ runState: another });

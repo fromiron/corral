@@ -548,7 +548,7 @@ function SessionComposer({
     const how = forKey(pick);
     const explicitQueue = pick === 'queue' || next;
     if (joinTargetChanged && (!confirmNewRequest || !explicitQueue)) return;
-    if (how.unavailable) return setNotice(tc('targetNone'));
+    if (how.unavailable) return loading ? undefined : setNotice(tc('targetNone'));
     const typedGoal =
       services.mode === 'server'
         ? parseGoalCommand(body, [...references, ...attachments, ...images])
@@ -876,7 +876,7 @@ function SessionComposer({
   const runNumber = (runId: string) => runs.findIndex((run) => run.runId === runId) + 1;
   const destination =
     heldJoin ?? (intent === 'steer' ? tc('activeMessage') : tc(`destination.${intent}`));
-  const sendMeaning = selectionUnavailable ? tc('targetNone') : destination;
+  const sendMeaning = selectionUnavailable && !loading ? tc('targetNone') : destination;
   const attachBusy = busy || draft.attachmentsBusy || draft.imagesBusy;
   // Text attachments ride every send; images only a new request.
   const textAttachable = attachments.length < TEXT_ATTACHMENT_MAX_COUNT;
