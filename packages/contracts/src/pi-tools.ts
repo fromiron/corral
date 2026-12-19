@@ -132,5 +132,5 @@ export function deferredPiTools(start: PiExecution & { tools: readonly string[] 
   const primary = ['run_command', 'read_file', 'read', 'list_files'].find((name) =>
     start.tools.includes(name),
   );
-  return start.tools.filter((name) => name !== primary).sort();
+  return start.tools.filter((name) => name !== primary && name !== 'update_plan').sort();
 }

@@ -15,10 +15,11 @@ const terminal = (p: RunProjection) => ['succeeded', 'failed', 'cancelled'].incl
 async function start(
   transport: ReturnType<typeof liveRuntime>['transport'],
   permissionMode?: PermissionMode,
+  main = agentConfig({ allowedCollaborationTools: ['update_plan'] }),
 ) {
   const { runId, receipt } = await transport.startRun({
     ...runRequest({
-      main: agentConfig({ allowedCollaborationTools: ['update_plan'] }),
+      main,
       mode: 'live',
       input: { brief: '하이', criteria: ['Respond.'] },
     }),
@@ -37,19 +38,43 @@ it('answers a short message with one request and no submission tools', async () 
       return fauxAssistantMessage('안녕하세요!');
     },
   ]);
-  const runId = await start(transport);
+  const runId = await start(transport, undefined, agentConfig());
   const final = await waitForProjection(transport, runId, terminal);
   expect(final.status).toBe('succeeded');
   expect(credentialCalls).toHaveLength(1);
   const [versionId] = final.output?.artifactVersionIds ?? [];
   expect(await transport.getArtifactText(runId, versionId!)).toBe('안녕하세요!');
   expect(final.artifacts[versionId!]?.modelCallId).toBe(Object.keys(final.modelCalls)[0]);
-  const offered = (contexts[0]?.tools ?? []).map((tool) => tool.name);
+  const offered = getCurrentTools(contexts[0]!.messages).map((tool) => tool.name);
+  expect(offered).toContain('update_plan');
+  expect(offered).toContain('load_tools');
   expect(offered).not.toContain('write_artifact');
   expect(offered).not.toContain('submit_result');
   const system = JSON.stringify(contexts[0]?.messages.filter((m) => m.role === 'system'));
   expect(system).not.toContain('call write_artifact');
   expect(system).toContain('Reply to the person directly');
+});
+
+it('binds plan reports to the current run without making the model copy host identifiers', async () => {
+  const plan = (status: string) =>
+    fauxAssistantMessage([fauxToolCall('update_plan', { items: [{ title: 'Fix', status }] })], {
+      stopReason: 'toolUse',
+    });
+  const { transport } = liveRuntime([
+    plan('in_progress'),
+    plan('completed'),
+    fauxAssistantMessage('Finished.'),
+  ]);
+  const runId = await start(transport);
+  const result = await waitForProjection(transport, runId, terminal);
+  const progress = Object.values(result.workPlans ?? {});
+  expect(result.status).toBe('succeeded');
+  expect(progress).toMatchObject([
+    { revision: 2, criteriaVersionId: result.currentCriteriaVersionId },
+  ]);
+  expect(JSON.parse((await transport.getArtifactText(runId, progress[0]!.bodyRef))!)).toMatchObject(
+    { items: [{ title: 'Fix', status: 'completed' }] },
+  );
 });
 
 it('after a tool call, the following plain reply is the result', async () => {
@@ -103,8 +128,8 @@ it('selects allowed tools per execution without losing the final reply or exposi
   };
   const first = await run('select_first');
   const second = await run('select_second');
-  const initial = ['load_tools'];
-  const loaded = ['load_tools', 'report_claims'];
+  const initial = ['update_plan', 'load_tools'];
+  const loaded = [...initial, 'report_claims'];
   expect(views).toEqual([initial, initial, loaded, loaded, loaded, initial]);
   expect(first.status).toBe('succeeded');
   expect(first.claimReportOffered).toBe(true);

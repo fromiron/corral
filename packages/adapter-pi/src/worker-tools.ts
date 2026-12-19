@@ -7,6 +7,7 @@ import {
   HashlineEditInput,
   Identifier,
   type ParentQuestionMessage,
+  PlanReport,
   PreviewActionArgs,
   PreviewAppArgs,
   PreviewFileArgs,
@@ -15,7 +16,6 @@ import {
   ResourcePath,
   RunCommandArgs,
   UserInputRequest,
-  WorkPlanUpdate,
 } from '@corral/contracts';
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 import { Type } from 'typebox';
@@ -73,7 +73,7 @@ export const TOOL_TEXT: Record<WorkerTool, string> = {
   edit_hashline:
     'Apply version-1 Hashline operations to a file read by this execution, using its exact tag. PUT N.=M: followed by lines prefixed with + replaces inclusive lines; PUT <N: or PUT >N: inserts before or after a line; PUT >$: appends. CUT N.=M removes inclusive lines. REM deletes the file; MV "relative/path" renames it. REM and MV must be the only operation and need a complete read. Coordinates refer to the original read. Create new files with write_file first. Corral validates the tag, observed lines and destination before changing files. Stale or unseen content is refused; read again instead of guessing a tag. Call read_hashline again after each successful edit before making another edit; a returned tag alone is not read evidence.',
   update_plan:
-    'Record a checklist for your execution. Each item has only id, title and status. Use the returned revision for the next update and the current criteriaVersionId. At most one item is in progress. Mark an item completed when its step is done. A completed plan does not submit or finish the task.',
+    'Show your progress as a short checklist in the person’s language. Send the whole list each time with at most one in_progress item. Mark each step completed when done. A completed plan does not submit or finish the task.',
   report_claims:
     'Optionally record short claims before your final reply. Cite command operation IDs, check verification IDs or changed repository-relative paths. A report does not finish the task.',
   ask_user:
@@ -182,7 +182,7 @@ export function parametersOf(
         { additionalProperties: false },
       );
     case 'update_plan':
-      return Type.Unsafe(z.toJSONSchema(WorkPlanUpdate, { target: 'draft-07', io: 'input' }));
+      return Type.Unsafe(z.toJSONSchema(PlanReport, { target: 'draft-07', io: 'input' }));
     case 'report_claims':
       return Type.Unsafe(z.toJSONSchema(ReportClaimsArgs, { target: 'draft-07', io: 'input' }));
     case 'ask_user':
@@ -454,11 +454,10 @@ export function promptSections(start: PromptStart): PromptSection[] {
     );
   const assignment: string[] = [];
   const output: string[] = [];
-  if (!start.meeting && start.tools.includes('update_plan') && !deferred.length)
+  if (!start.meeting && start.tools.includes('update_plan'))
     operating.push(
       'When the work has several distinct implementation, investigation, or verification steps, call update_plan before the first substantial step and again when the current step changes. Do not create a plan for a greeting or a short single-step question.',
-      'Use the current criteriaVersionId from the Corral assignment metadata or current state.',
-      'Use execution scope for your own work plan.',
+      'Keep the checklist short and in the person’s language. Send the full list of titles and statuses each time.',
     );
   if (start.assignment.kind === 'delegated') {
     assignment.push('Another agent delegated a task to you; it is given as "task" below.');
@@ -525,11 +524,6 @@ export function promptSections(start: PromptStart): PromptSection[] {
           assignment: assignment.length
             ? assignment
             : ['Follow the supplied brief and current criteria.'],
-          ...(start.playbook
-            ? {
-                playbook: ['Apply these instructions to the current request only.', start.playbook],
-              }
-            : {}),
           output_contract: output,
         };
   const parts = Object.entries(sections).map(([name, lines]) => ({

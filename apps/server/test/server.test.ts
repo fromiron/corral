@@ -179,7 +179,7 @@ describe('local security boundary', () => {
   it('reuses bootstrap links without rotating an existing browser session or CSRF token', async () => {
     const server = await start();
     expect(server.bootstrapUrl).toBe(`${server.url}/#bootstrap=${TOKEN}`);
-    const anonymous = await fetch(`${server.url}/api/v1/projects/default/playbooks`);
+    const anonymous = await fetch(`${server.url}/api/v1/projects`);
     expect(anonymous.status).toBe(401);
     expect((await anonymous.json()).error.code).toBe('SESSION_INVALID');
 
@@ -188,7 +188,7 @@ describe('local security boundary', () => {
     expect(cookie).toMatch(/HttpOnly/i);
     expect(cookie).toMatch(/SameSite=Strict/i);
     expect(cookie).toMatch(/Path=\//);
-    expect((await call(`${server.url}/api/v1/projects/default/playbooks`)).status).toBe(200);
+    expect((await call(`${server.url}/api/v1/projects`)).status).toBe(200);
 
     const reused = await fetch(`${server.url}/api/v1/session`, {
       method: 'POST',
@@ -208,9 +208,7 @@ describe('local security boundary', () => {
     expect(otherBrowser.login.headers.get('x-corral-csrf')).not.toBe(
       login.headers.get('x-corral-csrf'),
     );
-    expect(
-      (await otherBrowser.call(`${server.url}/api/v1/projects/default/playbooks`)).status,
-    ).toBe(200);
+    expect((await otherBrowser.call(`${server.url}/api/v1/projects`)).status).toBe(200);
     expect(
       (
         await call(`${server.url}/api/v1/run-modes`, {
@@ -362,11 +360,9 @@ describe('local security boundary', () => {
     };
     const body = { title: 'Input', mimeType: 'text/plain', text: 'Registered once.' };
     for (const prefix of ['/%61pi/v1', '/%61%70%69/%76%31', `${server.url}/api/v1`]) {
-      expect(await rawStatus(server.url, `${prefix}/projects/default/playbooks`, {})).toBe(401);
-      expect(await rawStatus(server.url, `${prefix}/projects/default/playbooks`, {}, 'HEAD')).toBe(
-        401,
-      );
-      expect(await rawStatus(server.url, `${prefix}/projects/default/playbooks`, signed)).toBe(200);
+      expect(await rawStatus(server.url, `${prefix}/projects`, {})).toBe(401);
+      expect(await rawStatus(server.url, `${prefix}/projects`, {}, 'HEAD')).toBe(401);
+      expect(await rawStatus(server.url, `${prefix}/projects`, signed)).toBe(200);
       expect(await rawStatus(server.url, `${prefix}/health`, {})).toBe(200);
       expect(await rawStatus(server.url, `${prefix}/health?api_key=private-sentinel`, {})).toBe(
         400,
@@ -401,7 +397,7 @@ describe('local security boundary', () => {
       const session = '/sessions/' + id;
       const indexes = [
         '/projects',
-        '/projects/default/playbooks',
+        '/projects',
         '/sessions?projectId=default',
         session,
         '/projects/default/inbox',
@@ -516,7 +512,7 @@ describe('local security boundary', () => {
 
   it('sends no CORS headers and a strict CSP on every response', async () => {
     const server = await start();
-    const preflight = await fetch(`${server.url}/api/v1/projects/default/playbooks`, {
+    const preflight = await fetch(`${server.url}/api/v1/projects`, {
       method: 'OPTIONS',
       headers: { origin: 'https://evil.example', 'access-control-request-method': 'POST' },
     });
@@ -545,7 +541,7 @@ describe('local security boundary', () => {
       '<!doctype html><html><head><title>Studio</title></head></html>',
     );
     const server = await start({ staticDir });
-    const page = await fetch(`${server.url}/library/playbooks`);
+    const page = await fetch(`${server.url}/library/skills`);
     expect(page.status).toBe(200);
     const html = await page.text();
     expect(html).toContain('<title>Studio</title>');
@@ -2059,7 +2055,7 @@ it('opens an isolated profile without reading or changing an existing personal d
   expect(existsSync(join(root, '.corral-state', 'corral.db'))).toBe(true);
 });
 
-it('prepares a single-model request without starting it and pins a playbook only for that request', async () => {
+it('prepares without starting and applies an explicit plan to just the current request', async () => {
   const received: AgentStartInput[] = [];
   const adapter = new ScriptedAgentAdapter({ turns: 1 });
   const server = await start({
@@ -2097,18 +2093,7 @@ it('prepares a single-model request without starting it and pins a playbook only
   expect(ready.status).toBe(200);
   expect(await ready.json()).toEqual({ ready: true, problems: [] });
   expect(await (await api('/runs')).json()).toEqual([]);
-  const list = await (await api('/projects/default/playbooks')).json();
-  expect(list.map((item: { id: string }) => item.id)).toEqual([
-    'fix-bug',
-    'review-changes',
-    'investigate',
-  ]);
-  const { scope, id, hash } = list[0];
-  const input = { ...base, playbook: { kind: 'saved', ref: { scope, id, hash } } };
-  const stale = { ...input, playbook: { kind: 'saved', ref: { scope, id, hash: '0'.repeat(64) } } };
-  expect((await (await api('/runs/prepare', stale)).json()).ready).toBe(false);
-  expect((await api('/runs', stale)).ok).toBe(false);
-  expect(await (await api('/runs')).json()).toEqual([]);
+  const input = { ...base, brief: '/plan ' + base.brief };
   const response = await api('/runs', input);
   expect(response.status).toBe(201);
   const result = await response.json();
@@ -2122,26 +2107,20 @@ it('prepares a single-model request without starting it and pins a playbook only
   expect(record).toMatchObject({
     requestId: result.requestId,
     round: 1,
-    playbook: list[0],
     main: { modelProfile: 'custom-one' },
   });
   expect(record).not.toHaveProperty('definition');
   await expect.poll(() => received.length).toBe(1);
   expect(received[0]?.inputs).toContainEqual(
-    expect.objectContaining({
-      name: 'playbook',
-      kind: 'run_input',
-      text: expect.stringContaining(list[0].content.instructions),
-    }),
+    expect.objectContaining({ name: 'brief', text: input.brief }),
   );
+  expect(received[0]?.agent.prompt).toMatch(/propose a plan/i);
   await expect.poll(async () => (await (await api('/runs')).json())[0]?.status).toBe('succeeded');
   const next = await (await api('/runs', { ...base, commandId: 'question', brief: 'Why?' })).json();
   expect(next.runId).toBeTruthy();
   const followUp = await (await api('/runs/' + next.runId + '/record')).json();
-  expect(followUp.playbook).toBeUndefined();
+  expect(followUp.main.prompt).not.toMatch(/propose a plan/i);
   await expect.poll(() => received.length).toBe(2);
-  expect(received[1]?.inputs.some((value) => value.name === 'playbook')).toBe(false);
-  expect(await (await api('/projects/default/playbooks')).json()).toEqual(list);
 });
 
 it('blocks unavailable skills and unsupported external capabilities before launch', async () => {
@@ -2149,7 +2128,6 @@ it('blocks unavailable skills and unsupported external capabilities before launc
   const { call } = await browser(server);
   const transport = new HttpSseTransport({ baseUrl: server.url, fetch: call });
   const sessionId = await newSession(server, call);
-  const [builtin] = await transport.listPlaybooks('default', sessionId);
   const skill = { resourceHash: 'a'.repeat(64), entry: 'skills/unavailable/SKILL.md' };
   const base = {
     ...task,
@@ -2158,23 +2136,18 @@ it('blocks unavailable skills and unsupported external capabilities before launc
     mode: 'mock' as const,
     commandId: 'skill_missing',
   };
-  const playbook = { kind: 'draft' as const, content: { ...builtin!.content, skills: [skill] } };
-  for (const request of [
-    { ...base, playbook },
-    { ...base, invokedSkill: skill },
-  ]) {
-    expect(await transport.prepareRun(request)).toMatchObject({
-      ready: false,
-      problems: [{ field: 'skills' }],
-    });
-    expect((await transport.startRun(request)).runId).toBeNull();
-  }
+  const request = { ...base, invokedSkill: skill };
+  expect(await transport.prepareRun(request)).toMatchObject({
+    ready: false,
+    problems: [{ field: 'skills' }],
+  });
+  expect((await transport.startRun(request)).runId).toBeNull();
   expect(
     await transport.prepareRun({
       ...base,
       mode: 'live',
       choice: { modelProfile: 'placeholder', externalAgent: { agentId: 'unavailable' } },
-      playbook,
+      invokedSkill: skill,
     }),
   ).toMatchObject({ ready: false, problems: [{ field: 'skills' }] });
   expect(await transport.listRuns()).toEqual([]);
@@ -2204,4 +2177,14 @@ it('rejects missing image profiles and incompatible editing settings before call
   });
   expect((await transport.startRun(incompatible)).runId).toBeNull();
   expect(await transport.listRuns()).toEqual([]);
+});
+
+it('offers no workflow catalogue or session pin in a new conversation', async () => {
+  const server = await start();
+  const { call } = await browser(server);
+  const sessionId = await newSession(server, call);
+  const response = await call(server.url + '/api/v1/sessions/' + sessionId);
+  expect(response.status).toBe(200);
+  expect(await response.json()).not.toHaveProperty('playbook');
+  expect((await call(server.url + '/api/v1/projects/default/playbooks')).status).toBe(404);
 });

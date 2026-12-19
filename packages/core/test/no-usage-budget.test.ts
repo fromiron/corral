@@ -1,13 +1,12 @@
 import {
-  BUILTIN_PLAYBOOKS,
   ImageGenerationProfile,
   LimitReached,
   PatchPayload,
-  PlaybookContent,
   RunEvent,
   RunLimits,
   StartRunRequest,
   TaskBrief,
+  WorkOptions,
 } from '@corral/contracts';
 import { FakeClock, runRequest, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { describe, expect, it } from 'vitest';
@@ -129,11 +128,11 @@ describe('the schemas carry no usage budget', () => {
       );
   });
 
-  it('a playbook accepts an explicit revision count and refuses usage caps', () => {
-    const content = { ...BUILTIN_PLAYBOOKS[0]!, maxContinuations: 2 };
-    expect(PlaybookContent.safeParse(content).success).toBe(true);
+  it('a request accepts an explicit revision count and refuses usage caps', () => {
+    const content = { ...runRequest().options, maxContinuations: 2 };
+    expect(WorkOptions.safeParse(content).success).toBe(true);
     for (const key of ['maxWallMs', 'maxModelCalls', 'maxOutputTokens']) {
-      expect(PlaybookContent.safeParse({ ...content, [key]: 10 }).success).toBe(false);
+      expect(WorkOptions.safeParse({ ...content, [key]: 10 }).success).toBe(false);
     }
   });
 

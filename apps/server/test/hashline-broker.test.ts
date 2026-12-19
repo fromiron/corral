@@ -29,7 +29,7 @@ async function setup(io?: ConstructorParameters<typeof WorkspaceService>[0]['io'
   const db = openDatabase(':memory:');
   cleanups.push(() => db.close());
   db.prepare(
-    "INSERT INTO work_sessions (id, project_id, playbook_json, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_1', 'default', NULL, 't', '', 0, 1, 'x', 'x', NULL, '[]')",
+    "INSERT INTO work_sessions (id, project_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_1', 'default', 't', '', 0, 1, 'x', 'x', NULL, '[]')",
   ).run();
   db.prepare(
     `INSERT INTO runs (id, request_id, spec_hash, snapshot_json, status, last_seq,

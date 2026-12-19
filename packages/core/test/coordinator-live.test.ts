@@ -294,6 +294,7 @@ describe('model profiles per run mode', () => {
           }),
         },
         agents: new ScriptedAgentAdapter({
+          collaborate: true,
           turns: 1,
           script: async (input) => {
             seen.push(input);
@@ -557,6 +558,37 @@ describe('external agent driver host', () => {
       },
     };
   }
+  it('records native plan changes once, only during their active prompt, without tool calls or public text', async () => {
+    const s = await external();
+    const { modelCallId } = await s.host.prepareModelRequest();
+    const plan = (id: string, status: 'in_progress' | 'completed') =>
+      s.host.reportExternalPlan?.(id, [{ title: 'Private plan step', status }]);
+    await plan(modelCallId, 'in_progress');
+    expect(s.projection().workPlans).toBeUndefined();
+    await s.host.modelRequestDispatched!(modelCallId);
+    await plan('other', 'in_progress');
+    await plan(modelCallId, 'in_progress');
+    await plan(modelCallId, 'in_progress');
+    await plan(modelCallId, 'completed');
+    const timeline = () => s.events().filter((event) => event.type === 'work_plan.updated');
+    expect(timeline().map((event) => event.payload.revision)).toEqual([1, 2]);
+    expect(s.store.getArtifactText(s.runId, timeline()[0]!.payload.bodyRef)).toContain(
+      'in_progress',
+    );
+    expect(JSON.stringify(s.events())).not.toContain('Private plan step');
+    expect(Object.keys(s.projection().toolCalls)).toEqual([]);
+    s.settle({ outcome: 'cancelled' });
+    await s.ended();
+    await plan(modelCallId, 'in_progress');
+    expect(timeline()).toHaveLength(2);
+    expect(s.coordinator.getArtifactText(s.runId, timeline()[0]!.payload.bodyRef)).toContain(
+      'in_progress',
+    );
+    expect(s.coordinator.getArtifactText(s.runId, timeline()[1]!.payload.bodyRef)).toContain(
+      'completed',
+    );
+  });
+
   const answered = (events: RunEvent[]) =>
     events.flatMap((event) =>
       event.type === 'external.permission_answered' ? [event.payload] : [],

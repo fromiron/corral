@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WorkRequest } from '@corral/contracts';
 import {
-  builtinPlaybooks,
   Coordinator,
   emptyProjection,
   InProcessTransport,
@@ -349,7 +348,7 @@ describe('read-only history', () => {
 });
 
 describe('projects in SQLite', () => {
-  it('persists a request with its project and a private Playbook snapshot across rounds', async () => {
+  it('persists a request with its project and verification choices across rounds', async () => {
     const file = tempFile();
     const db = openDatabase(file);
     const repo = repository(db);
@@ -360,18 +359,13 @@ describe('projects in SQLite', () => {
     const session = await repo.createSession({ projectId, title: 'Revisit' });
     if (!session.ok) throw new Error(session.message);
     const { sessionId } = session.session;
-    const [playbook] = builtinPlaybooks();
-    if (!playbook) throw new Error('No builtin Playbook');
-    const { scope, id, hash } = playbook;
-    const ref = { scope, id, hash };
     const { commandId, options, input } = runRequest();
     const request = WorkRequest.parse({
       requestId: 'request_one',
       sessionId,
       commandId,
       input,
-      options: { ...options, playbook: { kind: 'saved', ref } },
-      playbook,
+      options: { ...options, checkIds: ['login'] },
       revision: 1,
       round: 1,
       runIds: ['run_a'],
@@ -388,7 +382,7 @@ describe('projects in SQLite', () => {
         runId,
         sessionId,
         projection: emptyProjection(runId),
-        snapshot: runSnapshot({ requestId, round, playbook }),
+        snapshot: runSnapshot({ requestId, round }),
       });
     };
     store.transaction(() => insert(request));
@@ -412,13 +406,12 @@ describe('projects in SQLite', () => {
     db.close();
     const reopened = new SqliteRunStore(openDatabase(file));
     expect(reopened.listWorkRequests()).toEqual([next]);
-    expect(reopened.getRun('run_a')?.snapshot.playbook).toEqual(playbook);
+    expect(reopened.getWorkRequest(request.requestId)?.options.checkIds).toEqual(['login']);
     const summaries = reopened.listRuns();
     expect(
-      summaries.map(({ projectId, sessionId, playbook, round, requestId, runId }) => ({
+      summaries.map(({ projectId, sessionId, round, requestId, runId }) => ({
         projectId,
         sessionId,
-        playbook,
         round,
         requestId,
         runId,
@@ -427,7 +420,6 @@ describe('projects in SQLite', () => {
       {
         projectId,
         sessionId,
-        playbook: ref,
         requestId: request.requestId,
         round: 2,
         runId: 'run_b',
@@ -435,7 +427,6 @@ describe('projects in SQLite', () => {
       {
         projectId,
         sessionId,
-        playbook: ref,
         requestId: request.requestId,
         round: 1,
         runId: 'run_a',

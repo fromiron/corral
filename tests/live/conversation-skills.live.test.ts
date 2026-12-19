@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   type AgentHarnessPreview,
-  BUILTIN_PLAYBOOKS,
   canonicalJson,
   type HarnessResourceView,
   type ModelAttemptPage,
@@ -88,7 +87,7 @@ function observeListings(live: LiveModels) {
   return byPayload;
 }
 
-it.skipIf(process.env.CORRAL_PLAYBOOK_SKILLS_LIVE !== '1')(
+it.skipIf(process.env.CORRAL_CONVERSATION_SKILLS_LIVE !== '1')(
   'the request with selected skills also receives its usable library',
   async () => {
     const profileId = process.env.CORRAL_WORKER_PROFILE ?? 'deepseek-hive';
@@ -111,12 +110,6 @@ it.skipIf(process.env.CORRAL_PLAYBOOK_SKILLS_LIVE !== '1')(
           'Sort entries alphabetically.',
         );
         expect(selected.resourceHash).not.toBe(other.resourceHash);
-        const base = {
-          ...BUILTIN_PLAYBOOKS[0]!,
-          id: 'invitation',
-          name: 'Invitation',
-          instructions: 'Address local cyclists directly.',
-        };
         const alternative = await json<AgentHarnessPreview>(
           await api('/harness/preview', {
             projectId: 'default',
@@ -144,14 +137,11 @@ it.skipIf(process.env.CORRAL_PLAYBOOK_SKILLS_LIVE !== '1')(
           const start = performance.now();
           const started = await transport.startRun({
             schemaVersion: '0.1',
-            commandId: `playbook_skills_${randomUUID()}`,
+            commandId: `conversation_skills_${randomUUID()}`,
             mode: 'live',
             choice: { modelProfile: profileId },
             brief: 'Write a one-sentence invitation to a neighborhood bicycle picnic.',
-            playbook: {
-              kind: 'draft',
-              content: { ...base, skills: variant === 'selected' ? [selected] : [] },
-            },
+            ...(variant === 'selected' ? { invokedSkill: selected } : {}),
           });
           if (!started.runId)
             throw new Error(`Run ${variant} refused: ${started.receipt.error?.code ?? 'unknown'}`);
@@ -164,7 +154,6 @@ it.skipIf(process.env.CORRAL_PLAYBOOK_SKILLS_LIVE !== '1')(
           // Which skills the agent chose to read is its own call; the names are kept as a fact.
           const readNames = new Set<string>();
           const payloads: string[] = [];
-          let playbookSections = 0;
           const stop = transport.subscribe(runId, 0, {
             onEvent(event) {
               if (event.type === 'skill.read') {
@@ -172,11 +161,6 @@ it.skipIf(process.env.CORRAL_PLAYBOOK_SKILLS_LIVE !== '1')(
                 readNames.add(skillName);
                 reads.add(bodyHash);
               }
-              if (
-                event.type === 'model.request_recorded' &&
-                event.payload.sections.some((s) => s.name === 'corral_playbook')
-              )
-                playbookSections++;
               if (event.type !== 'model.payload_recorded') return;
               payloads.push(event.payload.payloadHash);
               for (const skill of event.payload.skills ?? []) bodies.add(skill.bodyHash);
@@ -226,19 +210,17 @@ it.skipIf(process.env.CORRAL_PLAYBOOK_SKILLS_LIVE !== '1')(
               contextListing: first?.context ?? null,
               payloadListing: first?.wire ?? null,
               payloadRecords: payloads.length,
-              playbookSections,
               read: reads.size > 0,
               readNames: [...readNames].sort(),
               bodySent: bodies.size > 0,
             };
             results.push(report);
-            writeLiveResults(process.env.CORRAL_PLAYBOOK_SKILLS_OUT, results);
+            writeLiveResults(process.env.CORRAL_CONVERSATION_SKILLS_OUT, results);
             console.log(JSON.stringify(report));
             expect(report.status).toBe('succeeded');
             expect(report.submitters).toEqual(['main']);
             expect(attempts.nextCursor).toBeNull();
             expect(report.requests).toBeGreaterThan(0);
-            expect(report.playbookSections).toBeGreaterThan(0);
             const offered = variant === 'selected';
             for (const listing of [report.contextListing, report.payloadListing]) {
               expect(listing?.selected).toBe(offered);

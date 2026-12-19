@@ -858,14 +858,12 @@ describe('single-model sessions', () => {
       body: JSON.stringify({ schemaVersion: '0.1', mode: 'live', ...body }),
     });
 
-  it('runs the built-in bug fix twice and answers a follow-up on one profile with no routing or delegation', async () => {
+  it('finds and fixes a bug and answers a follow-up on one profile with no routing or delegation', async () => {
     const fake = makeFake();
     const context = await start(fake, [FAKE_PROFILES[0]!]);
     await signIn(context.json);
     const sessionId = await newSession(context);
     const transport = new HttpSseTransport({ baseUrl: context.server.url, fetch: context.call });
-    const library = await transport.listPlaybooks('default');
-    const { scope, id, hash } = library.find((entry) => entry.id === 'fix-bug')!;
     let throughRunId: string | undefined;
     for (const [index, brief] of [
       'Find a bug.',
@@ -878,7 +876,6 @@ describe('single-model sessions', () => {
         commandId: 'cmd_chat_' + index,
         brief,
         choice: { modelProfile: 'model-a' },
-        ...(index < 2 ? { playbook: { kind: 'saved', ref: { scope, id, hash } } } : {}),
         ...(throughRunId ? { conversation: { throughRunId } } : {}),
       };
       const started = await requestRun(context, body);
@@ -893,7 +890,7 @@ describe('single-model sessions', () => {
       expect(Object.keys(done.executions)).toHaveLength(1);
       expect(Object.keys(done.modelCalls)).toHaveLength(1);
       const saved = context.server.coordinator.getRunSnapshot(runId);
-      expect(saved?.playbook?.id).toBe(index < 2 ? 'fix-bug' : undefined);
+      expect(saved?.input.brief).toBe(brief);
       expect(saved?.main.modelProfile).toBe('model-a');
       const again = await requestRun(context, body);
       expect(again.status).toBe(200);
@@ -903,7 +900,6 @@ describe('single-model sessions', () => {
     expect((await transport.listRuns()).filter((run) => run.sessionId === sessionId)).toHaveLength(
       3,
     );
-    expect(await transport.listPlaybooks('default')).toEqual(library);
     expect(fake.seen.hostRequests).toHaveLength(0);
   });
 

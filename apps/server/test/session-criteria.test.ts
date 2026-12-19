@@ -2,8 +2,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HttpSseTransport, RestCorralRepository } from '@corral/client';
-import type { MeetingHandoffReceipt, MeetingView, PlaybookSelection } from '@corral/contracts';
-import { builtinPlaybooks, waitForProjection } from '@corral/core';
+import type { MeetingHandoffReceipt, MeetingView } from '@corral/contracts';
+import { waitForProjection } from '@corral/core';
 import { Gate, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { type CorralServer, startCorralServer } from '../src/index.ts';
@@ -86,17 +86,16 @@ async function setup() {
   };
   const repository = new RestCorralRepository({ baseUrl: server.url, fetch: call });
   const transport = new HttpSseTransport({ baseUrl: server.url, fetch: call });
-  const session = async (criteria?: string[], playbook?: PlaybookSelection) => {
+  const session = async (criteria?: string[]) => {
     const created = await repository.createSession({
       projectId: 'default',
       title: 'Criteria',
       ...(criteria ? { criteria } : {}),
-      ...(playbook ? { playbook } : {}),
     });
     if (!created.ok) throw new Error(created.message);
     return created.session;
   };
-  const ask = (sessionId: string, commandId: string, playbook?: PlaybookSelection) =>
+  const ask = (sessionId: string, commandId: string, userApproval = false) =>
     transport.startRun({
       schemaVersion: '0.1',
       commandId,
@@ -104,7 +103,7 @@ async function setup() {
       brief: 'Write the report.',
       choice: { modelProfile: 'model-a' },
       mode: 'mock',
-      ...(playbook ? { playbook } : {}),
+      ...(userApproval ? { userApproval } : {}),
     });
   const settled = (runId: string | null) =>
     waitForProjection(transport, runId ?? '', (p) => p.status === 'succeeded');
@@ -206,28 +205,17 @@ it('stores criteria with the session, under its revision, and refuses malformed 
   expect(await s.repository.getSession(meetingId)).toMatchObject({ revision: 1, criteria: [] });
 });
 
-it.each(['ordinary', 'builtin', 'draft'] as const)(
-  'uses session criteria for %s requests',
-  async (mode) => {
-    const s = await setup();
-    const { content, ...ref } = builtinPlaybooks()[0]!;
-    const playbook: PlaybookSelection | undefined =
-      mode === 'ordinary'
-        ? undefined
-        : mode === 'builtin'
-          ? { kind: 'saved', ref }
-          : { kind: 'draft', content };
-    const criteria = ['Names its sources', 'Fits on one page'];
-    const session = await s.session(criteria, mode === 'builtin' ? playbook : undefined);
-    const started = await s.ask(session.sessionId, 'cmd_with_criteria', playbook);
-    expect(started.receipt.status).toBe('applied');
-    await s.settled(started.runId);
-    expect(await s.criteriaOf(started.runId)).toEqual(criteria);
-    const request = await s.transport.getWorkRequest(started.requestId!);
-    expect(request?.input.criteria).toEqual(criteria);
-    expect(request?.playbook?.content).toEqual(playbook ? content : undefined);
-  },
-);
+it('uses the session criteria for ordinary requests', async () => {
+  const s = await setup();
+  const criteria = ['Names its sources', 'Fits on one page'];
+  const session = await s.session(criteria);
+  const started = await s.ask(session.sessionId, 'cmd_with_criteria');
+  expect(started.receipt.status).toBe('applied');
+  await s.settled(started.runId);
+  expect(await s.criteriaOf(started.runId)).toEqual(criteria);
+  const request = await s.transport.getWorkRequest(started.requestId!);
+  expect(request?.input.criteria).toEqual(criteria);
+});
 
 it('uses the default request criterion when the session has none', async () => {
   const s = await setup();
@@ -239,7 +227,6 @@ it('uses the default request criterion when the session has none', async () => {
     brief: 'Write the report.',
     criteria: ['Do what the request asks.'],
   });
-  expect(record?.playbook).toBeUndefined();
 });
 
 it('changing the criteria leaves started runs alone and applies to the next request', async () => {
@@ -305,15 +292,10 @@ it('a request never carries criteria itself', async () => {
   expect(await s.transport.listRuns()).toHaveLength(0);
 });
 
-it('keeps adopted criteria independent of completion instructions in a draft', async () => {
+it('keeps adopted criteria independent of result approval', async () => {
   const s = await setup();
   const session = await s.session(['Session line']);
-  const content = {
-    ...builtinPlaybooks()[0]!.content,
-    instructions: 'Use another criterion.',
-    userApproval: true,
-  };
-  const started = await s.ask(session.sessionId, 'cmd_with_approval', { kind: 'draft', content });
+  const started = await s.ask(session.sessionId, 'cmd_with_approval', true);
   expect(started.receipt.status).toBe('applied');
   await s.settled(started.runId);
   expect(await s.criteriaOf(started.runId)).toEqual(['Session line']);

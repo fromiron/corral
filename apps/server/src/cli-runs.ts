@@ -23,7 +23,7 @@ export function startCliRun(
   sessions: SqliteCorralRepository,
   clock: Clock,
   db: Db,
-  admission: Pick<WorkStarterDeps, 'precheck' | 'resolvePlaybook'>,
+  admission: Pick<WorkStarterDeps, 'precheck'>,
 ) {
   const sessionId = 'session_cli_' + sha256Hex(input.commandId);
   const start: WorkStarterDeps['startRun'] = (request, _signal, models, options) =>

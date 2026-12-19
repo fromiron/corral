@@ -3,7 +3,6 @@ import { PiEditInput } from './coding.ts';
 import { HarnessBindingRef } from './harness.ts';
 import { Identifier, SchemaVersion } from './ids.ts';
 import { ModelChoice } from './model-choice.ts';
-import { PlaybookSelection } from './playbook.ts';
 
 export const EvalExpectation = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('exact'), text: z.string().max(65536) }),
@@ -76,7 +75,6 @@ export const EvalSuiteDocument = z
         z.strictObject({
           id: label,
           choice: ModelChoice,
-          playbook: PlaybookSelection.optional(),
           harness: HarnessBindingRef.optional(),
           group: EvalSuiteGroup.optional(),
         }),

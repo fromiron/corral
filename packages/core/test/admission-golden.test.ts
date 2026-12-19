@@ -151,7 +151,7 @@ const SCENARIOS: Record<string, () => Promise<RunEvent[]>> = {
   },
 
   async collaboration() {
-    const { transport } = runtime(scripted());
+    const { transport } = runtime(scripted({ collaborate: true }));
     const { runId, events } = await start(transport, investigationRequest());
     await waitForProjection(transport, runId, terminal);
     await drain();
@@ -176,7 +176,7 @@ const SCENARIOS: Record<string, () => Promise<RunEvent[]>> = {
   async 'spawn-limit'() {
     const definition = investigationRequest();
     definition.limits = { ...definition.limits, maxSpawns: 1 };
-    const { transport } = runtime(scripted());
+    const { transport } = runtime(scripted({ collaborate: true }));
     const { runId, events } = await start(transport, definition);
     await waitForProjection(transport, runId, terminal);
     await drain();

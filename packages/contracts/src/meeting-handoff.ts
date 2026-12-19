@@ -1,20 +1,23 @@
 import { z } from 'zod';
-import { HarnessBindingRef, PermissionMode } from './harness.ts';
+import { WorkOptions } from './commands.ts';
+import { PermissionMode } from './harness.ts';
 import { Identifier } from './ids.ts';
 import { MeetingAnswerReference } from './meeting.ts';
 import { ModelChoice } from './model-choice.ts';
 import { PlanExecutionOptions } from './plan-options.ts';
-import { PlaybookSelection } from './playbook.ts';
 import { SESSION_TITLE_MAX } from './session-continuity.ts';
 import { RunStatus } from './states.ts';
 import { WorkPhase } from './work-request.ts';
 
-export const MeetingHandoffExecution = z.strictObject({
-  choice: ModelChoice,
+export const MeetingHandoffExecution = WorkOptions.pick({
+  choice: true,
+  harness: true,
+  reviewer: true,
+  checkIds: true,
+  userApproval: true,
+  maxContinuations: true,
+}).extend({
   advisor: ModelChoice.pick({ modelProfile: true }).optional(),
-  playbook: PlaybookSelection.optional(),
-  harness: HarnessBindingRef.optional(),
-  reviewer: ModelChoice.optional(),
 });
 export type MeetingHandoffExecution = z.infer<typeof MeetingHandoffExecution>;
 

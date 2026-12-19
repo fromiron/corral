@@ -32,7 +32,7 @@ export interface ScriptedAgentOptions {
    * returning null leaves the default behaviour.
    */
   script?: (input: AgentStartInput, host: AgentHost) => Promise<AgentSettlement | null>;
-  /** Use the permitted collaboration tools (spawn/await, ask, reply). Default on. */
+  /** Simulate delegation when enabled. Set false to suppress replies and questions too. */
   collaborate?: boolean;
   simulated?: boolean;
   /**
@@ -160,7 +160,7 @@ export class ScriptedAgentAdapter implements AgentAdapter {
         const delegateTo = input.canDelegate;
         let delegated = false;
         if (
-          collaboration &&
+          this.options.collaborate &&
           delegateTo &&
           tools.includes('spawn_subagents') &&
           (input.round ?? 1) === 1

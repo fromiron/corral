@@ -11,7 +11,6 @@ import type {
   ModelProfileSnapshot,
   NormalizedUsage,
   OutputContract,
-  PlaybookRef,
   PreviewControlObservation,
   ReasoningResolution,
   ReasoningWire,
@@ -250,7 +249,6 @@ export interface RunProjection {
   runId: string;
   requestId: string | null;
   round: number;
-  playbook?: PlaybookRef;
   specHash: string | null;
   mode: 'mock' | 'live' | null;
   status: RunStatus;
@@ -273,6 +271,7 @@ export interface RunProjection {
   previewControlIntervals?: PreviewControlInterval[];
   runtimeCheckpoints?: Record<string, EventPayload<'runtime.checkpoint_created'>>;
   compactions?: Record<string, EventPayload<'context.compaction_changed'>>;
+  planBodyRefs?: string[];
   workPlans?: Record<string, EventPayload<'work_plan.updated'>>;
   /** Bumped by control changes (patches, P6); approvals and patches must name it. */
   controlRevision: number;
@@ -418,7 +417,6 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         ...(event.payload.recoveryOf ? { recoveryOf: event.payload.recoveryOf } : {}),
         requestId: event.payload.requestId,
         round: event.payload.round,
-        ...(event.payload.playbook ? { playbook: event.payload.playbook } : {}),
         specHash: event.payload.specHash,
         mode: event.payload.mode,
         startedFrom: event.payload.startedFrom ?? null,
@@ -923,6 +921,7 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
     case 'work_plan.updated':
       return {
         ...p,
+        planBodyRefs: [...(p.planBodyRefs ?? []), event.payload.bodyRef],
         workPlans: {
           ...p.workPlans,
           [event.payload.executionId]: event.payload,

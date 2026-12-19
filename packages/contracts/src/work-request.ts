@@ -3,7 +3,6 @@ import { WorkOptions } from './commands.ts';
 import { GoalAssessment } from './conversation-goal.ts';
 import { RunInput } from './definition.ts';
 import { Identifier } from './ids.ts';
-import { PlaybookSnapshot } from './playbook.ts';
 
 export const WorkPhase = z.enum([
   'working',
@@ -137,7 +136,6 @@ export const WorkRequest = z
     commandId: Identifier,
     input: RunInput,
     options: WorkOptions,
-    playbook: PlaybookSnapshot.optional(),
     round: z.int().positive(),
     runIds: z.array(Identifier).min(1),
     currentRunId: Identifier,
@@ -190,18 +188,6 @@ export const WorkRequest = z
       path: ['remainingContinuations'],
       message: 'The remaining count cannot exceed the request limit',
     },
-  )
-  .refine(
-    ({ options, playbook }) => {
-      const selection = options.playbook;
-      if (!selection) return !playbook;
-      if (!playbook) return false;
-      if (selection.kind === 'draft')
-        return playbook.scope === 'draft' && selection.content.id === playbook.id;
-      const { scope, id, hash } = selection.ref;
-      return scope === playbook.scope && id === playbook.id && hash === playbook.hash;
-    },
-    { path: ['playbook'], message: 'The playbook must match the accepted selection' },
   );
 export type WorkRequest = z.infer<typeof WorkRequest>;
 

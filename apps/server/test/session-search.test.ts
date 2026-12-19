@@ -10,7 +10,7 @@ it('searches private multilingual entries literally and rebuilds without revivin
       { entryId: 'entry_one', text: '설정 확인 日本語 src/work_plan.ts token_identifier' },
     ];
     db.prepare(
-      "INSERT INTO work_sessions (id,project_id,playbook_json,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES ('session_search','default',NULL,'Metadata title','Objective',0,1,'x','x',NULL,?)",
+      "INSERT INTO work_sessions (id,project_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES ('session_search','default','Metadata title','Objective',0,1,'x','x',NULL,?)",
     ).run(JSON.stringify(entries));
     const search = new SessionSearch(db);
     expect(search.search({ query: '설정', includeTranscript: false }).hits).toHaveLength(0);
@@ -51,7 +51,7 @@ it('searches private multilingual entries literally and rebuilds without revivin
 function transcriptFixture() {
   const db = openDatabase(':memory:');
   db.prepare(
-    "INSERT INTO work_sessions (id,project_id,playbook_json,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES ('session','default',NULL,'Metadata','Objective',0,1,'x','x',NULL,?)",
+    "INSERT INTO work_sessions (id,project_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES ('session','default','Metadata','Objective',0,1,'x','x',NULL,?)",
   ).run(JSON.stringify([{ entryId: 'entry', text: 'ordinaryrequest' }]));
   const projection = emptyProjection('run');
   projection.status = 'succeeded';
@@ -346,7 +346,7 @@ it('finds sessions by title and purpose, never by their internal ID, including r
   const db = openDatabase(':memory:');
   try {
     db.prepare(
-      "INSERT INTO work_sessions (id,project_id,playbook_json,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES ('session_internal','default',NULL,'Café plan','Ship it',0,1,'x','x',NULL,'[]')",
+      "INSERT INTO work_sessions (id,project_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES ('session_internal','default','Café plan','Ship it',0,1,'x','x',NULL,'[]')",
     ).run();
     const text = 'Default\nCafé plan\nShip it\nsession_internal';
     db.prepare(

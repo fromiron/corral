@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import type { AgentStartInput, EffectiveHarnessSnapshot } from '@corral/contracts';
-import { builtinPlaybooks, Coordinator, InProcessTransport, waitForProjection } from '@corral/core';
+import { Coordinator, InProcessTransport, waitForProjection } from '@corral/core';
 import { agentConfig, FakeClock, SequentialIdFactory } from '@corral/testkit';
 import {
   createFauxCore,
@@ -281,7 +281,6 @@ it.each([
 ] as const)(
   'investigators ask their existing parent and resume through Coordinator (SDK=$sdk, mode=$mode)',
   async ({ sdk, mode }) => {
-    const content = builtinPlaybooks().find((book) => book.id === 'investigate')!.content;
     let parentReplies = 0;
     let childResumed = false;
     const childCount = 2;
@@ -351,7 +350,6 @@ it.each([
       commandId: 'cmd_parent_question',
       brief: 'Investigate the two table questions.',
       choice: { modelProfile: 'model-a' },
-      playbook: { kind: 'draft', content: { ...content, parallelInvestigation: true } },
       ...(sdk ? { harness: harness.binding } : {}),
       mode: 'live',
     });

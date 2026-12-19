@@ -24,7 +24,7 @@ import {
   VerificationReport,
   VisualCompareBlock,
 } from '@corral/contracts';
-import { builtinPlaybooks, usageTotals } from '@corral/core';
+import { usageTotals } from '@corral/core';
 import { openDatabase } from '@corral/storage-sqlite';
 import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -3269,7 +3269,7 @@ it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
 async function requiredRun(
   s: Fixture,
   checkIds: string[],
-  options: { userApproval?: boolean; maxContinuations?: number; independentReview?: boolean } = {},
+  options: { userApproval?: boolean; maxContinuations?: number } = {},
   until: 'checking' | 'succeeded' = 'succeeded',
 ) {
   const body = {
@@ -3280,10 +3280,8 @@ async function requiredRun(
     mode: 'mock',
     permissionMode: 'auto',
     choice: { modelProfile: 'model-a' },
-    playbook: {
-      kind: 'draft',
-      content: { ...builtinPlaybooks()[0]!.content, checkIds, ...options },
-    },
+    checkIds,
+    ...options,
   };
   const prepared = await (await s.post(s.api + '/runs/prepare', body)).json();
   expect(prepared).toMatchObject({ ready: true });
@@ -3408,7 +3406,7 @@ it('prechecks the exact registered command and working copy without giving it tr
     mode: 'mock',
     brief: 'Check the file.',
     choice: { modelProfile: 'model-a' },
-    playbook: { kind: 'draft', content: { ...builtinPlaybooks()[0]!.content, checkIds: ['test'] } },
+    checkIds: ['test'],
   };
   const preview = await (await s.post(s.api + '/runs/prepare', request)).json();
   expect(preview).toMatchObject({

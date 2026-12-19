@@ -1,12 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  AgentConfig,
-  BUILTIN_PLAYBOOKS,
-  DEFAULT_LIMITS,
-  PlaybookSnapshot,
-  StartRunRequest,
-  WorkRequest,
-} from '../src/index.ts';
+import { AgentConfig, DEFAULT_LIMITS, StartRunRequest, WorkRequest } from '../src/index.ts';
 
 const choice = { modelProfile: 'custom-one' };
 const options = { choice, mode: 'mock' };
@@ -73,18 +66,13 @@ describe('prepared execution', () => {
   });
 });
 
-it('pins playbook identity and the active round on a stored work request', () => {
-  const content = BUILTIN_PLAYBOOKS.find((entry) => entry.id === 'investigate');
-  if (!content) throw new Error('Missing investigation playbook');
-  const ref = { scope: 'builtin', id: content.id, hash: 'b'.repeat(64) };
-  const playbook = { ...ref, content };
+it('pins explicit verification and the active round on a stored work request', () => {
   const work = {
     requestId: 'work_1',
     revision: 1,
     commandId: request.commandId,
     input: request.input,
-    options: { ...options, playbook: { kind: 'saved', ref } },
-    playbook,
+    options: { ...options, checkIds: ['login-check'], userApproval: true },
     round: 1,
     runIds: ['run_1'],
     currentRunId: 'run_1',
@@ -94,14 +82,13 @@ it('pins playbook identity and the active round on a stored work request', () =>
     remainingContinuations: 0,
   };
   expect(WorkRequest.parse(work)).toEqual(work);
-  expect(PlaybookSnapshot.safeParse({ ...playbook, id: 'other' }).success).toBe(false);
   for (const change of [
     { round: 0 },
     { round: 2 },
     { runIds: [] },
     { currentRunId: 'run_other' },
     { remainingContinuations: 1 },
-    { options: { ...options, playbook: { kind: 'saved', ref: { ...ref, hash: 'f'.repeat(64) } } } },
+    { options: { ...options, checkIds: ['../../unknown'] } },
   ]) {
     expect(WorkRequest.safeParse({ ...work, ...change }).success, JSON.stringify(change)).toBe(
       false,

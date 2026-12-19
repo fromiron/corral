@@ -9,7 +9,7 @@ it('image bytes are normalized, immutable and scoped to the owning session', () 
   const db = openDatabase(':memory:');
   try {
     db.prepare(
-      "INSERT INTO work_sessions (id,project_id,playbook_json,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES ('session_1','default',NULL,'Images','',0,1,'x','x',NULL,'[]')",
+      "INSERT INTO work_sessions (id,project_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES ('session_1','default','Images','',0,1,'x','x',NULL,'[]')",
     ).run();
     const images = new ImageStore(db, new FakeClock());
     const pixel = new PNG({ width: 1, height: 1 });
@@ -48,7 +48,7 @@ it('preserves the version identity and exact PNG bytes of an already recorded br
   const db = openDatabase(':memory:');
   try {
     db.prepare(
-      "INSERT INTO work_sessions (id,project_id,playbook_json,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES ('child','default',NULL,'Branch','',0,1,'x','x',NULL,'[]')",
+      "INSERT INTO work_sessions (id,project_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES ('child','default','Branch','',0,1,'x','x',NULL,'[]')",
     ).run();
     const images = new ImageStore(db, new FakeClock());
     const pixel = new PNG({ width: 1, height: 1 });

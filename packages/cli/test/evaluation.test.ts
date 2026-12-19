@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { builtinPlaybooks, Coordinator, InProcessTransport } from '@corral/core';
+import { Coordinator, InProcessTransport } from '@corral/core';
 import { FakeClock, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { afterEach, expect, it } from 'vitest';
 import { loadSuite, runSuite } from '../src/exec.ts';
@@ -55,47 +55,6 @@ it('prepares a fresh pinned work session for each comparison case', async () => 
   await expect(
     runSuite(runtime(), suite, 'mock', { signal: new AbortController().signal }),
   ).rejects.toThrow(/workspace/i);
-});
-it('pins a saved playbook and refuses a changed hash before the first case', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'corral-playbook-eval-'));
-  roots.push(root);
-  const path = join(root, 'suite.json');
-  const { scope, id, hash } = builtinPlaybooks()[0]!;
-  const ref = { scope, id, hash };
-  const suite = {
-    schemaVersion: '0.1',
-    briefs: [{ id: 'one', brief: 'Answer' }],
-    variants: [
-      { id: 'plain', choice },
-      { id: 'method', choice, playbook: { kind: 'saved', ref } },
-    ],
-  };
-  writeFileSync(path, JSON.stringify(suite));
-  const parsed = loadSuite(path);
-  if (!parsed.ok) throw new Error(parsed.errors.join(' '));
-  const report = await runSuite(runtime(), parsed.suite, 'mock', {
-    signal: new AbortController().signal,
-  });
-  expect(report.results[1]?.playbook).toEqual(ref);
-  expect(report.results[1]?.specHash).not.toEqual(report.results[0]?.specHash);
-  writeFileSync(
-    path,
-    JSON.stringify({
-      ...suite,
-      variants: [
-        suite.variants[0],
-        {
-          id: 'method',
-          choice,
-          playbook: { kind: 'saved', ref: { ...ref, hash: '0'.repeat(64) } },
-        },
-      ],
-    }),
-  );
-  expect(loadSuite(path)).toEqual({
-    ok: false,
-    errors: ['variant method: playbook unavailable or changed'],
-  });
 });
 it('counts committed SDK retry purposes once when the event stream replays frames', async () => {
   const harness = { profileId: 'sample', revision: 1 };

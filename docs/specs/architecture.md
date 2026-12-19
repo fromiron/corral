@@ -4,7 +4,7 @@
 
 | 경계 | 위치 | 역할 |
 |---|---|---|
-| 사용자 인터페이스 | `apps/studio`, `packages/react` | 편집 draft, 조회 캐시, 실행 projection, 대화·결과·Reins |
+| 사용자 인터페이스 | `apps/studio`, `packages/react` | 편집 draft, 조회 캐시, 실행 projection, 대화·결과·추가 메시지 |
 | Desktop | `apps/desktop` | Electron 셸, 로컬 runtime 수명과 패키징 |
 | 서버·클라이언트 | `apps/server`, `packages/client` | 설정·프로젝트 서비스, HTTP·SSE와 클라이언트 계약 |
 | 도메인 | `packages/core`, `packages/contracts` | Coordinator, 요청과 회차 관리, 명령·이벤트·상태·사용량, 검증 가능한 타입 |
@@ -35,7 +35,7 @@ Studio의 화면은 `apps/studio/src/pages/<기능>/` 기능 폴더에 있고, �
 
 [WorkRequest](llm-runtime.md#요청과-회차)·Run·Task·Execution·Approval, event sequence, control revision, 실행 효과의 permit·사용량·완료는 Coordinator 경로에서 확정한다. Pi와 ACP는 실행 어댑터이며, UI store는 관찰용 투영이다. 스트리밍 delta나 어댑터 반환만으로 Run 성공을 확정하지 않는다.
 
-[작업 방식](features/playbook.md)·설정·import의 저장은 각 기존 서비스의 revision·원자 저장 경로를 따른다. 모든 설정 변경을 새로운 Coordinator 원장으로 옮기거나, 반대로 설정 저장소가 실행 효과를 직접 확정하게 만들지 않는다.
+설정·import의 저장은 각 기존 서비스의 revision·원자 저장 경로를 따른다. 모든 설정 변경을 새로운 Coordinator 원장으로 옮기거나, 반대로 설정 저장소가 실행 효과를 직접 확정하게 만들지 않는다.
 
 영속 이벤트와 현재 SQL 투영의 트랜잭션 경계를 지킨다. 실행 당시 snapshot과 산출물 버전은 불변이다. 편집 draft나 미래 설정 변경은 과거 Run의 입력을 바꾸지 않는다.
 

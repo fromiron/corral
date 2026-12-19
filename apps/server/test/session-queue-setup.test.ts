@@ -33,7 +33,6 @@ function harness(options: { entries: SessionEntry[]; autoStart?: boolean }) {
   const session: WorkSession = {
     sessionId: 's1',
     projectId: 'default',
-    playbook: null,
     choice: null,
     title: 't',
     objective: '',
@@ -114,7 +113,6 @@ it('only a new queued request can wait for setup', () => {
   const session: WorkSession = {
     sessionId: 's1',
     projectId: 'default',
-    playbook: null,
     choice: null,
     title: 't',
     objective: '',

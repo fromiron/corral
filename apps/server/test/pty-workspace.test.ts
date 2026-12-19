@@ -25,7 +25,7 @@ it.skipIf(process.platform !== 'linux')(
     git('commit', '-qm', 'first');
     const db = openDatabase(':memory:');
     db.exec(
-      "INSERT INTO work_sessions(id,project_id,playbook_json,title,objective,pinned,revision,created_at,updated_at,entries_json) VALUES('session','default',NULL,'t','',0,1,'x','x','[]'); INSERT INTO runs(id,request_id,spec_hash,snapshot_json,status,last_seq,projection_json,started_at,project_id,session_id) VALUES ('reader', 'request_reader', 'h','{}','running',0,'{}','x','default','session');",
+      "INSERT INTO work_sessions(id,project_id,title,objective,pinned,revision,created_at,updated_at,entries_json) VALUES('session','default','t','',0,1,'x','x','[]'); INSERT INTO runs(id,request_id,spec_hash,snapshot_json,status,last_seq,projection_json,started_at,project_id,session_id) VALUES ('reader', 'request_reader', 'h','{}','running',0,'{}','x','default','session');",
     );
     const service = new WorkspaceService({
       db,

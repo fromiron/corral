@@ -2,12 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  BUILTIN_PLAYBOOKS,
-  canonicalJson,
-  type MeetingHandoffRequest,
-  type Receipt,
-} from '@corral/contracts';
+import { canonicalJson, type MeetingHandoffRequest, type Receipt } from '@corral/contracts';
 import { openDatabase, SqliteCorralRepository } from '@corral/storage-sqlite';
 import { FakeClock } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -101,7 +96,7 @@ async function setup(path = ':memory:') {
       runId,
       phase: cancelled ? 'cancelled' : cancelStart.mock.calls.length ? 'working' : 'completed',
       status: cancelled ? 'cancelled' : cancelStart.mock.calls.length ? 'running' : 'succeeded',
-      conditions: { round: 1 },
+      conditions: { options: { choice: { modelProfile: 'model-a' }, mode: 'mock' }, round: 1 },
       artifactVersionId: 'version_1',
       text: 'The report.',
     }),
@@ -150,7 +145,7 @@ it('hands off only the adopted brief and preserves session execution defaults', 
   expect(receipt.criteria).toEqual(['Reviewable output']);
   expect(receipt.sourceTitle).toBe(f.source.title);
   const target = await f.repository.getSession(f.target.sessionId);
-  expect(target).toMatchObject({ choice: null, playbook: null });
+  expect(target).toMatchObject({ choice: null });
   expect(target?.entries).toHaveLength(1);
   expect(target?.entries[0]).toMatchObject({
     state: 'started',
@@ -307,7 +302,7 @@ it('keeps a multiround cancellation pending until the runtime confirms cleanup',
   let stopped = false;
   f.deps.runResult = () => ({
     runId: 'run_2',
-    conditions: { round: 2 },
+    conditions: { options: { choice: { modelProfile: 'model-a' }, mode: 'mock' }, round: 2 },
     phase: stopped ? 'cancelled' : 'stopping',
     status: stopped ? 'cancelled' : 'cancelling',
     artifactVersionId: null,
@@ -359,6 +354,7 @@ it('discusses the last revision while preserving the handoff start identity', as
     artifactVersionId: 'version_2',
     text: 'Latest report.',
     conditions: {
+      options: { choice: { modelProfile: 'model-a' }, mode: 'mock' },
       round: 2,
       reason: 'repeated_failure',
       checks: [
@@ -485,20 +481,16 @@ it('explicit draft launch still preserves active work and unsent inputs', async 
   expect(f.start).not.toHaveBeenCalled();
 });
 
-it('pins the selected playbook and explicit permissions across edits before a draft starts', async () => {
+it('freezes the chosen model and explicit permissions before a draft starts', async () => {
   const f = await setup();
-  const playbook = {
-    kind: 'draft' as const,
-    content: { ...BUILTIN_PLAYBOOKS[0]!, instructions: 'Only the adopted criteria.' },
-  };
-  const execution = { choice: { modelProfile: 'model-a' }, playbook };
+  const execution = { choice: { modelProfile: 'model-a' } };
   const draft = await f.service.send(f.source.sessionId, {
     ...f.request,
     action: 'draft',
     execution,
     permissionMode: 'accept_checks',
   });
-  playbook.content.instructions = 'Different after launch';
+  execution.choice.modelProfile = 'model-b';
   await f.service.startDraft(f.source.sessionId, f.request.commandId, {
     commandId: 'launch_1',
     targetHasDraft: false,
@@ -506,19 +498,12 @@ it('pins the selected playbook and explicit permissions across edits before a dr
   expect(f.start).toHaveBeenCalledWith(
     expect.objectContaining({
       execution: {
-        ...execution,
-        playbook: {
-          ...playbook,
-          content: { ...playbook.content, instructions: 'Only the adopted criteria.' },
-        },
+        choice: { modelProfile: 'model-a' },
       },
       permissionMode: 'accept_checks',
     }),
   );
-  expect(draft.execution.playbook).toMatchObject({
-    content: { instructions: 'Only the adopted criteria.' },
-  });
-  expect((await f.repository.getSession(f.target.sessionId))?.playbook).toBeNull();
+  expect(draft.execution.choice).toEqual({ modelProfile: 'model-a' });
 });
 
 it('an active run appearing during preparation falls back to a draft', async () => {

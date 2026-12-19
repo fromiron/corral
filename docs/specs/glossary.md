@@ -8,8 +8,7 @@ Use one name for each concept across screens, guides and messages. Internal iden
 | The unit of work that holds a request and its runs | Conversation / 대화 | `session`, `/sessions/$id` | 세션·session (in this sense), 채팅방, 작업 보드, Task board, 백로그 |
 | One round of a request | Run / 실행 | `run`, `/runs/$id` | Job, 잡 |
 | A unit of work and its active attempt | Execution / 실행 단위 | `execution` | Run |
-| Reusable instructions, skills and completion conditions | Playbook / 작업 방식 | `playbook`, `/library/playbooks` | Harness, 하네스 |
-| The selection of skills, extensions and tools an execution uses | Harness / 하네스 | `harness`, `HarnessProfile` | Playbook, 작업 방식 |
+| The selection of skills, extensions and tools an execution uses | Harness / 하네스 | `harness`, `HarnessProfile` | — |
 | The default Harness for every project | Personal default Harness / 개인 기본 하네스 | `defaults`, scope `personal` | Default Harness (without a qualifier) |
 | The default Harness for one project | Project default Harness / 프로젝트 기본 하네스 | `project-defaults`, scope `project` | Default Harness (without a qualifier) |
 | The order in which a Harness is resolved | Personal default → Project default → This run / 개인 기본값 → 프로젝트 기본값 → 이번 실행 | `ScopeLadder` | — |
@@ -22,14 +21,14 @@ Use one name for each concept across screens, guides and messages. Internal iden
 | A shell command written in the project that runs once for each new worktree | Setup command / 준비 명령 | `setupCommand`, operation `setup`, environment variable `CORRAL_SOURCE_DIR`, [Setup command](features/paddock-setup.md) | 사본 준비 (making a sub-session's copy), 설치 명령, 초기화 스크립트, bootstrap, hook · 훅, 검사 |
 | The original folder that was linked | Project source folder / 프로젝트 원본 폴더. Inside a project's screens it is shortened to source folder / 원본 폴더 | `binding`, scope `project` | Linked folder / 연결된 폴더; folder / 폴더 and repository / 저장소 without a qualifier (when pointing at this folder) |
 | The project's instructions and memory records | Instructions & memory / 지침·메모리 | `materials`, `ProjectMaterials.tsx` | Project documents, 프로젝트 문서 |
-| A repository's `.corral/` folder of Playbooks, skills, checks and scenarios, loaded into a project only after a person trusts one version of it. Trusting loads and runs nothing | Shared config / 공유 구성 | `repo-config`, message `SharedConfig` | 저장소 설정, 레포 설정, 공유 설정, Repo config (on screen) |
+| A repository's `.corral/` folder of skills, checks and scenarios, loaded into a project only after a person trusts one version of it. Trusting loads and runs nothing | Shared config / 공유 구성 | `repo-config`, message `SharedConfig` | 저장소 설정, 레포 설정, 공유 설정, Repo config (on screen) |
 | The panel tab that opens one file | 문서 탭 | panel `document` | 파일 탭 (in this sense), 창 |
 | The place beside a conversation that opens and closes tabs one at a time | Panel / 패널 | address `panel`, [Session panel](features/session-panel.md) | 창, 도구 패널 |
 | The place below the conversation and panel that opens terminal tabs | Bottom dock / 하단 도크 (the place and the button in the top bar), Toggle bottom dock / 하단 도크 여닫기 (command palette), Move to bottom dock / 하단 도크로 옮기기 · Move to panel / 패널로 옮기기 (the terminal's ⋯ menu) | no address, shortcut `view.dock`, [Session panel](features/session-panel.md#하단-도크) | 패널, 창, 터미널 창, 터미널 버튼 |
 | The collection of items that need a response | Needs you / 확인 필요 | `inbox` | 알림 |
 | The state of a run waiting for a person's answer | Waiting for you / 응답 대기 | run status `awaiting_user` | 결정 대기, Response needed / 응답 필요, Waiting for your answer / 답변을 기다리고 있습니다, 내 답변 대기, 답을 기다리는 중, 사용자를 기다리는 중 |
 | The action that goes to answer that state | Respond / 응답하기 | conversation notice, run record header, Needs you | Check now / 확인하기, Go to the request / 요청으로 이동 |
-| The collection of reusable Playbooks, skills and resources | Library / 라이브러리 | `/library`, `features/library.md` | 자료실 |
+| The collection of reusable skills and resources | Library / 라이브러리 | `/library`, `features/library.md` | 자료실 |
 | The state groups of a project's conversations tab | Needs attention / 확인 필요, In progress / 진행 중, No run yet / 실행 전, Completed / 완료, Cancelled / 취소됨, Empty conversation / 빈 대화 | `sessionGroups` | Task status, To do, In review, Done |
 | The list of conditions under which a conversation's work counts as done | Completion criteria / 완료 기준 | `WorkSession.criteria`, run input `criteria` | Definition of done, 체크리스트, 기준 충족; Criteria / 기준 without a qualifier (as a field name) |
 | A request across rounds of work | Request / 요청 | `WorkRequest`, input `brief` | Brief, 브리프 |
@@ -44,7 +43,7 @@ Use one name for each concept across screens, guides and messages. Internal iden
 | This browser's mark that one file's change in one comparison was reviewed | Reviewed / 검토함, Mark reviewed / 검토함 표시 | `changeReviewKey` | 읽음, 승인 (in this sense) |
 | A person's judgment on the whole change | Approve these changes / 이 변경 승인, Mark as needing changes / 수정 필요로 표시 | the decision of `ReviewService` | 검토함, 읽음 (in this sense) |
 | The line above the composer that shows the run state in one line and, expanded, holds executions, plan, pause, resume and stop | Activity bar / 활동 바 | `ActivityBar` | 실행 조작 알약, 한 줄 상태, 진행 중 실행 제어 |
-| The place that handles a run in motion (instructions, pause, resume and stop, and cancelling or restarting an execution) | Run controls / 실행 제어 | `reins`, messages `Reins` and `Terms.reins`, [Run controls](features/reins.md) | Reins / 레인즈, 실행 조작 (as a label), Give instruction / 지시하기 (as the area's title; it is used as the name of the action that opens that area), Steer |
+| The place that handles a run in motion (instructions, pause, resume and stop, and cancelling or restarting an execution) | Run controls / 실행 제어 | `reins`, messages `실행 제어` and `Terms.reins`, [Run controls](features/reins.md) | 실행 제어 / 레인즈, 실행 조작 (as a label), Give instruction / 지시하기 (as the area's title; it is used as the name of the action that opens that area), Steer |
 | The control that ends the whole run | Stop the run / 실행 중지 (Stop / 중지 where the button's space is narrow) | command `cancel` (run scope) | In this sense: 실행 전체 취소, 실행 중단, Cancel whole run. 취소 · Cancel is the name of the control that ends one execution |
 | Choosing the app's color scheme | Appearance / 화면 테마 | `theme` (brightness), `palette` (named theme) | 스킨, 컬러 스킴 |
 | A color scheme Corral ships | Built-in theme / 내장 테마 | `builtin:<id>` | 프리셋, 기본 테마 (kept apart from system, light and dark) |
@@ -82,7 +81,7 @@ Use one name for each concept across screens, guides and messages. Internal iden
 | Picking part of a reply and carrying it in a request | Quote / 인용 | attachment source `reply`, shortcut `reply.quote` | 발췌, 스니펫 |
 | The response in which a person decides whether to continue | Continue? / 계속 여부 | approval `limit`, presence need `continue` | 한도 초과 (reads as if it ended) |
 
-The sentences on screen are in the message files of both languages. When the server or core refuses with a code, Studio says it in that code's sentence and never shows the English original as is. Examples: a Playbook saved elsewhere, too many requests at once (HTTP 429, "Too many requests at once. Try again in a moment." / "요청이 한꺼번에 너무 많았습니다. 잠시 뒤 다시 시도하세요.").
+The sentences on screen are in the message files of both languages. When the server or core refuses with a code, Studio says it in that code's sentence and never shows the English original as is. Examples: too many requests at once (HTTP 429, "Too many requests at once. Try again in a moment." / "요청이 한꺼번에 너무 많았습니다. 잠시 뒤 다시 시도하세요.").
 
 The display name of the default project uses the same localized value in project navigation. The return link of a run comparison points at the project home, the actual destination. A result that did not revert files changed outside after integration explains when they changed and why they were kept.
 
@@ -95,13 +94,13 @@ The display name of the default project uses the same localized value in project
 
 Corral uses the horse metaphor in its brand, logo and slogan. Choose screen names for what people can do or recognize. Use established technical terms such as Git’s worktree. These names also apply to spec prose, packaging descriptions and smoke checks. File names, URLs, message keys and stored identifiers keep their original spellings.
 
-- English labels are Playbook, Harness, Worktree, Advisor, Run controls and Brief. Write Playbook, Harness, Advisor and Brief with capitals in sentences too. Their plurals are Playbooks, Harnesses, Advisors and Briefs. Write worktree and run controls in lowercase in ordinary prose.
-- Korean screens and user guides use 작업 방식, 하네스, 워크트리, 어드바이저, 실행 제어 and 브리프, with no plural suffix. Korean specs can use the English names for concepts and quote Korean labels as displayed.
-- The product name Corral is written in Latin letters in both languages and means only the product. A saved Playbook is never called Corral or 코랄.
-- Korean particles follow the final sound. Corral ends in ㄹ (Corral이, Corral은, Corral을, Corral로). Use 작업 방식이, 작업 방식을, 작업 방식으로. The other labels end in vowels (하네스를, 워크트리로, 어드바이저는, 실행 제어를, 브리프가).
+- English labels are Harness, Worktree, Advisor, Run controls and Brief. Write Harness, Advisor and Brief with capitals in sentences too. Their plurals are Harnesses, Advisors and Briefs. Write worktree and run controls in lowercase in ordinary prose.
+- Korean screens and user guides use 하네스, 워크트리, 어드바이저, 실행 제어 and 브리프, with no plural suffix. Korean specs can use the English names for concepts and quote Korean labels as displayed.
+- The product name Corral is written in Latin letters in both languages and means only the product.
+- Korean particles follow the final sound. Corral ends in ㄹ (Corral이, Corral은, Corral을, Corral로). The other labels end in vowels (하네스를, 워크트리로, 어드바이저는, 실행 제어를, 브리프가).
 - One concept uses only this one name. Even inside a sentence, do not call it by a paraphrase (작업 사본, 감독).
 - Words for actions and states stay ordinary words (지시하기, 일시정지, 조언, 반영).
-- Text sent to a model is not subject to screen names. Playbook instructions, tool descriptions and refusal reasons from the server use the words the model's tool descriptions use (working copy, 작업 사본) as they are.
+- Text sent to a model is not subject to screen names. Project instructions, tool descriptions and refusal reasons from the server use the words the model's tool descriptions use (working copy, 작업 사본) as they are.
 - Use explanations only in the places listed below. Run controls has no info icon.
 - An empty screen has only a one-line title and a first action. That line may use the voice of this metaphor: it calls the product a place or a subject ("Corral이 조용합니다"). There is no second line that explains a feature or suggests what to do.
 - Update this section and the table together when adding a name.
@@ -112,7 +111,6 @@ The word alone does not tell what these names mean in Corral. The screen shows t
 
 | Term (EN / KO) | Message | Where the explanation appears |
 |---|---|---|
-| Playbook / 작업 방식 | Playbook | Composer and Library. Reuse instructions and decide what to check before finishing. |
 | Execution / 실행 단위 | `Terms.execution` | The title of the execution list in the editor's run pane (icon) |
 | Harness / 하네스 | `Terms.harness` | The title of the Harness settings screen (icon), the Harness label in the editor's Inspector (icon) |
 | Worktree / 워크트리 | `Terms.paddock` | The worktree title of the Changes pane (icon; without a worktree, the title of that empty state is the place), the title of the worktree list on the project's Environment tab (icon) |

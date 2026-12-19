@@ -83,7 +83,7 @@ async function setup(
   git('commit', '-q', '-m', 'first');
   const db = openDatabase(':memory:');
   db.prepare(
-    "INSERT INTO work_sessions (id, project_id, playbook_json, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_1', 'default', NULL, 't', '', 0, 1, 'x', 'x', NULL, '[]')",
+    "INSERT INTO work_sessions (id, project_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_1', 'default', 't', '', 0, 1, 'x', 'x', NULL, '[]')",
   ).run();
   db.prepare(
     `INSERT INTO runs (id, request_id, spec_hash, snapshot_json, status, last_seq,
@@ -144,7 +144,7 @@ it('a newly linked folder takes saved checks, a worktree and a check run with no
   git('commit', '-q', '-m', 'first');
   const db = openDatabase(':memory:');
   db.prepare(
-    "INSERT INTO work_sessions (id, project_id, playbook_json, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_1', 'default', NULL, 't', '', 0, 1, 'x', 'x', NULL, '[]')",
+    "INSERT INTO work_sessions (id, project_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_1', 'default', 't', '', 0, 1, 'x', 'x', NULL, '[]')",
   ).run();
   db.prepare(
     `INSERT INTO runs (id, request_id, spec_hash, snapshot_json, status, last_seq,
@@ -1549,7 +1549,7 @@ describe('file broker', () => {
       expect(await s.service.verifyRuntimeFiles('run_1', reference)).toBe(false);
       s.db
         .prepare(
-          "INSERT INTO work_sessions (id,project_id,playbook_json,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES ('session_branch','default',NULL,'Branch','',0,1,'x','x',NULL,'[]')",
+          "INSERT INTO work_sessions (id,project_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES ('session_branch','default','Branch','',0,1,'x','x',NULL,'[]')",
         )
         .run();
       expect(
@@ -1921,7 +1921,7 @@ describe('file broker', () => {
       );
       s.db
         .prepare(
-          "INSERT INTO work_sessions (id, project_id, playbook_json, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_2', 'default', NULL, 't', '', 0, 1, 'x', 'x', NULL, '[]')",
+          "INSERT INTO work_sessions (id, project_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_2', 'default', 't', '', 0, 1, 'x', 'x', NULL, '[]')",
         )
         .run();
       const second = await s.service.createWorktree('session_2', 'default', first);
@@ -4121,7 +4121,7 @@ describe('review scopes for a call, another run and Git', () => {
     try {
       s.db
         .prepare(
-          "INSERT INTO work_sessions (id, project_id, playbook_json, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_2', 'default', NULL, 't', '', 0, 1, 'x', 'x', NULL, '[]')",
+          "INSERT INTO work_sessions (id, project_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_2', 'default', 't', '', 0, 1, 'x', 'x', NULL, '[]')",
         )
         .run();
       s.db
@@ -4131,7 +4131,7 @@ describe('review scopes for a call, another run and Git', () => {
         .run();
       s.db
         .prepare(
-          "INSERT INTO work_sessions (id, project_id, playbook_json, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_other', 'other', NULL, 't', '', 0, 1, 'x', 'x', NULL, '[]')",
+          "INSERT INTO work_sessions (id, project_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_other', 'other', 't', '', 0, 1, 'x', 'x', NULL, '[]')",
         )
         .run();
       const run = s.db.prepare(

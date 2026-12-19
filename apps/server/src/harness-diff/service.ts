@@ -18,8 +18,6 @@ import {
 import { reviewForRun } from '@corral/core';
 import type { Db, SqliteRunStore } from '@corral/storage-sqlite';
 import type { HarnessService } from '../harness/service.ts';
-import { readPlaybook, writePlaybook } from '../playbooks/markdown.ts';
-import type { Playbooks } from '../playbooks/service.ts';
 import { digest } from '../repo-config/inspect.ts';
 import { decodeText, readBytes, scopedPath } from '../repo-config/paths.ts';
 import { conflict, FeatureError, missing } from '../repo-config/routes.ts';
@@ -37,7 +35,6 @@ type Deps = {
   id: () => string;
   now: () => string;
   harness: HarnessService;
-  playbooks?: Playbooks;
 };
 interface Document {
   view: HarnessProposal;
@@ -97,12 +94,7 @@ export function difference(label: string, before: string, after: string) {
 }
 function render(doc: Document, text: string) {
   const target = doc.view.target;
-  const path =
-    target.kind === 'skill'
-      ? target.key.entry
-      : target.kind === 'playbook'
-        ? `playbooks/${target.id}.md`
-        : target.path;
+  const path = target.kind === 'skill' ? target.key.entry : target.path;
   return {
     ...doc.view,
     text,
@@ -181,16 +173,6 @@ export class HarnessProposals {
   }
   private read(session: string, target: CreateProposal['target']) {
     switch (target.kind) {
-      case 'playbook': {
-        const base = this.deps.playbooks?.proposal(session, target);
-        if (!base) throw missing('No matching Playbook');
-        return {
-          text: base.text,
-          hash: target.expected.fileHash,
-          revision: target.expected.revision,
-          scope: target.location.key,
-        };
-      }
       case 'shared_config': {
         const item = this.deps.sharedItem(session, target.path);
         if (item?.kind !== 'skill') throw missing('No such shared skill');
@@ -225,23 +207,11 @@ export class HarnessProposals {
   }
   async create(session: string, raw: CreateProposal) {
     const input = CreateProposal.parse(raw);
-    if (
-      input.target.kind === 'playbook' &&
-      input.source.kind !== 'feedback' &&
-      input.source.kind !== 'experience'
-    )
-      throw new FeatureError(400, 'SCHEMA_INVALID', 'Enter the guidance to add to this Playbook');
     const instruction = this.instruction(session, input.source);
     const base = this.read(session, input.target);
-    const book =
-      input.target.kind === 'playbook' ? this.readBook(input.target.id, base.text) : null;
-    const text = book
-      ? book.instructions.includes(instruction)
-        ? base.text
-        : writePlaybook({ ...book, instructions: `${book.instructions}\n${instruction}` })
-      : base.text.includes(instruction)
-        ? base.text
-        : base.text + (base.text && !base.text.endsWith('\n') ? '\n' : '') + instruction;
+    const text = base.text.includes(instruction)
+      ? base.text
+      : base.text + (base.text && !base.text.endsWith('\n') ? '\n' : '') + instruction;
     EditProposal.parse({ text });
     const doc: Document = {
       baseText: base.text,
@@ -273,17 +243,8 @@ export class HarnessProposals {
       throw conflict('The proposal is no longer editable');
     return doc;
   }
-  private readBook(id: string, text: string) {
-    try {
-      const content = readPlaybook(text);
-      if (content.id === id) return content;
-    } catch {}
-    throw new FeatureError(400, 'SCHEMA_INVALID', 'Keep the same ID and use valid Playbook fields');
-  }
-
   edit(session: string, id: string, text: string) {
     const doc = this.draft(session, id);
-    if (doc.view.target.kind === 'playbook') this.readBook(doc.view.target.id, text);
     doc.view = render(doc, EditProposal.parse({ text }).text);
     return this.save(doc);
   }
@@ -338,18 +299,6 @@ export class HarnessProposals {
         path = scopedPath(root, target.path);
       writeReviewedFile(path, view.text, view.baseContentHash, this.deps.id);
       view.resultRevision = digest(view.text);
-    } else if (target.kind === 'playbook') {
-      const library = this.deps.playbooks;
-      if (!library) throw missing('No matching Playbook');
-      const base = library.proposal(session, target);
-      const saved = library.save(base.projectId, {
-        sessionId: session,
-        target: target.location,
-        content: this.readBook(target.id, view.text),
-        expected: target.expected,
-        commandId: request,
-      });
-      view.resultRevision = saved.version.revision;
     } else if (target.kind === 'skill') {
       const entry = this.skillTarget(target.key);
       check(entry);

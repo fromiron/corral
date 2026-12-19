@@ -249,7 +249,6 @@ export const StartFrame = z.strictObject({
     endpoint: EndpointSpec.optional(),
   }),
   purpose: ExecutionPurpose,
-  playbook: Text.optional(),
   agent: z.strictObject({
     name: z.string().min(1),
     prompt: z.string().min(1),

@@ -45,7 +45,7 @@ it.each([false, true])(
     const clock = new FakeClock();
     try {
       db.prepare(
-        "INSERT INTO work_sessions (id, project_id, playbook_json, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_resume', 'default', NULL, 'Resume', '', 0, 1, 'x', 'x', NULL, '[]')",
+        "INSERT INTO work_sessions (id, project_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_resume', 'default', 'Resume', '', 0, 1, 'x', 'x', NULL, '[]')",
       ).run();
       const sourceStore = new SqliteRunStore(db);
       const source = new Coordinator({

@@ -359,10 +359,6 @@ class WorkerExecution {
       if (this.state !== 'starting') return this.violation();
       this.state = 'running';
       const { agent } = this.input;
-      const playbook = this.input.inputs.find(
-        (input) =>
-          this.input.purpose === 'main' && input.kind === 'run_input' && input.name === 'playbook',
-      );
       const advisor = this.input.assignment.kind === 'advisor';
       this.send({
         type: 'start',
@@ -379,14 +375,11 @@ class WorkerExecution {
           ...(agent.imageProfile ? { imageProfile: agent.imageProfile } : {}),
           ...(agent.webSourcesOnly ? { webSourcesOnly: true } : {}),
         },
-        ...(playbook ? { playbook: playbook.text } : {}),
-        inputs: this.input.inputs
-          .filter((input) => input !== playbook)
-          .map(({ name, artifactVersionId, text }) => ({
-            name,
-            artifactVersionId,
-            text,
-          })),
+        inputs: this.input.inputs.map(({ name, artifactVersionId, text }) => ({
+          name,
+          artifactVersionId,
+          text,
+        })),
         ...(this.input.model.contextPolicy
           ? {
               compaction: {

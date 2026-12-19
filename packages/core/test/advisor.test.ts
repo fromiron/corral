@@ -113,6 +113,7 @@ function setup(options: Setup = {}) {
     let adapter = workers.get(purpose);
     if (!adapter) {
       adapter = new ScriptedAgentAdapter({
+        collaborate: true,
         turns: options.turns?.[purpose] ?? 1,
         beforeReply: options.work,
         ...(options.scripts?.[purpose] ? { script: options.scripts[purpose] } : {}),

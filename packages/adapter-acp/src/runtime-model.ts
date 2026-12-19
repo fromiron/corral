@@ -1,4 +1,4 @@
-import { type ExternalToolKind, isAcpReadOnlyMode } from '@corral/contracts';
+import { ExternalPlan, type ExternalToolKind, isAcpReadOnlyMode } from '@corral/contracts';
 import type { SessionConfigOption } from './acp-schema.ts';
 import {
   type AcpChangedPaths,
@@ -59,6 +59,7 @@ export type AcpParsedSessionEvent =
   | { readonly _tag: 'ModeChanged'; readonly modeId: string }
   | { readonly _tag: 'ConfigOptionsUpdated'; readonly configOptions: ReadonlyArray<unknown> }
   | { readonly _tag: 'ToolCallUpdated'; readonly toolCall: AcpToolCallState }
+  | { readonly _tag: 'PlanUpdated'; readonly items: ExternalPlan }
   | { readonly _tag: 'ContentDelta'; readonly text: string }
   | { readonly _tag: 'ThoughtDelta' }
   | { readonly _tag: 'UsageUpdated'; readonly usedTokens: number }
@@ -535,9 +536,19 @@ export function parseSessionUpdateEvent(params: unknown): {
       }
       break;
     }
-    case 'available_commands_update':
     case 'plan':
-    case 'plan_update':
+    case 'plan_update': {
+      if (!Array.isArray(upd.entries) || upd.entries.length > 20) break;
+      const parsed = ExternalPlan.safeParse(
+        upd.entries.map((entry) => {
+          const item = unknownRecord(entry);
+          return { title: item?.content, status: item?.status };
+        }),
+      );
+      if (parsed.success) events.push({ _tag: 'PlanUpdated', items: parsed.data });
+      break;
+    }
+    case 'available_commands_update':
     case 'plan_removed':
     case 'user_message_chunk':
     case 'session_info_update':

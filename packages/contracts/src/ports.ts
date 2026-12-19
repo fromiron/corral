@@ -39,6 +39,7 @@ import type {
 } from './runtime-checkpoints.ts';
 import type { SessionConversation } from './session-continuity.ts';
 import type { UserAnswers, UserInputRequest } from './user-input.ts';
+import type { ExternalPlan } from './work-plan.ts';
 
 // Injectable runtime ports. Types only.
 
@@ -296,6 +297,7 @@ export interface AgentHost {
     request: UserInputRequest,
     cancellation?: DecisionCancellation,
   ): Promise<ExternalQuestionAnswer>;
+  reportExternalPlan?(modelCallId: string, items: ExternalPlan): Promise<void>;
   reportExternalTool?(update: ExternalToolUpdate): Promise<void>;
   beforeExternalPrompt?(first: boolean): Promise<void>;
   checkpointContext?(

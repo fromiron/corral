@@ -9,7 +9,7 @@ it('the product simulated agent answers investigators and resumes their wait', a
     clock,
     timers: clock,
     ids: new SequentialIdFactory(),
-    agents: new ScriptedAgentAdapter({ turns: 1 }),
+    agents: new ScriptedAgentAdapter({ collaborate: true, turns: 1 }),
   });
   const transport = new InProcessTransport(coordinator);
   const started = await transport.startRun(investigationRequest());

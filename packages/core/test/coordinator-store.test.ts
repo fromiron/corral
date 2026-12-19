@@ -29,7 +29,6 @@ import {
   usageTotals,
   waitForProjection,
 } from '../src/index.ts';
-import { builtinPlaybooks } from '../src/playbooks.ts';
 import { createWorkStarter } from '../src/work-start.ts';
 import { request } from './request-fixtures.ts';
 
@@ -544,35 +543,20 @@ describe('Coordinator: concurrent runs, pinned snapshot', () => {
     expect(third.receipt.status).toBe('applied');
   });
 
-  it('keeps the admitted instructions and receipt when a saved revision disappears', async () => {
+  it('keeps the original input and start receipt after settlement', async () => {
     const { instance, transport, agents } = coordinator();
-    const selected = builtinPlaybooks()[0]!;
-    let available = true;
     const starter = createWorkStarter({
       startRun: (body) => instance.startRun(body),
       previousStart: (id, hash, sessionId) => instance.startResult(id, hash, sessionId),
-      resolvePlaybook: () => (available ? selected : null),
     });
-    const { scope, id, hash } = selected;
-    const original = request({ playbook: { kind: 'saved', ref: { scope, id, hash } } });
+    const original = request();
     const first = await starter.start(original);
     expect(first.receipt.status).toBe('applied');
-    available = false;
     await waitForProjection(transport, first.runId!, settled);
-    const main = (agents as CountingAdapter).started[0]!;
-    expect(main.inputs.find((input) => input.name === 'playbook')?.text).toBe(
-      selected.content.instructions,
-    );
-    expect((await transport.getRunSnapshot(first.runId!))?.playbook).toEqual(selected);
+    expect((await transport.getRunSnapshot(first.runId!))?.input.brief).toEqual(original.brief);
     expect(await transport.getRunSnapshot('run_missing')).toBeNull();
     expect(await starter.start(original)).toEqual(first);
-    expect((await starter.start({ ...original, commandId: 'new' })).receipt.error?.code).toBe(
-      'REVISION_CONFLICT',
-    );
     expect((agents as CountingAdapter).started).toHaveLength(1);
-    const inline = await transport.startRun(runRequest({ commandId: 'inline' }));
-    expect(inline.receipt.status).toBe('applied');
-    expect((await transport.getRunSnapshot(inline.runId!))?.playbook).toBeUndefined();
   });
 });
 

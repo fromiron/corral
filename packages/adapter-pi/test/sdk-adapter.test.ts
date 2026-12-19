@@ -1766,12 +1766,7 @@ describe('SDK worker through the product adapter (H2)', () => {
       128000,
     );
     const instructions = 'Check the sources for this chapter.';
-    run.input.inputs.push({
-      kind: 'run_input',
-      name: 'playbook',
-      artifactVersionId: null,
-      text: instructions,
-    });
+    run.input.agent.prompt += ' ' + instructions;
     run.input.model.contextPolicy = resolveProfileContext(
       { contextWindow: 65536 },
       { contextWindow: 128000, source: 'catalog' },
@@ -3531,12 +3526,7 @@ it.each([false, true])(
     delete start.harness;
     delete start.agent.harness;
     const instructions = 'Compare the two sources for this chapter.';
-    start.inputs.push({
-      kind: 'run_input',
-      name: 'playbook',
-      artifactVersionId: null,
-      text: instructions,
-    });
+    start.agent.prompt += ' ' + instructions;
     start.inputs[0]!.text = 'ORIGINAL_FIRST_PROMPT '.repeat(1000);
     const image =
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZxkAAAAASUVORK5CYII=';

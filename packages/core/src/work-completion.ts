@@ -150,8 +150,8 @@ export class WorkCompletion {
   }
 
   afterRun(work: WorkRequest, checks: WorkCheck[] = []): WorkRequest {
-    const conditions = work.playbook?.content;
-    if (conditions?.checkIds.length) {
+    const conditions = work.options;
+    if (conditions.checkIds?.length) {
       work = { ...work, checks: [...(work.checks ?? []), ...checks] };
       const unknown = checks.find((check) => check.verdict === 'unverified');
       if (unknown || !conditions.checkIds.every((id) => checks.some((c) => c.commandId === id))) {
@@ -170,10 +170,10 @@ export class WorkCompletion {
               .join(', '),
         );
     }
-    if (conditions?.independentReview) {
+    if (conditions.reviewer) {
       const run = this.deps.store.getRun(work.currentRunId)!;
       const criteriaVersionId = run.projection.currentCriteriaVersionId;
-      const choice = work.options.reviewer ?? work.options.choice;
+      const choice = conditions.reviewer;
       const reviewer = run.snapshot.models[choice.modelProfile];
       if (
         !work.target ||
@@ -254,7 +254,7 @@ export class WorkCompletion {
   }
 
   private approval(work: WorkRequest): WorkRequest {
-    if (!work.playbook?.content.userApproval) return { ...work, phase: 'completed' };
+    if (!work.options.userApproval) return { ...work, phase: 'completed' };
     return {
       ...work,
       phase: 'awaiting_approval',

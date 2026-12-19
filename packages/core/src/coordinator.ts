@@ -45,6 +45,7 @@ import {
   ExtensionUiNotice,
   ExtensionUiRequest,
   type ExtensionUiResult,
+  type ExternalPlan,
   type ExternalTerminalExecution,
   type ExternalTerminalHandle,
   type ExternalTerminalRequest,
@@ -76,7 +77,7 @@ import {
   matchesRoleMcpSelection,
   type ParentQuestionMessage,
   type PermissionMode,
-  type PlaybookRef,
+  PlanReport,
   type PreparedInput,
   PreviewControlObservation,
   type PreviewServiceRegistration,
@@ -210,7 +211,7 @@ import {
   type GoalWork,
 } from './conversation-goal.ts';
 import { ConversationGrants, grantDisplaySummary, sameGrantKey } from './conversation-grants.ts';
-import { matchesPlaybookSelection, playbookRef, specHash } from './definition-hash.ts';
+import { specHash } from './definition-hash.ts';
 import { withEditingMode } from './editing-mode.ts';
 import { investigationAgent } from './execution.ts';
 import {
@@ -266,7 +267,6 @@ import {
 } from './restart-continuation.ts';
 import type { StepOutcome } from './retry-eligibility.ts';
 import * as retry from './retry-eligibility.ts';
-import { type RunStats, runStats } from './run-stats.ts';
 import { isAsideRun } from './session-runs.ts';
 import {
   type ConversationGrantKey,
@@ -636,7 +636,6 @@ export interface CoordinatorDeps {
   goalStore?: GoalStore;
   queueSteering?: QueueSteeringStore;
   permissionDefaults?(sessionId?: string, plannedWorktree?: boolean): PermissionDefaults;
-  repositoryPlaybookError?(sessionId: string | undefined, ref: PlaybookRef): CommandError | null;
   comparisonPermission?(sessionId: string, commandId: string): ResolvedPermissionMode | undefined;
   externalContinuationTarget?: ExternalContinuationTarget;
   importedHistory?(sessionId: string): ImportedCliHistory | null;
@@ -1135,7 +1134,6 @@ export class Coordinator {
   private readonly recall: CoordinatorDeps['recall'];
   private readonly files: FileTools | undefined;
   private readonly permissionDefaults: CoordinatorDeps['permissionDefaults'];
-  private readonly repositoryPlaybookError: CoordinatorDeps['repositoryPlaybookError'];
   private readonly comparisonPermission: CoordinatorDeps['comparisonPermission'];
   private readonly workspaceRoots: CoordinatorDeps['workspaceRoots'];
   private readonly images: CoordinatorDeps['images'];
@@ -1210,7 +1208,6 @@ export class Coordinator {
     this.recall = deps.recall;
     this.files = deps.files;
     this.permissionDefaults = deps.permissionDefaults;
-    this.repositoryPlaybookError = deps.repositoryPlaybookError;
     this.comparisonPermission = deps.comparisonPermission;
     this.workspaceRoots = deps.workspaceRoots;
     this.images = deps.images;
@@ -1313,10 +1310,11 @@ export class Coordinator {
   private runtimeSupported(
     snapshot: RunSnapshot,
     harness: EffectiveHarnessSnapshot | undefined,
+    projection: RunProjection,
   ): boolean {
     return (
+      investigationCount(projection) === 0 &&
       !snapshot.advisor &&
-      !snapshot.playbook?.content.parallelInvestigation &&
       !snapshot.main.externalAgentId &&
       (!harness ||
         (harness.policy === 'strict' &&
@@ -1393,7 +1391,7 @@ export class Coordinator {
     if (!['interrupted', 'failed', 'cancelled'].includes(source.projection.status))
       blockers.push('source_not_stopped');
     if (!this.admitting || this.live.get(runId)?.handles.size) blockers.push('worker_not_stopped');
-    if (!this.runtimeSupported(source.snapshot, source.snapshot.harnesses?.main))
+    if (!this.runtimeSupported(source.snapshot, source.snapshot.harnesses?.main, source.projection))
       blockers.push('unsupported_state');
     if (source.projection.currentCriteriaVersionId !== manifest.criteriaVersionId)
       blockers.push('criteria_changed');
@@ -1808,7 +1806,6 @@ export class Coordinator {
       input,
       advisor,
       advisorReview,
-      playbook,
       reviewer,
       limits,
       requestId,
@@ -1827,7 +1824,6 @@ export class Coordinator {
       limits,
       ...(advisor ? { advisor } : {}),
       ...(advisorReview ? { advisorReview } : {}),
-      ...(playbook ? { playbook } : {}),
       ...(reviewer ? { reviewer } : {}),
     };
   }
@@ -1855,13 +1851,6 @@ export class Coordinator {
         if (!round) throw new ToolRefusal('TARGET_NOT_FOUND', 'A request round is unavailable.');
         this.requireSettledBranchSource(round, sessionId);
         if (id === work?.runIds[0]) source = round;
-      }
-      if (source.snapshot.playbook?.scope === 'repository') {
-        const error = this.repositoryPlaybookError?.(
-          sessionId,
-          playbookRef(source.snapshot.playbook),
-        );
-        if (error) throw new ToolRefusal(error.code, error.message);
       }
       const repeated = this.repeatInputs(source);
       const began = this.conversationOf(source);
@@ -2332,7 +2321,7 @@ export class Coordinator {
       this.getConversationTurn(source.runId)?.answer ??
       this.getArtifactText(source.runId, work.target.artifactVersionId);
     if (!answer) return 'result_unavailable';
-    const { main, input, limits, advisor, advisorReview, playbook, reviewer, mode } = snapshot;
+    const { main, input, limits, advisor, advisorReview, reviewer, mode } = snapshot;
     const commandId = 'revise_' + hashOf([work.requestId, work.round + 1]);
     const result = this.startRunWithRecovery(
       {
@@ -2346,7 +2335,6 @@ export class Coordinator {
         ...(advisor ? { advisor } : {}),
         ...(advisorReview ? { advisorReview } : {}),
         ...(reviewer ? { reviewer } : {}),
-        ...(playbook ? { playbook } : {}),
         ...(work.options.permissionMode ? { permissionMode: work.options.permissionMode } : {}),
         ...(work.sessionId
           ? { sessionId: work.sessionId, conversation: { throughRunId: source.runId } }
@@ -2476,22 +2464,14 @@ export class Coordinator {
         code: 'RESOURCE_CAPACITY',
         message: 'unscoped worker termination is unconfirmed',
       });
-    const { main, reviewer, options, playbook, limits } = request;
+    const { main, reviewer, options, limits } = request;
     const advisor = request.advisor
       ? { ...request.advisor, name: adviceSender(request.advisor.name) }
       : undefined;
     const aside = !!request.aside;
     const advisorReview = advisor ? (request.advisorReview ?? DEFAULT_ADVISOR_REVIEW) : undefined;
-    if (!matchesPlaybookSelection(options.playbook, playbook))
-      return refuse({
-        code: 'REVISION_CONFLICT',
-        message: 'The prepared playbook does not match the selected version.',
-      });
-    if (playbook?.scope === 'repository') {
-      const error = this.repositoryPlaybookError?.(request.sessionId, playbookRef(playbook));
-      if (error) return refuse(error);
-    }
     if (
+      canonicalJson(reviewer ?? null) !== canonicalJson(options.reviewer ?? null) ||
       options.mode !== request.mode ||
       options.choice.modelProfile !== main.modelProfile ||
       options.choice.externalAgent?.agentId !== main.externalAgentId
@@ -2504,7 +2484,9 @@ export class Coordinator {
       aside &&
       (!request.sessionId ||
         request.meeting ||
-        playbook ||
+        reviewer ||
+        options.checkIds?.length ||
+        options.userApproval ||
         advisor ||
         main.externalAgentId ||
         needsHarness(main) ||
@@ -2568,7 +2550,9 @@ export class Coordinator {
         (meeting.blind &&
           (meeting.contextSource || ('meetingAcp' in request && request.meetingAcp))) ||
         advisor ||
-        playbook ||
+        reviewer ||
+        options.checkIds?.length ||
+        options.userApproval ||
         needsHarness(main) ||
         main.allowedWorkTools.some(
           (tool) =>
@@ -3013,7 +2997,7 @@ export class Coordinator {
     }
     if (invokedSkill && !invocation)
       return refuse({ code: 'CAPABILITY_DENIED', message: 'The selected skill is unavailable.' });
-    const checkIds = [...new Set(playbook?.content.checkIds ?? [])];
+    const checkIds = [...new Set(options.checkIds ?? [])];
     let checks: RunSnapshot['checks'];
     if (checkIds.length) {
       try {
@@ -3088,13 +3072,12 @@ export class Coordinator {
     const round = (previousRound?.round ?? 0) + 1;
     const limit = effectiveContinuationLimit(
       goalWork?.kind === 'set' ? goalWork.input : options.goal,
-      playbook?.content,
+      options,
     );
-    const priorInvestigations =
-      revisionOf && playbook?.content.parallelInvestigation
-        ? (revisionOf.work.priorInvestigations ?? 0) +
-          investigationCount(revisionOf.source.projection)
-        : 0;
+    const priorInvestigations = revisionOf
+      ? (revisionOf.work.priorInvestigations ?? 0) +
+        investigationCount(revisionOf.source.projection)
+      : 0;
     const work: WorkRequest = previousRound
       ? {
           ...previousRound,
@@ -3117,7 +3100,6 @@ export class Coordinator {
           commandId: request.commandId,
           input: request.input,
           options,
-          ...(playbook ? { playbook } : {}),
           runIds: [runId],
           currentRunId: runId,
           phase: 'working',
@@ -3226,8 +3208,7 @@ export class Coordinator {
       ...(advisor ? { advisor } : {}),
       ...(advisorReview ? { advisorReview } : {}),
       ...(reviewer ? { reviewer } : {}),
-      ...(playbook ? { playbook } : {}),
-      specHash: specHash({ main, input, limits, advisor, advisorReview, reviewer, playbook }),
+      specHash: specHash({ main, input, limits, advisor, advisorReview, reviewer, checks }),
       criteriaVersionId: this.ids.next('criteria_version'),
       mode: request.mode,
       permissionMode,
@@ -3294,7 +3275,6 @@ export class Coordinator {
           round,
           specHash: snapshot.specHash,
           inputHash: hashOf(input),
-          ...(playbook ? { playbook: playbookRef(playbook) } : {}),
           mode: request.mode,
           permissionMode: snapshot.permissionMode,
           permissionModeSource: snapshot.permissionModeSource,
@@ -3349,7 +3329,7 @@ export class Coordinator {
               {
                 modelProfile: main.modelProfile,
               },
-              playbook?.content,
+              options,
             );
           this.write(runId, events, projection);
           if (continuation) {
@@ -5453,9 +5433,6 @@ export class Coordinator {
     return this.store.listRuns().filter((run) => !isAsideRun(run));
   }
 
-  runStats(ref: PlaybookRef): RunStats {
-    return runStats(ref, this.store.listWorkRequests(ref), (runId) => this.store.getRun(runId));
-  }
   closeWorkRequests() {
     this.completion.close();
   }
@@ -5752,6 +5729,7 @@ export class Coordinator {
           ...(run.projection.output?.artifactVersionIds ?? []),
           ...stepResultIds(run.projection),
           ...responseIds(run.projection),
+          ...(run.projection.planBodyRefs ?? []),
         ]),
       ].filter((id) => run.projection.artifacts[id]?.bodyAvailable !== false);
       const released = Object.keys(run.projection.artifacts).filter(
@@ -6579,7 +6557,7 @@ export class Coordinator {
       purpose === 'advisor'
         ? snapshot.advisor
         : purpose === 'inspect' &&
-            snapshot.playbook?.content.parallelInvestigation &&
+            snapshot.main.allowedCollaborationTools.includes('spawn_subagents') &&
             !snapshot.main.externalAgentId
           ? investigationAgent(snapshot.main)
           : undefined;
@@ -6629,7 +6607,6 @@ export class Coordinator {
     const workStyle = run.snapshot.harnesses?.[purpose];
     const canDelegate =
       primary &&
-      !!run.snapshot.playbook?.content.parallelInvestigation &&
       !agent.externalAgentId &&
       agent.allowedCollaborationTools.includes('spawn_subagents') &&
       (!workStyle || workStyle.allowedTools.includes('spawn_subagents'));
@@ -6662,15 +6639,7 @@ export class Coordinator {
           )
         : undefined;
     const materials: ResolvedInput[] = [];
-    const playbook = run.snapshot.playbook;
     if (primary) {
-      if (playbook)
-        materials.push({
-          name: 'playbook',
-          kind: 'run_input',
-          text: playbook.content.instructions,
-          artifactVersionId: null,
-        });
       materials.push({
         name: 'brief',
         kind: 'run_input',
@@ -8545,6 +8514,15 @@ export class Coordinator {
     return receipt;
   }
 
+  private bindPlan(run: LiveRun, input: AgentStartInput, items: ExternalPlan): WorkPlanUpdate {
+    return {
+      scope: 'execution',
+      expectedRevision: run.projection.workPlans?.[input.executionId]?.revision ?? 0,
+      criteriaVersionId: input.criteriaVersionId,
+      items: items.map((item, index) => ({ ...item, id: 'step_' + (index + 1) })),
+    };
+  }
+
   private async updateWorkPlan(
     run: LiveRun,
     input: AgentStartInput,
@@ -8552,8 +8530,8 @@ export class Coordinator {
     tool: ToolFrame,
   ): Promise<ToolOutcome> {
     const update = WorkPlanUpdate.parse(proposal.args);
-    const { executionId, attemptNo } = input;
-    const key = executionId;
+    const saved = this.recordWorkPlan(run, input, update, tool);
+    if (saved) return { ok: true, toolCallId: tool.toolCallId, result: saved };
     const refuse = (reason: ToolFinishedReason, message: string): ToolOutcome => {
       if (!this.storageError && !TERMINAL_RUN_STATUSES.has(run.projection.status))
         this.commit(run, [
@@ -8566,17 +8544,28 @@ export class Coordinator {
         error: { code: 'CAPABILITY_DENIED', message },
       };
     };
-    const current = () =>
-      !run.stop.aborted &&
-      !run.cancelRequested.has(executionId) &&
-      !run.closingExecutions.has(executionId) &&
-      WORKING.has(run.projection.status) &&
-      run.projection.tasks[input.taskId]?.activeExecutionId === executionId &&
-      (run.projection.workPlans?.[key]?.revision ?? 0) === update.expectedRevision &&
-      update.expectedRevision < 1000 &&
-      update.criteriaVersionId === run.criteriaVersionId;
-    if (!current())
-      return refuse('tool_target_changed', 'plan revision, criteria or execution changed');
+    return refuse('tool_target_changed', 'plan revision, criteria or execution changed');
+  }
+
+  private recordWorkPlan(
+    run: LiveRun,
+    input: AgentStartInput,
+    update: WorkPlanUpdate,
+    tool?: ToolFrame,
+  ) {
+    const { executionId, attemptNo } = input;
+    const previous = run.projection.workPlans?.[executionId];
+    if (
+      run.stop.aborted ||
+      run.cancelRequested.has(executionId) ||
+      run.closingExecutions.has(executionId) ||
+      !WORKING.has(run.projection.status) ||
+      run.projection.tasks[input.taskId]?.activeExecutionId !== executionId ||
+      (previous?.revision ?? 0) !== update.expectedRevision ||
+      update.expectedRevision >= 1000 ||
+      update.criteriaVersionId !== run.criteriaVersionId
+    )
+      return;
     const plan: WorkPlan = {
       scope: update.scope,
       executionId,
@@ -8585,11 +8574,13 @@ export class Coordinator {
       criteriaVersionId: update.criteriaVersionId,
       items: update.items,
     };
+    if (!tool && previous && previous.bodyHash === hashOf({ ...plan, revision: previous.revision }))
+      return;
     const bodyRef = this.ids.next('artifact_version');
     this.commit(
       run,
       [
-        ...tool.opening,
+        ...(tool?.opening ?? []),
         {
           type: 'work_plan.updated',
           executionId,
@@ -8603,19 +8594,15 @@ export class Coordinator {
             bodyHash: hashOf(plan),
           },
         },
-        ...tool.closing(bodyRef),
+        ...(tool?.closing(bodyRef) ?? []),
       ],
       () => this.store.putArtifactText(run.runId, bodyRef, canonicalJson(plan)),
     );
     return {
-      ok: true,
-      toolCallId: tool.toolCallId,
-      result: {
-        revision: plan.revision,
-        scope: plan.scope,
-        bodyRef,
-        criteriaVersionId: plan.criteriaVersionId,
-      },
+      revision: plan.revision,
+      scope: plan.scope,
+      bodyRef,
+      criteriaVersionId: plan.criteriaVersionId,
     };
   }
 
@@ -8972,6 +8959,10 @@ export class Coordinator {
         throw new Error('harness not loaded');
       // A caller cannot change the approved object while awaiting execution.
       proposal = JSON.parse(canonicalJson(proposal)) as ToolProposal;
+      if (proposal.name === 'update_plan') {
+        const report = PlanReport.safeParse(proposal.args);
+        if (report.success) proposal.args = this.bindPlan(run, input, report.data.items);
+      }
       const questionId = proposal.name === 'reply' ? proposal.args.questionId : null;
       // Checks a pause cannot change run before the safe boundary.
       const early: Refusal | null =
@@ -9946,7 +9937,7 @@ export class Coordinator {
         const observationOnly =
           !this.runtimeRecovery ||
           input.purpose !== 'main' ||
-          !this.runtimeSupported(run.snapshot, input.harness);
+          !this.runtimeSupported(run.snapshot, input.harness, run.projection);
         if (observationOnly) {
           pendingObservation = null;
           if (!this.evidence.flushRuntimeContexts) return null;
@@ -10859,6 +10850,11 @@ export class Coordinator {
       mode: run.snapshot.permissionMode ?? 'legacy',
       rules: run.externalRules.get(input.purpose),
       activePrompt: () => prompt()?.id,
+      reportPlan: (items) => {
+        if (input.purpose !== 'main' || run.snapshot.meeting || this.storageError) return;
+        const update = WorkPlanUpdate.safeParse(this.bindPlan(run, input, items));
+        if (update.success) this.recordWorkPlan(run, input, update.data);
+      },
       nextId: (kind) => this.ids.next(kind),
       owned: () => {
         try {

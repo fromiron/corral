@@ -23,7 +23,6 @@ import { BinaryArtifact, ImageGenerationProfile } from './media-artifact.ts';
 import { MeetingReadPath, MeetingRunOrigin } from './meeting.ts';
 import { MeetingHandoffOrigin } from './meeting-handoff.ts';
 import { ModelAuth, PreparedInput } from './model-requests.ts';
-import { PlaybookRef } from './playbook.ts';
 import { PreviewControlReleased, PreviewControlTaken } from './preview-control.ts';
 import { ProviderHandoffMetadata } from './provider-portability.ts';
 import { QueuedDirectiveSource } from './queue-steering.ts';
@@ -109,7 +108,6 @@ export const RunStarted = event(
     imageProfiles: z.record(Identifier, ImageGenerationProfile).optional(),
     requestId: Identifier,
     round: z.int().positive(),
-    playbook: PlaybookRef.optional(),
     specHash: Sha256Hex,
     inputHash: Sha256Hex,
     mode: z.enum(['mock', 'live']),

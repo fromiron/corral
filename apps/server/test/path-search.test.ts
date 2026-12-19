@@ -87,7 +87,7 @@ async function setup(
   git('commit', '-q', '-m', 'first');
   const db = openDatabase(':memory:');
   db.prepare(
-    "INSERT INTO work_sessions (id, project_id, playbook_json, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_1', 'default', NULL, 't', '', 0, 1, 'x', 'x', NULL, '[]')",
+    "INSERT INTO work_sessions (id, project_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_1', 'default', 't', '', 0, 1, 'x', 'x', NULL, '[]')",
   ).run();
   const clock = new FakeClock();
   const dataDir = join(temp(), 'data', 'path-search');

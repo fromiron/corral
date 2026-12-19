@@ -64,9 +64,9 @@ describe('conversation agent', () => {
     const { main } = buildRunRequest(body);
     expect(main.allowedWorkTools).toEqual([]);
     expect(main.allowedCollaborationTools).toEqual(
-      expect.arrayContaining(['ask_user', 'update_plan']),
+      expect.arrayContaining(['ask_user', 'update_plan', 'spawn_subagents', 'await_tasks']),
     );
-    for (const tool of ['write_artifact', 'submit_result', 'spawn_subagents', 'await_tasks']) {
+    for (const tool of ['write_artifact', 'submit_result']) {
       expect(main.allowedCollaborationTools).not.toContain(tool);
     }
     const coordinator = new Coordinator({
@@ -206,12 +206,12 @@ describe('progress guard', () => {
   });
 });
 
-describe('opt-in investigation', () => {
+describe('on-demand investigation', () => {
   it('returns both read-only findings to the main agent', async () => {
     const coordinator = new Coordinator({
       clock: new FakeClock(),
       ids: new SequentialIdFactory(),
-      agents: new ScriptedAgentAdapter({ turns: 1 }),
+      agents: new ScriptedAgentAdapter({ collaborate: true, turns: 1 }),
     });
     const started = coordinator.startRun(investigationRequest());
     const final = await waitForProjection(
@@ -331,6 +331,7 @@ describe('cancelling a delegating turn', () => {
       clock: new FakeClock(),
       ids: new SequentialIdFactory(),
       agents: new ScriptedAgentAdapter({
+        collaborate: true,
         turns: 1,
         beforeReply: async (_turn, input) => {
           if (input.assignment.kind !== 'delegated') return;

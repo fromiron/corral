@@ -75,6 +75,7 @@ function setup(
       maxArtifactBytes: options.maxArtifactBytes ?? SPEC_HARD_CAPS.maxArtifactBytes,
     },
     agents: new ScriptedAgentAdapter({
+      collaborate: true,
       turns: 1,
       appendNotes: false,
       reply: (_turn, input) =>

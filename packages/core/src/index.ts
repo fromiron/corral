@@ -45,7 +45,7 @@ export {
   ToolTerminationUnconfirmed,
 } from './coordinator.ts';
 export { isSecretName } from './credential-file.ts';
-export { playbookRef, reviewCriteriaHash, sha256Hex, specHash } from './definition-hash.ts';
+export { reviewCriteriaHash, sha256Hex, specHash } from './definition-hash.ts';
 export * from './directive-carry.ts';
 export * from './evaluation.ts';
 export * from './execution.ts';
@@ -99,7 +99,6 @@ export {
 } from './meeting-policy.ts';
 export * from './model-label.ts';
 export type { PartialOutput, RuntimeSnapshot } from './partial-output.ts';
-export * from './playbooks.ts';
 export * from './pr-block.ts';
 export * from './profile-context.ts';
 export * from './projection.ts';
@@ -109,7 +108,6 @@ export { fixedReasoning } from './reasoning.ts';
 export * from './redact.ts';
 export * from './repository/index.ts';
 export type { InterruptedWork, RestartContinuations } from './restart-continuation.ts';
-export * from './run-stats.ts';
 export * from './run-verdict.ts';
 export * from './session-runs.ts';
 export * from './store/run-store.ts';

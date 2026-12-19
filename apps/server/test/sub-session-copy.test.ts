@@ -36,7 +36,7 @@ it('leaves no copy and no stray branch when the start state cannot be restored',
   git(original, 'commit', '-q', '-m', 'first');
   const db = openDatabase(':memory:');
   const insert = db.prepare(
-    "INSERT INTO work_sessions (id, project_id, playbook_json, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES (?, 'default', NULL, ?, '', 0, 1, 'x', 'x', NULL, '[]')",
+    "INSERT INTO work_sessions (id, project_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES (?, 'default', ?, '', 0, 1, 'x', 'x', NULL, '[]')",
   );
   insert.run('parent', 'Parent');
   insert.run('sub', 'New conversation');

@@ -92,7 +92,14 @@ describe('session advisor selection', () => {
       expect(models).toEqual([expectedProfiles]);
       expect(readiness).toEqual({
         ready: false,
-        problems: [{ field, code: 'MODEL_UNAVAILABLE', message: 'model-b: no credentials' }],
+        problems: [
+          {
+            field,
+            code: 'MODEL_UNAVAILABLE',
+            message: 'model-b: no credentials',
+            ...(field === 'advisor' ? { reason: 'advisor_model' } : {}),
+          },
+        ],
       });
       expect(await planner.start(body, { sessionAdvisor: ON })).toMatchObject({
         runId: null,

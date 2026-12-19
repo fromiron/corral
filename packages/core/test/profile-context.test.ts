@@ -9,13 +9,13 @@ import {
   waitForProjection,
 } from '../src/index.ts';
 import { resolveProfileContext } from '../src/profile-context.ts';
-import { investigationRequest, request } from './request-fixtures.ts';
+import { request } from './request-fixtures.ts';
 
 it('freezes model settings for the main agent and investigators while admitting a request', async () => {
   let contextWindow = 64000;
   let revision = 'rev-a';
   const seen: ModelProfileSnapshot[] = [];
-  const scripted = new ScriptedAgentAdapter({ turns: 1 });
+  const scripted = new ScriptedAgentAdapter({ collaborate: true, turns: 1 });
   const coordinator = new Coordinator({
     clock: new FakeClock(),
     ids: new SequentialIdFactory(),
@@ -59,7 +59,6 @@ it('freezes model settings for the main agent and investigators while admitting 
   });
   const input = request({
     commandId: 'context_a',
-    playbook: investigationRequest().options.playbook,
   });
   const pending = starter.start(input);
   await entered.wait();

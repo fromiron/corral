@@ -42,12 +42,12 @@ export interface MeetingHandoffStart {
 type StartResult = { runId: string | null; receipt: Receipt; requestId?: string };
 type ResultConditions = Pick<
   WorkRequest,
-  'round' | 'reason' | 'checks' | 'judgements' | 'reviews' | 'approval' | 'playbook'
+  'round' | 'reason' | 'checks' | 'judgements' | 'reviews' | 'approval' | 'options'
 >;
 function conditionSummary(runId: string, work: ResultConditions) {
   const checks = work.checks?.filter((check) => check.runId === runId) ?? [];
   const names = new Set([
-    ...(work.playbook?.content.checkIds ?? []),
+    ...(work.options.checkIds ?? []),
     ...checks.map((check) => check.commandId),
   ]);
   const review = work.reviews?.findLast((item) => item.target.runId === runId);
@@ -64,14 +64,14 @@ function conditionSummary(runId: string, work: ResultConditions) {
         (check?.reason ? ' (' + check.reason + ')' : '')
       );
     }),
-    ...(review || work.playbook?.content.independentReview
+    ...(review || work.options.reviewer
       ? [
           'Independent review: ' +
             (review?.submission?.verdict ?? review?.reason ?? review?.status ?? 'not run'),
         ]
       : []),
     ...(goal ? ['Goal: ' + goal.verdict] : []),
-    ...(work.approval || work.playbook?.content.userApproval
+    ...(work.approval || work.options.userApproval
       ? ['Adoption: ' + (work.approval?.decision ?? 'not decided')]
       : []),
     ...(work.reason ? ['Reason: ' + work.reason] : []),

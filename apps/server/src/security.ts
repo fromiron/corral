@@ -138,7 +138,6 @@ export function parseCookies(header: string | undefined): Record<string, string>
 
 export const NAVIGATION_READ_ROUTES = new Set([
   '/api/v1/projects',
-  '/api/v1/projects/:projectId/playbooks',
   '/api/v1/runs',
   '/api/v1/sessions',
   '/api/v1/sessions/:sessionId',

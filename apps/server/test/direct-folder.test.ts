@@ -48,10 +48,10 @@ function filePaths(result: Record<string, unknown>): string[] {
 function database() {
   const db = openDatabase(':memory:');
   db.prepare(
-    "INSERT INTO work_sessions (id, project_id, playbook_json, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_1', 'default', NULL, 't', '', 0, 1, 'x', 'x', NULL, '[]')",
+    "INSERT INTO work_sessions (id, project_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_1', 'default', 't', '', 0, 1, 'x', 'x', NULL, '[]')",
   ).run();
   db.prepare(
-    "INSERT INTO work_sessions (id, project_id, playbook_json, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_copy', 'default', NULL, 't', '', 0, 1, 'x', 'x', NULL, '[]')",
+    "INSERT INTO work_sessions (id, project_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_copy', 'default', 't', '', 0, 1, 'x', 'x', NULL, '[]')",
   ).run();
   db.prepare(
     `INSERT INTO runs (id, request_id, spec_hash, snapshot_json, status, last_seq,
@@ -59,7 +59,7 @@ function database() {
      VALUES ('run_1', 'request_run_1', 'h', '{"permissionMode":"ask"}', 'running', 0, '{}', 'x', 'default', 'session_1')`,
   ).run();
   db.prepare(
-    "INSERT INTO work_sessions (id, project_id, playbook_json, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_2', 'default', NULL, 't', '', 0, 1, 'x', 'x', NULL, '[]')",
+    "INSERT INTO work_sessions (id, project_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_2', 'default', 't', '', 0, 1, 'x', 'x', NULL, '[]')",
   ).run();
   db.prepare(
     `INSERT INTO runs (id, request_id, spec_hash, snapshot_json, status, last_seq,

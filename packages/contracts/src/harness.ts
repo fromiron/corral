@@ -65,6 +65,9 @@ export const ResourcePath = z
   .max(500)
   .regex(/^(?!\/)(?![A-Za-z]:)(?!.*(?:^|\/)\.{1,2}(?:\/|$))(?!.*\/\/)[^\\\p{Cc}]+$/u);
 
+export const SkillRef = z.strictObject({ resourceHash: ContentHash, entry: ResourcePath });
+export type SkillRef = z.infer<typeof SkillRef>;
+
 export const ToolDescriptor = z.strictObject({
   source: z.union([
     z.literal('corral'),

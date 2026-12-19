@@ -351,15 +351,31 @@ describe('acpConversation', () => {
     );
   });
 
+  it('reports the public plan for this prompt apart from private thoughts and reply text', async () => {
+    const { conversation } = open();
+    const { host } = fakeHost();
+    const plans: unknown[] = [];
+    const handle = await conversation.adapter.start(
+      startInput('@thought hidden\n@plan in_progress Review\n@plan completed Review\n@say done'),
+      {
+        ...host,
+        reportExternalPlan: async (id, items) => {
+          plans.push({ id, items });
+        },
+      },
+    );
+    expect(await handle.waitForSettlement()).toMatchObject({ outcome: 'succeeded' });
+    expect(plans).toEqual(
+      ['in_progress', 'completed'].map((status) => ({
+        id: 'call1',
+        items: [{ title: 'Review', status }],
+      })),
+    );
+  });
+
   it('keeps one process and one session for two requests', async () => {
     const { conversation, logFile, sessions } = open();
-    const first = startInput('@say one');
-    first.inputs.push({
-      kind: 'run_input',
-      name: 'playbook',
-      text: 'FIRST REQUEST ONLY',
-      artifactVersionId: null,
-    });
+    const first = startInput('@say one\nFIRST REQUEST ONLY');
     const handle = await conversation.adapter.start(first, fakeHost().host);
     await handle.waitForSettlement();
     await ask(conversation, '@say two');
@@ -374,7 +390,6 @@ describe('acpConversation', () => {
     expect(String(prompts[0]?.text)).toContain('STABLE INSTRUCTION');
     expect(String(prompts[1]?.text)).not.toContain('STABLE INSTRUCTION');
     expect(String(prompts[0]?.text)).toContain('FIRST REQUEST ONLY');
-    expect(String(prompts[0]?.text)).toContain('current request only');
     expect(String(prompts[1]?.text)).not.toContain('FIRST REQUEST ONLY');
   });
 

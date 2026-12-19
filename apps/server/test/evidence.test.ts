@@ -423,8 +423,8 @@ function ledger(
   const session = (id: string) =>
     db
       .prepare(
-        `INSERT INTO work_sessions (id,project_id,playbook_json,title,objective,pinned,revision,created_at,
-           updated_at,archived_at,entries_json) VALUES (?,'default',NULL,'t','',0,1,?,?,NULL,'[]')`,
+        `INSERT INTO work_sessions (id,project_id,title,objective,pinned,revision,created_at,
+           updated_at,archived_at,entries_json) VALUES (?,'default','t','',0,1,?,?,NULL,'[]')`,
       )
       .run(id, stamp, stamp);
   const run = (

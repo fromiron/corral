@@ -16,7 +16,7 @@ export async function runGoal(
   attached: boolean,
   command: ParsedGoalCommand,
   sessionId: string | undefined,
-  options: Pick<WorkOptions, 'choice' | 'mode' | 'playbook'>,
+  options: Pick<WorkOptions, 'choice' | 'mode'>,
   newId: () => string,
   io: CliIO,
 ): Promise<number> {

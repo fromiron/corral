@@ -99,7 +99,7 @@ function defaults() {
   service.setDefault('project', 'default', 0, { profileId: 'project', revision: 1 });
 }
 
-it('previews a playbook skill without creating a profile or changing the defaults', () => {
+it('previews a requested skill without creating a profile or changing the defaults', () => {
   const profiles = service.store.listProfiles();
   const result = service.preview({ purpose: 'main', skills: [refs.first!] }, 'default');
   expect(result.snapshot?.resources).toContainEqual(
@@ -110,7 +110,7 @@ it('previews a playbook skill without creating a profile or changing the default
     expect(service.store.getDefault(scope, 'default').revision).toBe(0);
 });
 
-it('stops a pending playbook when the selected skill bytes change after preflight', async () => {
+it('stops a pending request when the selected skill bytes change after preflight', async () => {
   const hash = await install('pending', ['pending']);
   const skill = refs.pending!;
   const selected = { purpose: 'main' as const, skills: [skill] };

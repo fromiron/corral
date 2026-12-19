@@ -4,7 +4,6 @@ import {
   type ModelProfileSnapshot,
   type PermissionMode,
   type PermissionModeSource,
-  type PlaybookSnapshot,
   type RunInput,
   type RunLimits,
   type StartRunRequest,
@@ -25,7 +24,6 @@ export function agentConfig(overrides: Partial<AgentConfig> = {}): AgentConfig {
 export function runRequest(overrides: Partial<StartRunRequest> = {}): StartRunRequest {
   const main = overrides.main ?? agentConfig();
   const mode = overrides.mode ?? 'mock';
-  const playbook = overrides.playbook;
   const { externalAgentId, externalAgentConfig } = main;
   return {
     schemaVersion: '0.1',
@@ -48,17 +46,6 @@ export function runRequest(overrides: Partial<StartRunRequest> = {}): StartRunRe
           : {}),
       },
       mode,
-      ...(playbook
-        ? {
-            playbook:
-              playbook.scope === 'draft'
-                ? { kind: 'draft', content: playbook.content }
-                : {
-                    kind: 'saved',
-                    ref: { scope: playbook.scope, id: playbook.id, hash: playbook.hash },
-                  },
-          }
-        : {}),
     },
     ...overrides,
   };
@@ -73,7 +60,6 @@ interface Snapshot {
   input: RunInput;
   main: AgentConfig;
   advisor?: AgentConfig;
-  playbook?: PlaybookSnapshot;
   limits: RunLimits;
   mode: 'mock' | 'live';
   models: Record<string, ModelProfileSnapshot>;

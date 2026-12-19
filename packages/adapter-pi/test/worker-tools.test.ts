@@ -28,16 +28,11 @@ const start = {
   assignment: { kind: 'main' },
 } satisfies Parameters<typeof systemPrompt>[0];
 
-it('keeps one-off playbook guidance in the current assignment and preserves the system prefix', () => {
+it('keeps the request in user input and the agent instructions in the system prefix', () => {
   const guidance = 'Check the financial claims only.';
-  const input = { ...start, playbook: guidance };
-  const sections = promptSections(input);
-  expect(sections.filter((section) => section.name !== 'corral_playbook')).toEqual(
-    promptSections(start),
-  );
-  expect(systemPrompt(input)).toContain('current request only');
-  expect(systemPrompt(input).split(guidance)).toHaveLength(2);
-  expect(userPrompt(input)).not.toContain(guidance);
+  const input = { ...start, inputs: [{ name: 'brief', artifactVersionId: null, text: guidance }] };
+  expect(systemPrompt(input)).toBe(systemPrompt(start));
+  expect(userPrompt(input)).toContain(guidance);
   expect(userPrompt(start)).not.toContain(guidance);
   expect(userPrompt(start)).not.toContain(start.agent.prompt);
 });
@@ -147,6 +142,7 @@ it('describes update_plan as a plain checklist with no verification fields', () 
   const schema = JSON.stringify(parametersOf('update_plan', start));
   expect(schema).toContain('"title"');
   expect(schema).toContain('"status"');
+  expect(schema).not.toMatch(/criteriaVersionId|expectedRevision|"id"|"scope"/);
   expect(schema).not.toContain('requiresVerification');
   expect(schema).not.toContain('evidenceRefs');
   expect(TOOL_TEXT.update_plan).not.toMatch(/verification|run_check|resultRef|evidence/i);

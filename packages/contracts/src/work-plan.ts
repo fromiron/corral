@@ -25,6 +25,13 @@ export const WorkPlanItems = z
     'only one item may be in progress',
   );
 
+export const ExternalPlan = z
+  .array(WorkPlanItems.element.omit({ id: true }))
+  .min(1)
+  .max(20);
+export type ExternalPlan = z.infer<typeof ExternalPlan>;
+export const PlanReport = z.strictObject({ items: ExternalPlan });
+
 const UPDATE_FIELDS = ['scope', 'expectedRevision', 'criteriaVersionId', 'items'] as const;
 
 export const WorkPlanUpdate = z.strictObject({

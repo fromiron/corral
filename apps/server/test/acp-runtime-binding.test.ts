@@ -11,7 +11,6 @@ import {
   WorkspacesApi,
 } from '@corral/client';
 import {
-  BUILTIN_PLAYBOOKS,
   type CompareLaunchResult,
   type CreateRunRequest,
   type ExternalAgentConfig,
@@ -546,13 +545,6 @@ it('compares one ACP and two Pi attempts at the same pinned starting tree', asyn
   };
   const path = `/sessions/${f.sessionId}/compare-launch`;
   const send = (body: unknown) => f.request(path, { method: 'POST', body: JSON.stringify(body) });
-  const denied = await send({
-    ...command,
-    commandId: 'compare_parallel_acp',
-    playbook: { kind: 'draft', content: { ...BUILTIN_PLAYBOOKS[0]!, parallelInvestigation: true } },
-  });
-  expect(denied.ok).toBe(false);
-  expect((await denied.json()).error.code).toBe('CAPABILITY_DENIED');
   expect(await (await f.request(`/sessions/${f.sessionId}/attempt-groups`)).json()).toEqual([]);
   expect(f.log()).toEqual([]);
   const response = await send(command);
@@ -602,7 +594,7 @@ it('compares one ACP and two Pi attempts at the same pinned starting tree', asyn
   expect(await (await f.request(`/sessions/${f.sessionId}/attempt-groups`)).json()).toHaveLength(1);
 });
 
-it('checks external drivers and playbook constraints before spawning any agent', async () => {
+it('checks external drivers and reviewer capability before spawning any agent', async () => {
   const agent = await f.registerFixture();
   const request = {
     schemaVersion: '0.1',
@@ -618,18 +610,6 @@ it('checks external drivers and playbook constraints before spawning any agent',
     problems: [{ code: 'CAPABILITY_DENIED', field }],
   });
   expect(await transport.prepareRun({ ...request, mode: 'mock' })).toMatchObject(denied('model'));
-  const content = BUILTIN_PLAYBOOKS[0]!;
-  expect(
-    await transport.prepareRun({
-      ...request,
-      playbook: { kind: 'draft', content: { ...content, parallelInvestigation: true } },
-    }),
-  ).toMatchObject(denied('parallelInvestigation'));
-  const unused = {
-    ...request,
-    reviewer: { modelProfile: 'missing-pi' },
-    playbook: { kind: 'draft' as const, content },
-  };
   const repository = f.repository();
   const setAdvisor = async (modelProfile: string | null) => {
     const session = await repository.getSession(f.sessionId);
@@ -641,31 +621,29 @@ it('checks external drivers and playbook constraints before spawning any agent',
     expect(saved.ok).toBe(true);
   };
   await setAdvisor('missing-pi');
-  expect(await transport.prepareRun(unused)).toMatchObject({
+  expect(await transport.prepareRun(request)).toMatchObject({
     ready: false,
     problems: [{ field: 'advisor', reason: 'advisor_model' }],
   });
-  expect(await transport.startRun({ ...unused, commandId: 'unavailable_advisor' })).toMatchObject({
+  expect(await transport.startRun({ ...request, commandId: 'unavailable_advisor' })).toMatchObject({
     runId: null,
     receipt: { error: { reason: 'advisor_model' } },
   });
   await setAdvisor('model-a');
-  expect(await transport.prepareRun(unused)).toEqual({ ready: true, problems: [] });
+  expect(await transport.prepareRun(request)).toEqual({ ready: true, problems: [] });
   await setAdvisor(null);
-  expect(await transport.prepareRun(unused)).toEqual({ ready: true, problems: [] });
-  const review = { kind: 'draft', content: { ...content, independentReview: true } } as const;
-  expect(await transport.prepareRun({ ...request, playbook: review })).toMatchObject(
+  expect(await transport.prepareRun(request)).toEqual({ ready: true, problems: [] });
+  expect(await transport.prepareRun({ ...request, reviewer: request.choice })).toMatchObject(
     denied('reviewer'),
   );
   expect(
     await transport.prepareRun({
       ...request,
-      playbook: review,
       reviewer: { modelProfile: 'missing-pi' },
     }),
   ).toMatchObject({ ready: false, problems: [{ field: 'reviewer' }] });
   expect(f.log()).toEqual([]);
-  const started = await transport.startRun(unused);
+  const started = await transport.startRun(request);
   expect(started.runId).toBeTruthy();
   await vi.waitFor(
     () => expect(f.server.coordinator.getWorkRequest(started.requestId!)?.phase).toBe('completed'),

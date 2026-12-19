@@ -17,12 +17,12 @@ interface ContinuationOptions {
 
 export function effectiveContinuationLimit(
   goal?: ContinuationOptions,
-  playbook?: ContinuationOptions,
+  options?: ContinuationOptions,
 ): number {
   const byGoal = goal?.maxContinuations;
-  const byPlaybook = playbook?.maxContinuations;
-  if (byGoal !== undefined && byPlaybook !== undefined) return Math.min(byGoal, byPlaybook);
-  return byGoal ?? byPlaybook ?? (goal ? 5 : 0);
+  const byRequest = options?.maxContinuations;
+  if (byGoal !== undefined && byRequest !== undefined) return Math.min(byGoal, byRequest);
+  return byGoal ?? byRequest ?? (goal ? 5 : 0);
 }
 
 export type GoalWork =
@@ -132,7 +132,7 @@ export class ConversationGoals {
     runId: string,
     work: GoalWork,
     judge: GoalJudge,
-    playbook?: ContinuationOptions,
+    options?: ContinuationOptions,
   ) {
     const now = this.clock.nowIso();
     const goal: GoalRecord =
@@ -145,7 +145,7 @@ export class ConversationGoals {
             head: {
               goalId: runId,
               criteria: work.input.criteria,
-              maxContinuations: effectiveContinuationLimit(work.input, playbook),
+              maxContinuations: effectiveContinuationLimit(work.input, options),
               roundNo: 0,
               phase: 'working',
               judge,

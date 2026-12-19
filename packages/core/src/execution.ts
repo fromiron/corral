@@ -4,7 +4,6 @@ import {
   DEFAULT_LIMITS,
   FILE_TOOLS,
   type HarnessBindingRef,
-  type PlaybookSnapshot,
   type StartRunRequest,
   WEB_RESEARCH_TOOLS,
   type WorkTool,
@@ -24,7 +23,6 @@ export interface RunPreparation {
   workspace?: SessionFiles;
   commandTools?: boolean;
   criteria?: readonly string[];
-  playbook?: PlaybookSnapshot;
   advisor?: SessionAdvisorChoice | null;
   harness?: HarnessBindingRef;
   requestHash?: string;
@@ -70,10 +68,26 @@ export function mainAgent(request: CreateRunRequest, context: RunPreparation = {
   if (request.imageProfile && !external && canEdit) allowedWorkTools.push('generate_image');
   const web = !external && mode === 'live' && context.webSearch;
   if (web) allowedWorkTools.push(...WEB_RESEARCH_TOOLS);
-  const investigate = !external && context.playbook?.content.parallelInvestigation;
+  const investigate = !external && !context.aside && canEdit;
+  const instruction = /^\/(plan|persistent)\s+\S/u.exec(request.brief.trim())?.[1];
   const prompt = [
     "Answer the person's latest request directly and completely, using earlier messages as context.",
     'State routine assumptions. Keep exact evidence references. Report failures and any unverified work.',
+    'Match your effort to the request. For self-contained questions, give the answer directly. For longer work, briefly share what you will do next when a finding changes the plan.',
+    ...(instruction === 'plan'
+      ? [
+          'The person asks you to propose a plan only. Investigate as needed, describe the approach and validation, then wait for a follow-up before making changes.',
+        ]
+      : instruction === 'persistent'
+        ? [
+            'Persist through implementation, verification and corrections until the requested result is ready, the person stops you or a concrete blocker requires their input.',
+          ]
+        : []),
+    ...(external
+      ? [
+          'When distinct steps are worth following, keep a short live plan in the language of the request using your native task list if available, or a brief progress update.',
+        ]
+      : []),
     ...(!external
       ? [
           'Use tools as needed. Ask the person only for decisions that materially change the work.',
@@ -82,11 +96,10 @@ export function mainAgent(request: CreateRunRequest, context: RunPreparation = {
       : []),
     ...(investigate
       ? [
-          'You may delegate up to two independent read-only investigations. Give each a self-contained task, read their results, and integrate the answer and edits yourself.',
+          'If independent investigations benefit from running in parallel, delegate the research and integrate the findings yourself.',
         ]
       : []),
   ].join(' ');
-  const skills = context.playbook?.content.skills;
   return {
     name: 'Assistant',
     prompt,
@@ -102,7 +115,6 @@ export function mainAgent(request: CreateRunRequest, context: RunPreparation = {
     ...(!external && harness ? { harness } : {}),
     ...(request.imageProfile && !external && canEdit ? { imageProfile: request.imageProfile } : {}),
     ...(request.editingMode && !external && canEdit ? { editingMode: request.editingMode } : {}),
-    ...(!external && skills?.length ? { skills } : {}),
     ...(web ? { webSourcesOnly: true } : {}),
     allowedWorkTools,
     allowedCollaborationTools: external
@@ -148,7 +160,7 @@ export function buildRunRequest(
   const { schemaVersion, commandId, sessionId, brief, conversation, references, ...options } =
     request;
   const main = mainAgent(request, context);
-  const { playbook, advisor, requestHash } = context;
+  const { advisor, requestHash } = context;
   const criteria = context.criteria?.length
     ? [...context.criteria]
     : (request.goal?.criteria ?? ['Do what the request asks.']);
@@ -167,10 +179,7 @@ export function buildRunRequest(
     main,
     limits: { ...DEFAULT_LIMITS },
     ...(advisor ? { advisor: sessionAdvisor(main, advisor) } : {}),
-    ...(playbook ? { playbook } : {}),
-    ...(options.reviewer && playbook?.content.independentReview
-      ? { reviewer: options.reviewer }
-      : {}),
+    ...(options.reviewer ? { reviewer: options.reviewer } : {}),
     ...(requestHash ? { requestHash } : {}),
     ...(options.permissionMode ? { permissionMode: options.permissionMode } : {}),
     ...(options.startFrom ? { startFrom: options.startFrom } : {}),

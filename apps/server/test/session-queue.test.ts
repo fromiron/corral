@@ -14,11 +14,9 @@ import {
   type TextAttachment,
 } from '@corral/contracts';
 import {
-  builtinPlaybooks,
   createTextAttachment,
   entryStartReferences,
   type NewSessionEntry,
-  playbookRef,
   queuedSessionCommandId,
   type SessionEntry,
   type SessionEntryStart,
@@ -321,35 +319,27 @@ it('keeps queued work intact while archived and starts it once after restore', a
   expect(await s.repository.getSession(sessionId)).toMatchObject({ archivedAt: null });
 });
 
-it('runs the queued playbook snapshot even after a different one is pinned', async () => {
+it('uses the queued model even after the default changes', async () => {
   const s = await setup();
   const session = await s.session();
-  const [fix, review] = await s.transport.listPlaybooks(session.projectId);
-  if (!fix || !review) throw new Error('missing presets');
   const gate = s.hold();
   const first = await s.ask(session.sessionId, 'cmd_wait');
-  const entry = await s.queue(session.sessionId, 'Find the bug.', {
-    start: {
-      ...START,
-      playbook: { kind: 'saved', ref: { scope: fix.scope, id: fix.id, hash: fix.hash } },
-    },
-  });
+  const entry = await s.queue(session.sessionId, 'Find the bug.', { start: START });
   const current = await s.repository.getSession(session.sessionId);
   if (!current) throw new Error('missing session');
   const changed = await s.repository.updateSession(session.sessionId, {
     expectedRevision: current.revision,
-    playbook: { kind: 'draft', content: review.content },
+    choice: { modelProfile: 'model-b' },
   });
   expect(changed.ok).toBe(true);
   gate.open();
   await s.ended(first.runId);
   const next = await s.settledEntry(session.sessionId, entry.entryId);
   expect(next?.state).toBe('started');
-  expect((await s.transport.getRunSnapshot(next?.runId ?? ''))?.playbook).toEqual(fix);
-  expect((await s.repository.getSession(session.sessionId))?.playbook).toEqual({
-    kind: 'draft',
-    content: review.content,
-  });
+  expect((await s.transport.getRunSnapshot(next?.runId ?? ''))?.main.modelProfile).toBe(
+    START.choice.modelProfile,
+  );
+  expect((await s.repository.getSession(session.sessionId))?.choice?.modelProfile).toBe('model-b');
 });
 
 it('a screen starting the same entry reaches the same single run', async () => {
@@ -596,10 +586,10 @@ it('records a refused start on the entry with its reason', async () => {
   const session = await s.session();
   const gate = s.hold();
   const first = await s.ask(session.sessionId, 'cmd_first');
-  const entry = await s.queue(session.sessionId, 'Use a missing playbook.', {
+  const entry = await s.queue(session.sessionId, 'Use a missing check.', {
     start: {
       ...START,
-      playbook: { kind: 'saved', ref: { scope: 'project', id: 'missing', hash: '0'.repeat(64) } },
+      checkIds: ['missing'],
     },
   });
   gate.open();
@@ -1619,7 +1609,7 @@ it('blocks manual and automatic queue starts while waiting for adoption, even ac
     commandId: 'proposal',
     sessionId,
     brief: 'Report the change.',
-    playbook: { kind: 'draft', content: { ...builtinPlaybooks()[0]!.content, userApproval: true } },
+    userApproval: true,
   });
   await s.ended(first.runId);
   const entry = await s.queue(sessionId, 'After the result.', { start: START });
@@ -1685,23 +1675,18 @@ it('blocks manual and automatic queue starts while waiting for adoption, even ac
 });
 
 it.each([true, false])(
-  'rechecks the saved request with required checks %s independently of the opposite conversation default',
+  'rechecks queued verification requirements (%s) independently of another draft',
   async (required) => {
     const s = await setup();
     const { sessionId, revision } = await s.session();
-    const book = (checks: boolean) => ({
-      kind: 'draft' as const,
-      content: { ...builtinPlaybooks()[0]!.content, checkIds: checks ? ['project-test'] : [] },
-    });
     const saved = await s.repository.updateSession(sessionId, {
       expectedRevision: revision,
-      playbook: book(!required),
       autoStart: true,
     });
     expect(saved.ok).toBe(true);
     const gate = s.hold();
     const first = await s.ask(sessionId, 'before');
-    const start = { ...START, playbook: book(required) };
+    const start = { ...START, checkIds: required ? ['project-test'] : [] };
     const entry = await s.queue(sessionId, 'Queued instructions.', { start });
     const manual: CreateRunRequest = {
       ...start,
@@ -1715,7 +1700,7 @@ it.each([true, false])(
     const current = await s.transport.prepareRun({
       ...manual,
       commandId: 'not_sent',
-      playbook: book(!required),
+      checkIds: required ? [] : ['project-test'],
     });
     expect(current.ready).toBe(required);
     expect(check.ready).toBe(!required);
@@ -1732,59 +1717,8 @@ it.each([true, false])(
       expect(s.runsOf(sessionId)).toHaveLength(1);
     } else {
       expect(auto?.state).toBe('started');
-      expect(s.server.coordinator.getRunSnapshot(auto!.runId!)?.playbook?.content).toEqual(
-        start.playbook.content,
-      );
+      expect(s.server.coordinator.getRunSnapshot(auto!.runId!)?.input.brief).toBe(entry.text);
       expect(s.runsOf(sessionId)).toHaveLength(2);
     }
   },
 );
-
-it('runs the queued project playbook version after a later edit without changing the following request', async () => {
-  const s = await setup();
-  const { sessionId, projectId } = await s.session();
-  const catalog = await s.transport.playbookCatalog(projectId, sessionId);
-  const target = catalog.locations.find((place) => place.scope === 'project')!;
-  const content = {
-    ...builtinPlaybooks()[0]!.content,
-    id: 'login',
-    name: 'Log in',
-    instructions: 'Only the first version.',
-  };
-  const original = await s.transport.savePlaybook(projectId, {
-    commandId: 'save_one',
-    target,
-    sessionId,
-    content,
-    expected: null,
-  });
-  const gate = s.hold();
-  const first = await s.ask(sessionId, 'busy');
-  const entry = await s.queue(sessionId, 'Apply the original.', {
-    start: { ...START, playbook: { kind: 'saved', ref: playbookRef(original.snapshot) } },
-  });
-  const edited = await s.transport.savePlaybook(projectId, {
-    commandId: 'save_two',
-    target,
-    sessionId,
-    expected: original.version,
-    content: { ...content, instructions: 'Only the second version.' },
-  });
-  gate.open();
-  await s.ended(first.runId);
-  const next = await s.settledEntry(sessionId, entry.entryId);
-  expect(next?.state).toBe('started');
-  await s.ended(next!.runId!);
-  expect((await s.transport.getRunSnapshot(next!.runId!))?.playbook).toEqual(original.snapshot);
-  const fresh = await s.transport.startRun({
-    sessionId,
-    commandId: 'fresh',
-    brief: 'Now use the new version.',
-    schemaVersion: '0.1',
-    ...START,
-    playbook: { kind: 'saved', ref: playbookRef(edited.snapshot) },
-  });
-  await s.ended(fresh.runId);
-  expect((await s.transport.getRunSnapshot(fresh.runId!))?.playbook).toEqual(edited.snapshot);
-  expect(s.runsOf(sessionId)).toHaveLength(3);
-});

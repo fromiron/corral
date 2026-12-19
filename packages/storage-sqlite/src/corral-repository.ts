@@ -68,13 +68,13 @@ export class SqliteCorralRepository implements CorralRepository {
       ),
       session: db.prepare(`${visibleSessions} WHERE id = ?`),
       upsertSession: db.prepare(
-        `INSERT INTO work_sessions (id, project_id, playbook_json, title, objective, pinned, revision,
+        `INSERT INTO work_sessions (id, project_id, title, objective, pinned, revision,
            created_at, updated_at, archived_at, entries_json, choice_json, auto_title, meeting_json,
            criteria_json, auto_start, advisor_json)
-         VALUES (@sessionId, @projectId, @playbookJson, @title, @objective, @pinned, @revision,
+         VALUES (@sessionId, @projectId, @title, @objective, @pinned, @revision,
            @createdAt, @updatedAt, @archivedAt, @entries, @choiceJson, @autoTitle, @meetingJson,
            @criteriaJson, @autoStartFlag, @advisorJson)
-         ON CONFLICT (id) DO UPDATE SET playbook_json = excluded.playbook_json, title = excluded.title,
+         ON CONFLICT (id) DO UPDATE SET title = excluded.title,
            choice_json = excluded.choice_json, auto_title = excluded.auto_title,
            meeting_json = excluded.meeting_json, criteria_json = excluded.criteria_json,
            auto_start = excluded.auto_start, advisor_json = excluded.advisor_json,
@@ -373,7 +373,6 @@ export class SqliteCorralRepository implements CorralRepository {
       autoTitle: s.autoTitle ? 1 : 0,
       entries: JSON.stringify(s.entries),
       choiceJson: s.choice ? JSON.stringify(s.choice) : null,
-      playbookJson: s.playbook ? JSON.stringify(s.playbook) : null,
       meetingJson: s.meeting ? JSON.stringify(s.meeting) : null,
       criteriaJson: JSON.stringify(s.criteria ?? []),
       autoStartFlag: s.autoStart === false ? 0 : 1,
@@ -408,7 +407,6 @@ interface ProjectRow {
 interface SessionRow {
   id: string;
   project_id: string;
-  playbook_json: string | null;
   title: string;
   objective: string;
   pinned: number;
@@ -436,7 +434,6 @@ function sessionFromRow(row: SessionRow): StoredWorkSession {
     reviewPrOrigin: row.review_pr_origin_json ? readJson(row.review_pr_origin_json, row.id) : null,
     sessionId: row.id,
     projectId: row.project_id,
-    playbook: row.playbook_json === null ? null : readJson(row.playbook_json, row.id),
     title: row.title,
     autoTitle: row.auto_title === 1,
     objective: row.objective,

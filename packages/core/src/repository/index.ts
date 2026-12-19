@@ -12,7 +12,6 @@ import {
   MeetingState,
   ModelChoice,
   PermissionMode,
-  PlaybookPreference,
   type QueueDeliveryFailure,
   type QueuedSteeringReceipt,
   RunInput,
@@ -168,7 +167,6 @@ export interface WorkSession {
   sessionId: string;
   projectId: string;
   choice: ModelChoice | null;
-  playbook?: PlaybookPreference | null;
   title: string;
   /** True only until the first request names a session explicitly created without a user title. */
   autoTitle?: boolean;
@@ -245,7 +243,6 @@ export interface SessionChange {
   /** replaces the session's completion criteria; [] clears them. */
   criteria?: string[];
   choice?: ModelChoice | null;
-  playbook?: PlaybookPreference | null;
   pinned?: boolean;
   archived?: boolean;
   autoStart?: boolean;
@@ -331,7 +328,6 @@ export interface NewSession {
   /** a work session's completion criteria; a meeting refuses any. */
   criteria?: string[];
   choice?: ModelChoice | null;
-  playbook?: PlaybookPreference | null;
   /** creates a meeting with these participants. */
   meeting?: MeetingConfig;
 }
@@ -341,12 +337,11 @@ const MEETING_CRITERIA = 'A meeting has no completion criteria.';
 
 const SessionDefaults = z.object({
   choice: ModelChoice.nullish(),
-  playbook: PlaybookPreference.nullish(),
 });
 const invalidDefaults = {
   ok: false,
   error: 'invalid',
-  message: 'Invalid model or playbook selection.',
+  message: 'Invalid model selection.',
 } as const;
 
 export function planSessionCreate(
@@ -372,14 +367,13 @@ export function planSessionCreate(
   if (meeting && !meeting.success)
     return { ok: false, error: 'invalid', message: 'The meeting participants are not valid.' };
   const defaults = SessionDefaults.safeParse(input);
-  if (!defaults.success || (meeting && defaults.data.playbook)) return invalidDefaults;
+  if (!defaults.success) return invalidDefaults;
   return {
     ok: true,
     session: {
       reviewPrOrigin: null,
       sessionId: context.sessionId,
       projectId: input.projectId,
-      playbook: defaults.data.playbook ?? null,
       choice: defaults.data.choice ?? null,
       title,
       autoTitle: input.autoTitle === true,
@@ -421,7 +415,7 @@ export function planSessionUpdate(
   )
     return { ok: false, error: 'invalid', message: 'The advisor names one model profile.' };
   const defaults = SessionDefaults.safeParse(change);
-  if (!defaults.success || (current.meeting && defaults.data.playbook)) return invalidDefaults;
+  if (!defaults.success) return invalidDefaults;
   if (
     change.meeting !== undefined &&
     (!current.meeting || !MeetingState.safeParse(change.meeting).success)
@@ -452,7 +446,6 @@ export function planSessionUpdate(
       ...(title !== undefined ? { title, autoTitle: false } : {}),
       ...(change.objective !== undefined ? { objective: change.objective.trim() } : {}),
       ...(criteria ? { criteria: criteria.data } : {}),
-      ...(change.playbook !== undefined ? { playbook: defaults.data.playbook ?? null } : {}),
       ...(change.choice !== undefined ? { choice: defaults.data.choice ?? null } : {}),
       ...(change.pinned !== undefined ? { pinned: change.pinned } : {}),
       ...(change.pinned && current.triage?.settled
@@ -1030,7 +1023,7 @@ export interface KeyValueStore {
   removeItem(key: string): void;
 }
 
-const PREFIX = 'corral:playbook:';
+const PREFIX = 'corral:chat:';
 const PROJECTS_KEY = `${PREFIX}projects`;
 const SESSIONS_KEY = `${PREFIX}sessions`;
 const StoredProject = z.strictObject({

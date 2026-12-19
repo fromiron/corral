@@ -9,7 +9,7 @@ import { SessionSearch } from '../src/session-search.ts';
 function setup(path = ':memory:') {
   const db = openDatabase(path);
   db.prepare(
-    "INSERT INTO work_sessions (id,project_id,playbook_json,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES ('session_search','default',NULL,'Search fixture','',0,1,'x','x',NULL,'[]')",
+    "INSERT INTO work_sessions (id,project_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES ('session_search','default','Search fixture','',0,1,'x','x',NULL,'[]')",
   ).run();
   return db;
 }

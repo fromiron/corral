@@ -5,8 +5,6 @@ import {
   canonicalJson,
   type HarnessBindingRef,
   type ModelProfileSnapshot,
-  type PlaybookSelection,
-  type PlaybookSnapshot,
   type RunReadiness,
   type SkillRef,
   type StartRunRequest,
@@ -15,7 +13,6 @@ import type { GoalWork } from './conversation-goal.ts';
 import type { StartRunResult } from './coordinator.ts';
 import { sha256Hex } from './definition-hash.ts';
 import { buildRunRequest, type SessionFiles } from './execution.ts';
-import { resolveBuiltinPlaybook } from './playbooks.ts';
 
 type StartSignal = { readonly aborted: boolean };
 type Models = Record<string, ModelProfileSnapshot>;
@@ -58,14 +55,8 @@ export interface WorkStarterDeps<S extends StartSignal = StartSignal> {
     preview?: boolean,
   ): HarnessBindingRef | null | undefined;
   preview?(request: StartRunRequest, newSession?: NewSession): Problem | null;
-  resolvePlaybook?(
-    selection: PlaybookSelection,
-    request: CreateRunRequest,
-    newSession?: NewSession,
-  ): PlaybookSnapshot | { error: CommandError } | null;
   precheck?(
     request: CreateRunRequest,
-    playbook?: PlaybookSnapshot,
     newSession?: NewSession,
   ): { field: Problem['field']; error: CommandError } | null;
 }
@@ -94,22 +85,7 @@ export function createWorkStarter<S extends StartSignal = StartSignal>(deps: Wor
     hash: string,
     preview = false,
   ): Preparation {
-    const { choice, mode, sessionId, playbook: selection } = request;
-    const playbook = selection
-      ? ((deps.resolvePlaybook ?? resolveBuiltinPlaybook)(selection, request, context.newSession) ??
-        undefined)
-      : undefined;
-    if (playbook && 'error' in playbook)
-      return { ok: false, field: 'playbook', error: playbook.error };
-    if (selection && !playbook)
-      return {
-        ok: false,
-        field: 'playbook',
-        error: {
-          code: 'REVISION_CONFLICT',
-          message: 'The selected playbook version is unavailable. Review the current version.',
-        },
-      };
+    const { choice, mode, sessionId } = request;
     if (
       request.mcpTools?.length &&
       (!choice.externalAgent || !sessionId || request.taskScope === 'review_only')
@@ -135,14 +111,7 @@ export function createWorkStarter<S extends StartSignal = StartSignal>(deps: Wor
         },
       };
     if (choice.externalAgent) {
-      const field =
-        playbook?.content.skills.length || request.invokedSkill
-          ? 'skills'
-          : request.harness
-            ? 'harness'
-            : playbook?.content.parallelInvestigation
-              ? 'parallelInvestigation'
-              : null;
+      const field = request.invokedSkill ? 'skills' : request.harness ? 'harness' : null;
       if (field)
         return {
           ok: false,
@@ -153,14 +122,14 @@ export function createWorkStarter<S extends StartSignal = StartSignal>(deps: Wor
           },
         };
     }
-    const problem = deps.precheck?.(request, playbook, context.newSession);
+    const problem = deps.precheck?.(request, context.newSession);
     if (problem) return { ok: false, ...problem };
     const advisor = context.sessionAdvisor;
     const profiles = new Set<string>();
     if (!choice.externalAgent) profiles.add(choice.modelProfile);
     if (advisor) profiles.add(advisor.modelProfile);
-    if (playbook?.content.independentReview) {
-      const reviewer = request.reviewer ?? choice;
+    if (request.reviewer) {
+      const reviewer = request.reviewer;
       if (reviewer.externalAgent)
         return {
           ok: false,
@@ -214,7 +183,6 @@ export function createWorkStarter<S extends StartSignal = StartSignal>(deps: Wor
       commandTools: !!harness || !!choice.externalAgent,
       criteria: context.sessionCriteria?.length ? [...context.sessionCriteria] : undefined,
       advisor,
-      playbook,
       requestHash: hash,
       webSearch: deps.webSearch,
       harness,

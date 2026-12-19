@@ -4,11 +4,11 @@
 
 ## 요청과 회차
 
-[작업 방식](features/playbook.md)을 고르지 않으면 대화의 현재 모델과 추론 설정으로 바로 답한다. 선택한 경우에도 같은 에이전트가 지침과 필요한 스킬을 받아 일한다. 경로를 정하거나 작업자를 배정하는 모델 호출은 없다.
+[일반 요청](features/conversation-work.md)은 대화의 현재 모델과 추론 설정으로 시작한다. 실행 중 활동과 계획, 검토 및 검사 결과는 각각의 근거에 따라 표시한다.
 
 | 단위 | Coordinator가 기록하는 내용 |
 |---|---|
-| `WorkRequest` | 한 번 접수한 입력과 작업 방식 버전, 완료 조건, 현재 회차, [앞 회차에서 시작한 조사 수](features/delegation-view.md), 남은 보완 횟수, 최종 상태와 이유. 접수한 요청의 ID는 보완 내내 같다. |
+| `WorkRequest` | 한 번 접수한 입력과 완료 조건, 현재 회차, [앞 회차에서 시작한 조사 수](features/delegation-view.md), 남은 보완 횟수, 최종 상태와 이유. 접수한 요청의 ID는 보완 내내 같다. |
 | `Run` | 요청의 최초 작업 또는 보완 한 회차. `requestId`와 1부터 시작하는 `round`를 기록한다. 종료한 실행의 입력, 변경, 검사와 결과는 다시 쓰지 않는다. |
 | `ExecutionSpec` | 주 작업(`main`), 조사(`inspect`), 검사(`check`), 독립 검토(`review`), 조언(`advisor`), 질문 응답(`reply`)에 필요한 목적, 범위, 시도, 입력, 대상, 허용 도구. 모델이 필요한 경우에만 모델을 지정한다. 회의 참가자의 답변은 해당 참가자의 주 작업이다. |
 
@@ -42,11 +42,11 @@
 
 검토자에게만 `submit_review`를 제공한다. 허용한 자료의 읽기와 판정 제출 외에 쓰기, 셸, 임의 확장과 재위임을 차단한다. 검토자는 `pass`, `revise`, `inconclusive` 중 하나와 요약, 기준별 지적과 근거 참조를 제출한다. 모델은 해당 호출의 짧은 근거 번호를 인용한다. 호스트가 번호를 원래 근거 ID로 바꾸고 검토 시도, 대상 결과와 기준 버전을 결합한다. 모델이 해당 식별자를 지정하거나 알 수 없는 번호를 인용하면 무효다. `pass`의 지적은 참고 의견이다. 수정을 요구할 때는 `revise`와 한 건 이상의 지적이 필요하다. 호스트는 저장 전에 대상과 기준 번호, 참조 가능한 근거를 대조한다. 같은 제출을 한 번만 기록한다. 일반 텍스트, 형식 오류, 알 수 없는 기준, 다른 버전의 제출과 `inconclusive`를 통과로 세지 않는다. 취소 뒤의 응답은 원래 시도의 기록에만 남긴다. [진행 중 조언](features/advisor.md)은 이 판정을 대신할 수 없다.
 
-**종료 후 한 번 검토**는 사용자가 확정한 마지막 결과에 같은 검토 규칙을 적용한다. 대화에서 실제 실행이 종료되고 결과와 기준이 남아 있어야 한다. 호출 전에 선택한 검토 모델과 보낼 범위(원래 요청·기준, 당시 변경이나 결과, 해당 검사 근거)를 알린다. 고정한 변경을 읽을 수 없을 때 현재 파일로 대체하지 않는다. 필수 검토와 별도로 시도를 기록하며 원래 요청의 판정·채택·회차·보완 한도와 대기열은 바뀌지 않는다. 기록을 다시 열면 이전 판정을 먼저 보인다. 새 호출을 시작하는 **다시 검토**와 유실된 응답을 확인하는 동작을 구분한다. 중지하거나 응답이 유실돼도 새 호출을 자동으로 시작하지 않는다. 지적을 보완하려면 [새 요청](features/playbook.md)을 직접 보낸다.
+**종료 후 한 번 검토**는 사용자가 확정한 마지막 결과에 같은 검토 규칙을 적용한다. 대화에서 실제 실행이 종료되고 결과와 기준이 남아 있어야 한다. 호출 전에 선택한 검토 모델과 보낼 범위(원래 요청·기준, 당시 변경이나 결과, 해당 검사 근거)를 알린다. 고정한 변경을 읽을 수 없을 때 현재 파일로 대체하지 않는다. 필수 검토와 별도로 시도를 기록하며 원래 요청의 판정·채택·회차·보완 한도와 대기열은 바뀌지 않는다. 기록을 다시 열면 이전 판정을 먼저 보인다. 새 호출을 시작하는 **다시 검토**와 유실된 응답을 확인하는 동작을 구분한다. 중지하거나 응답이 유실돼도 새 호출을 자동으로 시작하지 않는다. 지적을 보완하려면 [새 요청](features/conversation-work.md)을 직접 보낸다.
 
 ## Request ownership and transport
 
-A lost HTTP connection to a Playbook suggestion or one-time review leaves the accepted operation running. Resending the identical ID and input joins the pending operation or reads the stored outcome. If the host lost the outcome, it returns `REQUEST_OUTCOME_UNKNOWN` without dispatching another call. An explicit stop uses the corresponding `/cancel` endpoint with the same operation ID and input. The SDK sends that request on an explicit abort. A different input or target conflicts. The response says `stopping` while cancellation is pending or `settled` if there is nothing left to stop. A stop that arrives first records a cancellation to prevent a delayed start. A late stop preserves an outcome already recorded.
+A lost HTTP connection to a one-time review leaves the accepted operation running. Resending the identical ID and input joins the pending operation or reads the stored outcome. If the host lost the outcome, it returns `REQUEST_OUTCOME_UNKNOWN` without dispatching another call. An explicit stop uses the corresponding `/cancel` endpoint with the same operation ID and input. The SDK sends that request on an explicit abort. A different input or target conflicts. The response says `stopping` while cancellation is pending or `settled` if there is nothing left to stop. A stop that arrives first records a cancellation to prevent a delayed start. A late stop preserves an outcome already recorded.
 
 Core and SDK use the host ModelRegistry → ModelRequestRuntime path in normal and isolated workers. Intent identifies the logical request, owner, purpose and revision; each physical retry gets a separate attempt and retains the logical ID. Coordinator alone accepts task completion, revisions and file effects. Drafting operations have their own identity and do not create synthetic Runs. The SQLite attempt/event ledger also receives image operation observations.
 
@@ -96,7 +96,7 @@ A provider or runtime change and the first follow-up to an imported transcript u
 
 ### On-demand declarations
 
-Pi Core and SDK build the available tools for each execution from its purpose, assignment, capabilities and effective harness. For a conversational final reply with more than two built-in tools, the model starts with `run_command` when permitted, otherwise a permitted file reader if present, and `load_tools`. Without either it starts with just `load_tools`. A smaller tool set is declared directly. Question responders, Advisors and independent reviewers keep their restricted tools. [MCP discovery](harness-contract.md) and extension bindings keep their own exposure rules.
+Pi Core and SDK build the available tools for each execution from its purpose, assignment, capabilities and effective harness. For a conversational final reply with more than two built-in tools, the model starts with `run_command` when permitted, otherwise a permitted file reader if present, and `load_tools`. The model also sees `update_plan` immediately when the host permits it, even without file tools. A smaller tool set is declared directly. Question responders, Advisors and independent reviewers keep their restricted tools. [MCP discovery](harness-contract.md) and extension bindings keep their own exposure rules.
 
 `load_tools` offers only the remaining permitted names as choices. The model can select several in one call, including `list_files` and `read_file` for project access without shell commands. No routing model or keyword rule chooses the tools. A successful selection exposes the requested schemas from the next model call in this execution, including after compaction. It keeps the protected instructions in the stable prompt prefix and preserves the skill index when the reader is deferred. Duplicate selections do not repeat declarations. An unknown or out-of-scope selection activates nothing. An execution starts with its own selection even when continuing a prior conversation or checkpoint.
 

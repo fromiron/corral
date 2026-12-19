@@ -15,7 +15,6 @@ import { text } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
 import {
   BUILTIN_SKILLS,
-  builtinPlaybooks,
   Coordinator,
   DEFAULT_GATES,
   InProcessTransport,
@@ -41,10 +40,6 @@ import { requireApproval } from './fixtures/approval.ts';
 const choice = { modelProfile: 'model-a' };
 const brief = 'Write a memo.';
 const normalGates = DEFAULT_GATES['model.request'];
-const draft = (fields: Partial<ReturnType<typeof builtinPlaybooks>[number]['content']>) => ({
-  kind: 'draft' as const,
-  content: { ...builtinPlaybooks()[0]!.content, ...fields },
-});
 const directories: string[] = [];
 function workspace() {
   const path = mkdtempSync(join(tmpdir(), 'corral-cli-'));
@@ -717,160 +712,46 @@ describe('headless exec and eval (roadmap Core-③)', () => {
     expect((await transport.getSnapshot(result.runId)).projection.status).toBe('cancelled');
   });
 
-  function approvalProfile() {
-    const profile = workspace();
-    vi.stubEnv('CORRAL_CONFIG_DIR', profile);
-    vi.stubEnv('XDG_RUNTIME_DIR', workspace());
-    mkdirSync(join(profile, 'playbooks'));
-    writeFileSync(
-      join(profile, 'playbooks', 'approve-me.md'),
-      [
-        '---',
-        'version: 1',
-        'id: approve-me',
-        'name: Review final text',
-        'userApproval: true',
-        '---',
-        'Check the wording.',
-      ].join('\n'),
-    );
-    return profile;
-  }
-  it('keeps the result in Studio when a met CLI goal still needs approval', async () => {
-    const cwd = workspace();
-    const profile = approvalProfile();
-    const fake = fakeOpenAI({ configDir: profile, codexLogin: {} });
-    fake.setResponses([
-      fauxAssistantMessage('A complete note.'),
-      fauxAssistantMessage(JSON.stringify({ verdict: 'met', summary: 'The note is complete.' })),
-    ]);
-    const server = await startCorralServer({
-      workspace: cwd,
-      port: 0,
-      staticDir: studioFixture(cwd),
-      agents: new ScriptedAgentAdapter({ turns: 1 }),
-      live: { ...fake.live, defaultProfiles: async () => FAKE_PROFILES },
-    });
-    try {
-      const output: string[] = [];
-      const exit = await runCli(
-        ['exec', '--text', '/goal Produce a note', '--playbook', 'personal:approve-me', '--json'],
-        io(cwd, output),
-      );
-      const result = JSON.parse(output.join('\n'));
-      expect(result.goal.stopReason).toBe('met');
-      expect(exit).toBe(3);
-      expect(result.runUrl).toBe(server.url + '/runs/' + result.goal.latestResultRunId);
-      const snapshot = server.coordinator.getRunSnapshot(result.goal.latestResultRunId)!;
-      expect(server.coordinator.getWorkRequest(snapshot.requestId)?.phase).toBe(
-        'awaiting_approval',
-      );
-    } finally {
-      await server.close();
-      vi.unstubAllEnvs();
-    }
-  }, 30000);
-
-  it('run watches a pending result in Studio and stops it on interruption', async () => {
-    const cwd = workspace();
-    approvalProfile();
-    const output: string[] = [];
-    const controller = new AbortController();
-    try {
-      const exit = await runCli(
-        [
-          'run',
-          '--text',
-          brief,
-          '--playbook',
-          'personal:approve-me',
-          '--demo',
-          '--watch',
-          '--port',
-          '0',
-          '--static',
-          studioFixture(cwd),
-        ],
-        {
-          cwd,
-          signal: controller.signal,
-          write(line) {
-            output.push(line);
-            if (line.includes('adopt or reject')) controller.abort();
-          },
-        },
-      );
-      expect(exit).toBe(130);
-      const db = openReadOnlyDatabase(join(cwd, '.corral-state', 'corral.db'));
-      try {
-        const store = new SqliteRunStore(db);
-        const run = store.getRun(store.listRuns()[0]!.runId)!;
-        expect(store.getWorkRequest(run.snapshot.requestId)?.phase).toBe('cancelled');
-      } finally {
-        db.close();
-      }
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  }, 30000);
-
   it.each([true, false])(
-    'exec respects saved result approval with Studio attached=%s',
+    'handles a request awaiting adoption with Studio attached=%s',
     async (attached) => {
-      const cwd = workspace();
-      approvalProfile();
-      const server = attached
-        ? await startCorralServer({
-            workspace: cwd,
-            staticDir: studioFixture(cwd),
-            port: 0,
-            agents: new ScriptedAgentAdapter({ turns: 1 }),
-          })
-        : null;
+      const server = await startCorralServer({
+        workspace: workspace(),
+        port: 0,
+        agents: new ScriptedAgentAdapter({ turns: 1 }),
+      });
       try {
-        const lines: string[] = [];
-        const code = await runCli(
-          ['exec', '--text', brief, '--demo', '--playbook', 'personal:approve-me', '--json'],
-          io(cwd, lines),
-        );
-        expect(code, lines.join('\n')).toBe(3);
-        const result = JSON.parse(lines.join('\n'));
+        const transport = new InProcessTransport(server.coordinator);
+        const result = await executeOnce(transport, { brief, choice }, 'mock', {
+          signal: new AbortController().signal,
+          keepWaiting: attached,
+          start: (input) => transport.startRun({ ...input, userApproval: true }),
+        });
         expect(result).toMatchObject({
           status: attached ? 'awaiting_approval' : 'cancelled',
           needsUser: true,
           humanRequests: 1,
-          playbook: { scope: 'personal', id: 'approve-me' },
         });
-        if (server) {
-          expect(result.runUrl).toBe(server.url + '/runs/' + result.runId);
-          expect(server.coordinator.getWorkRequest(result.requestId)).toMatchObject({
-            phase: 'awaiting_approval',
-            currentRunId: result.runId,
-          });
-        } else expect(result.runUrl).toBeUndefined();
+        expect(server.coordinator.getWorkRequest(result.requestId!)?.phase).toBe(
+          attached ? 'awaiting_approval' : 'cancelled',
+        );
       } finally {
-        await server?.close();
-        vi.unstubAllEnvs();
+        await server.close();
       }
     },
   );
 
-  it('applies a built-in playbook to one request without creating a roster or a file', async () => {
+  it('runs an explicit planning request as a single turn', async () => {
     const cwd = workspace();
     const lines: string[] = [];
     expect(
-      await runCli(
-        ['exec', '--text', 'Fix the example', '--playbook', 'fix-bug', '--demo', '--json'],
-        io(cwd, lines),
-      ),
+      await runCli(['exec', '--text', '/plan Fix the example', '--demo', '--json'], io(cwd, lines)),
     ).toBe(0);
     const result = JSON.parse(lines.at(-1) ?? '{}');
     expect(result).toMatchObject({
       status: 'succeeded',
       executions: 1,
-      playbook: { scope: 'builtin', id: 'fix-bug' },
     });
-    expect(existsSync(join(cwd, '.corral', 'playbooks', 'fix-bug.md'))).toBe(false);
   });
   it('exec runs one request without Studio and reports the result as JSON', async () => {
     const cwd = workspace();
@@ -934,7 +815,7 @@ describe('headless exec and eval (roadmap Core-③)', () => {
         ],
         variants: [
           { id: 'single', choice },
-          { id: 'parallel', choice, playbook: draft({ parallelInvestigation: true }) },
+          { id: 'second', choice: { modelProfile: 'model-b' } },
         ],
       }),
     );
@@ -946,36 +827,24 @@ describe('headless exec and eval (roadmap Core-③)', () => {
     expect(report.results).toHaveLength(4);
     expect(
       report.results.map((r: { variant: string; brief: string }) => `${r.variant}:${r.brief}`),
-    ).toEqual(['single:compare', 'parallel:compare', 'single:explain', 'parallel:explain']);
-    const parallel = report.summary.find((s: { variant: string }) => s.variant === 'parallel');
+    ).toEqual(['single:compare', 'second:compare', 'single:explain', 'second:explain']);
+    const second = report.summary.find((s: { variant: string }) => s.variant === 'second');
     const single = report.summary.find((s: { variant: string }) => s.variant === 'single');
-    expect(parallel.succeeded).toBe(2);
-    expect(parallel.meanModelCalls).toBeGreaterThan(single.meanModelCalls);
+    expect(second.succeeded).toBe(2);
+    expect(second.meanModelCalls).toBe(2);
+    expect(single.meanModelCalls).toBe(2);
     expect(lines.join('\n')).toMatch(/\| single \|/);
-    expect(lines.join('\n')).toMatch(/\| parallel \|/);
+    expect(lines.join('\n')).toMatch(/\| second \|/);
   });
 
-  // harness-contract.md, "그 밖에 쓸 수 있는 스킬": a `corral eval` run uses only what its
-  // selected playbook specifies, while an ordinary request gets the bundled library.
-  it('eval variants keep exactly the skills they define while bundled packs are installed', async () => {
+  it('keeps bundled skills outside evaluations and available to ordinary conversations', async () => {
     const cwd = workspace();
-    const [picked] = BUILTIN_SKILLS;
-    if (!picked) throw new Error('no bundled skill');
     writeFileSync(
       join(cwd, 'suite.json'),
       JSON.stringify({
         schemaVersion: '0.1',
         briefs: [{ id: 'answer', brief: 'Answer briefly.' }],
-        variants: [
-          { id: 'none', choice, playbook: draft({ skills: [] }) },
-          {
-            id: 'one',
-            choice,
-            playbook: draft({
-              skills: [{ resourceHash: picked.resourceHash, entry: picked.entry }],
-            }),
-          },
-        ],
+        variants: [{ id: 'none', choice }],
       }),
     );
     await runCli(['eval', 'suite.json', '--demo', '--out', 'report.json'], io(cwd, []));
@@ -983,22 +852,30 @@ describe('headless exec and eval (roadmap Core-③)', () => {
     const bound = (id: string) =>
       report.results.find((row: { variant: string }) => row.variant === id)?.skillEvidence.bound;
     expect(bound('none')).toEqual([]);
-    expect(bound('one')).toEqual([picked.name]);
     const ordinary = await startCorralServer({
       workspace: cwd,
       agents: new ScriptedAgentAdapter({ turns: 1 }),
       port: 0,
     });
     try {
+      const transport = new InProcessTransport(ordinary.coordinator);
+      const [picked] = BUILTIN_SKILLS;
+      if (!picked) throw new Error('Missing bundled skill');
       const result = await executeOnce(
-        new InProcessTransport(ordinary.coordinator),
+        transport,
         {
           brief,
           choice,
-          playbook: draft({ skills: [{ resourceHash: picked.resourceHash, entry: picked.entry }] }),
         },
         'mock',
-        { signal: new AbortController().signal },
+        {
+          signal: new AbortController().signal,
+          start: (input) =>
+            transport.startRun({
+              ...input,
+              invokedSkill: { resourceHash: picked.resourceHash, entry: picked.entry },
+            }),
+        },
       );
       expect(result.skillEvidence.bound).toEqual(
         [...new Set(BUILTIN_SKILLS.map((skill) => skill.name))].sort(),

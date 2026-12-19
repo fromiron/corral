@@ -6,6 +6,7 @@ import type {
   HarnessDefault,
   HarnessProfileRevision,
   HarnessResourceView,
+  SkillRef,
 } from './harness.ts';
 import {
   ContentHash,
@@ -15,7 +16,6 @@ import {
   ResourcePath,
 } from './harness.ts';
 import { Identifier } from './ids.ts';
-import type { SkillRef } from './playbook.ts';
 import { McpUrl, RegisteredMcpServer } from './project-tools.ts';
 
 export const HarnessEntryKey = z.strictObject({

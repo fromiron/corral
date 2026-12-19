@@ -40,7 +40,7 @@ async function setup(io?: ConstructorParameters<typeof WorkspaceService>[0]['io'
   git('commit', '-qm', 'first');
   const db = openDatabase(':memory:');
   db.prepare(
-    "INSERT INTO work_sessions(id,project_id,playbook_json,title,objective,pinned,revision,created_at,updated_at,entries_json) VALUES('s1','default',NULL,'t','',0,1,'x','x','[]')",
+    "INSERT INTO work_sessions(id,project_id,title,objective,pinned,revision,created_at,updated_at,entries_json) VALUES('s1','default','t','',0,1,'x','x','[]')",
   ).run();
   const service = new WorkspaceService({
     db,

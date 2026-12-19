@@ -3,7 +3,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  BUILTIN_PLAYBOOKS,
   Identifier,
   type ModelAttemptPage,
   ReasoningLevel,
@@ -25,18 +24,17 @@ import {
 import { describe, expect, it } from 'vitest';
 import { candidateHash, ROOT } from '../../tools/release/candidate.ts';
 
-const enabled = process.env.CORRAL_PLAYBOOK_LIVE === '1';
-const REQUEST_CAP = 36;
+const enabled = process.env.CORRAL_CONVERSATION_LIVE === '1';
 const ATTEMPT_TIMEOUT_MS = 360_000;
 
-describe.skipIf(!enabled)('playbook live regression', () => {
-  it('writes with one agent and reopens the pinned playbook in private history', async () => {
+describe.skipIf(!enabled)('conversation live regression', () => {
+  it('writes with one agent and reopens the request in private history', async () => {
     const candidate = candidateHash();
     const startedAt = new Date().toISOString();
-    const profile = Identifier.parse(process.env.CORRAL_PLAYBOOK_PROFILE ?? 'model-b');
-    const level = ReasoningLevel.parse(process.env.CORRAL_PLAYBOOK_REASONING ?? 'low');
-    const marker = `PLAYBOOK_REQUIREMENT_${randomUUID().replaceAll('-', '')}`;
-    const directory = mkdtempSync(join(tmpdir(), 'corral-playbook-live-'));
+    const profile = Identifier.parse(process.env.CORRAL_CONVERSATION_PROFILE ?? 'model-b');
+    const level = ReasoningLevel.parse(process.env.CORRAL_CONVERSATION_REASONING ?? 'low');
+    const marker = `CONVERSATION_REQUIREMENT_${randomUUID().replaceAll('-', '')}`;
+    const directory = mkdtempSync(join(tmpdir(), 'corral-conversation-live-'));
     let server: CorralServer | undefined;
     let runId: string | null = null;
     let calls = 0;
@@ -62,7 +60,6 @@ describe.skipIf(!enabled)('playbook live regression', () => {
         elapsedMs: now - Date.parse(startedAt),
         requestId: projection.requestId,
         round: projection.round,
-        playbook: projection.playbook,
         preparedRequests: prepared.length,
         finishedRequests: finished.length,
         providerPayloads: payloads.length,
@@ -101,7 +98,7 @@ describe.skipIf(!enabled)('playbook live regression', () => {
         commandId: `cmd_stop_${randomUUID()}`,
         runId,
         type: 'cancel',
-        payload: { scope: { kind: 'run' }, reason: 'playbook live test ended' },
+        payload: { scope: { kind: 'run' }, reason: 'conversation live test ended' },
       });
     };
     const timer = setTimeout(() => {
@@ -110,8 +107,7 @@ describe.skipIf(!enabled)('playbook live regression', () => {
       cancelRun();
     }, ATTEMPT_TIMEOUT_MS);
     const admitRequest = () => {
-      if (deadline.signal.aborted || calls >= REQUEST_CAP)
-        throw new Error('playbook live request or time limit reached');
+      if (deadline.signal.aborted) throw new Error('Conversation live time limit reached');
       calls += 1;
     };
     try {
@@ -128,9 +124,7 @@ describe.skipIf(!enabled)('playbook live regression', () => {
           start(input, host) {
             if (input.purpose === 'main')
               mainInputs.push(
-                input.inputs.some(
-                  (value) => value.name === 'playbook' && value.text.includes(marker),
-                ),
+                input.inputs.some((value) => value.name === 'brief' && value.text.includes(marker)),
               );
             return real.start(input, host);
           },
@@ -186,29 +180,21 @@ describe.skipIf(!enabled)('playbook live regression', () => {
       observations.provider = selected?.provider;
       const created = await api('/sessions', {
         projectId: 'default',
-        title: 'Playbook live check',
+        title: 'Conversation live check',
       });
       expect(created.status).toBe(201);
       const session: { session: { sessionId: string } } = await created.json();
       const sessionId = Identifier.parse(session.session.sessionId);
 
-      stage = 'single agent with a playbook';
+      stage = 'single agent';
       const startAt = Date.now();
-      const content = {
-        ...BUILTIN_PLAYBOOKS[0]!,
-        id: 'release-note',
-        name: 'Release note',
-        instructions: `Use two short paragraphs, fewer than 90 words. Name the supplied brief as the source and include the exact identifier ${marker}.`,
-      };
       const request = {
         schemaVersion: '0.1',
-        commandId: `cmd_playbook_live_${randomUUID()}`,
+        commandId: `cmd_conversation_live_${randomUUID()}`,
         sessionId,
         mode: 'live',
         choice: { modelProfile: profile, reasoning: { mode: 'fixed', level } },
-        brief:
-          'Write a concise release note. Fictional Tool 0.1 adds saved drafts and fixes a spelling mistake.',
-        playbook: { kind: 'draft', content },
+        brief: `Write a concise release note. Fictional Tool 0.1 adds saved drafts and fixes a spelling mistake. Use two short paragraphs, fewer than 90 words. Name the supplied brief as source and include the exact marker ${marker}.`,
       };
       const ready = await api('/runs/prepare', request);
       expect(ready.status).toBe(200);
@@ -226,7 +212,7 @@ describe.skipIf(!enabled)('playbook live regression', () => {
         (p) => TERMINAL_RUN_STATUSES.has(p.status) || p.status === 'awaiting_user',
       );
       observations.status = final.status;
-      stage = 'playbook delivery and final answer';
+      stage = 'conversation delivery and final answer';
       expect(final.status).toBe('succeeded');
       expect(final.requestId).toBe(started.requestId);
       expect(final.round).toBe(1);
@@ -248,7 +234,7 @@ describe.skipIf(!enabled)('playbook live regression', () => {
       const payloads = events.flatMap((e) =>
         e.type === 'model.payload_recorded' ? [e.payload] : [],
       );
-      const history = await api(`/model-attempts?sessionId=${sessionId}&limit=${REQUEST_CAP}`);
+      const history = await api(`/model-attempts?sessionId=${sessionId}&limit=100`);
       expect(history.status).toBe(200);
       const attempts: ModelAttemptPage = await history.json();
       expect(attempts.nextCursor).toBeNull();
@@ -259,7 +245,6 @@ describe.skipIf(!enabled)('playbook live regression', () => {
             attempt.intent.owner.kind === 'execution' && attempt.intent.owner.runId === runId,
         ),
       ).toBe(true);
-      expect(calls).toBeLessThanOrEqual(REQUEST_CAP);
       expect(finished.length).toBeGreaterThan(0);
       expect(finished.every((value) => value.certainty === 'reported')).toBe(true);
       expect(finished.every((value) => value.normalizedUsage.outputTokens !== null)).toBe(true);
@@ -272,7 +257,7 @@ describe.skipIf(!enabled)('playbook live regression', () => {
       ).toBe(true);
       const snapshot = server.coordinator.getRunSnapshot(runId);
       expect(snapshot?.main).toMatchObject(request.choice);
-      expect(snapshot?.playbook?.content).toEqual(content);
+      expect(snapshot?.input.brief).toBe(request.brief);
       observations.usage = finished.map((value) => ({
         ...value.normalizedUsage,
         certainty: value.certainty,
@@ -287,7 +272,7 @@ describe.skipIf(!enabled)('playbook live regression', () => {
       expect(opened.visibility).toBe('private');
       if (opened.visibility !== 'private') throw new Error('private archive expected');
       expect(opened.projection.status).toBe('succeeded');
-      expect(opened.snapshot.playbook).toEqual(snapshot?.playbook);
+      expect(opened.snapshot.input).toEqual(snapshot?.input);
       expect(opened.artifacts[outputId ?? '']?.includes(marker)).toBe(true);
       const reopenedResponse = await api('/history/import', exported);
       expect(reopenedResponse.status).toBe(200);
@@ -300,7 +285,7 @@ describe.skipIf(!enabled)('playbook live regression', () => {
     } catch {
       // Provider exceptions and assertion values can include request bodies or local paths.
       throw new Error(
-        `Playbook live regression failed at ${stage}; inspect the metadata-only result.`,
+        `Conversation live regression failed at ${stage}; inspect the metadata-only result.`,
       );
     } finally {
       clearTimeout(timer);
@@ -313,7 +298,7 @@ describe.skipIf(!enabled)('playbook live regression', () => {
       const resultDirectory = join(ROOT, 'test-results', 'live');
       mkdirSync(resultDirectory, { recursive: true });
       writeFileSync(
-        join(resultDirectory, 'playbook.json'),
+        join(resultDirectory, 'conversation.json'),
         `${JSON.stringify(
           {
             candidateHash: candidate,
@@ -324,9 +309,8 @@ describe.skipIf(!enabled)('playbook live regression', () => {
             profile,
             reasoning: level,
             providerDispatches: calls,
-            receivedPlaybook: mainInputs.length > 0 && mainInputs.every(Boolean),
+            receivedBrief: mainInputs.length > 0 && mainInputs.every(Boolean),
             limits: {
-              providerDispatches: REQUEST_CAP,
               attemptTimeoutMs: ATTEMPT_TIMEOUT_MS,
               oauthProviderOutputTokenCapGuaranteed: false,
               unobservedReasoningGenerationCapGuaranteed: false,

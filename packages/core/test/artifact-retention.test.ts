@@ -33,6 +33,7 @@ function setup(evidence?: EvidenceSink, withDraft = false) {
   const hosts: AgentHost[] = [];
   let rejectedChild: string | undefined;
   const inner = new ScriptedAgentAdapter({
+    collaborate: true,
     turns: 1,
     appendNotes: false,
     script: async (input, host) => {

@@ -144,8 +144,6 @@ function requestText(input: AgentStartInput, instruct: boolean, continuedBrief?:
         item.kind === 'run_input' && item.name === 'brief'
           ? (continuedBrief ?? item.text)
           : item.text;
-      if (item.kind === 'run_input' && item.name === 'playbook')
-        return `## Playbook (current request only)\n\n${text}`;
       return `## ${item.name}\n\n${text}`;
     }),
   ]
@@ -471,6 +469,14 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
             : mergeToolCallState(toolCalls.get(event.toolCall.toolCallId), event.toolCall);
         toolCalls.set(merged.toolCallId, merged);
         if (turn) reportToolCall(turn, merged);
+      } else if (event._tag === 'PlanUpdated' && turn?.modelCallId && !turn.meeting) {
+        const active = turn;
+        const id = turn.modelCallId;
+        const send = active.host.reportExternalPlan;
+        if (send && !active.cancellation.aborted) {
+          watchdog?.touch();
+          active.reports = active.reports.then(() => send(id, event.items)).catch(() => {});
+        }
       } else if (event._tag === 'ContentDelta' && turn?.modelCallId) {
         turn.text += event.text;
         turn.host.streamText({

@@ -32,6 +32,7 @@ export function canReadArtifactBody(
       (!!artifact && !!projection.output?.artifactVersionIds.includes(id)) ||
       stepResultIds(projection).includes(id) ||
       responseIds(projection).includes(id) ||
+      projection.planBodyRefs?.includes(id) ||
       Object.values(projection.modelCalls).some((call) => call.progressRef === id) ||
       Object.values(projection.toolCalls).some((call) => call.resultRef === id) ||
       openQuestionBodies(events ?? [], projection).includes(id)

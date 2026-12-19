@@ -270,15 +270,6 @@ it('pins the default work style for ordinary and built-in live requests with a l
     const sessionId = session.sessionId;
     fake.answerWith('Read the file.');
     expect(await pinned('talk_live', { mode: 'live', sessionId })).toBe('session-default');
-    const [{ scope, id, hash }] = await json('/projects/default/playbooks');
-    fake.answerWith('Applied the instructions.');
-    expect(
-      await pinned('playbook_live', {
-        mode: 'live',
-        sessionId,
-        playbook: { kind: 'saved', ref: { scope, id, hash } },
-      }),
-    ).toBe('session-default');
     expect(await pinned('talk_mock', { mode: 'mock', sessionId })).toBeNull();
     fake.answerWith('Reviewed the file.');
     expect(

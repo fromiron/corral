@@ -36,8 +36,8 @@ it.each(['before', 'after'] as const)(
     try {
       await service.bind('default', original);
       db.exec(`INSERT INTO work_sessions
-        (id,project_id,playbook_json,title,objective,pinned,revision,created_at,updated_at,entries_json)
-        VALUES('session_one','default',NULL,'Example','',0,1,'x','x','[]');
+        (id,project_id,title,objective,pinned,revision,created_at,updated_at,entries_json)
+        VALUES('session_one','default','Example','',0,1,'x','x','[]');
         INSERT INTO runs
         (id,request_id,spec_hash,snapshot_json,status,last_seq,projection_json,started_at,project_id,session_id)
         VALUES ('reader', 'request_reader', 'h','{}','running',0,'{}','x','default','session_one');`);

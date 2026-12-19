@@ -276,6 +276,7 @@ it('a parent waiting for children holds no request slot and does not delay pause
     clock: new FakeClock(),
     ids: new SequentialIdFactory(),
     agents: new ScriptedAgentAdapter({
+      collaborate: true,
       turns: 1,
       script: async (input, host) => {
         if (input.purpose !== 'inspect') return null;

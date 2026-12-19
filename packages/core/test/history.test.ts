@@ -14,17 +14,10 @@ import {
   InProcessTransport,
   waitForProjection,
 } from '../src/index.ts';
-import { builtinPlaybooks, playbookSnapshot } from '../src/playbooks.ts';
 import { investigationRequest, request } from './request-fixtures.ts';
 
 async function recordedRun() {
   const store = new InMemoryRunStore();
-  const content = {
-    ...builtinPlaybooks()[0]!.content,
-    name: 'private-title',
-    instructions: 'private prompt /home/private key=sk-private',
-  };
-  const playbook = playbookSnapshot('draft', content);
   const runtime = new InProcessTransport(
     new Coordinator({
       store,
@@ -34,14 +27,17 @@ async function recordedRun() {
     }),
   );
   const { runId } = await runtime.startRun(
-    buildRunRequest(request({ commandId: 'cmd_archive', playbook: { kind: 'draft', content } }), {
-      playbook,
-    }),
+    buildRunRequest(
+      request({
+        commandId: 'cmd_archive',
+        brief: 'private-title private prompt /home/private key=sk-private',
+      }),
+    ),
   );
   if (!runId) throw new Error('run not started');
   await waitForProjection(runtime, runId, (p) => p.status === 'succeeded');
   const { projection } = await runtime.getSnapshot(runId);
-  return { store, runId, projection, playbook };
+  return { store, runId, projection };
 }
 
 describe('record archives', () => {
@@ -52,7 +48,7 @@ describe('record archives', () => {
         store,
         clock: new FakeClock(),
         ids: new SequentialIdFactory(),
-        agents: new ScriptedAgentAdapter({ turns: 1 }),
+        agents: new ScriptedAgentAdapter({ collaborate: true, turns: 1 }),
       }),
     );
     const { runId } = await runtime.startRun(
@@ -90,39 +86,29 @@ describe('record archives', () => {
     expect(Object.isFrozen(reopened.projection)).toBe(true);
   });
 
-  it('rejects changed or missing Playbook metadata in private history', async () => {
-    const { store, runId, projection: final, playbook } = await recordedRun();
+  it('rejects changed execution instructions or hash in private history', async () => {
+    const { store, runId, projection: final } = await recordedRun();
     const archive = exportRunArchive(store, runId, { privateTranscript: true });
     if (archive.visibility !== 'private') throw new Error('private archive expected');
     const opened = openRunArchive(JSON.parse(JSON.stringify(archive)));
     if (opened.visibility !== 'private') throw new Error('private archive expected');
-    expect(opened.snapshot.playbook).toEqual(playbook);
     expect(opened.projection).toEqual(final);
-    for (const hash of [undefined, '0'.repeat(64)]) {
-      const altered = hash ? { ...playbook, hash } : undefined;
-      const ref = hash ? { id: playbook.id, scope: playbook.scope, hash } : undefined;
-      expect(() =>
-        openRunArchive({ ...archive, snapshot: { ...archive.snapshot, playbook: altered } }),
-      ).toThrow(/snapshot does not match its run start/);
-      expect(() =>
-        openRunArchive({
-          ...archive,
-          events: archive.events.map((event) =>
-            event.type === 'run.started'
-              ? { ...event, payload: { ...event.payload, playbook: ref } }
-              : event,
-          ),
-        }),
-      ).toThrow(/snapshot does not match its run start/);
-    }
-    const first = exportRunArchive(store, runId).events[0];
-    if (!first || !('payload' in first) || first.type !== 'run.started')
-      throw new Error('run start expected');
-    expect(first.payload.playbook).toEqual({
-      scope: 'draft',
-      id: expect.stringMatching(/^ref_[a-f0-9]{24}$/),
-      hash: playbook.hash,
-    });
+    expect(() =>
+      openRunArchive({
+        ...archive,
+        snapshot: { ...archive.snapshot, main: { ...archive.snapshot.main, prompt: 'changed' } },
+      }),
+    ).toThrow(/snapshot does not match its run start/);
+    expect(() =>
+      openRunArchive({
+        ...archive,
+        events: archive.events.map((event) =>
+          event.type === 'run.started'
+            ? { ...event, payload: { ...event.payload, specHash: '0'.repeat(64) } }
+            : event,
+        ),
+      }),
+    ).toThrow(/snapshot does not match its run start/);
   });
 
   it('exports only the current final artifact and declares internal response bodies unavailable', async () => {

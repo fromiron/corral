@@ -90,7 +90,6 @@ CREATE INDEX runs_by_project ON runs (project_id, started_at DESC);
 CREATE TABLE work_sessions (
   id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES projects(id),
-  playbook_json TEXT CHECK (playbook_json IS NULL OR (json_valid(playbook_json) AND json_type(playbook_json)='object')),
   title TEXT NOT NULL,
   objective TEXT NOT NULL,
   pinned INTEGER NOT NULL CHECK (pinned IN (0, 1)),
@@ -679,35 +678,6 @@ CREATE TABLE shared_config_pins (
   project_id TEXT PRIMARY KEY,
   version_hash TEXT NOT NULL,
   FOREIGN KEY(project_id,version_hash) REFERENCES shared_config_trust(project_id,version_hash) ON DELETE CASCADE
-) STRICT;
-
-CREATE TABLE playbook_versions (
-  scope_key TEXT NOT NULL,
-  id TEXT NOT NULL,
-  revision INTEGER NOT NULL,
-  file_hash TEXT NOT NULL,
-  content_hash TEXT NOT NULL,
-  snapshot_json TEXT NOT NULL CHECK(json_valid(snapshot_json)),
-  PRIMARY KEY(scope_key,id,revision)
-) STRICT;
-
-CREATE INDEX playbook_content ON playbook_versions(scope_key,id,content_hash);
-
-CREATE TABLE playbook_trust (
-  scope_key TEXT NOT NULL,
-  id TEXT NOT NULL,
-  file_hash TEXT,
-  decision_revision INTEGER NOT NULL,
-  trusted INTEGER NOT NULL CHECK(trusted IN (0,1) AND (trusted = 0 OR file_hash IS NOT NULL)),
-  PRIMARY KEY(scope_key,id)
-) STRICT;
-
-CREATE TABLE playbook_receipts (
-  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-  command_id TEXT NOT NULL,
-  input_hash TEXT NOT NULL,
-  result_json TEXT NOT NULL CHECK(json_valid(result_json)),
-  PRIMARY KEY(project_id,command_id)
 ) STRICT;
 
 CREATE TABLE harness_proposals (

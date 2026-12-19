@@ -40,7 +40,6 @@ export * from './package-management.ts';
 export * from './page-annotation.ts';
 export * from './pi-tools.ts';
 export * from './plan-options.ts';
-export * from './playbook.ts';
 export type * from './ports.ts';
 export * from './pr-body.ts';
 export * from './preview-candidates.ts';

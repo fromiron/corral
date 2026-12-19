@@ -4,7 +4,6 @@ import {
   executeOnce as coreExecuteOnce,
   runSuite as coreRunSuite,
   type EvalSuite,
-  resolveBuiltinPlaybook,
 } from '@corral/core';
 
 import { CliError, readJson } from './input.ts';
@@ -33,8 +32,6 @@ export function loadSuite(
     return { ok: false, errors: [error.message] };
   }
   for (const variant of document.variants) {
-    if (variant.playbook && !resolveBuiltinPlaybook(variant.playbook))
-      errors.push(`variant ${variant.id}: playbook unavailable or changed`);
   }
   if (errors.length) return { ok: false, errors };
   return { ok: true, suite: document };

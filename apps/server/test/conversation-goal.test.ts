@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HttpSseTransport } from '@corral/client';
 import type { AgentHost, AgentStartInput } from '@corral/contracts';
-import { BUILTIN_PLAYBOOKS } from '@corral/contracts';
 import { executeOnce, InProcessTransport, SPEC_HARD_CAPS, usageTotals } from '@corral/core';
 import {
   FakeClock,
@@ -333,10 +332,6 @@ it('uses the selected model in a fresh tool-less host call, records usage and st
     id = await s.session();
   const run = await admitted(s, id, 5, {
     choice: { modelProfile: 'model-b' },
-    playbook: {
-      kind: 'draft',
-      content: { ...BUILTIN_PLAYBOOKS[0], instructions: 'private-worker-only-instruction' },
-    },
   });
   const head = await s.phase(id, 'stopped');
   expect(head).toMatchObject({
@@ -352,7 +347,7 @@ it('uses the selected model in a fresh tool-less host call, records usage and st
   });
   expect(s.calls).toMatchObject([{ model: 'gpt-test-b', tools: [] }]);
   expect(s.calls[0]?.text).toContain(criteria[0]);
-  expect(s.calls[0]?.text).not.toContain('private-worker-only-instruction');
+  expect(s.calls[0]?.text).not.toContain(s.inputs[0]!.agent.prompt);
   const [finished] = (await s.events(id, head.goalId)).filter(
     (e) => e.type === 'goal.round_finished',
   );
@@ -716,14 +711,12 @@ it('stops on undetermined and never uses a remaining revision to retry the judge
   });
 });
 
-it('shares one revision between a playbook and a goal, then waits for adoption of the second version', async () => {
+it('shares one revision between request and goal before adopting the second result', async () => {
   const s = await setup({ reply: (_text, n) => assessment(n === 1 ? 'unmet' : 'met') });
   const id = await s.session();
   const runId = await admitted(s, id, 4, {
-    playbook: {
-      kind: 'draft',
-      content: { ...BUILTIN_PLAYBOOKS[0]!, maxContinuations: 1, userApproval: true },
-    },
+    maxContinuations: 1,
+    userApproval: true,
   });
   const goal = await s.phase(id, 'stopped');
   expect(goal).toMatchObject({ roundNo: 2, maxContinuations: 1, stopReason: 'met' });
@@ -921,15 +914,7 @@ function submitReview(
   );
 }
 const reviewChoice = {
-  playbook: {
-    kind: 'draft',
-    content: {
-      ...BUILTIN_PLAYBOOKS[0]!,
-      independentReview: true,
-      instructions: 'private drafting instruction',
-      maxContinuations: 1,
-    },
-  },
+  maxContinuations: 1,
   reviewer: { modelProfile: 'model-b' },
 };
 
@@ -1028,7 +1013,7 @@ it('shares only the requested lines and files actually read by the writer, froze
       'not requested',
       'not read',
       'later replacement',
-      'private drafting instruction',
+      s.inputs[0]!.agent.prompt,
     ])
       expect(JSON.stringify(packet)).not.toContain(secret);
   };
@@ -1129,76 +1114,41 @@ it('reviews a fixed result once per operation without reopening or changing the 
   expect(read()).toEqual(original);
 });
 
-it.each(['suggest', 'review'] as const)(
-  'recovers a disconnected %s with the original operation and keeps a late stop from changing it',
-  async (kind) => {
-    const blocked = gate();
-    const s = await setup({
-      reply: async () => {
-        await blocked.wait();
-        return 'Checked instructions.';
-      },
-      review: async (p) => {
-        await blocked.wait();
-        return submitReview(p, 'pass');
-      },
-    });
-    const id = await s.session();
-    const {
-      body: { requestId },
-    } = await s.work(id, 'finish_before', 'Resolve.');
-    const read = () => s.server.coordinator.getWorkRequest(requestId)!;
-    await vi.waitFor(() => expect(read().phase).toBe('completed'));
-    const path =
-      kind === 'review' ? '/work-requests/' + requestId + '/reviews' : '/playbooks/suggest';
-    const input = {
-      operationId: 'dropped_' + kind,
-      profileId: 'model-a',
-      ...(kind === 'review'
-        ? {
-            target: read().target,
-            revision: read().revision,
-            criteriaVersionId: (await s.send('GET', path)).body.criteriaVersionId,
-          }
-        : { instructions: 'Check.', feedback: 'Be clear.' }),
-    };
-    const disconnect = new AbortController();
-    const lost = s.send('POST', path, input, disconnect.signal);
-    await vi.waitFor(() => expect(blocked.waiting).toBe(1));
-    disconnect.abort();
-    await expect(lost).rejects.toMatchObject({ name: 'AbortError' });
-    const conflict = await s.send('POST', path + '/cancel', { ...input, profileId: 'model-b' });
-    blocked.open();
-    const response = await s.send('POST', path, input);
-    expect(response.body).toMatchObject(
-      kind === 'review'
-        ? { status: 'submitted', submission: { verdict: 'pass' } }
-        : { instructions: 'Checked instructions.' },
-    );
-    expect(conflict.status).toBe(409);
-    expect((await s.send('POST', path + '/cancel', input)).body).toEqual({ status: 'settled' });
-    expect(await s.send('POST', path, input)).toEqual(response);
-    expect(s.calls).toHaveLength(1);
-  },
-);
-
-it('records a stop before a delayed suggestion starts and never reuses its id for different content', async () => {
-  const s = await setup();
-  const path = '/playbooks/suggest';
+it('recovers a disconnected review with the original operation and ignores a late stop', async () => {
+  const blocked = gate();
+  const s = await setup({
+    review: async (p) => {
+      await blocked.wait();
+      return submitReview(p, 'pass');
+    },
+  });
+  const id = await s.session();
+  const {
+    body: { requestId },
+  } = await s.work(id, 'finish_before', 'Resolve.');
+  const read = () => s.server.coordinator.getWorkRequest(requestId)!;
+  await vi.waitFor(() => expect(read().phase).toBe('completed'));
+  const path = '/work-requests/' + requestId + '/reviews';
   const input = {
-    operationId: 'early',
+    operationId: 'dropped_review',
     profileId: 'model-a',
-    instructions: 'Check.',
-    feedback: 'Be clear.',
+    target: read().target,
+    revision: read().revision,
+    criteriaVersionId: (await s.send('GET', path)).body.criteriaVersionId,
   };
-  const cancel = () => s.send('POST', path + '/cancel', input);
-  expect((await cancel()).body).toEqual({ status: 'settled' });
-  expect(reason(await s.send('POST', path, input))).toBe('TARGET_TERMINAL');
-  expect((await cancel()).body).toEqual({ status: 'settled' });
-  expect(reason(await s.send('POST', path, { ...input, feedback: 'Another suggestion.' }))).toBe(
-    'REVISION_CONFLICT',
-  );
-  expect(s.calls).toEqual([]);
+  const disconnect = new AbortController();
+  const lost = s.send('POST', path, input, disconnect.signal);
+  await vi.waitFor(() => expect(blocked.waiting).toBe(1));
+  disconnect.abort();
+  await expect(lost).rejects.toMatchObject({ name: 'AbortError' });
+  const conflict = await s.send('POST', path + '/cancel', { ...input, profileId: 'model-b' });
+  blocked.open();
+  const response = await s.send('POST', path, input);
+  expect(response.body).toMatchObject({ status: 'submitted', submission: { verdict: 'pass' } });
+  expect(conflict.status).toBe(409);
+  expect((await s.send('POST', path + '/cancel', input)).body).toEqual({ status: 'settled' });
+  expect(await s.send('POST', path, input)).toEqual(response);
+  expect(s.calls).toHaveLength(1);
 });
 
 it('keeps a late one-time verdict cancelled and never launches a revision', async () => {
@@ -1343,7 +1293,7 @@ it('reviews a pinned version in a fresh context, revises once, and judges the go
     ['gpt-test-a', []],
   ]);
   expect(s.calls[0]!.text).toContain(criteria[0]);
-  expect(s.calls[0]!.text).not.toContain('private drafting instruction');
+  expect(s.calls[0]!.text).not.toContain(s.inputs[0]!.agent.prompt);
   expect(s.calls[1]!.text).not.toContain('Include the missing example');
   expect(s.inputs[1]!.inputs.some((i) => i.text.includes('Include the missing example'))).toBe(
     true,
@@ -1535,7 +1485,7 @@ it.each(['revising', 'awaiting_approval'])(
 );
 
 const approvalChoice = {
-  playbook: { kind: 'draft', content: { ...BUILTIN_PLAYBOOKS[0]!, userApproval: true } },
+  userApproval: true,
 };
 it.each(['review_only', 'work'])(
   'post-run approval of %s work holds the opposite manual task scope',
@@ -1576,10 +1526,7 @@ it.each(['reviewing', 'awaiting_approval', 'revised'])(
         ? approvalChoice
         : {
             ...reviewChoice,
-            playbook: {
-              kind: 'draft',
-              content: { ...reviewChoice.playbook.content, userApproval: true },
-            },
+            userApproval: true,
           },
     );
     const c = s.server.coordinator;
@@ -1614,7 +1561,7 @@ it.each(['reviewing', 'awaiting_approval', 'revised'])(
   },
 );
 
-it('restarts the original input from a revision and preserves the playbook and reviewer in the new entry', async () => {
+it('restarts the original input from a revision and preserves the reviewer in the new entry', async () => {
   const s = await setup({ review: (p, n) => submitReview(p, n === 1 ? 'revise' : 'pass') });
   const id = await s.session();
   const launch = await s.work(id, 'begin_review', 'Describe the example.', reviewChoice);
@@ -1640,7 +1587,7 @@ it('restarts the original input from a revision and preserves the playbook and r
   expect(result).toMatchObject({
     round: 1,
     input: initial.input,
-    playbook: initial.playbook,
+    reviewer: initial.reviewer,
     branchedFrom: { runId: first },
   });
   expect(result.requestId).not.toBe(initial.requestId);
@@ -1747,7 +1694,6 @@ it('asks for each investigation read without granting sibling or write access', 
   expect((await s.send('PUT', '/projects/default/workspace', { path: source })).ok).toBe(true);
   expect((await s.send('POST', '/sessions/' + id + '/worktree', {})).ok).toBe(true);
   const launch = await s.work(id, 'read_once', 'Compare.', {
-    playbook: { kind: 'draft', content: { ...BUILTIN_PLAYBOOKS[2]!, parallelInvestigation: true } },
     permissionMode: 'accept_checks',
   });
   expect(launch.status).toBe(201);
@@ -1841,10 +1787,6 @@ it('counts investigations across the whole request, including one that failed in
   const id = await s.session();
   const launch = await s.work(id, 'limited_investigations', 'Compare the facts.', {
     ...reviewChoice,
-    playbook: {
-      kind: 'draft',
-      content: { ...reviewChoice.playbook.content, parallelInvestigation: true },
-    },
   });
   const first = launch.body.runId;
   const { coordinator } = s.server;

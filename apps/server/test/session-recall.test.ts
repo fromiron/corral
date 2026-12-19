@@ -24,7 +24,7 @@ function fixture() {
   ).run();
   const store = new SqliteRunStore(db);
   const session = db.prepare(
-    "INSERT INTO work_sessions(id,project_id,playbook_json,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES(?,?,NULL,'Example','',0,1,'x','x',NULL,'[]')",
+    "INSERT INTO work_sessions(id,project_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES(?,?,'Example','',0,1,'x','x',NULL,'[]')",
   );
   const run = db.prepare(
     "INSERT INTO runs(id,session_id,project_id,request_id,spec_hash,snapshot_json,status,last_seq,projection_json,started_at) VALUES(?,?,?,?,'hash',?,?,0,'{}',?)",

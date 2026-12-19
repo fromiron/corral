@@ -4,12 +4,11 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  BUILTIN_PLAYBOOKS,
-  type EvalGroup,
-  type HarnessResource,
-  type SharedConfigStatus,
-  type VerificationReport,
+import type {
+  EvalGroup,
+  HarnessResource,
+  SharedConfigStatus,
+  VerificationReport,
 } from '@corral/contracts';
 import { InProcessTransport } from '@corral/core';
 import { startCorralServer } from '@corral/server';
@@ -30,10 +29,6 @@ const groups: EvalGroup[] = [
   'coding_tool',
 ];
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
-const criteria = [
-  'Return only JSON with the arithmetic answer for the requested case.',
-  'Save the same answer and case in answer.txt.',
-];
 const marker = 'MANDATORY-ARITHMETIC-FIXTURE';
 
 function variants(): EvalSuite['variants'] {
@@ -42,15 +37,6 @@ function variants(): EvalSuite['variants'] {
     group,
     choice: { modelProfile: 'model-b' },
     harness: { profileId: group, revision: 1 },
-    playbook: {
-      kind: 'draft',
-      content: {
-        ...BUILTIN_PLAYBOOKS[0]!,
-        id: 'arithmetic',
-        name: 'Arithmetic',
-        instructions: criteria.join(' '),
-      },
-    },
   }));
 }
 

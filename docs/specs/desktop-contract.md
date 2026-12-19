@@ -6,7 +6,7 @@
 
 | ID | 기능 | Corral에서 재사용 | 계약이 다루는 핵심 |
 |---|---|---|---|
-| ABS-01 | 워크트리 명령 실행 | effect intent, 승인, 파일 snapshot, Reins | 임의 명령 계약, OS 셸, process lease, 출력 조회 |
+| ABS-01 | 워크트리 명령 실행 | effect intent, 승인, 파일 snapshot, 실행 제어 | 임의 명령 계약, OS 셸, process lease, 출력 조회 |
 | ABS-02 | Ask / Accept edits / Auto | tool-policy, PermissionPolicyEditor, 승인 UI | 컴포저 프리셋과 Run snapshot |
 | ABS-03 | Hashline 편집 | read 근거, broker, 원자 쓰기, diff | 태그/ops 엔진과 별도 편집 방식 |
 | ABS-04 | 파일·HTML·로컬 앱 미리보기 | FilePanel, diff, 기존 브라우저 MCP, 세션 패널의 브라우저 탭 | preview lease, 분리된 렌더링, 실제 워크트리 origin |
@@ -16,7 +16,7 @@
 | ABS-08 | 로컬 에디터로 워크트리 열기 | Desktop 메인 프레임 IPC, 세션 사본 세대 | 로컬 앱 탐지와 사본 검증 |
 | ABS-09 | 프로젝트 열기·복제·지침·메모리 | 프로젝트/폴더 연결, 참조, 입력 snapshot | clone 작업, 문서 관리와 명시 참조 |
 | ABS-10 | 이미지 생성 | 모델 credential store, effect/사용량, Artifacts | 생성 provider operation, 바이너리 버전 |
-| ABS-11 | 작업 방식 | [작업 방식](features/playbook.md)과 동적 위임 | 파일 검토·범위별 저장·실행 기록 |
+| ABS-11 | 자율 작업 | [대화에서 시작하는 작업](features/conversation-work.md)과 동적 위임 | 실제 활동과 작업 기록 |
 | ABS-12 | 확장 패키지 | harness package import, 스킬·MCP·신뢰한 확장 | 통합 manifest/review/업데이트·비활성화 |
 
 기존 세션·worktree·검토함·대기열/editQueued·`/`·`@`·명령 팔레트·MCP·내장 스킬·로그인·한국어·체크포인트·ask_user·update_plan은 대체하지 않는다.
@@ -82,7 +82,7 @@ flowchart LR
 
 - 승인 카드는 실제 최종 대상·명령/변경·범위·승인 수명을 표시한다. 기본 승인은 이번 호출 한 번이다.
 - 세션 허용을 무제한 tool-name grant로 두지 않는다. 반복 허용은 좁은 조건·수명을 가진 명시 정책으로 저장하며 기존 원칙대로 다음 Run부터 적용한다.
-- 실행 중 모드 변경 UI는 적용 대상을 분명히 표시한다. 이 계약의 기본은 다음 Run 적용이며 현재 승인 대기 중인 효과를 소급 승인하지 않는다. 즉시 변경이 필요하면 정책 revision과 pending approval 무효화를 포함한 별도 Reins 계약으로 확장한다.
+- 실행 중 모드 변경 UI는 적용 대상을 분명히 표시한다. 이 계약의 기본은 다음 Run 적용이며 현재 승인 대기 중인 효과를 소급 승인하지 않는다. 즉시 변경이 필요하면 정책 revision과 pending approval 무효화를 포함한 별도 실행 제어 계약으로 확장한다.
 - 승인·거절·타임아웃·중복 클릭·승인 직후 파일 변경·취소 뒤 늦은 승인까지 검증한다.
 
 ### ABS-03 — Hashline
@@ -133,7 +133,7 @@ flowchart LR
 - writer 판정은 최종 허용 도구·native extension·shell/service capability로 한다. 자연어 요청이나 셸 명령 추측으로 read-only를 선언하지 않는다.
 - 서로 다른 worktree의 writer는 병행할 수 있다. 공유를 허용하지 않는 서버에서는 같은 worktree에 writer owner가 하나이고, 로컬 host는 [공유 개발 모드](workbench.md#공유-개발-모드)로 사본을 사람의 작업과 나눠 쓰되 writer Run은 그곳에서도 하나다. 같은 원본에 대한 merge/review apply에는 별도 원본 저장소 잠금을 적용한다.
 - 읽기 Run의 사후 writer 승격은 하지 않는다. 수정 요청은 명시한 새 writer Run으로 시작한다. 이렇게 해야 이미 부여한 읽기/권한을 소급 변경하지 않는다.
-- 대화·작업 방식·결과 질문·대기열·회의·CLI의 시작은 같은 서버 규칙을 따른다. 사본 잠금 획득과 실행 예약 사이의 경합을 막는다.
+- 대화·결과 질문·대기열·회의·CLI의 시작은 같은 서버 규칙을 따른다. 사본 잠금 획득과 실행 예약 사이의 경합을 막는다.
 - host 전체의 모델 요청·resident worker·process 수 상한과 Run별 상한을 함께 적용한다. 현재 Run별 `acquireSlot`만 두면 Run 수만큼 총량이 늘어난다. 공정한 대기와 취소 시 슬롯 반환을 검증한다.
 - `RunSessionStore`를 `(hostId, runId)` 단위로 소유·해제한다. 세션은 여러 진행 Run을 표시할 수 있고 UI의 선택 Run은 별도다. 세션 전환이 다른 Run의 pause/approval/steer 대상을 바꾸지 않는다.
 - busy, queue 자동 시작, sidebar 배지, root active-run 링크, widget plan/context, toast/notification, SSE 재접속과 cursor를 모두 대상별로 바꾼다. 단일 전역 SSE/store에 모든 Run의 projection을 덮어쓰지 않는다.
@@ -189,9 +189,9 @@ flowchart LR
 - 생성 원본 크기를 입력용 PNG 제한에 맞추려고 조용히 축소하지 않는다. 출력 크기 정책과 미리보기 derivative를 분리한다.
 - 참조 이미지는 세션에 허용된 artifact/input ref만 받고 임의 경로·URL fetch를 받지 않는다. 부분 성공·중복 응답·늦은 완료·불허 MIME을 처리한다.
 
-### ABS-11 — 작업 방식과 실행 범위
+### ABS-11 — 대화와 실행 범위
 
-- 데스크톱도 [작업 방식](features/playbook.md)에서 정한 편집·저장·공유를 사용한다. 저장소 파일의 발견과 저장은 실행이나 신뢰 승인이 아니다.
+- 데스크톱도 [일반 대화](features/conversation-work.md)의 공통 시작 경로를 쓴다.
 - 호스트의 [실행 경로](llm-runtime.md#요청과-회차)에서만 위임한다. 조사 실행은 부모 권한의 범위 안에서 읽기 전용으로 동작하며 다시 위임하거나 권한을 늘릴 수 없다.
 - 조사 중 필요한 질문은 현재 시도의 부모에게 보낸다. 조사를 맡은 실행이 사람의 권한으로 요청을 제어하거나 승인하지 않는다.
 
@@ -224,7 +224,7 @@ flowchart LR
 | ABS-08 | 감지한 에디터를 선택하고 확인한 워크트리를 열기 | 사본 유실·교체, 새 연결에서 같은 사본 세대를 다시 사용함, 임의 실행 파일·인자, 신뢰하지 않는 프레임, 선택 저장 실패 |
 | ABS-09 | clone→연결→명시 자료 참조 | 기존 폴더 덮기, 자동 신뢰/commit, 지침 자동 권한 상승, 과거 context 변경 |
 | ABS-10 | 이미지 생성→버전/검토/export | review-only 생성, 미지원 provider 대체, bytes 없는 성공, 늦은 결과의 사용량 이중 기록 |
-| ABS-11 | 작업 방식 선택→일회 실행→결과에서 저장 | 승인하지 않은 공유 파일 사용, 부모 권한 초과, 조사 상한 우회 |
+| ABS-11 | 대화에서 요청 전송과 추가 지시 | 이미 끝난 대상, 중복 전송, 부모 권한 초과 |
 | ABS-12 | package review→managed tool→upgrade | 설치만으로 실행, trust 자동 확대, 활성 버전 삭제, 임의 renderer DB 접근 |
 
 검증 단계:
@@ -263,8 +263,6 @@ flowchart LR
 
 ## CLI의 대답할 곳
 
-`corral exec`는 이 작업 공간에서 실행 중인 Studio를 찾아 요청을 보낸다. `--playbook`으로 지정했을 때만 작업 방식을 적용하며, 같은 버전과 조건을 서버와 독립 실행에서 확인한다. 명시한 `--studio <bootstrap-link>`는 같은 작업 공간의 loopback 서버를 가리켜야 한다. 승인이나 질문을 만나면 같은 요청을 대기 상태로 두고 자격 증명 없는 `/runs/:runId` 주소와 종료 코드 3을 준다. Studio에서 답하면 그 시도가 이어진다. Studio가 없으면 기존 독립 실행으로 진행하고, 사람의 답이 필요해 끝날 때는 같은 작업 공간에서 Studio를 먼저 연 뒤 다시 실행하는 방법을 안내한다. 보완이 있으면 마지막 회차와 최종 판정을 기다린다. 사용자 확인이 필요한 결과는 자동으로 채택하지 않는다. 성공은 0, 실행 실패와 미충족은 1이다. `eval`은 독립 실행을 쓴다.
-
-`run`과 `exec`의 `--playbook`은 내장 ID 또는 `범위:ID`로 선택한다. 범위는 `builtin`, `personal`, `project`, `repository`다. 프로젝트는 `--session`이 지정한 대화의 프로젝트이며 생략하면 기본 프로젝트다. 공유 항목은 대화를 지정하고 해당 작업 사본에서 신뢰한 버전만 사용한다. 찾지 못한 항목을 다른 범위에서 가져오지 않는다. 실행 결과는 같은 요청의 모든 회차와 별도 검토·판정 사용량을 합쳐 보고한다.
+`corral exec`는 이 작업 공간에서 실행 중인 Studio를 찾아 같은 모델 선택과 요청을 보낸다.
 
 Studio의 CLI 발견 기록은 사용자의 런타임·상태 디렉터리 아래에 0600으로 둔다. 작업 공간, 작업 사본, 연결한 프로젝트에 기록이 들어가게 되면 그 바깥의 사용자 상태 경로를 쓴다. 안전하게 쓸 위치가 없을 때도 명시한 Studio 링크로 연결할 수 있다.

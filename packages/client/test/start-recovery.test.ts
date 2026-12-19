@@ -205,7 +205,7 @@ it('an explicit retry recovers only the exact unresolved saved request in this h
   const original = {
     commandId: 'cmd_original',
     schemaVersion: '0.1',
-    playbook: { kind: 'saved', ref: { scope: 'builtin', id: 'investigate', hash: '1'.repeat(64) } },
+    checkIds: ['login'],
     choice: { modelProfile: 'custom-one' },
     brief: 'Example',
     mode: 'mock',
@@ -220,7 +220,7 @@ it('an explicit retry recovers only the exact unresolved saved request in this h
   for (const changed of [
     {
       ...fresh,
-      playbook: { kind: 'saved', ref: { ...original.playbook.ref, hash: '2'.repeat(64) } },
+      checkIds: ['other'],
     },
     { ...fresh, mode: 'live' },
     { ...fresh, choice: { modelProfile: 'other' } },

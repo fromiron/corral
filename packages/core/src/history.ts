@@ -20,7 +20,6 @@ import {
   ModelProfileSnapshot,
   PermissionMode,
   PermissionModeSource,
-  PlaybookSnapshot,
   ProviderContinuationTarget,
   ProviderHandoffMetadata,
   PublicProofBriefView,
@@ -38,7 +37,7 @@ import { z } from 'zod';
 import { canReadArtifactBody } from './artifact-retention.ts';
 import { canonicalJson } from './canonical-json.ts';
 import { checkpointReferences } from './context-checkpoint.ts';
-import { playbookRef, specHash } from './definition-hash.ts';
+import { specHash } from './definition-hash.ts';
 import { applyEvent, emptyProjection } from './projection.ts';
 import type { RunStore } from './store/run-store.ts';
 
@@ -75,7 +74,6 @@ const Snapshot = z.strictObject({
   reviewer: ModelChoice.optional(),
   input: RunInput,
   limits: RunLimits,
-  playbook: PlaybookSnapshot.optional(),
   specHash: ContentHash,
   criteriaVersionId: Identifier,
   mode: z.enum(['mock', 'live']),
@@ -275,8 +273,6 @@ export function openRunArchive(input: unknown) {
     first.payload.specHash !== snapshot.specHash ||
     first.payload.requestId !== snapshot.requestId ||
     first.payload.round !== snapshot.round ||
-    canonicalJson(first.payload.playbook ?? null) !==
-      canonicalJson(snapshot.playbook ? playbookRef(snapshot.playbook) : null) ||
     first.payload.mode !== snapshot.mode ||
     first.payload.permissionMode !== snapshot.permissionMode ||
     first.payload.permissionModeSource !== snapshot.permissionModeSource ||

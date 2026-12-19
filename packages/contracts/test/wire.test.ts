@@ -32,32 +32,21 @@ describe('request admission', () => {
     choice: { modelProfile: 'custom-one' },
     mode: 'live',
   };
-  const content = {
-    version: 1,
-    id: 'login',
-    name: 'Login regression',
-    instructions: 'Verify re-login after logout.',
-    skills: [],
-    checkIds: ['login-check'],
-    independentReview: true,
-    userApproval: false,
-    parallelInvestigation: false,
-    maxContinuations: 0,
-  };
-  it('admits plain, saved and one-off requests with the selected driver and no graph', () => {
-    const saved = {
-      kind: 'saved',
-      ref: { scope: 'builtin', id: 'fix-bug', hash: 'a'.repeat(64) },
-    };
+  it('accepts one plain request with native or external tools and explicit automation checks', () => {
     for (const request of [
       start,
       {
         ...start,
-        playbook: saved,
         choice: { ...start.choice, externalAgent: { agentId: 'local' } },
         mcpTools: [{ serverId: 'issues', name: 'mcp__issues__find' }],
       },
-      { ...start, playbook: { kind: 'draft', content } },
+      {
+        ...start,
+        checkIds: ['login-check'],
+        userApproval: true,
+        reviewer: start.choice,
+        maxContinuations: 1,
+      },
     ]) {
       expect(CreateRunRequest.parse(request)).toEqual(request);
       expect(validateStart(request)).toBe(true);
@@ -76,15 +65,13 @@ describe('request admission', () => {
       },
       { requestId: 'impersonated', round: 3 },
       { meeting: { participantId: 'secretary' } },
-      { playbook: { kind: 'saved', ref: { scope: 'project', id: 'fix-bug' } } },
-      ...[
-        { command: 'echo unexpected' },
-        { modelProfile: 'personal' },
-        { allowedWorkTools: ['run_command'] },
-        { permissionMode: 'auto' },
-        { maxContinuations: -1 },
-        { skills: [{ entry: '../outside', resourceHash: 'a'.repeat(64) }] },
-      ].map((extra) => ({ playbook: { kind: 'draft', content: { ...content, ...extra } } })),
+      {
+        playbook: { kind: 'saved', ref: { scope: 'builtin', id: 'fix-bug', hash: 'a'.repeat(64) } },
+      },
+      { checkIds: ['../outside'] },
+      { checkIds: ['login'], command: 'echo unexpected' },
+      { maxContinuations: -1 },
+      { skills: [{ entry: '../outside', resourceHash: 'a'.repeat(64) }] },
     ]) {
       const request = { ...start, ...fields };
       expect(CreateRunRequest.safeParse(request).success).toBe(false);

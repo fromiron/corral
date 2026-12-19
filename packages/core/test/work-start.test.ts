@@ -1,21 +1,14 @@
-import type { CreateRunRequest, PlaybookSelection, StartRunRequest } from '@corral/contracts';
+import type { CreateRunRequest, StartRunRequest } from '@corral/contracts';
 import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { describe, expect, it } from 'vitest';
 import { Coordinator } from '../src/coordinator.ts';
 import { buildRunRequest } from '../src/execution.ts';
-import { builtinPlaybooks } from '../src/playbooks.ts';
 import { InMemoryRunStore } from '../src/store/run-store.ts';
 import { InProcessTransport, waitForProjection } from '../src/transport.ts';
 import { createWorkStarter } from '../src/work-start.ts';
 import { request } from './request-fixtures.ts';
 
 const original = request({ sessionId: 'session_one' });
-const { content, ...ref } = builtinPlaybooks()[0]!;
-const saved: PlaybookSelection = { kind: 'saved', ref };
-const draft: PlaybookSelection = {
-  kind: 'draft',
-  content: { ...content, instructions: 'Check the facts.' },
-};
 
 function setup() {
   const store = new InMemoryRunStore();
@@ -41,33 +34,26 @@ function setup() {
 }
 
 describe('request admission', () => {
-  it.each([undefined, saved, draft])(
-    'freezes session criteria and model choices at admission with %j',
-    async (playbook) => {
-      const { starter, coordinator, transport, admitted } = setup();
-      const body: CreateRunRequest = {
-        ...original,
-        ...(playbook ? { playbook } : {}),
-        choice: { modelProfile: 'chosen', reasoning: { mode: 'fixed', level: 'low' } },
-      };
-      const criteria = ['Name the sources', 'Keep it short'];
-      const start = await starter().start(body, { sessionCriteria: criteria });
-      expect(start.receipt.status).toBe('applied');
-      await waitForProjection(transport, start.runId!, (p) => p.status === 'succeeded');
-      const snapshot = coordinator.getRunSnapshot(start.runId!)!;
-      expect(snapshot.input.criteria).toEqual(criteria);
-      expect(snapshot.main).toMatchObject(body.choice);
-      expect(snapshot.main.allowedCollaborationTools).not.toContain('spawn_subagents');
-      expect(snapshot.playbook?.content).toEqual(
-        playbook?.kind === 'saved' ? content : playbook?.content,
-      );
-      expect(snapshot.advisor).toBeUndefined();
-      expect(await starter().start(body, { sessionCriteria: ['Changed'] })).toEqual(start);
-      expect(admitted).toHaveLength(1);
-      expect(coordinator.listRuns()).toHaveLength(1);
-      expect(coordinator.getRunSnapshot(start.runId!)?.input.criteria).toEqual(criteria);
-    },
-  );
+  it('freezes session criteria and model choices at admission', async () => {
+    const { starter, coordinator, transport, admitted } = setup();
+    const body: CreateRunRequest = {
+      ...original,
+      choice: { modelProfile: 'chosen', reasoning: { mode: 'fixed', level: 'low' } },
+    };
+    const criteria = ['Name the sources', 'Keep it short'];
+    const start = await starter().start(body, { sessionCriteria: criteria });
+    expect(start.receipt.status).toBe('applied');
+    await waitForProjection(transport, start.runId!, (p) => p.status === 'succeeded');
+    const snapshot = coordinator.getRunSnapshot(start.runId!)!;
+    expect(snapshot.input.criteria).toEqual(criteria);
+    expect(snapshot.main).toMatchObject(body.choice);
+    expect(snapshot.main.allowedCollaborationTools).toContain('spawn_subagents');
+    expect(snapshot.advisor).toBeUndefined();
+    expect(await starter().start(body, { sessionCriteria: ['Changed'] })).toEqual(start);
+    expect(admitted).toHaveLength(1);
+    expect(coordinator.listRuns()).toHaveLength(1);
+    expect(coordinator.getRunSnapshot(start.runId!)?.input.criteria).toEqual(criteria);
+  });
 
   it('empty and absent criteria produce the same execution specification', async () => {
     const hashes = [];
@@ -80,31 +66,12 @@ describe('request admission', () => {
     expect(hashes[1]).toBe(hashes[0]);
   });
 
-  it('refuses a missing saved revision instead of dropping the selected instructions', async () => {
-    const { starter, coordinator, admitted } = setup();
-    const workflow = starter();
-    const body: CreateRunRequest = {
-      ...original,
-      playbook: { kind: 'saved', ref: { ...ref, hash: '0'.repeat(64) } },
-    };
-    expect(await workflow.prepare(body)).toMatchObject({
-      ready: false,
-      problems: [{ field: 'playbook', code: 'REVISION_CONFLICT' }],
-    });
-    expect(await workflow.start(body)).toMatchObject({
-      runId: null,
-      receipt: { error: { code: 'REVISION_CONFLICT' } },
-    });
-    expect(admitted).toHaveLength(0);
-    expect(coordinator.listRuns()).toEqual([]);
-  });
-
   it('requires a managed model for independent review, even when the main choice is external', async () => {
     const { starter, admitted } = setup();
     const body: CreateRunRequest = {
       ...original,
       choice: { modelProfile: 'external', externalAgent: { agentId: 'agent_external' } },
-      playbook: { kind: 'draft', content: { ...content, independentReview: true } },
+      reviewer: { modelProfile: 'external', externalAgent: { agentId: 'agent_external' } },
     };
     expect(await starter().prepare(body)).toMatchObject({
       ready: false,
@@ -156,8 +123,8 @@ describe('request admission', () => {
       { mode: 'live' },
       { choice: { modelProfile: 'model-b' } },
       { references: [{ kind: 'file', path: 'other.ts' }] },
-      { playbook: saved },
-      { playbook: draft },
+      { userApproval: true },
+      { checkIds: ['login'] },
     ];
     for (const patch of changes) {
       expect(await starter().start({ ...original, ...patch })).toMatchObject({
@@ -230,4 +197,22 @@ describe('cancellation before admission', () => {
     expect(coordinator.admitting).toBe(false);
     expect(coordinator.hasStartCommand('cmd_cancel_storage')).toBe(false);
   });
+});
+
+it('keeps ordinary chat autonomous and applies only explicit one-request instructions', () => {
+  const ctx = { workspace: { mode: 'copy' as const }, commandTools: true };
+  const plain = buildRunRequest(request({ brief: 'Review a change.' }), ctx);
+  const plan = buildRunRequest(request({ brief: '/plan Review a change.' }), ctx);
+  const persistent = buildRunRequest(request({ brief: '/persistent Review a change.' }), ctx);
+  const next = buildRunRequest(request({ brief: 'Apply it.' }), ctx);
+  expect(plan.main.prompt).toMatch(/propose a plan/i);
+  expect(persistent.main.prompt).toMatch(/persist/i);
+  expect(next.main.prompt).toBe(plain.main.prompt);
+  expect(plain.main.allowedCollaborationTools).toContain('spawn_subagents');
+  for (const work of [plain, plan, persistent, next]) {
+    expect(work.main.allowedWorkTools).toEqual(plain.main.allowedWorkTools);
+    expect(work.main.allowedWorkTools).toContain('run_command');
+    expect(work.advisor).toBeUndefined();
+    expect(work.reviewer).toBeUndefined();
+  }
 });

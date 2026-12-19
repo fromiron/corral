@@ -12,7 +12,7 @@ Coordinator가 요청의 각 회차를 시작하고 결과를 확정한다. Pi�
 
 ```mermaid
 flowchart TB
-  UI[Corral Studio: Session / Reins / Run views]
+  UI[Corral Studio: Session / 실행 제어 / Run views]
   API[Fastify: commands / queries / SSE]
   C[Run Coordinator: serial command admission]
   DB[(SQLite: events + projections + artifacts)]
@@ -39,7 +39,6 @@ flowchart TB
 
 | 데이터 | 쓰기 권한 | 캐시/사본 | 금지 |
 |---|---|---|---|
-| 작업 방식 | 파일 저장 서비스 | 편집 초안 | 진행 중인 요청에 덮어쓰기 |
 | 요청·Run·Task·Execution·Approval | Coordinator | SQL 투영, UI 투영 | 어댑터에서 직접 종료 확정 |
 | event seq·controlRevision | Coordinator | UI watermark | timestamp로 seq 대체 |
 | 외부 요청 permit·사용량 기록 | Coordinator | worker의 단회성 permit | worker가 자체 사용량 원장 만들기 |
@@ -80,7 +79,7 @@ ID는 주입 가능한 UUID 생성기로 만들고 순서는 ID가 아니라 run
 
 ## 4. 실행 입력
 
-[작업 방식](features/playbook.md)의 원본과 [요청·회차](llm-runtime.md#요청과-회차)의 실행 사본을 분리한다. 작성창과 CLI의 준비 확인은 같은 입력을 해석한다. 대기열에 저장한 뒤 원본을 편집해도 접수한 지침을 바꾸지 않는다. 실행 직전 허용 범위를 잃었으면 멈춘다.
+대화에 접수한 [요청과 회차](llm-runtime.md#요청과-회차)는 전송 시점의 입력과 설정을 고정한다. 이후 설정 변경은 이미 접수한 요청에 소급하지 않는다.
 
 Coordinator는 각 실행 목적에 맞게 `ExecutionSpec`을 만든다. 일반 대화와 회의는 주 작업 하나로 시작한다. 검사에 모델 설정이나 프롬프트가 필요하지 않다. 위임과 질문은 실제로 요청을 접수했을 때만 작업과 실행을 만든다.
 
@@ -212,7 +211,7 @@ interface AgentHost {
 }
 ```
 
-정본은 `packages/contracts/src/ports.ts`다. 일시정지는 핸들의 동작이 아니다. Coordinator가 다음 요청의 허가를 내주지 않아 안전한 경계에서 멈춘다. `interrupt`가 없는 어댑터에서 끼어들기는 다음 요청 전달로 낮아진다([Reins](features/reins.md)).
+정본은 `packages/contracts/src/ports.ts`다. 일시정지는 핸들의 동작이 아니다. Coordinator가 다음 요청의 허가를 내주지 않아 안전한 경계에서 멈춘다. `interrupt`가 없는 어댑터에서 끼어들기는 다음 요청 전달로 낮아진다([실행 제어](features/reins.md)).
 
 지시 큐는 worker 내부의 유일한 비가시 상태로 두지 않는다. Coordinator가 directive 상태를 보관하고 request permit을 발급할 때 실제 요청 snapshot을 확정한다. Pi의 steering hook은 이 확정된 지시를 전달하는 수단이지 command 성공의 근거 자체가 아니다.
 
@@ -308,13 +307,12 @@ modelCallFinished 이벤트 재전송이 비용을 두 번 더하지 않는다. 
 | reply vs question timeout | timeout 먼저 | late reply ignored |
 | 결과 채택과 대상 변경 | 대상 변경 먼저 | 현재 대상 재확인 요구, 승인 미기록 |
 | 범위 취소 뒤 늦은 결과 | 확인된 현재 시도의 취소 우선 | 원래 시도의 사용량과 관측만 기록 |
-| 작업 방식 편집과 실행 | 별개 버전 | 대기 또는 실행 중인 요청의 사본 유지 |
 
 ## 11. SQLite 데이터 모델
 
 DB는 로컬 디스크에 둔다. 네트워크 파일시스템의 WAL 지원을 가정하지 않는다. `foreign_keys=ON`, WAL, 적절한 busy timeout, 강한 동기화 설정을 명시하고 실제 driver 테스트를 한다. SQLite의 트랜잭션/WAL 기능을 사용하되, 외부 모델 호출까지 DB 원자성이 확장된다고 해석하지 않는다.
 
-새 프로필의 빈 DB에서 시작한다. 기존 사용자 데이터나 작업 폴더를 변경하지 않는다. 독립 서버의 기본 사본은 사용자 데이터 디렉터리 안의 `playbook-profile/worktrees`에 둔다. 명시한 `worktreeRoot`는 그대로 쓴다. [작업 방식](features/playbook.md)의 편집 원본은 Markdown 파일이다. 검색 색인과 승인한 버전, 접수한 사본은 서로 다른 수명을 갖는다.
+새 프로필의 빈 DB에서 시작한다. 기존 사용자 데이터나 작업 폴더를 변경하지 않는다. 독립 서버의 기본 사본은 사용자 데이터 디렉터리 안의 `playbook-profile/worktrees`에 둔다. 명시한 `worktreeRoot`는 그대로 쓴다.
 
 영속 기록에는 요청과 회차의 귀속, 요청 revision, 실행별 스냅샷, 작업과 시도, 부모 실행, 명령 ID와 내용 해시·영수증, 순번이 있는 사건, 효과와 소유자, 모델 호출과 컨텍스트, 지시, 승인과 대상, 불변 산출물 버전이 포함된다. 같은 명령의 재전송과 같은 회차의 재진입은 기존 기록을 가리킨다. 원본과 현재 투영을 같은 트랜잭션에서 갱신한다. 테이블과 제약은 [SQLite 저장소](../../packages/storage-sqlite/src/database.ts)가 정한다.
 
@@ -338,13 +336,13 @@ slow client queue가 상한을 넘으면 무제한 메모리 축적 대신 연�
 
 ### 13.1 데이터 소유
 
-작성창과 [작업 방식](features/playbook.md) 편집기는 초안을 소유한다. 실행 화면은 서버에서 확정한 기록을 읽고, Reins는 보낼 명령과 접수 상태를, 스트림 버퍼는 아직 끝나지 않은 텍스트를 보관한다. 같은 실행의 상태를 여러 캐시에서 독립적으로 고치지 않는다.
+작성창이 전송할 초안을 소유한다. 실행 화면은 서버에서 확정한 기록을 읽는다.
 
 ### 13.2 렌더링과 접근성
 
 [실행 기록](features/execution-monitor.md)은 관측된 실행 단위와 위임 관계, 검사, 회차를 표시한다. 긴 기록은 보이는 범위 위주로 그린다. 화면 갱신을 묶어도 영속 순서와 명령 영수증을 잃지 않는다.
 
-작업 방식 선택과 편집, 실행 제어는 키보드만으로도 조작할 수 있다. Escape로 제어 영역을 닫으면 원래 실행 항목에 초점을 돌린다. IME 조합 중 Enter로 저장하거나 전송하지 않는다. 상태 설명은 중요한 전이만 읽어 준다. 색과 움직임 외의 구분을 제공하며 움직임 줄이기를 따른다.
+작성창은 키보드만으로도 전송·대기·중지를 조작할 수 있다. IME 조합 중에는 전송하지 않는다.
 
 ## 14. 보안 경계와 자료 읽기
 

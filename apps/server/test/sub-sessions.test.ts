@@ -22,7 +22,7 @@ import {
   WorkspacesApi,
 } from '@corral/client';
 import type { AgentStartInput, RunEvent, RunReference } from '@corral/contracts';
-import { builtinPlaybooks, InProcessTransport, ToolRefusal, waitForProjection } from '@corral/core';
+import { InProcessTransport, ToolRefusal, waitForProjection } from '@corral/core';
 import {
   openDatabase,
   openReadOnlyDatabase,
@@ -163,11 +163,9 @@ async function setup(
 }
 
 it('only links a delegated attempt owned by the parent and reads its exact origin back', async () => {
-  const s = await setup();
+  const s = await setup({ turns: 1, collaborate: true });
   await s.workspaces.createWorktree(s.parent);
   const transport = new InProcessTransport(s.server.coordinator);
-  const [method] = builtinPlaybooks();
-  assert(method);
   const { runId } = await transport.startRun({
     schemaVersion: '0.1',
     commandId: 'delegated_run',
@@ -175,7 +173,6 @@ it('only links a delegated attempt owned by the parent and reads its exact origi
     mode: 'mock',
     choice: { modelProfile: 'model-a' },
     brief: 'Investigate two independent causes.',
-    playbook: { kind: 'draft', content: { ...method.content, parallelInvestigation: true } },
   });
   assert(runId);
   const projection = await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
@@ -466,7 +463,7 @@ it('branches from committed files without a parent Paddock and refuses both star
   expect(await s.workspaces.worktree(s.parent)).toBeNull();
 });
 
-it.each(['reviewer', 'check', 'repository'] as const)(
+it.each(['reviewer', 'check'] as const)(
   'checks comparison %s before creating either side or running setup',
   async (condition) => {
     const s = await setup(undefined, true);
@@ -475,32 +472,17 @@ it.each(['reviewer', 'check', 'repository'] as const)(
       setupCommand: `touch '${marker}'`,
       setupRevision: 0,
     });
-    const method = builtinPlaybooks()[0]!.content;
-    const playbook =
-      condition === 'repository'
-        ? {
-            kind: 'saved',
-            ref: { id: 'local', scope: 'repository', source: 'a'.repeat(64), hash: 'b'.repeat(64) },
-          }
-        : {
-            kind: 'draft',
-            content: {
-              ...method,
-              independentReview: condition === 'reviewer',
-              checkIds: condition === 'check' ? ['not_registered'] : [],
-            },
-          };
     const response = await s.post(`/sessions/${s.parent}/compare-launch`, {
       commandId: 'before_setup',
       prompt: 'Inspect both.',
       mode: 'live',
       choices: ['model-a', 'model-b'].map((modelProfile) => ({ modelProfile })),
-      playbook,
+      checkIds: condition === 'check' ? ['not_registered'] : [],
       ...(condition === 'reviewer' ? { reviewer: { modelProfile: 'not_connected' } } : {}),
     });
     expect.soft(response.ok).toBe(false);
     expect.soft((await response.json()).error).toMatchObject({
-      code: condition === 'repository' ? 'REPOSITORY_TRUST_REQUIRED' : expect.any(String),
+      code: expect.any(String),
     });
     expect.soft(await attemptGroups(s, s.parent)).toEqual([]);
     expect
@@ -754,7 +736,6 @@ it('starts from the parent HEAD and its uncommitted files, leaving the parent as
     title: 'New conversation',
     autoTitle: true,
     choice: main?.choice,
-    playbook: null,
   });
   expect(main?.parentSessionId).toBeNull();
 });
@@ -859,9 +840,6 @@ it('opens while the parent runs, and a run in the sub-session finishes', async (
 
 it('inherits only the chosen model across two levels and merges into the immediate parent', async () => {
   const s = await setup();
-  const [method] = builtinPlaybooks();
-  assert(method);
-  const { scope, id, hash } = method;
   const parent = await s.repository.getSession(s.parent);
   const choice = {
     modelProfile: 'model-a',
@@ -869,7 +847,6 @@ it('inherits only the chosen model across two levels and merges into the immedia
   };
   const updated = await s.repository.updateSession(s.parent, {
     choice,
-    playbook: { kind: 'saved', ref: { scope, id, hash } },
     expectedRevision: parent?.revision ?? 0,
   });
   assert(updated.ok);
@@ -884,13 +861,11 @@ it('inherits only the chosen model across two levels and merges into the immedia
   expect(await s.repository.getSession(middle)).toMatchObject({
     parentSessionId: s.parent,
     choice,
-    playbook: null,
   });
   const leaf = await open(middle, 'open_8');
   expect(await s.repository.getSession(leaf)).toMatchObject({
     parentSessionId: middle,
     choice,
-    playbook: null,
   });
   expect(await (await s.parentMerge(leaf)).json()).toMatchObject({
     parentSessionId: middle,

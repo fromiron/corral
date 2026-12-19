@@ -6,9 +6,9 @@ import {
   HarnessBindingRef,
   HarnessResourceRef,
   MAX_SNAPSHOT_RESOURCES,
+  SkillRef,
 } from './harness.ts';
 import { Identifier } from './ids.ts';
-import { SkillRef } from './playbook.ts';
 import { ReasoningPolicy } from './reasoning.ts';
 
 export const ExecutionPurpose = z.enum(['main', 'inspect', 'check', 'review', 'advisor', 'reply']);

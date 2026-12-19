@@ -2,9 +2,7 @@ import { DEFAULT_LIMITS, type StartRunRequest } from '@corral/contracts';
 import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { expect, it, vi } from 'vitest';
 import { Coordinator, type HarnessResolver } from '../src/coordinator.ts';
-import { playbookRef } from '../src/definition-hash.ts';
 import { buildRunRequest } from '../src/execution.ts';
-import { builtinPlaybooks, playbookSnapshot } from '../src/playbooks.ts';
 import { asideRun } from '../src/session-runs.ts';
 import { InMemoryRunStore } from '../src/store/run-store.ts';
 import { InProcessTransport, waitForProjection } from '../src/transport.ts';
@@ -75,34 +73,24 @@ it('runs one main execution on the chosen model and replays the same immutable r
   expect(store.listWorkRequests()).toHaveLength(1);
 });
 
-it.each(['saved', 'draft'] as const)(
-  'rejects a prepared %s playbook that differs from the selected version',
-  (kind) => {
-    const { coordinator, store } = setup();
-    const input = request();
-    const original = builtinPlaybooks()[0]!;
-    const edited = { ...original.content, instructions: 'Use different instructions.' };
-    if (kind === 'saved') {
-      input.options.playbook = { kind, ref: playbookRef(original) };
-      input.playbook = { ...original, content: edited };
-    } else {
-      input.options.playbook = { kind, content: original.content };
-      input.playbook = playbookSnapshot('draft', edited);
-    }
-    expect(coordinator.startRun(input)).toMatchObject({
-      runId: null,
-      receipt: { status: 'rejected', error: { code: 'REVISION_CONFLICT' } },
-    });
-    expect(store.listWorkRequests()).toHaveLength(0);
-    expect(store.listRuns()).toHaveLength(0);
-  },
-);
+it('rejects an independent reviewer that differs from the requested model', () => {
+  const { coordinator, store } = setup();
+  const input = request();
+  input.options.reviewer = { modelProfile: 'review' };
+  input.reviewer = { modelProfile: 'other' };
+  expect(coordinator.startRun(input)).toMatchObject({
+    runId: null,
+    receipt: { status: 'rejected', error: { code: 'SCHEMA_INVALID' } },
+  });
+  expect(store.listWorkRequests()).toHaveLength(0);
+  expect(store.listRuns()).toHaveLength(0);
+});
 
 it.each([
   [0, 4, 0],
   [2, 7, 2],
   [undefined, undefined, 5],
-] as const)('shares one limit for goal %s and playbook %s', (goal, book, expected) => {
+] as const)('shares one limit for goal %s and request %s', (goal, limit, expected) => {
   const { coordinator, store } = setup();
   const input = request();
   input.options.goal = {
@@ -110,12 +98,7 @@ it.each([
     expectedGoalRevision: 0,
     ...(goal === undefined ? {} : { maxContinuations: goal }),
   };
-  const content = {
-    ...builtinPlaybooks()[0]!.content,
-    ...(book === undefined ? {} : { maxContinuations: book }),
-  };
-  input.options.playbook = { kind: 'draft', content };
-  input.playbook = playbookSnapshot('draft', content);
+  if (limit !== undefined) input.options.maxContinuations = limit;
   const { requestId } = coordinator.startRun(input);
   expect(store.getWorkRequest(requestId!)).toMatchObject({
     maxContinuations: expected,
@@ -139,22 +122,8 @@ it('keeps a tool-free side question isolated from project MCP even if project to
 
 it('refuses an unavailable selected skill before starting even in the local demo', () => {
   const { coordinator, store } = setup();
-  const { options, sessionId, commandId, schemaVersion } = request();
-  const content = {
-    ...builtinPlaybooks()[0]!.content,
-    skills: [{ resourceHash: 'c'.repeat(64), entry: 'skills/sample/SKILL.md' }],
-  };
-  const input = buildRunRequest(
-    {
-      ...options,
-      sessionId,
-      commandId,
-      schemaVersion,
-      brief: 'Fix this.',
-      playbook: { kind: 'draft', content },
-    },
-    { playbook: playbookSnapshot('draft', content) },
-  );
+  const input = request();
+  input.options.invokedSkill = { resourceHash: 'c'.repeat(64), entry: 'skills/sample/SKILL.md' };
   expect(coordinator.startRun(input)).toMatchObject({
     runId: null,
     receipt: { status: 'rejected', error: { code: 'CAPABILITY_DENIED' } },
@@ -267,9 +236,8 @@ it.each(['ask', 'deny'] as const)(
 async function waitingApproval() {
   const fixture = setup();
   const input = request();
-  const content = { ...builtinPlaybooks()[0]!.content, userApproval: true, maxContinuations: 1 };
-  input.options.playbook = { kind: 'draft', content };
-  input.playbook = playbookSnapshot('draft', content);
+  input.options.userApproval = true;
+  input.options.maxContinuations = 1;
   const { requestId, runId } = fixture.coordinator.startRun(input);
   await waitForProjection(fixture.transport, runId!, (p) => p.status === 'succeeded');
   const work = fixture.store.getWorkRequest(requestId!)!;

@@ -279,7 +279,7 @@ export class ScheduleRuntime {
               s.title,
               signal,
               (copy) => this.store.rememberCopy(o.id, copy),
-              ready.body.playbook?.content.checkIds,
+              ready.body.options.checkIds,
             )
             .catch((error: unknown) => {
               if (signal.aborted) throw error;

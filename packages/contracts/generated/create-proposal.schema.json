@@ -112,67 +112,6 @@
           "properties": {
             "kind": {
               "type": "string",
-              "const": "playbook"
-            },
-            "location": {
-              "type": "object",
-              "properties": {
-                "scope": {
-                  "type": "string",
-                  "enum": [
-                    "personal",
-                    "project",
-                    "repository"
-                  ]
-                },
-                "key": {
-                  "type": "string",
-                  "pattern": "^[a-f0-9]{64}$"
-                }
-              },
-              "required": [
-                "scope",
-                "key"
-              ],
-              "additionalProperties": false
-            },
-            "id": {
-              "type": "string",
-              "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,119}$"
-            },
-            "expected": {
-              "type": "object",
-              "properties": {
-                "revision": {
-                  "type": "integer",
-                  "exclusiveMinimum": 0,
-                  "maximum": 9007199254740991
-                },
-                "fileHash": {
-                  "type": "string",
-                  "pattern": "^[a-f0-9]{64}$"
-                }
-              },
-              "required": [
-                "revision",
-                "fileHash"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "required": [
-            "kind",
-            "location",
-            "id",
-            "expected"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
               "const": "worktree"
             },
             "path": {

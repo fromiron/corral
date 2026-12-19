@@ -5,15 +5,12 @@ import commands from '../../../examples/commands.json' with { type: 'json' };
 import reviewPass from '../../../examples/review-pass.json' with { type: 'json' };
 import reviewRevise from '../../../examples/review-revise.json' with { type: 'json' };
 import generatedCommand from '../generated/command.schema.json' with { type: 'json' };
-import generatedPlaybook from '../generated/playbook.schema.json' with { type: 'json' };
 import generatedReview from '../generated/review-submission.schema.json' with { type: 'json' };
 import generatedEvent from '../generated/run-event.schema.json' with { type: 'json' };
 import secretResponse from '../generated/secret-response.schema.json' with { type: 'json' };
 import generatedWorkRequest from '../generated/work-request.schema.json' with { type: 'json' };
 import {
-  BUILTIN_PLAYBOOKS,
   generateJsonSchemas,
-  PlaybookContent,
   ReviewSubmission,
   RUN_EVENT_TYPES,
   RunCommand,
@@ -112,27 +109,6 @@ describe('independent review contract', () => {
   });
 });
 
-describe('playbook contract', () => {
-  it('publishes runnable instructions without model, tool or execution privileges', () => {
-    const builtin = BUILTIN_PLAYBOOKS.find((item) => item.id === 'fix-bug');
-    if (!builtin) throw new Error('Missing bug fix playbook');
-    expectParity(generatedPlaybook, PlaybookContent, [
-      ...BUILTIN_PLAYBOOKS.map((book): [string, unknown, boolean] => [book.id, book, true]),
-      ['extra command', { ...builtin, command: 'open' }, false],
-      ['specific model', { ...builtin, modelProfile: 'other' }, false],
-      ['extra permissions', { ...builtin, allowedTools: ['shell'] }, false],
-      ['invalid version', { ...builtin, version: 2 }, false],
-      ['bad check id', { ...builtin, checkIds: ['../another'] }, false],
-      ['missing instructions', { ...builtin, instructions: '' }, false],
-      [
-        'invalid skill hash',
-        { ...builtin, skills: [{ resourceHash: 'missing', entry: 'SKILL.md' }] },
-        false,
-      ],
-    ]);
-  });
-});
-
 describe('event contract', () => {
   it('publishes exactly one payload schema per runtime event type', () => {
     const types = generatedEvent.oneOf.map((variant) => {
@@ -186,7 +162,6 @@ describe('event contract', () => {
           round: 1,
           specHash: 'f'.repeat(64),
           inputHash: 'c'.repeat(64),
-          playbook: { scope: 'builtin', id: 'investigate', hash: 'a'.repeat(64) },
           meetingHandoff: {
             sourceSessionId: 'meeting_1',
             targetSessionId: 'session_1',
@@ -240,7 +215,6 @@ describe('codegen', () => {
   it('generated JSON Schema files are up to date with the Zod source', () => {
     const fresh = generateJsonSchemas();
     expect(fresh['command.schema.json']).toEqual(generatedCommand);
-    expect(fresh['playbook.schema.json']).toEqual(generatedPlaybook);
     expect(fresh['work-request.schema.json']).toEqual(generatedWorkRequest);
     expect(fresh['run-event.schema.json']).toEqual(generatedEvent);
     expect(fresh['review-submission.schema.json']).toEqual(generatedReview);

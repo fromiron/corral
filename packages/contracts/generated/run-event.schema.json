@@ -2953,39 +2953,6 @@
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
             },
-            "playbook": {
-              "type": "object",
-              "properties": {
-                "scope": {
-                  "type": "string",
-                  "enum": [
-                    "builtin",
-                    "personal",
-                    "project",
-                    "repository",
-                    "draft"
-                  ]
-                },
-                "source": {
-                  "type": "string",
-                  "pattern": "^[a-f0-9]{64}$"
-                },
-                "id": {
-                  "type": "string",
-                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
-                },
-                "hash": {
-                  "type": "string",
-                  "pattern": "^[a-f0-9]{64}$"
-                }
-              },
-              "required": [
-                "scope",
-                "id",
-                "hash"
-              ],
-              "additionalProperties": false
-            },
             "specHash": {
               "type": "string",
               "pattern": "^[0-9a-f]{64}$"

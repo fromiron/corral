@@ -21,14 +21,6 @@ import { InteractiveCanvas } from './interactive-canvas.ts';
 import { PreparedInput } from './model-requests.ts';
 import { CompareReturnEnvelope } from './navigation.ts';
 import { PlanExecutionOptions } from './plan-options.ts';
-import {
-  PlaybookContent,
-  PlaybookSelection,
-  PreviewPlaybook,
-  SavePlaybook,
-  SuggestPlaybook,
-  TrustPlaybook,
-} from './playbook.ts';
 import { OpenPreviewCandidate, PreviewCandidateList } from './preview-candidates.ts';
 import {
   PreviewControlError,
@@ -355,24 +347,6 @@ const SOURCES = {
     VisualScenarioConfig,
     'urn:corral:visual-scenario:0.1',
     'VisualScenarioConfig',
-  ],
-  'suggest-playbook.schema.json': [
-    SuggestPlaybook,
-    'urn:corral:suggest-playbook:1',
-    'SuggestPlaybook',
-  ],
-  'save-playbook.schema.json': [SavePlaybook, 'urn:corral:save-playbook:1', 'SavePlaybook'],
-  'preview-playbook.schema.json': [
-    PreviewPlaybook,
-    'urn:corral:preview-playbook:1',
-    'PreviewPlaybook',
-  ],
-  'trust-playbook.schema.json': [TrustPlaybook, 'urn:corral:trust-playbook:1', 'TrustPlaybook'],
-  'playbook.schema.json': [PlaybookContent, 'urn:corral:playbook:1', 'PlaybookContent'],
-  'playbook-selection.schema.json': [
-    PlaybookSelection,
-    'urn:corral:playbook-selection:1',
-    'PlaybookSelection',
   ],
   'review-once.schema.json': [ReviewOnce, 'urn:corral:review-once:1', 'ReviewOnce'],
   'work-command.schema.json': [WorkCommand, 'urn:corral:work-command:1', 'WorkCommand'],

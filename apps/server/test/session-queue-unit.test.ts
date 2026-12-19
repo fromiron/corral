@@ -61,7 +61,6 @@ function harness(
   const session: WorkSession = {
     sessionId: 's1',
     projectId: 'default',
-    playbook: null,
     choice: null,
     title: 't',
     objective: '',

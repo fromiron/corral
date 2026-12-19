@@ -7,10 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { canonicalJson, type RunEvent } from '@corral/contracts';
 import {
-  builtinPlaybooks,
   Coordinator,
   InProcessTransport,
-  playbookSnapshot,
   type RunProjection,
   waitForProjection,
 } from '@corral/core';
@@ -315,12 +313,9 @@ describe('worker in a child process', () => {
       const resourceHash = createHash('sha256').update(canonicalJson(files)).digest('hex');
       try {
         const main = agentConfig({ allowedCollaborationTools: [] });
-        const instructions = 'Summarize only the sources selected for this request.';
-        const playbook = playbookSnapshot('draft', {
-          ...builtinPlaybooks()[0]!.content,
-          instructions,
-        });
-        const deliveries: { agent: number; playbook: number }[] = [];
+        const instructions =
+          'Summarize only the sources selected for this request. Distinguish reported sales from forecasts and explain the limits of the evidence for each time period.';
+        const deliveries: { agent: number; brief: number }[] = [];
         let calls = 0;
         const claimDeclarations: boolean[] = [];
         const payloadHashes: string[] = [];
@@ -341,7 +336,7 @@ describe('worker in a child process', () => {
           if (boundary.compaction) return 'Short checkpoint of historical material.';
           deliveries.push({
             agent: payload.split(main.prompt).length - 1,
-            playbook: payload.split(instructions).length - 1,
+            brief: payload.split(instructions).length - 1,
           });
           calls += 1;
           claimDeclarations.push(
@@ -528,14 +523,15 @@ describe('worker in a child process', () => {
         const { data: _data, ...reference } = image;
         const request = runRequest({
           main,
-          playbook,
+          input: { brief: instructions, criteria: ['Cite sources.'] },
           commandId: 'cmd_process',
           sessionId: 'session_images',
           mode: 'live',
         });
         if (withImage) request.input.images = [reference];
         const result = await transport.startRun(request);
-        const runId = result.runId!;
+        if (!result.runId) throw new Error(JSON.stringify(result.receipt.error));
+        const runId = result.runId;
         const final = await waitForProjection(transport, runId, settled);
         expect(replayBoundaries.length).toBeGreaterThan(0);
         for (const boundary of replayBoundaries)
@@ -553,7 +549,7 @@ describe('worker in a child process', () => {
         expect(await transport.getArtifactText(runId, output)).toBe('Hi from the endpoint');
         expect(endpoint.models.every((m) => m === 'llama3.2')).toBe(true);
         expect(endpoint.authorizations.length).toBeGreaterThan(1);
-        expect(deliveries).toEqual(payloadHashes.map(() => ({ agent: 1, playbook: 1 })));
+        expect(deliveries).toEqual(payloadHashes.map(() => ({ agent: 1, brief: 1 })));
         expect(endpoint.authorizations.every((a) => a === authorization)).toBe(true);
         {
           const events: RunEvent[] = [];

@@ -214,16 +214,8 @@ import {
   type ManagedHook,
   type McpServerDraft,
   PersonalPermissionSetting,
-  type PlaybookCatalog,
-  type PlaybookFile,
-  type PlaybookLocation,
-  type PlaybookPreview,
-  type PlaybookRef,
-  type PlaybookSnapshot,
-  type PlaybookVersionEntry,
   type PortCandidate,
   PreviewCandidateList,
-  type PreviewPlaybook,
   ProjectPermissionSetting,
   type ProjectToolConfig,
   type ProjectToolConfigRevision,
@@ -237,13 +229,10 @@ import {
   type RunCommand,
   RunEvent,
   type RunReadiness,
-  type SavePlaybook,
   SessionPermissionSetting,
   type StreamFrame,
-  type SuggestPlaybook,
   TerminalStreamMessage,
   type TextAttachment,
-  type TrustPlaybook,
   type VerificationReport,
   type WorkCommand,
   WorkRequest,
@@ -261,7 +250,6 @@ import type {
   ProjectSummary,
   RunArchive,
   RunSnapshot,
-  RunStats,
   RunSummary,
   RuntimeSnapshot,
   RuntimeTransport,
@@ -992,7 +980,7 @@ export class HttpSseTransport implements RuntimeTransport {
   }
   private async modelOperation<T>(
     path: string,
-    input: ReviewOnce | SuggestPlaybook,
+    input: ReviewOnce,
     signal?: AbortSignal,
   ): Promise<T> {
     signal?.throwIfAborted();
@@ -1035,46 +1023,6 @@ export class HttpSseTransport implements RuntimeTransport {
     return WorkRequest.parse(await response.json());
   }
 
-  playbookCatalog(projectId: string, sessionId?: string): Promise<PlaybookCatalog> {
-    const query = new URLSearchParams({ details: '1', ...(sessionId ? { sessionId } : {}) });
-    return this.http.json(`/projects/${encodeURIComponent(projectId)}/playbooks?${query}`);
-  }
-  playbookVersions(
-    projectId: string,
-    scope: PlaybookLocation['scope'],
-    id: string,
-    sessionId?: string,
-  ): Promise<PlaybookVersionEntry[]> {
-    const query = new URLSearchParams({ scope, id, ...(sessionId ? { sessionId } : {}) });
-    return this.http.json(`/projects/${encodeURIComponent(projectId)}/playbooks/versions?${query}`);
-  }
-  suggestPlaybook(input: SuggestPlaybook, signal?: AbortSignal): Promise<{ instructions: string }> {
-    return this.modelOperation('/playbooks/suggest', input, signal);
-  }
-  previewPlaybook(projectId: string, input: PreviewPlaybook): Promise<PlaybookPreview> {
-    return this.http.json(`/projects/${encodeURIComponent(projectId)}/playbooks/preview`, {
-      method: 'POST',
-      body: JSON.stringify(input),
-    });
-  }
-  savePlaybook(projectId: string, input: SavePlaybook): Promise<PlaybookFile> {
-    return this.http.json(`/projects/${encodeURIComponent(projectId)}/playbooks`, {
-      method: 'POST',
-      body: JSON.stringify(input),
-    });
-  }
-  trustPlaybook(projectId: string, input: TrustPlaybook): Promise<{ recorded: true }> {
-    return this.http.json(`/projects/${encodeURIComponent(projectId)}/playbooks/trust`, {
-      method: 'POST',
-      body: JSON.stringify(input),
-    });
-  }
-
-  listPlaybooks(projectId: string, sessionId?: string): Promise<PlaybookSnapshot[]> {
-    const query = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : '';
-    return this.http.json(`/projects/${encodeURIComponent(projectId)}/playbooks${query}`);
-  }
-
   async getRunSnapshot(runId: string): Promise<RunSnapshot | null> {
     const cached = this.runRecords.get(runId);
     if (cached) return cached;
@@ -1097,10 +1045,6 @@ export class HttpSseTransport implements RuntimeTransport {
     } finally {
       if (!record && this.runRecords.get(runId) === request) this.runRecords.delete(runId);
     }
-  }
-
-  getRunStats(ref: PlaybookRef): Promise<RunStats> {
-    return this.http.json(`/playbooks/stats?${new URLSearchParams(ref)}`);
   }
 
   exportRun(runId: string, options: { privateTranscript?: boolean } = {}): Promise<RunArchive> {

@@ -8,7 +8,7 @@ export function describeCorralRepositoryContract(
   makeRepository: () => CorralRepository,
 ) {
   describe(`CorralRepository contract: ${name}`, () => {
-    it('keeps the queued model and Playbook version when the conversation pin changes', async () => {
+    it('keeps queued model and verification choices when the conversation changes', async () => {
       const repo = makeRepository();
       const created = await repo.createSession({
         projectId: DEFAULT_PROJECT_ID,
@@ -17,23 +17,18 @@ export function describeCorralRepositoryContract(
       if (!created.ok) throw new Error(created.message);
       const { sessionId, revision } = created.session;
       const choice = { modelProfile: 'custom-one' };
-      const playbook = {
-        kind: 'saved' as const,
-        ref: { scope: 'project' as const, id: 'fix-login', hash: 'a'.repeat(64) },
-      };
-      const pinned = await repo.updateSession(sessionId, {
+      const updatedChoice = await repo.updateSession(sessionId, {
         expectedRevision: revision,
         choice,
-        playbook,
       });
-      if (!pinned.ok) throw new Error(pinned.message);
-      expect(await repo.getSession(sessionId)).toMatchObject({ choice, playbook });
+      if (!updatedChoice.ok) throw new Error(updatedChoice.message);
+      expect(await repo.getSession(sessionId)).toMatchObject({ choice });
       const entry = {
         intent: 'queue' as const,
         state: 'queued' as const,
         commandId: 'send_first',
         text: 'Fix login',
-        start: { choice, mode: 'mock' as const, playbook },
+        start: { choice, mode: 'mock' as const, checkIds: ['login'] },
       };
       const queued = await repo.addSessionEntry(sessionId, entry);
       if (!queued.ok) throw new Error(queued.message);
@@ -41,49 +36,44 @@ export function describeCorralRepositoryContract(
       const changed = await repo.updateSession(sessionId, {
         expectedRevision: queued.session.revision,
         choice: other,
-        playbook: null,
       });
       if (!changed.ok) throw new Error(changed.message);
       expect(
-        await repo.updateSession(sessionId, { expectedRevision: revision, playbook }),
+        await repo.updateSession(sessionId, { expectedRevision: revision, choice }),
       ).toMatchObject({ ok: false, error: 'revision_conflict' });
       expect(await repo.addSessionEntry(sessionId, entry)).toMatchObject({ ok: true });
-      const edited = { ...playbook, ref: { ...playbook.ref, hash: 'b'.repeat(64) } };
       expect(
         await repo.addSessionEntry(sessionId, {
           ...entry,
-          start: { ...entry.start, playbook: edited },
+          start: { ...entry.start, checkIds: ['other'] },
         }),
       ).toMatchObject({ ok: false });
       expect(await repo.getSession(sessionId)).toMatchObject({
         choice: other,
-        playbook: null,
         entries: [{ start: entry.start }],
       });
     });
-    it('rejects malformed version hashes before pinning or queueing a request', async () => {
+    it('rejects malformed choices and checks before saving or queueing a request', async () => {
       const repo = makeRepository();
       const made = await repo.createSession({ projectId: DEFAULT_PROJECT_ID, title: 'Bounded' });
       if (!made.ok) throw new Error(made.message);
       const { sessionId, revision } = made.session;
-      const playbook = {
-        kind: 'saved' as const,
-        ref: { scope: 'project' as const, id: 'login', hash: 'bad' },
-      };
       expect(
-        await repo.updateSession(sessionId, { expectedRevision: revision, playbook }),
+        await repo.updateSession(sessionId, {
+          expectedRevision: revision,
+          choice: { modelProfile: '' },
+        }),
       ).toMatchObject({ ok: false, error: 'invalid' });
       expect(
         await repo.addSessionEntry(sessionId, {
           intent: 'queue',
           state: 'queued',
           text: 'Verify',
-          start: { mode: 'mock', choice: { modelProfile: 'test' }, playbook },
+          start: { mode: 'mock', choice: { modelProfile: 'test' }, checkIds: ['../invalid'] },
         }),
       ).toMatchObject({ ok: false, error: 'invalid' });
       expect(await repo.getSession(sessionId)).toMatchObject({
         revision,
-        playbook: null,
         entries: [],
       });
     });
@@ -381,7 +371,7 @@ export function describeCorralRepositoryContract(
         const repo = makeRepository();
         const created = await repo.createSession({ projectId: 'default', title: 'Quick question' });
         if (!created.ok) throw new Error(created.message);
-        expect(created.session).toMatchObject({ playbook: null, choice: null });
+        expect(created.session).toMatchObject({ choice: null });
         const chosen = await repo.updateSession(created.session.sessionId, {
           choice: { modelProfile: 'model-b', reasoning: { mode: 'fixed', level: 'high' } },
           expectedRevision: 1,

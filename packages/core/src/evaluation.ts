@@ -5,7 +5,6 @@ import {
   type EvalSuiteDocument,
   type EvalSuiteGroup,
   type EventOf,
-  type PlaybookRef,
   TERMINAL_WORK_PHASES,
   UserAnswerFile,
   UserInputRequest,
@@ -56,7 +55,6 @@ export interface ExecResult {
   candidateOutput: string | null;
   requestId: string | null;
   specHash: string | null;
-  playbook?: PlaybookRef;
   metricsComplete: boolean;
   modelRetries: number | null;
   executionRestarts: number;
@@ -128,7 +126,7 @@ export async function afterWorkRound(
 
 export async function executeOnce(
   transport: RuntimeTransport,
-  request: Pick<CreateRunRequest, 'brief' | 'choice' | 'playbook' | 'harness'>,
+  request: Pick<CreateRunRequest, 'brief' | 'choice' | 'harness'>,
   mode: 'mock' | 'live',
   {
     signal,
@@ -426,7 +424,6 @@ export async function executeOnce(
       : null,
     requestId: projection.requestId,
     specHash: projection.specHash,
-    ...(projection.playbook ? { playbook: projection.playbook } : {}),
     metricsComplete,
     modelRetries: metricsComplete ? modelRetries : null,
     executionRestarts,
@@ -570,7 +567,6 @@ export async function runSuite(
           {
             brief: brief.brief,
             choice: variant.choice,
-            ...(variant.playbook ? { playbook: variant.playbook } : {}),
             ...(variant.harness ? { harness: variant.harness } : {}),
           },
           mode,

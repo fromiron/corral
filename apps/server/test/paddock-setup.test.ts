@@ -42,7 +42,7 @@ async function setup(
   const db = openDatabase(':memory:');
   for (const id of ['s1', 's2', 'parent', 'sub'])
     db.prepare(
-      "INSERT INTO work_sessions(id,project_id,playbook_json,title,objective,pinned,revision,created_at,updated_at,entries_json) VALUES(?,'default',NULL,'t','',0,1,'x','x','[]')",
+      "INSERT INTO work_sessions(id,project_id,title,objective,pinned,revision,created_at,updated_at,entries_json) VALUES(?,'default','t','',0,1,'x','x','[]')",
     ).run(id);
   const ended: string[] = [];
   const clock = new FakeClock();

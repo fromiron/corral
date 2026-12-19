@@ -1,6 +1,5 @@
 import type {
   CreateRunRequest,
-  PlaybookRef,
   Receipt,
   RunCommand,
   RunEvent,
@@ -15,7 +14,6 @@ import type { Coordinator, StartRunResult } from './coordinator.ts';
 import type { SessionFiles } from './execution.ts';
 import type { RuntimeSnapshot } from './partial-output.ts';
 import { applyEvent, type RunProjection } from './projection.ts';
-import type { RunStats } from './run-stats.ts';
 import type { RunSnapshot, RunSummary, StoredConversationTurn } from './store/run-store.ts';
 import { createWorkStarter } from './work-start.ts';
 
@@ -62,7 +60,6 @@ export interface RuntimeTransport {
   /** Newest first (run history). */
   listRuns(): Promise<RunSummary[]>;
   getRunSnapshot(runId: string): Promise<RunSnapshot | null>;
-  getRunStats(ref: PlaybookRef): Promise<RunStats>;
   /** Every committed event after `afterSeq`, once and in order, then live events. */
   subscribe(runId: string, afterSeq: number, handlers: TransportHandlers): () => void;
 }
@@ -160,10 +157,6 @@ export class InProcessTransport implements RuntimeTransport {
 
   async getRunSnapshot(runId: string) {
     return this.coordinator.getRunSnapshot(runId);
-  }
-
-  async getRunStats(ref: PlaybookRef) {
-    return this.coordinator.runStats(ref);
   }
 
   subscribe(runId: string, afterSeq: number, handlers: TransportHandlers): () => void {

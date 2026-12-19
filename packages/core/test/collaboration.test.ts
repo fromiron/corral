@@ -29,6 +29,7 @@ function runtime(
   const clock = new FakeClock();
   const started: AgentStartInput[] = [];
   const scripted = new ScriptedAgentAdapter({
+    collaborate: true,
     turns: 1,
     script: async (input, host) =>
       input.purpose === 'inspect' ? finishReply(host, input.inputs[0]!.text) : null,

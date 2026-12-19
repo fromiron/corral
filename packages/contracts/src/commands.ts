@@ -8,11 +8,16 @@ import {
 import { ConversationGoalInput } from './conversation-goal.ts';
 import { AdvisorReview, AgentConfig, ExecutionPurpose, RunInput, RunLimits } from './definition.ts';
 import { CommandError } from './errors.ts';
-import { ContentHash, ExtensionUiValue, HarnessBindingRef, PermissionMode } from './harness.ts';
+import {
+  ContentHash,
+  ExtensionUiValue,
+  HarnessBindingRef,
+  PermissionMode,
+  SkillRef,
+} from './harness.ts';
 import { Identifier, SchemaVersion } from './ids.ts';
 import { MeetingRunOrigin } from './meeting.ts';
 import { ModelChoice } from './model-choice.ts';
-import { PlaybookSelection, PlaybookSnapshot, SkillRef } from './playbook.ts';
 import { ReasoningPolicy } from './reasoning.ts';
 import { ConversationSource, SESSION_TITLE_MAX } from './session-continuity.ts';
 import { UserAnswers } from './user-input.ts';
@@ -258,12 +263,6 @@ export const RunReferences = z
     'invalid attachment count or duplicates',
   );
 
-export const PlaybookPreference = z.discriminatedUnion('kind', [
-  PlaybookSelection.options[0].extend({ reviewer: ModelChoice.optional() }),
-  PlaybookSelection.options[1].extend({ reviewer: ModelChoice.optional() }),
-]);
-export type PlaybookPreference = z.infer<typeof PlaybookPreference>;
-
 export const WorkOptions = z.strictObject({
   choice: ModelChoice,
   mcpTools: AgentConfig.shape.mcpTools,
@@ -276,7 +275,9 @@ export const WorkOptions = z.strictObject({
   taskScope: RunInput.shape.taskScope,
   verificationScope: RunInput.shape.verificationScope,
   startFrom: StartFrom.optional(),
-  playbook: PlaybookSelection.optional(),
+  checkIds: z.array(Identifier).max(64).optional(),
+  userApproval: z.boolean().optional(),
+  maxContinuations: z.int().min(0).max(20).optional(),
   reviewer: ModelChoice.optional(),
   goal: ConversationGoalInput.optional(),
 });
@@ -323,7 +324,6 @@ export const StartRunRequest = z.strictObject({
   main: AgentConfig,
   limits: RunLimits,
   options: WorkOptions,
-  playbook: PlaybookSnapshot.optional(),
   advisor: AgentConfig.optional(),
   advisorReview: AdvisorReview.optional(),
   reviewer: ModelChoice.optional(),

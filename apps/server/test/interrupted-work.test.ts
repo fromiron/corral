@@ -11,7 +11,7 @@ import {
   type AgentStartInput,
   canonicalJson,
 } from '@corral/contracts';
-import { buildRunRequest, builtinPlaybooks, openRunArchive, playbookSnapshot } from '@corral/core';
+import { buildRunRequest, openRunArchive } from '@corral/core';
 import { openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
 import { FakeClock, Gate, runRequest, SequentialIdFactory } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -128,23 +128,15 @@ async function boot(machine: Machine) {
   };
   const start = async (sessionId: string, investigate = false) => {
     const commandId = 'start_' + sessionId;
-    const content = {
-      ...builtinPlaybooks().find((x) => x.id === 'investigate')!.content,
-      parallelInvestigation: true,
-    };
     const input = investigate
-      ? buildRunRequest(
-          {
-            schemaVersion: '0.1',
-            sessionId,
-            commandId,
-            mode: 'live',
-            choice: { modelProfile: 'model-a' },
-            brief: 'Gather the relevant evidence.',
-            playbook: { kind: 'draft', content },
-          },
-          { playbook: playbookSnapshot('draft', content) },
-        )
+      ? buildRunRequest({
+          schemaVersion: '0.1',
+          sessionId,
+          commandId,
+          mode: 'live',
+          choice: { modelProfile: 'model-a' },
+          brief: 'Gather the relevant evidence.',
+        })
       : runRequest({ commandId, sessionId, mode: 'live' });
     const result = server.coordinator.startRun(input);
     expect(result.receipt.status, JSON.stringify(result.receipt.error)).toBe('applied');
@@ -778,19 +770,11 @@ it('does not interpret a diagnostic string as a recoverable transport loss', asy
   expect(view.body).toEqual({ recovery: null });
 });
 
-async function sessionRequest(before: Host, parallelInvestigation = false) {
+async function sessionRequest(before: Host) {
   const sessionId = await before.session();
   const started = await before.send('POST', '/runs', {
     schemaVersion: '0.1',
     commandId: 'observe_session',
-    ...(parallelInvestigation
-      ? {
-          playbook: {
-            kind: 'draft',
-            content: { ...builtinPlaybooks()[0]!.content, parallelInvestigation },
-          },
-        }
-      : {}),
     sessionId,
     brief: 'The original request.',
     choice: { modelProfile: 'model-a' },
@@ -803,6 +787,16 @@ async function sessionRequest(before: Host, parallelInvestigation = false) {
     expect(attempt).toBeDefined();
     return attempt!;
   }, wait);
+}
+
+async function investigating(before: Host) {
+  const parent = await sessionRequest(before);
+  const spawned = await parent.host.invokeTool({
+    name: 'spawn_subagents',
+    args: { tasks: [{ brief: 'Gather evidence.' }] },
+  });
+  if (!spawned.ok) throw new Error(spawned.error.message);
+  return parent;
 }
 
 it('continues an ordinary single-agent conversation from its managed checkpoint', async () => {
@@ -821,7 +815,7 @@ it('continues an ordinary single-agent conversation from its managed checkpoint'
 
 it('keeps observed context for an investigation while restarting from the original request', async () => {
   const before = await boot(workspace());
-  const { host, input } = await sessionRequest(before, true);
+  const { host, input } = await investigating(before);
   const runId = input.runId;
   const route = `/runs/${runId}/runtime-checkpoints`;
   const requests: {
@@ -867,6 +861,11 @@ it('keeps observed context for an investigation while restarting from the origin
       manifestHash: '0'.repeat(64),
     }),
   ).toMatchObject({ body: { receipt: { error: { code: 'CAPABILITY_DENIED' } } } });
+  const restarted = await after.send('POST', `/runs/${runId}/resume-runtime`, {
+    commandId: 'restart_investigation',
+    expectedSourceSeq: after.store.getRun(runId)!.projection.lastSeq,
+  });
+  expect(restarted.body.runId).toBeTruthy();
   await after.drain();
   const recovered = await decision(after, runId, { status: 'continued', mode: 'fresh' });
   expect(
@@ -893,7 +892,7 @@ it('accounts for queued assembled context when the run settles before the writer
   });
   try {
     const server = await boot(workspace(false, 0));
-    const { host, input, settle } = await sessionRequest(server, true);
+    const { host, input, settle } = await investigating(server);
     const context = { messages: [{ role: 'user', content: privateText, timestamp: 1 }] };
     await host.checkpointContext!({
       version: 1,

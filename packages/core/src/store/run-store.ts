@@ -15,8 +15,6 @@ import type {
   ModelProfileSnapshot,
   PermissionMode,
   PermissionModeSource,
-  PlaybookRef,
-  PlaybookSnapshot,
   ProviderContinuationTarget,
   ProviderHandoffMetadata,
   Receipt,
@@ -32,7 +30,6 @@ import type {
 import { TERMINAL_WORK_PHASES } from '@corral/contracts';
 import { utf8ToBytes } from '@noble/hashes/utils.js';
 import { isTierBBody } from '../artifact-retention.ts';
-import { playbookRef } from '../definition-hash.ts';
 import type { RunProjection } from '../projection.ts';
 
 // Where committed run facts live. One commit = one transaction that writes
@@ -53,7 +50,6 @@ export interface RunSnapshot {
   reviewer?: ModelChoice;
   limits: RunLimits;
   specHash: string;
-  playbook?: PlaybookSnapshot;
   imageProfiles?: Record<string, ImageGenerationProfile>;
   permissionMode: PermissionMode;
   permissionModeSource: PermissionModeSource;
@@ -105,15 +101,8 @@ export interface StoredCommand {
 
 export function workIndicator(work: WorkRequest | undefined) {
   if (!work) return undefined;
-  const rules = work.playbook?.content;
-  if (
-    !(
-      rules?.checkIds.length ||
-      rules?.independentReview ||
-      rules?.userApproval ||
-      work.options.goal
-    )
-  )
+  const rules = work.options;
+  if (!(rules.checkIds?.length || rules.reviewer || rules.userApproval || rules.goal))
     return undefined;
   const { phase, paused, revision } = work;
   return { phase, paused, revision };
@@ -125,8 +114,6 @@ export interface RunSummary {
   status: RunStatus;
   requestId: string;
   round: number;
-  playbook?: PlaybookRef;
-  playbookName?: string;
   startedAt: string;
   /**
    * The project the run started in, fixed at start. Null where the store does not
@@ -181,7 +168,7 @@ export type GrantRetirement = 'revoked' | 'superseded';
 export interface RunStore {
   getWorkRequest(requestId: string): WorkRequest | null;
   putWorkRequest(request: WorkRequest): void;
-  listWorkRequests(ref?: PlaybookRef): WorkRequest[];
+  listWorkRequests(): WorkRequest[];
   pendingWorkRequests(sessionId?: string): WorkRequest[];
   listConversationGrants(sessionId: string, fingerprint?: string): StoredConversationGrant[];
   putConversationGrant(grant: StoredConversationGrant): void;
@@ -431,12 +418,6 @@ export class InMemoryRunStore implements RunStore {
       round: run.snapshot.round,
       ...(this.requests.get(run.snapshot.requestId)?.currentRunId === run.runId
         ? { work: workIndicator(this.requests.get(run.snapshot.requestId)) }
-        : {}),
-      ...(run.snapshot.playbook
-        ? {
-            playbook: playbookRef(run.snapshot.playbook),
-            playbookName: run.snapshot.playbook.content.name,
-          }
         : {}),
       startedAt: run.snapshot.startedAt,
       projectId: null,

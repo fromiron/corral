@@ -10,6 +10,7 @@ import {
   type ExternalPermissionOption,
   type ExternalPermissionOutcome,
   type ExternalPermissionRequest,
+  type ExternalPlan,
   type ExternalQuestionAnswer,
   type ExternalTerminalHandle,
   ExternalTerminalRequest,
@@ -189,6 +190,7 @@ export interface ExternalHostPort {
   mode: PermissionMode;
   rules: ExternalRules | undefined;
   activePrompt(): string | undefined;
+  reportPlan(items: ExternalPlan): void;
   nextId(kind: 'tool_call' | 'effect'): string;
   owned(): boolean;
   commit(drafts: ExternalDraft[]): void;
@@ -229,6 +231,7 @@ type ExternalHost = Pick<AgentHost, 'startExternalTerminal'> &
       AgentHost,
       | 'answerExternalPermission'
       | 'askExternalQuestion'
+      | 'reportExternalPlan'
       | 'reportExternalTool'
       | 'beforeExternalPrompt'
     >
@@ -349,6 +352,9 @@ export function externalHost(port: ExternalHostPort): ExternalHost {
         }
       : {}),
     reportExternalTool: async (update) => report(update),
+    reportExternalPlan: async (id, items) => {
+      if (port.owned() && port.activePrompt() === id) port.reportPlan(items);
+    },
 
     beforeExternalPrompt: async (first) => {
       try {

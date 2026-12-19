@@ -60,8 +60,8 @@ function seeder(db: Db) {
       };
       db.prepare(
         `INSERT INTO work_sessions
-           (id,project_id,playbook_json,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json)
-         VALUES (?,?,NULL,?,?,0,1,?,?,?,?)`,
+           (id,project_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json)
+         VALUES (?,?,?,?,0,1,?,?,?,?)`,
       ).run(
         id,
         projectId,

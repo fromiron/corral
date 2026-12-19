@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BUILTIN_PLAYBOOKS, type MeetingView } from '@corral/contracts';
+import type { MeetingView } from '@corral/contracts';
 import { Gate, ScriptedAgentAdapter } from '@corral/testkit';
 import { expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
@@ -126,14 +126,7 @@ it.each([true, false, 'running'] as const)(
           action: 'draft',
           execution: {
             choice: { modelProfile: 'model-a' },
-            ...(approval === true
-              ? {
-                  playbook: {
-                    kind: 'draft',
-                    content: { ...BUILTIN_PLAYBOOKS[0]!, userApproval: true },
-                  },
-                }
-              : {}),
+            ...(approval === true ? { userApproval: true } : {}),
           },
           mode: 'mock',
           targetHasDraft: false,
