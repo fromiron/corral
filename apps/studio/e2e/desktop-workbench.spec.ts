@@ -103,6 +103,8 @@ test('DW-05 a file opens in a remembered preview and its line reference enters t
     if (message.text().includes('same key')) keyWarnings.push(message.text());
   });
   await openSession(page);
+  await requestBox(page).fill('Desktop workbench');
+  await requestBox(page).press('Home');
   // Without a folder or a run the panel has no toggle; the palette opens the Files tab.
   await openPane(page, 'Files');
   await expect(page.getByText('Link a project source folder to browse files.')).toBeVisible();

@@ -28,17 +28,17 @@ test('a follow-up continues the conversation in a new run; an IME Enter sends no
 }) => {
   await openSession(page, 50);
   await box(page).fill('Compare SQLite and Postgres');
-  await box(page).dispatchEvent('keydown', {
-    key: 'Enter',
-    isComposing: true,
-    keyCode: 229,
-    bubbles: true,
-  });
-  await expect(cards(page)).toHaveCount(0);
-  // The interrupt shortcut must not start a run when there is nothing to interrupt.
-  await box(page).press('Control+Enter');
-  await expect(box(page)).toHaveValue('Compare SQLite and Postgres');
-  await expect(cards(page)).toHaveCount(0);
+  for (const ctrlKey of [false, true]) {
+    await box(page).dispatchEvent('keydown', {
+      key: 'Enter',
+      ctrlKey,
+      isComposing: true,
+      keyCode: 229,
+      bubbles: true,
+    });
+    await expect(box(page)).toHaveValue('Compare SQLite and Postgres');
+    await expect(cards(page)).toHaveCount(0);
+  }
   await box(page).press('Enter');
   await expect(cards(page)).toHaveCount(1);
   await expect(cards(page).first()).toContainText('Started');
@@ -51,7 +51,7 @@ test('a follow-up continues the conversation in a new run; an IME Enter sends no
     'Send to: new run in this conversation · new request',
   );
   await box(page).fill('Now only for one writer');
-  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await box(page).press('Control+Enter');
   await expect(cards(page)).toHaveCount(2);
   await expect(status(cards(page).nth(1), 'Completed')).toBeVisible({
     timeout: 20_000,

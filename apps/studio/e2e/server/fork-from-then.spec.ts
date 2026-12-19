@@ -3,6 +3,7 @@ import { appendFileSync, mkdtempSync, readdirSync, readFileSync, writeFileSync }
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { AttemptGroup } from '@corral/contracts';
 import { expect, test } from './harness.ts';
 
 test('a request runs again with the files from then in a branch conversation and is compared with the original', async ({
@@ -100,13 +101,25 @@ test('a request runs again with the files from then in a branch conversation and
     await expect(page.getByTestId('chat-timeline')).toContainText('Summarize the notes.');
     const origin = page.getByTestId('run-fork-origin');
     const forked = rerunUrl.searchParams.get('run');
-    await origin.getByRole('link', { name: 'Compare with the original', exact: true }).click();
+    await expect(origin.getByRole('link', { name: /Compare/ })).toHaveCount(0);
+    await origin.getByRole('link', { name: 'Original run', exact: true }).click();
     await expect(page).toHaveURL(
       (url) =>
-        url.pathname === '/compare' &&
-        url.searchParams.get('runs') === `${started.runId},${forked}`,
+        url.pathname === `/sessions/${started.sessionId}` &&
+        url.searchParams.get('run') === started.runId,
     );
+    const response = await page.request.get(
+      new URL(`/api/v1/sessions/${started.sessionId}/attempt-groups`, page.url()).href,
+    );
+    expect(response.ok()).toBe(true);
+    const groups: AttemptGroup[] = await response.json();
+    const group = groups.find((attempt) => attempt.origin === 'rerun');
+    if (!group) throw new Error('Missing rerun group');
+    expect(group.members.map((member) => member.runId)).toEqual([started.runId, forked]);
+    const search = new URLSearchParams({ session: started.sessionId, group: group.groupId });
+    await corral.open(`/compare?${search}`);
     await expect(page.getByRole('heading', { name: 'Compare runs', exact: true })).toBeVisible();
+    await expect(page.getByRole('table', { name: '2 attempts' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'View changes', exact: true })).toHaveCount(2);
 
     expect(corral.errors).toEqual([]);

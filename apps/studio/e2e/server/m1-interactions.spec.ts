@@ -40,10 +40,9 @@ async function api<T>(page: Page, path: string, method = 'GET', body?: unknown):
   );
 }
 
-test('linked delegation restores the parent and points to the one answer card with private files', async ({
-  page,
-  corral,
-}) => {
+const delegated = test.extend({ investigations: true });
+
+delegated('linked delegation restores focus and private files', async ({ page, corral }) => {
   await corral.open('/');
   const source = join(corral.workspace, 'source');
   execFileSync('git', ['init', '-q', source]);
@@ -527,7 +526,7 @@ test('compares two Pi choices and a local ACP agent from the same starting tree'
   );
   await expect(page.getByRole('heading', { name: 'Compare runs', exact: true })).toBeVisible();
   await expect(
-    page.getByText(`Permissions · Auto · Start files ${tree.slice(0, 7)} · Conversation · Inputs`, {
+    page.getByText(`Permissions · Auto · Start files ${tree.slice(0, 7)} · Inputs`, {
       exact: true,
     }),
   ).toBeVisible();

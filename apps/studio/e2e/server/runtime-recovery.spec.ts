@@ -2,7 +2,7 @@ import { fauxAssistantMessage } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
 import { expect, type Harness, test } from './harness.ts';
 
-/** A live single-agent Run that failed before its output, shown in its run info's recovery. */
+/** A live single-agent Run that failed before its output, with recovery next to the reply. */
 async function failedRunRecovery(page: Page, corral: Harness) {
   corral.fake!.setResponses([
     fauxAssistantMessage('Stopped before an output.', {
@@ -48,7 +48,10 @@ async function failedRunRecovery(page: Page, corral: Harness) {
     .getByTestId('status-context')
     .getByRole('button', { name: /^Context and cost/ })
     .click();
-  return { started, recovery: detail.getByTestId('runtime-recovery') };
+  const recovery = page.getByTestId('chat-timeline').getByTestId('runtime-recovery');
+  await expect(recovery).toBeVisible();
+  await expect(detail.getByTestId('runtime-recovery')).toHaveCount(0);
+  return { started, recovery };
 }
 
 test.describe('runtime continuation', () => {
