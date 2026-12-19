@@ -5,14 +5,15 @@ import {
   usageTotals,
 } from '@corral/core';
 
-// The run's usage split by the agent node whose execution made each request. Every group is
-// counted with the run total's own definition (usageTotals), so the groups add up to the run.
-// Usage the record cannot give to an agent (a team choice, an image, a call whose execution is
+// The run's usage split by the execution that made each request. Every group is
+// counted with the run total's own snapshot (usageTotals), so the groups add up to the run.
+// Usage the record cannot give to an agent (an image, a call whose execution is
 // not in the record) forms one group of its own.
 
 export interface AgentUsage {
-  /** The agent node, or null for usage outside any recorded agent execution. */
-  nodeId: string | null;
+  /** The execution, or null for usage outside any recorded agent execution. */
+  executionId: string | null;
+  purpose: import('@corral/contracts').ExecutionPurpose | null;
   totals: UsageTotals;
   /** Whether any of its requests reported output usage; without it there is no information. */
   reported: boolean;
@@ -31,19 +32,20 @@ export function usageByAgent(
   };
   // Agents in the order they first ran, then the calls themselves in record order.
   for (const id of projection.executionOrder) {
-    const nodeId = projection.executions[id]?.nodeId;
-    if (nodeId) group(nodeId);
+    const executionId = projection.executions[id]?.executionId;
+    if (executionId) group(executionId);
   }
   for (const call of Object.values(projection.modelCalls))
-    group(projection.executions[call.executionId]?.nodeId ?? null)[call.modelCallId] = call;
+    group(projection.executions[call.executionId]?.executionId ?? null)[call.modelCallId] = call;
   const records = usageOutsideModelCalls(projection);
   const rows: AgentUsage[] = [];
-  for (const [nodeId, calls] of groups) {
-    if (nodeId === null) continue;
+  for (const [executionId, calls] of groups) {
+    if (executionId === null) continue;
     const list = Object.values(calls);
     if (!list.length) continue;
     rows.push({
-      nodeId,
+      executionId,
+      purpose: projection.executions[executionId]?.purpose ?? null,
       totals: usageTotals({ modelCalls: calls, executions: projection.executions, usage: {} }),
       reported: list.some((call) => call.usage?.outputTokens != null),
     });
@@ -51,7 +53,8 @@ export function usageByAgent(
   const outside = groups.get(null) ?? {};
   if (Object.keys(outside).length || records.length)
     rows.push({
-      nodeId: null,
+      executionId: null,
+      purpose: null,
       totals: usageTotals({
         modelCalls: outside,
         executions: projection.executions,

@@ -7,7 +7,7 @@ import { quickViewSide, RUN_GRAPH_FIT, RunCanvas } from '../src/components/RunCa
 import messages from '../src/messages/en.json' with { type: 'json' };
 import type { RunAgentGraph } from '../src/run/agent-graph.ts';
 import { layoutRunAgents, TILE } from '../src/run/agent-graph-layout.ts';
-import { projectionWith, researchTeamDraft, sessionStore } from '../src/stories/fixtures.tsx';
+import { projectionWith, sessionStore } from '../src/stories/fixtures.tsx';
 
 const pane = { width: 1100, height: 620 };
 const observers = new Set<() => void>();
@@ -44,7 +44,7 @@ function graphOf(count: number): RunAgentGraph {
       id,
       label: id,
       executionIds: [id],
-      summary: { status: 'done', counts: { done: 1 }, previousFailures: 0 },
+      summary: { status: 'done', previousFailures: 0 },
       lead: id === 'lead',
     })),
     relations: ids.slice(1).map((id) => ({
@@ -96,20 +96,19 @@ describe('run graph fit', () => {
   });
 
   it('fits on first display and on request only: new agents and a narrower pane keep the view', async () => {
-    const { definition } = researchTeamDraft();
     const execution = (
       executionId: string,
       nodeId: string,
       parentExecutionId: string | null = null,
     ): RunProjection['executions'][string] => ({
       executionId,
-      nodeId,
-      taskId: `task_${executionId}`,
+      name: nodeId,
+      taskId: nodeId,
+      purpose: parentExecutionId ? 'inspect' : 'main',
       attemptNo: 1,
       parentExecutionId,
       previousExecutionId: null,
       depth: parentExecutionId ? 1 : 0,
-      iterationId: null,
       modelProfile: 'model-a',
       configRevision: 0,
       criteriaVersionId: null,
@@ -121,21 +120,14 @@ describe('run graph fit', () => {
     });
     const session = sessionStore({
       runId: 'run_fit',
-      definition,
       projection: projectionWith({
         executions: { root: execution('root', 'research') },
         executionOrder: ['root'],
-        nodeExecutions: { research: ['root'] },
       }),
     });
     render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <RunCanvas
-          session={session}
-          definition={definition}
-          selectedNodeId={null}
-          onSelectNode={() => {}}
-        />
+        <RunCanvas session={session} selectedNodeId={null} onSelectNode={() => {}} />
       </IntlProvider>,
     );
     await act(async () => {});
@@ -164,7 +156,6 @@ describe('run graph fit', () => {
             helper: execution('helper', 'helper', 'root'),
           },
           executionOrder: ['root', 'helper'],
-          nodeExecutions: { research: ['root'], helper: ['helper'] },
         }),
       });
     });
@@ -186,21 +177,19 @@ describe('run graph fit', () => {
 
 describe('the fit it reports', () => {
   it('reports the zoom that fits the graph’s width for each fit it makes on its own, never for one the person asks for', async () => {
-    const { definition } = researchTeamDraft();
     const session = sessionStore({
       runId: 'run_fit_report',
-      definition,
       projection: projectionWith({
         executions: {
           root: {
             executionId: 'root',
-            nodeId: 'research',
+            name: 'research',
+            purpose: 'main',
             taskId: 'task_root',
             attemptNo: 1,
             parentExecutionId: null,
             previousExecutionId: null,
             depth: 0,
-            iterationId: null,
             modelProfile: 'model-a',
             configRevision: 0,
             criteriaVersionId: null,
@@ -212,7 +201,6 @@ describe('the fit it reports', () => {
           },
         },
         executionOrder: ['root'],
-        nodeExecutions: { research: ['root'] },
       }),
     });
     pane.width = 1100;
@@ -222,7 +210,6 @@ describe('the fit it reports', () => {
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
         <RunCanvas
           session={session}
-          definition={definition}
           selectedNodeId={null}
           onSelectNode={() => {}}
           onFitWidthZoom={(zoom) => reported.push(zoom)}

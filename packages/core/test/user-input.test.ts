@@ -1,5 +1,5 @@
 import { type AgentHost, type AgentStartInput, QuestionTextAttachment } from '@corral/contracts';
-import { FakeClock, Gate, linearCorral, SequentialIdFactory } from '@corral/testkit';
+import { FakeClock, Gate, runRequest, SequentialIdFactory } from '@corral/testkit';
 import { expect, it, vi } from 'vitest';
 import {
   Coordinator,
@@ -55,14 +55,8 @@ async function setup(
       },
     },
   });
-  const definition = linearCorral(['writer']);
-  definition.roles[0]!.allowedCollaborationTools.push('ask_user');
-  const start = coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'start',
-    definition,
-    mode: 'mock',
-  });
+  const definition = runRequest();
+  const start = coordinator.startRun({ ...definition, commandId: 'start' });
   expect(start.receipt.status).toBe('applied');
   await started.wait();
   const events = () => store.readEvents(input.runId, 0);

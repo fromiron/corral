@@ -1,18 +1,18 @@
 import {
   type AgentHost,
+  type AgentSettlement,
   type AgentStartInput,
   type CheckPlan,
   type CommandPlan,
   canonicalJson,
   type EffectiveHarnessSnapshot,
-  isWorkAgent,
   type LspReport,
   type ModelRequestRecord,
   type PermissionMode,
   type ToolDescriptor,
   type VerificationReport,
 } from '@corral/contracts';
-import { FakeClock, Gate, linearCorral, SequentialIdFactory } from '@corral/testkit';
+import { agentConfig, FakeClock, Gate, runRequest, SequentialIdFactory } from '@corral/testkit';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { describe, expect, it, vi } from 'vitest';
@@ -27,6 +27,7 @@ import {
   ToolRefusal,
   ToolTerminationUnconfirmed,
 } from '../src/index.ts';
+import { finishReply } from './request-fixtures.ts';
 
 const hash = (value: unknown) => bytesToHex(sha256(utf8ToBytes(canonicalJson(value))));
 const descriptor: ToolDescriptor = {
@@ -63,18 +64,19 @@ function harnessFixture(
   options: {
     files?: FileTools;
     fileTools?: boolean;
-    plans?: boolean;
+
     reviewOnly?: boolean;
     isolation?: boolean;
     permissionMode?: PermissionMode;
     commandTools?: boolean;
     previewTools?: ConstructorParameters<typeof Coordinator>[0]['previewTools'];
-    sharedOutrider?: boolean;
+
     harness?: Partial<NonNullable<ConstructorParameters<typeof Coordinator>[0]['harnesses']>>;
   } = {},
 ) {
   const started = new Gate();
   const done = new Gate();
+  let settlement: AgentSettlement = { outcome: 'cancelled' };
   const store = new InMemoryRunStore();
   const clock = new FakeClock();
   let host!: AgentHost;
@@ -120,32 +122,21 @@ function harnessFixture(
           cancel: async () => done.open(),
           waitForSettlement: async () => {
             await done.wait();
-            return { outcome: 'cancelled' as const };
+            return settlement;
           },
         };
       },
     },
   });
-  const definition = linearCorral(['writer']);
-  definition.roles[0]!.harness = snapshot.binding;
-  if (options.sharedOutrider)
-    definition.sharedOutrider = {
-      modelProfile: 'model-a',
-      principles: 'Answer the question.',
-      targets: { kind: 'all' },
-    };
-  if (options.reviewOnly) definition.input.taskScope = 'review_only';
-  if (options.plans) definition.roles[0]!.allowedCollaborationTools.push('update_plan');
-  if (options.fileTools) definition.roles[0]!.allowedWorkTools = ['read_file', 'write_file'];
-  if (options.commandTools) definition.roles[0]!.allowedWorkTools.push('run_command');
-  if (options.previewTools) definition.roles[0]!.allowedWorkTools.push('preview_file');
-  const request = {
-    schemaVersion: '0.1' as const,
+  const request = runRequest({
     commandId: 'start',
-    definition,
-    mode: 'mock' as const,
+    main: agentConfig({ harness: snapshot.binding }),
     ...(options.permissionMode ? { permissionMode: options.permissionMode } : {}),
-  };
+  });
+  if (options.reviewOnly) request.input.taskScope = 'review_only';
+  if (options.fileTools) request.main.allowedWorkTools = ['read_file', 'write_file'];
+  if (options.commandTools) request.main.allowedWorkTools.push('run_command');
+  if (options.previewTools) request.main.allowedWorkTools.push('preview_file');
   return {
     coordinator,
     clock,
@@ -153,6 +144,10 @@ function harnessFixture(
     request,
     started,
     done,
+    reply: async (text: string) => {
+      settlement = await finishReply(host, text, record);
+      done.open();
+    },
     host: () => host,
     input: () => input,
     events: () => store.readEvents(coordinator.startResult(request.commandId)?.runId ?? '', 0),
@@ -349,7 +344,7 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
             ],
           }
         : {}),
-      allowedTools: service ? ['run_command', 'write_artifact', 'submit_result'] : ['run_command'],
+      allowedTools: ['run_command'],
     };
     const fixture = harnessFixture(true, selected, {
       permissionMode: mode,
@@ -379,15 +374,7 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
     await s.host().reportHarness!({
       ok: true,
       snapshotHash: selected.snapshotHash,
-      tools: [
-        commandDescriptor,
-        ...(service
-          ? [
-              { ...commandDescriptor, name: 'write_artifact', sideEffect: 'workspace' as const },
-              { ...commandDescriptor, name: 'submit_result', sideEffect: 'workspace' as const },
-            ]
-          : []),
-      ],
+      tools: [commandDescriptor],
       diagnostics: [],
     });
     return { ...s, runCommand, acquireRun };
@@ -522,19 +509,7 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
           .invokeTool({ name: 'run_command', args: { command: 'serve', mode: 'service' } })
       ).ok,
     ).toBe(true);
-    const written = await s
-      .host()
-      .invokeTool({ name: 'write_artifact', args: { text: 'Completed work' } });
-    if (!written.ok) throw new Error(written.error.message);
-    expect(
-      (
-        await s.host().invokeTool({
-          name: 'submit_result',
-          args: { artifactVersionIds: [written.result.artifactVersionId] },
-        })
-      ).ok,
-    ).toBe(true);
-    s.done.open();
+    await s.reply('Completed work');
     await vi.waitFor(() => expect(stop).toHaveBeenCalledTimes(1));
     expect(s.coordinator.getSnapshot(s.input().runId).projection.status).not.toBe('succeeded');
     stopped.open();
@@ -990,23 +965,6 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
 });
 
 describe('Coordinator harness boundary (H2)', () => {
-  it('offers a shared consultation only when the pinned worker harness permits ask', async () => {
-    const denied = setup(true, snapshot, { sharedOutrider: true });
-    await denied.started.wait();
-    const absent = denied.input().capabilities.askTo;
-    denied.done.open();
-    const allowed = setup(
-      true,
-      { ...snapshot, allowedTools: ['echo', 'ask'] },
-      { sharedOutrider: true },
-    );
-    await allowed.started.wait();
-    const present = allowed.input().capabilities.askTo;
-    allowed.done.open();
-    expect(absent).toEqual([]);
-    expect(present).toHaveLength(1);
-  });
-
   it('isolated model profiles cannot launch native harnesses or host command recipes', () => {
     const native = setup(true, snapshot, { isolation: true });
     expect(native.result.runId).toBeNull();
@@ -1065,11 +1023,10 @@ describe('Coordinator harness boundary (H2)', () => {
     s.done.open();
   });
   it('the worker capacity is shared by distinct executions', async () => {
-    const started = new Gate(),
-      childrenReady = new Gate(),
+    const ready = new Gate(),
       done = new Gate();
     const hosts: { input: AgentStartInput; host: AgentHost }[] = [];
-    const chosen = { ...snapshot, resources: [], allowedTools: ['codemode', 'spawn_subagents'] };
+    const chosen = { ...snapshot, resources: [], allowedTools: ['codemode'] };
     const clock = new FakeClock();
     const coordinator = new Coordinator({
       clock,
@@ -1079,8 +1036,7 @@ describe('Coordinator harness boundary (H2)', () => {
       agents: {
         start: async (input, host) => {
           hosts.push({ input, host });
-          started.open();
-          if (hosts.length === 4) childrenReady.open();
+          if (hosts.length === 3) ready.open();
           return {
             cancel: async () => done.open(),
             waitForSettlement: async () => {
@@ -1091,41 +1047,25 @@ describe('Coordinator harness boundary (H2)', () => {
         },
       },
     });
-    const definition = linearCorral(['writer']);
-    definition.roles[0]!.harness = snapshot.binding;
-
-    definition.roles[0]!.allowedCollaborationTools.push('spawn_subagents');
-    const writer = definition.nodes.find(isWorkAgent)!;
-    definition.nodes.push({ ...writer, id: 'helper', invocation: 'callable' });
-    definition.capabilityLinks.push({
-      id: 'delegate',
-      kind: 'delegate',
-      sourceNodeId: 'writer',
-      targetNodeId: 'helper',
-    });
-    coordinator.startRun({ schemaVersion: '0.1', commandId: 'capacity', definition, mode: 'mock' });
-    await started.wait();
+    for (const key of ['first', 'second', 'third']) {
+      const result = coordinator.startRun(
+        runRequest({
+          commandId: 'capacity_' + key,
+          sessionId: 'session_' + key,
+          main: agentConfig({ harness: snapshot.binding }),
+        }),
+      );
+      expect(result.receipt.error).toBeUndefined();
+    }
+    await ready.wait();
     const report = {
       ok: true as const,
       snapshotHash: snapshot.snapshotHash,
-      tools: [
-        { ...descriptor, name: 'codemode', source: 'extension:pi-codemode@1.3.0' },
-        { ...descriptor, name: 'spawn_subagents', source: 'corral' },
-      ],
+      tools: [{ ...descriptor, name: 'codemode', source: 'extension:pi-codemode@1.3.0' }],
       diagnostics: [],
     };
-    await hosts[0]!.host.reportHarness!(report);
-    expect(
-      (
-        await hosts[0]!.host.invokeTool({
-          name: 'spawn_subagents',
-          args: { tasks: [1, 2, 3].map((n) => ({ targetNodeId: 'helper', brief: String(n) })) },
-        })
-      ).ok,
-    ).toBe(true);
-    await childrenReady.wait();
     const calls = [];
-    for (const child of hosts.slice(1)) {
+    for (const child of hosts) {
       await child.host.reportHarness!(report);
       calls.push({
         host: child.host,
@@ -1339,52 +1279,35 @@ describe('Coordinator harness boundary (H2)', () => {
     expect(s.events().filter((e) => e.type === 'harness.tools_updated')).toHaveLength(1);
     s.done.open();
   });
-  it('pins a run-only harness layer and refuses unknown or unbound role overrides', () => {
-    const definition = linearCorral(['writer']);
-    const role = definition.roles[0]!;
-    role.harness = snapshot.binding;
-    const override = { profileId: 'narrow', revision: 2 };
-    const selected = {
-      ...snapshot,
-      resources: [],
-      layers: [
-        { scope: 'role' as const, binding: snapshot.binding },
-        { scope: 'run' as const, binding: override },
-      ],
-    };
-    const resolve = vi.fn(() => selected);
+  it('pins the selected harness revision and rejects another revision under the same command ID', () => {
+    const store = new InMemoryRunStore();
+    const resolve = vi.fn(() => snapshot);
     const coordinator = new Coordinator({
+      store,
       clock: new FakeClock(),
       ids: new SequentialIdFactory(),
       harnesses: { resolve },
       agents: {
-        start: async () => {
-          throw new Error('not exercised');
-        },
+        start: async () => ({
+          cancel: async () => {},
+          waitForSettlement: async () => ({ outcome: 'cancelled' }),
+        }),
       },
     });
-    const request = {
-      schemaVersion: '0.1' as const,
-      commandId: 'override',
-      definition,
-      mode: 'mock' as const,
-      harnessOverrides: { [role.id]: override },
-    };
-    const bad = { ...request, commandId: 'bad-override', harnessOverrides: { unknown: override } };
-    expect(coordinator.startRun(bad).receipt.error?.code).toBe('CAPABILITY_DENIED');
-    const result = coordinator.startRun(request);
+    const submit = (commandId: string, revision: number) =>
+      coordinator.startRun(
+        runRequest({
+          commandId,
+          main: agentConfig({ harness: { profileId: snapshot.binding.profileId, revision } }),
+        }),
+      );
+    expect(submit('other', 2).receipt.error?.code).toBe('CAPABILITY_DENIED');
+    const result = submit('override', 1);
     expect(result.receipt.error).toBeUndefined();
-    expect(resolve).toHaveBeenCalledWith(snapshot.binding, expect.anything(), role.id, {
-      runOverride: override,
-    });
-    expect(definition.roles[0]?.harness).toEqual(snapshot.binding);
-    expect(coordinator.startRun(request)).toEqual(result);
-    expect(
-      coordinator.startRun({
-        ...request,
-        harnessOverrides: { [role.id]: { ...override, revision: 3 } },
-      }).receipt.error?.code,
-    ).toBe('IDEMPOTENCY_CONFLICT');
+    expect(store.getRun(result.runId!)?.snapshot.harnesses).toEqual({ main: snapshot });
+    expect(submit('override', 1)).toEqual(result);
+    expect(submit('override', 2).receipt.error?.code).toBe('IDEMPOTENCY_CONFLICT');
+    expect(store.listRuns()).toHaveLength(1);
   });
   it.each([
     'missing',
@@ -1462,7 +1385,7 @@ describe('Coordinator harness boundary (H2)', () => {
           },
         },
       });
-      s.request.definition.roles[0]!.allowedWorkTools.push('code_graph');
+      s.request.main.allowedWorkTools.push('code_graph');
       expect(s.coordinator.startRun(s.request).runId).toBeTruthy();
       await s.started.wait();
       try {
@@ -1726,7 +1649,6 @@ describe('Coordinator harness boundary (H2)', () => {
     let currentTree = plan.tree;
     let lease: string | null = null;
     const s = setup(true, selected, {
-      plans: true,
       permissionMode: 'accept_checks',
       files: {
         ownedWorktree: () => lease,
@@ -1980,7 +1902,7 @@ describe('Coordinator harness boundary (H2)', () => {
     });
     s.done.open();
   });
-  it('Pi edit/write aliases retain role file permissions and cannot modify skill resources', async () => {
+  it('Pi edit/write aliases retain agent file permissions and cannot modify skill resources', async () => {
     const execute = vi.fn(async () => ({ path: 'a.txt', sha256: 'a'.repeat(64) }));
     const selected: EffectiveHarnessSnapshot = {
       ...snapshot,
@@ -2154,7 +2076,7 @@ describe('Coordinator harness boundary (H2)', () => {
     ).toBe('rejected');
     expect(s.events().filter((e) => e.type === 'extension.ui_expired')).toHaveLength(2);
   });
-  it('read uses the skill broker and cannot read an unbound skill or worktree without role permission', async () => {
+  it('read uses the skill broker and cannot read an unbound skill or worktree without agent permission', async () => {
     const selected: EffectiveHarnessSnapshot = {
       ...snapshot,
       policy: 'strict',
@@ -2243,7 +2165,7 @@ describe('Coordinator harness boundary (H2)', () => {
     await s.started.wait();
     expect(s.input().harness).toEqual(snapshot);
     expect(s.events().find((event) => event.type === 'run.started')?.payload).toMatchObject({
-      harnesses: { [s.input().role.id]: snapshot },
+      harnesses: { main: snapshot },
     });
     await expect(s.host().prepareModelRequest(record)).rejects.toThrow(/harness/i);
     await s.host().reportHarness!({
@@ -2261,7 +2183,7 @@ describe('Coordinator harness boundary (H2)', () => {
       exportRunArchive(s.store, s.input().runId, { privateTranscript: true }),
     );
     expect(archived.visibility === 'private' && archived.snapshot.harnesses).toEqual({
-      [s.input().role.id]: snapshot,
+      main: snapshot,
     });
     await expect(s.host().prepareModelRequest()).rejects.toThrow(/record/i);
     s.done.open();
@@ -2287,20 +2209,23 @@ describe('Coordinator harness boundary (H2)', () => {
     s.done.open();
   });
 
-  it('the harness allowlist also restricts Corral tools the role normally allows', async () => {
+  it('the harness allowlist also restricts Corral tools the agent normally allows', async () => {
     const s = setup();
     await s.started.wait();
     await s.host().reportHarness!({
       ok: true,
       snapshotHash: snapshot.snapshotHash,
-      tools: [descriptor, { ...descriptor, name: 'write_artifact', source: 'corral' }],
+      tools: [descriptor, { ...descriptor, name: 'read_artifact', source: 'corral' }],
       diagnostics: [],
     });
     expect(
       (
-        await s
-          .host()
-          .authorizeTool({ name: 'write_artifact', args: { text: 'not allowed by this profile' } })
+        await s.host().authorizeTool({
+          name: 'read_artifact',
+          args: {
+            artifactVersionId: s.input().inputs.find((part) => part.name === 'brief')!.sourceRef,
+          },
+        })
       ).ok,
     ).toBe(false);
     s.done.open();
@@ -2458,7 +2383,7 @@ it('native permissions bind the final arguments and descriptor, deny wins, and a
   }
 });
 
-it('core tools enforce path boundaries and role caps, then execute a granted call only once', async () => {
+it('core tools enforce path boundaries and agent caps, then execute a granted call only once', async () => {
   const read: ToolDescriptor = { ...descriptor, name: 'read_file', source: 'corral' };
   const remove: ToolDescriptor = { ...read, name: 'delete_file' };
   const paths: unknown[] = [];

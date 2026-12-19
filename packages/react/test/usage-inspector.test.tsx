@@ -1,5 +1,5 @@
 import { emptyProjection, type RunProjection, usageTotals } from '@corral/core';
-import { linearCorral } from '@corral/testkit';
+import { runSnapshot } from '@corral/testkit';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { IntlProvider } from 'use-intl';
 import { describe, expect, it } from 'vitest';
@@ -20,7 +20,7 @@ function show(projection: ReturnType<typeof emptyProjection>, headed = true) {
   render(
     <IntlProvider locale="en" messages={messages}>
       <UsageInspector
-        session={sessionStore({ projection, definition: linearCorral(['writer']) })}
+        session={sessionStore({ projection, snapshot: runSnapshot() })}
         headed={headed}
       />
     </IntlProvider>,
@@ -30,7 +30,13 @@ function show(projection: ReturnType<typeof emptyProjection>, headed = true) {
 describe('UsageInspector', () => {
   it('shows what was used and never a limit or allowance', () => {
     const p = emptyProjection('run_usage');
-    p.executions.exec_writer = { nodeId: 'writer', status: 'running' } as never;
+    p.executions.exec_writer = {
+      executionId: 'exec_writer',
+      name: 'writer',
+      taskId: 'task_exec_writer',
+      purpose: 'main',
+      status: 'active',
+    } as never;
     p.executionOrder = ['exec_writer'];
     p.modelCalls.call_done = call('call_done', 42);
     p.modelCalls.call_live = call('call_live', null, false);
@@ -51,9 +57,15 @@ describe('UsageInspector', () => {
     expect(screen.getByText('Output tokens')).toBeInTheDocument();
   });
 
-  it('names the role and request while keeping call IDs in collapsed diagnostics', () => {
+  it('names the execution and request while keeping call IDs in collapsed diagnostics', () => {
     const p = emptyProjection('run_usage');
-    p.executions.exec_writer = { nodeId: 'writer', status: 'succeeded' } as never;
+    p.executions.exec_writer = {
+      executionId: 'exec_writer',
+      name: 'writer',
+      taskId: 'task_exec_writer',
+      purpose: 'main',
+      status: 'succeeded',
+    } as never;
     p.modelCalls.call_private = call('call_private', 7);
     show(p);
     const row = screen.getByTestId('usage-call-call_private');
@@ -64,12 +76,21 @@ describe('UsageInspector', () => {
 
   it('counts unreported usage apart and never as zero', () => {
     const p = emptyProjection('run_usage');
-    p.executions.exec_writer = { nodeId: 'writer', status: 'succeeded' } as never;
+    p.executions.exec_writer = {
+      executionId: 'exec_writer',
+      name: 'writer',
+      taskId: 'task_exec_writer',
+      purpose: 'main',
+      status: 'succeeded',
+    } as never;
     p.modelCalls.call_unknown = call('call_unknown', null);
-    p.usage.route_1 = {
-      usageId: 'route_1',
-      kind: 'auto_route',
-      profileId: null,
+    p.usage.acp_1 = {
+      usageId: 'acp_1',
+      kind: 'external_acp',
+      profileId: 'acp',
+      attemptNo: 1,
+      totalTokens: null,
+      unobserved: ['model_request_payload', 'provider_cost', 'per_call_permits'],
       inputTokens: null,
       outputTokens: null,
       costMicros: null,
@@ -77,8 +98,10 @@ describe('UsageInspector', () => {
     show(p);
     expect(screen.getByText('Usage not reported').nextSibling).toHaveTextContent('2');
     expect(screen.getByTestId('usage-call-call_unknown')).toHaveTextContent('Not reported');
-    expect(screen.getByTestId('usage-record-route_1')).toHaveTextContent('Team choice');
-    expect(screen.getByTestId('usage-record-route_1')).toHaveTextContent('Not reported');
+    expect(screen.getByTestId('usage-record-acp_1')).toHaveTextContent(
+      messages.ExternalAgents.kind,
+    );
+    expect(screen.getByTestId('usage-record-acp_1')).toHaveTextContent('Not reported');
   });
 
   it('shows image cost in microdollars and an unreported image cost as unknown', () => {
@@ -130,7 +153,13 @@ describe('UsageInspector input and cached input', () => {
     }) as RunProjection['modelCalls'][string];
   const showCalls = (...calls: RunProjection['modelCalls'][string][]) => {
     const p = emptyProjection('run_input');
-    p.executions.exec_writer = { nodeId: 'writer', status: 'succeeded' } as never;
+    p.executions.exec_writer = {
+      executionId: 'exec_writer',
+      name: 'writer',
+      taskId: 'task_exec_writer',
+      purpose: 'main',
+      status: 'succeeded',
+    } as never;
     for (const item of calls) p.modelCalls[item.modelCallId] = item;
     show(p);
   };
@@ -203,9 +232,28 @@ describe('UsageInspector input and cached input', () => {
 describe('usage by agent', () => {
   const twoAgents = () => {
     const p = emptyProjection('run_agents');
-    p.executions.exec_writer = { nodeId: 'writer', status: 'succeeded' } as never;
-    p.executions.exec_writer_2 = { nodeId: 'writer', status: 'running' } as never;
-    p.executions.exec_reviewer = { nodeId: 'reviewer', status: 'succeeded' } as never;
+    p.executions.exec_writer = {
+      executionId: 'exec_writer',
+      name: 'writer',
+      taskId: 'task_exec_writer',
+      purpose: 'main',
+      status: 'succeeded',
+    } as never;
+    p.executions.exec_writer_2 = {
+      executionId: 'exec_writer_2',
+      name: 'writer',
+      taskId: 'task_exec_writer',
+      purpose: 'main',
+      attemptNo: 2,
+      status: 'active',
+    } as never;
+    p.executions.exec_reviewer = {
+      executionId: 'exec_reviewer',
+      name: 'reviewer',
+      taskId: 'task_exec_reviewer',
+      purpose: 'main',
+      status: 'succeeded',
+    } as never;
     p.executionOrder = ['exec_writer', 'exec_reviewer', 'exec_writer_2'];
     p.modelCalls.w1 = call('w1', 42);
     p.modelCalls.w2 = { ...call('w2', 8), executionId: 'exec_writer_2' };
@@ -213,10 +261,13 @@ describe('usage by agent', () => {
     p.modelCalls.r1 = { ...call('r1', null), executionId: 'exec_reviewer' };
     // A call whose execution the record does not hold cannot be given to an agent.
     p.modelCalls.lost = { ...call('lost', null), executionId: 'exec_gone' };
-    p.usage.route_1 = {
-      usageId: 'route_1',
-      kind: 'auto_route',
-      profileId: null,
+    p.usage.acp_1 = {
+      usageId: 'acp_1',
+      kind: 'external_acp',
+      profileId: 'acp',
+      attemptNo: 1,
+      totalTokens: null,
+      unobserved: ['model_request_payload', 'provider_cost', 'per_call_permits'],
       inputTokens: null,
       outputTokens: 5,
       costMicros: null,
@@ -232,9 +283,15 @@ describe('usage by agent', () => {
     return p;
   };
 
-  it('attributes an ACP turn to the reporting agent only once, not to a team choice too', () => {
+  it('attributes an ACP turn to the reporting agent only once', () => {
     const p = emptyProjection('run_acp');
-    p.executions.exec_writer = { nodeId: 'writer', status: 'succeeded' } as never;
+    p.executions.exec_writer = {
+      executionId: 'exec_writer',
+      name: 'writer',
+      taskId: 'task_exec_writer',
+      purpose: 'main',
+      status: 'succeeded',
+    } as never;
     p.executionOrder = ['exec_writer'];
     p.modelCalls.m = call('m', 5);
     p.usage.exec_writer = {
@@ -249,13 +306,13 @@ describe('usage by agent', () => {
       unobserved: ['model_request_payload', 'provider_cost', 'per_call_permits'],
     };
     expect(usageTotals(p).outputTokens).toBe(5);
-    expect(usageByAgent(p).map((row) => [row.nodeId, row.totals.outputTokens])).toEqual([
-      ['writer', 5],
+    expect(usageByAgent(p).map((row) => [row.executionId, row.totals.outputTokens])).toEqual([
+      ['exec_writer', 5],
     ]);
     p.usage.other = { ...p.usage.exec_writer, usageId: 'other', outputTokens: 7, totalTokens: 10 };
     const rows = usageByAgent(p);
-    expect(rows.map((row) => [row.nodeId, row.totals.outputTokens])).toEqual([
-      ['writer', 5],
+    expect(rows.map((row) => [row.executionId, row.totals.outputTokens])).toEqual([
+      ['exec_writer', 5],
       [null, 7],
     ]);
     expect(rows.reduce((sum, row) => sum + row.totals.outputTokens, 0)).toBe(
@@ -277,8 +334,14 @@ describe('usage by agent', () => {
       rows.reduce((value, row) => value + row.totals[key], 0);
     for (const key of Object.keys(total) as (keyof typeof total)[])
       expect({ key, value: sum(key) }).toEqual({ key, value: total[key] });
-    expect(rows.map((row) => row.nodeId)).toEqual(['writer', 'reviewer', null]);
-    expect(rows[0]?.totals.outputTokens).toBe(50);
+    expect(rows.map((row) => row.executionId)).toEqual([
+      'exec_writer',
+      'exec_reviewer',
+      'exec_writer_2',
+      null,
+    ]);
+    expect(rows[0]?.totals.outputTokens).toBe(42);
+    expect(rows[2]?.totals.outputTokens).toBe(8);
     expect(rows[0]?.reported).toBe(true);
     expect(rows[1]?.reported).toBe(false);
   });
@@ -290,11 +353,13 @@ describe('usage by agent', () => {
     expect(rows.map((row) => row.querySelector('th, td')?.textContent)).toEqual([
       'writer',
       'reviewer',
+      'writer · Attempt 2',
       'Outside agent executions',
     ]);
-    expect(rows[0]).toHaveTextContent('50');
+    expect(rows[0]).toHaveTextContent('42');
+    expect(rows[2]).toHaveTextContent('8');
     expect(rows[1]).toHaveTextContent('No information');
     expect(rows[1]).not.toHaveTextContent(/\b0\b/);
-    expect(rows[2]).toHaveTextContent('5');
+    expect(rows[3]).toHaveTextContent('5');
   });
 });

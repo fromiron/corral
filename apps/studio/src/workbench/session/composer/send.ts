@@ -1,33 +1,29 @@
-import {
-  ApiError,
-  type AutoCancelResult,
-  type AutoRunStart,
-  parseGoalCommand,
-} from '@corral/client';
+import { ApiError, parseGoalCommand } from '@corral/client';
 import type {
-  AutoModelChoice,
   CommandError,
   ConversationGoalInput,
+  CreateRunRequest,
   ImageAttachment,
+  ModelChoice,
   PermissionMode,
-  RoleSkillRef,
+  RunReadiness,
   RunReference,
+  SkillRef,
   TextAttachment,
 } from '@corral/contracts';
 import type {
-  AutoStartResult,
-  CorralSummary,
+  CancelStartResult,
   RunSummary,
-  SessionEntryAuto,
   SessionEntryStart,
   SessionIntent,
+  StartRunResult,
   WorkSession,
 } from '@corral/core';
 import { createPendingSessionCommands } from '../../../pendingCommands.ts';
 import type { StudioServices } from '../../../services.tsx';
 import { conversationRequest } from '../../../sessionActions.ts';
-import { autoCommandSeed } from '../../autoChoice.ts';
 import type { Delivery } from '../../composerIntent.ts';
+import { requestCommandSeed } from '../../modelChoice.ts';
 
 // The composer's send paths as plain functions: a new request, a queued one, an instruction to
 // a running execution (a join or an interrupt). The component owns the state; these get it, and the services, as arguments.
@@ -66,65 +62,41 @@ export function clearPending(slot: CommandSlot) {
   slot.pending.current = null;
 }
 
-/** An auto start in flight, so it can be cancelled before or after its run exists. */
-export interface AutoRequest {
+export interface PendingStart {
   controller: AbortController;
   commandId: string;
-  result: Promise<AutoStartResult>;
-  cancellation?: Promise<AutoCancelResult>;
+  started: boolean;
+  cancellation?: Promise<CancelStartResult>;
 }
 
-export function cancelAutoRequest(
-  services: Pick<StudioServices, 'cancelAuto' | 'transport'>,
+export function cancelPendingStart(
+  services: Pick<StudioServices, 'transport'>,
   sessionId: string,
-  request: AutoRequest | null,
+  request: PendingStart | null,
   newId: () => string,
 ) {
-  if (!request || request.cancellation) return;
-  const cancelCommandId = newId();
-  request.cancellation = services.cancelAuto
-    ? services.cancelAuto({ commandId: request.commandId, sessionId, cancelCommandId })
-    : request.result.then(
-        async (start) => ({
-          start,
-          cancellation: start.runId
-            ? await services.transport.sendCommand({
-                schemaVersion: '0.1',
-                commandId: cancelCommandId,
-                runId: start.runId,
-                type: 'cancel',
-                payload: { scope: { kind: 'run' }, reason: 'User cancelled the auto request' },
-              })
-            : null,
-        }),
-        () => ({ start: null, cancellation: null }),
-      );
+  if (!request || request.controller.signal.aborted) return;
+  if (request.started) {
+    request.cancellation = services.transport.cancelStart({
+      commandId: request.commandId,
+      sessionId,
+      cancelCommandId: newId(),
+    });
+  }
   request.controller.abort();
 }
 
-export type TeamMode = 'none' | 'auto';
-
-export const teamKeyOf = (
-  team: Pick<CorralSummary, 'corralId'> | null,
-  teamMode: TeamMode,
-  flow?: boolean,
-) => (team ? `${flow ? 'flow' : 'corral'}:${team.corralId}` : teamMode);
-
 export interface StartDeps {
-  invokedSkill?: RoleSkillRef;
-  services: Pick<StudioServices, 'mode' | 'live' | 'startAuto'>;
+  invokedSkill?: SkillRef;
+  services: Pick<StudioServices, 'mode' | 'live' | 'transport'>;
   session: WorkSession;
-  choice: AutoModelChoice;
-  teamMode: TeamMode;
-  teamFlow?: boolean;
+  choice: ModelChoice;
+  tools?: import('../../sessionDraft.ts').ToolSettings | undefined;
   /** A follow-up carries the session's turns through the newest ended run. */
   throughRunId: string | null;
-  /** The session's saved Corral was deleted. */
-  missingTeam: boolean;
-  messages: { selectedTeamMissing: string };
   commands: CommandSlot;
-  autoRequest: Ref<AutoRequest | null>;
-  onChoosingAuto: (choosing: boolean) => void;
+  pendingStart: Ref<PendingStart | null>;
+  onStarting: (choosing: boolean) => void;
 }
 
 export interface StartOutcome {
@@ -132,19 +104,19 @@ export interface StartOutcome {
   detail: string | null;
   code?: string | undefined;
   error?: CommandError | undefined;
-  auto?: SessionEntryAuto | null;
   cancelled?: boolean;
   cancelError?: string;
   /** The start body that was sent; a new request records its snapshot from it. */
-  request?: AutoRunStart;
+  request?: CreateRunRequest;
 }
 
 /**
  * What a session entry keeps of a start body for the server to start it with: the body without
  * the command, request text, session, conversation and references (features/composer-flow.md).
  */
-export function entryStart(request: AutoRunStart): SessionEntryStart {
+export function entryStart(request: CreateRunRequest): SessionEntryStart {
   const {
+    schemaVersion: _version,
     commandId: _commandId,
     brief: _brief,
     sessionId: _sessionId,
@@ -158,7 +130,7 @@ export function entryStart(request: AutoRunStart): SessionEntryStart {
 
 /** The start a next request is saved with: the server starts it with this once the run ends. */
 export function queuedStart(
-  deps: Pick<StartDeps, 'services' | 'session' | 'choice' | 'teamMode' | 'teamFlow'>,
+  deps: Pick<StartDeps, 'services' | 'session' | 'choice' | 'tools'>,
   brief: string,
   permissionMode?: PermissionMode,
 ): SessionEntryStart {
@@ -168,13 +140,66 @@ export function queuedStart(
       commandId: '',
       brief,
       choice: deps.choice,
-      team: deps.teamMode,
-      ...(deps.teamFlow ? { flow: true } : {}),
+      ...deps.tools,
     }),
   );
 }
 
-/** Starts a follow-up with the team; returns the run or why not. */
+export class PreparationError extends Error {
+  readonly problem: RunReadiness['problems'][number];
+  constructor(problem: RunReadiness['problems'][number]) {
+    super(problem.message);
+    this.problem = problem;
+  }
+}
+
+async function prepare(
+  deps: StartDeps,
+  pending: PendingStart,
+  proposed: CreateRunRequest,
+): Promise<CreateRunRequest> {
+  const { commands, services, session } = deps;
+  const command = commands.pending.current;
+  if (command?.commandId === proposed.commandId && command.request) return command.request;
+  const signal = pending.controller.signal;
+  const readiness = await services.transport.prepareRun(proposed, signal);
+  signal.throwIfAborted();
+  if (!readiness.ready) {
+    if (readiness.problems[0]) throw new PreparationError(readiness.problems[0]);
+    throw new Error('Preparation failed');
+  }
+  if (command?.commandId === proposed.commandId) {
+    command.request = structuredClone(proposed);
+    commands.store.set(session.sessionId, command);
+    return command.request;
+  }
+  return proposed;
+}
+
+async function withStart<T>(
+  deps: StartDeps,
+  proposed: CreateRunRequest,
+  send: (request: PendingStart, body: CreateRunRequest) => Promise<T>,
+) {
+  const request: PendingStart = {
+    controller: new AbortController(),
+    commandId: proposed.commandId,
+    started: false,
+  };
+  deps.pendingStart.current = request;
+  deps.onStarting(true);
+  try {
+    const body = await prepare(deps, request, proposed);
+    request.controller.signal.throwIfAborted();
+    return await send(request, body);
+  } finally {
+    if (deps.pendingStart.current === request) {
+      deps.pendingStart.current = null;
+      deps.onStarting(false);
+    }
+  }
+}
+
 export async function startNext(
   deps: StartDeps,
   brief: string,
@@ -185,28 +210,12 @@ export async function startNext(
   start?: SessionEntryStart,
   goal?: ConversationGoalInput,
 ): Promise<StartOutcome> {
-  // every chat turn is the conversation lead; a saved Corral lends it its roles.
-  // A deleted Corral is never replaced by another way of working.
-  if (deps.missingTeam) return { runId: null, detail: deps.messages.selectedTeamMissing };
-  return startAuto(deps, brief, commandId, refs, requestPermissionMode, start, goal);
-}
-
-/** with no team chosen, the runtime picks a template for this request. */
-async function startAuto(
-  deps: StartDeps,
-  brief: string,
-  commandId: string,
-  refs: RunReference[],
-  requestPermissionMode?: PermissionMode,
-  start?: SessionEntryStart,
-  goal?: ConversationGoalInput,
-): Promise<StartOutcome> {
-  const { services, session, commands } = deps;
-  const controller = new AbortController();
+  const { services, session } = deps;
   // The server starts a saved request with this body (apps/server/src/session-queue.ts).
-  const proposed: AutoRunStart = start
+  const proposed: CreateRunRequest = start
     ? {
         ...start,
+        schemaVersion: '0.1',
         commandId,
         sessionId: session.sessionId,
         brief,
@@ -218,32 +227,17 @@ async function startAuto(
         commandId,
         brief,
         choice: deps.choice,
-        team: deps.teamMode,
-        ...(deps.teamFlow ? { flow: true } : {}),
+        ...deps.tools,
         ...(deps.throughRunId ? { throughRunId: deps.throughRunId } : {}),
         ...(refs.length ? { references: refs } : {}),
       });
   if (goal) proposed.goal = goal;
   if (!start && deps.invokedSkill) proposed.invokedSkill = deps.invokedSkill;
-  const command = commands.pending.current;
-  // A completed run may change `lastEnded` before its lost start receipt is recovered.
-  let body = proposed;
-  if (command?.commandId === commandId) {
-    command.autoRequest ??= structuredClone(proposed);
-    commands.store.set(session.sessionId, command);
-    body = command.autoRequest;
-  }
-  const request: AutoRequest = {
-    controller,
-    commandId,
-    result: services.startAuto(body, controller.signal),
-  };
-  deps.autoRequest.current = request;
-  deps.onChoosingAuto(true);
-  try {
-    let result: AutoStartResult;
+  return withStart(deps, proposed, async (request, body) => {
+    let result: StartRunResult;
     try {
-      result = await request.result;
+      request.started = true;
+      result = await services.transport.startRun(body, request.controller.signal);
     } catch (failure) {
       if (!request.cancellation) throw failure;
       const cancelled = await request.cancellation;
@@ -263,32 +257,8 @@ async function startAuto(
       ...(cancellation?.cancellation?.error
         ? { cancelError: cancellation.cancellation.error.message }
         : {}),
-      auto: result.autoRoute
-        ? {
-            template: result.autoRoute.template,
-            ...(result.autoRoute.harness ? { harness: result.autoRoute.harness } : {}),
-            source: result.autoRoute.source,
-            reason: result.autoRoute.reason,
-            modelProfile: result.autoRoute.modelProfile,
-            ...(result.autoRoute.fallback ? { fallback: result.autoRoute.fallback } : {}),
-            ...(result.autoRoute.reasoning
-              ? { requestedReasoning: result.autoRoute.reasoning }
-              : {}),
-            ...(result.autoRoute.reasoningChoice
-              ? {
-                  reasoning: result.autoRoute.reasoningChoice.level,
-                  reasoningSource: result.autoRoute.reasoningChoice.source,
-                }
-              : {}),
-          }
-        : null,
     };
-  } finally {
-    if (deps.autoRequest.current === request) {
-      deps.autoRequest.current = null;
-      deps.onChoosingAuto(false);
-    }
-  }
+  });
 }
 
 export type SessionEntryInput = Parameters<StudioServices['repository']['addSessionEntry']>[1];
@@ -310,9 +280,11 @@ export async function recordEntry(deps: RecordDeps, entry: SessionEntryInput) {
 /** Why the last request did not start; the text stays in the box to send again. */
 export interface Refusal {
   message: string;
+  reason?: CommandError['reason'];
   code?: string | undefined;
   owner?: CommandError['owner'];
   network?: boolean;
+  field?: string;
   /**
    * The refused request is in the conversation with its reason: its message's meta line says
    * why, so the composer does not say it again (features/composer-flow.md).
@@ -321,15 +293,10 @@ export interface Refusal {
 }
 
 export interface SendDeps extends StartDeps, RecordDeps {
-  services: Pick<
-    StudioServices,
-    'mode' | 'live' | 'startAuto' | 'controlGoal' | 'transport' | 'repository'
-  >;
+  services: Pick<StudioServices, 'mode' | 'live' | 'transport' | 'controlGoal' | 'repository'>;
   messages: {
-    selectedTeamMissing: string;
     failed: (message: string) => string;
   };
-  team: CorralSummary | null;
   ownActive: RunSummary | null;
   runMode: 'mock' | 'live';
   setBusy: (busy: boolean) => void;
@@ -343,7 +310,7 @@ export interface SendDeps extends StartDeps, RecordDeps {
 
 export interface SendInput {
   answerLayout?: SessionEntryInput['answerLayout'];
-  invokedSkill?: RoleSkillRef;
+  invokedSkill?: SkillRef;
   body: string;
   intent: SessionIntent;
   /** An instruction's delivery, a join or an interrupt; null for any other intent. */
@@ -369,14 +336,12 @@ export interface SendOutcome {
 /** A refused request keeps its text, intent and references so it can be fixed and resent. */
 async function refused(
   deps: SendDeps,
-  message: string,
-  code?: string,
-  owner?: CommandError['owner'],
+  { message, code, owner, reason }: Refusal,
   recorded = false,
 ) {
   // A refusal is final for that command; the next attempt is a new command.
   clearPending(deps.commands);
-  deps.setRefusal({ message, code, owner, ...(recorded ? { recorded } : {}) });
+  deps.setRefusal({ message, code, reason, owner, ...(recorded ? { recorded } : {}) });
   await deps.invalidate();
   deps.onChange();
 }
@@ -390,7 +355,7 @@ export const waitsForSetup = (failure: unknown) =>
   failure.owner.state === 'active';
 
 export async function sendRequest(deps: SendDeps, input: SendInput): Promise<SendOutcome> {
-  const { services, team, ownActive } = deps;
+  const { services, ownActive } = deps;
   const { body, intent, delivery, steerTarget, attachments, images, permissionMode } = input;
   const outcome: SendOutcome = { sent: false, lowered: false, startedRunId: null };
   // Pressing the same send again while it is in flight sends nothing more.
@@ -417,9 +382,8 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
     },
   });
   const refs: RunReference[] = [...input.references, ...attachments, ...images];
-  // The team is part of the request: changing it after a lost answer is a new request.
   const seed =
-    autoCommandSeed(body, refs, deps.choice, teamKeyOf(team, deps.teamMode, deps.teamFlow)) +
+    requestCommandSeed(body, refs, deps.choice, deps.tools) +
     (permissionMode ? `\u0000permission:${permissionMode}` : '') +
     (input.invokedSkill
       ? `\u0000skill:${input.invokedSkill.resourceHash}:${input.invokedSkill.entry}`
@@ -433,7 +397,11 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
   const sent = async () => {
     clearPending(deps.commands);
     // Text attachments ride every send; images a new or a next request (features/composer-flow.md).
-    deps.clearDraft(input.revision, false, intent !== 'next' && intent !== 'queue');
+    deps.clearDraft(
+      input.revision,
+      false,
+      (intent !== 'next' && intent !== 'queue') || goal?.kind === 'show' || goal?.kind === 'clear',
+    );
     await deps.invalidate();
     deps.onChange();
     outcome.sent = true;
@@ -482,7 +450,6 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
         detail,
         code,
         error: commandError,
-        auto,
         cancelled,
         cancelError,
         request,
@@ -507,7 +474,6 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
         detail,
         refusal: commandError ?? null,
         commandId,
-        ...(auto ? { auto } : {}),
         ...(input.references.length ? { references: input.references } : {}),
         ...(attachments.length ? { attachments } : {}),
         ...(images.length ? { images } : {}),
@@ -523,9 +489,7 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
       if (!runId) {
         await refused(
           deps,
-          detail ?? deps.messages.failed(''),
-          code,
-          commandError?.owner,
+          commandError ?? { message: detail ?? deps.messages.failed(''), code },
           Boolean(detail),
         );
         return outcome;
@@ -535,8 +499,23 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
       const key = `queue\u0000${seed}`;
       const again = deps.commands.pending.current?.key === key;
       const commandId = input.queueCommandId ?? commandFor(deps.commands, key);
-      if (!(again && (await arrived(key, commandId))))
-        await recordEntry(deps, waiting(commandId, false));
+      if (!(again && (await arrived(key, commandId)))) {
+        const entry = waiting(commandId, false);
+        await withStart(
+          deps,
+          {
+            ...entry.start!,
+            schemaVersion: '0.1',
+            commandId,
+            brief: body,
+            sessionId: deps.session.sessionId,
+            ...(refs.length ? { references: refs } : {}),
+          },
+          async (_request, prepared) => {
+            await recordEntry(deps, { ...entry, start: entryStart(prepared) });
+          },
+        );
+      }
     } else if (intent === 'steer' && delivery && ownActive && steerTarget) {
       // The delivery and the attachments are part of the instruction: changing either after a
       // lost answer is a new command.
@@ -574,17 +553,11 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
         commandId,
       });
       if (receipt.error) {
-        await refused(
-          deps,
-          receipt.error.message,
-          receipt.error.code,
-          receipt.error.owner,
-          Boolean(receipt.error.message),
-        );
+        await refused(deps, receipt.error, Boolean(receipt.error.message));
         return outcome;
       }
       // An interrupt the target cannot take is lowered to the next request by the runtime
-      // (features/reins.md "전달 방식"); the receipt's boundary says so.
+      // (features/steering.md "전달 방식"); the receipt's boundary says so.
       outcome.lowered = delivery === 'interrupt' && receipt.requestedBoundary === 'next_request';
     } else {
       return outcome;
@@ -593,6 +566,11 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
   } catch (failure) {
     if (failure instanceof DOMException && failure.name === 'AbortError') {
       clearPending(deps.commands);
+      return outcome;
+    }
+    if (failure instanceof PreparationError) {
+      clearPending(deps.commands);
+      deps.setRefusal(failure.problem);
       return outcome;
     }
     if (intent === 'next' && !goal && started && waitsForSetup(failure)) {
@@ -608,7 +586,7 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
       return await sent();
     }
     if (goal && failure instanceof ApiError && failure.status >= 400 && failure.status < 500) {
-      await refused(deps, failure.message, failure.code, failure.owner);
+      await refused(deps, failure);
       return outcome;
     }
     if (
@@ -616,7 +594,7 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
       failure.owner &&
       ['RUN_ALREADY_ACTIVE', 'RESOURCE_CAPACITY'].includes(failure.code)
     ) {
-      await refused(deps, failure.message, failure.code, failure.owner);
+      await refused(deps, failure);
       return outcome;
     }
     // The answer was lost: the request may or may not have arrived. The text stays, and a

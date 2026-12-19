@@ -17,7 +17,7 @@
 
 검사 보고서에는 호스트가 검사 시작 시 확인한 소스 HEAD를 보존한다. 실제 검사한 파일은 보고서의 tree에 고정되며, 작업 사본의 미커밋 변경도 포함할 수 있다. 브리프는 해당 검사·리뷰 가이드·PR의 기록 출처를 커밋 옆에 밝힌다.
 
-- `criteria_matrix`는 현재 실행에서 적용된 버전의 기준 줄마다 검토 지적, 명시적으로 연결된 adversary 지적, 지적이 직접 참조한 검사 기록을 모은다. 나머지 검사는 별도로 싣는다. 최신 검토 판정은 전체에 한 번만 기록한다. 기준별 통과 열은 없다.
+- `criteria_matrix`는 현재 실행에서 적용된 버전의 기준 줄마다 검토 지적, 검토자가 직접 인용한 독립 조사 기록, 지적이 직접 참조한 검사 기록을 모은다. 나머지 검사는 별도로 싣는다. [독립 검토](../llm-runtime.md#독립-검토)는 요청의 필수 검토 기록에서 대상 Run·결과 버전·적용 기준 버전이 모두 일치하는 제출만 반영한다. `reviewFindings`는 `attemptId`와 검토한 `artifactVersionId`를 가리킨다. `revise`의 지적은 필수이고 나머지는 참고 의견이다. 이전 회차나 종료 후 별도 검토로 이번 회차의 판정을 바꾸지 않는다. 최신 검토 판정은 전체에 한 번만 기록한다. 기준별 통과 열은 없다.
 - `checks_compare`는 명령별로 두 tree에서 완료된 가장 최근 VerificationReport를 비교한다. 새 실패, 해결 순으로 앞에 둔다. 기록이 없는 쪽은 not_run이다.
 - `visual_compare`는 프로젝트에 등록한 시나리오를 사람이 실행할 때만 만든다. 호스트는 두 tree를 각각 쓰기 가능한 일회용 사본에 풀고 각 서비스에 별도 loopback PORT를 준다. 같은 route, viewport, theme, readiness 조건에서 PNG를 찍어 크기가 같을 때 다른 픽셀의 비율을 계산한다. 시나리오나 서비스 정의를 바꾸면 시나리오 revision도 바뀐다.
 - 저장소가 제공한 시나리오는 양쪽 tree에서 풀리는 서비스 명령을 [공유 설정 검토](repo-config.md#checks-and-scenarios)에 함께 보인다. 검토가 필요한 쪽이 있으면 두 프로세스를 모두 시작하기 전에 검토를 받는다. 캡처 기록은 각 서비스가 실제 시작한 명령의 digest와 tree를 보인다.
@@ -54,7 +54,7 @@ PR Brief의 판단 요청은 화면에 표시한 사본 세대와 고정 비교(
 | `changes` | 워크트리 및 PR 검토는 `{kind:'snapshot',from,to,files:FileChangeView[]}`. 세션과 실행이 일치하는 시작·끝 snapshot을 기존 실행 범위 diff로 읽는다. 실행 구간 안에서 관측한 변화이며 같은 시간의 사람 편집도 들어갈 수 있다. 파일의 출처는 [변경 검토](../workbench.md#캡처한-컨텍스트와-대화-표시-밀도)와 같아서, 실행의 명령이 HEAD를 옮겨 들여온 위쪽 커밋의 경로는 `pulled_in`이다. 같은 두 tree의 빈 배열은 실제 변경 없음이다. 기록을 증명할 수 없으면 `{kind:'unavailable',reason:'no_workspace'\|'snapshot_missing'\|'copy_replaced'}`이다. 직접 모드는 그 Run의 명령이 비공개 저장소에 남긴 tree로 `{kind:'snapshot',from,to,files,partial}`이다. from은 첫 명령의 시작 tree, to는 정리가 확인된 마지막 명령의 끝 tree이고, 조회할 때 명령 기록에서 정한다. `partial[]`은 그 구간 밖의 파일 도구 쓰기다: 첫 명령이 시작하기 전에 쓴 경로는 그때의 앞 hash와, 마지막 명령이 끝난 뒤에 쓴 경로는 그때의 뒤 hash와 함께 `{path,at:'before_first_command'\|'after_last_command',hash}`로 싣는다. 직접 모드에서 구간을 정할 수 없으면 `unavailable`이고 reason은 `no_command`(명령이 없음), `git_unavailable`·`capture_limit`(복원점 없이 돈 명령이 있음, 처음 것의 까닭), `not_confirmed`(마지막 명령의 정리를 확인하지 못함)다. 비공개 저장소에서 그 tree를 읽을 수 없으면 `snapshot_missing`이다. 비공개 저장소는 `.corral`과 비밀 이름의 파일을 담지 않는다. 새 파일 스캔은 하지 않는다. |
 | `ownerUnconfirmed` | 참이면 `owner_unconfirmed`: 이 실행의 사본(직접 모드면 폴더)에 종료를 확인하지 못한 다른 owner나 결과가 불확실한 파일 쓰기가 있는 채로 실행이 시작했거나 끝났다([공유 개발 모드](../workbench.md#공유-개발-모드)). 끝 snapshot에 이 실행이 아닌 쓰기가 들었을 수 있어 끝은 이 실행의 결과로 단정하지 않고, `changes`의 파일 출처는 모두 `unknown`이다. 그 밖에는 거짓이다. |
 | `checks[]` | 저장된 검사 정의의 이름과 VerificationReport의 `verificationId,commandId,name,tree,state,verdict`, 그리고 `match:'run'\|'end_tree'`. 이 Run 소유의 검사는 실제 검사 tree로 싣고, 수동 검사와 자동 검사(`owner.kind:'background'`, [하네스 계약](../harness-contract.md))는 같은 세션의 결과 끝 tree가 정확히 맞을 때만 end_tree로 싣는다. 다른 Run 소유의 검사는 tree가 같아도 제외한다. 합격은 검사한 tree에만 해당한다. 검사 기록은 완료 시각이 이른 것부터 싣고, 시각이 같으면 등록 순서를 따른다. 아직 도는 검사는 완료 기록 뒤에 등록 순서대로 싣는다. 늦게 끝난 해당 검사는 다음 조회에 반영한다. 빈 배열은 해당 기록 없음이다. |
-| `criteria` | `{versionId,rows,latestVerdict}`. 이 Run의 snapshot·정의에서 시작해 해당 실행 또는 반복에 실제 적용된 기준 패치만 순서대로 반영한다. versionId는 그 최종 적용 판(기록이 없으면 null)이다. rows와 latestVerdict는 그 판에 연결된 검토·반대 지적·근거로 만든 기존 CriteriaMatrixBlock의 행과 전체 판정이다. 연결된 검사는 위의 출처 규칙을 따른다. 줄이 없으면 빈 배열, 판정이 없으면 null이다. 기준이 있다는 것만으로 기준별 통과나 목표 달성을 추정하지 않는다. |
+| `criteria` | `{versionId,rows,latestVerdict}`. 비공개 결과 묶음에는 독립 검토가 진행 중일 때 `reviewPending`, 제출된 경우에만 고정한 판정과 지적·인용을 담은 `review`를 덧붙인다. 같은 요청에서 앞선 회차에 제출한 검토가 있으면 `earlierReviews`에 그 수를 담는다. 이 Run의 스냅샷에서 시작해 해당 회차에 실제 적용된 기준만 반영한다. versionId는 그 최종 적용 판(기록이 없으면 null)이다. rows와 latestVerdict는 그 판에 연결된 검토·반대 지적·근거로 만든 기존 CriteriaMatrixBlock의 행과 전체 판정이다. 연결된 검사는 위의 출처 규칙을 따른다. 줄이 없으면 빈 배열, 판정이 없으면 null이다. 기준이 있다는 것만으로 기준별 통과나 목표 달성을 추정하지 않는다. |
 | `captures[]` | 실제 저장된 VisualCapturePair. 같은 세션의 정확한 `baseTree=from, headTree=to`에서 해당 revision에 등록된 시나리오가 같은 viewport·theme로 양쪽 이미지를 완료한 쌍만 싣는다. 당시 revision·캡처 ID·출처를 유지한다. 같은 tree 쌍을 찍은 증거는 그 Run이 직접 캡처했다는 뜻이 아니다. 다른 쌍의 나중 캡처가 앞선 일치 기록을 가리지 않는다. 일치하는 쌍이 없거나 한쪽만 있으면 빈 배열이다. 이미지는 기존 인증된 이미지 조회로 연다. |
 | `restorePoint` | 해당 세션·Run의 준비된 `before_run` 파일 체크포인트에서 `{checkpointId,manifestHash,target:'working_copy'\|'original'}`을 읽는다. 없거나 만료됐으면 null이다. 같은 tree의 다른 Run 지점이나 나중 지시의 before_request를 대신 쓰지 않는다. latestRestore에 그 세션·체크포인트·대상의 가장 최근 CheckpointRestore 영수증을 담고, 해당 복원 시도가 없으면 null이다. 완료 여부는 영수증의 state로 판별한다. |
 | `observation` | 이 Run에서 Corral이 무엇을 볼 수 있었는지. [Run의 관측과 증거](#run의-관측과-증거)의 `levels`와 같은 값이다. |
@@ -67,7 +67,7 @@ PR Brief의 판단 요청은 화면에 표시한 사본 세대와 고정 비교(
 
 실행을 접수할 때 대상과 계보를 고정한다. 결과 묶음은 이 종료 관찰을 사용하며 다른 서버 기능도 같은 기록을 읽을 수 있다. 시작과 종료 지점은 각각 보존된 참조로 검증한다. 종료 근거가 없어도 검증한 시작 tree와 before_run은 요청 분기에 쓸 수 있다. 종료 tree는 보존됐지만 after_run이 만료되면 종료 tree를 돌려주고 after만 null이다. Coordinator는 종료를 마감하는 동안 사본을 보유하고, 확인된 종료 tree와 실행의 종료를 함께 기록한 뒤 다음 쓰기 실행을 깨운다. 이 사이에 도착한 새 제어 명령은 종료된 실행으로 처리하고 기존 명령 ID의 영수증은 다시 읽을 수 있다. 읽기 전용 실행은 자기 입력 tree만 증명한다. 확인되지 않은 종료·세대 교체·유실된 보존 tree에서는 끝을 추정하지 않는다. PR 검토에서는 당시의 PR 기준·머리 비교도 남긴다. 검사는 configRevision·fingerprint와 끝 tree 일치 여부를 함께 싣는다. 기준 판정은 최종 후보와 같은 기준 판에 연결된 것만 쓴다. `integrations[]`는 이 실행에서 시작한 반영의 operationId·runId·상태와 revert(되돌리기 영수증이 있으면 {state}, 없으면 null), `advice[]`는 adviceId·targetExecutionId·severity·delivery·personRead다. 조언을 열었다고 기록하지 않는다. `requestRestorePoints[]`는 실제 전달된 뒤 지시의 before_request를 원래 before_run과 구분한다.
 
-변경한 파일은 `changes`에서 읽고, `proposals[]`에는 이 Run에서 만든 언어 서버 제안의 proposalId·executionId·title·hash·state가 남는다. 제안 전문과 파일별 결과는 해당 제안 ID로 연다. `advice[].note`는 보존된 조언이나 그 지시의 글이며 기록이 없으면 null이다. `recipeStopReason`은 실패한 Run에 기록된 레시피 중단 사유이고 그 외에는 null이다.
+변경한 파일은 `changes`에서 읽고, `proposals[]`에는 이 Run에서 만든 언어 서버 제안의 proposalId·executionId·title·hash·state가 남는다. 제안 전문과 파일별 결과는 해당 제안 ID로 연다. `advice[].note`는 보존된 조언이나 그 지시의 글이며 기록이 없으면 null이다.
 
 대화의 요청 순서에서 가장 최근에 있는 종료된 일반 Run의 묶음에는 현재 세션의 검토 기록 `sessionReview`가 있다. 다른 Run의 묶음은 이 필드가 null이다. `check`는 Run 소유가 없는 가장 최근 수동 또는 소유 기록 없는 검사의 verificationId·name·tree·state다. `integration`은 Run에서 시작한 반영을 제외한 가장 최근 반영의 integrationId·state다. `pullRequest`는 세션에서 열린 채로 마지막 관측한 감시 PR의 number·headSha·url·reason이다. reason은 review·remarks·no_start 중 하나이거나 null이다. 각 기록이 없으면 null이다. 이 자료는 선택한 Run의 성과나 종료 tree의 증거로 쓰지 않는다. 결과 조회는 GitHub를 읽거나 PR·조언을 읽음으로 처리하지 않는다.
 
@@ -79,9 +79,21 @@ PR Brief의 판단 요청은 화면에 표시한 사본 세대와 고정 비교(
 | `readPinnedChanges({observationId,maxFiles,maxBytes,fromTree?,paths?})` | 기본은 그 Run의 구간이다. 같은 대상·세대에서 그 Run의 종료 시점까지 고정한 tree만 이전 비교 기준으로 쓸 수 있다. paths를 지정하면 변경되지 않은 파일도 종료 tree에서 읽는다. 직접 모드에서는 명령이 관찰한 경로만 읽고 다른 경로는 근거 없음으로 돌려준다. 파일은 observation에 묶인 evidenceId, path, 상태, 전후 Git blob ID·모드와 텍스트 발췌를 담는다. 최대 32개, UTF-8 본문 합계 32 KiB이며 요청 한도가 더 작으면 그것을 따른다. 비밀·제외 경로는 열지 않고 자격 증명은 가린다. 잘림·바이너리·제외·누락·불연속을 complete와 구분한다. |
 | `withCurrentRunEndTarget(observationId,commit)` | 대상의 쓰기 경계에서 사본의 원래 세대·폴더 identity·현재 tree, 직접 모드의 바인딩·폴더 identity·관찰 경로의 끝 상태, 파일 없는 모드의 접수 대상을 재검증한다. 일치할 때만 같은 SQLite 트랜잭션에서 호출자의 동기 커밋을 실행한다. 실제 변화는 target_changed, 확인할 수 없는 대상은 unavailable이다. |
 
-결과 묶음의 matchesFinalTree는 tree가 같다는 뜻이다. qualifiesForRunEnd는 그 Run의 실행과 시도, 마감된 run_check 효과, 검사가 접수한 작업공간·세대, 종료 tree, 완료 판정을 모두 확인한 경우에만 true다. 수동 검사, 자동 검사, 동일한 tree를 검사한 격리 작업은 목표 판정의 checks에 포함되지 않는다.
-
 조회는 새 판단·검사·캡처·체크포인트·공개 proof를 만들지 않고 Run의 상태나 사용량을 바꾸지 않는다. 이 로컬 응답을 공개 이벤트나 내보내기에 복제하지 않는다. 공개되는 곳은 둘뿐이다: 사람이 PR을 열 때 고른 캡처 쌍, 그리고 [Corral 블록](pull-requests.md#corral-블록)과 증거 보고서 커밋이다. 블록과 보고서는 허용 목록을 지키는 함수 하나(`renderPrBlock`)의 출력만 싣고, 결과 묶음이나 이 조회의 응답을 그대로 옮기지 않는다. 공개 기록에는 로컬 경로, 요청·답변·판단 본문, 검사 출력과 이미지, 도구 인자(주장의 글과 인용 포함)와 읽은 파일 목록이 들어가지 않는다.
+
+## 필수 검사 근거
+
+요청에 명시한 필수 검사는 같은 회차의 변경이 끝나고 Run을 마감하기 전에 처리한다. 에이전트가 이미 같은 대상에서 유효한 최신 판정을 얻었다면 이를 재사용한다. 나머지는 Coordinator가 해당 Run에서 등록된 `run_check`를 수행한다. 검사의 정의, 지문, 대상, 현재 권한과 신뢰를 먼저 대조하고 모델을 호출하지 않는다.
+
+`matchesFinalTree`는 검사한 tree와 종료 tree가 같다는 뜻이다. 종료 시 유효한 근거인 `qualifiesForRunEnd`는 다음을 모두 확인해야 참이다.
+
+- 같은 세션, Run, 실행 단위, 시도에 귀속된 `run_check` 효과와 도구 결과가 정상적으로 마감됐다.
+- 확인한 대상과 작업 사본의 세대·식별 정보가 같고 검사가 대상을 변경하지 않았다. 검사한 tree와 해당 Run의 종료 tree가 같다.
+- 검사와 정리를 완료했고 판정은 `pass` 또는 `fail`이다.
+
+필수 조건은 위 근거 중 요청에 고정한 검사 지문과 일치하는 최신 판정이 `pass`여야 충족된다. `fail`은 실패한 근거로 남긴다. 취소, 시간 초과, 미실행, 대상 변경, 정리 미확인은 통과나 확인된 실패로 세지 않는다. 수동 검사, 종료 뒤 자동 검사, 다른 Run에서 같은 tree를 검사한 결과는 참고용이다. 이 때문에 요청을 기다리게 하거나 완료로 바꾸지 않는다.
+
+답변에서 검사한 변경과 해당 회차의 보고서를 연다. 수정 전 실패와 수정 후 통과는 서로 다른 검사 대상으로 표시한다. 모델의 재현 보고만 있으면 그 출처를 명시하고 통과로 표시하지 않는다. 이후 파일이 바뀌어도 기존 기록을 보존하고 현재 대상에는 ‘다시 확인 필요’를 표시한다.
 
 ## 구조 검사
 
@@ -124,8 +136,8 @@ PR Brief의 판단 요청은 화면에 표시한 사본 세대와 고정 비교(
 
 주장은 Run이 선택적인 `report_claims` 도구로 낸 모델의 설명이다. 호스트는 글을 해석하지 않고, 주장이 인용한 기록만 그 Run의 끝 tree에 대어 판정한다. 조회는 모델을 부르지 않는다.
 
-- Pi 실행은 역할·하네스 허용 목록과 권한 방식에 관계없이 이 도구를 선택 사항으로 받는다. [필요한 도구를 고르는 대화](../llm-runtime.md#on-demand-declarations)에서는 실제로 선언이 실렸을 때부터 제공된 것으로 센다. 회의·Advisor·외부 에이전트에는 제공하지 않는다. Pi Core에서는 이 도구의 선언 때문에만 자동 압축이 필요해지는 요청이면, 그 요청의 도구 목록에서 뺀다. 호출은 묻거나 결과를 확정하지 않으며 워크플로의 완료 조건을 바꾸지 않는다. 호출 인자의 기록 범위는 [실행 권한의 기본값과 허용 근거](../execution-and-safety.md#실행-권한의-기본값과-허용-근거)를 따른다.
-- 일반 최종 답변 역할이 답과 함께 `report_claims`만 부르고 다음 모델 요청을 빈 답으로 정상 종료하면, 도구가 성공한 직전 요청의 답을 결과로 쓴다. 다음 모델 요청이 답을 쓰면 그 답이 결과다.
+- 일반 Pi 실행은 실행 단위·하네스 허용 목록과 권한 방식에 관계없이 이 도구를 선택 사항으로 받는다. [필요한 도구를 고르는 대화](../llm-runtime.md#on-demand-declarations)에서는 실제로 선언이 실렸을 때부터 제공된 것으로 센다. 회의·Advisor·독립 검토·외부 에이전트에는 제공하지 않는다. Pi Core에서는 이 도구의 선언 때문에만 자동 압축이 필요해지는 요청이면, 그 요청의 도구 목록에서 뺀다. 호출은 묻거나 결과를 확정하지 않으며 워크플로의 완료 조건을 바꾸지 않는다. 호출 인자의 기록 범위는 [실행 권한의 기본값과 허용 근거](../execution-and-safety.md#실행-권한의-기본값과-허용-근거)를 따른다.
+- 주 실행이 답과 함께 `report_claims`만 부르고 다음 모델 요청을 빈 답으로 정상 종료하면, 도구가 성공한 직전 요청의 답을 결과로 쓴다. 다음 모델 요청이 답을 쓰면 그 답이 결과다.
 - 인용의 `ref`는 명령의 operationId, 검사의 verificationId, 또는 저장소 상대 경로다. 다른 Run의 기록이나 없는 ID는 `not_found`다.
 - 주장의 종류마다 받는 기록이 있다. `tests`, `build`, `behavior`는 명령과 검사, `files`는 바뀐 파일이다. `other`는 어느 기록도 받지 않는다. 맞지 않는 기록은 `wrong_kind`다.
 - 인용마다 결과가 하나다.
@@ -154,7 +166,7 @@ PR Brief의 판단 요청은 화면에 표시한 사본 세대와 고정 비교(
 
 최신 일반 종료 결과의 `sessionReview.guideFiles`는 현재 대화 전체 또는 고정한 PR 비교에서 집계한 파일 수다. 사본을 사용할 수 없거나 집계가 실패한 경우, 비교가 비어 있고 읽음 이후 변경도 없는 경우에는 가이드 바로가기를 제공하지 않는다. 이 정보는 실행 단위의 `changes`와 구분한다.
 
-대화는 작업의 맥락을 보관하고 Run은 요청별 결과를 보고한다. 작업과 단계의 추적은 [실행 패널과 트레이스](execution-monitor.md)에 둔다. 브리프의 기준표, 검사, 시각 비교와 판단·반영은 대화 전체 또는 고정 PR 비교에 속한다. AI 리뷰 가이드는 선택한 두 tree 사이에 실제로 남은 변경을 설명한다. 모델에는 해당 diff와 적용된 기준만 전달한다. 대화 원문과 회의 원문은 전달하지 않는다. 변경 이유를 추측하거나 검사 통과와 승인 여부를 판정하지 않는다.
+대화는 작업의 맥락을 보관하고 Run은 회차별 결과를 보고한다. 작업과 단계의 추적은 [실행 패널과 트레이스](execution-monitor.md)에 둔다. 브리프의 기준표, 검사, 시각 비교와 판단·반영은 대화 전체 또는 고정 PR 비교에 속한다. AI 리뷰 가이드는 선택한 두 tree 사이에 실제로 남은 변경을 설명한다. 모델에는 해당 diff와 적용된 기준만 전달한다. 대화 원문과 회의 원문은 전달하지 않는다. 변경 이유를 추측하거나 검사 통과와 승인 여부를 판정하지 않는다.
 
 - 머리 아래 첫 본문은 AI 리뷰 가이드다. 생성 전에는 무엇을 설명하는지와 만들기 동작을 보인다. 가이드는 선택적으로 이번 변경, 주요 변경, 검토할 부분, 변경 구조도를 제시하고 권장 검토 순서를 보여 준다. 이전 저장본의 없는 항목은 생략한다. 모델이 쓴 모든 문장은 에이전트 요약 안에 두고 Git이 집계한 수치와 분리한다. 새 가이드에서 가려진 경로 표기 `[path]`를 인용하는 검토 항목과 검토 지점은 제외한다.
 - 기본은 전체 변경이다. 일반 워크트리에서 명시적으로 [읽음을 기록](../api-contract.md)한 뒤 파일이 달라지면 가이드 안에서만 전체 변경과 읽음 기록 이후를 파일 수와 함께 고른다. 전체 변경을 되돌려 전체 비교가 비었더라도 읽음 이후의 변경은 남을 수 있다. 선택한 범위의 가이드, 집계, 미포함 파일 링크만 바뀐다. PR은 고정한 비교만 제공한다. 전환과 조회는 생성하지 않는다.

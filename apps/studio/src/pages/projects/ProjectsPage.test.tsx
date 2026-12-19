@@ -22,7 +22,7 @@ const project = (projectId: string, name: string, change: Partial<ProjectSummary
 
 const fixture = vi.hoisted(() => ({
   hash: '',
-  data: { projects: [] as ProjectSummary[], corrals: [], runs: [] },
+  data: { projects: [] as ProjectSummary[], runs: [] as { projectId: string }[] },
   navigate: vi.fn(),
   invalidate: vi.fn(async () => {}),
   services: {} as Record<string, unknown>,
@@ -40,7 +40,7 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('../../services.tsx', () => ({ useServices: () => fixture.services }));
 vi.mock('../../projects.ts', () => ({
   projectName: (project: { name: string }) => project.name,
-  projectOfRun: () => null,
+  projectOfRun: (run: { projectId: string }) => run.projectId,
   projectsChanged() {},
   useCurrentProject: () => null,
 }));
@@ -67,7 +67,6 @@ beforeEach(() => {
       project('project_b', 'Billing service'),
       project('project_c', 'Old notes', { archivedAt: '2026-11-09T00:00:00.000Z' }),
     ],
-    corrals: [],
     runs: [],
   };
   fixture.services = {
@@ -148,16 +147,16 @@ it('lists the projects first, as a table, with one New project action and no for
   expect(button(container, messages.Projects.new).textContent).toBe(messages.Projects.new);
 });
 
-it('a row’s meta writes only the counts it has, and nothing when both are zero', async () => {
+it('lists the run count of each project, including a project with no runs', async () => {
   fixture.data = {
     ...fixture.data,
-    corrals: [{ projectId: 'default' }, { projectId: 'default' }] as never,
+    runs: [{ projectId: 'default' }, { projectId: 'default' }],
   };
   const container = await show();
   const meta = [...container.querySelectorAll('table tbody tr')].map(
     (row) => row.querySelectorAll('td')[1]?.textContent,
   );
-  expect(meta).toEqual(['2 Crews', '']);
+  expect(meta).toEqual(['2 runs', '0 runs']);
 });
 
 it('New project opens a dialog holding the form, its name focused', async () => {

@@ -314,28 +314,3 @@ it.each([
     expect(fixture.navigate).toHaveBeenCalled();
   },
 );
-
-it('closes both ways once the Crew cannot start again, with one sentence as their reason', async () => {
-  const view = await mount('checkpoint');
-  view.branchMessage.mockRejectedValueOnce(
-    new ApiError(400, 'GRAPH_INVALID', 'private diagnostic'),
-  );
-  const rows = await view.open();
-  await act(async () => view.row(rows, messages.MessageBranch.now.label)?.click());
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-  const sentence = messages.MessageBranch.refused.GRAPH_INVALID;
-  const alert = document.querySelector('[role="alert"]');
-  expect(alert?.textContent).toBe(sentence);
-  expect(document.body.textContent?.split(sentence)).toHaveLength(2);
-  expect(document.body.textContent).not.toContain('private diagnostic');
-  const after = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-  for (const label of [messages.MessageBranch.then.label, messages.MessageBranch.now.label]) {
-    const way = view.row(after, label);
-    expect(way?.getAttribute('aria-disabled'), label).toBe('true');
-    expect(way?.getAttribute('aria-describedby'), label).toBe(alert?.id);
-    await act(async () => way?.click());
-  }
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-  expect(view.branchMessage).toHaveBeenCalledTimes(1);
-  expect(fixture.navigate).not.toHaveBeenCalled();
-});

@@ -3,12 +3,11 @@ import type { SessionIntent } from '@corral/core';
 import { Banner, BannerActions, BannerTitle, Button } from '@corral/react/components';
 import { X } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
-import type { RefObject } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import { useTranslations } from 'use-intl';
 import { rememberDemoOrigin } from '../../../demo/navigation.ts';
 import { NoteChips } from '../../browser/NoteChips.tsx';
 import { isNote, noteImages } from '../../browser/noteChips.ts';
-import type { Blocked, SendChoice } from '../../composerIntent.ts';
 import { type MentionItem, mentionLabel } from '../../composerMenu.ts';
 import { SourceAttachments } from '../../context/SourceAttachments.tsx';
 import type { Intake } from '../../fileDrop.ts';
@@ -16,7 +15,6 @@ import { useSettingsNavigation } from '../../navigation.ts';
 import { RefusalHelp } from '../../RefusalHelp.tsx';
 import { refusalKind } from '../../refusal.ts';
 import { TerminalWriterNotice } from '../../TerminalWriterNotice.tsx';
-import type { RoleModel } from '../../useModels.ts';
 import { requestTextCount, START_ITEMS_MAX, startItemsOver } from './availability.ts';
 import { ComposerAttachments } from './ComposerAttachments.tsx';
 import type { Refusal } from './send.ts';
@@ -70,13 +68,10 @@ function ConnectModels({
 export function ComposerNotices({
   sessionId,
   intent,
-  blocked,
-  onChooseIntent,
-  notReady,
-  autoBlockedModel,
+  blockedModel,
   connectRef,
-  missingTeam,
   refusal,
+  prepareActions,
   onRetry,
   onAdvisor,
   missingChipCount,
@@ -94,14 +89,11 @@ export function ComposerNotices({
 }: {
   sessionId: string;
   intent: SessionIntent;
-  blocked: Blocked;
-  onChooseIntent: (value: SendChoice) => void;
-  notReady: RoleModel[];
   /** The auto model that is not connected; null when it is. */
-  autoBlockedModel: string | null;
+  blockedModel: string | null;
   connectRef?: RefObject<HTMLButtonElement | null>;
-  missingTeam: boolean;
   refusal: Refusal | null;
+  prepareActions?: ReactNode;
   onRetry: () => void;
   /** Opens the advisor control, after a refusal of the advisor's model. */
   onAdvisor?: () => void;
@@ -160,40 +152,33 @@ export function ComposerNotices({
   return (
     <>
       {intent !== 'steer' ? <TerminalWriterNotice sessionId={sessionId} /> : null}
-      {blocked ? (
-        // A fixed target that cannot take its instruction: the person picks another target in
-        // the tool line, or sends this as a next request; it never goes elsewhere by itself.
-        <Banner data-testid="intent-blocked" status="warning" contrast="high">
-          <BannerTitle>{tc(`blocked.${blocked}`)}</BannerTitle>
-          <BannerActions>
-            <Button variant="secondary" onClick={() => onChooseIntent('queue')}>
-              {tc('switchTo.next')}
-            </Button>
-          </BannerActions>
-        </Banner>
-      ) : null}
-      {notReady.length ? (
+      {blockedModel !== null ? (
         <ConnectModels
           testId="models-not-ready"
           connectRef={connectRef}
-          title={tc('models.notReady', {
-            roles: notReady.map((r) => `${r.name} (${r.profileId})`).join(', '),
-          })}
+          title={t('modelNotReady', { model: blockedModel })}
         />
       ) : null}
-      {autoBlockedModel !== null ? (
-        <ConnectModels
-          testId="models-not-ready"
-          connectRef={connectRef}
-          title={t('autoNotReady', { model: autoBlockedModel })}
+      {refusal?.field === 'advisor' ? (
+        <RefusalHelp
+          sessionId={sessionId}
+          message={refusal.message}
+          code={refusal.code}
+          reason="advisor_model"
+          onAdvisor={onAdvisor}
         />
-      ) : null}
-      {missingTeam && intent === 'next' ? (
-        <p role="alert" data-testid="selected-team-missing" className="text-caption text-warning">
-          {t('selectedTeamMissing')}
-        </p>
-      ) : null}
-      {refusal?.recorded ? (
+      ) : refusal?.field ? (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {refusal.field === 'reviewer' || refusal.field === 'model' ? (
+            <ConnectModels testId="connect-required-model" title={refusal.message} />
+          ) : (
+            <p role="alert" className="text-caption text-warning">
+              {refusal.message}
+            </p>
+          )}
+          {prepareActions}
+        </div>
+      ) : refusal?.recorded ? (
         // Said once, on the refused message's meta line; told here to assistive tech alone.
         <p role="alert" data-testid="refusal-said" className="sr-only">
           {tr(refusalKind(refusal))}
@@ -204,6 +189,7 @@ export function ComposerNotices({
           message={refusal.message}
           code={refusal.code}
           owner={refusal.owner}
+          reason={refusal.reason}
           network={refusal.network}
           onRetry={onRetry}
           onAdvisor={onAdvisor}

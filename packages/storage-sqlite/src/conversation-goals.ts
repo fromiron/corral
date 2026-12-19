@@ -1,16 +1,10 @@
-import type { Clock } from '@corral/contracts';
-import { type GoalRecord, type GoalStore, planSessionEntry } from '@corral/core';
-import type { SqliteCorralRepository } from './corral-repository.ts';
+import type { GoalRecord, GoalStore } from '@corral/core';
 import type { Db } from './database.ts';
 
 export class SqliteGoalStore implements GoalStore {
   private readonly db: Db;
-  private readonly sessions: SqliteCorralRepository;
-  private readonly clock: Clock;
-  constructor(db: Db, sessions: SqliteCorralRepository, clock: Clock) {
+  constructor(db: Db) {
     this.db = db;
-    this.sessions = sessions;
-    this.clock = clock;
   }
   get(sessionId: string, goalId?: string): GoalRecord | null {
     const row =
@@ -45,25 +39,5 @@ export class SqliteGoalStore implements GoalStore {
   }
   transaction<T>(work: () => T): T {
     return this.db.transaction(work)();
-  }
-  enqueue(goal: GoalRecord, commandId: string, text: string) {
-    const current = this.sessions.session(goal.sessionId);
-    const result = planSessionEntry(
-      current,
-      goal.sessionId,
-      { text, commandId, intent: 'queue', state: 'queued', start: goal.start },
-      { entryId: commandId, now: this.clock.nowIso() },
-    );
-    if (!result.ok) throw new Error(result.message);
-    const entry = result.session.entries.find((e) => e.commandId === commandId);
-    if (!entry) throw new Error('Goal continuation entry unavailable');
-    entry.goalContinuation = goal.head.goalId;
-    this.sessions.saveSession(result);
-  }
-  dismiss(sessionId: string, commandId: string) {
-    this.sessions.updateSessionEntryNow(sessionId, commandId, {
-      state: 'dismissed',
-      dismissal: { by: 'person', reason: 'removed' },
-    });
   }
 }

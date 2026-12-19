@@ -34,9 +34,13 @@ const SourcePath = z
       path
         .split('/')
         .every(
-          (part) => part !== '' && part !== '.' && part !== '..' && part.toLowerCase() !== '.git',
+          (part) =>
+            part !== '' &&
+            part !== '.' &&
+            part !== '..' &&
+            !['.git', '.corral-state'].includes(part.toLowerCase()),
         ) &&
-      path.split('/')[0]?.toLowerCase() !== '.corral',
+      !/^\.corral(?:\/|$)/i.test(path),
     'source path must be relative and normalized',
   );
 const Tree = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);

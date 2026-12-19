@@ -1,9 +1,5 @@
 import type { DirectiveView, ExecutionView, RunProjection } from '@corral/core';
 
-// What became of a directive, read from its run's record (features/composer-flow.md "보낸 메시지의
-// 메타 줄"). A person's instruction and an advisor's advice travel the same path, so they say the
-// same words; only the person's message can be carried over when its target ended first.
-
 const WAITING_ON_PERSON = new Set(['approval', 'user']);
 
 /** An execution waiting on the person (an approval or a question); an instruction is read after. */

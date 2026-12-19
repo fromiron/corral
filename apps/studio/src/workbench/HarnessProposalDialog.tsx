@@ -99,7 +99,7 @@ export function useHarnessProposal(): {
         .filter((entry) => entry.kind === 'skill')
         .map((entry) => [`${entry.resourceHash}:${entry.entry}`, entry.name]),
     );
-    return targetChoices({
+    const choices = targetChoices({
       context,
       worktree: Boolean(worktree && !worktree.removedAt && !worktree.missing),
       shared,
@@ -108,13 +108,12 @@ export function useHarnessProposal(): {
       ),
       skillLabel: (ref) => names.get(`${ref.resourceHash}:${ref.entry}`) ?? null,
       labels: {
-        role: (role, crew) => t('targets.role', { role, crew }),
         skill: (skill) => t('targets.skill', { skill }),
         worktree: (path) => t('targets.worktree', { path }),
         noWorktree: t('noWorktree'),
-        shared: (target) => t('sharedTarget', { target }),
       },
     });
+    return choices;
   };
   const begin = (load: () => Promise<ProposalContext>) => {
     setOpen(true);
@@ -269,7 +268,7 @@ function ProposalDialog({
       ? target.path
       : target?.kind === 'skill'
         ? target.key.entry
-        : (target?.roleId ?? '');
+        : '';
   return (
     <Dialog
       open
@@ -289,7 +288,7 @@ function ProposalDialog({
                 ? t('experienceSource', { session: context.sessionId, run: context.source.runId })
                 : t('source', {
                     number: context.runNumber ?? context.source.runId,
-                    role: context.roleName,
+                    role: context.agentName,
                   })}
             </span>
             {context.verbatim ? (
@@ -443,7 +442,7 @@ function AppliedLine({ proposal, name }: { proposal: HarnessProposal; name: stri
     <p role="status" className="text-body">
       {target.kind === 'skill'
         ? t('applied.skill', { skill: name })
-        : t('applied.crew', { revision: String(proposal.resultRevision ?? ''), crew: name })}
+        : t('applied.worktree', { path: target.path })}
     </p>
   );
 }

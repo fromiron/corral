@@ -2,7 +2,6 @@ import {
   type BundleLineage,
   type ErrorCode,
   ModelAttempt,
-  RecipeStopReason,
   type RunEvidence,
   type RunResultBundle,
   type SessionResultReview,
@@ -250,18 +249,19 @@ export class ResultBundles {
       )
       .all(runId)
       .map(({ record }) => ModelAttempt.parse(JSON.parse(record)));
-    const candidates = new Set(
-      (projection.output?.artifactVersionIds ?? []).map(
-        (id) => projection.reviews[id]?.targetVersionId ?? id,
-      ),
-    );
+    const candidates = new Set(projection.output?.artifactVersionIds ?? []);
     const candidateVersionId = candidates.size === 1 ? ([...candidates][0] ?? null) : null;
+    const work = this.store.getWorkRequest(snapshot.requestId);
+    const earlier = new Set(work?.runIds.slice(0, projection.round - 1));
+    const earlierReviews = work?.reviews?.filter(
+      (r) => r.status === 'submitted' && earlier.has(r.target.runId),
+    ).length;
     const criteria = reviewInputs(
       projection,
-      snapshot.definition,
+      snapshot.input,
       snapshot.criteriaVersionId,
       (id) => this.store.getArtifactText(runId, id),
-      new Set(candidateVersionId ? [candidateVersionId] : []),
+      work,
     );
     const matrix = criteriaMatrix(
       criteria.lines,
@@ -357,10 +357,6 @@ export class ResultBundles {
       WHERE session_id=? AND json_extract(summary_json,'$.runId')=? ORDER BY created_at, rowid
     `)
       .all(sessionId, runId);
-    const recipe =
-      projection.status === 'failed' && projection.statusReason?.startsWith('review_recipe:')
-        ? RecipeStopReason.safeParse(projection.statusReason.slice('review_recipe:'.length))
-        : null;
     const evidence = this.evidence(runId);
     const ownerUnconfirmed = row?.owner_unconfirmed === 1;
     const claimed = checkClaims({
@@ -371,26 +367,6 @@ export class ResultBundles {
       endTree: changes.kind === 'snapshot' ? changes.to : (interval?.to ?? null),
       changes,
       ownerUnconfirmed,
-    });
-    const advice = Object.values(projection.advice ?? {}).map((a) => {
-      const event = this.store.readEvents(runId, a.acceptedSeq - 1, 1)[0];
-      const read = this.db
-        .prepare<[string, string], { opened_at: string }>(
-          'SELECT opened_at FROM execution_views WHERE run_id=? AND execution_id=?',
-        )
-        .get(runId, a.targetExecutionId);
-      const directive = a.directiveId ? projection.directives[a.directiveId] : null;
-      return {
-        adviceId: a.adviceId,
-        targetExecutionId: a.targetExecutionId,
-        severity: a.severity,
-        delivery: a.delivery,
-        directiveStatus: directive?.status ?? null,
-        note: a.note ?? directive?.text ?? null,
-        personRead: Boolean(
-          read && event && Date.parse(read.opened_at) >= Date.parse(event.recordedAt),
-        ),
-      };
     });
     return {
       sessionId,
@@ -422,11 +398,16 @@ export class ResultBundles {
       changes,
       checks,
       criteria: {
-        source: meetingCriteriaSource(this.db, sessionId, projection.meetingHandoff, matrix.rows),
+        source: meetingCriteriaSource(this.db, projection.meetingHandoff, matrix.rows),
         versionId: criteria.version ?? null,
         candidateVersionId,
         rows: matrix.rows,
         latestVerdict: matrix.latestVerdict,
+        ...(earlierReviews ? { earlierReviews } : {}),
+        ...(criteria.review ? { review: criteria.review } : {}),
+        ...(work?.currentRunId === runId && work.phase === 'reviewing'
+          ? { reviewPending: true as const }
+          : {}),
       },
       captures,
       restorePoint: before
@@ -442,9 +423,7 @@ export class ResultBundles {
       ),
       integrations,
       proposals,
-      recipeStopReason: recipe?.success ? recipe.data : null,
       sessionReview: await this.sessionReview(sessionId, runId, source),
-      advice,
       observation: evidence.levels,
       retention: evidence.retention,
       checkQueue,

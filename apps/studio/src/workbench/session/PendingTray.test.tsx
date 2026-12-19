@@ -116,13 +116,13 @@ const SESSION = 'session_chat';
 
 const execution = (executionId: string): ExecutionView => ({
   executionId,
-  nodeId: 'writer',
+  purpose: 'main',
+  name: 'Assistant',
   taskId: `task_${executionId}`,
   attemptNo: 1,
   parentExecutionId: null,
   previousExecutionId: null,
   depth: 0,
-  iterationId: null,
   modelProfile: 'model-a',
   configRevision: 0,
   criteriaVersionId: null,
@@ -244,7 +244,8 @@ const summary = (
   runId,
   status,
   sessionId,
-  corralId: 'team',
+  requestId: runId,
+  round: 1,
   projectId: 'project',
   startedAt: '2026-11-09T00:00:00.000Z',
 });
@@ -298,13 +299,7 @@ async function show(
             items={runIds.map((runId) => ({
               id: `entry_${runId}`,
               content: (
-                <RunMessage
-                  runId={runId}
-                  sessionId={SESSION}
-                  live
-                  onOpenArtifact={vi.fn()}
-                  runLine={<button type="button">{runId}</button>}
-                />
+                <RunMessage runId={runId} sessionId={SESSION} live onOpenArtifact={vi.fn()} />
               ),
             }))}
             tray={
@@ -378,7 +373,7 @@ function visibleText(element: Element | null) {
 }
 
 /** A run limit: the pause that only asks whether the run goes on. */
-const roundLimit = { kind: 'loop_iterations', used: 3, max: 3 } as const;
+const questionLimit = { kind: 'questions', used: 3, max: 3 } as const;
 
 const approve = messages.Approvals.approveAs.user_action;
 const reject = messages.Approvals.rejectAs.user_action;
@@ -725,7 +720,7 @@ it('leaves focus the person moved elsewhere where it is', async () => {
 it('leaves focus moved elsewhere after a continue decision, while more waits and once all is done', async () => {
   const store = waitingRun('run_a', {
     approvals: [
-      decision('approval_limit', { limit: roundLimit }),
+      decision('approval_limit', { limit: questionLimit }),
       decision('approval_more', { limit: { kind: 'spawns', used: 4, max: 4 } }),
     ],
   });
@@ -816,7 +811,7 @@ it('lists several runs in the conversation’s order, each run’s questions bef
 
 it('asks continue or stop in the kit’s decision stack, confirming only from the receipt', async () => {
   const store = waitingRun('run_a', {
-    approvals: [decision('approval_limit', { limit: roundLimit })],
+    approvals: [decision('approval_limit', { limit: questionLimit })],
   });
   const sent = decisions(store);
   const { container } = await show(['run_a']);
@@ -825,7 +820,7 @@ it('asks continue or stop in the kit’s decision stack, confirming only from th
   expect(
     stack?.querySelector(`[aria-label="${messages.Approvals.continueRegion}"]`),
   ).not.toBeNull();
-  expect(stack?.textContent).toContain('Round limit reached (3 of 3)');
+  expect(stack?.textContent).toContain('Question limit reached (3 of 3)');
   // Not drawn a second time as an approval card.
   expect(tray?.querySelector('[data-approval]')).toBeNull();
   const go = () => buttons(stack, messages.Approvals.limit.approve)[0];
@@ -855,7 +850,7 @@ it('asks continue or stop in the kit’s decision stack, confirming only from th
 
 it('gives the focus back to a continue answer refused or not confirmed, unless it was moved', async () => {
   const store = waitingRun('run_a', {
-    approvals: [decision('approval_limit', { limit: roundLimit })],
+    approvals: [decision('approval_limit', { limit: questionLimit })],
   });
   const settles: { resolve(value: Receipt): void; reject(error: Error): void }[] = [];
   store.setState({
@@ -906,7 +901,7 @@ it('gives the focus back to a continue answer refused or not confirmed, unless i
 
 it('gives the focus back to the answer pressed, and a refused answer hands nothing on later', async () => {
   const store = waitingRun('run_a', {
-    approvals: [decision('approval_limit', { limit: roundLimit })],
+    approvals: [decision('approval_limit', { limit: questionLimit })],
   });
   const sent = decisions(store);
   const { container } = await show(['run_a']);
@@ -935,7 +930,7 @@ it('gives the focus back to the answer pressed, and a refused answer hands nothi
 
 it('shows the receipt’s confirmation while the request is still open', async () => {
   const store = waitingRun('run_a', {
-    approvals: [decision('approval_limit', { limit: roundLimit })],
+    approvals: [decision('approval_limit', { limit: questionLimit })],
   });
   store.setState({
     resolveApproval: vi.fn(async () => ({ commandId: 'command' }) as unknown as Receipt),
@@ -945,7 +940,7 @@ it('shows the receipt’s confirmation while the request is still open', async (
   await act(async () => buttons(stack, messages.Approvals.limit.approve)[0]?.click());
   await settleFrames();
   expect(stack?.querySelector('[role="status"]')?.textContent).toContain(
-    'Round limit reached (3 of 3)',
+    'Question limit reached (3 of 3)',
   );
 });
 
@@ -1241,18 +1236,6 @@ function recordAnswer(
   });
 }
 
-/** A run whose definition has the given agent roles (`id:Label`, `id:Label:callable`). */
-function withRoles(store: RunSessionStore, ...roles: string[]) {
-  store.setState({
-    definition: {
-      nodes: roles.map((role) => {
-        const [id, label, invocation = 'scheduled'] = role.split(':');
-        return { id, label, type: 'agent', invocation };
-      }),
-    } as unknown as ReturnType<RunSessionStore['getState']>['definition'],
-  });
-}
-
 it('draws a question in the same card as an approval: head, body, answers at the end', async () => {
   waitingRun('run_a', {
     approvals: [decision('approval_1')],
@@ -1398,11 +1381,10 @@ it('never cuts a character outside the basic plane in half', async () => {
 
 it('names nobody on the cards of a lone run with one role', async () => {
   const lone = waitingRun('run_a', {
-    approvals: [decision('approval_a', { nodeId: 'writer' })],
+    approvals: [decision('approval_a')],
     questions: ['Which layout should I keep?'],
   });
   // A conversation: its assistant, and a helper it may call that has not run.
-  withRoles(lone, 'writer:Assistant', 'helper:Helper:callable');
   const { container } = await show(['run_a']);
   // The run's row already says whose it is.
   expect(trayOf(container)?.querySelector('[data-approval]')).not.toBeNull();
@@ -1415,7 +1397,12 @@ it('names nobody on the cards of a lone run with one role', async () => {
         ...projection,
         executions: {
           ...projection.executions,
-          exec_helper: { ...execution('exec_helper'), nodeId: 'helper', status: 'succeeded' },
+          exec_helper: {
+            ...execution('exec_helper'),
+            name: 'Helper',
+            purpose: 'inspect',
+            status: 'succeeded',
+          },
         },
       },
     }),
@@ -1425,25 +1412,10 @@ it('names nobody on the cards of a lone run with one role', async () => {
   ).toBe('Assistant');
 });
 
-it('names the role on each card of a run with several roles', async () => {
-  const team = waitingRun('run_a', {
-    approvals: [decision('approval_a', { nodeId: 'reviewer', kind: 'breakpoint' })],
-    questions: ['Which layout should I keep?'],
-  });
-  withRoles(team, 'writer:Writer', 'reviewer:Reviewer');
-  const { container } = await show(['run_a']);
-  const owners = [...(trayOf(container)?.querySelectorAll('[data-request-owner]') ?? [])];
-  // The question's role from its execution, the approval's from its node; in the same place.
-  expect(owners.map((owner) => owner.textContent)).toEqual(['Writer', 'Reviewer']);
-  for (const owner of owners)
-    expect(owner.closest('[data-request-head]')?.contains(owner)).toBe(true);
-});
-
 it('names the run, and its role, on each card while several runs wait', async () => {
   const a = waitingRun('run_a', { questions: ['Which layout should I keep?'] });
-  withRoles(a, 'writer:Assistant');
   const b = waitingRun('run_b', {
-    approvals: [decision('approval_b'), decision('approval_limit', { limit: roundLimit })],
+    approvals: [decision('approval_b'), decision('approval_limit', { limit: questionLimit })],
   });
   const { container } = await show(['run_a', 'run_b']);
   const tray = trayOf(container);
@@ -1468,9 +1440,8 @@ it('names the run, and its role, on each card while several runs wait', async ()
 
 it('adds the first line of the request that started each run while several runs wait', async () => {
   const a = waitingRun('run_a', { questions: ['Which layout should I keep?'] });
-  withRoles(a, 'writer:Assistant');
   const b = waitingRun('run_b', {
-    approvals: [decision('approval_b'), decision('approval_limit', { limit: roundLimit })],
+    approvals: [decision('approval_b'), decision('approval_limit', { limit: questionLimit })],
   });
   const { container } = await show(['run_a', 'run_b'], {
     entries: [
@@ -1564,8 +1535,8 @@ it('names each run’s area by its run while several wait, and each card by its 
 });
 
 it('names each run’s continue-or-stop stack by its run when several stand at their limits', async () => {
-  waitingRun('run_a', { approvals: [decision('limit_a', { limit: roundLimit })] });
-  waitingRun('run_b', { approvals: [decision('limit_b', { limit: roundLimit })] });
+  waitingRun('run_a', { approvals: [decision('limit_a', { limit: questionLimit })] });
+  waitingRun('run_b', { approvals: [decision('limit_b', { limit: questionLimit })] });
   const { container } = await show(['run_a', 'run_b']);
   const named = [
     ...(trayOf(container)?.querySelectorAll('section[aria-label], [role="region"][aria-label]') ??
@@ -1888,7 +1859,8 @@ function runWithCancelledTask(runId: string) {
   };
   projection.executions.d1 = {
     ...execution('d1'),
-    nodeId: 'Helper',
+    name: 'Helper',
+    purpose: 'inspect',
     parentExecutionId: 'lead',
     depth: 1,
     status: 'cancelled',
@@ -1896,8 +1868,8 @@ function runWithCancelledTask(runId: string) {
   projection.executionOrder = ['lead', 'd1'];
   projection.tasks.task_d1 = {
     taskId: 'task_d1',
-    nodeId: 'Helper',
-    roleId: 'Helper',
+    name: 'Helper',
+    purpose: 'inspect',
     contract: 'notes',
     status: 'cancelled',
     activeExecutionId: null,

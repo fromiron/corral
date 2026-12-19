@@ -1,6 +1,5 @@
 import { type RunEvent, TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import type { ModelCallView, RunProjection } from '@corral/core';
-import { type DeliveredAdvice, deliveredAdvice } from './advisor.ts';
 import type { StreamText } from './session.ts';
 import { buildTranscript, type TranscriptEntry } from './transcript.ts';
 
@@ -50,9 +49,7 @@ export type ProcessRow =
       label: string;
       status: string;
       tools: ToolEntry[];
-    })
-  /** An advisor's advice to the role whose work it stands in, where it was accepted. */
-  | (ProcessState & DeliveredAdvice & { kind: 'advice'; id: string });
+    });
 
 export interface TurnProcess {
   rows: ProcessRow[];
@@ -66,7 +63,7 @@ export interface TurnProcess {
 }
 
 const PUBLISHING = new Set(['write_artifact', 'submit_result']);
-const TARGETS = ['path', 'command', 'pattern', 'url', 'artifactVersionId', 'targetNodeId'];
+const TARGETS = ['path', 'command', 'pattern', 'url', 'artifactVersionId', 'targetExecutionId'];
 /** What a call works on, as its row in the work log names it: the path, command, pattern or URL. */
 export function toolTarget(args: Record<string, unknown>): string | null {
   return targetOf(args);
@@ -110,7 +107,7 @@ export function buildTurnProcess(
   events: readonly RunEvent[],
   projection: RunProjection | null,
   _streams: Record<string, StreamText>,
-  label: (nodeId: string) => string,
+  label: (purpose: string, recorded?: string) => string,
 ): TurnProcess {
   const running = !projection || !TERMINAL_RUN_STATUSES.has(projection.status);
   const rows: ProcessRow[] = [];
@@ -119,7 +116,7 @@ export function buildTurnProcess(
     const requested = new Map<string, RunEvent>();
     const toolOwners = new Map<string, string>();
     const executionEvents = new Map<string, RunEvent[]>();
-    // Partition once: a large team should not rescan every other execution's event log.
+    // Partition once: avoid rescanning every other execution's event log.
     for (const event of events) {
       let owner: string | undefined;
       if (event.type === 'model.request_prepared') owner = event.payload.executionId;
@@ -163,25 +160,8 @@ export function buildTurnProcess(
         const artifact = projection.artifacts[id];
         return artifact ? [{ id, label: artifact.name }] : [];
       });
-    // An advice's line stands where it was accepted in its target's work (features/advisor.md).
-    const advice = (executionId: string) =>
-      deliveredAdvice(projection, executionId).map(
-        (item): ProcessRow => ({
-          ...item,
-          kind: 'advice',
-          id: item.adviceId,
-          active: false,
-          sources: [],
-        }),
-      );
-    const leadAdvice = advice(lead);
-    const adviceBefore = (seq: number) => {
-      while (leadAdvice[0] && (leadAdvice[0] as DeliveredAdvice).seq < seq)
-        rows.push(leadAdvice.shift() as ProcessRow);
-    };
     const entries = buildTranscript(executionEvents.get(lead) ?? [], projection, {}, lead);
     for (const entry of entries) {
-      adviceBefore(entry.seq);
       if (entry.kind === 'request') {
         const call = projection.modelCalls[entry.modelCallId];
         const phase = modelPhase(projection, lead, entry.modelCallId, dispatched);
@@ -229,15 +209,13 @@ export function buildTurnProcess(
         });
       }
     }
-    rows.push(...leadAdvice);
     for (const id of projection.executionOrder.slice(1)) {
       const execution = projection.executions[id];
-      // An advisor is not one of the run's roles: it watches them (features/advisor.md).
-      if (!execution || execution.advisor) continue;
+      if (!execution || execution.purpose === 'advisor') continue;
       rows.push({
         kind: 'agent',
         id,
-        label: label(execution.nodeId),
+        label: label(execution.purpose, execution.name),
         status: execution.status,
         active: activeExecution(projection, id),
         tools: buildTranscript(executionEvents.get(id) ?? [], projection, {}, id).filter(
@@ -245,13 +223,10 @@ export function buildTurnProcess(
         ),
         sources: sources(authored.get(id) ?? []),
       });
-      rows.push(...advice(id));
     }
   }
   return {
     rows,
-    // Preserve the existing task-step statistic: tools and other executions, not model requests
-    // (nor advice, which is no step of the work).
     steps: rows.filter((row) => row.kind === 'tool' || row.kind === 'agent').length,
     startedAt: projection?.startedAt ?? events[0]?.recordedAt ?? null,
     endedAt: running ? null : (projection?.endedAt ?? events.at(-1)?.recordedAt ?? null),
@@ -270,7 +245,9 @@ export function turnSummary(
   ).length;
   const running = !TERMINAL_RUN_STATUSES.has(projection.status);
   // An advisor is neither one of the roles nor work going on.
-  const roles = projection.executionOrder.filter((id) => !projection.executions[id]?.advisor);
+  const roles = projection.executionOrder.filter(
+    (id) => projection.executions[id]?.purpose !== 'advisor',
+  );
   return {
     steps: tools + Math.max(0, roles.length - 1),
     startedAt: projection.startedAt,

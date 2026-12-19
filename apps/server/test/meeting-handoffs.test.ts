@@ -2,16 +2,10 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  CorralDefinition,
-  canonicalJson,
-  type MeetingHandoffRequest,
-  type Receipt,
-} from '@corral/contracts';
+import { canonicalJson, type MeetingHandoffRequest, type Receipt } from '@corral/contracts';
 import { openDatabase, SqliteCorralRepository } from '@corral/storage-sqlite';
 import { FakeClock } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
-import researchTeam from '../../../examples/research-team.corral.json' with { type: 'json' };
 import { type MeetingHandoffDeps, MeetingHandoffService } from '../src/meeting-handoffs.ts';
 
 const databases: ReturnType<typeof openDatabase>[] = [];
@@ -63,7 +57,7 @@ async function setup(path = ':memory:') {
   const db = openDatabase(path);
   databases.push(db);
   const clock = new FakeClock();
-  const repository = new SqliteCorralRepository(db, { clock, newCorralId: () => 'team_1' });
+  const repository = new SqliteCorralRepository(db, { clock });
   const source = await repository.createSession({
     projectId: 'default',
     title: 'Meeting',
@@ -82,21 +76,27 @@ async function setup(path = ':memory:') {
     return result;
   });
   const activeRun = vi.fn(() => false);
-  const cancelStart = vi.fn(async () => {});
+  let cancelled = false;
+  const cancelStart = vi.fn(async () => {
+    if (starts.size > 0) cancelled = true;
+  });
   const discuss = vi.fn(async () => ({
     ok: true as const,
     outcome: 'started' as const,
     roundId: 'round_1',
   }));
-  const deps = {
+  const deps: MeetingHandoffDeps = {
     clock,
     start,
     previous: (id: string) => starts.get(id) ?? null,
     activeRun,
     cancelStart,
     discuss,
-    runResult: () => ({
-      status: 'succeeded' as const,
+    runResult: (runId) => ({
+      runId,
+      phase: cancelled ? 'cancelled' : cancelStart.mock.calls.length ? 'working' : 'completed',
+      status: cancelled ? 'cancelled' : cancelStart.mock.calls.length ? 'running' : 'succeeded',
+      conditions: { options: { choice: { modelProfile: 'model-a' }, mode: 'mock' }, round: 1 },
       artifactVersionId: 'version_1',
       text: 'The report.',
     }),
@@ -107,7 +107,7 @@ async function setup(path = ':memory:') {
     decisionVersionId: decision.versionId,
     target: { kind: 'existing', sessionId: target.session.sessionId },
     action: 'start',
-    execution: { kind: 'auto', choice: { modelProfile: 'model-a' } },
+    execution: { choice: { modelProfile: 'model-a' } },
     mode: 'mock',
     targetHasDraft: false,
   };
@@ -145,7 +145,7 @@ it('hands off only the adopted brief and preserves session execution defaults', 
   expect(receipt.criteria).toEqual(['Reviewable output']);
   expect(receipt.sourceTitle).toBe(f.source.title);
   const target = await f.repository.getSession(f.target.sessionId);
-  expect(target).toMatchObject({ corralId: null, auto: null });
+  expect(target).toMatchObject({ choice: null });
   expect(target?.entries).toHaveLength(1);
   expect(target?.entries[0]).toMatchObject({
     state: 'started',
@@ -276,9 +276,12 @@ it('cancellation wins a start race and later resends never restart it', async ()
   const f = await setup();
   let finish!: (value: { runId: string; receipt: Receipt }) => void;
   f.start.mockImplementationOnce(
-    () =>
+    (input) =>
       new Promise((resolve) => {
-        finish = resolve;
+        finish = (result) => {
+          f.starts.set(input.commandId, result);
+          resolve(result);
+        };
       }),
   );
   const sending = f.service.send(f.source.sessionId, f.request);
@@ -291,6 +294,33 @@ it('cancellation wins a start race and later resends never restart it', async ()
   expect(await f.service.send(f.source.sessionId, f.request)).toMatchObject({ state: 'cancelled' });
   expect(f.cancelStart).toHaveBeenCalledTimes(2);
   expect(f.start).toHaveBeenCalledTimes(1);
+});
+
+it('keeps a multiround cancellation pending until the runtime confirms cleanup', async () => {
+  const f = await setup();
+  await f.service.send(f.source.sessionId, f.request);
+  let stopped = false;
+  f.deps.runResult = () => ({
+    runId: 'run_2',
+    conditions: { options: { choice: { modelProfile: 'model-a' }, mode: 'mock' }, round: 2 },
+    phase: stopped ? 'cancelled' : 'stopping',
+    status: stopped ? 'cancelled' : 'cancelling',
+    artifactVersionId: null,
+    text: null,
+  });
+  const cancel = await f.service.cancel(f.source.sessionId, f.request.commandId);
+  expect(cancel).toMatchObject({
+    state: 'uncertain',
+    runId: 'run_1',
+    result: { phase: 'stopping' },
+  });
+  expect((await f.repository.getSession(f.target.sessionId))?.entries[0]?.state).toBe('started');
+  stopped = true;
+  expect(f.service.receipt(f.source.sessionId, f.request.commandId)).toMatchObject({
+    state: 'cancelled',
+    result: { phase: 'cancelled', runId: 'run_2' },
+  });
+  expect((await f.repository.getSession(f.target.sessionId))?.entries[0]?.state).toBe('dismissed');
 });
 
 it('reads never start a round and explicit rediscussion pins the terminal result', async () => {
@@ -314,44 +344,75 @@ it('reads never start a round and explicit rediscussion pins the terminal result
   expect(receipt.result?.artifactVersionId).toBe('version_1');
 });
 
-it('replays an older auto handoff and starts its saved draft with provider default', async () => {
+it('discusses the last revision while preserving the handoff start identity', async () => {
   const f = await setup();
-  const sourceSessionId = f.source.sessionId;
-  const request = {
-    ...f.request,
-    action: 'draft' as const,
-    execution: {
-      kind: 'auto' as const,
-      choice: { modelProfile: 'model-a', reasoning: { mode: 'provider_default' as const } },
+  await f.service.send(f.source.sessionId, f.request);
+  f.deps.runResult = () => ({
+    runId: 'run_2',
+    phase: 'needs_revision',
+    status: 'succeeded',
+    artifactVersionId: 'version_2',
+    text: 'Latest report.',
+    conditions: {
+      options: { choice: { modelProfile: 'model-a' }, mode: 'mock' },
+      round: 2,
+      reason: 'repeated_failure',
+      checks: [
+        { runId: 'run_1', commandId: 'build', verdict: 'fail' },
+        { runId: 'run_2', commandId: 'build', verdict: 'pass' },
+      ],
+      judgements: [
+        { runId: 'run_2', verdict: 'unmet', modelCallId: 'judge', inputTokens: 1, outputTokens: 1 },
+      ],
+      reviews: [
+        {
+          attemptId: 'attempt',
+          modelProfile: 'model-a',
+          criteriaVersionId: 'v2',
+          target: { runId: 'run_2', artifactVersionId: 'version_2' },
+          status: 'submitted',
+          submission: {
+            attemptId: 'attempt',
+            criteriaVersionId: 'v2',
+            artifactVersionId: 'version_2',
+            verdict: 'pass',
+            summary: 'OK',
+            evidenceRefs: ['version_2'],
+            findings: [],
+          },
+        },
+      ],
+      approval: { attemptId: 'user' },
     },
-  };
-  const old = { kind: 'auto', choice: { modelProfile: 'model-a', reasoning: { mode: 'route' } } };
-  const draft = await f.service.send(sourceSessionId, request);
-  const hash = createHash('sha256')
-    .update(canonicalJson({ sourceSessionId, request: { ...request, execution: old } }))
-    .digest('hex');
-  const row = f.db
-    .prepare('SELECT payload_json FROM meeting_handoffs WHERE command_id=?')
-    .get(request.commandId) as { payload_json: string };
-  const stored = JSON.parse(row.payload_json);
-  stored.hash = hash;
-  stored.start.execution = old;
-  stored.receipt.execution = old;
-  f.db
-    .prepare('UPDATE meeting_handoffs SET request_hash=?, payload_json=? WHERE command_id=?')
-    .run(hash, JSON.stringify(stored), request.commandId);
-  expect(await f.service.send(sourceSessionId, request)).toMatchObject({
-    entryId: draft.entryId,
-    execution: request.execution,
   });
-  await expect(
-    f.service.send(sourceSessionId, { ...request, targetHasDraft: true }),
-  ).rejects.toThrow(/different content/);
-  await f.service.startDraft(sourceSessionId, request.commandId, {
-    commandId: 'launch_legacy',
-    targetHasDraft: false,
+  const receipt = f.service.receipt(f.source.sessionId, f.request.commandId);
+  expect(receipt).toMatchObject({
+    runId: 'run_1',
+    result: { runId: 'run_2', phase: 'needs_revision', artifactVersionId: 'version_2' },
   });
-  expect(f.start.mock.calls.map(([input]) => input.execution)).toEqual([request.execution]);
+  await f.service.rediscuss(f.source.sessionId, f.request.commandId, {
+    commandId: 'new_round',
+    mode: 'mock',
+  });
+  const prompt = JSON.stringify(f.discuss.mock.calls[0]);
+  for (const fact of [
+    'Rounds: 2',
+    'build: pass',
+    'Independent review: pass',
+    'Goal: unmet',
+    'Adoption: not decided',
+    'repeated_failure',
+  ])
+    expect(prompt).toContain(fact);
+  expect(prompt).not.toContain('build: fail');
+  expect(f.discuss).toHaveBeenCalledWith(
+    f.source.sessionId,
+    expect.objectContaining({
+      text: expect.stringMatching(
+        /Run: run_2[\s\S]*needs_revision[\s\S]*version_2[\s\S]*Latest report/,
+      ),
+    }),
+  );
 });
 
 it('explicitly launches a draft once using its pinned request and original entry', async () => {
@@ -374,10 +435,9 @@ it('explicitly launches a draft once using its pinned request and original entry
   expect(f.start).toHaveBeenCalledTimes(1);
 });
 
-it('carries the Outrider chosen for an auto handoff to its start, also from a draft, and takes none for a saved team', async () => {
+it('pins the chosen advisor when handing off a meeting draft', async () => {
   const f = await setup();
   const execution = {
-    kind: 'auto' as const,
     choice: { modelProfile: 'model-a' },
     advisor: { modelProfile: 'model-b' },
   };
@@ -400,17 +460,6 @@ it('carries the Outrider chosen for an auto handoff to its start, also from a dr
       execution: { ...execution, advisor: { modelProfile: 'model-a' } },
     }),
   ).rejects.toMatchObject({ status: 409 });
-  await expect(
-    f.service.send(f.source.sessionId, {
-      ...f.request,
-      commandId: 'handoff_team',
-      execution: {
-        kind: 'corral',
-        corralId: 'team_1',
-        advisor: { modelProfile: 'model-b' },
-      } as never,
-    }),
-  ).rejects.toThrow('Invalid handoff fields.');
 });
 
 it('explicit draft launch still preserves active work and unsent inputs', async () => {
@@ -432,36 +481,29 @@ it('explicit draft launch still preserves active work and unsent inputs', async 
   expect(f.start).not.toHaveBeenCalled();
 });
 
-it('pins a chosen Corral revision across later edits and draft launch', async () => {
+it('freezes the chosen model and explicit permissions before a draft starts', async () => {
   const f = await setup();
-  const saved = await f.repository.save({
-    definition: CorralDefinition.parse(researchTeam),
-    expectedDefinitionRevision: null,
-  });
-  if (!saved.ok) throw new Error('fixture');
+  const execution = { choice: { modelProfile: 'model-a' } };
   const draft = await f.service.send(f.source.sessionId, {
     ...f.request,
     action: 'draft',
-    execution: { kind: 'corral', corralId: saved.record.corralId },
+    execution,
     permissionMode: 'accept_checks',
   });
-  await f.repository.save({
-    definition: { ...saved.record.definition, name: 'Edited team' },
-    expectedDefinitionRevision: 1,
-  });
+  execution.choice.modelProfile = 'model-b';
   await f.service.startDraft(f.source.sessionId, f.request.commandId, {
     commandId: 'launch_1',
     targetHasDraft: false,
   });
   expect(f.start).toHaveBeenCalledWith(
     expect.objectContaining({
-      definitionRevision: 1,
-      definition: saved.record.definition,
+      execution: {
+        choice: { modelProfile: 'model-a' },
+      },
       permissionMode: 'accept_checks',
     }),
   );
-  expect(draft.definitionRevision).toBe(1);
-  expect((await f.repository.getSession(f.target.sessionId))?.corralId).toBeNull();
+  expect(draft.execution.choice).toEqual({ modelProfile: 'model-a' });
 });
 
 it('an active run appearing during preparation falls back to a draft', async () => {
@@ -516,7 +558,6 @@ it('reopens a persisted draft receipt and starts the original target and entry',
   databases.push(reopened);
   const repository = new SqliteCorralRepository(reopened, {
     clock: f.deps.clock,
-    newCorralId: () => 'unused',
   });
   const service = new MeetingHandoffService(reopened, repository, f.deps);
   expect(service.receipt(f.source.sessionId, f.request.commandId)).toEqual(draft);
@@ -531,36 +572,6 @@ it('reopens a persisted draft receipt and starts the original target and entry',
     entryId: draft.entryId,
   });
   expect((await repository.getSession(draft.targetSessionId))?.entries).toHaveLength(1);
-});
-
-it('reopens and updates a persisted legacy meeting and replays its original adoption', async () => {
-  const directory = mkdtempSync(join(tmpdir(), 'meeting-legacy-'));
-  directories.push(directory);
-  const path = join(directory, 'workspace.sqlite');
-  const f = await setup(path);
-  f.db.close();
-  const db = openDatabase(path);
-  databases.push(db);
-  const clock = new FakeClock();
-  const repository = new SqliteCorralRepository(db, { clock, newCorralId: () => 'team' });
-  const session = await repository.getSession(f.source.sessionId);
-  expect(session?.meeting?.decisions?.[0]?.content.scope).toEqual(['Report']);
-  expect(
-    await repository.updateSession(f.source.sessionId, {
-      expectedRevision: session!.revision,
-      meeting: session!.meeting!,
-    }),
-  ).toMatchObject({ ok: true });
-  const { MeetingDecisionsService } = await import('@corral/core');
-  const decisions = new MeetingDecisionsService({
-    repository,
-    clock,
-    newDecisionId: () => 'unused',
-  });
-  const { minutesId, candidateId, commandId, content } = decision;
-  expect(
-    await decisions.adopt(f.source.sessionId, { minutesId, candidateId, commandId, content }),
-  ).toMatchObject({ ok: true, decision });
 });
 
 it('compiles explicitly edited criteria and carries only selected links into the run', async () => {
@@ -586,7 +597,7 @@ it('compiles explicitly edited criteria and carries only selected links into the
   await expect(f.service.send(f.source.sessionId, f.request)).rejects.toMatchObject({
     conflict: { code: 'CRITERIA_LIMIT_EXCEEDED', total: 7 },
   });
-  const options = { pattern: 'single' as const, finalApproval: false };
+  const options = {};
   await expect(
     f.service.send(f.source.sessionId, { ...f.request, planOptions: options }),
   ).rejects.toMatchObject({ conflict: { code: 'CRITERIA_LIMIT_EXCEEDED', total: 7 } });
@@ -597,8 +608,8 @@ it('compiles explicitly edited criteria and carries only selected links into the
       ...options,
       selectedCriterionIds: ['item_4'],
       editedCriteria: [{ itemId: 'item_4', text: 'Edited' }],
-      slotModels: { worker: 'custom' },
     },
+    execution: { choice: { modelProfile: 'custom' } },
   });
   expect(result).toMatchObject({
     criteria: ['Edited'],
@@ -611,6 +622,6 @@ it('compiles explicitly edited criteria and carries only selected links into the
       criteriaItemMap: result.criteriaItemMap,
       leftOutCriteria: result.leftOutCriteria,
     },
-    definition: { roles: [{ id: 'worker', modelProfile: 'custom' }] },
+    execution: { choice: { modelProfile: 'custom' } },
   });
 });

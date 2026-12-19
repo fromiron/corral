@@ -29,15 +29,14 @@ import type { EndpointSpec } from './endpoint.ts';
 import { modelDispatch } from './model-dispatch.ts';
 import {
   ContextMeter,
-  measureContext,
   pruneToolResults,
   selectCompactableRange,
   summarizeRegion,
 } from './ported/dsh/context.ts';
 import { presentQuestionIds } from './present-questions.ts';
 import {
+  CORE_PROTOCOL_VERSION,
   HostFrame,
-  LEGACY_PROTOCOL_VERSION as PROTOCOL_VERSION,
   type StartFrame,
   unavailableMcpProposal,
 } from './protocol.ts';
@@ -68,13 +67,11 @@ import {
 } from './tool-result-content.ts';
 import { normalizeUsage } from './usage.ts';
 import {
-  adviseArguments,
   directiveText,
   isClaimReportReply,
   parametersOf,
   parentQuestionsText,
   promptSections,
-  replyCompletesAssignment,
   settledFailure,
   systemPrompt,
   textOf,
@@ -112,19 +109,8 @@ interface Flight {
 
 type Reply = Exclude<
   HostFrame,
-  StartFrame | { type: 'cancel' | 'directive' | 'interrupt' | 'compact' | 'end_review' }
+  StartFrame | { type: 'cancel' | 'directive' | 'interrupt' | 'compact' }
 >;
-
-/** The review an advisor is running a turn on, and the requests it made for it. */
-interface Review {
-  reviewId: string;
-  maxRequests: number;
-  requests: number;
-  /** The host ended it, or its requests are used up: no further request is made for it. */
-  ended: boolean;
-  /** Its last permitted request ended in an error: the advisor has failed, whether or not a retry was left. */
-  lastFailed: boolean;
-}
 
 export function runWorker(port: Channel, deps: WorkerDeps): void {
   let executionId: string | null = null;
@@ -144,8 +130,6 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
   let unrecorded = false;
   // Interrupt directives that cut a response and still have to lead the next request.
   const interrupting = new Map<string, DeliveredDirective>();
-  // An advisor's current review; null outside one, when it makes no model request.
-  let review: Review | null = null;
 
   port.onFrame((raw) => {
     const parsed = HostFrame.safeParse(raw);
@@ -169,7 +153,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
       for (const [requestId, resolve] of waiting)
         resolve({
           type: 'refused',
-          protocolVersion: PROTOCOL_VERSION,
+          protocolVersion: CORE_PROTOCOL_VERSION,
           executionId,
           requestId,
           reason: 'cancelled',
@@ -192,21 +176,14 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
       inFlight.abort.abort();
       return;
     }
-    if (frame.type === 'end_review') {
-      // Only the review in progress ends; a late end for an earlier one does nothing.
-      if (!review || review.reviewId !== frame.reviewId || review.ended) return;
-      review.ended = true;
-      if (inFlight && !unrecorded) inFlight.abort.abort();
-      return;
-    }
     waiting.get(frame.requestId)?.(frame);
     waiting.delete(frame.requestId);
   });
-  port.send({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+  port.send({ type: 'ready', protocolVersion: CORE_PROTOCOL_VERSION });
 
   async function execute(start: StartFrame) {
     executionId = start.executionId;
-    const head = { protocolVersion: PROTOCOL_VERSION, executionId: start.executionId };
+    const head = { protocolVersion: CORE_PROTOCOL_VERSION, executionId: start.executionId };
     const advisor = start.assignment.kind === 'advisor';
     const sessionHistory = new SessionHistory(start.conversation);
     const settle = (
@@ -279,7 +256,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
       return;
     }
     let completionAccepted = false;
-    let attemptedTools = false;
+    let invalidMeetingCall = false;
     let finalTextModelCallId: string | undefined;
     let claimReplyModelCallId: string | undefined;
     const meter = new ContextMeter();
@@ -310,7 +287,6 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
         ? withIntent(name, parametersOf(name, start, 'provider'), intentTools)
         : parametersOf(name, start, 'provider'),
       executionMode: 'sequential',
-      ...(name === 'advise' ? { prepareArguments: adviseArguments as never } : {}),
       // Runs only after the host authorized this call; the host records tool.started.
       execute: async (piCallId) => {
         const toolCallId = authorized.get(piCallId);
@@ -321,8 +297,9 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
         }
         // Only the Coordinator's successful tool reply establishes completion.
         if (
-          name === 'submit_result' ||
-          (name === 'reply' && replyCompletesAssignment(start.assignment, reply.result ?? {}))
+          name === 'reply' &&
+          start.assignment.kind === 'question' &&
+          reply.result?.terminal === true
         )
           completionAccepted = true;
         sessionHistory.observeResult(name, reply.result ?? {});
@@ -358,7 +335,6 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
 
     let forceCompaction = false;
     // A compaction completed for the request being prepared.
-    let rebased = false;
     let preparedMessages: AgentContext['messages'] = [];
     // The flight of the latest response; set when an interrupt cut it.
     let latest: Flight | null = null;
@@ -600,7 +576,6 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
             });
             if (confirmation.type !== 'ack') throw new Error('compaction report refused');
             if (checkpoint) sessionHistory.accept(checkpoint);
-            rebased = true;
           }
         } catch (error) {
           if (!owner) throw error;
@@ -656,12 +631,8 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
       }
       unrecorded = false;
       if (reply.type !== 'permit' || cancelled) {
-        // A refused request was never made: its empty failure is neither observed nor a failed request.
-        if (review) permit = null;
         throw new Error('the request was refused');
       }
-      // Every permitted request of the review counts, a retry too, as the Coordinator counts it.
-      if (review) review.requests += 1;
       permit = {
         modelCallId: reply.modelCallId,
         apiKey: reply.apiKey,
@@ -704,11 +675,6 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
           ],
         };
       preparedMessages = [...preparedContext.messages];
-      // An advisor's conversation goes on from review to review, so a compaction is where it now
-      // stands: the next review starts from the compacted context, and a later summary builds on
-      // this one (features/advisor.md, 계약). The response and its tool results follow it.
-      if (advisor && rebased && agent) agent.state.messages = [...preparedMessages];
-      rebased = false;
       return preparedContext === context ? undefined : { context: preparedContext };
     };
 
@@ -900,7 +866,6 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
             return true;
           },
           beforeRetry: (message) => {
-            if (review) review.lastFailed = true;
             if (permit)
               port.send({
                 type: 'observe',
@@ -936,14 +901,10 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
       toolExecution: 'sequential',
       prepareNextTurnWithContext: ({ context }) =>
         deferred.length ? { context: { ...context, tools } } : undefined,
-      finishTurn: () =>
-        completionAccepted || (review && (review.ended || review.requests >= review.maxRequests))
-          ? { action: 'end' }
-          : undefined,
+      finishTurn: () => (completionAccepted ? { action: 'end' } : undefined),
       prepareRequest: ({ context }) => prepareRequest(context),
       beforeToolCall: async ({ toolCall }) => {
-        const raw =
-          toolCall.name === 'advise' ? adviseArguments(toolCall.arguments) : toolCall.arguments;
+        const raw = toolCall.arguments;
         const given = { ...((raw ?? {}) as Record<string, unknown>) };
         const declared = intentTools.has(toolCall.name);
         const { i: said, ...stripped } = given;
@@ -952,7 +913,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
           delete (toolCall.arguments as Record<string, unknown>).i;
         const intent =
           declared && typeof said === 'string' && said.trim() ? said.slice(0, 2000) : undefined;
-        // Only the omitted legacy ID defaults to the assigned question. Explicit
+        // Only an omitted question ID defaults to the assigned question. Explicit
         // child IDs remain subject to the Coordinator's current-execution check.
         if (
           toolCall.name === 'reply' &&
@@ -989,24 +950,21 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
         const message = event.message as AssistantMessage;
         text?.end(!unfinished(message));
         if (lastPrepared) meter.observe(lastPrepared, model, message);
-        attemptedTools ||= message.content.some(
-          (part) =>
-            part.type === 'toolCall' &&
-            !(
-              start.meeting &&
-              (start.tools.some((name) => name === part.name) ||
-                (part.name === 'load_tools' && deferred.length > 0))
-            ),
-        );
-        const finalReply = start.role.answer === 'final_reply';
-        const hasText = Boolean(textOf(message).trim());
+        if (
+          start.meeting &&
+          message.content.some(
+            (part) => part.type === 'toolCall' && !tools.some((tool) => tool.name === part.name),
+          )
+        )
+          invalidMeetingCall = true;
+        const finalReply = start.assignment.kind !== 'question' && !invalidMeetingCall;
         finalTextModelCallId =
-          message.stopReason === 'stop' && (finalReply || !attemptedTools)
-            ? hasText
+          finalReply &&
+          message.stopReason === 'stop' &&
+          !message.content.some((part) => part.type === 'toolCall')
+            ? textOf(message).trim()
               ? permit.modelCallId
-              : finalReply && !message.content.some((part) => part.type === 'toolCall')
-                ? claimReplyModelCallId
-                : undefined
+              : claimReplyModelCallId
             : undefined;
         claimReplyModelCallId =
           finalReply && isClaimReportReply(message) ? permit.modelCallId : undefined;
@@ -1023,7 +981,6 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
           rawUsage,
           ...(cut ? { interrupted: true } : unfinished(message) ? { failed: true } : {}),
         });
-        if (review && !cut) review.lastFailed = unfinished(message);
         cutFlight = cut ? latest : null;
         // A response that ended on its own was not cut, whatever the abort asked.
         if (latest && !cut) latest.cut = false;
@@ -1072,10 +1029,6 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
       }
     };
 
-    if (advisor) {
-      await reviews();
-      return;
-    }
     try {
       await turn(userPrompt(start), start.images);
     } catch (error) {
@@ -1096,58 +1049,6 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
     if (cancelled || last?.stopReason === 'aborted') settle('cancelled');
     else if (last?.stopReason === 'error') settle('failed', last.errorMessage ?? 'model error');
     else settle('succeeded', undefined, finalTextModelCallId);
-
-    /**
-     * An advisor's life (features/advisor.md): one review at a time from the host, one turn on its
-     * text within its request cap, the conversation kept from review to review, until the host
-     * says there is nothing more to review. It submits nothing.
-     */
-    async function reviews() {
-      for (;;) {
-        const next = await call({ type: 'next_review' });
-        if (cancelled) return settle('cancelled');
-        if (next.type !== 'review') return settle('failed', 'the next review was refused');
-        if (!next.review) break;
-        review = {
-          reviewId: next.review.reviewId,
-          maxRequests: next.review.maxRequests,
-          requests: 0,
-          ended: false,
-          lastFailed: false,
-        };
-        try {
-          await turn(next.review.text);
-        } catch (error) {
-          return settle(cancelled ? 'cancelled' : 'failed', String(error));
-        }
-        if (cancelled) return settle('cancelled');
-        const { ended, lastFailed } = review;
-        review = null;
-        const last = lastAssistant();
-        // Its last permitted request ended in an error: the advisor has failed, even when the cap
-        // left no retry (features/advisor.md). What the frames' order was does not matter.
-        if (lastFailed) return settle('failed', last?.errorMessage ?? 'model error');
-        if (ended) {
-          // A request refused for the ended review leaves an empty failure; it is not kept.
-          if (
-            runner.state.messages.at(-1) === last &&
-            last &&
-            unfinished(last) &&
-            !last.content.some(
-              (part) => part.type === 'toolCall' || (part.type === 'text' && part.text),
-            )
-          )
-            runner.state.messages = runner.state.messages.slice(0, -1);
-        } else if (last?.stopReason === 'error')
-          return settle('failed', last.errorMessage ?? 'model error');
-      }
-      if (pendingCompaction && !cancelled)
-        await call({
-          type: 'compaction_report',
-          report: { commandId: pendingCompaction, phase: 'skipped', modelCallIds: [] },
-        });
-      settle(cancelled ? 'cancelled' : 'succeeded');
-    }
   }
 }
 

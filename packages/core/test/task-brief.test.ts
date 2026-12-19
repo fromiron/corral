@@ -1,15 +1,15 @@
 import type { AgentHost, AgentStartInput } from '@corral/contracts';
-import { FakeClock, Gate, linearCorral, SequentialIdFactory } from '@corral/testkit';
+import { FakeClock, Gate, runRequest, SequentialIdFactory } from '@corral/testkit';
 import { expect, it, vi } from 'vitest';
 import { Coordinator } from '../src/index.ts';
 
-it('a review-only brief narrows real file permissions without changing the saved definition', async () => {
+it('a review-only brief narrows real file permissions without changing the original request', async () => {
   const ready = new Gate(),
     done = new Gate();
   let host!: AgentHost, input!: AgentStartInput;
   const execute = vi.fn(async () => ({ text: 'existing file' }));
-  const definition = linearCorral(['writer']);
-  definition.roles[0]!.allowedWorkTools = ['read_file', 'write_file', 'write_artifact'];
+  const definition = runRequest();
+  definition.main.allowedWorkTools = ['read_file', 'write_file'];
   definition.input.taskScope = 'review_only';
   definition.input.verificationScope = 'release';
   const coordinator = new Coordinator({
@@ -31,12 +31,7 @@ it('a review-only brief narrows real file permissions without changing the saved
       },
     },
   });
-  const started = coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'review',
-    definition,
-    mode: 'mock',
-  });
+  const started = coordinator.startRun({ ...definition, commandId: 'review' });
   expect(started.runId).not.toBeNull();
   await ready.wait();
   try {
@@ -54,7 +49,7 @@ it('a review-only brief narrows real file permissions without changing the saved
       ok: true,
     });
     expect(execute).toHaveBeenCalledTimes(1);
-    expect(definition.roles[0]!.allowedWorkTools).toContain('write_file');
+    expect(definition.main.allowedWorkTools).toContain('write_file');
   } finally {
     done.open();
   }

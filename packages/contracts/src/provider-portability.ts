@@ -44,7 +44,6 @@ export const ProviderContinuationTarget = z.strictObject({
   kind: RuntimeKind,
   key: z.string().min(1).max(200),
   label: z.string().min(1).max(200),
-  nodeId: Identifier,
   providerId: Identifier.optional(),
   externalAgentPreset: AgentPreset.optional(),
 });

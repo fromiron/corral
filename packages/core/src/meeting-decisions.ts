@@ -83,7 +83,11 @@ export function activeMeetingDecision(
 
 /** Projects completed secretary output into a saved document. Reading/recovery never calls a model. */
 export async function recordMeetingMinutes(
-  deps: { repository: Repository; transport: RuntimeTransport; clock: Clock },
+  deps: {
+    repository: Repository;
+    transport: Pick<RuntimeTransport, 'getSnapshot' | 'getArtifactText'>;
+    clock: Clock;
+  },
   sessionId: string,
   roundId: string,
 ): Promise<MeetingDecisionResult<{ minutes: MeetingMinutes }>> {

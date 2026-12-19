@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { type EventOf, RunEvent } from '@corral/contracts';
 import { applyEvent, emptyProjection } from '@corral/core';
-import { linearCorral } from '@corral/testkit';
+import { runSnapshot } from '@corral/testkit';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -9,9 +9,9 @@ import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import ko from '../../../../packages/react/src/messages/ko.json' with { type: 'json' };
 import {
-  advisorDefinition,
   advisorRunEvents,
   advisorRunProjection,
+  advisorSnapshot,
 } from '../../../../packages/react/src/stories/advisorRunFixture.ts';
 import { RunTimeChart } from './RunTimeChart.tsx';
 
@@ -40,7 +40,7 @@ function event<K extends RunEvent['type']>(
 const created = (
   seq: number,
   executionId: string,
-  nodeId: string,
+  name: string,
   ms: number,
   extra: { parent?: string; attempt?: number; previous?: string; taskId?: string } = {},
 ) =>
@@ -49,13 +49,14 @@ const created = (
     'execution.created',
     {
       executionId,
-      nodeId,
-      taskId: extra.taskId ?? `task_${nodeId}`,
+      name,
+      purpose: name === 'lead' ? 'main' : 'inspect',
+      taskId: extra.taskId ?? `task_${name}`,
       attemptNo: extra.attempt ?? 1,
       previousExecutionId: extra.previous,
       parentExecutionId: extra.parent ?? null,
       depth: extra.parent ? 1 : 0,
-      iterationId: null,
+
       modelProfile: 'model-a',
     },
     ms,
@@ -112,7 +113,7 @@ function fixture() {
     ),
   ] as RunEvent[];
   const projection = events.reduce(applyEvent, emptyProjection(RUN));
-  return { events, projection, definition: linearCorral(['lead', 'writer']) };
+  return { events, projection, snapshot: runSnapshot() };
 }
 
 const roots: (() => void)[] = [];
@@ -127,7 +128,7 @@ function show(
   extra: RunEvent[] = [],
   replayAt?: number,
 ) {
-  const { events, projection: observed, definition } = fixture();
+  const { events, projection: observed, snapshot } = fixture();
   events.push(...extra);
   const withObservations = extra.reduce(applyEvent, observed);
   const projection = ended
@@ -145,7 +146,7 @@ function show(
         <RunTimeChart
           events={events}
           projection={projection}
-          definition={definition}
+          snapshot={snapshot}
           selected={selected}
           onSelect={onSelect}
           {...(replayAt === undefined ? {} : { replayAt })}
@@ -278,7 +279,7 @@ it('stacks concurrent executions of one node on their own tracks instead of cove
         <RunTimeChart
           events={events}
           projection={projection}
-          definition={linearCorral(['lead', 'writer'])}
+          snapshot={runSnapshot()}
           selected={undefined}
           onSelect={() => {}}
         />
@@ -356,12 +357,18 @@ it('a live run marks now and an ended run offers no replay', () => {
   expect(ended.container.textContent).not.toContain('Replay');
 });
 
-const state = (seq: number, executionId: string, from: string, to: string, ms: number) =>
+type Transition = EventOf<'execution.state_changed'>['payload'];
+const state = (
+  seq: number,
+  executionId: string,
+  from: Transition['from'],
+  to: Transition['to'],
+  ms: number,
+) =>
   event(
     seq,
     'execution.state_changed',
-    // biome-ignore lint/suspicious/noExplicitAny: the test walks raw status strings.
-    { executionId, from: from as any, to: to as any, activity: null, waitingOn: null },
+    { executionId, from, to, activity: null, waitingOn: null },
     ms,
   );
 
@@ -413,7 +420,7 @@ function waitingFixture() {
         <RunTimeChart
           events={events}
           projection={projection}
-          definition={linearCorral(['lead', 'writer'])}
+          snapshot={runSnapshot()}
           selected="exec_lead"
           onSelect={() => {}}
         />
@@ -472,11 +479,17 @@ it('leaves a delegation from the block that ends where the wait begins', () => {
   expect(path('exec_w>exec_lead')).toMatch(/ 750 \S+$/);
 });
 
-const task = (seq: number, taskId: string, nodeId: string, ms: number) =>
+const task = (seq: number, taskId: string, name: string, ms: number) =>
   event(
     seq,
     'task.created',
-    { taskId, nodeId, roleId: 'role', contract: 'text', dependsOnTaskIds: [] },
+    {
+      taskId,
+      name,
+      purpose: name === 'lead' ? 'main' : 'inspect',
+      contract: 'text',
+      dependsOnTaskIds: [],
+    },
     ms,
   );
 const assigned = (
@@ -502,8 +515,8 @@ it.each([
           'task.created',
           {
             taskId: id,
-            nodeId: 'helper',
-            roleId: 'role',
+            name: 'helper',
+            purpose: 'inspect',
             contract: 'text',
             dependsOnTaskIds: [],
             ...(label ? { label } : {}),
@@ -599,7 +612,7 @@ function taskFixture(
         <RunTimeChart
           events={events}
           projection={projection}
-          definition={linearCorral(['lead', 'writer', 'review'])}
+          snapshot={runSnapshot()}
           selected={selected}
           onSelect={onSelect}
         />
@@ -729,7 +742,7 @@ it('names the selected execution’s timed calls with a bar each, never by ident
         <RunTimeChart
           events={events}
           projection={projection}
-          definition={base.definition}
+          snapshot={base.snapshot}
           selected="exec_w2"
           onSelect={() => {}}
         />
@@ -754,7 +767,7 @@ it('names the selected execution’s timed calls with a bar each, never by ident
 it.each(['en', 'ko'] as const)(
   'names the conversation’s Advisor lane by the one word (%s)',
   (locale) => {
-    const events = advisorRunEvents({ session: true });
+    const events = advisorRunEvents();
     const container = document.createElement('div');
     document.body.append(container);
     const root = createRoot(container);
@@ -768,7 +781,7 @@ it.each(['en', 'ko'] as const)(
           <RunTimeChart
             events={events}
             projection={advisorRunProjection(events)}
-            definition={advisorDefinition({ session: true })}
+            snapshot={advisorSnapshot()}
             selected={undefined}
             onSelect={() => {}}
           />

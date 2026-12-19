@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import {
-  type AutoModelChoice,
   type Clock,
   type CompareLaunchRequest,
   type CompareLaunchSide,
@@ -8,9 +7,11 @@ import {
   type ComparisonOrigin,
   canonicalJson,
   type MeetingHandoffOrigin,
+  type ModelChoice,
   type ModelProfileSnapshot,
   type ResolvedPermissionMode,
   type SubSessionRequest,
+  type WorkOptions,
 } from '@corral/contracts';
 import { type CorralRepository, planSessionCreate, type RunProjection } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
@@ -27,8 +28,7 @@ interface ForkOrigin {
 interface Parent {
   title: string;
   project_id: string;
-  corral_id: string | null;
-  auto_json: string | null;
+  choice_json: string | null;
   meeting_json: string | null;
 }
 
@@ -37,7 +37,7 @@ const digest = (text: string) => createHash('sha256').update(text).digest('hex')
 function readParent(db: Db, parentId: string): Parent {
   const parent = db
     .prepare(
-      `SELECT s.title, s.project_id, s.corral_id, s.auto_json, s.meeting_json FROM work_sessions s
+      `SELECT s.title, s.project_id, s.choice_json, s.meeting_json FROM work_sessions s
       JOIN projects p ON p.id = s.project_id
      WHERE s.id = ? AND s.archived_at IS NULL AND p.archived_at IS NULL`,
     )
@@ -99,7 +99,7 @@ export async function openSubSession(
       record?.sessionId !== parentId ||
       !execution?.parentExecutionId ||
       !projection?.executions[execution.parentExecutionId] ||
-      execution.advisor ||
+      execution.purpose !== 'inspect' ||
       execution.taskId !== sourceTaskId ||
       execution.attemptNo !== sourceAttemptNo ||
       projection.tasks[sourceTaskId]?.attemptCount !== sourceAttemptNo ||
@@ -185,14 +185,14 @@ function insert(
   request: SubSessionRequest,
   requestHash: string,
   fork?: ForkOrigin,
-  comparison?: { origin: ComparisonOrigin; choice: AutoModelChoice },
+  comparison?: { origin: ComparisonOrigin; choice: ModelChoice },
 ): string {
   const id = subSessionId(request.commandId);
   const created = planSessionCreate(
     {
       projectId: parent.project_id,
       title: request.title,
-      corralId: comparison ? null : parent.corral_id,
+      choice: comparison?.choice ?? (parent.choice_json ? JSON.parse(parent.choice_json) : null),
       autoTitle: !fork,
     },
     { now: clock.nowIso(), sessionId: id },
@@ -201,18 +201,17 @@ function insert(
   const session = created.session;
   db.transaction(() => {
     db.prepare(
-      `INSERT INTO work_sessions (id, project_id, corral_id, title, objective, pinned, revision,
-         created_at, updated_at, archived_at, entries_json, auto_json, auto_title, parent_session_id,
+      `INSERT INTO work_sessions (id, project_id, title, objective, pinned, revision,
+         created_at, updated_at, archived_at, entries_json, choice_json, auto_title, parent_session_id,
          delegation_origin_json, comparison_origin_json)
-       VALUES (?, ?, ?, ?, '', 0, 1, ?, ?, NULL, '[]', ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, '', 0, 1, ?, ?, NULL, '[]', ?, ?, ?, ?, ?)`,
     ).run(
       id,
       session.projectId,
-      session.corralId,
       session.title,
       session.createdAt,
       session.updatedAt,
-      comparison ? canonicalJson(comparison.choice) : parent.auto_json,
+      session.choice ? canonicalJson(session.choice) : null,
       Number(session.autoTitle),
       parentId,
       request.delegationOrigin ? canonicalJson(request.delegationOrigin) : null,
@@ -258,7 +257,9 @@ export function recordComparisonMembers(
 }
 
 type ComparisonSource = Awaited<ReturnType<WorkspaceService['comparisonSource']>>;
+type ComparisonStart = { choice: ModelChoice; sessionId: string; commandId: string };
 type PreparedComparison = {
+  checkIds: string[];
   models: Record<string, ModelProfileSnapshot>;
   agents: ReadonlyMap<string, Omit<ComparisonExternalAgent, 'modelId'>>;
 };
@@ -269,7 +270,11 @@ export async function openComparison(
   files: WorkspaceService,
   parentId: string,
   request: CompareLaunchRequest,
-  prepareChoices: (choices: readonly AutoModelChoice[]) => PreparedComparison,
+  prepareChoices: (
+    sides: readonly ComparisonStart[],
+    projectId: string,
+    copy: boolean,
+  ) => PreparedComparison,
   permission: (worktree: boolean) => ResolvedPermissionMode,
 ) {
   const requestHash = digest(canonicalJson({ parentId, ...request }));
@@ -281,10 +286,7 @@ export async function openComparison(
       throw new WorkspaceError('REVISION_CONFLICT', 'the comparison command changed');
     return row;
   };
-  const choices: AutoModelChoice[] =
-    'choices' in request
-      ? request.choices
-      : request.modelProfiles.map((modelProfile) => ({ modelProfile }));
+  const { choices } = request;
   const sides = choices.map((choice, side) => {
     const commandId = comparisonSideCommand(request.commandId, side);
     return { side, commandId, sessionId: subSessionId(commandId), choice };
@@ -312,8 +314,10 @@ export async function openComparison(
   const parent = readParent(db, parentId);
   if (parent.meeting_json)
     throw new WorkspaceError('CAPABILITY_DENIED', 'a meeting cannot launch a comparison');
-  const { models, agents } = prepareChoices(choices);
   const source = await files.comparisonSource(parentId, parent.project_id);
+  const { models, agents, checkIds } = prepareChoices(sides, parent.project_id, !!source);
+  if (source && checkIds.length)
+    await files.sharedConfig.previewCopyChecks(parent.project_id, source.tree, checkIds);
   return db.transaction(() => {
     const recorded = read();
     if (recorded) return stored(recorded);
@@ -373,6 +377,7 @@ export function recordBranchRequest(
   commandId: string,
   text: string,
   meetingHandoff?: MeetingHandoffOrigin,
+  start?: WorkOptions,
 ) {
   return repository.addSessionEntry(sessionId, {
     intent: 'next',
@@ -380,6 +385,8 @@ export function recordBranchRequest(
     runId,
     commandId,
     text,
+    ...(start ? { start } : {}),
+    ...(start?.permissionMode ? { permissionMode: start.permissionMode } : {}),
     ...(meetingHandoff ? { meetingHandoff } : {}),
   });
 }

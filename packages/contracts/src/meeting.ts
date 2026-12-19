@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { ImageAttachments, TextAttachments } from './attachments.ts';
-import { AutoModelChoice } from './auto-team.ts';
 import { ResourcePath } from './harness.ts';
 import { Identifier } from './ids.ts';
+import { ModelChoice } from './model-choice.ts';
 import { ReasoningPolicy } from './reasoning.ts';
 
 // a meeting is a group chat with optional roles. Legacy reply batches keep their
@@ -14,7 +14,7 @@ export const SECRETARY_ID = 'secretary';
 const meetingModel = {
   modelProfile: Identifier,
   reasoning: ReasoningPolicy.optional(),
-  externalAgent: AutoModelChoice.shape.externalAgent,
+  externalAgent: ModelChoice.shape.externalAgent,
 };
 
 export const MeetingParticipant = z.strictObject({

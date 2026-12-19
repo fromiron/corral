@@ -6,16 +6,14 @@ import {
   type ActivityBarRole,
   type ActivityTarget,
   Button,
-  CancelExecutionButton,
   MetaDot,
   Tooltip,
 } from '@corral/react/components';
-import { ChevronRight, ListChecks, Square } from '@corral/react/icons';
+import { ListChecks, Square } from '@corral/react/icons';
 import { createContext, type RefObject, useContext, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useSessionMissing } from '../../sessionConnection.ts';
 import { CenteredEmptyContext } from '../centeredEmpty.ts';
-import type { SteerTarget } from '../composerIntent.ts';
 import { useChatRunLabelRef } from '../shownRunView.ts';
 import {
   ActivityAnnouncements,
@@ -33,7 +31,7 @@ import type { ComposerStop } from './composer/ComposerCard.tsx';
 import type { PanelResponse } from './PendingTray.tsx';
 import { revealPendingTray, useRespondInConversation, useTrayStore } from './pendingTrayState.ts';
 import { useLineHold } from './settle.ts';
-import { type ActivityAdvisor, type ActivityRole, roleSeen, useActivity } from './useActivity.ts';
+import { type ActivityRole, roleSeen, useActivity } from './useActivity.ts';
 
 const toMs = (value: string | null | undefined) => (value ? Date.parse(value) : undefined);
 
@@ -44,15 +42,6 @@ const toMs = (value: string | null | undefined) => (value ? Date.parse(value) : 
 export const ChangesTabShownContext = createContext(false);
 
 /**
- * An advisor's mark (features/advisor.md "보이는 곳"): still while it watches, since watching makes
- * no model request, a resting dot whose shape is not the spinner's; it turns only while it reviews.
- */
-const advisorMark = (advisor: ActivityAdvisor) =>
-  advisor.review === 'watching'
-    ? { glyph: 'queued' as const, tone: 'neutral' as const }
-    : { glyph: advisor.presence.glyph, tone: advisor.presence.tone };
-
-/**
  * The composer's activity bar, wired: what the session's run and its roles do, what waits on the
  * person, and the run's controls (features/composer-flow.md "활동 바"). It says nothing that a
  * row or card on screen already says.
@@ -60,41 +49,19 @@ const advisorMark = (advisor: ActivityAdvisor) =>
 export function ComposerActivity({
   sessionId,
   ownActive,
-  target,
-  targets,
-  onJoin,
-  onStop,
-  onPause,
   onResume,
   onViewRun,
   revealRun,
   notice = null,
-  request,
   line: composerLine = null,
   unsent = false,
   response,
-  runNumber,
   stop,
 }: {
   sessionId: string;
   /** The session's run still going, or null. */
   ownActive: RunSummary | null;
-  /** The execution an instruction goes to now. */
-  target: string | null;
-  /** The executions that take an instruction now. */
-  targets: readonly SteerTarget[];
-  onJoin: (executionId: string) => void;
-  /**
-   * Stop among the run controls; left out while Send's place is Stop, so Stop stands in one
-   * place (composer-flow.md "활동 바").
-   */
-  onStop?: (() => void) | undefined;
-  onPause: () => void;
   onResume: () => void;
-  /**
-   * Opens a run's record, for a role the conversation has no row for; at an execution, for an
-   * advisor (it has no row in the conversation).
-   */
   onViewRun?: (runId: string, executionId?: string) => void;
   /**
    * Brings the run's item into the conversation's window when it is outside it; false when the
@@ -103,12 +70,9 @@ export function ComposerActivity({
   revealRun?: (runId: string | null) => boolean;
   /** What went wrong with a run command just pressed; the line says it where a refusal is said. */
   notice?: string | null;
-  /** The request that started the running run. */
-  request?: string;
   line?: ActivityBarLine | null;
   unsent?: boolean;
   response?: PanelResponse | null;
-  runNumber?: (runId: string) => number;
   stop?: ComposerStop | null;
 }) {
   const t = useTranslations('Activity');
@@ -119,12 +83,10 @@ export function ComposerActivity({
   const tp = useTranslations('Presence');
   const tw = useTranslations('Widgets');
   const ta = useTranslations('Approvals');
-  const td = useTranslations('Docking');
   const changesTabShown = useContext(ChangesTabShownContext);
   const centeredEmpty = useContext(CenteredEmptyContext);
   const anchor = useRef<HTMLDivElement>(null);
   const [openedRun, setOpenedRun] = useState<string | null>(null);
-  const [showAllKey, setShowAllKey] = useState<string | null>(null);
   const current = ownActive?.runId ?? sessionId;
   const open = response
     ? response.details && response.runId === ownActive?.runId
@@ -135,7 +97,7 @@ export function ComposerActivity({
   const decidingNow = useRef(false);
   // A decision sent from the line and refused: the line says so and leaves the card to answer.
   const [refused, setRefused] = useState<{ approvalId: string; message: string } | null>(null);
-  const activity = useActivity({ ownActive, target: target || null, anchor, open });
+  const activity = useActivity({ ownActive, anchor, open });
   const { input, line, model, store, projection } = activity;
   const tray = useTrayStore();
   const respond = useRespondInConversation();
@@ -147,21 +109,16 @@ export function ComposerActivity({
   const many = (run?.roles ?? 0) > 1;
   const showTray = () => (respond ? respond() : revealPendingTray(tray, sessionId));
 
-  // The parts after the words: which ended run this is, the plan's count and its step in
-  // progress, the change summary. The counts stay whole; as the line narrows (container queries)
-  // the step leaves first, then the change summary's line count, then the run's place.
-  const planStatus = model?.runId ? model.plan.status : null;
+  const planStatus = model?.live && model.plan.status.state === 'ready' ? model.plan.status : null;
   // A part says something or is left out: no empty plan, no change summary of nothing.
   const counted =
     planStatus && 'completed' in planStatus && planStatus.total > 0 ? planStatus : null;
   const plan = planStatus && 'plan' in planStatus ? planStatus.plan : null;
   // Collapsed, the line names the step in progress; open, the Todo shows it.
   const step =
-    plan && model?.plan.selectedChoice?.live && !open
+    plan && !open
       ? (plan.items.find((item) => item.status === 'in_progress')?.title ?? null)
       : null;
-  // An ended run it presents is the session's last run, and the line says so.
-  const lastRun = !runNumber && model?.runId && !run?.live && model.lastRun ? tw('lastRun') : null;
   // Left out of the parts, not only the chip, so no dot stays behind for it.
   const changes = Boolean(
     !changesTabShown &&
@@ -170,30 +127,17 @@ export function ComposerActivity({
       (model.changesLabel === 'error' || model.changeFiles !== 0),
   );
   const parts =
-    lastRun || counted || changes ? (
+    counted || changes ? (
       <>
-        {lastRun ? (
-          // The run's place leaves with the dot after it.
-          <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap @max-2xl/composer-surface:hidden">
-            {lastRun}
-            {counted || changes ? <MetaDot /> : null}
-          </span>
-        ) : null}
         {counted ? (
-          // The plan by its name and count, the same at rest and live: the run row and the
-          // spinner say whether the run goes on (composer-flow.md, the activity bar, rule 4).
           <span data-testid="activity-plan" className="shrink-0 whitespace-nowrap tabular-nums">
             {tw('planClosed', { done: counted.completed, total: counted.total })}
           </span>
         ) : null}
         {counted && step ? (
-          // The step leaves with the dot before it.
-          <span className="flex min-w-0 items-center gap-1.5 @max-2xl/composer-surface:hidden">
+          <span className="flex min-w-0 items-center gap-1.5">
             <MetaDot />
-            <span
-              data-testid="activity-step"
-              className="min-w-0 max-w-64 truncate @max-2xl/composer-surface:hidden"
-            >
+            <span data-testid="activity-step" className="min-w-0 max-w-64 truncate" title={step}>
               {step}
             </span>
           </span>
@@ -316,22 +260,15 @@ export function ComposerActivity({
         return roleLine(line.role, line.others, true);
       case 'target':
         return roleLine(line.role, 0, line.stateShown);
-      case 'advisor':
-        // Why the next request has not started: the roles are done, the advisor reviews last.
-        return {
-          ...advisorMark(line.advisor),
-          text: t('finalReview', { name: line.advisor.name }),
-          parts,
-        };
       case 'summary': {
         if (!run) return null;
-        // An advisor's own trouble is said on its row; the widgets leave it out of attention.
         const priorToolFailure =
           run.live &&
           model?.action.summary === 'failure' &&
           model.failedExecutionId &&
           projection?.executions[model.failedExecutionId]?.status === 'active';
         const attention = !priorToolFailure && unansweredAttention(model);
+        if (!run.live && run.presence.kind === 'succeeded' && !attention && !changes) return null;
         const state = line.stateShown ? stateOf(run.presence, `run:${run.runId}`) : undefined;
         return {
           glyph: run.presence.glyph,
@@ -339,7 +276,7 @@ export function ComposerActivity({
           ...(state ? { state } : {}),
           ...(attention && model ? { text: actionLabel(model, tw), warning: true } : {}),
           parts,
-          ...(attention && model && (model.failedExecutionId || !runNumber)
+          ...(attention && model
             ? {
                 action: {
                   label: tw(model.failedExecutionId ? 'actionOpenFailure' : 'actionOpenRun'),
@@ -355,12 +292,10 @@ export function ComposerActivity({
     }
   })();
 
-  const steerable = new Set(targets.map((item) => item.id));
   const roles: ActivityBarRole[] =
     run?.live && input.roles.length
       ? input.roles.map((role) => {
           const state = stateOf(role.presence, `execution:${role.id}`);
-          const delegated = projection?.executions[role.id];
           return {
             id: role.id,
             name: role.name,
@@ -373,61 +308,10 @@ export function ComposerActivity({
             working: role.presence.kind === 'working',
             ...(role.activity ? { activity: role.activity } : {}),
             startedAt: toMs(role.startedAt),
-            target: role.id === target,
             onShow: () => reveal(role.id),
-            ...(steerable.has(role.id) ? { onJoin: () => onJoin(role.id) } : {}),
-            ...(store && delegated?.parentExecutionId
-              ? {
-                  end: (
-                    <CancelExecutionButton
-                      icon
-                      session={store}
-                      executionId={role.id}
-                      name={[
-                        role.place ? role.name.slice(0, -role.place.length) : role.name,
-                        projection?.tasks[delegated.taskId]?.label,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    />
-                  ),
-                }
-              : {}),
           };
         })
       : [];
-  // After the roles, each advisor: watching or reviewing, and how many advice reached their
-  // targets. It takes no instruction, and its View opens its execution in the run's record.
-  if (run?.live)
-    for (const advisor of input.advisors ?? []) {
-      // Its state by the presence's name, as every row's; watching or reviewing beside it.
-      const state = stateOf(advisor.presence, `execution:${advisor.id}`);
-      const doing =
-        advisor.review === 'watching'
-          ? tp('detail.watching')
-          : advisor.review === 'reviewing'
-            ? t('reviewing')
-            : null;
-      const activity = [
-        doing,
-        advisor.delivered ? t('adviceDelivered', { count: advisor.delivered }) : null,
-      ]
-        .filter(Boolean)
-        .join(' · ');
-      roles.push({
-        id: advisor.id,
-        name: advisor.name,
-        ...advisorMark(advisor),
-        ...(state ? { state } : {}),
-        stateShown: true,
-        // What it does is said beside its state, so the state is not written again.
-        working: Boolean(doing),
-        ...(activity ? { activity } : {}),
-        startedAt: toMs(advisor.startedAt),
-        target: false,
-        ...(onViewRun ? { onShow: () => onViewRun(run.runId, advisor.id) } : {}),
-      });
-    }
   // Open, a role row that writes its state says it: the line does not write the same words again.
   const written = open
     ? new Set(
@@ -442,10 +326,8 @@ export function ComposerActivity({
     return rest;
   })();
   const status = projection?.status;
-  // One command at a time, as the run record's controls send them.
   const sending = activity.sending;
   const shownId = response?.runId ?? ownActive?.runId ?? model?.runId;
-  const number = shownId && runNumber?.(shownId);
   const reviewFirst =
     response?.kind === 'recover' &&
     model?.runId === response.runId &&
@@ -454,7 +336,7 @@ export function ComposerActivity({
       : null;
   const approvalShown = response?.kind === 'approval' && response.expanded && !open;
   const responseLine: ActivityBarLine | null = response
-    ? {
+    ? (response.work?.line ?? {
         glyph: response.kind === 'recover' ? 'failed' : 'waiting',
         tone: response.kind === 'notice' ? 'neutral' : 'warning',
         text:
@@ -469,14 +351,14 @@ export function ComposerActivity({
                 : response.kind === 'notice'
                   ? harness('extensionNotice')
                   : session('neededNow'),
-      }
+      })
     : null;
   const shownLine =
     responseLine ??
     composerLine ??
     said ??
     (stop ? { glyph: 'running' as const, tone: 'neutral' as const, text: t('bar') } : null);
-  const visible = !!(notice || shownLine || model?.runId);
+  const visible = !!(notice || shownLine || model?.live);
   const matched = !response || response.runId === ownActive?.runId;
   const barLine: ActivityBarLine | null =
     notice && matched
@@ -494,36 +376,23 @@ export function ComposerActivity({
     <div
       ref={barRef}
       data-testid="activity-bar"
-      data-run={run ? run.presence.kind : 'none'}
-      data-live={run?.live ? '' : undefined}
+      data-run={response?.work?.phase ?? (run ? run.presence.kind : 'none')}
+      data-live={run?.live || response?.work ? '' : undefined}
       data-line={line.kind}
       data-panel-run={shownId}
       data-panel-request={response?.kind}
       className={
-        runNumber && visible
-          ? 'mx-1 -mb-3 rounded-t-xl bg-subtle pb-3 @sm/composer-surface:mx-5'
-          : undefined
+        visible ? 'mx-1 -mb-3 rounded-t-xl bg-subtle pb-3 @sm/composer-surface:mx-5' : undefined
       }
     >
       <ActivityBar
         line={barLine}
-        keepLine={!runNumber && !centeredEmpty && !unsent}
+        keepLine={!centeredEmpty && !unsent && !!barLine}
         leading={
-          shownId && number && onViewRun ? (
-            <Tooltip content={session('openRun')}>
-              <Button
-                data-panel-link={shownId}
-                size="compact"
-                variant="ghost"
-                className="gap-0.5 px-1 tabular-nums"
-                onClick={() => onViewRun(shownId)}
-              >
-                {reviewFirst
-                  ? harness('reviewRecoveryRun', { number })
-                  : session('runNumber', { number })}
-                <ChevronRight className="size-3.5 text-muted-foreground" />
-              </Button>
-            </Tooltip>
+          reviewFirst && shownId && onViewRun ? (
+            <Button size="compact" variant="ghost" onClick={() => onViewRun(shownId)}>
+              {harness('reviewRecoveryRun')}
+            </Button>
           ) : null
         }
         response={
@@ -557,6 +426,11 @@ export function ComposerActivity({
                   </Button>
                 </Tooltip>
               ) : null}
+              {matched && ownActive && status === 'paused' ? (
+                <Button variant="ghost" size="compact" disabled={sending} onClick={onResume}>
+                  {t('resume')}
+                </Button>
+              ) : null}
               {stop && matched ? (
                 <Tooltip content={stop.label}>
                   <Button
@@ -571,7 +445,7 @@ export function ComposerActivity({
                   </Button>
                 </Tooltip>
               ) : null}
-              {model?.runId && shownId === model.runId ? (
+              {model?.live && model.runId && shownId === model.runId ? (
                 <OverviewAccess compact={!!response} />
               ) : null}
             </>
@@ -579,35 +453,11 @@ export function ComposerActivity({
         }
         roles={matched ? roles : []}
         // Only sections with something in them: an ended run with none leaves no empty panel.
-        plan={
-          matched && activityPlanShown(model) ? (
-            <ComposerPlan
-              variant="activity"
-              showAllKey={showAllKey}
-              onShowAllKeyChange={setShowAllKey}
-            />
-          ) : undefined
-        }
+        plan={matched && activityPlanShown(model) ? <ComposerPlan key={model?.runId} /> : undefined}
         context={
-          matched && model && activityContextShown(model) ? (
+          visible && matched && model && activityContextShown(model) ? (
             <ActivityContext model={model} />
           ) : undefined
-        }
-        controls={
-          matched && ownActive && projection && !approvalShown
-            ? {
-                paused: status === 'paused',
-                disabled: status === 'cancelling' || status === 'pausing' || sending,
-                // A pausing run can still be stopped.
-                stopDisabled: status === 'cancelling' || sending,
-                onPause,
-                onResume,
-                ...(onStop ? { onStop } : {}),
-                note: request ? (
-                  <span className="sr-only">{td('activeRunTarget', { request })}</span>
-                ) : null,
-              }
-            : undefined
         }
         announcements={
           <>

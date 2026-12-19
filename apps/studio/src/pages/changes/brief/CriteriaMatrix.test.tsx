@@ -79,7 +79,8 @@ it('opens the run step a finding came from, with its severity and round', async 
             reviewFindings: [
               {
                 runId: 'run_7',
-                executionId: 'exec_review',
+                attemptId: 'attempt_review',
+                artifactVersionId: 'answer_7',
                 round: 2,
                 severity: 'required',
                 text: 'The cursor jumps to the end after saving.',
@@ -93,7 +94,9 @@ it('opens the run step a finding came from, with its severity and round', async 
       })}
     />,
   );
-  const review = table(container).querySelector<HTMLAnchorElement>('[data-finding="exec_review"]');
+  const review = table(container).querySelector<HTMLAnchorElement>(
+    '[data-finding="attempt_review"]',
+  );
   expect(textOf(review?.querySelector('.text-caption'))).toBe('Required · Round 2');
   expect(textOf(review?.querySelector('.line-clamp-3'))).toBe(
     'The cursor jumps to the end after saving.',
@@ -104,7 +107,7 @@ it('opens the run step a finding came from, with its severity and round', async 
     panel: 'run',
     run: 'run_7',
     view: 'run',
-    execution: 'exec_review',
+    artifact: 'answer_7',
   });
   const counter = table(container).querySelector('[data-finding="exec_counter"]');
   expect(textOf(counter)).toBe('Only on Safari.');

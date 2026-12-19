@@ -20,7 +20,7 @@ import { useProjectTaskCommands } from './projectTasksData.ts';
 export function AddProjectTask({ projectId, onSaved }: { projectId: string; onSaved: () => void }) {
   const t = useTranslations('DevTasks');
   const project = useTranslations('Projects');
-  const reins = useTranslations('Reins');
+  const commands = useTranslations('RunCommands');
   const failure = useTranslations('Failure');
   const materials = useTranslations('Materials');
   const api = useProjectTaskCommands(projectId);
@@ -103,7 +103,7 @@ export function AddProjectTask({ projectId, onSaved }: { projectId: string; onSa
               />
               <InputField
                 index={1}
-                label={reins('command')}
+                label={commands('command')}
                 value={command}
                 onChange={setCommand}
                 maxLength={32768}

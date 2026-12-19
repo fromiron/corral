@@ -1,5 +1,4 @@
 import {
-  type AutoRoute,
   type CommandError,
   type RunReference,
   type RunStatus,
@@ -17,7 +16,6 @@ import {
   type RunProjection,
   resendEntry,
   resendStep,
-  type SessionEntryAuto,
   type SessionEntryStart,
   type WorkSession,
 } from '@corral/core';
@@ -43,10 +41,10 @@ export type QueuedStartOutcome =
       ok: true;
       runId: string | null;
       error: CommandError | null;
-      autoRoute: AutoRoute | null;
     };
 
 export interface QueueRun {
+  aside?: boolean;
   runId: string;
   sessionId?: string | null;
   status: RunStatus;
@@ -56,6 +54,7 @@ export interface QueueRun {
 export interface SessionQueueDeps {
   repository: Pick<CorralRepository, 'getSession' | 'updateSessionEntry' | 'addSessionEntry'>;
   runs(): readonly QueueRun[];
+  workPending?(sessionId: string): boolean;
   setupRunning?(sessionId: string): boolean;
   /** The run of the session a directive was sent in, read from the runs' records. */
   directiveRun(sessionId: string, directiveId: string): string | null;
@@ -77,7 +76,7 @@ export interface SessionQueueDeps {
  */
 export function conversationRun(runs: readonly QueueRun[], sessionId: string): string | null {
   const ordered = runs
-    .filter((run) => run.sessionId === sessionId)
+    .filter((run) => !run.aside && run.sessionId === sessionId)
     .reverse()
     .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
   return ordered.findLast((run) => TERMINAL_RUN_STATUSES.has(run.status))?.runId ?? null;
@@ -88,10 +87,14 @@ export function createSessionQueue(deps: SessionQueueDeps) {
   const passes = new Map<string, Promise<void>>();
   let closed = false;
   const open = (sessionId: string) =>
+    deps.workPending?.(sessionId) === true ||
     deps.setupRunning?.(sessionId) === true ||
     deps
       .runs()
-      .some((run) => run.sessionId === sessionId && !TERMINAL_RUN_STATUSES.has(run.status));
+      .some(
+        (run) =>
+          !run.aside && run.sessionId === sessionId && !TERMINAL_RUN_STATUSES.has(run.status),
+      );
 
   // A carried request starts without autoStart unless the person cancelled the run it came from.
   const carriedPast = (sessionId: string, directiveId: string | undefined) => {
@@ -174,13 +177,11 @@ export function createSessionQueue(deps: SessionQueueDeps) {
     const startedAnyway = saved?.state === 'dismissed' && Boolean(outcome.runId);
     if (!saved || (saved.state !== 'queued' && !startedAnyway)) return;
     if (queuedSessionCommandId(sessionId, saved) !== commandId) return;
-    const auto = outcome.autoRoute ? entryAuto(outcome.autoRoute) : null;
     const result = await deps.repository.updateSessionEntry(sessionId, entry.entryId, {
       state: outcome.runId ? 'started' : 'refused',
       runId: outcome.runId,
       detail: outcome.error?.message ?? null,
       refusal: outcome.error,
-      ...(auto ? { auto } : {}),
     });
     if (!result.ok) deps.log(sessionId, result.error);
   };
@@ -269,22 +270,6 @@ export function createSessionQueue(deps: SessionQueueDeps) {
       closed = true;
       for (const sessionId of [...timers.keys()]) disarm(sessionId);
     },
-  };
-}
-
-/** The same record a screen keeps for an auto request's template and reasoning. */
-function entryAuto(route: AutoRoute): SessionEntryAuto {
-  return {
-    template: route.template,
-    ...(route.harness ? { harness: route.harness } : {}),
-    source: route.source,
-    reason: route.reason,
-    modelProfile: route.modelProfile,
-    ...(route.fallback ? { fallback: route.fallback } : {}),
-    ...(route.reasoning ? { requestedReasoning: route.reasoning } : {}),
-    ...(route.reasoningChoice
-      ? { reasoning: route.reasoningChoice.level, reasoningSource: route.reasoningChoice.source }
-      : {}),
   };
 }
 

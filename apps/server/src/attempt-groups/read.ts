@@ -239,39 +239,63 @@ function requestGroup(db: Db, reruns: Lineage, runId: string): AttemptGroup | nu
     : lineageGroup(db, 'rerun', reruns, runId);
 }
 
-function goalGroups(db: Db, sessionId: string): AttemptGroup[] {
-  const goals = db
-    .prepare<[string], { goal_id: string; record: string }>(
-      'SELECT goal_id, record FROM conversation_goals WHERE session_id=? ORDER BY rowid',
+function requestRounds(db: Db, sessionId: string): AttemptGroup[] {
+  const rows = db
+    .prepare<[string], { requestId: string; createdAt: string; rounds: string; goal: number }>(
+      `SELECT w.request_id AS requestId, r.started_at AS createdAt,
+    json_extract(w.record_json,'$.runIds') AS rounds,
+    json_type(w.record_json,'$.options.goal') IS NOT NULL AS goal
+    FROM runs r JOIN work_requests w ON r.request_id=w.request_id
+    WHERE r.session_id=? AND r.round=1 AND w.current_run_id<>r.id ORDER BY r.started_at`,
     )
     .all(sessionId);
-  return goals.flatMap(({ goal_id, record }) => {
-    const { events } = JSON.parse(record) as {
-      events: { type: string; recordedAt: string; payload: { roundNo?: number; runId?: string } }[];
+  return rows.map(({ requestId, createdAt, rounds, goal }) => {
+    const origin = goal ? 'goal_round' : 'request_round';
+    return {
+      groupId: `${origin}:${sessionId}:${requestId}`,
+      origin,
+      relation: 'sequence',
+      createdAt,
+      requestHash: null,
+      startTree: null,
+      members: (JSON.parse(rounds) as string[]).map((runId, index) => ({
+        ...member(index, sessionId, runId),
+        requestId,
+      })),
     };
-    const rounds = new Map<number, { runId: string; at: string }>();
-    for (const event of events)
-      if (
-        (event.type === 'goal.set' || event.type === 'goal.round_started') &&
-        event.payload.roundNo &&
-        event.payload.runId
-      )
-        rounds.set(event.payload.roundNo, { runId: event.payload.runId, at: event.recordedAt });
-    const ordered = [...rounds].sort(([a], [b]) => a - b).map(([, round]) => round);
-    const [first] = ordered;
-    if (!first || ordered.length < 2) return [];
-    return [
-      {
-        groupId: `goal_round:${sessionId}:${goal_id}`,
-        origin: 'goal_round',
-        relation: 'sequence',
-        createdAt: first.at,
-        requestHash: null,
-        startTree: null,
-        members: ordered.map((round, index) => member(index, sessionId, round.runId)),
-      } satisfies AttemptGroup,
-    ];
   });
+}
+
+function withRounds(db: Db, groups: AttemptGroup[]) {
+  const candidates = groups.flatMap((group) =>
+    group.relation === 'sequence' ? [] : group.members,
+  );
+  if (!candidates.length) return groups;
+  const rows = db
+    .prepare<
+      [string],
+      {
+        id: string;
+        requestId: string;
+        ids: string;
+        phase: NonNullable<AttemptGroupMember['phase']>;
+      }
+    >(
+      `SELECT r.id,w.request_id AS requestId, json_extract(w.record_json,'$.runIds') AS ids,
+    json_extract(w.record_json,'$.phase') AS phase FROM runs r
+    JOIN work_requests w ON w.request_id=r.request_id
+    WHERE r.id IN (SELECT value FROM json_each(?))`,
+    )
+    .all(JSON.stringify(candidates.flatMap((item) => item.runId ?? [])));
+  const requests = new Map(rows.map((row) => [row.id, row]));
+  for (const item of candidates) {
+    const work = item.runId && requests.get(item.runId);
+    if (!work) continue;
+    item.requestId = work.requestId;
+    item.phase = work.phase;
+    item.roundIds = JSON.parse(work.ids);
+  }
+  return groups;
 }
 
 function restartGroup(db: Db, runId: string): AttemptGroup | null {
@@ -313,7 +337,7 @@ function groupsOfRun(db: Db, sessionId: string, runId: string, reruns: Lineage, 
   return [
     requestGroup(db, reruns, runId),
     lineageGroup(db, 'fork', forks, runId),
-    ...goalGroups(db, sessionId).filter((group) =>
+    ...requestRounds(db, sessionId).filter((group) =>
       group.members.some((item) => item.runId === runId),
     ),
     restartGroup(db, runId),
@@ -348,18 +372,21 @@ export function attemptGroups(db: Db, sessionId: string): AttemptGroup[] {
     add(lineageGroup(db, 'fork', forks, runId));
     add(restartGroup(db, runId));
   }
-  for (const group of goalGroups(db, sessionId)) add(group);
-  return [...found.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  for (const group of requestRounds(db, sessionId)) add(group);
+  return withRounds(db, [...found.values()]).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
 export function groupFor(db: Db, sessionId: string, runId: string): AttemptGroup | null {
   return (
-    groupsOfRun(
+    withRounds(
       db,
-      sessionId,
-      runId,
-      lineage(db, RERUNS, sessionId),
-      lineage(db, FORKS, sessionId),
+      groupsOfRun(
+        db,
+        sessionId,
+        runId,
+        lineage(db, RERUNS, sessionId),
+        lineage(db, FORKS, sessionId),
+      ),
     ).find((group) => group.members.some((item) => item.runId === runId)) ?? null
   );
 }

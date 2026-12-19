@@ -81,7 +81,7 @@ pnpm --filter @corral/desktop exec node scripts/smoke.ts "release/Corral-$versio
 ```
 
 This Linux smoke check uses Linux-specific process inspection. It creates temporary app data
-and runs a simulated team. It checks SQLite history,
+and starts a simulated conversation. It checks SQLite history,
 route/draft/theme restoration, single-instance behavior, both active-run quit decisions,
 server and renderer process failure/recovery, failed-startup retry, and opening an existing
 workspace. It exercises the app lifecycle with fixed answers to native dialogs and keeps test
@@ -102,9 +102,12 @@ set `SRCDEST` to the directory containing it.
 
 ## Workspace and background tasks
 
-The normal app workspace starts under Electron's per-user app data directory. Settings can
-open an existing workspace without copying, moving or deleting existing data. There is one
-desktop instance per app data directory and a separate server ownership lock per workspace.
+Corral creates `playbook-profile/` under Electron's per-user app data directory or the absolute
+folder selected with `--data-dir`. The default workspace is `workspaces/default/` inside that
+profile. You can select another workspace in Settings. Each workspace stores its private
+database and configuration in `.corral-state/`. The app leaves earlier data in place and starts
+with a fresh profile. There is one desktop instance per profile and a separate server ownership
+lock per workspace.
 Active runs require confirmation before quit or workspace changes.
 Interrupted runs are not resumed automatically. Git and the executables in user-configured
 verification commands are installed separately.
@@ -157,11 +160,11 @@ Background download, install-on-quit, downgrades and web installers are disabled
 updater verifies download hashes and configured publisher signatures. Portable EXEs do not
 offer NSIS updates. Before restarting, native windows stop accepting input, existing
 before-unload handlers reject unsaved edits, and the server atomically refuses shutdown if
-Run/Auto work or a mutation request is in flight. No release feed/account was
+a work request or a mutation is in flight. No release feed/account was
 supplied for live download/signature/install verification.
 
 After the server has stopped accepting new work, it saves an online SQLite backup and
-the workspace configuration under `.corral/update-backups/<id>/`, together with wire and
+the workspace configuration under `.corral-state/update-backups/<id>/`, together with wire and
 storage version metadata. A failed backup aborts the restart and restores admission.
 **File → Show update backups** opens that directory. To recover a workspace, quit Corral
 and manually restore a compatible backup of the database and configuration.

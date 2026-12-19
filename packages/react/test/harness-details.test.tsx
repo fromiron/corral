@@ -1,5 +1,5 @@
 import { RunEvent } from '@corral/contracts';
-import { linearCorral } from '@corral/testkit';
+import { runSnapshot } from '@corral/testkit';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { IntlProvider } from 'use-intl';
 import { expect, it } from 'vitest';
@@ -8,7 +8,7 @@ import messages from '../src/messages/en.json' with { type: 'json' };
 import { sessionStore } from '../src/stories/fixtures.tsx';
 
 it('shows the pinned resource and unmanaged call evidence, and leaves each request to its own line', () => {
-  const definition = linearCorral(['writer']);
+  const snapshot = runSnapshot();
   const envelope = {
     schemaVersion: '0.1',
     runId: 'run_1',
@@ -20,16 +20,17 @@ it('shows the pinned resource and unmanaged call evidence, and leaves each reque
     {
       type: 'run.started',
       payload: {
-        corralId: definition.id,
-        definitionHash: 'a'.repeat(64),
+        requestId: snapshot.requestId,
+        round: snapshot.round,
+        specHash: 'a'.repeat(64),
         inputHash: 'b'.repeat(64),
         mode: 'mock',
         permissionMode: 'legacy',
         permissionModeSource: 'builtin',
         modelProfiles: [],
-        limits: definition.limits,
+        limits: snapshot.limits,
         harnesses: {
-          writer_role: {
+          main: {
             binding: { profileId: 'writer', revision: 2 },
             snapshotHash: 'c'.repeat(64),
             piVersion: '1.3.0',
@@ -144,7 +145,7 @@ it('shows the pinned resource and unmanaged call evidence, and leaves each reque
   render(
     <IntlProvider locale="en" messages={messages} timeZone="UTC">
       <HarnessDetails
-        session={sessionStore({ runId: 'run_1', definition, events })}
+        session={sessionStore({ runId: 'run_1', snapshot, events })}
         skillLabel={({ resourceHash, entry }) =>
           resourceHash === 'e'.repeat(64) && entry === 'skills/write/SKILL.md'
             ? 'Brand voice'
@@ -182,7 +183,7 @@ it('shows the pinned resource and unmanaged call evidence, and leaves each reque
 });
 
 it('lists bound skills as rows and folds the other usable skills into one counted group', () => {
-  const definition = linearCorral(['writer']);
+  const snapshot = runSnapshot();
   const skill = (letter: string, skillName: string, mark: object) => ({
     hash: letter.repeat(64),
     name: 'coding',
@@ -204,16 +205,17 @@ it('lists bound skills as rows and folds the other usable skills into one counte
     runSeq: 1,
     type: 'run.started',
     payload: {
-      corralId: definition.id,
-      definitionHash: 'a'.repeat(64),
+      requestId: snapshot.requestId,
+      round: snapshot.round,
+      specHash: 'a'.repeat(64),
       inputHash: 'b'.repeat(64),
       mode: 'mock',
       permissionMode: 'legacy',
       permissionModeSource: 'builtin',
       modelProfiles: [],
-      limits: definition.limits,
+      limits: snapshot.limits,
       harnesses: {
-        writer_role: {
+        main: {
           binding: { profileId: 'role-skills-minimal', revision: 1 },
           snapshotHash: 'c'.repeat(64),
           piVersion: '1.3.0',
@@ -235,7 +237,7 @@ it('lists bound skills as rows and folds the other usable skills into one counte
   });
   render(
     <IntlProvider locale="en" messages={messages} timeZone="UTC">
-      <HarnessDetails session={sessionStore({ runId: 'run_1', definition, events: [started] })} />
+      <HarnessDetails session={sessionStore({ runId: 'run_1', snapshot, events: [started] })} />
     </IntlProvider>,
   );
   const group = screen.getByText('Other usable skills · 3', { selector: 'summary' }).parentElement;

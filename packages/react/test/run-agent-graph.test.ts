@@ -7,24 +7,22 @@ import type {
 } from '@corral/core';
 import { describe, expect, it } from 'vitest';
 import { buildRunAgentGraph } from '../src/run/agent-graph.ts';
-import { projectionWith, researchTeamDraft } from '../src/stories/fixtures.tsx';
-
-const definition = researchTeamDraft().definition;
+import { projectionWith } from '../src/stories/fixtures.tsx';
 
 function execution(
   executionId: string,
-  nodeId: string,
+  taskId: string,
   change: Partial<ExecutionView> = {},
 ): ExecutionView {
   return {
     executionId,
-    nodeId,
-    taskId: `task_${executionId}`,
+    taskId,
+    name: taskId,
+    purpose: change.parentExecutionId ? 'inspect' : 'main',
     attemptNo: 1,
     parentExecutionId: null,
     previousExecutionId: null,
     depth: 0,
-    iterationId: null,
     modelProfile: 'model-a',
     configRevision: 0,
     criteriaVersionId: null,
@@ -41,16 +39,10 @@ function projection(
   executions: ExecutionView[],
   change: Partial<RunProjection> = {},
 ): RunProjection {
-  const nodeExecutions: Record<string, string[]> = {};
-  for (const value of executions) {
-    const ids = nodeExecutions[value.nodeId] ?? [];
-    ids.push(value.executionId);
-    nodeExecutions[value.nodeId] = ids;
-  }
   return projectionWith({
     executions: Object.fromEntries(executions.map((value) => [value.executionId, value])),
     executionOrder: executions.map((value) => value.executionId),
-    nodeExecutions,
+
     ...change,
   });
 }
@@ -97,8 +89,7 @@ function question(id: string, change: Partial<QuestionView> = {}): QuestionView 
     questionId: id,
     taskId: `answer_${id}`,
     senderExecutionId: 'writer',
-    targetNodeId: 'respond',
-    targetRoleId: 'researcher',
+    targetExecutionId: 'reply',
     body: 'Private question body',
     artifactRefs: [],
     deadline: '2026-11-07T00:00:00.000Z',
@@ -111,19 +102,18 @@ function question(id: string, change: Partial<QuestionView> = {}): QuestionView 
 const sorted = (values: string[]) => [...values].sort();
 
 describe('run agent relationship graph', () => {
-  it('is empty without observations, even when the definition contains paths and roles', () => {
-    expect(buildRunAgentGraph(null, definition)).toEqual({ nodes: [], relations: [] });
-    expect(buildRunAgentGraph(projection([]), definition)).toEqual({ nodes: [], relations: [] });
+  it('is empty without observations', () => {
+    expect(buildRunAgentGraph(null)).toEqual({ nodes: [], relations: [] });
+    expect(buildRunAgentGraph(projection([]))).toEqual({ nodes: [], relations: [] });
   });
 
-  it('groups retries and rounds by node ID while keeping distinct nodes with the same role', () => {
+  it('groups retries by task without merging investigations using the same agent', () => {
     const p = projection([
       execution('root', 'research', { status: 'active' }),
       execution('first', 'write', {
         taskId: 'draft',
         parentExecutionId: 'root',
         status: 'failed',
-        iterationId: 'round_1',
       }),
       execution('retry', 'write', {
         taskId: 'draft',
@@ -131,23 +121,21 @@ describe('run agent relationship graph', () => {
         previousExecutionId: 'first',
         attemptNo: 2,
         status: 'succeeded',
-        iterationId: 'round_2',
       }),
-      // research and respond share a role but are distinct actual nodes.
-      execution('responder', 'respond', { parentExecutionId: 'root' }),
+      execution('responder', 'respond', { parentExecutionId: 'root', name: 'write' }),
     ]);
-    const graph = buildRunAgentGraph(p, definition);
-    expect(sorted(graph.nodes.map((node) => node.id))).toEqual(['research', 'respond', 'write']);
-    const writer = graph.nodes.find((node) => node.id === 'write');
+    const graph = buildRunAgentGraph(p);
+    expect(sorted(graph.nodes.map((node) => node.id))).toEqual(['draft', 'research', 'respond']);
+    const writer = graph.nodes.find((node) => node.id === 'draft');
     expect(writer).toMatchObject({
-      label: definition.nodes.find((node) => node.id === 'write')?.label,
-      summary: { status: 'done', counts: { done: 1 }, previousFailures: 1 },
+      label: 'write',
+      summary: { status: 'done', previousFailures: 1 },
       lead: false,
     });
     expect(sorted(writer?.executionIds ?? [])).toEqual(['first', 'retry']);
     expect(graph.nodes.find((node) => node.id === 'research')?.lead).toBe(true);
     expect(graph.nodes.find((node) => node.id === 'respond')?.executionIds).toEqual(['responder']);
-    expect(graph.nodes.map((node) => node.id)).not.toContain('review_loop');
+    expect(graph.nodes.filter((n) => n.label === 'write')).toHaveLength(2);
   });
 
   it('counts each delegation once across attempts, preserving every participating execution', () => {
@@ -167,41 +155,35 @@ describe('run agent relationship graph', () => {
         status: 'cancelled',
       }),
     ]);
-    const relations = buildRunAgentGraph(p, definition).relations;
-    expect(relations).toHaveLength(1);
+    const relations = buildRunAgentGraph(p).relations;
+    expect(relations).toHaveLength(2);
     expect(relations[0]).toMatchObject({
       kind: 'delegate',
       source: 'research',
-      target: 'helper',
-      count: 2,
+      target: 'work',
+      count: 1,
       activeCount: 1,
       artifactVersionIds: [],
     });
-    expect(sorted(relations[0]?.executionIds ?? [])).toEqual(['first', 'other', 'retry', 'root']);
-    expect(relations[0]?.id).toBeTruthy();
+    expect(sorted(relations[0]?.executionIds ?? [])).toEqual(['first', 'retry', 'root']);
+    expect(relations[1]).toMatchObject({
+      kind: 'delegate',
+      source: 'research',
+      target: 'other',
+      count: 1,
+      activeCount: 0,
+    });
+    expect(sorted(relations[1]?.executionIds ?? [])).toEqual(['other', 'root']);
+    expect(relations[0]?.id).not.toEqual(relations[1]?.id);
   });
 
-  it('shows an unstarted question target as requested and does not fabricate an execution', () => {
+  it('does not fabricate a responder before a target execution is observed', () => {
     const p = projection([execution('writer', 'write', { status: 'waiting_message' })], {
       questions: { q: question('q') },
     });
-    const graph = buildRunAgentGraph(p, definition);
-    expect(sorted(graph.nodes.map((node) => node.id))).toEqual(['respond', 'write']);
-    expect(graph.nodes.find((node) => node.id === 'respond')).toMatchObject({
-      executionIds: [],
-      summary: { status: 'idle', counts: {}, previousFailures: 0 },
-      lead: false,
-    });
-    expect(graph.relations).toHaveLength(1);
-    expect(graph.relations[0]).toMatchObject({
-      kind: 'question',
-      source: 'write',
-      target: 'respond',
-      count: 1,
-      activeCount: 1,
-      executionIds: ['writer'],
-      artifactVersionIds: [],
-    });
+    const graph = buildRunAgentGraph(p);
+    expect(graph.nodes.map((n) => n.id)).toEqual(['write']);
+    expect(graph.relations).toEqual([]);
   });
 
   it('counts questions and answers in opposite directions without counting answer tasks as delegation', () => {
@@ -209,12 +191,14 @@ describe('run agent relationship graph', () => {
       [
         execution('writer', 'write', { status: 'waiting_message' }),
         execution('reply_old', 'respond', {
-          taskId: 'answer_q1',
+          taskId: 'respond',
+          purpose: 'reply',
           parentExecutionId: 'writer',
           status: 'failed',
         }),
         execution('reply', 'respond', {
-          taskId: 'answer_q1',
+          taskId: 'respond',
+          purpose: 'reply',
           parentExecutionId: 'writer',
           previousExecutionId: 'reply_old',
           attemptNo: 2,
@@ -223,14 +207,15 @@ describe('run agent relationship graph', () => {
       {
         questions: {
           q1: question('q1', {
+            taskId: 'respond',
             status: 'answered',
             answer: { responderExecutionId: 'reply', body: 'Private answer', evidenceRefs: [] },
           }),
-          q2: question('q2'),
+          q2: question('q2', { taskId: 'respond' }),
         },
       },
     );
-    const relations = buildRunAgentGraph(p, definition).relations;
+    const relations = buildRunAgentGraph(p).relations;
     expect(relations).toHaveLength(2);
     const asked = relations.find((relation) => relation.kind === 'question');
     const answered = relations.find((relation) => relation.kind === 'answer');
@@ -257,16 +242,16 @@ describe('run agent relationship graph', () => {
           parent_question: question('parent_question', {
             delivery: 'parent',
             senderExecutionId: 'child',
-            targetNodeId: 'research',
+
             targetExecutionId: 'parent',
-            taskId: 'task_parent',
+            taskId: 'research',
             status: 'answered',
             answer: { responderExecutionId: 'parent', body: 'Answer', evidenceRefs: [] },
           }),
         },
       },
     );
-    const relations = buildRunAgentGraph(p, definition).relations;
+    const relations = buildRunAgentGraph(p).relations;
     expect(relations).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -289,15 +274,18 @@ describe('run agent relationship graph', () => {
   });
 
   it('retains a recorded question but does not invent an answer endpoint for a missing execution', () => {
-    const p = projection([execution('writer', 'write')], {
-      questions: {
-        q: question('q', {
-          status: 'answered',
-          answer: { responderExecutionId: 'missing', body: 'Answer', evidenceRefs: [] },
-        }),
+    const p = projection(
+      [execution('writer', 'write'), execution('reply', 'respond', { purpose: 'reply' })],
+      {
+        questions: {
+          q: question('q', {
+            status: 'answered',
+            answer: { responderExecutionId: 'missing', body: 'Answer', evidenceRefs: [] },
+          }),
+        },
       },
-    });
-    const graph = buildRunAgentGraph(p, definition);
+    );
+    const graph = buildRunAgentGraph(p);
     expect(sorted(graph.nodes.map((node) => node.id))).toEqual(['respond', 'write']);
     expect(graph.relations).toHaveLength(1);
     expect(graph.relations[0]).toMatchObject({
@@ -306,7 +294,7 @@ describe('run agent relationship graph', () => {
       target: 'respond',
       count: 1,
       activeCount: 0,
-      executionIds: ['writer'],
+      executionIds: ['writer', 'reply'],
     });
   });
 
@@ -326,7 +314,7 @@ describe('run agent relationship graph', () => {
         },
       },
     );
-    const relations = buildRunAgentGraph(p, definition).relations;
+    const relations = buildRunAgentGraph(p).relations;
     expect(relations).toHaveLength(2);
     for (const kind of ['read', 'input'] as const) {
       const relation = relations.find((value) => value.kind === kind);
@@ -357,7 +345,7 @@ describe('run agent relationship graph', () => {
       changes,
     );
     const relation = (value: RunProjection, kind: string) =>
-      buildRunAgentGraph(value, definition).relations.find((item) => item.kind === kind);
+      buildRunAgentGraph(value).relations.find((item) => item.kind === kind);
     expect(relation(live, 'read')).toMatchObject({ target: 'write', activeCount: 1 });
     expect(relation(live, 'input')).toMatchObject({ target: 'review', activeCount: 1 });
     const settled = projection(
@@ -380,7 +368,7 @@ describe('run agent relationship graph', () => {
       execution('child1', 'write', { parentExecutionId: 'root', taskId: 'task', status: 'failed' }),
     ]);
     const delegation = (value: RunProjection) =>
-      buildRunAgentGraph(value, definition).relations.find((item) => item.kind === 'delegate');
+      buildRunAgentGraph(value).relations.find((item) => item.kind === 'delegate');
     expect(delegation(failed)).toMatchObject({ failedCount: 1 });
     const retried = projection([
       execution('root', 'research'),
@@ -395,54 +383,32 @@ describe('run agent relationship graph', () => {
     expect(delegation(retried)).toMatchObject({ failedCount: 0 });
   });
 
-  it('retains recorded self-relations between different executions of one agent', () => {
+  it('retains reads and inputs between attempts of one task', () => {
     const p = projection(
       [
-        execution('earlier', 'write'),
-        execution('later', 'write', { parentExecutionId: 'earlier' }),
-        execution('reply', 'write', { taskId: 'answer_self', parentExecutionId: 'earlier' }),
+        execution('earlier', 'write', { status: 'failed' }),
+        execution('later', 'write', { previousExecutionId: 'earlier', attemptNo: 2 }),
       ],
       {
         artifacts: { v1: artifact('v1', 'earlier') },
         artifactReads: { later: ['v1'] },
         modelCalls: { call: modelCall('call', 'later', ['v1']) },
-        questions: {
-          self: question('self', {
-            taskId: 'answer_self',
-            senderExecutionId: 'earlier',
-            targetNodeId: 'write',
-            status: 'answered',
-            answer: { responderExecutionId: 'reply', body: 'Answer', evidenceRefs: [] },
-          }),
-        },
       },
     );
-    const relations = buildRunAgentGraph(p, definition).relations;
-    expect(relations.map((relation) => relation.kind).sort()).toEqual([
-      'answer',
-      'delegate',
-      'input',
-      'question',
-      'read',
-    ]);
+    const relations = buildRunAgentGraph(p).relations;
+    expect(relations.map((r) => r.kind).sort()).toEqual(['input', 'read']);
     for (const relation of relations) {
       expect(relation).toMatchObject({ source: 'write', target: 'write', count: 1 });
-      expect(sorted(relation.executionIds)).toEqual(
-        relation.kind === 'answer' || relation.kind === 'question'
-          ? ['earlier', 'reply']
-          : ['earlier', 'later'],
-      );
+      expect(sorted(relation.executionIds)).toEqual(['earlier', 'later']);
     }
   });
 
-  it('does not infer delivery from artifact creation, success, definition paths, or missing endpoints', () => {
+  it('does not infer delivery from artifact creation, success or missing endpoints', () => {
     const p = projection(
       [
         execution('author', 'research'),
         execution('writer', 'write'),
         execution('orphan_child', 'helper', { parentExecutionId: 'missing' }),
-        execution('removed', 'removed_node', { parentExecutionId: 'author' }),
-        execution('decision', 'review_decision', { parentExecutionId: 'author' }),
       ],
       {
         artifacts: {
@@ -453,11 +419,11 @@ describe('run agent relationship graph', () => {
         modelCalls: { missing: modelCall('missing', 'missing', ['created']) },
         questions: {
           missing_sender: question('missing_sender', { senderExecutionId: 'missing' }),
-          missing_target: question('missing_target', { targetNodeId: 'removed_node' }),
+          missing_target: question('missing_target', { targetExecutionId: 'missing' }),
         },
       },
     );
-    const graph = buildRunAgentGraph(p, definition);
+    const graph = buildRunAgentGraph(p);
     expect(sorted(graph.nodes.map((node) => node.id))).toEqual(['helper', 'research', 'write']);
     expect(graph.relations).toEqual([]);
   });
@@ -470,9 +436,14 @@ describe('run agent relationship graph', () => {
           execution('root', 'research', { status: 'active' }),
           execution('helper', 'helper', { parentExecutionId: 'root', status: 'active' }),
         ],
-        { status, questions: { q: question('q', { senderExecutionId: 'root' }) } },
+        {
+          status,
+          questions: {
+            q: question('q', { senderExecutionId: 'root', targetExecutionId: 'helper' }),
+          },
+        },
       );
-      const relations = buildRunAgentGraph(p, definition).relations;
+      const relations = buildRunAgentGraph(p).relations;
       expect(relations).toHaveLength(2);
       expect(relations).toEqual(
         expect.arrayContaining([

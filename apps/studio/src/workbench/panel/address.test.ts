@@ -95,7 +95,6 @@ describe('reading the session address (주소와 기억)', () => {
         'compare',
         'file',
         'target',
-        'corral',
         'browser',
         'repository',
         'pr',

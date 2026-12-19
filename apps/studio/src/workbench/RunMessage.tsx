@@ -1,12 +1,7 @@
 import { TERMINAL_EXECUTION_STATUSES, TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import { canReadArtifactBody, pendingInteractions, type RunProjection } from '@corral/core';
 import {
-  type AdviceEntry,
-  agentName,
   buildTurnProcess,
-  criteriaVersions,
-  type DefaultPath,
-  defaultPaths,
   executionViewPresence,
   type Presence,
   type PresenceKind,
@@ -15,18 +10,13 @@ import {
   type ResultItem,
   requestOpen,
   runResults,
-  unreadAdviceOf,
-  useAdviceSeen,
+  useAgentName,
 } from '@corral/react';
 import {
-  AdviceSummary,
-  AdviceText,
   ApprovalPanel,
   Button,
-  Collapse,
+  CommandReceipts,
   CopyTextButton,
-  DefaultPathLines,
-  DefaultPathSummary,
   ExecutionTranscript,
   FailureNotice,
   fontWeights,
@@ -35,8 +25,6 @@ import {
   PresenceBadge,
   presenceTextClass,
   ReasoningSummary,
-  ReviewSummary,
-  RunActions,
   RunReason,
   SafeMarkdown,
   Skeleton,
@@ -47,6 +35,7 @@ import {
   ThinkingStepsContent,
   ThinkingStepsHeader,
   Tooltip,
+  useOpenReceipts,
   useSize,
   WorkPlanPanel,
 } from '@corral/react/components';
@@ -66,6 +55,7 @@ import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import { markRunReviewed } from '../pages/GettingStarted.tsx';
 import { useRemembered } from '../pages/Workbench.tsx';
+import { useServices } from '../services.tsx';
 import { agentSummary } from './agentSummary.ts';
 import { BranchDraftAction } from './BranchDraftAction.tsx';
 import { holdPointer } from './ChatView.tsx';
@@ -160,8 +150,9 @@ export function RunMessage({
   live,
   onOpenArtifact,
   artifactMetadataVersion,
-  runLine,
   endActions,
+  reviewAction,
+  answer,
   listedPresence,
   readSkillBody,
   changesBelow = false,
@@ -173,10 +164,10 @@ export function RunMessage({
   onOpenArtifact(id: string): void;
   onPanel?: (panel: SessionPanel, search?: Partial<SessionSearch>) => void;
   artifactMetadataVersion?: string;
-  /** What closes the turn's process line: the run's number, which opens its record. */
-  runLine?: ReactNode;
+  answer?: { text: string; attribution: string } | undefined;
   /** What the person can do next when the turn did not finish: retry, restore. */
   endActions?: ReactNode;
+  reviewAction?: ReactNode;
   /**
    * The run's state as the run list has it: said to assistive tech in the state's place while
    * the record is read, as the head line says it once it is.
@@ -192,9 +183,6 @@ export function RunMessage({
   const tm = useTranslations('MessageBody');
   const tp = useTranslations('Presence');
   const tturn = useTranslations('Turn');
-  const td = useTranslations('DefaultPath');
-  const [pathsOpen, setPathsOpen] = useState(false);
-  const pathsId = useId();
   const stepName = useStepName();
   const chatDensity = useStore(preferences, (state) => state.chatDensity);
   const [disclosure, setDisclosure] = useState<{
@@ -284,16 +272,7 @@ export function RunMessage({
     },
     [runId],
   );
-  const ta = useTranslations('Advice');
-  const advisorWord = ta('advisor');
-  // A conversation's own advisor has no name: it is called by the one word (features/advisor.md).
-  const label = useCallback(
-    (nodeId: string) => agentName(state.definition, nodeId, advisorWord),
-    [state.definition, advisorWord],
-  );
-  const [adviceOpen, setAdviceOpen] = useState(false);
-  const adviceId = useId();
-  const adviceSeen = useAdviceSeen();
+  const label = useAgentName(state.snapshot);
   const results = useMemo(
     () => (state.projection ? runResults(state.projection) : null),
     [state.projection],
@@ -354,10 +333,6 @@ export function RunMessage({
   if (hold !== null && settled && !bodiesPending) setHold(null);
   const held = hold !== null ? { ref: rowRef, minHeight: hold } : { ref: rowRef };
   const projection = state.projection;
-  const criteria = useMemo(
-    () => criteriaVersions(state.projection, state.definition),
-    [state.projection, state.definition],
-  );
   // The turn's observed work steps; the conversation's process lists them.
   const process = useMemo(
     () => buildTurnProcess(state.events, projection, {}, label),
@@ -374,7 +349,7 @@ export function RunMessage({
       <RunRow
         {...held}
         head={
-          <RunHead trailing={runLine}>
+          <RunHead>
             <Skeleton data-presence-label={`run:${runId}`} className="h-3 w-40 max-w-full">
               {listedPresence && tp.has(listedPresence.labelKey) ? (
                 <span className="sr-only">{tp(listedPresence.labelKey)}</span>
@@ -417,8 +392,9 @@ export function RunMessage({
   // In a conversation the process opens only by the detailed density or by the person; the
   // run starting or ending neither opens nor folds it.
   const processOpen = chosen ?? chatDensity === 'detailed';
-  // The run's roles: an advisor watches them and is not one (features/advisor.md).
-  const roles = projection.executionOrder.filter((id) => !projection.executions[id]?.advisor);
+  const roles = projection.executionOrder.filter(
+    (id) => projection.executions[id]?.purpose !== 'advisor',
+  );
   const executions = roles.flatMap((id) => projection.executions[id] ?? []);
   // Current session activity lives by the composer and in the agent widget.
   // Historical failures stay visible here, while standalone consumers keep their activity row.
@@ -434,11 +410,11 @@ export function RunMessage({
   const name = (executionId: string) => {
     const execution = projection.executions[executionId];
     return execution
-      ? `${label(execution.nodeId)} · ${executionPlace(
+      ? `${label(execution.purpose, execution.name)} · ${executionPlace(
           projection,
           executionId,
           executions
-            .filter((other) => other.nodeId === execution.nodeId)
+            .filter((other) => other.purpose === execution.purpose && other.name === execution.name)
             .map((other) => other.executionId),
         )}`
       : executionId;
@@ -481,23 +457,19 @@ export function RunMessage({
     (sessionId
       ? !bodyCheckFailed &&
         (live || !settled || bodiesPending) &&
-        visible.some(
-          (result) =>
-            !result.media &&
-            !projection.reviews[result.artifactVersionId] &&
-            textOf(result) === undefined,
-        )
+        visible.some((result) => !result.media && textOf(result) === undefined)
       : visible.some(
           (result) =>
             !result.media &&
-            !projection.reviews[result.artifactVersionId] &&
             result.artifactVersionId !== preservedTurn?.artifactVersionId &&
             bodyMetadataCurrent &&
             canReadArtifactBody(projection, result.artifactVersionId) &&
             state.artifactTexts[result.artifactVersionId] === undefined,
         ));
   // In a conversation only the lead's reply can become the answer; delegates speak in rows.
-  const lead = projection.executionOrder[0];
+  const lead = projection.executionOrder.find(
+    (id) => projection.executions[id]?.purpose === 'main',
+  );
   // Responses an interrupt cut, in call order: interrupted output, never the answer. In a
   // conversation they stay where they stood, through later replies and the run's end; what the
   // run writes after them comes below.
@@ -559,29 +531,22 @@ export function RunMessage({
   // state. A model request's name says nothing to the person, so it waits with the mark alone.
   const activeStep = process.rows.filter((row) => row.active).at(-1);
   const pendingStep =
-    activeStep &&
-    activeStep.kind !== 'model' &&
-    activeStep.kind !== 'advice' &&
-    activeStep.kind !== 'agent'
+    activeStep && activeStep.kind !== 'model' && activeStep.kind !== 'agent'
       ? stepName(activeStep)
       : null;
   const pendingWord = tw(presence.kind === 'working' ? 'activityWorking' : 'activityStarting');
-  // A turn that did not finish says so once: its readable cause, whether it made anything,
-  // and what to do next. One agent's failure is the turn's failure; a team lists its agents.
+
   const unfinished = Boolean(sessionId) && !working && presence.kind !== 'succeeded';
   const soleFailure = unfinished && executions.length <= 1 ? exposed[0] : undefined;
   const listed = soleFailure ? [] : exposed;
-  // An unfinished conversation turn always ends with its cause: the answering role's failure,
-  // however many roles the team has. Other roles' failures stay in the log and its count.
   const endFailure =
     soleFailure ??
     (unfinished && sessionId
-      ? exposed.find((execution) => execution.executionId === projection.executionOrder[0])
+      ? exposed.find((execution) => execution.executionId === lead)
       : undefined);
   const agentRow = (execution: (typeof executions)[number]) => (
     <li
       key={execution.executionId}
-      // In a conversation a team role's row is a part of the run row, and says its own state.
       data-chat-part={sessionId ? `role:${execution.executionId}` : undefined}
       className="flex min-w-0 flex-wrap items-center gap-x-2 text-caption"
     >
@@ -669,19 +634,17 @@ export function RunMessage({
   const partial = results?.kind === 'partial';
   const shownResults = handoff ? [] : visible;
   if (sessionId) {
-    // The row's three lines (composer-flow.md "튐 없는 본문" rule 3). The team's role rows, what
-    // went wrong in the steps and why the run stands still are in the log the head opens.
-    const team = listed.filter(
+    const primaryRows = listed.filter(
       (execution) => execution.executionId === lead && execution !== endFailure,
     );
     const log =
-      toolAttention || reasonLine || team.length ? (
+      toolAttention || reasonLine || primaryRows.length ? (
         <>
           {toolAttention}
           {reasonLine}
-          {team.length ? (
-            <section aria-label={t('teamActivity')} data-testid="team-activity">
-              <ul className="flex flex-col gap-1">{team.map(agentRow)}</ul>
+          {primaryRows.length ? (
+            <section aria-label={t('agentActivity')} data-testid="agent-activity">
+              <ul className="flex flex-col gap-1">{primaryRows.map(agentRow)}</ul>
             </section>
           ) : null}
         </>
@@ -726,19 +689,20 @@ export function RunMessage({
     // showed stay until the answer takes their place.
     if (liveWords) heldWords.current = liveWords;
     else if (!handoff) heldWords.current = null;
-    const shownText = liveWords ?? (handoff ? (heldWords.current ?? undefined) : undefined);
+    const shownText = answer
+      ? undefined
+      : (liveWords ?? (handoff ? (heldWords.current ?? undefined) : undefined));
     // The words an ended turn kept; only a response that never completed is marked as cut off.
     const kept = shownText && !working && !handoff ? shownText[1].text : null;
     const cutOff =
       kept !== null && shownText !== undefined && !projection.modelCalls[shownText[0]]?.responseRef;
     // The answer the conversation shows as it is: the body itself, not a result to count.
-    const inline = (result: ResultItem) =>
-      !partial && !result.media && !projection.reviews[result.artifactVersionId];
+    const inline = (result: ResultItem) => !partial && !result.media;
     // The one such answer hands its icon actions to the tail.
     const sole = shownResults.length === 1 ? shownResults[0] : undefined;
     const tailResult = sole && inline(sole) ? sole : undefined;
     const changes = fileChangeCount(toolCalls);
-    // Results drawn as their own folded blocks: images, reviews, partial results.
+    // Images and partial results have their own folded blocks.
     const blocks = visible.filter((result) => !inline(result)).length;
     const shownBlocks = shownResults.filter((result) => !inline(result));
     const resultBlock = (result: ResultItem, index: number) => (
@@ -747,7 +711,6 @@ export function RunMessage({
         result={result}
         text={textOf(result)}
         projection={projection}
-        criteria={criteria}
         bodyMetadataCurrent={bodyMetadataCurrent}
         readEnded={bodyCheckFailed || resultError}
         label={label}
@@ -784,19 +747,6 @@ export function RunMessage({
           ? [resultGroup]
           : [],
     );
-    // Advice a role ended before reading: a concern or a blocker stays here (features/advisor.md).
-    const unread = unreadAdviceOf(projection);
-    const adviserOf = (item: AdviceEntry) => {
-      const observer = projection.executions[item.observerExecutionId];
-      return observer ? label(observer.nodeId) : item.observerExecutionId;
-    };
-    const advisers = new Set(unread.map((item) => item.observerExecutionId));
-    const unreadName =
-      advisers.size > 1
-        ? ta('advisors', { count: advisers.size })
-        : unread[0]
-          ? adviserOf(unread[0])
-          : '';
     const receipt =
       sessionId && !working && projection.questionReplyCount
         ? {
@@ -820,18 +770,7 @@ export function RunMessage({
       reasonHead === 'cancel_confirmed' ||
       (reasonHead === 'adapter_worker_lost' &&
         (endFailure?.error === 'acp_worker_lost' || endFailure?.error === 'acp_prompt_timeout')) ||
-      (reasonHead === 'execution_failed' && reasonRest.split(' ')[0] === leadExecution?.nodeId);
-    const paths = defaultPaths(projection);
-    const record = (path: DefaultPath) => (
-      <Link
-        to="/sessions/$sessionId"
-        params={{ sessionId }}
-        search={{ panel: 'run' as const, run: runId, event: path.eventId }}
-        className="shrink-0 whitespace-nowrap text-muted-foreground underline underline-offset-2 hover:text-foreground"
-      >
-        {td('openRecord')}
-      </Link>
-    );
+      (reasonHead === 'execution_failed' && reasonRest.split(' ')[0] === leadExecution?.purpose);
     const toolBody = {
       of: (ref: string) => {
         const text = state.artifactTexts[ref];
@@ -857,7 +796,7 @@ export function RunMessage({
           <TurnProcess
             events={state.events}
             projection={projection}
-            definition={state.definition}
+            snapshot={state.snapshot}
             readSkillBody={readSkillBody}
             onOpenArtifact={onOpenArtifact}
             toolBody={toolBody}
@@ -889,13 +828,10 @@ export function RunMessage({
                   ) : projection.scheduledOccurrence ? (
                     <ScheduledOrigin scheduleId={projection.scheduledOccurrence.scheduleId} />
                   ) : null}
-                  {runLine}
                 </span>
-              ) : (
-                runLine
-              )
+              ) : null
             }
-            role={leadExecution ? label(leadExecution.nodeId) : null}
+            role={leadExecution ? label(leadExecution.purpose, leadExecution.name) : null}
             status={status}
             failed={failed}
             toggle={processShown}
@@ -906,7 +842,6 @@ export function RunMessage({
                 runId={runId}
                 sessionId={sessionId}
                 label={label}
-                session={store}
               />
             }
           >
@@ -917,20 +852,23 @@ export function RunMessage({
           <>
             <RunTail values={tailValues}>
               {/* The answer's actions keep their place whatever the line holds after them. */}
-              {tailResult ? (
+              {answer ? (
+                <TurnActions>
+                  <CopyTextButton text={answer.text} />
+                  {reviewAction}
+                </TurnActions>
+              ) : tailResult ? (
                 <ResultActions
                   projection={projection}
                   result={tailResult}
+                  reviewAction={reviewAction}
                   text={textOf(tailResult)}
-                  readable={
-                    bodyMetadataCurrent &&
-                    canReadArtifactBody(projection, tailResult.artifactVersionId)
-                  }
                   sessionId={sessionId}
                 />
               ) : kept !== null ? (
                 <TurnActions>
                   <CopyTextButton text={kept} />
+                  {reviewAction}
                   {sessionId &&
                   preservedTurn?.artifactVersionId &&
                   preservedTurn.answer === kept ? (
@@ -944,26 +882,8 @@ export function RunMessage({
                     />
                   ) : null}
                 </TurnActions>
-              ) : null}
-              {paths.said.length ? (
-                <DefaultPathSummary
-                  paths={paths.said}
-                  open={pathsOpen}
-                  controls={pathsId}
-                  onToggle={() => setPathsOpen((value) => !value)}
-                />
-              ) : null}
-              {unread.length ? (
-                // Written into the tail's own line, after what it held: an ended row keeps its
-                // height and nothing on it moves (rule 3). Narrow, its first line gives way.
-                <AdviceSummary
-                  name={unreadName}
-                  items={unread}
-                  open={adviceOpen}
-                  controls={adviceId}
-                  onToggle={() => setAdviceOpen((value) => !value)}
-                  criteria={criteria}
-                />
+              ) : reviewAction ? (
+                <TurnActions>{reviewAction}</TurnActions>
               ) : null}
               {receipt ? (
                 <span
@@ -979,28 +899,6 @@ export function RunMessage({
                 </span>
               ) : null}
             </RunTail>
-            {paths.said.length ? (
-              <Collapse id={pathsId} open={pathsOpen} hideWhenClosed className="text-caption">
-                <DefaultPathLines
-                  paths={paths.said}
-                  nodeLabel={label}
-                  action={record}
-                  className="pt-1"
-                />
-              </Collapse>
-            ) : null}
-            {unread.length ? (
-              // Opened by the person, so the row may grow under its tail.
-              <AdviceText
-                id={adviceId}
-                open={adviceOpen}
-                items={unread}
-                nameOf={adviserOf}
-                criteria={criteria}
-                {...(adviceSeen ? { onSeen: (shown) => adviceSeen.seen(runId, shown) } : {})}
-                className="text-caption"
-              />
-            ) : null}
           </>
         }
       >
@@ -1070,7 +968,14 @@ export function RunMessage({
             </Button>
           </p>
         ) : null}
-        {resultParts}
+        {answer ? (
+          <div data-testid="chat-result" className="flex min-w-0 flex-col gap-1 wrap-anywhere">
+            <span className="text-caption text-muted-foreground">{answer.attribution}</span>
+            <MessageBody text={answer.text} markdown size="chat" copy={false} />
+          </div>
+        ) : (
+          resultParts
+        )}
         {state.streamError ? (
           <p role="alert" className="text-caption text-danger">
             {state.streamError}
@@ -1082,10 +987,7 @@ export function RunMessage({
           <TurnEnd
             reason={
               unfinished && code && !repeatsHead ? (
-                <>
-                  <RunReason code={code} nodeLabel={label} />
-                  {paths.ending ? <> {record(paths.ending)}</> : null}
-                </>
+                <RunReason code={code} nodeLabel={label} />
               ) : null
             }
             failure={
@@ -1099,21 +1001,19 @@ export function RunMessage({
             actions={endActions}
           />
         ) : null}
+        <ConversationReceipts key={runId} store={store} runId={runId} />
       </RunRow>
     );
   }
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      {/* Outside a conversation: the run's controls, the cards that need the person, what went
-          wrong, then the work log, the reply and the results. */}
-      {working ? <RunActions session={store} compact /> : null}
       {approval}
       {toolAttention}
       {reasonLine}
       {busy.length || listed.length ? (
         <section
-          aria-label={t('teamActivity')}
-          data-testid="team-activity"
+          aria-label={t('agentActivity')}
+          data-testid="agent-activity"
           className="text-caption"
         >
           {listed.length ? (
@@ -1260,7 +1160,6 @@ export function RunMessage({
           result={result}
           text={textOf(result)}
           projection={projection}
-          criteria={criteria}
           bodyMetadataCurrent={bodyMetadataCurrent}
           readEnded={bodyCheckFailed || resultError}
           label={label}
@@ -1311,26 +1210,28 @@ function resultLink(projection: RunProjection, sessionId: string | null) {
   };
 }
 
-/** A result's icon actions: copy its text, open it in the results. */
 function ResultActions({
+  reviewAction,
   projection,
   result,
   text,
-  readable,
+  openable = false,
   sessionId,
 }: {
   projection: RunProjection;
+  reviewAction?: ReactNode;
   result: ResultItem;
   text: string | undefined;
-  readable: boolean;
+  openable?: boolean;
   sessionId: string | null;
 }) {
   const tr = useTranslations('Results');
-  if (text === undefined && !readable) return null;
+  if (text === undefined && !openable) return null;
   const { location, search } = resultLink(projection, sessionId);
   return (
     <TurnActions>
       {text !== undefined ? <CopyTextButton text={text} /> : null}
+      {reviewAction}
       {sessionId &&
       TERMINAL_RUN_STATUSES.has(projection.status) &&
       projection.output?.artifactVersionIds.includes(result.artifactVersionId) ? (
@@ -1343,7 +1244,7 @@ function ResultActions({
           }}
         />
       ) : null}
-      {readable ? (
+      {openable ? (
         <Tooltip content={tr('openResults')}>
           <Button
             size="icon"
@@ -1351,8 +1252,6 @@ function ResultActions({
             aria-label={tr('openResults')}
             render={<Link {...location} search={search(result.artifactVersionId)} />}
           >
-            {/* A document: the run record's link keeps the mark that opens beside the
-                conversation, so the two destinations look apart. */}
             <FileText />
           </Button>
         </Tooltip>
@@ -1365,7 +1264,6 @@ function ChatResult({
   result,
   text,
   projection,
-  criteria,
   label,
   sessionId,
   partial,
@@ -1378,8 +1276,7 @@ function ChatResult({
   result: ResultItem;
   text: string | undefined;
   projection: RunProjection;
-  criteria: ReturnType<typeof criteriaVersions>;
-  label: (nodeId: string) => string;
+  label: (purpose: string, recorded?: string) => string;
   sessionId: string | null;
   partial: boolean;
   first: boolean;
@@ -1404,30 +1301,22 @@ function ChatResult({
     if ((open === true || inline) && (text !== undefined || result.media)) markRunReviewed();
   }, [open, inline, text, result.media]);
   const author = projection.executions[result.authorExecutionId];
-  const review = projection.reviews[result.artifactVersionId];
   const readable = bodyMetadataCurrent && canReadArtifactBody(projection, result.artifactVersionId);
-  const target = review ? projection.artifacts[review.targetVersionId] : null;
   // No body is on its way: what is unconfirmed or readable but unread waits for nothing.
-  const unread = readEnded && (!bodyMetadataCurrent || (readable && !result.media && !review));
-  const { location, search } = resultLink(projection, sessionId);
-  const artifactLink = (id: string) => (
-    <Link {...location} search={search(id)} className="underline">
-      {projection.artifacts[id]?.name ?? id} · {id}
-    </Link>
-  );
+  const unread = readEnded && (!bodyMetadataCurrent || (readable && !result.media));
   const actions = actionsInTail ? null : (
     <ResultActions
       projection={projection}
       result={result}
       text={text}
-      readable={readable}
+      openable={readable && !inline}
       sessionId={sessionId}
     />
   );
   // The model call that wrote the answer: a quote of it counts in its drawn text.
   const replyCall = projection.artifacts[result.artifactVersionId]?.modelCallId;
   // in a conversation the answer is always visible, without a version header.
-  if (sessionId && !partial && !result.media && !review)
+  if (sessionId && !partial && !result.media)
     return (
       <div className="flex min-w-0 flex-col gap-1 wrap-anywhere" data-testid="chat-result">
         {text !== undefined ? (
@@ -1459,7 +1348,8 @@ function ChatResult({
         {result.name} v{result.version}
         {author ? (
           <span>
-            · {label(author.nodeId)} #{projection.executionOrder.indexOf(author.executionId) + 1}
+            · {label(author.purpose, author.name)} #
+            {projection.executionOrder.indexOf(author.executionId) + 1}
           </span>
         ) : null}
         <ChevronRight
@@ -1480,22 +1370,6 @@ function ChatResult({
               name={result.name}
               media={result.media}
             />
-          ) : review ? (
-            <ReviewSummary
-              review={review}
-              criteria={criteria}
-              artifactLink={artifactLink}
-              evidenceLink={(id) => (projection.artifacts[id] ? artifactLink(id) : null)}
-              target={
-                <Link
-                  {...location}
-                  search={search(review.targetVersionId)}
-                  className="underline-offset-2 hover:underline"
-                >
-                  {target ? `${target.name} v${target.version}` : review.targetVersionId}
-                </Link>
-              }
-            />
           ) : text === undefined ? (
             <p className="text-caption text-muted-foreground">{ta('loading')}</p>
           ) : (
@@ -1506,4 +1380,21 @@ function ChatResult({
       ) : null}
     </details>
   );
+}
+
+function ConversationReceipts({
+  store,
+  runId,
+}: {
+  store: ReturnType<typeof useCorralRun>['store'];
+  runId: string;
+}) {
+  const target = `run:${runId}`;
+  const { hasUnconfirmedRunCommands, runFor, liveRun } = useServices();
+  const [commands] = useState(
+    () => liveRun?.(runId) ?? (hasUnconfirmedRunCommands?.(runId) ? runFor(runId) : store),
+  );
+  return useOpenReceipts(commands, target) ? (
+    <CommandReceipts session={commands} target={target} openOnly lines actionSize="compact" />
+  ) : null;
 }

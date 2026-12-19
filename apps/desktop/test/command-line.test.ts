@@ -1,5 +1,6 @@
+import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { commandLineReply } from '../src/command-line.ts';
+import { commandLineReply, desktopProfilePath } from '../src/command-line.ts';
 
 describe('flags answered before the app starts', () => {
   it('prints the app version for --version', () => {
@@ -20,4 +21,15 @@ describe('flags answered before the app starts', () => {
   it('does not read the executable path as a flag', () => {
     expect(commandLineReply(['--version'], '1.2.3')).toBeNull();
   });
+});
+
+it('isolates the application state from earlier default and explicitly selected data folders', () => {
+  const root = resolve('profile');
+  const separate = resolve('other profile');
+  const expected = join(root, 'playbook-profile');
+  expect(desktopProfilePath(['corral'], root)).toBe(expected);
+  expect(desktopProfilePath(['corral', '--data-dir=relative'], root)).toBe(expected);
+  expect(desktopProfilePath(['corral', '--data-dir=' + separate], root)).toBe(
+    join(separate, 'playbook-profile'),
+  );
 });

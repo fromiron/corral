@@ -41,12 +41,9 @@ export function SecretRequestCard({
 }) {
   const t = useTranslations('SecretRequest');
   const all = useStore(session, (s) => s.projection?.approvals);
-  const nodes = useStore(session, (s) => s.definition?.nodes);
   const executions = useStore(session, (s) => s.projection?.executions);
-  const roleOf = (executionId: string | undefined) => {
-    const nodeId = executionId ? executions?.[executionId]?.nodeId : undefined;
-    return nodeId ? (nodes?.find((node) => node.id === nodeId)?.label ?? null) : null;
-  };
+  const roleOf = (executionId: string | undefined) =>
+    executionId ? (executions?.[executionId]?.name ?? null) : null;
   const fresh = useFreshDecisions(session, 'approval');
   const secrets = useMemo(() => Object.values(all ?? {}).filter(isSecret), [all]);
   const waiting = secrets.filter((approval) => approval.status === 'pending');

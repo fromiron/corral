@@ -1,7 +1,7 @@
 import type { ChangeSetView, ReviewCommentView } from '@corral/client';
 import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import type { RunSummary, SessionEntryStart, WorkSession } from '@corral/core';
-import { Button, cn, fontWeights, Select, Tooltip, useSize } from '@corral/react/components';
+import { Button, cn, fontWeights, Tooltip, useSize } from '@corral/react/components';
 import { Trash2 } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { type ReactNode, useEffect, useState } from 'react';
@@ -9,19 +9,20 @@ import { createPortal } from 'react-dom';
 import { useTranslations } from 'use-intl';
 import { createPendingSessionCommands } from '../../pendingCommands.ts';
 import { useServices } from '../../services.tsx';
-import { conversationRequest, newCommandId, steer, steerTargets } from '../../sessionActions.ts';
+import { conversationRequest, newCommandId, steer, steerReceiver } from '../../sessionActions.ts';
 import {
-  autoChoiceFor,
-  autoNotReady,
-  autoReasoningUnsupported,
+  modelChoiceFor,
+  modelNotReady,
+  reasoningUnsupported,
   sessionRunMode,
-} from '../../workbench/autoChoice.ts';
+} from '../../workbench/modelChoice.ts';
 import { useSettingsNavigation } from '../../workbench/navigation.ts';
 import { CommentBody } from '../../workbench/ReviewCommentForm.tsx';
+import { useReading } from '../../workbench/reading.ts';
 import { rangeChanged, sideText } from '../../workbench/reviewComments.ts';
 import { entryStart } from '../../workbench/session/composer/send.ts';
+import { pendingWork } from '../../workbench/session/WorkResponse.tsx';
 import { useModelProfiles } from '../../workbench/useModels.ts';
-import { useRemembered } from '../Workbench.tsx';
 
 const semibold = { fontVariationSettings: fontWeights.semibold };
 
@@ -92,6 +93,7 @@ export function CommentsPanel({
   session,
   runs,
   runsReady = true,
+  sourceRunId,
   comments,
   current,
   composer,
@@ -103,6 +105,7 @@ export function CommentsPanel({
   session: WorkSession;
   runs: RunSummary[];
   runsReady?: boolean;
+  sourceRunId?: string | undefined;
   comments: ReviewCommentView[];
   current: ChangeSetView | null;
   composer?: ReactNode;
@@ -121,29 +124,29 @@ export function CommentsPanel({
   const services = useServices();
   const { workspaces } = services;
   const profiles = useModelProfiles();
-  const [teamMode] = useRemembered<'none' | 'auto'>(
-    `corral:team-mode:${session.sessionId}`,
-    'none',
-  );
   const [pending, setPending] = useState(
     () => pendingReviewCommands.get(session.sessionId) ?? null,
   );
-  const active = runs.find((r) => !TERMINAL_RUN_STATUSES.has(r.status)) ?? null;
+  const active = runs.find((r) => !r.aside && !TERMINAL_RUN_STATUSES.has(r.status)) ?? null;
   const activeRunId = active?.runId;
-  const [targets, setTargets] = useState<{ id: string; label: string }[]>([]);
-  const [target, setTarget] = useState('next');
+  const [target, setTarget] = useState<{
+    runId: string;
+    id: string;
+    interruptible: boolean;
+  } | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    setTargets([]);
+    setTarget(null);
     if (!activeRunId) return;
     let live = true;
     let revision = 0;
     const reload = () => {
       const read = ++revision;
-      void steerTargets(services, activeRunId).then(
-        (targets) => live && read === revision && setTargets(targets),
-        () => live && read === revision && setTargets([]),
+      void steerReceiver(services, activeRunId).then(
+        (main) =>
+          live && read === revision && setTarget(main ? { ...main, runId: activeRunId } : null),
+        () => live && read === revision && setTarget(null),
       );
     };
     reload();
@@ -160,21 +163,39 @@ export function CommentsPanel({
   );
   const movedRanges = useMovedRanges(session.sessionId, current, comments);
   const steering = Boolean(active) && !pending;
-  const destinations = [
-    ...(steering ? [] : [{ value: 'next', label: t('sendNext') }]),
-    ...targets.map((x) => ({ value: x.id, label: t('sendSteer', { label: x.label }) })),
-  ];
-  const destination = !steering
-    ? 'next'
-    : destinations.length === 1
-      ? (destinations[0]?.value ?? target)
-      : target;
-  const steerTo = targets.find((x) => x.id === destination);
-  const choice = autoChoiceFor(session.auto, profiles);
+  const steerTo = target?.runId === activeRunId ? target : null;
+  const [attempt, retryRead] = useState(0);
+  const waiting = !steering && !pending && runs.some(pendingWork);
+  const throughRunId = runs.find((run) => TERMINAL_RUN_STATUSES.has(run.status))?.runId;
+  const source = session.entries.find(
+    (entry) => entry.intent !== 'steer' && entry.runId === (sourceRunId ?? throughRunId),
+  )?.start;
+  const reviewed = runs.find((run) => run.runId === (sourceRunId ?? throughRunId));
+  const lookup =
+    !steering &&
+    !pending &&
+    !waiting &&
+    runsReady &&
+    drafts.length &&
+    reviewed &&
+    (reviewed.work || reviewed.round > 1)
+      ? reviewed.requestId
+      : undefined;
+  const detail = useReading(lookup ?? '', String(attempt), () =>
+    lookup ? services.transport.getWorkRequest(lookup) : Promise.resolve(null),
+  );
+  const absent = !!lookup && (detail.state !== 'ready' || !detail.value);
+  const original = pending?.request ?? detail.value?.options ?? source;
+  const choice = original?.choice ?? modelChoiceFor(session.choice, profiles);
+  const modelName =
+    choice.externalAgent?.agentId ??
+    profiles?.find((profile) => profile.profileId === choice.modelProfile)?.label ??
+    choice.modelProfile;
   const mode = sessionRunMode(services.mode, services.live);
-  const modelBlocked = !pending && !active && autoNotReady(choice, profiles, mode);
-  const reasoningBlocked = !pending && !active && autoReasoningUnsupported(choice, profiles, mode);
-  const startBlocked = modelBlocked || reasoningBlocked || (!pending && !runsReady);
+  const modelBlocked = !pending && !active && modelNotReady(choice, profiles, mode);
+  const reasoningBlocked = !pending && !active && reasoningUnsupported(choice, profiles, mode);
+  const startBlocked =
+    waiting || absent || modelBlocked || reasoningBlocked || (!pending && !runsReady);
 
   const send = async () => {
     if (!workspaces || busy || startBlocked || (!pending && drafts.length === 0)) return;
@@ -183,7 +204,7 @@ export function CommentsPanel({
     try {
       const ids = pending ? pending.key.split('\0') : drafts.map((c) => c.commentId);
       const text =
-        pending?.autoRequest?.brief ?? (await workspaces.feedbackText(session.sessionId, ids));
+        pending?.request?.brief ?? (await workspaces.feedbackText(session.sessionId, ids));
       let runId: string | null = null;
       let executionId: string | null = null;
       let sent = false;
@@ -192,31 +213,47 @@ export function CommentsPanel({
       let start: SessionEntryStart | null = null;
       const next = Boolean(pending) || !active;
       if (next) {
-        const command = pending ?? { key: ids.join('\0'), commandId: newCommandId() };
-        // A lost answer keeps the original model, team, conversation and comment batch.
-        command.autoRequest ??= structuredClone(
-          conversationRequest(services, session, {
-            commandId: command.commandId,
-            brief: text,
-            choice,
-            team: teamMode,
-            throughRunId: runs.find((run) => TERMINAL_RUN_STATUSES.has(run.status))?.runId,
-          }),
-        );
+        const command: NonNullable<typeof pending> = pending ?? {
+          key: ids.join('\0'),
+          commandId: newCommandId(),
+        };
+        if (!command.request) {
+          const proposal = {
+            ...conversationRequest(services, session, {
+              commandId: command.commandId,
+              brief: text,
+              choice,
+              ...(throughRunId ? { throughRunId } : {}),
+            }),
+          };
+          const ready = await services.transport.prepareRun(proposal);
+          if (!ready.ready) {
+            setNote(ready.problems[0]?.message ?? t('notReady'));
+            return;
+          }
+          command.request = proposal;
+        }
         pendingReviewCommands.set(session.sessionId, command);
         setPending(command);
         commandId = command.commandId;
-        start = entryStart(command.autoRequest);
-        const result = await services.startAuto(command.autoRequest);
+        start = entryStart(command.request);
+        const result = await services.transport.startRun(command.request);
         runId = result.runId;
         detail = result.receipt.error?.message ?? null;
         sent = runId !== null;
       } else if (active && steerTo) {
-        ({ sent, detail, commandId } = await steer(services, active.runId, steerTo.id, text));
+        ({ sent, detail, commandId } = await steer(
+          services,
+          active.runId,
+          steerTo.id,
+          text,
+          steerTo.interruptible,
+        ));
         runId = active.runId;
         executionId = steerTo.id;
       } else {
-        detail = 'choose an execution';
+        setNote(tc('targetNone'));
+        return;
       }
       await workspaces.recordFeedback(session.sessionId, {
         commentIds: ids,
@@ -315,14 +352,27 @@ export function CommentsPanel({
               </li>
             ))}
           </ul>
-          {destinations.length > 1 ? (
-            <Select
-              label={t('sendTo')}
-              value={destination}
-              disabled={busy || Boolean(pending) || !runsReady}
-              onValueChange={setTarget}
-              options={destinations}
-            />
+          {waiting ? (
+            <p role="status" className="m-0 text-caption text-muted-foreground">
+              {t('waitForResult')}
+            </p>
+          ) : absent ? (
+            <div role="status" className="text-caption text-muted-foreground">
+              {detail.state === 'loading' ? (
+                widgets('runLoading')
+              ) : (
+                <>
+                  {t('originalUnavailable')}{' '}
+                  <Button variant="tertiary" onClick={() => retryRead((value) => value + 1)}>
+                    {ts('retry')}
+                  </Button>
+                </>
+              )}
+            </div>
+          ) : !steering && runsReady ? (
+            <div className="text-caption text-muted-foreground wrap-anywhere">
+              {t('sendNext')} · {modelName}
+            </div>
           ) : null}
           {sendSlot === undefined
             ? sendButton
@@ -342,7 +392,7 @@ export function CommentsPanel({
             {modelBlocked
               ? profiles === null
                 ? t('modelsUnavailable')
-                : ts('autoNotReady', {
+                : ts('modelNotReady', {
                     model:
                       profiles.find((profile) => profile.profileId === choice.modelProfile)
                         ?.label ?? choice.modelProfile,

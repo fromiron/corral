@@ -232,7 +232,7 @@ for (const locale of ['en', 'ko']) {
         providerOptions: { setup: () => ({ meetingBudget: { maxCalls: 2, maxConcurrent: 2 } }) },
         agentReply: {
           reply: (_turn, input) =>
-            input.role.name === 'Alpha'
+            input.agent.name === 'Alpha'
               ? locale === 'ko'
                 ? '이번에는 검색만 먼저 공개하죠. @Beta 어떻게 생각하세요?'
                 : 'Let’s launch search first. @Beta what do you think?'
@@ -293,7 +293,7 @@ for (const locale of ['en', 'ko']) {
         agentReply: {
           reply: simulatedReply,
           beforeReply: async (_turn, input) => {
-            if (input.role.name === 'Secretary') throw new Error('HTTP 500: provider unavailable');
+            if (input.agent.name === 'Secretary') throw new Error('HTTP 500: provider unavailable');
           },
         },
       });

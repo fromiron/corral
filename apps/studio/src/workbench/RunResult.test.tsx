@@ -137,6 +137,25 @@ const evaluated: NonNullable<RunResultBundle['verdict']> = {
   evidenceAuthority: 'host_verified',
   nextAction: 'review_changes',
 };
+it.each(['no_workspace', 'no_command', 'unchanged'] as const)(
+  'skips the duplicate success footer on a plain answer with %s',
+  async (reason) => {
+    const bundle = resultBundle({
+      changes:
+        reason === 'unchanged'
+          ? { kind: 'snapshot', from: 'a'.repeat(40), to: 'a'.repeat(40), files: [] }
+          : { kind: 'unavailable', reason },
+      verdict: {
+        ...evaluated,
+        checks: { kind: 'unconfigured' },
+        changedFilesCount: 0,
+        nextAction: 'none',
+      },
+    });
+    const { container } = await mount(server(async () => bundle));
+    expect(line(container)).toBeNull();
+  },
+);
 const earlier = bundleCheck('payment', 'pass', {
   verificationId: 'earlier',
   matchesFinalTree: false,
@@ -290,7 +309,8 @@ it('says a finished run’s result in one line and reads no plan until the perso
             reviewFindings: [
               {
                 runId: 'run_2',
-                executionId: 'e',
+                attemptId: 'review',
+                artifactVersionId: 'answer',
                 round: 1,
                 text: 'Too long',
                 severity: 'required',
@@ -716,7 +736,8 @@ it('draws a line for a run without a folder when the conversation’s review nee
 const ended = (runId: string, sessionId: string, startedAt: string, more = {}): RunSummary => ({
   runId,
   status: 'succeeded',
-  corralId: 'team',
+  requestId: 'request_1',
+  round: 1,
   projectId: 'project',
   sessionId,
   startedAt,
@@ -730,7 +751,7 @@ const conversation = (sessionId: string, title: string, requests: [string, strin
     entries: requests.map(([runId, text]) => ({ runId, text, intent: 'request' })),
   }) as unknown as WorkSession;
 
-it('compares with another run of the project from a menu grouped by conversation, without leaving the conversation', async () => {
+it('never fetches unrelated conversations to compare a response when expanding its evidence', async () => {
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
     addEventListener() {},
@@ -750,7 +771,7 @@ it('compares with another run of the project from a menu grouped by conversation
     ended('run_9', 'session_b', '2026-11-10T03:00:00Z'),
     ended('run_far', 'session_far', '2026-11-10T03:30:00Z', { projectId: 'elsewhere' }),
   ]);
-  const { container, onOpenChanges } = await mount(
+  const { container } = await mount(
     server(async () => resultBundle()),
     vi.fn(),
     {
@@ -764,32 +785,8 @@ it('compares with another run of the project from a menu grouped by conversation
     container.querySelector<HTMLButtonElement>('[data-testid="run-result-compare"]');
   expect(compare()).toBeNull();
   await open(container);
-  expect(compare()?.textContent).toBe('ReviewScope.compareOther');
+  expect(compare()).toBeNull();
   expect(listRuns).not.toHaveBeenCalled();
-  await act(async () => compare()?.click());
-  await act(async () => {});
-  expect(listSessions).toHaveBeenCalledExactlyOnceWith('project');
-  const groups = [...document.querySelectorAll('[role="menu"] [data-slot="menu-group"]')].map(
-    (group) => [
-      group.querySelector('[data-slot="menu-label"]')?.textContent,
-      [...group.querySelectorAll('[role="menuitem"]')].map((item) =>
-        item.getAttribute('aria-label'),
-      ),
-    ],
-  );
-  expect(groups).toEqual([
-    ['Notes', ['Sessions.runNumber{"number":1} · Draft the notes']],
-    ['Second try', ['Sessions.runNumber{"number":1} · Draft the notes again']],
-  ]);
-  const other = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) =>
-    item.textContent?.includes('Draft the notes again'),
-  );
-  await act(async () => other?.click());
-  expect(onOpenChanges).toHaveBeenCalledExactlyOnceWith({
-    scope: 'runs',
-    runId: 'run_2',
-    otherRunId: 'run_9',
-  });
 });
 
 it('lists the automatic checks still waiting or left out beside the ones with a verdict', async () => {

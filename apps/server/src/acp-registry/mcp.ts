@@ -13,7 +13,12 @@ import {
   parametersOf,
   TOOL_TEXT,
 } from '@corral/adapter-pi';
-import type { AgentHost, AgentStartInput, DecisionCancellation } from '@corral/contracts';
+import {
+  type AgentHost,
+  type AgentStartInput,
+  type DecisionCancellation,
+  piExecutionTools,
+} from '@corral/contracts';
 import { createMcpToolName, McpClient } from '@earendil-works/pi-mcp';
 import { z } from 'zod';
 import type { McpService } from '../harness/mcp-service.ts';
@@ -42,31 +47,27 @@ function result(text: string, isError = false) {
 
 function builtinTools(input: AgentStartInput, host: AgentHost): AcpMcpTool[] {
   if (input.assignment.kind === 'advisor' || input.meeting) return [];
-  const names: (
-    | 'report_claims'
-    | 'spawn_subagents'
-    | 'await_tasks'
-    | 'ask'
-    | 'reply'
-    | 'read_artifact'
-  )[] = ['report_claims'];
-  const allowed = input.role.allowedCollaborationTools;
-  if (input.capabilities.delegateTo.length && allowed.includes('spawn_subagents'))
-    names.push('spawn_subagents');
-  if (input.capabilities.delegateTo.length && allowed.includes('await_tasks'))
-    names.push('await_tasks');
-  if (input.capabilities.askTo.length && allowed.includes('ask')) names.push('ask');
-  if (
-    (input.assignment.kind === 'question' || input.capabilities.replyToChildren) &&
-    allowed.includes('reply')
-  )
-    names.push('reply');
-  if (allowed.includes('read_artifact')) names.push('read_artifact');
+  const offered = piExecutionTools(input);
+  const names = (
+    [
+      'ask_advisor',
+      'report_claims',
+      'spawn_subagents',
+      'await_tasks',
+      'ask',
+      'reply',
+      'read_artifact',
+    ] as const
+  ).filter((name) => offered.includes(name));
   return names.map((name) => ({
     name,
     description: TOOL_TEXT[name],
     inputSchema: {
-      ...parametersOf(name, { ...input.capabilities, assignment: input.assignment }, 'provider'),
+      ...parametersOf(
+        name,
+        { assignment: input.assignment, ...(input.canDelegate ? { canDelegate: true } : {}) },
+        'provider',
+      ),
     },
     async call(args, signal) {
       signal.throwIfAborted();
@@ -102,7 +103,7 @@ export function makeAcpMcpTools(
   return async (input, host) => {
     const tools = builtinTools(input, host);
     const selection = input.externalMcpSelection;
-    const refs = input.role.mcpTools ?? [];
+    const refs = input.agent.mcpTools ?? [];
     if (!selection || !refs.length) return { tools };
     if (!host.answerExternalPermission || !host.reportExternalTool)
       throw new Error('ACP MCP requires a host permission and evidence broker');

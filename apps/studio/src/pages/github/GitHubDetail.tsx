@@ -31,9 +31,6 @@ function prepareDraft(id: string, attachment: TextAttachment) {
   if (hasComposerDraftHistory(id)) return false;
   writeComposerDraft(id, {
     text: '',
-    intent: null,
-    target: null,
-    targetLabel: null,
     references: [],
     attachments: [attachment],
   });
@@ -148,7 +145,6 @@ function ItemDialog({
           0,
           SESSION_TITLE_MAX,
         ),
-        corralId: null,
       });
       if (!result.ok) {
         setError(t('createFailed'));

@@ -22,9 +22,9 @@ import { FAKE_PROFILES, fakeOpenAI, fauxAssistantMessage, fauxToolCall } from '.
 it('transmits a value through authenticated HTTP, passes it again in the conversation without a card, and retains no output or answer data', async () => {
   const root = mkdtempSync(join(tmpdir(), 'corral-secret-request-'));
   const workspace = join(root, 'workspace');
-  mkdirSync(join(workspace, '.corral'), { recursive: true });
+  mkdirSync(join(workspace, '.corral-state'), { recursive: true });
   writeFileSync(
-    join(workspace, '.corral', 'config.json'),
+    join(workspace, '.corral-state', 'config.json'),
     JSON.stringify({ schemaVersion: '0.1', modelProfiles: FAKE_PROFILES }),
   );
   const fake = fakeOpenAI({ configDir: join(root, 'config'), codexLogin: {} });
@@ -85,7 +85,7 @@ it('transmits a value through authenticated HTTP, passes it again in the convers
         profile: {
           name: 'Explicit Auto commands',
           policy: 'trusted-native',
-          allowedTools: ['run_command', 'write_artifact', 'submit_result'],
+          allowedTools: ['run_command'],
           resources: [],
           startupCommands: [],
         },
@@ -103,7 +103,6 @@ it('transmits a value through authenticated HTTP, passes it again in the convers
         ? 'if (!$env:SECRET_VAR) { exit 5 }; echo $env:SECRET_VAR'
         : 'test -n "$SECRET_VAR" || exit 5; echo "$SECRET_VAR"';
     fake.setResponses([
-      fauxAssistantMessage('{"template":"single","reason":"Direct answer."}'),
       fauxAssistantMessage(
         [
           fauxToolCall('run_command', {
@@ -127,24 +126,9 @@ it('transmits a value through authenticated HTTP, passes it again in the convers
           { stopReason: 'toolUse' },
         );
       },
-      fauxAssistantMessage([fauxToolCall('write_artifact', { text: 'Done.' })], {
-        stopReason: 'toolUse',
-      }),
-      (context) =>
-        fauxAssistantMessage(
-          [
-            fauxToolCall('submit_result', {
-              artifactVersionIds: [
-                JSON.stringify(context.messages)
-                  .match(/artv_[a-f0-9]{32}/g)
-                  ?.at(-1) ?? 'missing_artifact',
-              ],
-            }),
-          ],
-          { stopReason: 'toolUse' },
-        ),
+      fauxAssistantMessage('Done.'),
     ]);
-    const { runId } = await json('/runs/auto', {
+    const { runId } = await json('/runs', {
       schemaVersion: '0.1',
       commandId: 'start_secret',
       sessionId: session.sessionId,
@@ -248,7 +232,9 @@ it('transmits a value through authenticated HTTP, passes it again in the convers
       writeFileSync(join(treeRoot, readdirSync(treeRoot)[0]!, session.sessionId, 'release'), '');
     }
     await vi.waitFor(() => expect(nextTurn.waiting).toBe(1), { timeout: 10000 });
-    const journal = new DatabaseSync(join(workspace, '.corral', 'corral.db'), { readOnly: true });
+    const journal = new DatabaseSync(join(workspace, '.corral-state', 'corral.db'), {
+      readOnly: true,
+    });
     try {
       const ref =
         server.coordinator.getSnapshot(runId).projection.approvals[request.requestId]?.tool
@@ -325,7 +311,7 @@ it('transmits a value through authenticated HTTP, passes it again in the convers
       (await json('/sessions/search', { query: value, includeTranscript: true })).hits,
     ).toEqual([]);
     expect(savedCredentials()).toEqual(credentialsBefore);
-    const db = new DatabaseSync(join(workspace, '.corral', 'corral.db'), { readOnly: true });
+    const db = new DatabaseSync(join(workspace, '.corral-state', 'corral.db'), { readOnly: true });
     try {
       const events = JSON.stringify(db.prepare('SELECT * FROM run_events').all());
       expect(
@@ -337,7 +323,7 @@ it('transmits a value through authenticated HTTP, passes it again in the convers
         events,
         JSON.stringify(db.prepare('SELECT * FROM artifact_texts').all()),
         JSON.stringify(db.prepare('SELECT * FROM commands').all()),
-        JSON.stringify(await json(`/runs/${runId}/export`)),
+        JSON.stringify(await json(`/runs/${runId}/export`, {})),
         JSON.stringify(fake.seen),
         JSON.stringify(await transport.getSnapshot(runId)),
         JSON.stringify(stream),

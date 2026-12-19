@@ -53,7 +53,7 @@ test('the same comparison survives a server restart without replacing its source
         commandId: 'restart_comparison',
         prompt: 'Compare these independent results.',
         mode: 'mock',
-        modelProfiles: ['model-a', 'model-b'],
+        choices: [{ modelProfile: 'model-a' }, { modelProfile: 'model-b' }],
       });
       return { parent, receipt };
     });
@@ -66,7 +66,7 @@ test('the same comparison survives a server restart without replacing its source
     await expect
       .poll(() => corral.server.coordinator.getSnapshot(baseline).projection.status)
       .toBe('succeeded');
-    const dbPath = join(corral.workspace, '.corral', 'corral.db');
+    const dbPath = join(corral.workspace, '.corral-state', 'corral.db');
     const cut = join(corral.workspace, 'synthetic-restart.sqlite');
     const database = new DatabaseSync(dbPath);
     try {

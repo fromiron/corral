@@ -32,7 +32,6 @@ export function cancellationFromSignal(signal: AbortSignal): DecisionCancellatio
 }
 export interface RequestRuntimeOptions {
   store: ModelAttemptStore;
-  onUsage?(intent: ModelRequestIntent): void;
   quotaRevision?(providerId: string): string | undefined;
   onResponseHeaders?(
     providerId: string,
@@ -66,25 +65,6 @@ export class ModelRequestRuntime {
     if (remaining <= 0) this.cooldowns.delete(provider);
     return Math.max(0, remaining);
   }
-  chooserUsage(requestId: string) {
-    const attempts = this.options.store
-      .list(requestId)
-      .filter(
-        (attempt) =>
-          attempt.intent.owner.kind === 'chooser' &&
-          attempt.intent.requestId === requestId &&
-          attempt.prepared,
-      );
-    if (!attempts.length) return null;
-    const usage = { inputTokens: 0, outputTokens: 0 };
-    for (const attempt of attempts) {
-      const { inputTokens, outputTokens } = attempt.usage;
-      if (inputTokens === null || outputTokens === null) return null;
-      usage.inputTokens += inputTokens;
-      usage.outputTokens += outputTokens;
-    }
-    return usage;
-  }
   stream(
     models: Pick<Models, 'streamSimple'>,
     model: Model<string>,
@@ -98,6 +78,8 @@ export class ModelRequestRuntime {
     onDispatch?: () => (() => void) | null,
   ) {
     const out = createAssistantMessageEventStream();
+    const completesWork =
+      intent.purpose === 'independent_review' || intent.purpose === 'goal_judgement';
     const now = () => (this.options.now?.() ?? new Date()).toISOString();
     const quotaRevision = this.options.quotaRevision?.(model.provider);
     const signal = options.signal ?? new AbortController().signal;
@@ -196,7 +178,6 @@ export class ModelRequestRuntime {
             Math.max(this.retryAfterMs(model.provider), attempt.failure.retryAfterMs),
         );
       save();
-      this.options.onUsage?.(intent);
       meter.observe(normalizedContext, model, message);
       if (signal.aborted && reported)
         await lease?.lateUsage(
@@ -253,7 +234,7 @@ export class ModelRequestRuntime {
         } catch {
           terminate('STORAGE_ERROR');
         } finally {
-          terminate('CANCELLED');
+          if (!completesWork) terminate('CANCELLED');
         }
       };
       try {
@@ -393,7 +374,7 @@ export class ModelRequestRuntime {
         for await (const event of stream) {
           if ('delta' in event || event.type === 'done') attempt.firstEventAt ??= now();
           if (event.type !== 'done' && event.type !== 'error') responseStarted = true;
-          if (!ended)
+          if (!ended && !completesWork)
             out.push(
               event.type === 'error'
                 ? {

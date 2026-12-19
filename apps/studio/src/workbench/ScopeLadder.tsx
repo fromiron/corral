@@ -5,8 +5,8 @@ import { useTranslations } from 'use-intl';
 import { useSettingsNavigation } from './navigation.ts';
 import { settingsRowTarget } from './settingsRowTarget.ts';
 
-type Step = 'personal' | 'project' | 'role' | 'run';
-const STEPS: Step[] = ['personal', 'project', 'role', 'run'];
+type Step = 'personal' | 'project' | 'run';
+const STEPS: Step[] = ['personal', 'project', 'run'];
 
 /**
  * Where a run's work style comes from, in order (#88). The row being edited holds its own

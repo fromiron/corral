@@ -2,7 +2,7 @@
 import type { RunEvent } from '@corral/contracts';
 import { emptyProjection, type RunProjection } from '@corral/core';
 import { runTrace } from '@corral/react';
-import { linearCorral } from '@corral/testkit';
+import { runSnapshot } from '@corral/testkit';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -25,10 +25,16 @@ const record = (type: string, payload: Record<string, unknown>, ms: number) =>
     payload,
   }) as unknown as RunEvent;
 
-const created = (executionId: string, nodeId: string, ms: number) =>
+const created = (executionId: string, name: string, ms: number) =>
   record(
     'execution.created',
-    { executionId, nodeId, taskId: `task_${executionId}`, attemptNo: 1, iterationId: null },
+    {
+      executionId,
+      name,
+      purpose: name === 'lead' ? 'main' : 'inspect',
+      taskId: `task_${executionId}`,
+      attemptNo: 1,
+    },
     ms,
   );
 const tool = (toolCallId: string, from: number, to: number) => [
@@ -74,18 +80,19 @@ const events = [
 
 const execution = (
   executionId: string,
-  nodeId: string,
+  name: string,
   status: 'succeeded' | 'failed',
   over: Record<string, unknown> = {},
 ) => ({
   executionId,
-  nodeId,
+  name,
+  purpose: name === 'lead' ? 'main' : 'inspect',
   taskId: `task_${executionId}`,
   attemptNo: 1,
   parentExecutionId: null,
   previousExecutionId: null,
   depth: 0,
-  iterationId: null,
+
   modelProfile: 'model-a',
   configRevision: 0,
   criteriaVersionId: null,
@@ -188,7 +195,7 @@ function show(
             trace={runTrace(current, over.events ?? events)}
             projection={current}
             events={over.events ?? events}
-            definition={linearCorral(['lead', 'writer'])}
+            snapshot={runSnapshot()}
             compact={over.compact ?? false}
             waterfall={over.waterfall ?? false}
             modelObservation={over.modelObservation}
@@ -413,15 +420,16 @@ it('counts matching completed waits when the run withheld their arguments', () =
 });
 
 it('marks the exact linked attempts in the critical path and leaves independent work unmarked', () => {
-  const attempt = (id: string, nodeId: string, start: number, end: number, previous?: string) => [
+  const attempt = (id: string, name: string, start: number, end: number, previous?: string) => [
     record(
       'execution.created',
       {
         executionId: id,
-        nodeId,
-        taskId: `task_${nodeId}`,
+        name,
+        purpose: name === 'lead' ? 'main' : 'inspect',
+        taskId: `task_${name}`,
         attemptNo: previous ? 2 : 1,
-        iterationId: null,
+
         previousExecutionId: previous ?? null,
         parentExecutionId: null,
       },
@@ -449,7 +457,7 @@ it('draws a context share only for a recorded size with a known window', () => {
   expect(lead?.querySelector('[data-context-share]')?.getAttribute('data-context-share')).toBe(
     '25',
   );
-  const writer = container.querySelector('[data-trace-context="writer"]');
+  const writer = container.querySelector('[data-trace-context="helper"]');
   expect(writer?.textContent).toContain(messages.RunSummary.notRecorded);
   expect(writer?.querySelector('[data-context-share]')).toBeNull();
 });
@@ -461,7 +469,7 @@ it('totals reported usage and never shows an unreported call as zero', () => {
   expect(part('input')).toBe('1,000');
   expect(part('cached')).toBe('400 (40%)');
   expect(part('output')).toBe('200');
-  const writer = container.querySelector('[data-trace-usage-agent="writer"]');
+  const writer = container.querySelector('[data-trace-usage-agent="helper"]');
   expect(writer?.textContent).toContain(messages.RunSummary.notReported);
   expect(writer?.textContent).not.toMatch(/\b0\b/);
 });
@@ -540,7 +548,7 @@ it.each([true, false])(
 const stateAt = (executionId: string, to: string, ms: number) =>
   record('execution.state_changed', { executionId, to, activity: null }, ms);
 
-function sameRoleDelegations() {
+function parallelInvestigations() {
   return {
     projection: projection({
       status: 'running',
@@ -579,10 +587,10 @@ it('clips a long call to real activity on both sides of a parent wait', () => {
   ]);
 });
 
-it('counts two working executions of the same role but not their waiting parent', () => {
-  const { container } = show(sameRoleDelegations());
+it('counts two simultaneous investigations but not their waiting parent', () => {
+  const { container } = show(parallelInvestigations());
   expect(
-    show({ ...sameRoleDelegations(), waterfall: true }).container.querySelector(
+    show({ ...parallelInvestigations(), waterfall: true }).container.querySelector(
       '.trace-active-counter',
     )?.textContent,
   ).toBe('2 agents working');
@@ -595,7 +603,7 @@ it('counts two working executions of the same role but not their waiting parent'
 });
 
 it('keeps each distinct delegated task in a visible narrow label and selects that execution', () => {
-  const { step, onSelectExecution } = show({ ...sameRoleDelegations(), waterfall: true });
+  const { step, onSelectExecution } = show({ ...parallelInvestigations(), waterfall: true });
   for (const [id, title] of [
     ['first', 'Sources for part 1'],
     ['second', 'Sources for part 2'],
@@ -657,7 +665,7 @@ it('pins Now in the wide live view and can return from the full timeline to that
   const width = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(900);
   try {
     vi.setSystemTime(START + 3000);
-    const { container, render } = show({ ...sameRoleDelegations(), waterfall: true });
+    const { container, render } = show({ ...parallelInvestigations(), waterfall: true });
     const chart = container.querySelector('[data-trace-camera]');
     const edge = () => container.querySelector<HTMLElement>('[data-trace-now]')?.style.left;
     expect(chart?.getAttribute('data-trace-camera')).toBe('follow');
@@ -810,11 +818,11 @@ it.each([
 it('keeps a single task expanded with a retry and an observer, and still opens the prior attempt', () => {
   const retry = {
     executionId: 'again',
-    nodeId: 'lead',
+    name: 'lead',
+    purpose: 'main',
     taskId: 'task_lead',
     attemptNo: 2,
     previousExecutionId: 'lead',
-    iterationId: null,
   };
   const board = show({
     compact: true,
@@ -822,7 +830,7 @@ it('keeps a single task expanded with a retry and an observer, and still opens t
       executions: {
         lead: execution('lead', 'lead', 'failed'),
         again: execution('again', 'lead', 'succeeded', retry),
-        advice: execution('advice', 'writer', 'succeeded', { advisor: true }),
+        advice: execution('advice', 'writer', 'succeeded', { purpose: 'advisor' }),
       },
     }),
     events: [
@@ -909,37 +917,40 @@ it('distinguishes missing provider visibility from an observed zero and from sim
   expect(simulated).not.toContain(messages.RunVerdict.unobserved);
 });
 
-it('keeps consecutive loop rounds together and hides question responders from the task count', () => {
-  const round = (no: number) =>
+it('keeps parallel investigations distinct and hides question responders from the task count', () => {
+  const investigation = (no: number) =>
     record(
       'execution.created',
       {
         executionId: `run${no}`,
-        nodeId: 'writer',
+        name: 'writer',
+        purpose: 'inspect',
         taskId: `write${no}`,
         attemptNo: 1,
-        iterationId: `iteration${no}`,
       },
       no * 100,
     );
   const board = show({
     compact: true,
     events: [
-      round(1),
+      investigation(1),
       record('execution.settled', { executionId: 'run1', outcome: 'succeeded' }, 180),
-      round(2),
+      investigation(2),
       created('answer', 'lead', 210),
       record('tool.started', { executionId: 'run2', toolCallId: 'edit' }, 220),
     ],
     projection: projection({
-      iterations: {
-        iteration1: { loopNodeId: 'review', parentIterationId: null, no: 1 },
-        iteration2: { loopNodeId: 'review', parentIterationId: null, no: 2 },
+      executions: {
+        run1: execution('run1', 'writer', 'succeeded', { taskId: 'write1' }),
+        run2: execution('run2', 'writer', 'succeeded', { taskId: 'write2' }),
+        answer: execution('answer', 'writer', 'succeeded', { purpose: 'reply' }),
       },
       questions: { clarify: { delivery: 'agent', taskId: 'task_answer' } },
     }),
   });
   expect(board.step('answer')).toBeNull();
-  expect(board.step('run1')?.closest('details')?.open).toBe(false);
-  expect(board.step('run2')?.querySelector('[data-call-kind="tool"]')).toBeTruthy();
+  expect(board.step('run1')).not.toBeNull();
+  expect(board.step('run2')).not.toBeNull();
+  act(() => board.step('run2')?.querySelector('button')?.click());
+  expect(board.onSelectExecution).toHaveBeenCalledWith('run2');
 });

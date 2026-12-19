@@ -1,5 +1,5 @@
 import {
-  type AgentRole,
+  type AgentConfig,
   canonicalJson,
   type EffectiveHarnessSnapshot,
   type EventPayload,
@@ -164,7 +164,7 @@ function modePermission(
       'ask',
       'reply',
       'read_artifact',
-      'advise',
+      'ask_advisor',
     ].includes(proposal.name)
   )
     return 'allow';
@@ -211,7 +211,7 @@ export type ToolApprovalGrant = {
 
 export function grantPolicyIdentity(
   harness: EffectiveHarnessSnapshot | null | undefined,
-  role: AgentRole,
+  role: AgentConfig,
 ) {
   return hash({
     work: role.allowedWorkTools,

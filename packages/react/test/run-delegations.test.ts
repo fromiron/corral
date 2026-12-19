@@ -10,13 +10,14 @@ function execution(
 ): ExecutionView {
   return {
     executionId,
-    nodeId,
+    name: nodeId,
+    purpose: change.parentExecutionId ? 'inspect' : 'main',
     taskId: `task_${executionId}`,
     attemptNo: 1,
     parentExecutionId: null,
     previousExecutionId: null,
     depth: 0,
-    iterationId: null,
+
     modelProfile: 'model-a',
     configRevision: 0,
     criteriaVersionId: null,
@@ -32,8 +33,8 @@ function execution(
 function task(taskId: string, nodeId: string, change: Partial<TaskView> = {}): TaskView {
   return {
     taskId,
-    nodeId,
-    roleId: nodeId,
+    name: nodeId,
+    purpose: 'inspect',
     contract: 'notes',
     status: 'in_progress',
     activeExecutionId: null,
@@ -48,8 +49,7 @@ function question(change: Partial<QuestionView>): QuestionView {
     questionId: 'q',
     taskId: 'task_q',
     senderExecutionId: 'lead',
-    targetNodeId: 'respond',
-    targetRoleId: 'respond',
+    targetExecutionId: 'reply',
     body: 'Question',
     artifactRefs: [],
     deadline: '2026-10-15T00:01:00.000Z',
@@ -105,22 +105,22 @@ describe('runDelegations', () => {
         taskId: 'task_a',
         executionId: 'a2',
         giverExecutionId: 'lead',
-        giverNodeId: 'research',
-        nodeId: 'helper',
+        giverPurpose: 'main',
+        purpose: 'inspect',
         label: 'Part one',
       },
       {
         taskId: 'task_b',
         executionId: 'b1',
         giverExecutionId: 'lead',
-        giverNodeId: 'research',
-        nodeId: 'helper',
+        giverPurpose: 'main',
+        purpose: 'inspect',
         label: 'Part two',
       },
     ]);
   });
 
-  it('counts neither a retry of the lead, an asked role, nor an advisor', () => {
+  it('counts neither a retry of the lead, a reply, nor an advisor', () => {
     const p = projection(
       [
         execution('lead_old', 'research', { taskId: 'task_lead', status: 'failed' }),
@@ -130,8 +130,12 @@ describe('runDelegations', () => {
           previousExecutionId: 'lead_old',
           status: 'active',
         }),
-        execution('reply', 'respond', { taskId: 'task_q', parentExecutionId: 'lead' }),
-        execution('watch', 'write', { parentExecutionId: 'lead', advisor: true }),
+        execution('reply', 'respond', {
+          taskId: 'task_q',
+          purpose: 'reply',
+          parentExecutionId: 'lead',
+        }),
+        execution('watch', 'write', { parentExecutionId: 'lead', purpose: 'advisor' }),
       ],
       { questions: { q: question({ taskId: 'task_q' }) } },
     );
@@ -150,7 +154,7 @@ describe('runDelegations', () => {
           q: question({
             delivery: 'parent',
             senderExecutionId: 'child',
-            targetNodeId: 'research',
+
             targetExecutionId: 'lead',
             taskId: 'task_lead',
           }),
@@ -162,16 +166,16 @@ describe('runDelegations', () => {
         taskId: 'task_child',
         executionId: 'child',
         giverExecutionId: 'lead',
-        giverNodeId: 'research',
-        nodeId: 'helper',
+        giverPurpose: 'main',
+        purpose: 'inspect',
         label: null,
       },
       {
         taskId: 'task_grandchild',
         executionId: 'grandchild',
         giverExecutionId: 'child',
-        giverNodeId: 'helper',
-        nodeId: 'write',
+        giverPurpose: 'inspect',
+        purpose: 'inspect',
         label: null,
       },
     ]);

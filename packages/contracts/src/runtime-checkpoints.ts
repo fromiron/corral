@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AgentRole, type RunLimits } from './definition.ts';
+import { AgentConfig, type RunLimits } from './definition.ts';
 import { ContentHash, ProtectedContext } from './harness.ts';
 import { Identifier } from './ids.ts';
 import { WorkspaceRef } from './workspace-ref.ts';
@@ -29,7 +29,7 @@ export const RuntimeCheckpointManifest = z.strictObject({
   attemptNo: z.int().positive(),
   eventSeq: z.int().positive(),
   runtime: z.enum(['pi-core', 'pi-sdk']),
-  definitionHash: ContentHash,
+  specHash: ContentHash,
   modelHash: ContentHash,
   harnessHash: ContentHash.nullable(),
   criteriaVersionId: Identifier,
@@ -47,7 +47,7 @@ export type RuntimeCheckpointManifest = z.infer<typeof RuntimeCheckpointManifest
 export const RuntimeCheckpointState = z.strictObject({
   version: z.literal(1),
   context: RuntimeContext,
-  role: AgentRole,
+  agent: AgentConfig,
   criteria: z.string(),
   protectedContext: ProtectedContext,
   sources: z
@@ -129,7 +129,7 @@ export const ContextCheckpointV2 = z.strictObject({
   runtime: z.enum(['pi-core', 'pi-sdk']),
   contextHash: ContentHash,
   messages: z.array(ContextChunkRef),
-  role: ContextChunkRef,
+  agent: ContextChunkRef,
   criteria: ContextChunkRef,
   protectedContext: ContextChunkRef,
   sources: z.array(ContextChunkRef).optional(),

@@ -1,10 +1,10 @@
 import {
-  type CorralDefinition,
   type ObservationLevel,
   type RunEvent,
   type RunResultBundle,
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
+import type { RunSnapshot } from '@corral/core';
 import { type RunProjection, runVerdict } from '@corral/core';
 import {
   contextByAgent,
@@ -44,7 +44,7 @@ export interface RunSummaryProps {
   trace: RunTrace | null;
   projection: RunProjection | null;
   events: readonly RunEvent[];
-  definition: CorralDefinition;
+  snapshot: RunSnapshot;
   prices?: ModelPrices | undefined;
   compact?: boolean;
   waterfall?: boolean;
@@ -67,7 +67,7 @@ export function RunSummary({
   trace,
   projection,
   events,
-  definition,
+  snapshot,
   prices,
   compact = false,
   waterfall = false,
@@ -96,7 +96,7 @@ export function RunSummary({
   if (!projection) return null;
   const controls = {
     projection,
-    definition,
+    snapshot,
     selectedExecution,
     selectedCall,
     onSelectExecution,
@@ -171,13 +171,13 @@ export function RunSummary({
       ) : null}
       {!compact ? (
         <>
-          <TraceContext rows={context} definition={definition} />
+          <TraceContext rows={context} projection={projection} snapshot={snapshot} />
           <div className="grid min-w-0 items-start gap-3 @min-[40rem]/summary:grid-cols-2">
             {trace?.steps.length ? <TraceStepLedger {...controls} trace={trace} /> : null}
             <TraceUsage
               trace={trace}
               projection={projection}
-              definition={definition}
+              snapshot={snapshot}
               prices={prices}
               onOpenUsage={onOpenUsage}
             />
@@ -232,12 +232,8 @@ function snapshotTasks(trace: RunTrace, projection: RunProjection) {
   const tasks = new Map<string, TraceStep[]>();
   for (const step of trace.steps) {
     const execution = projection.executions[step.executionId];
-    if (execution?.advisor || responders.has(step.taskId)) continue;
-    const iteration = step.iterationId && projection.iterations[step.iterationId];
-    const key =
-      iteration && !execution?.parentExecutionId
-        ? JSON.stringify([iteration.parentIterationId, iteration.loopNodeId, step.nodeId])
-        : step.taskId;
+    if (execution?.purpose === 'advisor' || responders.has(step.taskId)) continue;
+    const key = step.taskId;
     const group = tasks.get(key);
     if (group) group.push(step);
     else tasks.set(key, [step]);
@@ -248,7 +244,7 @@ function snapshotTasks(trace: RunTrace, projection: RunProjection) {
 function SnapshotSteps({
   trace,
   projection,
-  definition,
+  snapshot,
   selectedExecution,
   selectedCall,
   onSelectExecution,
@@ -257,7 +253,7 @@ function SnapshotSteps({
 }: {
   trace: RunTrace;
   projection: RunProjection;
-  definition: CorralDefinition;
+  snapshot: RunSnapshot;
   selectedExecution: string | undefined;
   selectedCall: TraceCall | null;
   onSelectExecution: (id: string) => void;
@@ -266,7 +262,7 @@ function SnapshotSteps({
 }) {
   const t = useTranslations('RunSummary');
   const run = useTranslations('Run');
-  const nameOf = useAgentName(definition);
+  const nameOf = useAgentName(snapshot);
   const spanText = useSpanText();
   const callState = useTraceCallState();
   const callName = useTraceCallName();
@@ -281,14 +277,14 @@ function SnapshotSteps({
   const tasks = useMemo(() => snapshotTasks(trace, projection), [trace, projection]);
   if (!tasks.length) return <EmptyView title={t('noSteps')} />;
   const row = (step: TraceStep, inline = false) => {
-    const name = nameOf(step.nodeId);
+    const name = nameOf(step.purpose, projection.executions[step.executionId]?.name);
     const execution = projection.executions[step.executionId];
     const presence = execution ? executionViewPresence(execution, projection) : null;
     const current = !inline && step.calls.findLast((call) => call.status === 'running');
     const callNote = current ? callName(current) : null;
     const labelId = `${headingId}-${step.executionId}`;
     const end = step.finished ? step.endMs : horizon;
-    const round = step.iterationId ? projection.iterations[step.iterationId]?.no : null;
+    const round = projection.round;
     return (
       <div key={step.executionId} data-trace-step={step.executionId} className="min-w-0">
         <label
@@ -341,7 +337,7 @@ function SnapshotSteps({
                     live={following}
                   />
                 ) : null}
-                {round ? <span>· {run('round', { no: round })}</span> : null}
+                {round > 1 ? <span>· {run('round', { no: round })}</span> : null}
                 {step.attemptNo > 1 ? (
                   <span>· {run('attempt', { no: step.attemptNo })}</span>
                 ) : null}

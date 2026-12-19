@@ -79,7 +79,7 @@ export function profileChoices(
 }
 
 /**
- * A model chosen in a form (a team role, a meeting participant, a schedule): a field that opens
+ * A model chosen in a form (a meeting participant, a schedule): a field that opens
  * the searchable, grouped model list. A saved value that is no longer listed stays visible as a
  * choice that cannot be picked again.
  */

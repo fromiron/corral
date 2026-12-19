@@ -27,7 +27,6 @@ it.each([true, false])(
     if (empty)
       world.services.repository = createKeyValueCorralRepository(sessionStorage, {
         clock: { nowIso: () => '2026-12-09T00:00:00Z', monotonicMs: () => 0 },
-        newCorralId: () => 'team',
       });
     const shell = await mountShell(world, ['/projects/default?settings=models']);
     try {

@@ -22,14 +22,14 @@ const fixture = vi.hoisted(() => {
   const value = {
     store: null as unknown as ReturnType<typeof sessionStore>,
     getSnapshot: vi.fn(),
-    getRunDefinition: vi.fn(async () => null),
+    getRunSnapshot: vi.fn(async () => null),
     services: null as unknown,
   };
   value.services = {
     runFor: () => value.store,
     transport: {
       getSnapshot: (runId: string) => value.getSnapshot(runId),
-      getRunDefinition: () => value.getRunDefinition(),
+      getRunSnapshot: () => value.getRunSnapshot(),
     },
   };
   return value;
@@ -61,7 +61,8 @@ afterEach(() => {
 const summary = (runId: string, status: RunSummary['status']): RunSummary => ({
   runId,
   status,
-  corralId: 'team',
+  requestId: runId,
+  round: 1,
   projectId: 'project',
   sessionId: 'session',
   startedAt: '2026-11-09T09:00:00Z',
@@ -356,8 +357,13 @@ it('an ended run keeps only what its meta lines read', async () => {
   } as DirectiveView;
   projection.executionOrder = ['exec_other', 'exec_a'];
   projection.executions = {
-    exec_a: { executionId: 'exec_a', nodeId: 'writer', status: 'succeeded' },
-    exec_other: { executionId: 'exec_other', nodeId: 'reviewer', status: 'succeeded' },
+    exec_a: { executionId: 'exec_a', purpose: 'main', name: 'writer', status: 'succeeded' },
+    exec_other: {
+      executionId: 'exec_other',
+      purpose: 'inspect',
+      name: 'reviewer',
+      status: 'succeeded',
+    },
   } as unknown as typeof projection.executions;
   projection.modelCalls = {
     call_1: { modelCallId: 'call_1', executionId: 'exec_a', interrupted: true },
@@ -365,19 +371,10 @@ it('an ended run keeps only what its meta lines read', async () => {
     call_3: { modelCallId: 'call_3', executionId: 'exec_other' },
   } as unknown as typeof projection.modelCalls;
   fixture.getSnapshot.mockImplementation(async () => ({ projection }));
-  fixture.getRunDefinition.mockImplementation(
-    async () =>
-      ({
-        nodes: [
-          { id: 'writer', type: 'agent', label: 'Writer', instructions: 'long' },
-          { id: 'reviewer', type: 'agent', label: 'Reviewer' },
-        ],
-      }) as never,
-  );
   const f = await mount({ list: [summary('run_live', 'succeeded')], drawn: ['run_live'] });
   const kept = f.last().records.get('run_live');
   expect(Object.keys(kept?.projection.executions ?? {})).toEqual(['exec_a']);
   expect(Object.keys(kept?.projection.modelCalls ?? {})).toEqual(['call_1', 'call_2']);
   expect(kept?.projection.directives.directive_a?.status).toBe('delivered');
-  expect(kept?.definition?.nodes).toEqual([{ id: 'writer', type: 'agent', label: 'Writer' }]);
+  expect(kept?.projection.executions.exec_a?.name).toBe('writer');
 });

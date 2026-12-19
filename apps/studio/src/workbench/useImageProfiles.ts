@@ -4,17 +4,16 @@ import { useServices } from '../services.tsx';
 
 const CHANGED = 'corral:image-profiles-changed';
 
-/** Tells an open team editor that an image profile was saved or removed. */
 export function imageProfilesChanged() {
   window.dispatchEvent(new Event(CHANGED));
 }
 
 export interface SavedImageProfile {
   profileId: string;
+  available: boolean;
   label: string;
 }
 
-/** Saved image profiles for the team editor. Null until the server answers, or outside server mode. */
 export function useImageProfiles(): SavedImageProfile[] | null {
   const { mode } = useServices();
   const [profiles, setProfiles] = useState<SavedImageProfile[] | null>(null);
@@ -38,6 +37,7 @@ export function useImageProfiles(): SavedImageProfile[] | null {
         setProfiles(
           view.profiles.map((profile) => ({
             profileId: profile.profileId,
+            available: view.statuses?.[profile.profileId]?.available ?? false,
             label: `${profile.profileId} · ${profile.modelId}`,
           })),
         ),

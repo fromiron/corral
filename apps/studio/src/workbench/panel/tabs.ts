@@ -8,12 +8,10 @@ export type TabKind =
   | 'files'
   | 'pr'
   | 'document'
-  | 'graph'
   | 'terminal'
   | 'changes'
   | 'run'
   | 'artifacts'
-  | 'plan'
   | 'tools'
   | 'browser';
 
@@ -40,11 +38,11 @@ export const BROWSER_ID = /^[A-Za-z0-9_-]{1,80}$/;
 
 /**
  * A tab of the panel. 파일, 변경, 결과 and 작업 are one per conversation; 문서 is one per file (its
- * source and relative path); 팀 그래프 is one per team; 실행 is one per run; 터미널 is one per
+ * source and relative path); 실행 is one per run; 터미널 is one per
  * terminal, and a terminal's tab is in the panel or in the bottom dock, never both.
  */
 export type PanelTab =
-  | { readonly kind: 'files' | 'changes' | 'artifacts' | 'plan' }
+  | { readonly kind: 'files' | 'changes' | 'artifacts' }
   | {
       readonly kind: 'document';
       readonly source: DocumentSource;
@@ -53,7 +51,6 @@ export type PanelTab =
       readonly copy?: CopyIdentity | undefined;
     }
   | { readonly kind: 'pr'; readonly repository: string; readonly number: number }
-  | { readonly kind: 'graph'; readonly corralId: string }
   | { readonly kind: 'run'; readonly runId: string }
   | { readonly kind: 'terminal'; readonly terminalId: string }
   /** `view`: the inner tab in front; null until something names one or the person picks. */
@@ -75,11 +72,9 @@ export type TabKey =
   | 'files'
   | 'changes'
   | 'artifacts'
-  | 'plan'
   | 'tools'
   | `document:${DocumentSource}:${string}`
   | `pr:${string}#${number}`
-  | `graph:${string}`
   | `run:${string}`
   | `terminal:${string}`
   | `browser:${string}`;
@@ -88,7 +83,6 @@ export type TabKey =
 export const PANEL_TAB_OF: Readonly<Record<SessionPanel, TabKind | null>> = {
   files: 'files',
   document: 'document',
-  graph: 'graph',
   pr: 'pr',
   terminal: 'terminal',
   // 작업 carries the previews until 미리보기 is a tab of its own: `preview` is its inner tab.
@@ -100,7 +94,6 @@ export const PANEL_TAB_OF: Readonly<Record<SessionPanel, TabKind | null>> = {
   problems: 'changes',
   run: 'run',
   artifacts: 'artifacts',
-  plan: 'plan',
   browser: 'browser',
 };
 
@@ -116,8 +109,6 @@ export interface PanelTarget {
   readonly file?: string | undefined;
   /** For 문서: where the file is; the conversation's Paddock unless it says the source folder. */
   readonly source?: DocumentSource | undefined;
-  /** For 팀 그래프: the team; without one the target names no tab. */
-  readonly corral?: string | undefined;
   /** For 브라우저: the tab's ID; without it (and without `lease`) a new tab is asked for. */
   readonly browser?: string | undefined;
   /** For 브라우저: a preview lease to open, in its own tab or the one already open for it. */
@@ -143,17 +134,11 @@ export interface PanelContext {
   readonly currentRunId?: string | undefined;
   /** Server mode with a Paddock: a terminal can be opened (the "+" list's 터미널). */
   readonly paddock?: boolean | undefined;
-  readonly plan?: boolean | undefined;
   /**
    * The conversation's terminals, oldest first, from a listing asked after this entry; null until
    * it answers, and null when it cannot be read (restored terminal tabs then stay).
    */
   readonly terminalIds?: readonly string[] | null | undefined;
-  /**
-   * The project's teams as the page read them on entry; null until then. Restored 팀 그래프 tabs
-   * of a team it does not list are dropped once.
-   */
-  readonly corralIds?: readonly string[] | null | undefined;
   /**
    * The panel is wide (800px or more): the tree is a column beside the 문서 tabs, and 파일 is not
    * drawn in the strip while one is open (features/session-panel.md 파일 탭과 트리 열).
@@ -192,7 +177,6 @@ export type PlusItem =
   | 'pr'
   | 'run-history'
   | 'artifacts'
-  | 'plan'
   | 'tools'
   | 'browser';
 
@@ -206,8 +190,6 @@ export function tabKey(tab: PanelTab): TabKey {
       return `document:${tab.source}:${tab.path}`;
     case 'pr':
       return `pr:${tab.repository.toLowerCase()}#${tab.number}`;
-    case 'graph':
-      return `graph:${tab.corralId}`;
     case 'browser':
       return `browser:${tab.browserId}`;
     default:
@@ -240,7 +222,6 @@ export function targetTab(
       ? { kind: 'document', source: target.source ?? 'copy', path: target.file }
       : null;
   if (kind === 'pr') return prTab(target.repository, target.pr);
-  if (kind === 'graph') return target.corral ? { kind: 'graph', corralId: target.corral } : null;
   // A browser tab is named by its ID; a new tab or a lease's tab is the model's to resolve.
   if (kind === 'browser')
     return target.browser ? { kind: 'browser', browserId: target.browser } : null;
@@ -261,7 +242,7 @@ export function targetTab(
 
 /** The "+" list: only what can be opened now, in order; run items once the run list is known. */
 export function plusItems(
-  ctx: Pick<PanelContext, 'folder' | 'runIds' | 'paddock' | 'browser' | 'plan' | 'linkedPr'>,
+  ctx: Pick<PanelContext, 'folder' | 'runIds' | 'paddock' | 'browser' | 'linkedPr'>,
 ): PlusItem[] {
   const runs = (ctx.runIds?.length ?? 0) > 0;
   return [
@@ -271,14 +252,13 @@ export function plusItems(
     ...(ctx.folder ? (['changes'] as const) : []),
     ...(ctx.linkedPr ? (['pr'] as const) : []),
     ...(runs ? (['run-history', 'artifacts'] as const) : []),
-    ...(ctx.plan ? (['plan'] as const) : []),
     ...(ctx.paddock ? (['tools'] as const) : []),
     ...(ctx.browser ? (['browser'] as const) : []),
   ];
 }
 
 /**
- * What choosing a "+" item opens; 실행 기록 is the newest run's tab. 터미널 is decided by the
+ * What choosing a "+" item opens. 터미널 is decided by the
  * page (a live terminal's tab where it is, or a new terminal), never here.
  */
 export function plusTarget(
@@ -288,8 +268,7 @@ export function plusTarget(
   if (item === 'pr' && ctx.linkedPr)
     return { panel: 'pr', repository: ctx.linkedPr.repository, pr: ctx.linkedPr.number };
   if (item !== 'run-history') return { panel: item };
-  const newest = ctx.runIds?.at(-1);
-  return newest ? { panel: 'run', run: newest } : { panel: 'run' };
+  return { panel: 'run', followRun: true };
 }
 
 /** A relative path inside a folder: never absolute, never climbing out, never empty. */

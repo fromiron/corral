@@ -6,10 +6,12 @@ import {
   type ModelAttemptStore,
   type Scheduler,
   TERMINAL_RUN_STATUSES,
+  TERMINAL_WORK_PHASES,
+  type WorkRequest,
 } from '@corral/contracts';
 import {
   type Coordinator,
-  type GoalRecord,
+  type GoalRoundUsage,
   type JudgeUsage,
   sha256Hex,
   usageTotals,
@@ -28,7 +30,6 @@ interface GoalRunnerDeps {
   clock: Clock;
   timers: Scheduler;
   ids: IdFactory;
-  wake: (sessionId: string) => void;
   recoveryPending: (runId: string) => boolean;
 }
 export class GoalRunner {
@@ -71,9 +72,12 @@ export class GoalRunner {
       );
       return;
     }
-    this.judge(goal, runId);
   }
-  private judge(goal: GoalRecord, runId: string) {
+  judge(work: WorkRequest) {
+    const runId = work.currentRunId;
+    if (!work.sessionId) return;
+    const goal = this.deps.coordinator.goals!.history(work.sessionId);
+    if (!goal || goal.head.phase !== 'working' || goal.head.currentRunId !== runId) return;
     const goalId = goal.head.goalId;
     if (this.closed || this.running.has(goalId)) return;
     const controller = new AbortController();
@@ -82,23 +86,21 @@ export class GoalRunner {
     const deadline = Date.parse(this.deps.clock.nowIso()) + deadlineMs;
     const goals = this.deps.coordinator.goals!;
     goals.judging(goal, runId, modelCallId, new Date(deadline).toISOString());
+    type Judgement = {
+      assessment: GoalAssessment | null;
+      cause: string | null;
+      usage: GoalRoundUsage;
+    };
+    let resolve!: (value: Judgement) => void;
+    const promise = new Promise<Judgement>((done) => {
+      resolve = done;
+    });
     const finish = (assessment: GoalAssessment | null, cause: string | null) => {
       if (this.closed || this.running.get(goalId) !== controller) return;
       this.running.delete(goalId);
-      const next = goals.finish(
-        goal.sessionId,
-        runId,
-        this.usage(runId, modelCallId),
-        assessment,
-        assessment ? null : 'judgement_unavailable',
-        cause,
-      );
-      if (next?.head.phase === 'queued') this.deps.wake(goal.sessionId);
+      resolve({ assessment, cause, usage: this.usage(runId, modelCallId) });
     };
-    const expire = this.deps.timers.after(deadlineMs, () => {
-      controller.abort();
-      finish(null, 'judge_timeout');
-    });
+    const expire = this.deps.timers.after(deadlineMs, () => controller.abort('judge_timeout'));
     const run = async () => {
       const snapshot = this.deps.coordinator.getRunSnapshot(runId);
       if (!this.deps.registry || snapshot?.mode !== 'live') {
@@ -120,7 +122,11 @@ export class GoalRunner {
           truncated: view.files.length > 32,
         }))
         .catch(() => ({ available: false, files: [], truncated: false }));
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted)
+        return finish(
+          null,
+          controller.signal.reason === 'judge_timeout' ? 'judge_timeout' : 'cancelled',
+        );
       const response = await this.deps.registry.requestOneText(
         {
           systemPrompt,
@@ -132,6 +138,7 @@ export class GoalRunner {
           }),
           operationId: modelCallId,
           goalRunId: runId,
+          pinned: snapshot.models[goal.head.judge.modelProfile],
           sessionId: goal.sessionId,
           profileId: goal.head.judge.modelProfile,
           exactProfile: true,
@@ -154,14 +161,32 @@ export class GoalRunner {
     void run()
       .catch(() => finish(null, 'invalid_judgement'))
       .finally(expire);
+    return { result: promise, cancel: () => controller.abort() };
   }
   control(sessionId: string, input: GoalControl) {
-    const result = this.deps.coordinator.goals!.control(sessionId, input, (run, call) =>
+    const { coordinator } = this.deps;
+    const prior = coordinator.goals!.history(sessionId, input.goalId)?.head;
+    const result = coordinator.goals!.control(sessionId, input, (run, call) =>
       this.usage(run, call),
     );
     if (!result.receipt.error) {
-      this.running.get(input.goalId)?.abort();
-      this.running.delete(input.goalId);
+      const runId = prior?.currentRunId ?? prior?.latestResultRunId;
+      const requestId = runId && coordinator.getRunSnapshot(runId)?.requestId;
+      const work = requestId && coordinator.getWorkRequest(requestId);
+      if (
+        prior?.phase !== 'stopped' &&
+        work &&
+        work.currentRunId === runId &&
+        !TERMINAL_WORK_PHASES.has(work.phase) &&
+        TERMINAL_RUN_STATUSES.has(coordinator.getSnapshot(work.currentRunId).projection.status)
+      )
+        void coordinator.controlWork({
+          action: 'stop',
+          requestId: work.requestId,
+          runId: work.currentRunId,
+          revision: work.revision,
+          commandId: 'goal_stop_' + sha256Hex(input.commandId),
+        });
       if (result.runId) {
         const state = this.deps.coordinator.getSnapshot(result.runId).projection;
         if (!TERMINAL_RUN_STATUSES.has(state.status))
@@ -179,11 +204,8 @@ export class GoalRunner {
   }
   resume() {
     for (const goal of this.deps.coordinator.goals!.active()) {
-      if (goal.head.phase === 'judging' && goal.head.latestResultRunId)
-        this.judge(goal, goal.head.latestResultRunId);
-      else if (goal.head.phase === 'working' && goal.head.currentRunId)
+      if (goal.head.phase === 'working' && goal.head.currentRunId)
         this.ended(goal.head.currentRunId);
-      else if (goal.head.phase === 'queued') this.deps.wake(goal.sessionId);
     }
   }
   close() {

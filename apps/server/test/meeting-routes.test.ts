@@ -113,7 +113,7 @@ it('a meeting is created, answers a round over HTTP, and its state only changes 
       turns: 1,
       collaborate: false,
       appendNotes: false,
-      reply: (_turn, input) => `${input.role.name}: noted`,
+      reply: (_turn, input) => `${input.agent.name}: noted`,
     }),
   });
   try {
@@ -165,7 +165,7 @@ it('a meeting is created, answers a round over HTTP, and its state only changes 
     const work = (await workResponse.json()) as { session: { sessionId: string } };
     for (const [endpoint, body] of [
       [
-        '/runs/auto',
+        '/runs',
         {
           schemaVersion: '0.1',
           commandId: 'meeting_start_reserved',
@@ -185,27 +185,16 @@ it('a meeting is created, answers a round over HTTP, and its state only changes 
           mode: 'mock',
         },
       ],
-      [
-        '/runs',
-        {
-          schemaVersion: '0.1',
-          commandId: 'meeting_start_reserved',
-          sessionId: work.session.sessionId,
-          corralId: 'missing',
-          definitionRevision: 1,
-          mode: 'mock',
-        },
-      ],
     ] as const) {
       expect((await call('POST', `/api/v1${endpoint}`, body)).status).toBe(403);
     }
     // A meeting cannot bypass turn-taking through the ordinary execution endpoints.
     for (const [endpoint, body] of [
       [
-        '/runs/auto',
+        '/runs',
         {
           schemaVersion: '0.1',
-          commandId: 'bypass_auto',
+          commandId: 'bypass_work',
           sessionId: session.sessionId,
           brief: 'Change files',
           choice: { modelProfile: 'model-a' },
@@ -219,17 +208,6 @@ it('a meeting is created, answers a round over HTTP, and its state only changes 
           sessionId: session.sessionId,
           question: 'Skip the round',
           modelProfile: 'model-a',
-          mode: 'mock',
-        },
-      ],
-      [
-        '/runs',
-        {
-          schemaVersion: '0.1',
-          commandId: 'bypass_corral',
-          sessionId: session.sessionId,
-          corralId: 'missing',
-          definitionRevision: 1,
           mode: 'mock',
         },
       ],
@@ -303,7 +281,7 @@ it('the simulated secretary keeps the whiteboard after a round, and the person r
       turns: 1,
       collaborate: false,
       appendNotes: false,
-      reply: (_turn, input) => `${input.role.name}: noted`,
+      reply: (_turn, input) => `${input.agent.name}: noted`,
     }),
   });
   try {
@@ -432,7 +410,7 @@ it('a mention chain at its limit stops without asking over HTTP, and the next me
       collaborate: false,
       appendNotes: false,
       reply: (_turn, input) =>
-        ++replies <= 10 ? `@${input.role.name === 'First' ? 'Second' : 'First'} go on.` : 'Done.',
+        ++replies <= 10 ? `@${input.agent.name === 'First' ? 'Second' : 'First'} go on.` : 'Done.',
     }),
   });
   try {
@@ -509,9 +487,9 @@ it('a mention chain at its limit stops without asking over HTTP, and the next me
 
 it('calls a participant by the model names the server shows for its profile', async () => {
   const root = mkdtempSync(join(tmpdir(), 'corral-meeting-model-'));
-  await mkdir(join(root, '.corral'), { recursive: true });
+  await mkdir(join(root, '.corral-state'), { recursive: true });
   writeFileSync(
-    join(root, '.corral', 'config.json'),
+    join(root, '.corral-state', 'config.json'),
     JSON.stringify({ schemaVersion: '0.1', modelProfiles: FAKE_PROFILES }),
   );
   const token = 'test-bootstrap-token-0123456789abcdef';
@@ -576,9 +554,9 @@ it('calls a participant by the model names the server shows for its profile', as
 
 it('gives an image uploaded to the meeting to the answers of its message, and refuses another session’s', async () => {
   const root = mkdtempSync(join(tmpdir(), 'corral-meeting-images-'));
-  await mkdir(join(root, '.corral'), { recursive: true });
+  await mkdir(join(root, '.corral-state'), { recursive: true });
   writeFileSync(
-    join(root, '.corral', 'config.json'),
+    join(root, '.corral-state', 'config.json'),
     JSON.stringify({ schemaVersion: '0.1', modelProfiles: FAKE_PROFILES }),
   );
   const token = 'test-bootstrap-token-0123456789abcdef';
@@ -670,9 +648,7 @@ it('gives an image uploaded to the meeting to the answers of its message, and re
       status: 'answered',
       text: 'A single pixel.',
     });
-    expect(server.coordinator.getRunSnapshot(answer?.runId ?? '')?.definition.input.images).toEqual(
-      [image],
-    );
+    expect(server.coordinator.getRunSnapshot(answer?.runId ?? '')?.input.images).toEqual([image]);
     const refused = await send('foreign_image', [foreign]);
     expect(refused?.answers).toEqual([
       expect.objectContaining({
@@ -709,7 +685,7 @@ it.each(['plain', 'large Git'])('publishes a cited answer from a %s folder', asy
     agents: new ScriptedAgentAdapter({
       turns: 1,
       script: async (input, host) => {
-        const tools = input.role.allowedWorkTools;
+        const tools = input.agent.allowedWorkTools;
         expect(tools).not.toContain('search');
         const allowed = tools.includes('read_file');
         if (!allowed) {

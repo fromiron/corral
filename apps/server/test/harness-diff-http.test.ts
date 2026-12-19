@@ -1,34 +1,49 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   HarnessApi,
+  HttpSseTransport,
   ProjectAutomationApi,
   RestCorralRepository,
   WorkspacesApi,
 } from '@corral/client';
-import { definitionHash, emptyProjection } from '@corral/core';
+import { emptyProjection } from '@corral/core';
 import { openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
-import { linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
-import { expect, onTestFinished, test } from 'vitest';
+import { runSnapshot, ScriptedAgentAdapter } from '@corral/testkit';
+import { expect, onTestFinished, test, vi } from 'vitest';
 import { startCorralServer } from '../src/app.ts';
+import { FAKE_PROFILES, type fakeOpenAI } from '../src/testing.ts';
 
 const content = '---\nname: source-check\ndescription: Read the source.\n---\nKeep citations.';
 
-async function harnessFixture() {
+async function harnessFixture(fake?: ReturnType<typeof fakeOpenAI>) {
   const root = mkdtempSync(join(tmpdir(), 'corral-harness-http-')),
     sourceDir = join(root, 'source'),
     workspace = join(root, 'workspace');
+  vi.stubEnv('CORRAL_CONFIG_DIR', join(root, 'private'));
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
   const token = 'phase-two-fixture-bootstrap-token';
   const server = await startCorralServer({
     workspace,
     worktreeRoot: join(root, 'copies'),
     bootstrapToken: token,
+    ...(fake ? { live: { ...fake.live, defaultProfiles: async () => FAKE_PROFILES } } : {}),
     agents: new ScriptedAgentAdapter({ turns: 1 }),
     externalAgentProber: async () => ({ probeState: 'ready', detectedVersion: '1.0.0' }),
   });
-  const db = openDatabase(join(workspace, '.corral/corral.db'));
+  const db = openDatabase(join(workspace, '.corral-state/corral.db'));
   onTestFinished(async () => {
     db.close();
     await server.close();
@@ -71,15 +86,9 @@ async function harnessFixture() {
     'seed',
   ]);
   await files.bind('default', sourceDir);
-  const definition = linearCorral(['writer']);
-  const saved = await repo.save({ definition, expectedDefinitionRevision: null });
-  if (!saved.ok) throw new Error(saved.message);
-  const crew = saved.record,
-    roleId = crew.definition.roles[0]!.id;
   const created = await repo.createSession({
     projectId: 'default',
     title: 'Fixture',
-    corralId: crew.corralId,
   });
   if (!created.ok) throw new Error(created.message);
   const session = created.session.sessionId;
@@ -87,40 +96,46 @@ async function harnessFixture() {
   const store = new SqliteRunStore(db),
     projection = emptyProjection('run_fixture');
   projection.status = 'succeeded';
-  projection.reviews.review = {
-    reviewVersionId: 'review',
-    targetVersionId: 'artifact',
-    criteriaVersionId: 'criteria',
-    verdict: 'revise',
-    issues: [
+  const snapshot = runSnapshot({ criteriaVersionId: 'criteria' });
+  projection.requestId = snapshot.requestId;
+  projection.output = { artifactVersionIds: ['artifact'] };
+  projection.currentCriteriaVersionId = snapshot.criteriaVersionId;
+  store.insertRun({ runId: projection.runId, sessionId: session, projection, snapshot });
+  store.putWorkRequest({
+    requestId: snapshot.requestId,
+    sessionId: session,
+    commandId: 'cmd',
+    input: snapshot.input,
+    options: { mode: 'mock', choice: { modelProfile: snapshot.main.modelProfile } },
+    round: 1,
+    revision: 1,
+    phase: 'needs_revision',
+    paused: false,
+    runIds: [projection.runId],
+    currentRunId: projection.runId,
+    maxContinuations: 0,
+    remainingContinuations: 0,
+    reviews: [
       {
-        criterionId: 'accuracy',
-        reason: 'Check the source.',
-        severity: 'required',
-        evidenceRefs: [],
+        attemptId: 'review',
+        criteriaVersionId: 'criteria',
+        modelProfile: 'model-a',
+        target: { runId: projection.runId, artifactVersionId: 'artifact' },
+        status: 'submitted',
+        submission: {
+          attemptId: 'review',
+          artifactVersionId: 'artifact',
+          criteriaVersionId: 'criteria',
+          verdict: 'revise',
+          summary: 'Review references.',
+          evidenceRefs: ['artifact'],
+          findings: [{ criterion: 1, issue: 'Check the source.', evidenceRefs: ['artifact'] }],
+        },
       },
     ],
-    stale: false,
-    newCriteriaVersionId: null,
-  };
-  store.insertRun({
-    runId: projection.runId,
-    sessionId: session,
-    projection,
-    snapshot: {
-      permissionMode: 'legacy',
-      permissionModeSource: 'builtin',
-      definition: crew.definition,
-      definitionHash: definitionHash(crew.definition),
-      source: { corralId: crew.corralId, definitionRevision: 1 },
-      criteriaVersionId: 'criteria',
-      mode: 'mock',
-      models: {},
-      startedAt: new Date(0).toISOString(),
-    },
   });
   const original = store.getRun(projection.runId);
-  const target = { kind: 'crew', corralId: crew.corralId, roleId } as const;
+  const target = { kind: 'worktree', path: 'guidance.md' } as const;
   const copy = db
     .prepare('SELECT worktree_path FROM session_worktrees WHERE session_id=?')
     .pluck()
@@ -138,7 +153,6 @@ async function harnessFixture() {
     sourceDir,
     check,
     checksFile,
-    crew,
     projection,
     session,
     store,
@@ -154,7 +168,6 @@ test('authenticated SDK trusts only reviewed bytes, creates new Paddock and libr
     library,
     check,
     checksFile,
-    crew,
     projection,
     session,
     store,
@@ -193,18 +206,21 @@ test('authenticated SDK trusts only reviewed bytes, creates new Paddock and libr
   const source = {
     kind: 'finding',
     runId: projection.runId,
-    reviewVersionId: 'review',
-    criterionId: 'accuracy',
+    attemptId: 'review',
+    criterion: 1,
   } as const;
+  await expect(
+    api.createHarnessProposal(session, { source: { ...source, attemptId: 'another' }, target }),
+  ).rejects.toMatchObject({ status: 404 });
+  await expect(
+    api.createHarnessProposal(session, { source: { ...source, criterion: 2 }, target }),
+  ).rejects.toMatchObject({ status: 404 });
   const first = await api.createHarnessProposal(session, { source, target }),
     stale = await api.createHarnessProposal(session, { source, target });
   await api.editHarnessProposal(session, first.proposalId, 'Always cite the source.');
-  const applied = await api.applyHarnessProposal(session, first.proposalId, 'request_crew');
-  expect(applied.resultRevision).toBe(2);
-  expect((await repo.get(crew.corralId))?.definition.roles[0]?.prompt).toBe(
-    'Always cite the source.',
-  );
-  expect(await api.applyHarnessProposal(session, first.proposalId, 'request_crew')).toEqual(
+  const applied = await api.applyHarnessProposal(session, first.proposalId, 'request_guidance');
+  expect(readFileSync(join(copy, target.path), 'utf8')).toBe('Always cite the source.');
+  expect(await api.applyHarnessProposal(session, first.proposalId, 'request_guidance')).toEqual(
     applied,
   );
   await expect(
@@ -229,12 +245,21 @@ test('authenticated SDK trusts only reviewed bytes, creates new Paddock and libr
   });
   await api.applyHarnessProposal(session, edit.proposalId, 'request_worktree');
   expect((await api.harnessProposals(session)).length).toBe(4);
-  const evalCase = await api.createRegressionEval(session, {
+  const fixture = {
     id: 'source-check',
     name: 'Check sources',
-    source: { runId: projection.runId },
     whatWentWrong: 'No citation.',
     passesWhen: 'Contains a source.',
+  };
+  await expect(
+    api.createRegressionEval(session, {
+      ...fixture,
+      source: { runId: projection.runId, stepId: 'missing_execution' },
+    }),
+  ).rejects.toMatchObject({ status: 404 });
+  const evalCase = await api.createRegressionEval(session, {
+    ...fixture,
+    source: { runId: projection.runId },
   });
   expect(evalCase.status).toBe('not_run');
   expect(await api.regressionEvals(session)).toEqual([evalCase]);
@@ -278,7 +303,12 @@ test('project experience requires distinct matching sessions, stays private and 
     const sessionId = result.session.sessionId;
     const projection = emptyProjection(runId);
     projection.status = 'succeeded';
-    store.insertRun({ sessionId, runId, projection, snapshot: original.snapshot });
+    store.insertRun({
+      sessionId,
+      runId,
+      projection,
+      snapshot: { ...original.snapshot, requestId: `request_${runId}` },
+    });
     return sessionId;
   };
   const secondSession = await peer('default', 'run_second');
@@ -428,11 +458,11 @@ test('project experience requires distinct matching sessions, stays private and 
   await expect(
     api.applyHarnessProposal(session, beforeDismiss.proposalId, 'stale_experience'),
   ).rejects.toMatchObject({ status: 409 });
-  const crewProposal = await api.createHarnessProposal(session, { source: experience, target });
-  const crewStale = await api.createHarnessProposal(session, { source: experience, target });
-  await api.applyHarnessProposal(session, crewProposal.proposalId, 'apply_revision');
+  const guidance = await api.createHarnessProposal(session, { source: experience, target });
+  const staleGuidance = await api.createHarnessProposal(session, { source: experience, target });
+  await api.applyHarnessProposal(session, guidance.proposalId, 'apply_revision');
   await expect(
-    api.applyHarnessProposal(session, crewStale.proposalId, 'stale_revision'),
+    api.applyHarnessProposal(session, staleGuidance.proposalId, 'stale_revision'),
   ).rejects.toMatchObject({ status: 409 });
   const identical = await api.createHarnessProposal(session, { source: experience, target });
   await expect(
@@ -450,7 +480,7 @@ test('project experience requires distinct matching sessions, stays private and 
   expect(
     (await library.readEntry({ ...key, resourceHash: String(applied.resultRevision) })).content,
   ).toBe(skill.text);
-  expect((await api.dismissHarnessProposal(session, crewStale.proposalId)).status).toBe(
+  expect((await api.dismissHarnessProposal(session, staleGuidance.proposalId)).status).toBe(
     'dismissed',
   );
   expect(await list()).toMatchObject([{ candidateId, dismissed: false }]);
@@ -474,3 +504,55 @@ test('project experience requires distinct matching sessions, stays private and 
   ).run();
   expect(await list()).toEqual([]);
 }, 60000);
+
+test('comparison checks the selected parent tree before setup and accepts the reviewed definition', async () => {
+  const { api, files, session, copy, check, repo, sourceDir } = await harnessFixture();
+  const marker = join(sourceDir, 'setup-ran');
+  await files.configure('default', { setupCommand: `touch '${marker}'`, setupRevision: 0 });
+  await api.trustSharedConfig('default', (await api.sharedConfig('default')).diskHash!);
+  const request = {
+    commandId: 'before_compare',
+    prompt: 'Compare.',
+    choices: [{ modelProfile: 'a' }, { modelProfile: 'b' }],
+    mode: 'mock' as const,
+    checkIds: ['test'],
+  };
+  const path = join(copy, '.corral/checks.json');
+  writeFileSync(path, JSON.stringify([{ ...check, argv: ['date'] }]));
+  await expect(files.compareLaunch(session, request)).rejects.toMatchObject({
+    code: 'REPOSITORY_TRUST_REQUIRED',
+  });
+  expect(await repo.listSessions('default')).toHaveLength(1);
+  expect(existsSync(marker)).toBe(false);
+  writeFileSync(path, JSON.stringify([check]));
+  const started = await files.compareLaunch(session, request);
+  expect(started.sides.map((s) => s.runId)).toEqual([expect.any(String), expect.any(String)]);
+  expect(existsSync(marker)).toBe(true);
+});
+test('preparation rejects a registered check the effective harness does not permit', async () => {
+  const { library, api, session, options } = await harnessFixture();
+  await api.trustSharedConfig('default', (await api.sharedConfig('default')).diskHash!);
+  const client = new HttpSseTransport(options);
+  const input = {
+    sessionId: session,
+    commandId: 'test_permission',
+    mode: 'mock' as const,
+    schemaVersion: '0.1' as const,
+    brief: 'Check.',
+    choice: { modelProfile: 'model-a' },
+    checkIds: ['test'],
+  };
+  expect(await client.prepareRun(input)).toEqual({ ready: true, problems: [] });
+  await library.save('without_check', 0, {
+    name: 'No checks',
+    policy: 'strict',
+    resources: [],
+    startupCommands: [],
+    allowedTools: ['read'],
+  });
+  const blocked = { ...input, harness: { profileId: 'without_check', revision: 1 } };
+  expect
+    .soft(await client.prepareRun(blocked))
+    .toMatchObject({ ready: false, problems: [{ field: 'harness', code: 'CAPABILITY_DENIED' }] });
+  expect((await client.startRun(blocked)).receipt.error?.code).toBe('CAPABILITY_DENIED');
+});

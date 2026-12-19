@@ -3,7 +3,7 @@ import { canonicalJson } from '@corral/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 export interface WorkPlanRef {
-  scope: 'execution' | 'team';
+  scope: 'execution';
   executionId: string;
   attemptNo: number;
   revision: number;

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { Http, type HttpOptions, HttpSseTransport } from '@corral/client';
-import type { AutoModelChoice, CreateRunRequest, StartRunRequest } from '@corral/contracts';
+import type { CreateRunRequest } from '@corral/contracts';
 import type { StartRunResult } from '@corral/core';
 import { acquireDatabaseLock, type Db, openReadOnlyDatabase } from '@corral/storage-sqlite';
 import { z } from 'zod';
@@ -109,7 +109,7 @@ function ownerAlive(root: string, pid: number) {
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'EPERM') return false;
   }
-  const lock = join(root, '.corral', 'server.lock.db');
+  const lock = join(root, '.corral-state', 'server.lock.db');
   if (!existsSync(lock)) return false;
   try {
     acquireDatabaseLock(lock)();
@@ -141,9 +141,8 @@ export interface StudioConnection {
 export async function openExecStudio(
   workspace: string,
   explicit?: string,
-  choice?: AutoModelChoice,
 ): Promise<StudioConnection | null> {
-  const id = read(join(workspace, '.corral', 'workspace-id'))?.trim();
+  const id = read(join(workspace, '.corral-state', 'workspace-id'))?.trim();
   if (!id || !z.uuid().safeParse(id).success) {
     if (explicit) throw new Error('Studio workspace does not match.');
     return null;
@@ -152,7 +151,7 @@ export async function openExecStudio(
   if (!explicit) {
     const roots = [workspace];
     if (!statePaths(id, roots).some(existsSync)) return null;
-    const db = openReadOnlyDatabase(join(workspace, '.corral', 'corral.db'));
+    const db = openReadOnlyDatabase(join(workspace, '.corral-state', 'corral.db'));
     try {
       roots.push(...studioWorkingFolders(db));
     } finally {
@@ -201,13 +200,9 @@ export async function openExecStudio(
     }
     throw new Error('Studio link is unavailable or belongs to another workspace.');
   }
-  return connectExecStudio(origin, token, choice);
+  return connectExecStudio(origin, token);
 }
-export async function connectExecStudio(
-  origin: string,
-  token: string,
-  choice?: AutoModelChoice,
-): Promise<StudioConnection> {
+export async function connectExecStudio(origin: string, token: string): Promise<StudioConnection> {
   origin = address(origin).origin;
   const login = await fetch(origin + '/api/v1/session', {
     method: 'POST',
@@ -228,18 +223,15 @@ export async function connectExecStudio(
   };
   const http = new Http(options);
   class ExecTransport extends HttpSseTransport {
-    override async startRun(request: StartRunRequest | CreateRunRequest): Promise<StartRunResult> {
-      if (!('definition' in request)) return super.startRun(request);
-      const payload = {
-        commandId: request.commandId,
-        mode: request.mode,
-        ...(choice
-          ? { choice, brief: request.definition.input.brief }
-          : { definition: request.definition }),
-      };
+    override async startRun(
+      request: CreateRunRequest,
+      signal?: AbortSignal,
+    ): Promise<StartRunResult> {
+      if (request.sessionId) return super.startRun(request, signal);
       const response = await http.request('/cli/runs', {
         method: 'POST',
-        body: JSON.stringify(payload),
+        signal,
+        body: JSON.stringify(request),
       });
       const result = (await response.json()) as StartRunResult;
       if (!result.receipt) throw new Error('Studio could not start the request.');

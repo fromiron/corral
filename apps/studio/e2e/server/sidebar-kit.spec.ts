@@ -205,7 +205,7 @@ test('navigates across projects without downloading other conversations and thei
       "INSERT INTO projects (id,name,description,revision,created_at,updated_at,archived_at) VALUES(?,?,'',1,?,?,NULL)",
     );
     const sessions = db.prepare(
-      "INSERT INTO work_sessions (id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES(?,?,NULL,?,'',0,1,?,?,NULL,'[]')",
+      "INSERT INTO work_sessions (id,project_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES(?,?,?,'',0,1,?,?,NULL,'[]')",
     );
     for (let i = 1; i <= 9; i++) {
       projects.run(`project_${i}`, `Team ${i}`, createdAt, createdAt);
@@ -277,9 +277,9 @@ test('500 conversations retain source project hierarchy and offscreen keyboard n
   const createdAt = '2026-11-01T00:00:00.000Z';
   seedWorkspace(corral, (db) => {
     const insert = db.prepare(
-      `INSERT INTO work_sessions (id, project_id, corral_id, title, objective, pinned, revision,
+      `INSERT INTO work_sessions (id, project_id, title, objective, pinned, revision,
         created_at, updated_at, archived_at, entries_json)
-       VALUES (?, 'default', NULL, ?, '', ?, 1, ?, ?, NULL, '[]')`,
+       VALUES (?, 'default', ?, '', ?, 1, ?, ?, NULL, '[]')`,
     );
     for (let index = 0; index < 500; index++) {
       insert.run(

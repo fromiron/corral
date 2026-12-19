@@ -10,7 +10,8 @@ import {
   type ToolDescriptor,
   type TransientInterruption,
 } from '@corral/contracts';
-import type { StepOutcome } from './runner.ts';
+export type StepOutcome = { ok: true } | { ok: false; reason: string; automaticRetry?: false };
+
 import type { RunStore, StoredRun } from './store/run-store.ts';
 
 const observations = new Set([

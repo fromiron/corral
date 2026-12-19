@@ -129,14 +129,21 @@ test.describe('no connected models', () => {
         })
         .click();
       await expect(page).toHaveURL(corral.server.url + '/demo');
-      const mock = ko ? '모의 시험' : 'Mock test';
-      const start = page.getByRole('button', { name: mock, exact: true });
-      const step = page.locator('[data-step="start"]');
-      await expect(step).toHaveAttribute('data-state', 'current');
-      await expect(step).toContainText(mock);
+      await expect(
+        page.getByRole('heading', {
+          name: ko ? '대화로 시작하기' : 'Start with a message',
+          exact: true,
+        }),
+      ).toBeVisible();
+      const start = page.getByRole('button', {
+        name: ko ? '예제 실행' : 'Run example',
+        exact: true,
+      });
       await expect(start).toBeInViewport();
       await start.click();
-      await expect(step).toHaveAttribute('data-state', 'done');
+      await expect(page.getByTestId('chat-timeline')).toContainText(
+        ko ? '로그아웃한 뒤' : 'Fix sign-in after logout',
+      );
       const leave = page.getByRole('button', {
         name: ko ? '데모: 작업공간으로 돌아가기' : 'Demo: back to the workspace',
       });

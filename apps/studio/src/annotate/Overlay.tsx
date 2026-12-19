@@ -552,7 +552,7 @@ export function Overlay({
               intent,
               text: current.text,
               styles: changes(current),
-              screenshot: current.shot && shotBlocked(current) === null && via !== 'interrupt',
+              screenshot: current.shot && shotBlocked(current) === null,
               console: page?.kind === 'preview' && current.console,
               extra,
             },
@@ -859,7 +859,7 @@ export function Overlay({
   const onTextKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing) return;
     const role = sendKeyRole(event, context.sendKey);
-    if (!role || role === 'join') return;
+    if (!role) return;
     event.preventDefault();
     if (collect) {
       if (role === 'send') submit('send');

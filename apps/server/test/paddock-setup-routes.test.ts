@@ -153,10 +153,9 @@ it('while a setup runs a new request is refused before any model call; saved as 
   const start = {
     choice: { modelProfile: 'model-a' },
     mode: 'mock' as const,
-    team: 'none' as const,
   };
   const send = () =>
-    call(`${server.url}/api/v1/runs/auto`, {
+    call(`${server.url}/api/v1/runs`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({

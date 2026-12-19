@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
-import type { AttemptGroup, CreateProposal } from '@corral/contracts';
-import { linearCorral } from '@corral/testkit';
+import type { AttemptGroup } from '@corral/contracts';
+import { runSnapshot } from '@corral/testkit';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -112,15 +112,15 @@ it.each([{}, { runs: 'run_one' }])(
   },
 );
 
-it('compares recorded requests and pinned team names even after the current team was renamed', async () => {
+it('compares a session request and a standalone run using its recorded brief', async () => {
   fixture.search = { runs: 'run_session,run_standalone' };
-  const renamed = vi.fn(async () => ({ definition: { name: 'Renamed current team' } }));
-  const definition = linearCorral(['writer']);
-  definition.input.brief = '';
-  definition.sourceTeam = { corralId: 'team', name: 'Original team', revision: 1 };
+  const recorded = runSnapshot({
+    input: { brief: 'Original brief', criteria: ['Use prior evidence.'] },
+  });
   const summary = {
     status: 'succeeded',
-    corralId: 'team',
+    requestId: 'req_one',
+    round: 1,
     projectId: 'project_current',
     startedAt: '2026-10-30T01:00:00Z',
   };
@@ -131,17 +131,17 @@ it('compares recorded requests and pinned team names even after the current team
           runId,
           status: 'succeeded',
           startedAt: summary.startedAt,
-          corralId: 'team',
+          requestId: 'req_one',
+          round: 1,
         }),
       }),
       listRuns: async () => [
         { ...summary, runId: 'run_standalone', sessionId: null },
         { ...summary, runId: 'run_session', sessionId: 'session' },
       ],
-      getRunDefinition: async () => definition,
+      getRunSnapshot: async () => recorded,
     },
     repository: {
-      get: renamed,
       getSession: async () => ({
         sessionId: 'session',
         title: 'Release notes',
@@ -152,9 +152,7 @@ it('compares recorded requests and pinned team names even after the current team
   const container = await renderPage();
   expect(container.textContent).toContain('Release notes · Run #1');
   expect(container.textContent).toContain('Original request');
-  expect(container.textContent).toContain('Original team');
-  expect(container.textContent).not.toContain('Renamed current team');
-  expect(renamed).not.toHaveBeenCalled();
+  expect(container.textContent).toContain('Original brief');
 });
 
 it('names each side by its model when two sibling runs share a conversation name and number', async () => {
@@ -166,7 +164,8 @@ it('names each side by its model when two sibling runs share a conversation name
     runId,
     sessionId,
     status: 'succeeded',
-    corralId: 'team',
+    requestId: 'req_one',
+    round: 1,
     projectId: 'project_current',
     startedAt: '2026-10-30T01:00:00Z',
   });
@@ -177,7 +176,8 @@ it('names each side by its model when two sibling runs share a conversation name
           runId,
           status: 'succeeded',
           startedAt: '2026-10-30T01:00:00Z',
-          corralId: 'team',
+          requestId: 'req_one',
+          round: 1,
           permissionMode: runId === 'run_left' ? 'ask' : 'accept_edits',
           modelProfiles: model(runId === 'run_left' ? 'gpt-test-a' : 'gpt-test-b'),
         }),
@@ -186,10 +186,10 @@ it('names each side by its model when two sibling runs share a conversation name
         summary('run_left', 'session_left'),
         summary('run_right', 'session_right'),
       ],
-      getRunDefinition: async (id: string) => {
-        const definition = linearCorral(['writer']);
-        if (id === 'run_right') definition.roles[0]!.reasoning = { mode: 'fixed', level: 'high' };
-        return definition;
+      getRunSnapshot: async (id: string) => {
+        const spec = runSnapshot();
+        if (id === 'run_right') spec.main.reasoning = { mode: 'fixed', level: 'high' };
+        return spec;
       },
     },
     repository: {
@@ -211,7 +211,7 @@ it('names each side by its model when two sibling runs share a conversation name
     (cell) => cell.firstElementChild?.textContent,
   );
   expect(columns).toEqual(heads);
-  expect(container.querySelector('[data-part="definition"]')?.textContent).toContain(
+  expect(container.querySelector('[data-part="snapshot"]')?.textContent).toContain(
     messages.Compare.field.reasoning,
   );
   for (const [id, mode] of [
@@ -261,7 +261,8 @@ it('lists three runs as attempts with the failed one first, keeps it through a s
           status: statusOf(runId),
           startedAt: '2026-10-30T01:00:00Z',
           endedAt: '2026-10-30T01:00:30Z',
-          corralId: 'team',
+          requestId: 'req_one',
+          round: 1,
           modelProfiles: {
             model: {
               profile: 'model',
@@ -277,11 +278,12 @@ it('lists three runs as attempts with the failed one first, keeps it through a s
           runId,
           sessionId: `session_${runId}`,
           status: statusOf(runId),
-          corralId: 'team',
+          requestId: 'req_one',
+          round: 1,
           projectId: 'project_current',
           startedAt: '2026-10-30T01:00:00Z',
         })),
-      getRunDefinition: async () => linearCorral(['writer']),
+      getRunSnapshot: async () => runSnapshot(),
       getArtifactText: async () => null,
     },
     repository: {
@@ -422,7 +424,8 @@ it('shows ACP model observation and exact-tree checks without merging different 
   const summary = (runId: string) => ({
     runId,
     status,
-    corralId: 'team',
+    requestId: 'req_one',
+    round: 1,
     startedAt: start,
     sessionId: `session_${runId}`,
     projectId: 'project_current',
@@ -458,16 +461,16 @@ it('shows ACP model observation and exact-tree checks without merging different 
         }),
       }),
       listRuns: async () => ids.map(summary),
-      getRunDefinition: async (runId: string) => {
-        const definition = linearCorral(['writer']);
-        if (runId === 'run_pi') return definition;
+      getRunSnapshot: async (runId: string) => {
+        const spec = runSnapshot();
+        if (runId === 'run_pi') return spec;
         return {
-          ...definition,
-          roles: definition.roles.map((role) => ({
-            ...role,
+          ...spec,
+          main: {
+            ...spec.main,
             externalAgentId: descriptor(runId).agentId,
             externalAgentConfig: { model: { configId: 'model', value: 'gpt-shared' } },
-          })),
+          },
         };
       },
     },
@@ -530,7 +533,7 @@ it('shows the kit loading presentation while the two runs are read', async () =>
     transport: {
       getSnapshot: () => new Promise(() => {}),
       listRuns: async () => [],
-      getRunDefinition: async () => null,
+      getRunSnapshot: async () => null,
     },
     repository: {},
   };
@@ -549,7 +552,7 @@ it('names each run that is not found and offers the run picker, with no retry', 
         throw new Error('run does not exist');
       },
       listRuns: async () => [],
-      getRunDefinition: async () => null,
+      getRunSnapshot: async () => null,
     },
     repository: {},
   };
@@ -572,7 +575,8 @@ it('says a failed read failed, offers the run picker and Try again, which reads 
         runId,
         status: 'succeeded',
         startedAt: '2026-10-30T01:00:00Z',
-        corralId: 'team',
+        requestId: 'req_one',
+        round: 1,
       }),
     };
   });
@@ -580,9 +584,9 @@ it('says a failed read failed, offers the run picker and Try again, which reads 
     transport: {
       getSnapshot,
       listRuns: async () => [],
-      getRunDefinition: async () => {
+      getRunSnapshot: async () => {
         if (offline) throw new Error('Failed to fetch');
-        return linearCorral(['writer']);
+        return runSnapshot();
       },
       getArtifactText: async () => null,
     },
@@ -623,8 +627,9 @@ it('shows a released result as its conversation turn’s answer; a run in a conv
           runId,
           status: 'succeeded',
           startedAt: '2026-10-30T01:00:00Z',
-          corralId: 'team',
-          output: { nodeId: 'out', artifactVersionIds: [`artv_${runId}`] },
+          requestId: 'req_one',
+          round: 1,
+          output: { artifactVersionIds: [`artv_${runId}`] },
           artifacts: { [`artv_${runId}`]: result(`artv_${runId}`, runId === 'run_fork') },
         }),
       }),
@@ -632,13 +637,14 @@ it('shows a released result as its conversation turn’s answer; a run in a conv
         {
           runId: 'run_fork',
           status: 'succeeded',
-          corralId: 'team',
+          requestId: 'req_one',
+          round: 1,
           projectId: 'project_current',
           startedAt: '2026-10-30T01:00:00Z',
           sessionId: 'session_branch',
         },
       ],
-      getRunDefinition: async () => linearCorral(['writer']),
+      getRunSnapshot: async () => runSnapshot(),
       getArtifactText,
       getConversationTurn,
     },
@@ -702,13 +708,14 @@ it('says a released result is released when its conversation turn has no answer 
           runId,
           status: 'succeeded',
           startedAt: '2026-10-30T01:00:00Z',
-          corralId: 'team',
-          output: { nodeId: 'out', artifactVersionIds: [`artv_${runId}`] },
+          requestId: 'req_one',
+          round: 1,
+          output: { artifactVersionIds: [`artv_${runId}`] },
           artifacts: { [`artv_${runId}`]: result(`artv_${runId}`, runId === 'run_fork') },
         }),
       }),
       listRuns: async () => [],
-      getRunDefinition: async () => linearCorral(['writer']),
+      getRunSnapshot: async () => runSnapshot(),
       getArtifactText: async () => 'Fork result',
       getConversationTurn: async (runId: string) =>
         runId === 'run_origin'
@@ -730,23 +737,18 @@ it('says a released result is released when its conversation turn has no answer 
   expect(named(container, messages.Compare.showDiff)).toBeUndefined();
 });
 
-it('shows where a fork split, what its definition changed, and what each run left on its own contents', async () => {
+it('compares pinned instructions and each run’s changes and checks on its own file tree', async () => {
   fixture.search = { runs: 'run_origin,run_fork' };
   const END = { run_origin: 'a'.repeat(40), run_fork: 'b'.repeat(40) } as Record<string, string>;
-  const original = linearCorral(['planner', 'writer']);
+  const original = runSnapshot();
   const edited = structuredClone(original);
-  (edited.roles[1] as { prompt: string }).prompt = 'Write the note under notes/.';
-  const executions = (nodeIds: string[]) => ({
-    executionOrder: nodeIds.map((nodeId) => `exec_${nodeId}`),
-    executions: Object.fromEntries(
-      nodeIds.map((nodeId) => [`exec_${nodeId}`, { executionId: `exec_${nodeId}`, nodeId }]),
-    ) as never,
-  });
+  edited.main.prompt = 'Write the note under notes/.';
   const summary = (runId: string, sessionId: string) => ({
     runId,
     sessionId,
     status: 'succeeded',
-    corralId: 'team',
+    requestId: 'req_one',
+    round: 1,
     projectId: 'project_current',
     startedAt: '2026-10-30T01:00:00Z',
   });
@@ -756,44 +758,23 @@ it('shows where a fork split, what its definition changed, and what each run lef
       tree,
       matchesFinalTree: tree === END.run_fork,
     });
-  const createHarnessProposal = vi.fn(async (_session: string, input: CreateProposal) => ({
-    ...input,
-    proposalId: 'proposal_1',
-    status: 'draft',
-    text: 'Write the note under notes/.',
-    diff: '',
-  }));
   fixture.services = {
     mode: 'server',
-    automation: {
-      sharedConfig: async () => ({ state: 'absent', items: [] }),
-      createHarnessProposal,
-    },
     transport: {
       getSnapshot: async (runId: string) => ({
         projection: projectionWith({
           runId,
           status: 'succeeded',
           startedAt: '2026-10-30T01:00:00Z',
-          corralId: 'team',
-          ...(runId === 'run_fork'
-            ? {
-                ...executions(['writer']),
-                forkedFrom: {
-                  runId: 'run_origin',
-                  nodeId: 'writer',
-                  carried: [{ nodeId: 'planner', artifactVersionIds: ['artv_plan'] }],
-                  files: { checkpointId: 'step_ctx_1', tree: 'c'.repeat(40) },
-                },
-              }
-            : executions(['planner', 'writer'])),
+          requestId: 'req_one',
+          round: 1,
         }),
       }),
       listRuns: async () => [
         summary('run_fork', 'session_branch'),
         summary('run_origin', 'session_main'),
       ],
-      getRunDefinition: async (runId: string) => (runId === 'run_fork' ? edited : original),
+      getRunSnapshot: async (runId: string) => (runId === 'run_fork' ? edited : original),
       getArtifactText: async () => null,
     },
     repository: {
@@ -829,13 +810,9 @@ it('shows where a fork split, what its definition changed, and what each run lef
   await settle();
   const cell = (part: string, runId: string) =>
     container.querySelector(`[data-part="${part}"][data-run="${runId}"]`);
-  const split = container.querySelector('[data-part="split"]');
-  expect(split?.textContent).toContain('Forked at writer');
-  expect(split?.textContent).toContain(messages.Compare.filesFromThen);
-  expect(split?.textContent).toContain(`${messages.Compare.carried}planner`);
-  expect(container.querySelector('[data-part="definition"]')?.textContent).toContain(
-    'writer · instructions',
-  );
+  const changes = container.querySelector('[data-part="snapshot"]');
+  expect(changes?.textContent).toContain(messages.Compare.field.prompt);
+  await act(async () => changes?.querySelector('button')?.click());
   expect(container.querySelector('[data-diff="added"]')?.textContent).toContain(
     'Write the note under notes/.',
   );
@@ -892,18 +869,7 @@ it('shows where a fork split, what its definition changed, and what each run lef
       compare,
     });
   }
-  expect(figures(container).closest('[hidden]')).not.toBeNull();
-  await act(async () =>
-    named(
-      container,
-      messages.Proposals.proposeFrom.definition.replace('{role}', 'writer'),
-    )?.click(),
-  );
-  await settle();
-  expect(createHarnessProposal).toHaveBeenCalledWith('session_branch', {
-    source: { kind: 'fork', runId: 'run_fork', roleId: 'writer_role' },
-    target: { kind: 'worktree', path: 'AGENTS.md' },
-  });
+  expect(figures(container).closest('[hidden]')).toBeNull();
 });
 
 it('puts the original first for a request run again and says how it was run again', async () => {
@@ -911,7 +877,8 @@ it('puts the original first for a request run again and says how it was run agai
     runId,
     sessionId,
     status: 'succeeded',
-    corralId: 'team',
+    requestId: 'req_one',
+    round: 1,
     projectId: 'project_current',
     startedAt: '2026-10-30T01:00:00Z',
   });
@@ -922,7 +889,8 @@ it('puts the original first for a request run again and says how it was run agai
           runId,
           status: 'succeeded',
           startedAt: '2026-10-30T01:00:00Z',
-          corralId: 'team',
+          requestId: 'req_one',
+          round: 1,
           ...(runId === 'run_again'
             ? {
                 branchedFrom: {
@@ -944,7 +912,7 @@ it('puts the original first for a request run again and says how it was run agai
         summary('run_again', 'session_branch'),
         summary('run_origin', 'session_main'),
       ],
-      getRunDefinition: async () => linearCorral(['writer'], 'team'),
+      getRunSnapshot: async () => runSnapshot(),
       getArtifactText: async () => null,
     },
     repository: {
@@ -967,12 +935,11 @@ it('puts the original first for a request run again and says how it was run agai
   expect(split?.textContent).toContain(messages.Compare.rerun);
   expect(split?.textContent).toContain(messages.Compare.filesFromThen);
   expect(split?.textContent).not.toContain(messages.Compare.filesNow);
-  expect(split?.textContent).not.toContain(messages.Compare.carried);
   const heads = [...container.querySelectorAll('[data-part="run"]')].map((cell) =>
     cell.getAttribute('data-run'),
   );
   expect(heads).toEqual(['run_origin', 'run_again']);
-  expect(container.querySelector('[data-part="definition"]')).toBeNull();
+  expect(container.querySelector('[data-part="snapshot"]')).toBeNull();
 });
 
 it('says no record, not no changes, when a run in a conversation has no file record to compare', async () => {
@@ -980,18 +947,19 @@ it('says no record, not no changes, when a run in a conversation has no file rec
   fixture.services = {
     transport: {
       getSnapshot: async (runId: string) => ({
-        projection: projectionWith({ runId, status: 'succeeded', corralId: 'team' }),
+        projection: projectionWith({ runId, status: 'succeeded', requestId: 'req_one', round: 1 }),
       }),
       listRuns: async () =>
         ['run_a', 'run_b'].map((runId) => ({
           runId,
           sessionId: `session_${runId}`,
           status: 'succeeded',
-          corralId: 'team',
+          requestId: 'req_one',
+          round: 1,
           projectId: 'project_current',
           startedAt: '2026-10-30T01:00:00Z',
         })),
-      getRunDefinition: async () => linearCorral(['writer']),
+      getRunSnapshot: async () => runSnapshot(),
       getArtifactText: async () => null,
     },
     repository: { getSession: async () => null },
@@ -1024,7 +992,7 @@ it('opens the recorded group including its refused model, without reading or inv
     projection: projectionWith({ runId, status: 'succeeded' }),
   }));
   fixture.services = {
-    transport: { listRuns: async () => [], getSnapshot, getRunDefinition: async () => null },
+    transport: { listRuns: async () => [], getSnapshot, getRunSnapshot: async () => null },
     repository: {},
   };
   fixture.search = { session: 'parent', group: 'multi_model:cmd' };
@@ -1072,7 +1040,7 @@ it.each([
     fixture.services = {
       transport: {
         listRuns: async () => [],
-        getRunDefinition: async () => null,
+        getRunSnapshot: async () => null,
         getSnapshot: async (runId: string) => ({
           projection: projectionWith({ runId, status: 'succeeded' }),
         }),
@@ -1134,12 +1102,13 @@ it('keeps a manually picked interrupted run and its evidence when a confirmed su
   fixture.services = {
     transport: {
       getSnapshot: snapshots,
-      getRunDefinition: async () => linearCorral(['writer']),
+      getRunSnapshot: async () => runSnapshot(),
       listRuns: async () =>
         Object.entries(statuses).map(([runId, status]) => ({
           runId,
           status,
-          corralId: 'c',
+          requestId: 'req_one',
+          round: 1,
           sessionId: 'conversation',
           projectId: 'project_current',
           startedAt: '2026-11-01T00:00:00Z',

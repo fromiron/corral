@@ -10,19 +10,16 @@ import {
   requestBox,
   selectPanelTab,
   showTree,
-  startSession,
-  teamFromTemplate,
 } from './workbench.ts';
 
 async function openSession(page: Page, blank = false) {
   await page.goto('/?delay=50');
-  await teamFromTemplate(page);
   if (blank) {
     await expect(page.getByRole('button', { name: 'New conversation', exact: true })).toBeEnabled();
     await newConversation(page);
     await expect(requestBox(page)).toHaveValue('');
     await expect(page.getByTestId('chat-timeline').getByRole('article')).toHaveCount(0);
-  } else await startSession(page, 'Desktop workbench');
+  } else await newConversation(page);
 }
 
 test('DW-08 narrow navigation contains focus and Escape restores its trigger', async ({ page }) => {
@@ -61,7 +58,7 @@ test('DW-02/03 settings overlay keeps the same mounted work and draft', async ({
   await input.press('Enter');
   await expect(lastRunSucceeded(page)).toBeVisible({ timeout: 20_000 });
   await input.fill('Preserve this follow-up draft');
-  await openPanelTab(page, 'Runs');
+  await openPanelTab(page, 'Trace');
   const workUrl = page.url();
   const originalInput = await input.elementHandle();
   await input.evaluate((element: HTMLTextAreaElement) => element.setSelectionRange(4, 4));
@@ -74,7 +71,7 @@ test('DW-02/03 settings overlay keeps the same mounted work and draft', async ({
   await settings.getByRole('button', { name: 'Close settings', exact: true }).click();
   expect(await originalInput?.evaluate((node: HTMLTextAreaElement) => node.selectionStart)).toBe(4);
   await expect(page).toHaveURL(workUrl);
-  await expect(panelTabNamed(page, 'Run #1')).toHaveAttribute('aria-selected', 'true');
+  await expect(panelTabNamed(page, 'Trace')).toHaveAttribute('aria-selected', 'true');
   await expect(input).toHaveValue('Preserve this follow-up draft');
   expect(
     (await new AxeBuilder({ page }).analyze()).violations
@@ -106,6 +103,8 @@ test('DW-05 a file opens in a remembered preview and its line reference enters t
     if (message.text().includes('same key')) keyWarnings.push(message.text());
   });
   await openSession(page);
+  await requestBox(page).fill('Desktop workbench');
+  await requestBox(page).press('Home');
   // Without a folder or a run the panel has no toggle; the palette opens the Files tab.
   await openPane(page, 'Files');
   await expect(page.getByText('Link a project source folder to browse files.')).toBeVisible();

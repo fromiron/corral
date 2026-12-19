@@ -28,7 +28,7 @@ const material: AnnotationMaterial = {
 function harness(intent: 'next' | 'queue' = 'next') {
   const started: { commandId: string; choice?: unknown }[] = [];
   const answers: (() => Promise<unknown>)[] = [];
-  const startAuto = vi.fn(async (request: { commandId: string; choice?: unknown }) => {
+  const startRun = vi.fn(async (request: { commandId: string; choice?: unknown }) => {
     started.push(structuredClone(request));
     const next = answers.shift();
     if (next) return next();
@@ -39,8 +39,7 @@ function harness(intent: 'next' | 'queue' = 'next') {
   const session = {
     sessionId: 'session',
     projectId: 'project',
-    corralId: null,
-    auto: null,
+    choice: null,
     title: 'Session',
     objective: '',
     pinned: false,
@@ -54,8 +53,11 @@ function harness(intent: 'next' | 'queue' = 'next') {
   const services = {
     mode: 'server',
     live: true,
-    startAuto,
-    transport: { sendCommand: vi.fn() },
+    transport: {
+      startRun,
+      prepareRun: async () => ({ ready: true, problems: [] }),
+      sendCommand: vi.fn(),
+    },
     repository: {
       getSession: vi.fn(async () => session),
       addSessionEntry: vi.fn(async () => ({ ok: true, session })),
@@ -72,11 +74,8 @@ function harness(intent: 'next' | 'queue' = 'next') {
         services,
         session,
         choice,
-        teamMode: 'none',
-        missingTeam: false,
-        messages: { selectedTeamMissing: 'team missing', failed: (m: string) => m },
+        messages: { failed: (m: string) => m },
         onTitleChange: () => {},
-        team: null,
         ownActive: null,
         runMode: 'live',
         invalidate: async () => {},

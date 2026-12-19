@@ -102,12 +102,12 @@ export function watchComparedRun<
         if (compareAccessDenied(error)) return deny();
         if (readSnapshot && !snapshot) {
           if (error instanceof ApiError && error.status === 404) return discard({ missing: runId });
-          const definition = await transport
-            .getRunDefinition(runId)
+          const snapshot = await transport
+            .getRunSnapshot(runId)
             .catch((failure: unknown) => (compareAccessDenied(failure) ? 'denied' : undefined));
           if (!readable()) return;
-          if (definition === 'denied') return deny();
-          if (definition === null) return discard({ missing: runId });
+          if (snapshot === 'denied') return deny();
+          if (snapshot === null) return discard({ missing: runId });
         }
         show(lastRead ? { run: lastRead, stale: true } : { failed: true });
         retry();

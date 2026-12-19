@@ -1,15 +1,14 @@
 import {
   type AgentHost,
   type AgentStartInput,
-  type CorralDefinition,
   canonicalJson,
   type EffectiveHarnessSnapshot,
+  HarnessResolutionError,
+  type McpToolRef,
   ROLE_SKILLS_MINIMAL_BINDING,
-  RoleHarnessResolutionError,
-  type RoleMcpToolRef,
   type StartRunRequest,
 } from '@corral/contracts';
-import { FakeClock, Gate, linearCorral, SequentialIdFactory } from '@corral/testkit';
+import { agentConfig, FakeClock, Gate, runRequest, SequentialIdFactory } from '@corral/testkit';
 import { describe, expect, it, vi } from 'vitest';
 import { Coordinator, type HarnessResolver, InMemoryRunStore, sha256Hex } from '../src/index.ts';
 import { docsEcho, docsEdit, roleMcpCases } from './harness-role-mcp-cases.ts';
@@ -33,17 +32,17 @@ function snapshot(names: string[], servers: string[]): EffectiveHarnessSnapshot 
       checkIds: [],
       lspServerIds: [],
     },
-    allowedTools: ['submit_result', ...names],
+    allowedTools: names,
     resources: [],
     tools: [],
     diagnostics: [],
   };
 }
 
-function worker(picks?: RoleMcpToolRef[], hasBinding = true) {
-  const definition = linearCorral(['worker']);
-  if (hasBinding) definition.roles[0]!.harness = bound;
-  if (picks !== undefined) definition.roles[0]!.mcpTools = picks;
+function worker(picks?: McpToolRef[], hasBinding = true) {
+  const definition = runRequest();
+  if (hasBinding) definition.main.harness = bound;
+  if (picks !== undefined) definition.main.mcpTools = picks;
   return definition;
 }
 
@@ -90,14 +89,14 @@ function setup(
     ended,
     startAgent,
     coordinator,
-    start: (definition: CorralDefinition, options: Partial<StartRunRequest> = {}) =>
+    start: (definition: StartRunRequest, options: Partial<StartRunRequest> = {}) =>
       coordinator.startRun({
-        schemaVersion: '0.1',
+        ...definition,
         commandId: 'start',
-        definition,
         mode: 'live',
         sessionId,
         ...options,
+        options: { ...definition.options, mode: options.mode ?? 'live' },
       }),
     execution: async () => {
       await started.wait();
@@ -106,7 +105,7 @@ function setup(
   };
 }
 
-describe('role MCP selection at run start', () => {
+describe('MCP selection at run start', () => {
   it('admits only the bound discovery helper and still refuses an unpicked native tool', async () => {
     const names = Array.from({ length: 16 }, (_, i) => 'mcp__docs__read_' + i);
     const effective = snapshot(names, ['docs']);
@@ -148,13 +147,13 @@ describe('role MCP selection at run start', () => {
 
   it.each(roleMcpCases)('$title', async (row) => {
     const definition = worker(row.picks, row.binding !== 'none');
-    const role = definition.roles[0]!;
+    const role = definition.main;
     const effective = snapshot(row.offered ?? [], row.servers ?? []);
     if (row.binding === 'strict') effective.policy = 'strict';
     const resolve = vi.fn<HarnessResolver['resolve']>(() => {
       if (row.problem) {
-        const error = new RoleHarnessResolutionError(null, {
-          roleId: role.id,
+        const error = new HarnessResolutionError(null, {
+          purpose: 'main',
           tools: row.picks!.map((ref) => ({ ...ref, reason: row.problem! })),
         });
         error.message = 'private resolver details: https://example.invalid/token?key=secret';
@@ -167,16 +166,14 @@ describe('role MCP selection at run start', () => {
     const bypass = row.binding === 'none' && !row.picks?.length;
     if (bypass) expect(resolve).not.toHaveBeenCalled();
     else
-      expect(resolve).toHaveBeenCalledExactlyOnceWith(
-        role.harness,
-        expect.objectContaining({ roles: [role] }),
-        role.id,
-        { sessionId },
-      );
+      expect(resolve).toHaveBeenCalledExactlyOnceWith(role.harness, role, {
+        sessionId,
+        ...(role.harness ? { projectLead: true } : {}),
+      });
     if (row.problem) {
       expect(result).toMatchObject(denied);
       const message = result.receipt.error!.message;
-      expect(message).toContain(role.id);
+      expect(message).not.toContain(role.name);
       expect(message).toContain('MCP');
       expect(message).toContain(row.problem);
       expect(message).not.toContain(row.picks![0]!.name);
@@ -187,10 +184,10 @@ describe('role MCP selection at run start', () => {
     }
     expect(result.receipt.error).toBeUndefined();
     const { input } = await s.execution();
-    expect(input.role.mcpTools).toEqual(row.picks);
+    expect(input.agent.mcpTools).toEqual(row.picks);
     expect(input.harness).toEqual(bypass ? undefined : effective);
     expect(s.store.getRun(input.runId)!.snapshot.harnesses).toEqual(
-      bypass ? undefined : { [role.id]: effective },
+      bypass ? undefined : { main: effective },
     );
     s.stop.open();
   });
@@ -231,7 +228,7 @@ describe('role MCP selection at run start', () => {
 
   it.each([false, true])('refuses MCP under an implicit strict baseline (skills: %s)', (skills) => {
     const definition = worker([docsEcho], false);
-    if (skills) definition.roles[0]!.skills = [];
+    if (skills) definition.main.skills = [];
     const s = setup(() => ({
       ...snapshot([docsEcho.name], ['docs']),
       binding: ROLE_SKILLS_MINIMAL_BINDING,
@@ -243,7 +240,7 @@ describe('role MCP selection at run start', () => {
 
   it('keeps the skill-only baseline when the MCP list is empty', async () => {
     const definition = worker([], false);
-    definition.roles[0]!.skills = [];
+    definition.main.skills = [];
     const effective = {
       ...snapshot([], []),
       binding: ROLE_SKILLS_MINIMAL_BINDING,
@@ -259,85 +256,64 @@ describe('role MCP selection at run start', () => {
     const meeting = { sessionId, roundId: 'round', participantId: 'worker' };
     const resolve = vi.fn(() => snapshot([docsEcho.name], ['docs']));
     const s = setup(resolve);
-    expect(s.start(worker([docsEcho], false), { meeting })).toMatchObject(denied);
+    const candidate = worker([docsEcho], false);
+    candidate.main.allowedCollaborationTools = [];
+    expect(s.start(candidate, { meeting })).toMatchObject(denied);
     expect(resolve).not.toHaveBeenCalled();
-    const empty = s.start(worker([], false), { commandId: 'empty', meeting });
+    const none = worker([], false);
+    none.main.allowedCollaborationTools = [];
+    const empty = s.start(none, { commandId: 'empty', meeting });
     expect(empty.receipt.error).toBeUndefined();
     expect(resolve).not.toHaveBeenCalled();
     s.stop.open();
   });
 
-  it.each([{ picks: [] }, { picks: [docsEcho] }])('refuses observer picks: $picks', ({ picks }) => {
-    const definition = linearCorral(['worker']);
-    definition.roles.push({
-      ...definition.roles[0]!,
-      id: 'observer_role',
-      harness: bound,
-      mcpTools: picks,
-      allowedWorkTools: [],
-      allowedCollaborationTools: [],
-    });
-    definition.nodes.push({
-      id: 'observer',
-      type: 'agent',
-      invocation: 'observer',
-      roleId: 'observer_role',
-      label: 'Outrider',
-      outputName: 'notes',
-    });
-    definition.capabilityLinks.push({
-      id: 'watch',
-      kind: 'advise',
-      sourceNodeId: 'observer',
-      targetNodeId: 'worker',
-    });
-    const resolve = vi.fn(() =>
-      snapshot(
-        picks.map((p) => p.name),
-        picks.length ? ['docs'] : [],
-      ),
-    );
-    const s = setup(resolve);
-    expect(s.start(definition)).toMatchObject(denied);
-    expect(resolve).not.toHaveBeenCalled();
-    expect(s.startAgent).not.toHaveBeenCalled();
-  });
+  it.each([{ picks: [] }, { picks: [docsEcho] }])(
+    'refuses an advisor with a configured MCP profile ($picks)',
+    ({ picks }) => {
+      const definition = runRequest({
+        advisor: agentConfig({
+          name: 'Advisor',
+          harness: bound,
+          mcpTools: picks,
+          allowedCollaborationTools: [],
+        }),
+      });
+      const resolve = vi.fn(() =>
+        snapshot(
+          picks.map((p) => p.name),
+          picks.length ? ['docs'] : [],
+        ),
+      );
+      const s = setup(resolve);
+      expect(s.start(definition)).toMatchObject(denied);
+      expect(resolve).not.toHaveBeenCalled();
+      expect(s.startAgent).not.toHaveBeenCalled();
+    },
+  );
 
-  it('gives shared Outriders no worker MCP picks and checks the worker’s ask grant', async () => {
-    const definition = worker([docsEcho]);
-    definition.sharedOutrider = {
-      modelProfile: 'model-a',
-      principles: 'Answer questions.',
-      targets: { kind: 'all' },
-    };
-    const resolve = vi.fn(() => snapshot([docsEcho.name], ['docs']));
+  it('does not grant the advisor any of the main agent’s MCP tools', async () => {
+    const selected = worker([docsEcho]);
+    selected.advisor = agentConfig({ name: 'Advisor', allowedCollaborationTools: [] });
+    const effective = snapshot([docsEcho.name], ['docs']);
+    const resolve = vi.fn(() => effective);
     const s = setup(resolve);
-    expect(s.start(definition).receipt.error).toBeUndefined();
-    const { input } = await s.execution();
-    expect(input.capabilities.askTo).toEqual([]);
-    const pinned = s.store.getRun(input.runId)!.snapshot;
-    const node = pinned.definition.nodes.find((n) => pinned.sharedOutriderNodeIds?.includes(n.id));
-    if (node?.type !== 'agent') throw new Error('missing shared Outrider');
-    expect(pinned.definition.roles.find((r) => r.id === node.roleId)?.mcpTools).toBeUndefined();
-    expect(pinned.harnesses?.[node.roleId]).toBeUndefined();
+    const result = s.start(selected);
+    expect(result.receipt.error).toBeUndefined();
+    const pinned = s.store.getRun(result.runId!)!.snapshot;
+    expect(pinned.advisor).toBeDefined();
+    expect(pinned.advisor?.mcpTools).toBeUndefined();
+    expect(pinned.harnesses).toEqual({ main: effective });
     expect(resolve).toHaveBeenCalledTimes(1);
     s.stop.open();
   });
 
-  it('a role with [] cannot call a tool selected by another role in the same run', async () => {
-    const definition = linearCorral(['writer', 'researcher']);
-    for (const role of definition.roles) role.harness = bound;
-    definition.roles[0]!.mcpTools = [];
-    definition.roles[1]!.mcpTools = [docsEcho];
+  it('an empty selection cannot call an unselected MCP tool', async () => {
     const empty = snapshot([], []);
-    const picked = snapshot([docsEcho.name], ['docs']);
-    const s = setup((_binding, _team, id) => (id === 'writer_role' ? empty : picked));
-    expect(s.start(definition).receipt.error).toBeUndefined();
+    const s = setup(() => empty);
+    expect(s.start(worker([])).receipt.error).toBeUndefined();
     const { host, input } = await s.execution();
-    expect(s.store.getRun(input.runId)!.snapshot.harnesses).toEqual({
-      writer_role: empty,
-      researcher_role: picked,
-    });
+    expect(s.store.getRun(input.runId)!.snapshot.harnesses).toEqual({ main: empty });
     await host.reportHarness!({
       ok: true,
       snapshotHash: empty.snapshotHash,

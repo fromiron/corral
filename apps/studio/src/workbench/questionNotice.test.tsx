@@ -189,16 +189,7 @@ async function dock(tray: PendingTrayStore) {
     root.render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
         <PendingTrayContext.Provider value={{ store: tray, respond }}>
-          <ComposerActivity
-            sessionId="session_chat"
-            ownActive={null}
-            target={null}
-            targets={[]}
-            onJoin={vi.fn()}
-            onStop={vi.fn()}
-            onPause={vi.fn()}
-            onResume={vi.fn()}
-          />
+          <ComposerActivity sessionId="session_chat" ownActive={null} onResume={vi.fn()} />
         </PendingTrayContext.Provider>
       </IntlProvider>,
     ),

@@ -75,10 +75,7 @@ export function registerHarnessDiff(
       const input = CreateRegressionEval.parse(req.body),
         sessionId = req.params.sessionId;
       const run = service.requireRun(sessionId, input.source.runId);
-      if (
-        input.source.stepId &&
-        !run.snapshot.definition.nodes.some((node) => node.id === input.source.stepId)
-      )
+      if (input.source.stepId && !Object.hasOwn(run.projection.executions, input.source.stepId))
         throw missing('No such step in the source run');
       return saveEval(service.root(sessionId, true), {
         ...input,

@@ -80,10 +80,7 @@ export function RunAgentList({
   const rows = nodes.map((node) => {
     const execution = projection ? currentExecution(projection, node.executionIds) : null;
     const interval = execution ? intervals.get(execution.executionId) : undefined;
-    const round =
-      execution?.iterationId && projection
-        ? projection.iterations[execution.iterationId]?.no
-        : undefined;
+    const round = projection && projection.round > 1 ? projection.round : undefined;
     return { node, execution, interval, round };
   });
   const ticking = live && rows.some((row) => row.interval && !row.interval.finished);

@@ -35,8 +35,6 @@ export interface SessionSearch extends RunDetailSearch, ReviewSearch {
   terminal?: string | undefined;
   /** With `panel=document`: the file is in the project's source folder, not the Paddock. */
   target?: 'original' | undefined;
-  /** With `panel=graph`: the team. */
-  corral?: string | undefined;
   /** With `panel=browser`: the browser tab's ID, never the page's address. */
   browser?: string | undefined;
   merge?: string | undefined;
@@ -51,11 +49,6 @@ export interface ReviewSearch {
   toolCallId?: string;
   otherRunId?: string;
   file?: string;
-}
-export interface EditorSearch {
-  fromRun?: string;
-  fromVersion?: string;
-  fromSession?: string;
 }
 
 const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
@@ -98,7 +91,6 @@ export function validateSessionSearch(search: Record<string, unknown>): SessionS
     out.file = search.file;
     if (search.target === 'original') out.target = 'original';
   }
-  if (out.panel === 'graph' && text(search.corral)) out.corral = text(search.corral);
   if (out.panel === 'git' && text(search.merge)) out.merge = text(search.merge);
   if (
     out.panel === 'browser' &&
@@ -197,18 +189,6 @@ export function reviewSessionSearch(search: ReviewSearch): SessionSearch {
     : { panel: 'changes', review: true, ...validateReviewSearch({ ...search }) };
 }
 
-export function validateEditorSearch(search: Record<string, unknown>): EditorSearch {
-  return {
-    ...(typeof search.fromRun === 'string' && typeof search.fromVersion === 'string'
-      ? { fromRun: search.fromRun, fromVersion: search.fromVersion }
-      : {}),
-    ...(typeof search.fromSession === 'string' &&
-    /^session_[A-Za-z0-9_-]+$/.test(search.fromSession)
-      ? { fromSession: search.fromSession }
-      : {}),
-  };
-}
-
 export function patchSessionSearch(
   current: SessionSearch,
   patch: Partial<SessionSearch>,
@@ -250,10 +230,8 @@ export function sessionPanelDescriptor(
     panel === 'tools' ||
     panel === 'preview' ||
     panel === 'document' ||
-    panel === 'graph' ||
     panel === 'pr' ||
-    panel === 'browser' ||
-    panel === 'plan'
+    panel === 'browser'
   )
     return null;
   return { kind: panel, projectId, sessionId };

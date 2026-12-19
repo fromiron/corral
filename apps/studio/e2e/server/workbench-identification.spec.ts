@@ -1,10 +1,5 @@
 import type { Locator } from '@playwright/test';
-import {
-  openConversationDetails,
-  openLibraryTeams,
-  openProject,
-  openSessionSearch,
-} from '../workbench.ts';
+import { openLibrary, openProject, openSessionSearch } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 // Measure rendered affordances, including alpha-composited borders and kit focus rings.
@@ -73,18 +68,19 @@ for (const colorScheme of ['light', 'dark'] as const) {
     corral,
   }) => {
     await page.emulateMedia({ colorScheme });
-    await corral.open('/projects/default');
-    const details = await openConversationDetails(page);
-    const name = details.getByRole('textbox', { name: 'Name', exact: true });
-    for (const field of [name, details.getByRole('textbox', { name: 'Purpose', exact: true })]) {
+    await corral.open('/projects');
+    await page.getByRole('button', { name: 'New project', exact: true }).click();
+    const name = page.getByRole('textbox', { name: 'Name', exact: true });
+    for (const field of [name]) {
       await expect(field).toBeVisible();
       await expect.poll(() => boundaryContrast(field)).toBeGreaterThan(1);
       await field.focus();
       // Resting bounds may be quiet; keyboard focus must remain a strong visible cue.
       await expect.poll(() => boundaryContrast(field)).toBeGreaterThanOrEqual(3);
     }
-    await details.getByRole('combobox', { name: 'Crew', exact: true }).focus();
+    await name.focus();
     await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
     await expect(name).toBeFocused();
     expect(await name.evaluate((input) => input.matches(':focus-visible'))).toBe(true);
     await expect.poll(() => boundaryContrast(name)).toBeGreaterThanOrEqual(3);
@@ -270,44 +266,13 @@ test('list filtering is named separately from private text search', async ({ pag
   await page.keyboard.press('Escape');
 });
 
-test('import guidance is contextual and import cancellation or failure preserves the session draft', async ({
-  page,
-  corral,
-}) => {
+test('browsing skills preserves the first request draft', async ({ page, corral }) => {
   await corral.open('/projects/default');
-  const details = await openConversationDetails(page);
-  await details
-    .getByRole('textbox', { name: 'Purpose', exact: true })
-    .fill('Keep my project draft.');
-  await page.keyboard.press('Escape');
-  await expect(details).toBeHidden();
-  // Teams are imported in the library. Its guidance is the import button's own description and
-  // tooltip; the screen does not add an explanatory sentence (workbench.md 전역 셸과 화면 틀).
-  await openLibraryTeams(page);
-  const input = page.locator('input[type="file"][accept=".json,application/json"]');
-  const importButton = page.getByRole('button', { name: 'Import JSON', exact: true });
-  // Reached from the keyboard, as before: the tooltip follows visible focus.
-  await importButton.focus();
-  await page.keyboard.press('Shift+Tab');
-  await page.keyboard.press('Tab');
-  await expect(importButton).toBeFocused();
-  await expect(importButton).toHaveAccessibleDescription('Choose a .corral.json file.');
-  await expect(page.getByRole('tooltip', { name: 'Choose a .corral.json file.' })).toBeVisible();
-  const choosing = page.waitForEvent('filechooser');
-  await importButton.press('Enter');
-  await (await choosing).setFiles([]);
-  await input.setInputFiles({
-    name: 'invalid.corral.json',
-    mimeType: 'application/json',
-    buffer: Buffer.from('{}'),
-  });
-  await expect(page.getByRole('alert')).toBeVisible();
-  // The new conversation's details keep the draft through the cancelled and failed imports.
+  const field = page.getByRole('textbox', { name: 'First request', exact: true });
+  await field.fill('Keep my project draft.');
+  await openLibrary(page, 'Skills');
   await openProject(page, 'My project');
-  const again = await openConversationDetails(page);
-  await expect(again.getByRole('textbox', { name: 'Purpose', exact: true })).toHaveValue(
-    'Keep my project draft.',
-  );
+  await expect(field).toHaveValue('Keep my project draft.');
   expect(corral.server.coordinator.listRuns()).toHaveLength(0);
 });
 

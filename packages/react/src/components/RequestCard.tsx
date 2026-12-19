@@ -98,33 +98,17 @@ export function clipToCodePoints(text: string, longest: number) {
  */
 export const RequestAreaContext = createContext(false);
 
-/**
- * Who a request comes from, as its card's head names it after the run: the role (the agent node)
- * where the run has more than one, or where the response place holds several runs' requests.
- * A lone conversation run's request names nobody: the run's row already says whose it is.
- */
 export function useRequestOwner(session: RunSessionStore) {
   const run = useContext(RequestRunContext);
-  const nodes = useStore(session, (s) => s.definition?.nodes);
   const executions = useStore(session, (s) => s.projection?.executions);
-  // The roles the run schedules, or more where its callable ones (a conversation's helper) ran.
-  // An advisor watches from outside the flow and is not one of them.
-  const scheduled =
-    nodes?.filter(
-      (node) =>
-        node.type === 'agent' && node.invocation !== 'callable' && node.invocation !== 'observer',
-    ).length ?? 0;
-  const ran = new Set(
-    Object.values(executions ?? {}).flatMap((execution) =>
-      execution.advisor ? [] : [execution.nodeId],
-    ),
-  ).size;
-  const roles = Math.max(scheduled, ran);
-  return ({ executionId, nodeId }: { executionId?: string | null; nodeId?: string | null }) => {
-    const id = nodeId ?? (executionId ? executions?.[executionId]?.nodeId : undefined);
-    const role = id ? (nodes?.find((node) => node.id === id)?.label ?? id) : null;
-    return run || roles > 1 ? role : null;
-  };
+  const many =
+    new Set(
+      Object.values(executions ?? {}).flatMap((execution) =>
+        execution.purpose === 'advisor' ? [] : [execution.taskId],
+      ),
+    ).size > 1;
+  return ({ executionId }: { executionId?: string | null }) =>
+    executionId && (run || many) ? (executions?.[executionId]?.name ?? null) : null;
 }
 
 /** The foot row: the answers at its end, compact at every density as the approval's decisions are. */

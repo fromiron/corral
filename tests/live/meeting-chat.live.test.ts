@@ -83,8 +83,8 @@ it.skipIf(process.env.CORRAL_MEETING_CHAT_LIVE !== '1')(
       calls += 1;
     };
     try {
-      mkdirSync(join(workspace, '.corral'), { recursive: true });
-      const configPath = join(ROOT, '.corral', 'config.json');
+      mkdirSync(join(workspace, '.corral-state'), { recursive: true });
+      const configPath = join(ROOT, '.corral-state', 'config.json');
       const config = existsSync(configPath)
         ? (JSON.parse(readFileSync(configPath, 'utf8')) as {
             modelProfiles?: unknown;
@@ -92,7 +92,7 @@ it.skipIf(process.env.CORRAL_MEETING_CHAT_LIVE !== '1')(
           })
         : {};
       writeFileSync(
-        join(workspace, '.corral', 'config.json'),
+        join(workspace, '.corral-state', 'config.json'),
         JSON.stringify({
           schemaVersion: '0.1',
           modelProfiles: config.modelProfiles,
@@ -217,7 +217,7 @@ it.skipIf(process.env.CORRAL_MEETING_CHAT_LIVE !== '1')(
           expect(answer.status).toBe('answered');
           expect(answer.text?.trim().length).toBeGreaterThan(0);
           const snapshot = running.coordinator.getRunSnapshot(answer.runId!)!;
-          const brief = snapshot.definition.input.brief;
+          const brief = snapshot.input.brief;
           const restored = restoredHistory.get(answer.runId!);
           const source = snapshot.meeting?.contextSource;
           expect(restored !== undefined).toBe(Boolean(source));
@@ -238,7 +238,7 @@ it.skipIf(process.env.CORRAL_MEETING_CHAT_LIVE !== '1')(
           }
           for (const participant of view.config.participants) {
             if (participant.participantId === answer.participantId || !participant.prompt) continue;
-            expect(snapshot.definition.roles[0]!.prompt).not.toContain(participant.prompt);
+            expect(snapshot.main.prompt).not.toContain(participant.prompt);
             expect(brief.split(heading)[0]).not.toContain(participant.prompt);
           }
           if (round.message) expect(brief).toContain(round.message);
@@ -368,8 +368,7 @@ it.skipIf(process.env.CORRAL_MEETING_CHAT_LIVE !== '1')(
         view = await finished(room, 3, ['model_2']);
         const latest = view.rounds.filter((round) => round.message !== null).at(-1)!;
         const latestAnswer = latest.answers[0]!;
-        const input = running.coordinator.getRunSnapshot(latestAnswer.runId!)!.definition.input
-          .brief;
+        const input = running.coordinator.getRunSnapshot(latestAnswer.runId!)!.input.brief;
         expect(input).toContain('매운 음식은 빼 줘');
         expect(input).toContain('10분 안에');
         expect(input).toContain(
@@ -404,8 +403,7 @@ it.skipIf(process.env.CORRAL_MEETING_CHAT_LIVE !== '1')(
         checkConversation(view);
         observations.casualHistoryPreserved = true;
 
-        setPhase('existing development roles in everyday chat');
-        // Existing saved meetings retain these pre-chat template roles.
+        setPhase('participant guidance in everyday chat');
         const rolePrompts = [
           ['아키텍트', '구조, 경계, 장기 유지보수 관점에서 판단합니다.'],
           ['구현', '실제로 만드는 방법, 난이도, 일정과 위험을 따집니다.'],
@@ -465,9 +463,9 @@ it.skipIf(process.env.CORRAL_MEETING_CHAT_LIVE !== '1')(
         expect(completed.length).toBeGreaterThan(0);
         expect(completed.every((value) => value.certainty === 'reported')).toBe(true);
         expect(completed.some((value) => (value.normalizedUsage.outputTokens ?? 0) > 0)).toBe(true);
-        const definition = running.coordinator.getRunSnapshot(run.runId)!.definition;
-        expect(definition.roles[0]?.allowedWorkTools).toEqual(['write_artifact']);
-        expect(definition.roles[0]?.allowedCollaborationTools).toEqual(['submit_result']);
+        const { main } = running.coordinator.getRunSnapshot(run.runId)!;
+        expect(main.allowedWorkTools).toEqual([]);
+        expect(main.allowedCollaborationTools).toEqual([]);
       }
       expect(calls).toBeLessThanOrEqual(REQUEST_CAP);
       setPhase('candidate identity');

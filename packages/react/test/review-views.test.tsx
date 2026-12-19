@@ -1,44 +1,114 @@
-import { CorralDefinition } from '@corral/contracts';
-import { Coordinator, InProcessTransport, type RunProjection } from '@corral/core';
-import {
-  FakeClock,
-  ScriptedAgentAdapter,
-  type ScriptedAgentOptions,
-  SequentialIdFactory,
-} from '@corral/testkit';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { type Receipt, type RunCommand, RunEvent } from '@corral/contracts';
+import { applyEvent } from '@corral/core';
+import { runSnapshot } from '@corral/testkit';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { IntlProvider } from 'use-intl';
 import { describe, expect, it, vi } from 'vitest';
-import researchTeam from '../../../examples/research-team.corral.json' with { type: 'json' };
 import { diffLines } from '../src/artifacts/diff.ts';
 import { ApprovalPanel } from '../src/components/ApprovalPanel.tsx';
 import { ArtifactViewer } from '../src/components/ArtifactViewer.tsx';
 import messages from '../src/messages/en.json' with { type: 'json' };
-import { createRunSession, type RunSessionStore } from '../src/run/session.ts';
+import { createRunSession } from '../src/run/session.ts';
+import { projectionWith } from '../src/stories/fixtures.tsx';
 
-async function until(session: RunSessionStore, check: (p: RunProjection) => boolean) {
-  for (let i = 0; i < 400; i++) {
-    const p = session.getState().projection;
-    if (p && check(p)) return p;
-    await new Promise((r) => setTimeout(r, 5));
+const snapshot = runSnapshot();
+const issue = (criterion: number, text: string, evidenceRefs: string[] = ['draft_2']) => ({
+  criterion,
+  issue: text,
+  evidenceRefs,
+});
+function reviewEvidence(findings = [issue(1, 'Cite a primary source')]) {
+  const criteriaVersionId = snapshot.criteriaVersionId;
+  const runId = 'run_review';
+  const artifactTexts: Record<string, string> = {
+    [criteriaVersionId]: snapshot.input.criteria.join('\n'),
+    draft_2: 'Revised draft',
+  };
+  const projection = projectionWith({
+    runId,
+    status: 'awaiting_user',
+    currentCriteriaVersionId: criteriaVersionId,
+    controlRevision: 3,
+    approvals: {
+      final: {
+        approvalId: 'final',
+        kind: 'final_output',
+        subjectVersionIds: ['draft_2'],
+        criteriaVersionId,
+        status: 'pending',
+      },
+    },
+  });
+  function record(id: string, name: string, version: number, inputArtifactVersionIds: string[]) {
+    const modelCallId = 'call_' + id;
+    const executionId = 'exec_' + id;
+    const contextSnapshotId = 'ctx_' + id;
+    projection.modelCalls[modelCallId] = {
+      modelCallId,
+      executionId,
+      contextSnapshotId,
+      profile: 'model-a',
+      configRevision: 0,
+      directiveIds: [],
+      inputArtifactVersionIds,
+      finished: true,
+      usage: null,
+      rawUsage: null,
+      certainty: null,
+    };
+    projection.artifacts[id] = {
+      artifactVersionId: id,
+      artifactId: name,
+      name,
+      version,
+      parentVersionId: version === 2 ? 'draft_1' : null,
+      contract: 'draft',
+      contentHash: 'b'.repeat(64),
+      byteLength: 10,
+      authorExecutionId: executionId,
+      modelCallId,
+      contextSnapshotId,
+      submitted: true,
+      configRevision: 0,
+      criteriaVersionId,
+      inputArtifactVersionIds,
+      bodyAvailable: id === 'draft_2',
+    };
   }
-  throw new Error('condition not reached');
-}
-
-async function teamAwaitingApproval(options: Partial<ScriptedAgentOptions> = {}) {
-  const clock = new FakeClock();
-  const transport = new InProcessTransport(
-    new Coordinator({
-      clock,
-      ids: new SequentialIdFactory(),
-      timers: clock,
-      agents: new ScriptedAgentAdapter({ turns: 1, ...options }),
+  record('draft_2', 'draft', 2, ['draft_1']);
+  record('draft_1', 'draft', 1, []);
+  const sendCommand = vi.fn(
+    async (command: RunCommand): Promise<Receipt> => ({
+      commandId: command.commandId,
+      runId,
+      status: 'applied',
+      acceptedSeq: 1,
+      target: 'approval:final',
+      requestedBoundary: 'immediate',
+      relatedEventIds: ['resolved'],
     }),
   );
-  const session = createRunSession(transport);
-  await session.getState().start(CorralDefinition.parse(researchTeam));
-  const p = await until(session, (x) => x.status === 'awaiting_user');
-  return { session, projection: p };
+  const session = createRunSession({
+    sendCommand,
+    getArtifactText: async (_run: string, id: string) => artifactTexts[id] ?? null,
+  } as never);
+  session.setState({ runId, projection, snapshot, artifactTexts });
+  const review: import('@corral/contracts').ReviewSubmission = {
+    attemptId: 'attempt_1',
+    artifactVersionId: 'draft_2',
+    criteriaVersionId,
+    verdict: 'revise',
+    summary: 'Check the source',
+    evidenceRefs: ['draft_2'],
+    findings,
+  };
+  function reviewed() {
+    projection.status = 'succeeded';
+    projection.output = { artifactVersionIds: ['draft_2'] };
+    projection.approvals = {};
+    return { projection, session, review };
+  }
+  return { projection, session, sendCommand, reviewed };
 }
 
 const wrap = (ui: React.ReactNode) =>
@@ -72,8 +142,8 @@ describe('line diff', () => {
 });
 
 describe('approvals and reviews in Studio', () => {
-  it('approves the exact version shown, and the run moves on', async () => {
-    const { session, projection } = await teamAwaitingApproval();
+  it('submits the exact version shown and waits for the recorded decision', async () => {
+    const { session, projection, sendCommand } = reviewEvidence();
     const approval = Object.values(projection.approvals).find((a) => a.status === 'pending');
     if (!approval) throw new Error('approval fixture');
     const open = vi.fn();
@@ -90,101 +160,54 @@ describe('approvals and reviews in Studio', () => {
       expect(open).toHaveBeenLastCalledWith(id);
     }
     // The criteria it is judged against are on the card, from the run's snapshot.
-    await waitFor(() =>
-      expect(card).toHaveTextContent(researchTeam.input.criteria[0] ?? 'missing'),
-    );
+    await waitFor(() => expect(card).toHaveTextContent(snapshot.input.criteria[0] ?? 'missing'));
     // UX-11: the approve button names what approving this step does.
     fireEvent.click(
       within(card).getByRole('button', {
         name: /^(Continue with this version|Confirm as final result)$/,
       }),
     );
-    await until(session, (p) => p.approvals[approval?.approvalId ?? '']?.status === 'approved');
-    await until(session, (p) => Object.values(p.approvals).some((a) => a.kind === 'final_output'));
-  });
-
-  it('shows no route approval when the chooser returns an unknown route', async () => {
-    const base = CorralDefinition.parse(researchTeam);
-    const agent = (id: string, source?: string) => ({
-      id,
-      type: 'agent' as const,
-      label: id,
-      roleId: 'writer',
-      invocation: 'scheduled' as const,
-      inputBindings: source
-        ? [{ kind: 'task_output' as const, name: 'draft', sourceNodeId: source }]
-        : [{ kind: 'run_input' as const, name: 'brief' }],
-      outputName: 'draft',
-    });
-    const definition = CorralDefinition.parse({
-      ...base,
-      entryNodeId: 'w',
-      capabilityLinks: [],
-      nodes: [
-        agent('w'),
-        {
-          id: 'router',
-          type: 'decision',
-          label: 'router',
-          mode: 'router',
-          routes: [
-            { id: 'fix', label: 'Fix it' },
-            { id: 'ship', label: 'Ship it' },
-          ],
-          inputBindings: [{ kind: 'task_output', name: 'draft', sourceNodeId: 'w' }],
-        },
-        agent('fix', 'w'),
-        agent('ship', 'w'),
-        {
-          id: 'output',
-          type: 'output',
-          label: 'output',
-          inputBindings: ['fix', 'ship'].map((id) => ({
-            kind: 'task_output' as const,
-            name: id,
-            sourceNodeId: id,
-            optional: true,
-          })),
-          requireApproval: false,
-        },
-      ],
-      controlEdges: [
-        { id: 'e1', source: 'w', sourcePort: 'out', target: 'router', targetPort: 'in' },
-        { id: 'e2', source: 'router', sourcePort: 'fix', target: 'fix', targetPort: 'in' },
-        { id: 'e3', source: 'router', sourcePort: 'ship', target: 'ship', targetPort: 'in' },
-        { id: 'e4', source: 'fix', sourcePort: 'out', target: 'output', targetPort: 'in' },
-        { id: 'e5', source: 'ship', sourcePort: 'out', target: 'output', targetPort: 'in' },
-      ],
-    });
-    const clock = new FakeClock();
-    const session = createRunSession(
-      new InProcessTransport(
-        new Coordinator({
-          clock,
-          ids: new SequentialIdFactory(),
-          timers: clock,
-          // The chooser answers with prose, not a route id.
-          agents: new ScriptedAgentAdapter({ turns: 1, appendNotes: false }),
+    await waitFor(() =>
+      expect(sendCommand).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'resolve_approval',
+          runId: projection.runId,
+          expectedControlRevision: 3,
+          payload: { approvalId: 'final', subjectVersionId: 'draft_2', decision: 'approve' },
         }),
       ),
     );
-    await session.getState().start(definition);
-    const final = await until(session, (x) => x.status === 'failed');
-    wrap(<ApprovalPanel session={session} onOpenArtifact={() => {}} />);
-    expect(final.statusReason).toBe('router_unresolved');
-    expect(screen.queryByRole('button', { name: 'Ship it' })).toBeNull();
-    expect(final.nodeExecutions.ship).toBeUndefined();
-    expect(final.nodeExecutions.fix).toBeUndefined();
+    expect(session.getState().projection?.approvals.final?.status).toBe('pending');
+    const event = RunEvent.parse({
+      schemaVersion: '0.1',
+      type: 'approval.resolved',
+      runId: projection.runId,
+      runSeq: 1,
+      eventId: 'resolved',
+      actor: { kind: 'user', id: 'user' },
+      recordedAt: '2026-12-01T12:00:00.000Z',
+      causedByEventIds: [],
+      payload: {
+        approvalId: 'final',
+        decision: 'approve',
+        actor: 'user',
+        subjectVersionIds: ['draft_2'],
+      },
+    });
+    act(() => session.setState({ projection: applyEvent(projection, event) }));
+    expect(session.getState().projection?.approvals.final?.status).toBe('approved');
+    expect(screen.queryByTestId('approval-final')).toBeNull();
   });
 
   it('keeps recorded review evidence without opening older artifact bodies', async () => {
-    const { session, projection } = await teamAwaitingApproval();
+    const { session, projection, review } = reviewEvidence().reviewed();
     const drafts = Object.values(projection.artifacts).filter((a) => a.name === 'draft');
     const [draft1, draft2] = drafts.sort((a, b) => a.version - b.version);
-    const review1 = Object.values(projection.reviews)[0];
+    const earlier = draft1!.artifactVersionId;
     wrap(
       <ArtifactViewer
         session={session}
+        review={review}
         versionId={draft2?.artifactVersionId ?? ''}
         onClose={vi.fn()}
       />,
@@ -192,85 +215,55 @@ describe('approvals and reviews in Studio', () => {
     const viewer = await screen.findByTestId('artifact-viewer');
     expect(viewer).toHaveTextContent('Version 2');
     // The observed input remains as metadata; its older body is not a navigation target.
-    expect(viewer).toHaveTextContent(review1?.reviewVersionId ?? 'missing');
-    expect(within(viewer).queryByRole('button', { name: review1?.reviewVersionId })).toBeNull();
+    expect(viewer).toHaveTextContent(earlier);
+    expect(within(viewer).queryByRole('button', { name: earlier })).toBeNull();
     expect(within(viewer).queryByRole('button', { name: /Compare with|New run from/ })).toBeNull();
     expect(viewer.querySelector('[data-diff]')).toBeNull();
 
-    // A review renders as its verdict and issues, about the version it names.
-    const reviewView = wrap(
-      <ArtifactViewer
-        session={session}
-        versionId={review1?.reviewVersionId ?? ''}
-        onClose={vi.fn()}
-      />,
-    );
-    await waitFor(() => expect(reviewView.container).toHaveTextContent('Revise'));
-    expect(reviewView.container).toHaveTextContent('Cite a primary source');
-    expect(reviewView.container).toHaveTextContent(draft1?.artifactVersionId ?? 'missing');
+    expect(viewer).toHaveTextContent('Revise');
+    expect(viewer).toHaveTextContent('Cite a primary source');
+    await waitFor(() => expect(viewer).toHaveTextContent('Revised draft'));
   });
-
+  it('retains the verdict when the reviewed body is released, never assigning it to an earlier result', async () => {
+    const { session, projection, review } = reviewEvidence().reviewed();
+    projection.artifacts.draft_2!.bodyAvailable = false;
+    const current = wrap(
+      <ArtifactViewer session={session} versionId="draft_2" review={review} onClose={vi.fn()} />,
+    );
+    expect(await screen.findByTestId('review-verdict')).toHaveTextContent('Cite a primary source');
+    expect(current.container).not.toHaveTextContent('Revised draft');
+    current.unmount();
+    const old = wrap(
+      <ArtifactViewer session={session} versionId="draft_1" review={review} onClose={vi.fn()} />,
+    );
+    expect(old.container).not.toHaveTextContent('Cite a primary source');
+  });
   it('lists what an issue cites without opening an id the run never made', async () => {
-    const { session, projection } = await teamAwaitingApproval({
-      review: (input) => {
-        const draft = input.inputs.find((i) => i.name === 'draft')?.artifactVersionId ?? '';
-        return JSON.stringify({
-          targetArtifactVersionId: draft,
-          criteriaVersionId: input.criteriaVersionId,
-          verdict: 'revise',
-          issues: [
-            {
-              criterionId: 'c1',
-              reason: 'Cite the source.',
-              severity: 'required',
-              evidenceRefs: [draft, 'note_7'],
-            },
-          ],
-          evidenceRefs: [],
-        });
-      },
-    });
-    const review = Object.values(projection.reviews)[0];
+    const { session, review } = reviewEvidence([
+      issue(1, 'Cite the source.', ['draft_1', 'note_7']),
+    ]).reviewed();
     wrap(
       <ArtifactViewer
         session={session}
-        versionId={review?.reviewVersionId ?? ''}
+        review={review}
+        versionId={review.artifactVersionId}
         onClose={vi.fn()}
       />,
     );
     const viewer = await screen.findByTestId('artifact-viewer');
     await waitFor(() => expect(viewer).toHaveTextContent('Cite the source.'));
-    expect(viewer).toHaveTextContent(`Cited · ${review?.targetVersionId} · note_7`);
-    // The run is still live, where an id it never made would otherwise read as openable.
-    expect(projection.status).toBe('awaiting_user');
+    expect(viewer).toHaveTextContent('Cited · draft_1 · note_7');
     expect(within(viewer).queryByRole('button', { name: 'note_7' })).toBeNull();
   });
 
   it('writes on each issue the criterion its record names, and says so when it names none', async () => {
-    const { session, projection } = await teamAwaitingApproval({
-      review: (input) => {
-        const draft = input.inputs.find((i) => i.name === 'draft')?.artifactVersionId ?? '';
-        const issue = (criterionId: string, reason: string) => ({
-          criterionId,
-          reason,
-          severity: 'required',
-          evidenceRefs: [],
-        });
-        return JSON.stringify({
-          targetArtifactVersionId: draft,
-          criteriaVersionId: input.criteriaVersionId,
-          verdict: 'revise',
-          issues: [issue('c1', 'First.'), issue('c9', 'Ninth.'), issue('general', 'Elsewhere.')],
-          evidenceRefs: [],
-        });
-      },
-    });
-    const review = Object.values(projection.reviews)[0];
-    const first = session.getState().definition?.input.criteria[0] ?? 'missing';
+    const { session, review } = reviewEvidence([issue(1, 'First.'), issue(9, 'Ninth.')]).reviewed();
+    const first = session.getState().snapshot?.input.criteria[0] ?? 'missing';
     wrap(
       <ArtifactViewer
         session={session}
-        versionId={review?.reviewVersionId ?? ''}
+        review={review}
+        versionId={review.artifactVersionId}
         onClose={vi.fn()}
       />,
     );
@@ -279,13 +272,12 @@ describe('approvals and reviews in Studio', () => {
     const item = (reason: string) => within(viewer).getByText(reason).closest('li');
     expect(item('First.')).toHaveTextContent(`Required · Criterion 1 · ${first}`);
     expect(item('Ninth.')).toHaveTextContent('Required · No such criterion (c9)');
-    expect(item('Elsewhere.')).toHaveTextContent('Required · Outside the criteria');
   });
 });
 
 describe('Run controls artifact input paths', () => {
   it('does not link a later accepted instruction to an older request result', async () => {
-    const { session, projection } = await teamAwaitingApproval();
+    const { session, projection } = reviewEvidence();
     const artifact = Object.values(projection.artifacts).find((a) => a.modelCallId);
     if (!artifact) throw new Error('artifact fixture');
     const call = projection.modelCalls[artifact.modelCallId ?? ''];
@@ -324,7 +316,7 @@ describe('Run controls artifact input paths', () => {
   });
 
   it('separates request directives from directives carried through an input artifact', async () => {
-    const { session, projection } = await teamAwaitingApproval();
+    const { session, projection } = reviewEvidence();
     const drafts = Object.values(projection.artifacts)
       .filter((a) => a.name === 'draft')
       .sort((a, b) => a.version - b.version);
@@ -389,7 +381,7 @@ describe('Run controls artifact input paths', () => {
 });
 
 it('opens the recorded criteria version as safe text and keeps Close available', async () => {
-  const { session, projection } = await teamAwaitingApproval();
+  const { session, projection } = reviewEvidence();
   const artifact = Object.values(projection.artifacts).find(
     (a) => a.criteriaVersionId && a.modelCallId,
   );
@@ -400,16 +392,14 @@ it('opens the recorded criteria version as safe text and keeps Close available',
   );
   fireEvent.click(screen.getByRole('button', { name: artifact.criteriaVersionId }));
   const viewer = await screen.findByTestId('artifact-viewer');
-  await waitFor(() =>
-    expect(viewer).toHaveTextContent(researchTeam.input.criteria[0] ?? 'missing'),
-  );
+  await waitFor(() => expect(viewer).toHaveTextContent(snapshot.input.criteria[0] ?? 'missing'));
   expect(viewer).toHaveTextContent('Recorded reference');
   fireEvent.click(within(viewer).getByRole('button', { name: 'Close' }));
   expect(onClose).toHaveBeenCalledOnce();
 });
 
 it('opens a durable tool-result input reference as literal text', async () => {
-  const { session, projection } = await teamAwaitingApproval();
+  const { session, projection } = reviewEvidence();
   const artifact = Object.values(projection.artifacts).find((a) => a.modelCallId);
   if (!artifact) throw new Error('artifact fixture');
   session.setState({

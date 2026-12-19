@@ -25,7 +25,7 @@ it.skipIf(process.platform !== 'linux')(
     git('commit', '-qm', 'first');
     const db = openDatabase(':memory:');
     db.exec(
-      "INSERT INTO work_sessions(id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,entries_json) VALUES('session','default',NULL,'t','',0,1,'x','x','[]'); INSERT INTO runs(id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,project_id,session_id) VALUES('reader','c','h','{}','running',0,'{}','x','default','session');",
+      "INSERT INTO work_sessions(id,project_id,title,objective,pinned,revision,created_at,updated_at,entries_json) VALUES('session','default','t','',0,1,'x','x','[]'); INSERT INTO runs(id,request_id,spec_hash,snapshot_json,status,last_seq,projection_json,started_at,project_id,session_id) VALUES ('reader', 'request_reader', 'h','{}','running',0,'{}','x','default','session');",
     );
     const service = new WorkspaceService({
       db,
@@ -168,7 +168,7 @@ it.skipIf(process.platform !== 'linux')(
       expect(service.previewCandidates.list('session')).toEqual([]);
       expect((await service.readDocument('session', 'a.txt')).writable).toBe(false);
       db.prepare(
-        "INSERT INTO runs(id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,project_id,session_id) SELECT 'later_reader',corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,project_id,session_id FROM runs WHERE id='reader'",
+        "INSERT INTO runs(id,request_id,spec_hash,snapshot_json,status,last_seq,projection_json,started_at,project_id,session_id) SELECT 'later_reader','request_later',spec_hash,snapshot_json,status,last_seq,projection_json,started_at,project_id,session_id FROM runs WHERE id='reader'",
       ).run();
       service.acquireRun('later_reader', 'session', false);
       await service.prepareRun('later_reader');

@@ -2,13 +2,11 @@ import {
   type AgentHost,
   type AgentSettlement,
   type AgentStartInput,
-  type CheckPlan,
   type CommandExecution,
   type CommandPlan,
-  type CorralDefinition,
   canonicalJson,
   type EffectiveHarnessSnapshot,
-  type LspReport,
+  type ModelRequestRecord,
   type RunEvent,
   type Scheduler,
   type SecretRequest,
@@ -17,7 +15,7 @@ import {
   type ToolOutcome,
   UserAnswerFile,
 } from '@corral/contracts';
-import { FakeClock, Gate, linearCorral, SequentialIdFactory } from '@corral/testkit';
+import { agentConfig, FakeClock, Gate, runRequest, SequentialIdFactory } from '@corral/testkit';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { describe, expect, it, vi } from 'vitest';
@@ -33,6 +31,8 @@ import {
   toolGrantKey,
   validToolPermissionPlan,
 } from '../src/index.ts';
+import { NO_PROGRESS_APPROVAL } from './no-progress-gate.ts';
+import { finishReply } from './request-fixtures.ts';
 
 const recordedApproval = (projection: RunProjection, key: string) =>
   Object.values(projection.approvals).find(
@@ -54,7 +54,13 @@ const corral = (name: string, sideEffect: ToolDescriptor['sideEffect']): ToolDes
 const writeFile = corral('write_file', 'workspace');
 const runCommand = corral('run_command', 'external');
 const lspQuery = corral('lsp_query', 'external');
-const bookkeeping = [corral('write_artifact', 'workspace'), corral('submit_result', 'workspace')];
+const record: ModelRequestRecord = {
+  purpose: 'turn',
+  directiveIds: [],
+  contextHash: 'd'.repeat(64),
+  contextBytes: 250,
+  sections: [],
+};
 const harness = (policyRevision = 1, snapshotHash = 'a'.repeat(64)): EffectiveHarnessSnapshot => ({
   binding: { profileId: 'writing', revision: 1 },
   snapshotHash,
@@ -62,22 +68,14 @@ const harness = (policyRevision = 1, snapshotHash = 'a'.repeat(64)): EffectiveHa
   policyRevision,
   policy: 'trusted-native',
   resources: [],
-  allowedTools: [
-    'read_file',
-    'write_file',
-    'run_command',
-    'lsp_query',
-    'write_artifact',
-    'submit_result',
-  ],
+  allowedTools: ['read_file', 'write_file', 'run_command', 'lsp_query'],
   tools: [],
   diagnostics: [],
-  // Every call asks, except the Corral result bookkeeping and the language server query, whose
-  // own launch approval is the one that asks.
+  // The language server asks when it launches.
   permissionPolicies: [
     {
       default: 'ask',
-      rules: [...bookkeeping, lspQuery].map((descriptor) => ({
+      rules: [lspQuery].map((descriptor) => ({
         tool: descriptor.name,
         action: 'allow' as const,
         descriptorHash: hash(descriptor),
@@ -101,14 +99,10 @@ interface Started {
 
 function setup(
   options: {
-    agents?: string[];
     permissionMode?: 'accept_checks' | 'auto';
     files?: Partial<FileTools>;
-    requireApproval?: boolean;
-    /** The harness a role resolves when the Run starts; the Run pins it. */
-    resolve?: (roleId: string) => EffectiveHarnessSnapshot;
-    /** The team, when not a line of `agents`. */
-    definition?: () => CorralDefinition;
+    resolve?: () => EffectiveHarnessSnapshot;
+    progressGate?: true;
     /** Deadlines, when they should not fire as the clock moves. */
     timers?: Scheduler;
   } = {},
@@ -120,6 +114,7 @@ function setup(
   const coordinator = new Coordinator({
     clock,
     timers: options.timers ?? clock,
+    ...(options.progressGate ? { admission: NO_PROGRESS_APPROVAL } : {}),
     ids: new SequentialIdFactory(),
     store,
     files: {
@@ -133,15 +128,9 @@ function setup(
       ...options.files,
     } as FileTools,
     harnesses: {
-      currentGrantPolicy: (definition, roleId) =>
-        grantPolicyIdentity(
-          options.resolve?.(roleId) ?? harness(),
-          definition.roles.find((role) => role.id === roleId)!,
-        ),
-      resolve: (_binding, _definition, roleId) =>
-        JSON.parse(
-          JSON.stringify(options.resolve ? options.resolve(roleId) : harness()),
-        ) as EffectiveHarnessSnapshot,
+      currentGrantPolicy: (agent) => grantPolicyIdentity(options.resolve?.() ?? harness(), agent),
+      resolve: () =>
+        JSON.parse(JSON.stringify(options.resolve?.() ?? harness())) as EffectiveHarnessSnapshot,
     },
     agents: {
       start: async (input, host) => {
@@ -155,25 +144,27 @@ function setup(
       },
     },
   });
-  const start = (commandId = 'start', sessionId = 'session_one') => {
-    const definition = options.definition?.() ?? linearCorral(options.agents ?? ['writer']);
-    for (const role of definition.roles) {
-      role.harness = harness().binding;
-      // A language server query rides on read_file and the selected project tools.
-      role.allowedWorkTools = ['write_artifact', 'read_file', 'write_file', 'run_command'];
-    }
-    if (options.requireApproval) {
-      const output = definition.nodes.find((node) => node.type === 'output');
-      if (output?.type === 'output') output.requireApproval = true;
-    }
-    const result = coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId,
-      sessionId,
-      definition,
-      mode: 'mock',
-      ...(options.permissionMode ? { permissionMode: options.permissionMode } : {}),
-    });
+  const start = (commandId = 'start', sessionId = 'session_one', reviewOnly = false) => {
+    const result = coordinator.startRun(
+      runRequest({
+        commandId,
+        sessionId,
+        ...(reviewOnly
+          ? {
+              input: {
+                brief: 'Read the document',
+                criteria: ['Report findings'],
+                taskScope: 'review_only' as const,
+              },
+            }
+          : {}),
+        main: agentConfig({
+          harness: harness().binding,
+          allowedWorkTools: ['read_file', 'write_file', 'run_command'],
+        }),
+        ...(options.permissionMode ? { permissionMode: options.permissionMode } : {}),
+      }),
+    );
     if (!result.runId) throw new Error(result.receipt.error?.message ?? 'run did not start');
     return result.runId;
   };
@@ -184,7 +175,7 @@ function setup(
     await execution.host.reportHarness!({
       ok: true,
       snapshotHash: execution.input.harness!.snapshotHash,
-      tools: [corral('read_file', 'none'), writeFile, runCommand, lspQuery, ...bookkeeping],
+      tools: [corral('read_file', 'none'), writeFile, runCommand, lspQuery],
       diagnostics: [],
     });
     return execution;
@@ -275,20 +266,26 @@ function setup(
       newApprovals: approvals(runId).length - before,
     };
   };
-  /** The execution writes and submits a result and ends. */
   const finish = async (execution: Started) => {
-    const written = await execution.host.invokeTool({
-      name: 'write_artifact',
-      args: { text: 'Result' },
+    execution.settle(await finishReply(execution.host, 'Result', record));
+    await vi.waitFor(() => {
+      const p = coordinator.getSnapshot(execution.input.runId).projection;
+      expect(
+        Object.values(p.approvals)
+          .filter((a) => a.status === 'pending')
+          .map((a) => ({ kind: a.kind, name: a.tool?.purpose })),
+      ).toEqual([]);
+      expect(p.status).toBe('succeeded');
     });
-    if (!written.ok) throw new Error(written.error.message);
-    const submitted = await execution.host.invokeTool({
-      name: 'submit_result',
-      args: { artifactVersionIds: [written.result.artifactVersionId] },
-    });
-    if (!submitted.ok) throw new Error(submitted.error.message);
-    execution.settle({ outcome: 'succeeded' });
   };
+  const stop = (runId: string) =>
+    coordinator.submit({
+      schemaVersion: '0.1',
+      commandId: 'stop_' + runId,
+      runId,
+      type: 'cancel',
+      payload: { scope: { kind: 'run' }, reason: 'user stopped work' },
+    });
   const cancel = (runId: string, executionId: string) =>
     coordinator.submit({
       schemaVersion: '0.1',
@@ -341,6 +338,7 @@ function setup(
     call,
     finish,
     cancel,
+    stop,
     ask,
     startAll,
     authorized,
@@ -348,31 +346,6 @@ function setup(
       authorized(runId).filter((event) => event.payload.basis.kind === 'conversation_grant'),
     written,
   };
-}
-
-/** p, then a and b at once, meeting at a Join before m and the Output. */
-function forkedCorral(): CorralDefinition {
-  const definition = linearCorral(['p', 'a', 'b', 'm']);
-  for (const node of definition.nodes)
-    if (node.type === 'agent' && node.invocation !== 'observer' && node.id !== 'p')
-      node.inputBindings = [{ kind: 'task_output', name: 'previous', sourceNodeId: 'p' }];
-  definition.nodes.push({ id: 'j', type: 'join', label: 'j', policy: 'all' });
-  const edge = (id: string, source: string, target: string) => ({
-    id,
-    source,
-    sourcePort: 'out' as const,
-    target,
-    targetPort: 'in' as const,
-  });
-  definition.controlEdges = [
-    edge('e1', 'p', 'a'),
-    edge('e2', 'p', 'b'),
-    edge('e3', 'a', 'j'),
-    edge('e4', 'b', 'j'),
-    edge('e5', 'j', 'm'),
-    edge('e6', 'm', 'output'),
-  ];
-  return definition;
 }
 
 /** Deadlines that fire only when the test says so, as a timer running late would. */
@@ -507,31 +480,28 @@ describe('allow for this conversation', () => {
     writer.settle({ outcome: 'cancelled' });
   });
 
-  // The Run pins each role's harness, its snapshot and policy revision, when it starts; another
-  // role of the same Run may pin another one.
   it.each([
     ['pins the same policy revision passes on the grant', 1, 'a'.repeat(64), 0],
     ['pins another policy revision asks again', 2, 'a'.repeat(64), 1],
     ['pins another harness snapshot asks again', 1, 'b'.repeat(64), 1],
   ] as const)(
-    'a later execution of the Run whose role %s',
+    'a later request in the conversation that %s',
     async (_name, editorRevision, editorSnapshot, asks) => {
-      const s = setup({
-        agents: ['writer', 'editor'],
-        resolve: (roleId) =>
-          roleId === 'editor_role' ? harness(editorRevision, editorSnapshot) : harness(),
-      });
+      let policy = harness();
+      const s = setup({ resolve: () => policy });
       const runId = s.start();
       const writer = await s.next(0);
       await s.call(runId, writer, write('notes.md'), 'conversation');
       await s.finish(writer);
+      policy = harness(editorRevision, editorSnapshot);
+      const nextRun = s.start('next');
       const editor = await s.next(1);
       expect(editor.input.harness?.policyRevision).toBe(editorRevision);
       expect(editor.input.harness?.snapshotHash).toBe(editorSnapshot);
-      const later = await s.call(runId, editor, write('notes.md'), asks ? 'once' : undefined);
+      const later = await s.call(nextRun, editor, write('notes.md'), asks ? 'once' : undefined);
       expect(later.outcome.ok).toBe(true);
       expect(later.newApprovals).toBe(asks);
-      expect(s.reusedGrants(runId)).toHaveLength(1 - asks);
+      expect(s.reusedGrants(nextRun)).toHaveLength(1 - asks);
       editor.settle({ outcome: 'cancelled' });
     },
   );
@@ -549,7 +519,6 @@ describe('allow for this conversation', () => {
         { ...writeFile, schemaHash: 'e'.repeat(64) },
         runCommand,
         lspQuery,
-        ...bookkeeping,
       ],
     });
     const again = await s.call(runId, writer, write('notes.md'), 'once');
@@ -640,108 +609,98 @@ describe('allow for this conversation', () => {
   );
 
   it('conversation scope on an approval that is not a tool call is SCHEMA_INVALID', async () => {
-    const s = setup({ requireApproval: true });
+    const s = setup({ progressGate: true });
     const runId = s.start();
     const writer = await s.next(0);
-    await s.finish(writer);
+    for (let i = 0; i < 6; i++) await finishReply(writer.host, 'still working', record);
+    const waiting = writer.host.prepareModelRequest(record);
     await vi.waitFor(() => expect(s.approvals(runId)).toHaveLength(1));
-    const finalOutput = s.approvals(runId)[0]!.payload;
-    expect(finalOutput.kind).toBe('final_output');
-    const refused = s.resolve(runId, finalOutput.approvalId, 'approve', 'conversation');
+    const limit = s.approvals(runId)[0]!.payload;
+    expect(
+      s.coordinator.getSnapshot(runId).projection.approvals[limit.approvalId]?.limit?.kind,
+    ).toBe('no_progress');
+    const refused = s.resolve(runId, limit.approvalId, 'approve', 'conversation');
     expect(refused.error?.code).toBe('SCHEMA_INVALID');
-    expect(s.resolve(runId, finalOutput.approvalId, 'approve').status).toBe('applied');
+    expect(s.resolve(runId, limit.approvalId, 'approve').status).toBe('applied');
     expect(
       s.events(runId).find((event) => event.type === 'approval.resolved')?.payload,
     ).not.toHaveProperty('scope');
-    await vi.waitFor(() =>
-      expect(s.coordinator.getSnapshot(runId).projection.status).toBe('succeeded'),
-    );
+    expect((await waiting).modelCallId).toBeTruthy();
+    s.stop(runId);
   });
 
-  it('a waiting identical call in another execution of the Run is allowed with the conversation approval', async () => {
-    const s = setup({ definition: forkedCorral });
-    const runId = s.start();
-    await s.finish(await s.next(0));
-    const a = await s.next(1);
-    const b = await s.next(2);
-    const first = await s.ask(runId, a, write('notes.md'));
-    const other = await s.ask(runId, b, write('notes.md'));
-    expect(other.approval.tool!.executionId).toBe(b.input.executionId);
-    expect(other.approval.tool!.executionId).not.toBe(first.approval.tool!.executionId);
-    expect(other.approval.tool!.fingerprint).toBe(first.approval.tool!.fingerprint);
-    expect(s.resolve(runId, first.approval.approvalId, 'approve', 'conversation').status).toBe(
-      'applied',
-    );
-    expect((await first.outcome).ok).toBe(true);
-    expect((await other.outcome).ok).toBe(true);
-    expect(
-      s
-        .events(runId)
-        .filter((event) => event.type === 'approval.resolved')
-        .map((event) => event.payload),
-    ).toEqual([
-      expect.objectContaining({ approvalId: first.approval.approvalId, scope: 'conversation' }),
-      expect.objectContaining({
-        approvalId: other.approval.approvalId,
-        decision: 'approve',
-        actor: 'coordinator',
-        reason: 'allowed_for_conversation',
-      }),
-    ]);
-    expect(s.reusedGrants(runId).map((event) => event.payload)).toMatchObject([
-      {
-        executionId: b.input.executionId,
-        toolCallId: other.toolCallId,
-        approvalId: first.approval.approvalId,
-        fingerprint: first.approval.tool!.fingerprint,
-      },
-    ]);
-    expect(s.written).toEqual([
-      { path: 'notes.md', text: 'notes' },
-      { path: 'notes.md', text: 'notes' },
-    ]);
-    a.settle({ outcome: 'cancelled' });
-    b.settle({ outcome: 'cancelled' });
-  });
+  it.each([false, true])(
+    'a conversation grant covers an identical pending read in a sibling review unless cancelled (%s)',
+    async (cancelled) => {
+      const read = { name: 'read_file', args: { path: 'notes.md' } };
+      const reads: string[] = [];
+      const s = setup({
+        files: {
+          execute: async (value, _signal, dispatch) => {
+            dispatch?.();
+            reads.push(String(value.args.path));
+            return { path: value.args.path, text: 'Notes' };
+          },
+        },
+      });
+      const origin = s.start('first_read', 'session_one', true);
+      const first = await s.ask(origin, await s.next(0), read);
+      const sibling = s.start('second_read', 'session_one', true);
+      const agent = await s.next(1);
+      const second = await s.ask(sibling, agent, read);
+      expect(second.approval.tool!.fingerprint).toBe(first.approval.tool!.fingerprint);
+      expect(second.approval.tool!.executionId).not.toBe(first.approval.tool!.executionId);
+      if (cancelled) {
+        expect(s.stop(sibling).status).toBe('accepted');
+        expect((await second.outcome).ok).toBe(false);
+      }
+      expect(s.resolve(origin, first.approval.approvalId, 'approve', 'conversation').status).toBe(
+        'applied',
+      );
+      expect((await first.outcome).ok).toBe(true);
+      expect((await second.outcome).ok).toBe(!cancelled);
+      expect(s.events(sibling).filter((e) => e.type === 'approval.resolved')).toMatchObject([
+        {
+          executionId: agent.input.executionId,
+          payload: {
+            approvalId: second.approval.approvalId,
+            actor: 'coordinator',
+            decision: cancelled ? 'reject' : 'approve',
+            reason: cancelled ? 'cancelled' : 'allowed_for_conversation',
+          },
+        },
+      ]);
+      expect(s.reusedGrants(sibling).map((e) => e.payload)).toMatchObject(
+        cancelled
+          ? []
+          : [
+              {
+                toolCallId: second.toolCallId,
+                approvalId: first.approval.approvalId,
+                basis: { kind: 'conversation_grant', originRunId: origin },
+                fingerprint: first.approval.tool!.fingerprint,
+              },
+            ],
+      );
+      expect(reads).toEqual(cancelled ? ['notes.md'] : ['notes.md', 'notes.md']);
+      s.stop(origin);
+      if (!cancelled) s.stop(sibling);
+    },
+  );
 
-  it('a waiting identical call whose execution was cancelled ends on its own path, untouched by the conversation approval', async () => {
-    const s = setup({ definition: forkedCorral });
+  it('a cancelled request leaves no pending approval and creates no conversation grant', async () => {
+    const s = setup();
     const runId = s.start();
-    await s.finish(await s.next(0));
-    const a = await s.next(1);
-    const b = await s.next(2);
-    const first = await s.ask(runId, a, write('notes.md'));
-    const other = await s.ask(runId, b, write('notes.md'));
-    expect(s.cancel(runId, b.input.executionId).status).not.toBe('rejected');
-    expect((await other.outcome).ok).toBe(false);
-    const closed = { status: 'rejected', reason: 'cancelled' };
-    expect(
-      s.coordinator.getSnapshot(runId).projection.approvals[other.approval.approvalId],
-    ).toMatchObject(closed);
-    expect(s.resolve(runId, first.approval.approvalId, 'approve', 'conversation').status).toBe(
-      'applied',
-    );
-    expect((await first.outcome).ok).toBe(true);
-    expect(
-      s.coordinator.getSnapshot(runId).projection.approvals[other.approval.approvalId],
-    ).toMatchObject(closed);
-    expect(s.reusedGrants(runId)).toHaveLength(0);
-    expect(s.written).toEqual([{ path: 'notes.md', text: 'notes' }]);
-    a.settle({ outcome: 'cancelled' });
-  });
-
-  it("a tool call waiting in another branch closes, named by its execution, when the person's rejection ends the Run", async () => {
-    const s = setup({ definition: gated });
-    const runId = s.start();
-    await s.finish(await s.next(0));
-    const a = await s.next(1);
+    const a = await s.next(0);
     const call = await s.ask(runId, a, write('notes.md'));
-    expect(s.resolve(runId, (await gateOf(s, runId)).approvalId, 'reject').status).toBe('applied');
+    expect(s.stop(runId).status).toBe('accepted');
     await vi.waitFor(() =>
       expect(s.coordinator.getSnapshot(runId).projection.status).toBe('cancelled'),
     );
     endedClean(s.events(runId), s.coordinator.getSnapshot(runId).projection);
-    // The call's waiter is told no, and its closing names the execution that asked.
+    expect(s.reusedGrants(runId)).toHaveLength(0);
+    expect(s.coordinator.listConversationGrants('session_one')).toEqual([]);
+    expect(s.written).toEqual([]);
     expect((await call.outcome).ok).toBe(false);
     const closed = s
       .events(runId)
@@ -758,10 +717,9 @@ describe('allow for this conversation', () => {
     });
   });
 
-  it("a tool call running in another branch is stopped before the person's rejection ends the Run", async () => {
+  it('a running file edit settles before cancellation ends the request', async () => {
     const release = new Gate();
     const s = setup({
-      definition: gated,
       files: {
         execute: async (value) => {
           await release.wait();
@@ -770,8 +728,7 @@ describe('allow for this conversation', () => {
       },
     });
     const runId = s.start();
-    await s.finish(await s.next(0));
-    const a = await s.next(1);
+    const a = await s.next(0);
     const call = await s.ask(runId, a, write('notes.md'));
     expect(s.resolve(runId, call.approval.approvalId, 'approve').status).toBe('applied');
     await vi.waitFor(() =>
@@ -781,12 +738,11 @@ describe('allow for this conversation', () => {
           .some((event) => event.type === 'tool.started' || event.type === 'effect.admitted'),
       ).toBe(true),
     );
-    expect(s.resolve(runId, (await gateOf(s, runId)).approvalId, 'reject').status).toBe('applied');
+    expect(s.stop(runId).status).toBe('accepted');
     await vi.waitFor(() =>
       expect(s.coordinator.getSnapshot(runId).projection.status).toBe('cancelling'),
     );
-    // While the branch stops, the run already gives the rejection as its reason.
-    expect(s.coordinator.getSnapshot(runId).projection.statusReason).toBe('rejected: gate');
+    expect(s.coordinator.getSnapshot(runId).projection.statusReason).toBe('cancel_requested');
     release.open();
     await call.outcome.catch(() => null);
     await vi.waitFor(() =>
@@ -795,38 +751,6 @@ describe('allow for this conversation', () => {
     endedClean(s.events(runId), s.coordinator.getSnapshot(runId).projection);
   });
 });
-
-/** p, then a and an approval step at once, meeting at a Join. */
-function gated(): CorralDefinition {
-  const definition = forkedCorral();
-  definition.nodes = definition.nodes.filter((node) => node.id !== 'b');
-  definition.nodes.push({
-    id: 'gate',
-    type: 'decision',
-    label: 'gate',
-    mode: 'approval',
-    rule: 'human_approval',
-    inputBindings: [{ kind: 'task_output', name: 'input', sourceNodeId: 'p' }],
-  });
-  definition.controlEdges = definition.controlEdges.map((edge) =>
-    edge.target === 'b'
-      ? { ...edge, target: 'gate' }
-      : edge.source === 'b'
-        ? { ...edge, source: 'gate', sourcePort: 'approve' }
-        : edge,
-  );
-  return definition;
-}
-
-/** The approval step's approval, once it asks. */
-async function gateOf(s: ReturnType<typeof setup>, runId: string) {
-  const step = () =>
-    Object.values(s.coordinator.getSnapshot(runId).projection.approvals).find(
-      (approval) => !approval.tool,
-    );
-  await vi.waitFor(() => expect(step()).toBeDefined());
-  return step()!;
-}
 
 /** Nothing of an execution is recorded after the run's end, and no execution is still live. */
 function endedClean(events: readonly RunEvent[], projection: RunProjection) {
@@ -840,11 +764,10 @@ function endedClean(events: readonly RunEvent[], projection: RunProjection) {
       (execution) => !TERMINAL_EXECUTION_STATUSES.has(execution.status),
     ),
   ).toEqual([]);
-  // The rejection is the reason, for the stop it asked for and for the end.
-  expect(projection.statusReason).toBe('rejected: gate');
+  expect(projection.statusReason).toBe('cancel_confirmed');
   expect(
     events.flatMap((event) => (event.type === 'cancel.requested' ? [event.payload.reason] : [])),
-  ).toEqual(['rejected: gate']);
+  ).toEqual(['user stopped work']);
 }
 
 describe('allow for this conversation on a command', () => {
@@ -1710,23 +1633,22 @@ describe('allow for this conversation on a command', () => {
     ['pins another policy revision asks again', 2, 'a'.repeat(64), 1],
     ['pins another harness snapshot asks again', 1, 'b'.repeat(64), 1],
   ] as const)(
-    'a later execution of the Run whose role %s for the same command',
+    'a later request in the conversation that %s for the same command',
     async (_name, editorRevision, editorSnapshot, asks) => {
-      const s = commandSetup({
-        agents: ['writer', 'editor'],
-        resolve: (roleId) =>
-          roleId === 'editor_role' ? harness(editorRevision, editorSnapshot) : harness(),
-      });
+      let policy = harness();
+      const s = commandSetup({ resolve: () => policy });
       const runId = s.start();
       const writer = await s.next(0);
       await s.call(runId, writer, command(), 'conversation');
       await s.finish(writer);
+      policy = harness(editorRevision, editorSnapshot);
+      const nextRun = s.start('next');
       const editor = await s.next(1);
       expect(editor.input.harness?.snapshotHash).toBe(editorSnapshot);
-      const later = await s.call(runId, editor, command(), asks ? 'once' : undefined);
+      const later = await s.call(nextRun, editor, command(), asks ? 'once' : undefined);
       expect(later.outcome.ok).toBe(true);
       expect(later.newApprovals).toBe(asks);
-      expect(s.reusedGrants(runId)).toHaveLength(1 - asks);
+      expect(s.reusedGrants(nextRun)).toHaveLength(1 - asks);
       // The launch is the same; only the registration and policy around it differ.
       expect(s.plans[1]!.launchFingerprint).toBe(s.plans[0]!.launchFingerprint);
       editor.settle({ outcome: 'cancelled' });

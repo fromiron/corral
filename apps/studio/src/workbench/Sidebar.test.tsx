@@ -166,8 +166,7 @@ const project = (projectId: string, name: string): ProjectSummary => ({
 const sessions: WorkSession[] = Array.from({ length: 500 }, (_, index) => ({
   sessionId: `session_${index}`,
   projectId: index === 499 ? 'beta' : 'alpha',
-  corralId: null,
-  auto: null,
+  choice: null,
   title: index === 123 ? 'Pinned conversation' : `Conversation ${index}`,
   objective: index === 250 ? 'Objective needle' : '',
   pinned: index === 123,
@@ -182,7 +181,6 @@ type Model = ComponentProps<typeof Sidebar>['model'];
 const model: Model = {
   projects: [project('alpha', 'Alpha'), project('beta', 'Beta')],
   sessions,
-  corrals: [],
   runs: [],
   inbox: 0,
   waiting: [],
@@ -368,7 +366,8 @@ const run = (sessionId: string, status: RunSummary['status'], startedAt: string)
   runId: `${sessionId}:${startedAt}`,
   sessionId,
   projectId: 'alpha',
-  corralId: 'team',
+  requestId: `${sessionId}:${startedAt}`,
+  round: 1,
   status,
   startedAt,
 });
@@ -401,7 +400,7 @@ it('keeps global navigation outside the scrolling projects and creates chats in 
     ['Needs you', '/inbox'],
     ['Issues', '/issues'],
     ['Pull requests', '/pulls'],
-    ['Library', '/library/teams'],
+    ['Library', '/library/skills'],
   ]);
   expect(global?.querySelector('[aria-current="page"]')).toBe(links[1]);
   expect(global?.closest('[data-sidebar="content"]')).toBeNull();
@@ -445,7 +444,7 @@ it('keeps Needs you without a number when it holds nothing, whatever the runs', 
 it('marks the primary entry for the path active', async () => {
   fixture.pathname = '/library/resources';
   const container = await mount();
-  expect(container.querySelector('a[href="/library/teams"]')?.getAttribute('aria-current')).toBe(
+  expect(container.querySelector('a[href="/library/skills"]')?.getAttribute('aria-current')).toBe(
     'page',
   );
   expect(container.querySelector('a[href="/inbox"]')?.getAttribute('aria-current')).toBeNull();

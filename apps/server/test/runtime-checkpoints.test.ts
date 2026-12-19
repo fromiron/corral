@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { type AgentHost, type AgentStartInput, canonicalJson } from '@corral/contracts';
 import { Coordinator, exportRunArchive, openRunArchive, resolveProfileContext } from '@corral/core';
 import { openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
-import { FakeClock, Gate, linearCorral, SequentialIdFactory } from '@corral/testkit';
+import { agentConfig, FakeClock, Gate, runRequest, SequentialIdFactory } from '@corral/testkit';
 import { expect, it, vi } from 'vitest';
 import { pruneToolResults } from '../../../packages/adapter-pi/src/ported/dsh/context.ts';
 import { checkpointReferences } from '../../../packages/core/src/context-checkpoint.ts';
@@ -45,7 +45,7 @@ it.each([false, true])(
     const clock = new FakeClock();
     try {
       db.prepare(
-        "INSERT INTO work_sessions (id, project_id, corral_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_resume', 'default', NULL, 'Resume', '', 0, 1, 'x', 'x', NULL, '[]')",
+        "INSERT INTO work_sessions (id, project_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_resume', 'default', 'Resume', '', 0, 1, 'x', 'x', NULL, '[]')",
       ).run();
       const sourceStore = new SqliteRunStore(db);
       const source = new Coordinator({
@@ -69,20 +69,17 @@ it.each([false, true])(
           },
         },
       });
-      const created = source.startRun({
-        schemaVersion: '0.1',
-        commandId: 'source_start',
-        sessionId: 'session_resume',
-        definition: {
-          ...linearCorral(['writer']),
-          roles: linearCorral(['writer']).roles.map((role) => ({
-            ...role,
-            allowedWorkTools: ['write_artifact', 'read_document'],
-            allowedCollaborationTools: ['submit_result', 'read_artifact'],
-          })),
-        },
-        mode: 'live',
-      });
+      const created = source.startRun(
+        runRequest({
+          commandId: 'source_start',
+          sessionId: 'session_resume',
+          main: agentConfig({
+            allowedWorkTools: ['read_document'],
+            allowedCollaborationTools: ['read_artifact'],
+          }),
+          mode: 'live',
+        }),
+      );
       expect(created.runId).not.toBeNull();
       await started.wait();
       const permit = await sourceHost.prepareModelRequest();

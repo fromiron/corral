@@ -1,11 +1,5 @@
 import { Coordinator, InProcessTransport, waitForProjection } from '@corral/core';
-import {
-  collaborationCorral,
-  FakeClock,
-  Gate,
-  ScriptedAgentAdapter,
-  SequentialIdFactory,
-} from '@corral/testkit';
+import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { act, render, screen, within } from '@testing-library/react';
 import { IntlProvider } from 'use-intl';
 import { describe, expect, it } from 'vitest';
@@ -13,6 +7,7 @@ import { ExecutionTranscript } from '../src/components/ExecutionTranscript.tsx';
 import messages from '../src/messages/en.json' with { type: 'json' };
 import { createRunSession } from '../src/run/session.ts';
 import { buildTranscript } from '../src/run/transcript.ts';
+import { parallelInvestigation } from '../src/stories/fixtures.tsx';
 
 // The per-execution conversation (roadmap UX-A3): requests, streamed replies, tools,
 // questions and the person's instructions, from committed events only.
@@ -25,10 +20,11 @@ async function collaborationRun(options: { steerWriter?: string; holdWriter?: Ga
   const clock = new FakeClock();
   const writerGate = new Gate();
   const agent = new ScriptedAgentAdapter({
+    collaborate: true,
     turns: 2,
-    reply: (turn, input) => `Reply ${turn} from ${input.nodeId}.`,
+    reply: (turn, input) => `Reply ${turn} from ${input.purpose}.`,
     beforeReply: (turn, input) =>
-      options.steerWriter && input.nodeId === 'write' && turn === 1
+      options.steerWriter && input.purpose === 'inspect' && turn === 1
         ? writerGate.wait()
         : Promise.resolve(),
   });
@@ -44,7 +40,7 @@ async function collaborationRun(options: { steerWriter?: string; holdWriter?: Ga
             ...handle,
             async waitForSettlement() {
               const result = await handle.waitForSettlement();
-              if (input.nodeId === 'write') await options.holdWriter?.wait();
+              if (input.purpose === 'inspect') await options.holdWriter?.wait();
               return result;
             },
           };
@@ -55,14 +51,13 @@ async function collaborationRun(options: { steerWriter?: string; holdWriter?: Ga
   const { runId } = await transport.startRun({
     schemaVersion: '0.1',
     commandId: 'cmd_start',
-    definition: collaborationCorral(),
-    mode: 'mock',
+    ...parallelInvestigation(),
   });
   if (!runId) throw new Error('no run');
   if (options.steerWriter) {
     for (let i = 0; i < 200 && writerGate.waiting === 0; i++) await drain();
     const p = (await transport.getSnapshot(runId)).projection;
-    const writer = p.executionOrder.find((id) => p.executions[id]?.nodeId === 'write') ?? '';
+    const writer = p.executionOrder.find((id) => p.executions[id]?.purpose === 'inspect') ?? '';
     await transport.sendCommand({
       schemaVersion: '0.1',
       commandId: 'cmd_steer',
@@ -76,7 +71,7 @@ async function collaborationRun(options: { steerWriter?: string; holdWriter?: Ga
     options.holdWriter
       ? Object.values(p.executions).some(
           (execution) =>
-            execution.nodeId === 'write' &&
+            execution.purpose === 'inspect' &&
             execution.modelCallIds.length === 2 &&
             execution.modelCallIds.every((id) => p.modelCalls[id]?.finished),
         )
@@ -89,7 +84,7 @@ async function collaborationRun(options: { steerWriter?: string; holdWriter?: Ga
   const projection = state.projection;
   if (!projection) throw new Error('no projection');
   const writer = projection.executionOrder.find(
-    (id) => projection.executions[id]?.nodeId === 'write',
+    (id) => projection.executions[id]?.purpose === 'inspect',
   );
   return { session, writer: writer ?? '', state };
 }
@@ -108,9 +103,9 @@ describe('buildTranscript (UX-A3)', () => {
     expect(kinds.indexOf('question')).toBeLessThan(kinds.indexOf('request'));
     const question = entries.find((e) => e.kind === 'question');
     expect(question?.kind === 'question' && question.status).toBe('answered');
-    expect(question?.kind === 'question' && question.answer).toContain('Reply 1 from respond');
+    expect(question?.kind === 'question' && question.answer).toContain('Reply 1 from main');
     const reply = entries.find((e) => e.kind === 'reply');
-    expect(reply?.kind === 'reply' && reply.text).toBe('Reply 1 from write.');
+    expect(reply?.kind === 'reply' && reply.text).toBe('Reply 1 from inspect.');
     const tools = entries.flatMap((e) => (e.kind === 'tool' ? [`${e.name}:${e.status}`] : []));
     expect(tools).toEqual(
       expect.arrayContaining(['write_artifact:finished', 'submit_result:finished']),
@@ -133,9 +128,9 @@ describe('buildTranscript (UX-A3)', () => {
   it('another execution’s facts never appear, and an unknown execution has no entries', async () => {
     const { state, writer } = await collaborationRun();
     const entries = buildTranscript(state.events, state.projection, state.streams, writer);
-    expect(entries.every((e) => !('text' in e) || !String(e.text).includes('from research'))).toBe(
-      true,
-    );
+    expect(
+      entries.every((e) => !('text' in e) || !String(e.text).startsWith('Reply 1 from main')),
+    ).toBe(true);
     expect(buildTranscript(state.events, state.projection, state.streams, 'exec_9999')).toEqual([]);
   });
 
@@ -239,7 +234,7 @@ describe('ExecutionTranscript (UX-A3)', () => {
         session.getState().projection,
         session.getState().streams,
         writer,
-      ).some((entry) => entry.kind === 'reply' && entry.text.includes('Reply 1 from write')),
+      ).some((entry) => entry.kind === 'reply' && entry.text.includes('Reply 1 from inspect')),
     ).toBe(true);
     session.setState((state) => ({
       streams: Object.fromEntries(
@@ -264,8 +259,8 @@ describe('ExecutionTranscript (UX-A3)', () => {
       </IntlProvider>,
     );
     await act(async () => {});
-    expect(await screen.findByText('Reply 1 from write.')).toBeTruthy();
-    expect(screen.getByText(/^Reply 2 from write\./)).toBeTruthy();
+    expect(await screen.findByText('Reply 1 from inspect.')).toBeTruthy();
+    expect(screen.getByText(/^Reply 2 from inspect\./)).toBeTruthy();
     expect(screen.queryByText(messages.Transcript.emptyReply)).toBeNull();
     expect(screen.queryByText(messages.Transcript.waiting)).toBeNull();
   });
@@ -295,55 +290,8 @@ describe('ExecutionTranscript (UX-A3)', () => {
     expect(instruction.textContent).toContain('You');
     expect(instruction.textContent).toContain('Cite the vendor docs.');
     expect(instruction.textContent).toContain('Included in a model request');
-    expect(log.textContent).toContain('Reply 2 from write.');
-    expect(log.textContent).toContain('Asked Source Responder');
-  });
-
-  it('an advisor’s advice is its own entry, never drawn as the person’s message', async () => {
-    const { session, state, writer } = await collaborationRun({
-      steerWriter: 'Cite the vendor docs.',
-    });
-    // The same directive, had an advisor given it.
-    const events = state.events.map((event) =>
-      event.type === 'directive.accepted'
-        ? { ...event, payload: { ...event.payload, origin: 'advice' as const } }
-        : event,
-    );
-    const base = state.projection;
-    if (!base) throw new Error('no projection');
-    const projection = {
-      ...base,
-      directives: Object.fromEntries(
-        Object.entries(base.directives).map(([id, directive]) => [
-          id,
-          {
-            ...directive,
-            origin: 'advice' as const,
-            advice: {
-              adviceId: 'adv_1',
-              severity: 'concern' as const,
-              observerExecutionId: 'exec_advisor',
-            },
-          },
-        ]),
-      ),
-    };
-    const entries = buildTranscript(events, projection, state.streams, writer);
-    expect(entries.some((entry) => entry.kind === 'instruction')).toBe(false);
-    expect(entries.find((entry) => entry.kind === 'advice')).toMatchObject({
-      text: 'Cite the vendor docs.',
-      severity: 'concern',
-      status: 'delivered',
-    });
-    session.setState({ events, projection });
-    render(
-      <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <ExecutionTranscript session={session} executionId={writer} />
-      </IntlProvider>,
-    );
-    const log = screen.getByRole('log', { name: 'Conversation' });
-    expect(within(log).queryByTestId(/^transcript-instruction-/)).toBeNull();
-    expect(log.textContent).not.toContain('Cite the vendor docs.');
+    expect(log.textContent).toContain('Reply 2 from inspect.');
+    expect(log.textContent).toContain('Asked Assistant');
   });
 
   it('an instruction is shown on the request it reached, not on an earlier one', async () => {
@@ -522,7 +470,7 @@ describe('ExecutionTranscript end marker', () => {
         status: 'failed',
         executionOrder: ['exec_a'],
         executions: {
-          exec_a: { executionId: 'exec_a', nodeId: 'assistant', status: 'failed' },
+          exec_a: { executionId: 'exec_a', purpose: 'main', name: 'Assistant', status: 'failed' },
         } as never,
       }),
       events: [
@@ -587,7 +535,8 @@ describe('ExecutionTranscript of a cancelled execution', () => {
         executions: {
           exec_a: {
             executionId: 'exec_a',
-            nodeId: 'assistant',
+            purpose: 'main',
+            name: 'Assistant',
             status: 'cancelled',
             modelCallIds: ['call_1'],
           },

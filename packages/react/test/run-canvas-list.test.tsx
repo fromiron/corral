@@ -6,7 +6,7 @@ import { IntlProvider } from 'use-intl';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { RunCanvas } from '../src/components/RunCanvas.tsx';
 import messages from '../src/messages/en.json' with { type: 'json' };
-import { projectionWith, researchTeamDraft, sessionStore } from '../src/stories/fixtures.tsx';
+import { projectionWith, sessionStore } from '../src/stories/fixtures.tsx';
 
 // The graph view answers its question twice (docs/specs/features/execution-monitor.md): the
 // relationship map and a list with one row per agent node. Choosing a row is choosing the node.
@@ -20,13 +20,13 @@ afterAll(() => vi.restoreAllMocks());
 function execution(id: string, nodeId: string, change: Partial<ExecutionView> = {}): ExecutionView {
   return {
     executionId: id,
-    nodeId,
-    taskId: `task_${nodeId}`,
+    name: nodeId === 'write' ? '작성' : '검토',
+    taskId: nodeId,
+    purpose: 'main',
     attemptNo: 1,
     parentExecutionId: null,
     previousExecutionId: null,
     depth: 0,
-    iterationId: null,
     modelProfile: 'model-a',
     configRevision: 0,
     criteriaVersionId: null,
@@ -63,30 +63,18 @@ const event = (type: string, at: string, payload: Record<string, unknown>) =>
   ({ type, runSeq: ++seq, recordedAt: at, payload }) as unknown as RunEvent;
 
 function setup(initial: 'map' | 'list', { switchable = true }: { switchable?: boolean } = {}) {
-  const { definition } = researchTeamDraft();
   const projection = projectionWith({
     status: 'succeeded',
     executions: {
       writer_1: execution('writer_1', 'write', { status: 'failed' }),
       writer_2: execution('writer_2', 'write', {
         attemptNo: 2,
-        iterationId: 'round_2',
         modelCallIds: ['call_writer'],
       }),
       reviewer: execution('reviewer', 'review', { modelProfile: 'model-b' }),
     },
     executionOrder: ['writer_1', 'writer_2', 'reviewer'],
-    nodeExecutions: { write: ['writer_1', 'writer_2'], review: ['reviewer'] },
-    iterations: {
-      round_2: {
-        iterationId: 'round_2',
-        loopNodeId: 'review_loop',
-        no: 2,
-        criteriaVersionId: 'criteria',
-        parentIterationId: null,
-        outcome: null,
-      },
-    },
+    round: 2,
     modelCalls: { call_writer: call('call_writer', 'writer_2') },
     modelProfiles: {
       'model-a': {
@@ -97,25 +85,21 @@ function setup(initial: 'map' | 'list', { switchable = true }: { switchable?: bo
       } as never,
     },
   });
-  const created = (id: string, nodeId: string, attemptNo: number, iterationId: string | null) => ({
+  const created = (id: string, taskId: string, attemptNo: number) => ({
     executionId: id,
-    nodeId,
-    taskId: `task_${nodeId}`,
+    taskId,
     attemptNo,
-    iterationId,
+    purpose: 'main',
+    name: taskId,
   });
   const events = [
-    event('execution.created', '2026-11-10T09:00:00.000Z', created('writer_1', 'write', 1, null)),
+    event('execution.created', '2026-11-10T09:00:00.000Z', created('writer_1', 'write', 1)),
     event('execution.settled', '2026-11-10T09:00:20.000Z', {
       executionId: 'writer_1',
       outcome: 'failed',
     }),
-    event(
-      'execution.created',
-      '2026-11-10T09:01:00.000Z',
-      created('writer_2', 'write', 2, 'round_2'),
-    ),
-    event('execution.created', '2026-11-10T09:01:30.000Z', created('reviewer', 'review', 1, null)),
+    event('execution.created', '2026-11-10T09:01:00.000Z', created('writer_2', 'write', 2)),
+    event('execution.created', '2026-11-10T09:01:30.000Z', created('reviewer', 'review', 1)),
     event('execution.settled', '2026-11-10T09:02:05.000Z', {
       executionId: 'writer_2',
       outcome: 'succeeded',
@@ -125,7 +109,7 @@ function setup(initial: 'map' | 'list', { switchable = true }: { switchable?: bo
       outcome: 'succeeded',
     }),
   ];
-  const session = sessionStore({ runId: 'run_list', definition, projection, events });
+  const session = sessionStore({ runId: 'run_list', projection, events });
   const onSelect = vi.fn();
   let show: (display: 'map' | 'list') => void = () => {};
   function Harness() {
@@ -136,7 +120,6 @@ function setup(initial: 'map' | 'list', { switchable = true }: { switchable?: bo
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
         <RunCanvas
           session={session}
-          definition={definition}
           display={display}
           {...(switchable ? { onDisplayChange: setDisplay } : {})}
           selectedNodeId={selected}
@@ -175,7 +158,7 @@ it('lists each observed agent once with its model, status, current round and att
   const reviewer = row('review');
   expect(reviewer).toHaveTextContent('검토');
   expect(reviewer).toHaveTextContent('Attempt 1');
-  expect(reviewer).not.toHaveTextContent('Round');
+  expect(reviewer).toHaveTextContent('Round 2');
   expect(reviewer).toHaveTextContent('0:40');
 });
 

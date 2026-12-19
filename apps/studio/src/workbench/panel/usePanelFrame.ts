@@ -1,5 +1,4 @@
 import type { RunStatus, SessionReadState } from '@corral/contracts';
-import { discardCancelConfirmation } from '@corral/react';
 import { useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { patchSessionSearch, type SessionSearch, validateSessionSearch } from '../panels/routes.ts';
@@ -12,13 +11,7 @@ import {
   withoutFrameParams,
 } from './address.ts';
 import { historyActionOf, travelled } from './historyActions.ts';
-import {
-  declineSelfOpen,
-  deviceStorage,
-  readPanelMemory,
-  type SeenMemory,
-  writePanelMemory,
-} from './memory.ts';
+import { deviceStorage, readPanelMemory, type SeenMemory, writePanelMemory } from './memory.ts';
 import {
   EMPTY_PANEL,
   type EntryVia,
@@ -26,7 +19,6 @@ import {
   type PanelResult,
   type PanelState,
   reducePanel,
-  runTabHeadRun,
 } from './model.ts';
 import {
   PANEL_TAB_OF,
@@ -81,11 +73,8 @@ export interface PanelFrameInput {
   currentRunId?: string | undefined;
   /** Server mode with a Paddock: the "+" list has 터미널. */
   paddock?: boolean;
-  plan?: boolean;
   /** The conversation's terminals once the list asked since the entry answered; null until. */
   terminalIds?: readonly string[] | null;
-  /** The project's teams; null until read. */
-  corralIds?: readonly string[] | null;
   /** The desktop app's browser tab is here: the "+" list has 브라우저, `panel=browser` opens. */
   browser?: boolean;
   /** The conversation's ready preview leases once a listing after the entry answered. */
@@ -141,9 +130,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
     runIds,
     currentRunId,
     paddock = false,
-    plan = false,
     terminalIds = null,
-    corralIds = null,
     browser = false,
     leaseIds = null,
     endedRun = null,
@@ -184,9 +171,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
     runIds,
     currentRunId,
     paddock,
-    plan,
     terminalIds,
-    corralIds,
     browser,
     leaseIds,
     front: fronts.current,
@@ -278,18 +263,11 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
         // Every event carries a fresh ID; the model uses it only if the event opens a new tab.
         newBrowserId: now.ctx.browser ? (now.input.browserId ?? newBrowserId)() : undefined,
       });
-      // In this same update, before any holder renders again: a place that lost its controls
-      // never lets another place's confirmation show for a moment.
-      if (result.dropHeadConfirmation) {
-        const run = runTabHeadRun(before);
-        if (run) discardCancelConfirmation(run);
-      }
       const next = { sessionId: now.sessionId, state: result.state };
       heldRef.current = next;
       setHeld(next);
       if (result.state !== before || event.type === 'enter')
         writePanelMemory(deviceStorage(), now.sessionId, result.state);
-      if (result.declined) declineSelfOpen(deviceStorage(), now.sessionId);
       for (const key of [...tabStates.current.keys()])
         if (!result.state.tabs.some((tab) => tabKey(tab) === key)) tabStates.current.delete(key);
       // A closed tab's front goes with its state: opened again, it starts at its own first view.
@@ -409,12 +387,11 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
   const wide = Boolean(ctx.wide);
   const runKey = runIds === null ? null : runIds.join(',');
   const terminalKey = terminalIds === null ? null : terminalIds.join(',');
-  const corralKey = corralIds === null ? null : corralIds.join(',');
   const leaseKey = leaseIds === null ? null : leaseIds.join(',');
   const contextSeen = useRef<string | null>(null);
   const markRead = input.markRead;
   useEffect(() => {
-    const key = `${originRepository}|${sessionId}|${room}|${folder}|${runKey}|${currentRunId}|${paddock}|${plan}|${terminalKey}|${corralKey}|${leaseKey}|${browser}|${wide}`;
+    const key = `${originRepository}|${sessionId}|${room}|${folder}|${runKey}|${currentRunId}|${paddock}|${terminalKey}|${leaseKey}|${browser}|${wide}`;
     if (!entered || room === null) {
       contextSeen.current = null;
       return;
@@ -423,8 +400,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
     if (contextSeen.current === null) {
       contextSeen.current = key;
       // A listing may have answered before the entry: let its clean-up run.
-      if (runKey === null && terminalKey === null && corralKey === null && leaseKey === null)
-        return;
+      if (runKey === null && terminalKey === null && leaseKey === null) return;
     } else if (contextSeen.current === key) return;
     contextSeen.current = key;
     dispatch({ type: 'context' });
@@ -437,9 +413,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
     runKey,
     currentRunId,
     paddock,
-    plan,
     terminalKey,
-    corralKey,
     leaseKey,
     browser,
     wide,
@@ -489,8 +463,6 @@ function unchanged(state: PanelState): PanelResult {
     address: { compose: true },
     history: null,
     bringForward: false,
-    dropHeadConfirmation: false,
-    declined: false,
   };
 }
 

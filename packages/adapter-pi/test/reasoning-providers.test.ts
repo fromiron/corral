@@ -1,6 +1,6 @@
 import type { EffectiveHarnessSnapshot, ReasoningResolution } from '@corral/contracts';
 import { Coordinator, InProcessTransport, usageTotals, waitForProjection } from '@corral/core';
-import { FakeClock, linearCorral, SequentialIdFactory } from '@corral/testkit';
+import { agentConfig, FakeClock, runRequest, SequentialIdFactory } from '@corral/testkit';
 import { startCompatibleEndpoint } from '@corral/testkit/endpoint';
 import { getSupportedThinkingLevels, type Model, normalizeContext } from '@earendil-works/pi-ai';
 import { streamSimple as completions } from '@earendil-works/pi-ai/api/openai-completions';
@@ -147,10 +147,9 @@ it
         reasoning_effort: 'max',
         max_tokens: 4096,
       });
-      const artifact = [...JSON.stringify(body).matchAll(/artv_[A-Za-z0-9]+/g)].at(-1)?.[0];
       return ++requests === 1
-        ? { toolCall: { name: 'write_artifact', args: { text: 'DeepSeek fixture result' } } }
-        : { toolCall: { name: 'submit_result', args: { artifactVersionIds: [artifact] } } };
+        ? { toolCall: { name: 'report_claims', args: { claims: [] } } }
+        : 'DeepSeek fixture result';
     });
     const harness: EffectiveHarnessSnapshot = {
       binding: { profileId: 'empty', revision: 1 },
@@ -159,7 +158,7 @@ it
       policyRevision: 1,
       policy: 'strict',
       resources: [],
-      allowedTools: ['write_artifact', 'submit_result'],
+      allowedTools: ['report_claims'],
       tools: [],
       diagnostics: [],
     };
@@ -193,15 +192,14 @@ it
       }),
     });
     try {
-      const definition = linearCorral(['writer']);
-      definition.roles[0]!.reasoning = { mode: 'fixed', level: 'max' };
-      if (sdk) definition.roles[0]!.harness = harness.binding;
-      const started = coordinator.startRun({
-        schemaVersion: '0.1',
-        commandId: 'deepseek_fixture',
-        definition,
-        mode: 'live',
+      const main = agentConfig({
+        reasoning: { mode: 'fixed', level: 'max' },
+        allowedCollaborationTools: [],
+        ...(sdk ? { harness: harness.binding } : {}),
       });
+      const started = coordinator.startRun(
+        runRequest({ commandId: 'deepseek_fixture', mode: 'live', main }),
+      );
       expect(started.receipt.error).toBeUndefined();
       const transport = new InProcessTransport(coordinator);
       const final = await waitForProjection(transport, started.runId!, (p) =>

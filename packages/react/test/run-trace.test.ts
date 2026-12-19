@@ -15,10 +15,10 @@ const record = (type: string, payload: Record<string, unknown>, ms: number) =>
     payload,
   }) as unknown as RunEvent;
 
-const created = (executionId: string, nodeId: string, ms: number) =>
+const created = (executionId: string, purpose: string, ms: number) =>
   record(
     'execution.created',
-    { executionId, nodeId, taskId: `task_${executionId}`, attemptNo: 1, iterationId: null },
+    { executionId, purpose, taskId: `task_${executionId}`, attemptNo: 1 },
     ms,
   );
 const changed = (executionId: string, to: ExecutionStatus, ms: number) =>
@@ -61,13 +61,13 @@ const projection = (over: Partial<Record<keyof Projection, unknown>>): Projectio
   }) as unknown as Projection;
 const execution = (
   executionId: string,
-  nodeId: string,
+  purpose: string,
   parentExecutionId: string | null,
   error: string | null = null,
 ) =>
   ({
     executionId,
-    nodeId,
+    purpose,
     taskId: `task_${executionId}`,
     parentExecutionId,
     error,
@@ -77,12 +77,12 @@ const execution = (
 describe('runTrace', () => {
   const events = [
     record('run.started', {}, 0),
-    created('lead', 'assistant', 0),
+    created('lead', 'main', 0),
     changed('lead', 'active', 100),
     ...model('lead', 'call_plan', 100, 900),
     changed('lead', 'waiting_children', 1000),
-    created('late', 'helper', 1000),
-    created('early', 'helper', 1000),
+    created('late', 'inspect', 1000),
+    created('early', 'inspect', 1000),
     changed('early', 'active', 1000),
     ...tool('early', 'tool_read', 1100, 1400),
     ...tool('early', 'tool_bash', 1500, 2500),
@@ -96,9 +96,9 @@ describe('runTrace', () => {
   ];
   const state = projection({
     executions: {
-      lead: execution('lead', 'assistant', null),
-      late: execution('late', 'helper', 'lead'),
-      early: execution('early', 'helper', 'lead', 'tool failed'),
+      lead: execution('lead', 'main', null),
+      late: execution('late', 'inspect', 'lead'),
+      early: execution('early', 'inspect', 'lead', 'tool failed'),
     },
     tasks: { task_early: { label: 'Sources for part 1' }, task_late: {} },
     toolCalls: {
@@ -106,6 +106,20 @@ describe('runTrace', () => {
       tool_bash: { toolCallId: 'tool_bash', executionId: 'early', name: 'bash', phase: 'failed' },
       tool_open: { toolCallId: 'tool_open', executionId: 'early', name: 'bash', phase: 'running' },
     },
+  });
+
+  it('distinguishes two investigations even when their execution purposes match', () => {
+    const projected = projection({
+      executionOrder: ['first', 'second'],
+      executions: {
+        first: { executionId: 'first', purpose: 'inspect', modelProfile: 'one' },
+        second: { executionId: 'second', purpose: 'inspect', modelProfile: 'two' },
+      },
+    });
+    expect(contextByAgent(projected, [])).toMatchObject([
+      { executionId: 'first', purpose: 'inspect' },
+      { executionId: 'second', purpose: 'inspect' },
+    ]);
   });
 
   it('lists executions under the one that delegated them, in the order they were created', () => {
@@ -158,14 +172,14 @@ describe('runTrace', () => {
   it('labels repeated tools by observed order, keeping driver reports distinct from matching names', () => {
     const ids = ['one', 'native', 'two'];
     const p = projection({
-      executions: { lead: execution('lead', 'assistant', null) },
+      executions: { lead: execution('lead', 'main', null) },
       toolCalls: Object.fromEntries(
         ids.map((id) => [id, { executionId: 'lead', name: 'external_read' }]),
       ),
     });
     const log = [
       record('run.started', {}, 0),
-      created('lead', 'assistant', 0),
+      created('lead', 'main', 0),
       changed('lead', 'active', 1),
       ...ids.map((toolCallId) =>
         record(
@@ -211,7 +225,7 @@ describe('runTrace', () => {
 
   it('does not invent a start, finish, cross-execution result or model outcome', () => {
     const base = [
-      created('lead', 'assistant', 0),
+      created('lead', 'main', 0),
       changed('lead', 'active', 5),
       record(
         'effect.admitted',
@@ -324,9 +338,9 @@ describe('contextByAgent', () => {
   const state = projection({
     executionOrder: ['lead', 'early', 'quiet'],
     executions: {
-      lead: execution('lead', 'assistant', null),
-      early: execution('early', 'helper', 'lead'),
-      quiet: { ...execution('quiet', 'reviewer', 'lead'), modelProfile: 'model-b' },
+      lead: execution('lead', 'main', null),
+      early: execution('early', 'inspect', 'lead'),
+      quiet: { ...execution('quiet', 'review', 'lead'), modelProfile: 'model-b' },
     },
     modelCalls: {
       call_1: { modelCallId: 'call_1', executionId: 'lead', profile: 'model-a' },
@@ -346,9 +360,9 @@ describe('contextByAgent', () => {
       }),
     ];
     expect(contextByAgent(state, events)).toEqual([
-      { nodeId: 'assistant', tokens: 5_000, measured: true, window: 200_000 },
-      { nodeId: 'helper', tokens: 700, measured: false, window: null },
-      { nodeId: 'reviewer', tokens: null, measured: false, window: null },
+      { executionId: 'lead', purpose: 'main', tokens: 5_000, measured: true, window: 200_000 },
+      { executionId: 'early', purpose: 'inspect', tokens: 700, measured: false, window: null },
+      { executionId: 'quiet', purpose: 'review', tokens: null, measured: false, window: null },
     ]);
   });
 

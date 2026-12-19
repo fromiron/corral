@@ -1,5 +1,5 @@
-import { type CorralDefinition, TERMINAL_RUN_STATUSES } from '@corral/contracts';
-import type { RunProjection } from '@corral/core';
+import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
+import type { RunProjection, RunSnapshot } from '@corral/core';
 import { type RunTrace, type TraceCall, type TraceTiming, useAgentName } from '@corral/react';
 import { Button, cn, focusRing, useNow } from '@corral/react/components';
 import { GitBranch, Maximize2, Pause, Play, ScanEye } from '@corral/react/icons';
@@ -8,6 +8,7 @@ import { useTranslations } from 'use-intl';
 import { TraceFlow, useTraceReducedMotion } from './TraceFlow.tsx';
 import { useTraceCallName, useTraceCallState } from './trace-call-text.ts';
 import { clockText, useSpanText } from './trace-clock.ts';
+import { traceColors } from './trace-colors.ts';
 import {
   callPieceGeometry,
   callPieceKey,
@@ -15,7 +16,6 @@ import {
   tracePercent,
   traceWorkPieces,
 } from './trace-geometry.ts';
-import { traceRoleTones } from './trace-role.ts';
 
 const WINDOW = 15_000;
 const LIVE_EDGE = 0.965;
@@ -52,7 +52,7 @@ export function TraceWaterfall({
   trace,
   projection,
   timing,
-  definition,
+  snapshot,
   replayAt,
   selectedExecution,
   selectedCall,
@@ -62,7 +62,7 @@ export function TraceWaterfall({
   trace: RunTrace;
   projection: RunProjection;
   timing: TraceTiming;
-  definition: CorralDefinition;
+  snapshot: RunSnapshot;
   replayAt: number | undefined;
   selectedExecution: string | undefined;
   selectedCall: TraceCall | null;
@@ -71,7 +71,7 @@ export function TraceWaterfall({
 }) {
   const t = useTranslations('RunSummary');
   const run = useTranslations('Run');
-  const nameOf = useAgentName(definition);
+  const nameOf = useAgentName(snapshot);
   const spanText = useSpanText();
   const callState = useTraceCallState();
   const nameCall = useTraceCallName();
@@ -121,17 +121,18 @@ export function TraceWaterfall({
     [headingId],
   );
   const activeCount = trace.steps.filter((s) => s.status === 'active' && !s.finished).length;
-  const role = useMemo(() => traceRoleTones(definition), [definition]);
-  const colors = useMemo(
-    () => new Map(trace.steps.map((s) => [s.executionId, role(s.nodeId)])),
-    [trace.steps, role],
-  );
+  const colors = useMemo(() => traceColors(projection.executionOrder), [projection.executionOrder]);
   const pieces = useMemo(
     () => new Map(trace.steps.map((s) => [s.executionId, traceWorkPieces(s)])),
     [trace.steps],
   );
   const relations = useMemo(() => {
-    const names = new Map(trace.steps.map((s) => [s.executionId, s.label || nameOf(s.nodeId)]));
+    const names = new Map(
+      trace.steps.map((s) => [
+        s.executionId,
+        s.label || nameOf(s.purpose, projection.executions[s.executionId]?.name),
+      ]),
+    );
     const map = new Map<string, { parent?: string; children: Set<string> }>();
     for (const edge of timing.edges) {
       const name = names.get(edge.from);
@@ -142,7 +143,7 @@ export function TraceWaterfall({
       map.set(edge.to, row);
     }
     return map;
-  }, [timing, trace.steps, nameOf]);
+  }, [timing, trace.steps, nameOf, projection.executions]);
   const tickWidth = horizon >= 3_600_000 ? 76 : 48;
   const tickCount = Math.max(1, Math.min(wide ? 6 : 4, Math.floor((plotWidth - 32) / tickWidth)));
   const tick =
@@ -250,7 +251,7 @@ export function TraceWaterfall({
           </div>
           <ul aria-label={t('steps')} className="trace-lanes">
             {trace.steps.map((step) => {
-              const agent = nameOf(step.nodeId),
+              const agent = nameOf(step.purpose, projection.executions[step.executionId]?.name),
                 selected = selectedExecution === step.executionId;
               const active = moving && !step.finished && step.status === 'active';
               const end = step.finished ? step.endMs : horizon;
@@ -274,13 +275,11 @@ export function TraceWaterfall({
                 }
               }
               const rel = relations.get(step.executionId);
-              const round = step.iterationId
-                ? projection.iterations[step.iterationId]?.no
-                : undefined;
+              const round = projection.round;
               const description = [
                 agent,
                 step.label,
-                round ? run('round', { no: round }) : null,
+                round > 1 ? run('round', { no: round }) : null,
                 step.attemptNo > 1 ? run('attempt', { no: step.attemptNo }) : null,
               ]
                 .filter(Boolean)

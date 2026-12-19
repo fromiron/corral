@@ -1,11 +1,6 @@
-import type { BinaryArtifact, OutputContract } from '@corral/contracts';
+import type { BinaryArtifact, OutputContract, ReviewSubmission } from '@corral/contracts';
 import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import type { RunProjection } from '@corral/core';
-
-// What a run produced, as the Results view lists it. Computed from committed
-// projection facts only; nothing here is stored. The Output node's versions are the final
-// results, in the order it received them. Everything else the run made is intermediate,
-// grouped per artifact. A run that ended without an Output keeps its work as a partial result.
 
 export interface ResultItem {
   artifactVersionId: string;
@@ -19,16 +14,7 @@ export interface ResultItem {
   byteLength: number;
   parentVersionId: string | null;
   media?: BinaryArtifact;
-  /** Every review of this version, in recorded order. */
-  reviews: ResultReview[];
-}
-
-export interface ResultReview {
-  reviewVersionId: string;
-  verdict: 'pass' | 'revise' | 'inconclusive';
-  stale: boolean;
-  reviewerExecutionId: string | null;
-  reviewerExecutionNumber: number | null;
+  review?: ReviewSubmission;
 }
 
 export interface ResultGroup {
@@ -51,24 +37,22 @@ export interface RunResults {
   defaultId: string | null;
 }
 
-export function runResults(projection: RunProjection): RunResults {
+export function currentReview(projection: RunProjection | null, review?: ReviewSubmission) {
+  const ids = projection?.output?.artifactVersionIds;
+  return review &&
+    projection?.status === 'succeeded' &&
+    ids?.length === 1 &&
+    ids[0] === review.artifactVersionId &&
+    projection.currentCriteriaVersionId === review.criteriaVersionId
+    ? review
+    : undefined;
+}
+
+export function runResults(projection: RunProjection, submission?: ReviewSubmission): RunResults {
+  const review = currentReview(projection, submission);
   const order = Object.keys(projection.artifacts);
   const executionNumber = (executionId: string | null) =>
     executionId ? projection.executionOrder.indexOf(executionId) + 1 || null : null;
-  const reviewsOf = new Map<string, ResultReview[]>();
-  for (const review of Object.values(projection.reviews)) {
-    const reviewer = projection.artifacts[review.reviewVersionId]?.authorExecutionId ?? null;
-    reviewsOf.set(review.targetVersionId, [
-      ...(reviewsOf.get(review.targetVersionId) ?? []),
-      {
-        reviewVersionId: review.reviewVersionId,
-        verdict: review.verdict,
-        stale: review.stale,
-        reviewerExecutionId: reviewer,
-        reviewerExecutionNumber: executionNumber(reviewer),
-      },
-    ]);
-  }
   const item = (id: string): ResultItem | null => {
     const artifact = projection.artifacts[id];
     if (!artifact) return null;
@@ -84,7 +68,7 @@ export function runResults(projection: RunProjection): RunResults {
       byteLength: artifact.byteLength,
       parentVersionId: artifact.parentVersionId,
       ...(artifact.media ? { media: artifact.media } : {}),
-      reviews: reviewsOf.get(id) ?? [],
+      ...(review?.artifactVersionId === id ? { review } : {}),
     };
   };
 

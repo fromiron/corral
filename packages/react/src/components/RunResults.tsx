@@ -1,9 +1,10 @@
+import type { ReviewSubmission } from '@corral/contracts';
 import { canReadArtifactBody } from '@corral/core';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import { useRunDisplay } from '../run/display.tsx';
-import { type ResultItem, type ResultReview, runResults } from '../run/results.ts';
+import { type ResultItem, runResults } from '../run/results.ts';
 import type { RunSessionStore } from '../run/session.ts';
 import { GeneratedImage } from './ArtifactViewer.tsx';
 import { Button, fontWeights, TabItem, TabPanel, Tabs, TabsList } from './index.ts';
@@ -32,6 +33,7 @@ type Format = 'document' | 'source' | 'preview';
  */
 export function RunResults({
   session,
+  review,
   runNumber,
   selectedId,
   onSelect,
@@ -40,6 +42,7 @@ export function RunResults({
   embedded = false,
 }: {
   session: RunSessionStore;
+  review?: ReviewSubmission | undefined;
   runNumber?: number;
   /** Name the list of final results; off where the surrounding section already names it. */
   headed?: boolean;
@@ -50,14 +53,16 @@ export function RunResults({
   onSelect: (artifactVersionId: string) => void;
   /** A separate, sandboxed address for an HTML preview; without it a srcdoc frame is used. */
   previewUrl?: (runId: string, artifactVersionId: string) => string | null;
-  onStartFrom?: (from: { runId: string; artifactVersionId: string; label: string }) => void;
 }) {
   const t = useTranslations('Results');
   const tw = useTranslations('Workbench');
   const targetText = useTranslations('RunPage');
   const projection = useRunDisplay(session, (s) => s.projection);
   const currentProjection = useStore(session, (s) => s.projection);
-  const results = useMemo(() => (projection ? runResults(projection) : null), [projection]);
+  const results = useMemo(
+    () => (projection ? runResults(projection, review) : null),
+    [projection, review],
+  );
   if (!projection || !results) return null;
 
   const current = results.final.filter((item) =>
@@ -174,11 +179,8 @@ function useExecutionLabel(
   number: number | null,
 ): string {
   const t = useTranslations('Results');
-  const nodeId = useRunDisplay(session, (s) =>
-    executionId ? s.projection?.executions[executionId]?.nodeId : undefined,
-  );
-  const name = useStore(session, (s) =>
-    nodeId ? (s.definition?.nodes.find((n) => n.id === nodeId)?.label ?? nodeId) : '',
+  const name = useRunDisplay(session, (s) =>
+    executionId ? s.projection?.executions[executionId]?.name : undefined,
   );
   return [name, number ? t('authorExecution', { number }) : null].filter(Boolean).join(' · ');
 }
@@ -186,47 +188,9 @@ function useExecutionLabel(
 const useAuthorLabel = (session: RunSessionStore, item: ResultItem) =>
   useExecutionLabel(session, item.authorExecutionId, item.authorExecutionNumber);
 
-const TALLY_ORDER = ['revise', 'inconclusive', 'pass'] as const;
-
 function useReviewCaption(item: ResultItem): string | null {
-  const t = useTranslations('Results');
   const ta = useTranslations('Artifact');
-  const [only] = item.reviews;
-  if (!only) return null;
-  if (item.reviews.length === 1) return ta(`verdict.${only.verdict}`);
-  return TALLY_ORDER.flatMap((verdict) => {
-    const count = item.reviews.filter((review) => review.verdict === verdict).length;
-    return count > 0 ? [t('reviewTally', { verdict: ta(`verdict.${verdict}`), count })] : [];
-  }).join(' · ');
-}
-
-function ReviewState({
-  session,
-  review,
-  byWhom,
-}: {
-  session: RunSessionStore;
-  review: ResultReview;
-  byWhom: boolean;
-}) {
-  const t = useTranslations('Results');
-  const ta = useTranslations('Artifact');
-  const reviewer = useExecutionLabel(
-    session,
-    review.reviewerExecutionId,
-    review.reviewerExecutionNumber,
-  );
-  return (
-    <li className="rounded-sm fill-control px-2 py-0.5">
-      {[
-        t('reviewState', { verdict: ta(`verdict.${review.verdict}`) }),
-        byWhom ? reviewer : null,
-        review.stale ? t('stale') : null,
-      ]
-        .filter(Boolean)
-        .join(' · ')}
-    </li>
-  );
+  return item.review ? ta(`verdict.${item.review.verdict}`) : null;
 }
 
 function ResultButton({
@@ -273,7 +237,6 @@ export function ResultReader({
   session: RunSessionStore;
   item: ResultItem;
   previewUrl?: (runId: string, artifactVersionId: string) => string | null;
-  onStartFrom?: (from: { runId: string; artifactVersionId: string; label: string }) => void;
   /** The surrounding panel already shows run status. Review and submission stay. */
   embedded?: boolean;
 }) {
@@ -318,7 +281,7 @@ export function ResultReader({
   };
   const download = () => {
     if (!canLoad || text === undefined) return;
-    const extension = html ? 'html' : item.contract === 'review' ? 'json' : 'md';
+    const extension = html ? 'html' : 'md';
     const url = URL.createObjectURL(
       new Blob([text], { type: html ? 'text/html' : 'text/plain;charset=utf-8' }),
     );
@@ -390,18 +353,11 @@ export function ResultReader({
                 {t('runState', { status: ts(status) })}
               </li>
             )}
-            {item.reviews.length === 0 ? (
-              <li className="rounded-sm fill-control px-2 py-0.5">{t('noReview')}</li>
-            ) : (
-              item.reviews.map((review) => (
-                <ReviewState
-                  key={review.reviewVersionId}
-                  session={session}
-                  review={review}
-                  byWhom={item.reviews.length > 1}
-                />
-              ))
-            )}
+            <li className="rounded-sm fill-control px-2 py-0.5">
+              {item.review
+                ? t('reviewState', { verdict: ta(`verdict.${item.review.verdict}`) })
+                : t('noReview')}
+            </li>
             <li className="rounded-sm fill-control px-2 py-0.5">
               {item.submitted ? t('submitted') : t('notSubmitted')}
             </li>

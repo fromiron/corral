@@ -18,6 +18,18 @@ const pending = (approvalId: string, kind: string, extra: Record<string, unknown
   ...extra,
 });
 
+const secret = pending('r', 'user_action', {
+  tool: {
+    purpose: 'secret',
+    executionId: 'main',
+    attemptNo: 1,
+    toolCallId: 'secret',
+    effectId: 'credential',
+    bodyRef: 'plan',
+    fingerprint: 'a'.repeat(64),
+    deadline: '2026-12-12T00:00:00Z',
+  },
+});
 function mount(approvals: Record<string, unknown>) {
   const resolveApproval = vi.fn(async () => ({ status: 'applied' }) as Receipt);
   const session = sessionStore({
@@ -36,11 +48,11 @@ function mount(approvals: Record<string, unknown>) {
   return { resolveApproval, session };
 }
 
-it('approves exactly the plain cards shown, and never a route choice', async () => {
+it('approves exactly the plain cards shown, and never a separate credential decision', async () => {
   const { resolveApproval } = mount({
     a: pending('a', 'user_action'),
     b: pending('b', 'final_output'),
-    r: pending('r', 'route', { routes: [{ id: 'left', label: 'Left' }] }),
+    r: secret,
   });
   const all = screen.getByRole('button', { name: 'Approve the 2 shown' });
   fireEvent.click(all);
@@ -52,6 +64,6 @@ it('approves exactly the plain cards shown, and never a route choice', async () 
 });
 
 it('offers nothing for one plain card (counterexample)', () => {
-  mount({ a: pending('a', 'user_action'), r: pending('r', 'route', { routes: [] }) });
+  mount({ a: pending('a', 'user_action'), r: secret });
   expect(screen.queryByRole('button', { name: /shown$/ })).toBeNull();
 });

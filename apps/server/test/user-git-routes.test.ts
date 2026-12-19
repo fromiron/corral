@@ -297,7 +297,7 @@ it.each(['PUT', 'commit in another worktree'] as const)(
   async (source) => {
     const f = await authorFixture();
     const command = { ...(await f.commit('late_commit')), author: supplied };
-    const db = openDatabase(join(f.root, 'workspace', '.corral', 'corral.db'));
+    const db = openDatabase(join(f.root, 'workspace', '.corral-state', 'corral.db'));
     try {
       db.exec(`CREATE TRIGGER lose_commit_receipt BEFORE UPDATE OF state ON workbench_operations
       WHEN NEW.operation_id='late_commit' AND NEW.state<>'running'
@@ -507,7 +507,7 @@ it.each(['with a PR refresh', 'without a Git or PR refresh'])(
   async (refresh) => {
     const s = await watchedMergeFixture();
     const { sessionId, path, generation } = s.copy;
-    const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+    const db = openDatabase(join(s.root, 'workspace', '.corral-state', 'corral.db'));
     const evidence = db.prepare(
       "SELECT copy_generation FROM session_triage_observations WHERE session_id=? AND kind='pr_merged'",
     );
@@ -533,7 +533,7 @@ it.each(['with a PR refresh', 'without a Git or PR refresh'])(
 
 it('waits for a clean worktree before using a deferred PR merge of its HEAD', async () => {
   const s = await watchedMergeFixture();
-  const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+  const db = openDatabase(join(s.root, 'workspace', '.corral-state', 'corral.db'));
   try {
     const confirmWrite = deferWithUnconfirmedWrite(db, s.copy.sessionId, s.clock);
     s.setRemote(async () => s.result('MERGED'));
@@ -559,7 +559,7 @@ it('invalidates deferred parent merge evidence when the same child is one commit
     title: 'Child with more work',
   });
   const child = join(s.root, 'copies', s.binding.bindingId, sessionId);
-  const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+  const db = openDatabase(join(s.root, 'workspace', '.corral-state', 'corral.db'));
   const evidence = db.prepare(
     "SELECT copy_generation FROM session_triage_observations WHERE session_id=? AND kind='parent_merged'",
   );
@@ -595,7 +595,7 @@ it('discards deferred parent merge evidence when the parent switches away from t
     title: 'Child after parent branch switch',
   });
   const child = join(s.root, 'copies', s.binding.bindingId, sessionId);
-  const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+  const db = openDatabase(join(s.root, 'workspace', '.corral-state', 'corral.db'));
   const evidence = db.prepare(
     "SELECT observed_at FROM session_triage_observations WHERE session_id=? AND kind='parent_merged'",
   );
@@ -649,7 +649,7 @@ it('does not record PR merge evidence for a HEAD that advances during the remote
     return merged;
   });
   const read = s.read();
-  const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+  const db = openDatabase(join(s.root, 'workspace', '.corral-state', 'corral.db'));
   try {
     await entered.wait();
     git(s.copy.path, 'commit', '--allow-empty', '-qm', 'New HEAD while GitHub was queried');
@@ -674,7 +674,7 @@ it('auto-settles an approved conversation while its failed check stays in the re
   const s = await fixture({ clock });
   const [copy] = s.copies;
   assert(copy);
-  const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+  const db = openDatabase(join(s.root, 'workspace', '.corral-state', 'corral.db'));
   try {
     db.prepare(`INSERT INTO verifications
       (id,session_id,command_id,command_json,tree,timed_out,output_tail,state,started_at,ended_at)
@@ -853,7 +853,7 @@ it('searches the branch observed after a terminal switch and the PR stored by th
     expect.objectContaining({ sessionId: copy.sessionId, branch: 'fixture/new-search-branch' }),
   );
 
-  const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+  const db = openDatabase(join(s.root, 'workspace', '.corral-state', 'corral.db'));
   try {
     const url = 'https://github.com/example/example/pull/471';
     db.prepare(`INSERT INTO pull_request_watches
@@ -880,7 +880,7 @@ it('classifies reclaim candidates from the real worktree and protections without
   const [protectedCopy, clean] = s.copies;
   assert(protectedCopy && clean);
   const base = await s.status(protectedCopy.prefix);
-  const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+  const db = openDatabase(join(s.root, 'workspace', '.corral-state', 'corral.db'));
   try {
     writeFileSync(join(protectedCopy.path, 'dirty.txt'), 'local edits');
     db.prepare(`INSERT INTO workspace_access
@@ -896,8 +896,8 @@ it('classifies reclaim candidates from the real worktree and protections without
       protectedCopy.sessionId,
     );
     db.prepare(`INSERT INTO runs
-      (id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,session_id)
-      VALUES ('fixture_writer','corral','hash','{}','running',0,'{}','2026-11-16',?)`).run(
+      (id,request_id,spec_hash,snapshot_json,status,last_seq,projection_json,started_at,session_id)
+      VALUES ('fixture_writer','request_writer','hash','{}','running',0,'{}','2026-11-16',?)`).run(
       protectedCopy.sessionId,
     );
     db.prepare(`INSERT INTO file_checkpoints
@@ -1608,7 +1608,7 @@ it('lists branch candidates and pins a new copy and its apply baseline to the se
   expect(readFileSync(join(path, 'feature.txt'), 'utf8')).toBe('feature only\n');
   git(f.original, 'update-ref', 'refs/remotes/origin/feature-base', initial);
   expect((await f.workspaces.worktree(id))?.baseCommit).toBe(selected);
-  const db = openDatabase(join(f.root, 'workspace', '.corral', 'corral.db'));
+  const db = openDatabase(join(f.root, 'workspace', '.corral-state', 'corral.db'));
   try {
     expect(
       db
@@ -2075,17 +2075,26 @@ it('worktree cleanup defaults off, uses the settings revision and sweeps inactiv
   expect((await s.repository.getSession(copy.sessionId))?.title).toBe('Git A');
 }, 60000);
 
-it('worktree cleanup keeps a legacy pinned copy after repository startup', async () => {
+it('worktree cleanup keeps a pinned copy after repository startup', async () => {
   const clock = new FakeClock();
   const s = await fixture({ clock });
   const copy = s.copies[0]!;
-  const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+  const db = openDatabase(join(s.root, 'workspace', '.corral-state', 'corral.db'));
   try {
-    db.prepare('UPDATE work_sessions SET pinned=1,triage_json=? WHERE id=?').run(
-      JSON.stringify({ settled: true, reason: 'manual', settledAt: clock.nowIso() }),
-      copy.sessionId,
-    );
-    const restarted = new SqliteCorralRepository(db, { clock, newCorralId: () => 'fixture' });
+    const session = await s.repository.getSession(copy.sessionId);
+    assert(session);
+    await s.workspaces.settleSession(copy.sessionId, {
+      settled: true,
+      expectedRevision: session.revision,
+    });
+    const settled = await s.repository.getSession(copy.sessionId);
+    assert(settled?.triage?.settled);
+    const pinned = await s.repository.updateSession(copy.sessionId, {
+      pinned: true,
+      expectedRevision: settled.revision,
+    });
+    assert(pinned.ok);
+    const restarted = new SqliteCorralRepository(db, { clock });
     expect(await restarted.getSession(copy.sessionId)).toMatchObject({
       pinned: true,
       triage: { settled: false, reason: 'manual' },
@@ -2232,7 +2241,7 @@ it.each([
     expect(await s.workspaces.worktreeCandidates('default')).toContainEqual(
       expect.objectContaining({ sessionId, status: 'reclaimable' }),
     );
-    const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+    const db = openDatabase(join(s.root, 'workspace', '.corral-state', 'corral.db'));
     let reason: Record<string, unknown> = { kind: protection };
     try {
       if (protection === 'modified' || protection === 'untracked') {
@@ -2240,7 +2249,7 @@ it.each([
         reason = { kind: 'dirty', [protection === 'modified' ? 'unstaged' : 'untracked']: 1 };
       } else if (protection === 'running' || protection === 'awaiting_user') {
         db.prepare(
-          "INSERT INTO runs(id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,session_id) VALUES('busy','team','hash','{}',?,0,'{}',?,?)",
+          "INSERT INTO runs(id,request_id,spec_hash,snapshot_json,status,last_seq,projection_json,started_at,session_id) VALUES('busy','request_busy','hash','{}',?,0,'{}',?,?)",
         ).run(protection, clock.nowIso(), sessionId);
         reason = { kind: 'active_run' };
       } else if (protection === 'terminal') {
@@ -2531,7 +2540,7 @@ it('reads the removed generation of one session beyond the project receipt limit
     (r: WorktreeCleanupReceipt) => r.sessionId === copy.sessionId,
   );
   assert(removed);
-  const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+  const db = openDatabase(join(s.root, 'workspace', '.corral-state', 'corral.db'));
   try {
     const add = db.prepare(
       'INSERT INTO worktree_cleanup_receipts(command_id,project_id,session_id,copy_generation,receipt_json) VALUES(?,?,?,?,?)',

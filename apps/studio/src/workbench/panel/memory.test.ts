@@ -1,14 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { files, panel, run } from './fixtures.ts';
 import {
-  declineSelfOpen,
   forgetPanelMemory,
   type PanelStorage,
   panelMemoryKey,
   parsePanelMemory,
   readPanelMemory,
   rememberedPanel,
-  selfOpenDeclined,
   serializePanelMemory,
   writePanelMemory,
 } from './memory.ts';
@@ -187,27 +185,7 @@ describe('writing memory', () => {
   });
 });
 
-describe('an automatic opening turned down (features/delegation-view.md)', () => {
-  it('is kept apart from the tabs, for that conversation alone, until it is deleted', () => {
-    const storage = memoryStorage();
-    expect(selfOpenDeclined(storage, 'session_a')).toBe(false);
-    declineSelfOpen(storage, 'session_a');
-    writePanelMemory(storage, 'session_a', { ...state, presentation: 'closed' });
-    expect(selfOpenDeclined(storage, 'session_a')).toBe(true);
-    expect(selfOpenDeclined(storage, 'session_b')).toBe(false);
-    forgetPanelMemory(storage, 'session_a');
-    expect(selfOpenDeclined(storage, 'session_a')).toBe(false);
-    expect(storage.items.size).toBe(0);
-  });
-
-  it('reads as not turned down when storage throws or is missing (failure)', () => {
-    expect(selfOpenDeclined(throwing, 'session_a')).toBe(false);
-    expect(selfOpenDeclined(null, 'session_a')).toBe(false);
-    expect(() => declineSelfOpen(throwing, 'session_a')).not.toThrow();
-  });
-});
-
-describe('remembering documents, team graphs and 작업', () => {
+describe('remembering documents and 작업', () => {
   const copyDoc: PanelTab = {
     kind: 'document',
     source: 'copy',
@@ -215,18 +193,17 @@ describe('remembering documents, team graphs and 작업', () => {
     copy: { bindingId: 'binding_1', generation: 2 },
   };
   const original: PanelTab = { kind: 'document', source: 'original', path: 'README.md' };
-  const graph: PanelTab = { kind: 'graph', corralId: 'team_a' };
   const tools: PanelTab = { kind: 'tools', view: 'preview' };
   const opened = panel({
-    tabs: [files, copyDoc, original, graph, tools],
+    tabs: [files, copyDoc, original, tools],
     selected: 'document:copy:src/a.ts',
     presentation: 'beside',
   });
 
-  it('remembers a document’s source, relative path and worktree, a team, and 작업’s inner tab', () => {
+  it('remembers a document’s source, relative path and worktree and 작업’s inner tab', () => {
     const memory = parsePanelMemory(serializePanelMemory(rememberedPanel(opened)));
     expect(memory).toEqual({
-      tabs: [files, copyDoc, original, graph, tools],
+      tabs: [files, copyDoc, original, tools],
       selected: 'document:copy:src/a.ts',
       open: true,
     });
@@ -238,7 +215,6 @@ describe('remembering documents, team graphs and 작업', () => {
       'files',
       { document: 'src/a.ts', source: 'copy', binding: 'binding_1', generation: 2 },
       { document: 'README.md', source: 'original' },
-      'graph:team_a',
       'tools:preview',
     ]);
     const unpicked = panel({ tabs: [{ kind: 'tools', view: null }] });
@@ -262,7 +238,6 @@ describe('remembering documents, team graphs and 작업', () => {
         { document: 'd.ts', source: 'copy', binding: '9 bad', generation: 1 },
         { document: 'e.ts', source: 'copy' },
         'tools:elsewhere',
-        'graph:',
         'document:copy:e.ts',
       ],
       selected: null,

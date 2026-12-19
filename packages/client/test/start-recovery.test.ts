@@ -89,7 +89,7 @@ it.each(['original_answer', 'fresh_answer'])(
   },
 );
 
-it.each(['auto', 'explain'] as const)(
+it.each(['work', 'explain'] as const)(
   '%s recovers a lost start response when a retry supplies a fresh ID',
   async (kind) => {
     const values = new Map<string, string>();
@@ -122,8 +122,9 @@ it.each(['auto', 'explain'] as const)(
         },
       );
     const start = (client: HttpSseTransport, commandId: string) =>
-      kind === 'auto'
-        ? client.startAuto({
+      kind === 'work'
+        ? client.startRun({
+            schemaVersion: '0.1',
             commandId,
             sessionId: 'session_one',
             brief: 'Fixture request',
@@ -140,11 +141,11 @@ it.each(['auto', 'explain'] as const)(
     await expect(start(transport(), 'cmd_original')).rejects.toThrow('response lost');
     expect((await start(transport(), 'cmd_new')).runId).toBe('run_1');
     expect(posts).toBe(1);
-    expect(storage.getItem('corral:start-recovery:v1:host_one')).toBe('{}');
+    expect(storage.getItem('corral:work-start:host_one')).toBe('{}');
   },
 );
 
-it('cancelling a fresh-ID retry targets the original pending Auto start', async () => {
+it('cancelling a fresh-ID retry targets the original pending request', async () => {
   const values = new Map<string, string>();
   const starts = createStartRecovery(
     {
@@ -154,13 +155,14 @@ it('cancelling a fresh-ID retry targets the original pending Auto start', async 
     'host_one',
   );
   const original = {
+    schemaVersion: '0.1' as const,
     commandId: 'cmd_original',
     sessionId: 'session_one',
     brief: 'Fixture',
     choice: { modelProfile: 'primary' },
     mode: 'mock' as const,
   };
-  starts.pending('/runs/auto', original);
+  starts.pending('/runs', original);
   let resolveLookup: (response: Response) => void = () => {};
   const lookup = new Promise<Response>((resolve) => {
     resolveLookup = resolve;
@@ -179,15 +181,15 @@ it('cancelling a fresh-ID retry targets the original pending Auto start', async 
     },
     { commands: { commands: () => [], pending: () => {}, confirmed: () => {} }, starts },
   );
-  const start = client.startAuto({ ...original, commandId: 'cmd_fresh' });
+  const start = client.startRun({ ...original, commandId: 'cmd_fresh' });
   try {
-    await client.cancelAuto({
+    await client.cancelStart({
       commandId: 'cmd_fresh',
       sessionId: 'session_one',
       cancelCommandId: 'cmd_cancel',
     });
-    expect(paths).toContain('/api/v1/runs/auto/cmd_original/cancel');
-    expect(paths).not.toContain('/api/v1/runs/auto/cmd_fresh/cancel');
+    expect(paths).toContain('/api/v1/runs/cmd_original/cancel');
+    expect(paths).not.toContain('/api/v1/runs/cmd_fresh/cancel');
   } finally {
     resolveLookup(Response.json({ runId: 'run_one', receipt: { commandId: 'cmd_original' } }));
     await start;
@@ -203,11 +205,12 @@ it('an explicit retry recovers only the exact unresolved saved request in this h
   const original = {
     commandId: 'cmd_original',
     schemaVersion: '0.1',
-    corralId: 'corral_one',
-    definitionRevision: 3,
+    checkIds: ['login'],
+    choice: { modelProfile: 'custom-one' },
+    brief: 'Example',
     mode: 'mock',
     startFrom: { runId: 'run_previous', artifactVersionId: 'artifact_one' },
-    harnessOverrides: { profileId: 'profile_one' },
+    harness: { profileId: 'profile_one' },
   };
   createStartRecovery(storage, 'host_one').pending('/runs', original);
   const fresh = { ...original, commandId: 'cmd_new' };
@@ -215,14 +218,40 @@ it('an explicit retry recovers only the exact unresolved saved request in this h
   expect(journal.prepare('/runs', fresh)).toEqual(original);
   expect(createStartRecovery(storage, 'host_other').prepare('/runs', fresh)).toEqual(fresh);
   for (const changed of [
-    { ...fresh, definitionRevision: 4 },
+    {
+      ...fresh,
+      checkIds: ['other'],
+    },
     { ...fresh, mode: 'live' },
-    { ...fresh, corralId: 'corral_two' },
+    { ...fresh, choice: { modelProfile: 'other' } },
     { ...fresh, startFrom: { ...fresh.startFrom, artifactVersionId: 'artifact_two' } },
-    { ...fresh, harnessOverrides: { profileId: 'profile_two' } },
+    { ...fresh, harness: { profileId: 'profile_two' } },
   ])
     expect(journal.prepare('/runs', changed)).toEqual(changed);
-  expect(journal.prepare('/runs/auto', fresh)).toEqual(fresh);
+  expect(journal.prepare('/runs/explain', fresh)).toEqual(fresh);
   journal.confirmed(original.commandId);
   expect(journal.prepare('/runs', fresh)).toEqual(fresh);
+});
+
+it('preserves the logical request identity when a run is accepted', async () => {
+  const payload = {
+    schemaVersion: '0.1' as const,
+    commandId: 'send',
+    sessionId: 'session_one',
+    mode: 'mock' as const,
+    choice: { modelProfile: 'custom-one' },
+    brief: 'Inspect this change.',
+  };
+  const client = new HttpSseTransport({
+    baseUrl: 'http://fixture.invalid',
+    fetch: async (input, init) => {
+      if (String(input).endsWith('/session')) return Response.json({ csrfToken: 'test' });
+      expect(JSON.parse(String(init?.body))).toEqual(payload);
+      return Response.json(
+        { requestId: 'accepted', runId: 'round1', receipt: { commandId: 'send' } },
+        { status: 201 },
+      );
+    },
+  });
+  expect(await client.startRun(payload)).toMatchObject({ requestId: 'accepted', runId: 'round1' });
 });

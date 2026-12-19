@@ -58,10 +58,11 @@ export async function headless(args: string[], options: Options, io: CliIO) {
   const root = resolve(io.cwd, (command === 'config' ? dir : target)!);
   const { files, ...view } = inspectConfig(root);
   if (command === 'config') {
+    const { invalid } = view;
     const counts = {
       files: Object.keys(files).length,
       items: view.items.length,
-      invalid: view.invalid.length,
+      invalid: invalid.length,
       notLoaded: view.notLoaded.length,
     };
     if (options.json) io.write(JSON.stringify({ ...view, counts }));
@@ -69,10 +70,10 @@ export async function headless(args: string[], options: Options, io: CliIO) {
       io.write(
         `${view.state}  ${view.diskHash ?? view.reason ?? ''}\n${counts.files} files, ${counts.items} definitions, ${counts.invalid} invalid, ${counts.notLoaded} not loaded`,
       );
-      for (const x of view.invalid) io.write(`${x.path}  ${x.reason}`);
+      for (const x of invalid) io.write(`${x.path}  ${x.reason}`);
       for (const x of view.notLoaded) io.write(`${x.path}  Not loaded`);
     }
-    return view.invalid.length || view.state === 'unreadable' ? 1 : 0;
+    return invalid.length || view.state === 'unreadable' ? 1 : 0;
   }
   if (options.list) {
     io.write(

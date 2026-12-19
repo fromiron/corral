@@ -14,7 +14,6 @@ import {
   RunNotificationSettings,
   SessionReadState,
 } from './conversation-signals.ts';
-import { CorralDefinition } from './definition.ts';
 import { RunEvent } from './events.ts';
 import { GitHubWorkDetail, GitHubWorkList } from './github-work.ts';
 import { CreateProposal, ExperienceCandidate } from './harness-diff.ts';
@@ -62,7 +61,6 @@ import {
 } from './pull-requests.ts';
 import { RecallRequest, RecallResult } from './recall.ts';
 import { Receipt } from './receipt.ts';
-import { ReviewArtifact } from './review.ts';
 import {
   RecoveryResponse,
   RecoverySettings,
@@ -72,6 +70,7 @@ import {
 import { WholeCopyApply } from './run-result.ts';
 import { Schedule, ScheduleDraft, ScheduledOccurrence } from './schedules.ts';
 import { CreateSessionWorktree, WorktreeSourceReason } from './user-git.ts';
+import { ReviewOnce, ReviewSubmission, WorkCommand, WorkRequest } from './work-request.ts';
 
 // JSON Schema is generated from the Zod source. The files under
 // packages/contracts/generated are build output: regenerate with `pnpm contracts:generate`.
@@ -349,11 +348,9 @@ const SOURCES = {
     'urn:corral:visual-scenario:0.1',
     'VisualScenarioConfig',
   ],
-  'corral-definition.schema.json': [
-    CorralDefinition,
-    'urn:corral:definition:0.1',
-    'CorralDefinition',
-  ],
+  'review-once.schema.json': [ReviewOnce, 'urn:corral:review-once:1', 'ReviewOnce'],
+  'work-command.schema.json': [WorkCommand, 'urn:corral:work-command:1', 'WorkCommand'],
+  'work-request.schema.json': [WorkRequest, 'urn:corral:work-request:1', 'WorkRequest'],
   'command.schema.json': [RunCommand, 'urn:corral:command:0.1', 'RunCommand'],
   'create-run.schema.json': [CreateRunRequest, 'urn:corral:create-run:0.1', 'CreateRunRequest'],
   'run-event.schema.json': [RunEvent, 'urn:corral:run-event:0.1', 'RunEvent'],
@@ -388,7 +385,11 @@ const SOURCES = {
     'PreviewControlError',
   ],
   'receipt.schema.json': [Receipt, 'urn:corral:receipt:0.1', 'Receipt'],
-  'review.schema.json': [ReviewArtifact, 'urn:corral:review:0.1', 'ReviewArtifact'],
+  'review-submission.schema.json': [
+    ReviewSubmission,
+    'urn:corral:review-submission:0.1',
+    'ReviewSubmission',
+  ],
 } as const satisfies Record<string, [z.ZodType, string, string]>;
 
 export function generateJsonSchemas(): Record<keyof typeof SOURCES, object> {

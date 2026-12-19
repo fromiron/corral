@@ -5,7 +5,6 @@ import {
   reviewSessionSearch,
   runSessionSearch,
   sessionPanelDescriptor,
-  validateEditorSearch,
   validateReviewSearch,
   validateRunSearch,
   validateSessionSearch,
@@ -131,7 +130,7 @@ it('settings and selection values do not become panel identity', () => {
   expect(sessionPanelDescriptor('project', 'session', undefined)).toBeNull();
 });
 
-it('existing graph, run and review validators preserve accepted values and reject invalid selectors', () => {
+it('existing run and review validators preserve accepted values and reject invalid selectors', () => {
   expect(
     validateRunSearch({ execution: '', artifact: 'version', view: 'other', result: 4 }),
   ).toEqual({ execution: '', artifact: 'version' });
@@ -147,12 +146,6 @@ it('existing graph, run and review validators preserve accepted values and rejec
     runId: 'run_a',
     otherRunId: 'run_b',
   });
-  expect(
-    validateEditorSearch({ fromRun: 'run_a', fromVersion: 'v1', fromSession: 'session_a' }),
-  ).toEqual({ fromRun: 'run_a', fromVersion: 'v1', fromSession: 'session_a' });
-  expect(validateEditorSearch({ fromRun: 'run_a', fromSession: '/sessions/session_a' })).toEqual(
-    {},
-  );
 });
 
 it.each([
@@ -332,7 +325,7 @@ it('a request to respond reaches the run history once and no later change carrie
   });
 });
 
-it('reads a document’s file and source and a team graph’s team only with their panel', () => {
+it('reads a document’s file and source only with its panel', () => {
   expect(validateSessionSearch({ panel: 'document', file: 'src/a.ts' })).toEqual({
     panel: 'document',
     file: 'src/a.ts',
@@ -350,17 +343,10 @@ it('reads a document’s file and source and a team graph’s team only with the
     expect(validateSessionSearch({ panel: 'document', file }), file).toEqual({
       panel: 'document',
     });
-  expect(validateSessionSearch({ panel: 'graph', corral: 'team_a' })).toEqual({
-    panel: 'graph',
-    corral: 'team_a',
-  });
-  expect(validateSessionSearch({ panel: 'files', target: 'original', corral: 'team_a' })).toEqual({
+  expect(validateSessionSearch({ panel: 'files', target: 'original' })).toEqual({
     panel: 'files',
   });
-  expect(validateSessionSearch({ panel: 'graph', corral: '' })).toEqual({ panel: 'graph' });
-  // Neither has a pane descriptor of its own: their tabs are keyed by their file or team.
   expect(sessionPanelDescriptor('project', 'session', 'document')).toBeNull();
-  expect(sessionPanelDescriptor('project', 'session', 'graph')).toBeNull();
 });
 
 it('requires a repository and positive PR, and isolates PR views from ReviewSearch', () => {

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { CorralDefinition, DirectiveStatus } from '@corral/contracts';
+import type { DirectiveStatus } from '@corral/contracts';
 import {
   createTextAttachment,
   type DirectiveView,
@@ -132,20 +132,19 @@ const entry = (patch: Partial<SessionEntry> = {}): SessionEntry => ({
 const summary = (runId: string, status: RunSummary['status']): RunSummary => ({
   runId,
   status,
-  corralId: 'team',
+  requestId: runId,
+  round: 1,
   projectId: 'project',
   sessionId: 'session_meta',
   startedAt: '2026-11-09T09:00:00Z',
 });
 const ended: RunSummary[] = [summary('run_live', 'succeeded'), summary('run_next', 'succeeded')];
-const definition = {
-  nodes: [{ id: 'writer', type: 'agent', label: 'Writer' }],
-} as unknown as Pick<CorralDefinition, 'nodes'>;
 
 function execution(patch: Partial<ExecutionView> = {}): ExecutionView {
   return {
     executionId: 'exec_writer',
-    nodeId: 'writer',
+    purpose: 'main',
+    name: 'Writer',
     status: 'active',
     waitingOn: null,
     ...patch,
@@ -194,7 +193,7 @@ function record(
   } as DirectiveView;
   projection.directives[directive.directiveId] = directive;
   shape(projection);
-  return { directive, projection, definition };
+  return { directive, projection };
 }
 
 async function show(
@@ -284,7 +283,7 @@ const rows: [string, () => SteerRecord, SessionEntry | undefined, string][] = [
     m.afterDecision,
   ],
   ['attached to a request', () => record('attached_to_request'), undefined, m.delivering],
-  ['delivered as a join', () => record('delivered'), undefined, `${m.read} · Run #1 · Writer`],
+  ['delivered as a join', () => record('delivered'), undefined, `${m.read}`],
   [
     'delivered as an interrupt that cut the response before it',
     () =>
@@ -293,7 +292,7 @@ const rows: [string, () => SteerRecord, SessionEntry | undefined, string][] = [
         p.modelCalls.call_2 = call('call_2');
       }),
     undefined,
-    `${m.interrupted} · Run #1 · Writer`,
+    `${m.interrupted}`,
   ],
   [
     'delivered as an interrupt with nothing to cut',
@@ -303,7 +302,7 @@ const rows: [string, () => SteerRecord, SessionEntry | undefined, string][] = [
         p.modelCalls.call_2 = call('call_2');
       }),
     undefined,
-    `${m.read} · Run #1 · Writer`,
+    `${m.read}`,
   ],
   [
     'delivered as an interrupt whose cut call was another execution’s',
@@ -313,7 +312,7 @@ const rows: [string, () => SteerRecord, SessionEntry | undefined, string][] = [
         p.modelCalls.call_2 = call('call_2');
       }),
     undefined,
-    `${m.read} · Run #1 · Writer`,
+    `${m.read}`,
   ],
   [
     'delivered as an interrupt after an earlier cut, with an uncut response between',
@@ -324,7 +323,7 @@ const rows: [string, () => SteerRecord, SessionEntry | undefined, string][] = [
         p.modelCalls.call_3 = call('call_3');
       }),
     undefined,
-    `${m.read} · Run #1 · Writer`,
+    `${m.read}`,
   ],
   [
     'delivered as a join right after a response another interrupt cut',
@@ -334,7 +333,7 @@ const rows: [string, () => SteerRecord, SessionEntry | undefined, string][] = [
         p.modelCalls.call_2 = call('call_2');
       }),
     undefined,
-    `${m.read} · Run #1 · Writer`,
+    `${m.read}`,
   ],
   [
     'expired and carried, the request waiting',
@@ -368,28 +367,17 @@ it('before the record is read the line holds its place and says nothing', async 
   expect(f.status()?.textContent ?? '').toBe('');
 });
 
-it('the role name opens that execution’s run record', async () => {
+it('shows delivery without an execution picker', async () => {
   const f = await show(entry(), { record: record('delivered') });
-  const role = f.button('Run #1 · Writer');
-  expectQuiet(f.status());
-  expect(role).toBeDefined();
-  await act(async () => role?.click());
-  expect(f.onPanel).toHaveBeenCalledWith('run', {
-    run: 'run_live',
-    view: 'run',
-    execution: 'exec_writer',
-  });
-  // The meta line replaced the separate "View run" button.
-  expect(f.button(messages.Sessions.openRun)).toBeUndefined();
+  expect(f.status()?.querySelector('button,a')).toBeNull();
 });
-
-it('a role with another open execution of its name is told apart as the send menu tells it', async () => {
+it('keeps the receipt concise even with same-name executions', async () => {
   const value = record('delivered', {}, (p) => {
     p.executions.exec_second = execution({ executionId: 'exec_second' });
     p.executionOrder = ['exec_writer', 'exec_second'];
   });
   const f = await show(entry(), { record: value });
-  expect(f.said()).toBe(`${m.read} · Run #1 · Writer · #1`);
+  expect(f.said()).toBe(m.read);
 });
 
 it('resend goes the resend path and waits while a run is going', async () => {
@@ -528,11 +516,11 @@ it('quotes the agent separately from my answer only for an explicitly recovered 
   expect(stale.container.textContent).toContain('Compact');
 });
 
-it('a started request leaves its number and state to the run row', async () => {
+it('a started request keeps its status in the reply without a per-answer history link', async () => {
   const f = await show(request());
   expect(f.meta()).not.toBeNull();
   expect(f.status()?.textContent ?? '').toBe('');
-  expect(f.container.querySelector('[data-testid="turn-run"]')).not.toBeNull();
+  expect(f.container.querySelector('[data-testid="turn-run"]')).toBeNull();
   // A question still says what it was, at the line's start.
   const question = await show(request({ intent: 'explain' }));
   expect(question.status()?.textContent).toBe(messages.Sessions.intentShort.explain);
@@ -561,8 +549,12 @@ it('a request refused for the advisor’s model offers the advisor control on it
     request({
       state: 'refused',
       runId: null,
-      detail: 'Advisor model model-a: sign in to OpenAI',
-      refusal: { code: 'GRAPH_INVALID', message: 'Advisor model model-a: sign in to OpenAI' },
+      detail: 'model-a: sign in to OpenAI',
+      refusal: {
+        code: 'SCHEMA_INVALID',
+        reason: 'advisor_model',
+        message: 'model-a: sign in to OpenAI',
+      },
     }),
   );
   expect(f.status()?.textContent?.startsWith(messages.Refusal.advisor)).toBe(true);
@@ -697,7 +689,7 @@ it('a carried request with its source here draws its run row alone', async () =>
   const f = await show(carriedStarted, { runOnly: true });
   expect(f.meta()).toBeNull();
   expect(f.container.textContent).not.toContain(carriedStarted.text);
-  expect(f.container.querySelector('[data-testid="turn-run"]')).not.toBeNull();
+  expect(f.container.querySelector('[data-testid="run-card-run_next"]')).not.toBeNull();
 });
 
 it('the source message takes the carried request’s edit and branch when the request is right under it', async () => {
@@ -726,7 +718,7 @@ it('a carried request without its source here draws its own message, saying it s
   const f = await show(carriedStarted);
   expect(f.status()?.textContent).toBe(m.carriedStarted);
   expect(f.container.textContent).toContain(carriedStarted.text);
-  expect(f.container.querySelector('[data-testid="turn-run"]')).not.toBeNull();
+  expect(f.container.querySelector('[data-testid="run-card-run_next"]')).not.toBeNull();
   // Its own actions.
   expect(f.button('Edit in a branch')?.dataset.run).toBe('run_next');
 });
@@ -772,14 +764,10 @@ it('expired while watched and before the session is read again, the line says wh
   expect(late.said()).toBe(m.carriedWaiting);
 });
 
-it('the role button names the run and role visibly and for assistive technology', async () => {
+it('announces the instruction without a link or a run number', async () => {
   const f = await show(entry(), { record: record('delivered') });
-  const role = f.button('Run #1 · Writer');
-  expect(role?.getAttribute('aria-label')).toBe(
-    messages.Sessions.meta.openDeliveryTarget.replace('{name}', 'Run #1 · Writer'),
-  );
   const loading = await show(entry(), { record: record('delivered'), runs: [], runsListed: false });
-  expect(loading.said()).toBe(`${m.read} · Writer`);
+  expect(loading.said()).toBe(m.read);
   // The sentence for assistive tech still says it was an instruction.
   expect(f.container.querySelector('.sr-only')?.textContent).toContain(
     messages.Sessions.intent.steer,
@@ -895,7 +883,7 @@ it.each([
   const f = await show(entry({ state: 'sent', intent: 'queue', steering }));
   expect(f.container.querySelectorAll('[data-testid="entry-status"]')).toHaveLength(1);
   expect(f.status()?.firstElementChild?.textContent).toBe(label);
-  expect(f.said()).toBe(`${label} · Run #1`);
+  expect(f.said()).toBe(label);
 });
 
 it.each(['accepted', 'delivered'] as const)(
@@ -919,15 +907,9 @@ it.each(['accepted', 'delivered'] as const)(
     });
     const f = await show(promoted);
     expect(f.container.textContent).not.toContain(messages.Sessions.intent.queue);
-    expect(f.said()).toBe(`${messages.Status[status]} · Run #1`);
+    expect(f.said()).toBe(messages.Status[status]);
     expect(f.container.querySelector('[data-testid="turn-run"]')).toBeNull();
-    expectQuiet(f.status());
-    await act(async () => f.button('Run #1')?.click());
-    expect(f.onPanel).toHaveBeenCalledWith('run', {
-      run: 'run_live',
-      view: 'run',
-      execution: 'exec_writer',
-    });
+    expect(f.status()?.querySelector('button')).toBeNull();
     const pending = await show(promoted, { runs: [], runsListed: false });
     expect(pending.said()).toBe(messages.Status[status]);
     expect(pending.container.textContent).not.toContain('run_live');
@@ -940,5 +922,5 @@ it('does not describe an auto-started queue item as still waiting and retains it
   expect(f.container.textContent).not.toContain(messages.Sessions.intent.queue);
   expect(
     f.container.querySelector('[data-testid="run-card-run_next"]')?.getAttribute('aria-label'),
-  ).toBe('Run #2');
+  ).toBe(messages.Sessions.replyLabel);
 });

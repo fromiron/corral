@@ -1,9 +1,9 @@
 import {
   type AcpConfigOption,
-  type AutoModelChoice,
   type ExternalAgentView,
   isAcpReadOnlyMode,
   isAcpReasoningCategory,
+  type ModelChoice,
 } from '@corral/contracts';
 import {
   type ModelOption,
@@ -13,7 +13,7 @@ import {
 } from '@corral/react/components';
 import { useTranslations } from 'use-intl';
 
-type ExternalAgentChoice = NonNullable<AutoModelChoice['externalAgent']>;
+type ExternalAgentChoice = NonNullable<ModelChoice['externalAgent']>;
 
 export const externalModelOptionId = (agentId: string, modelId = '') => `acp:${agentId}:${modelId}`;
 
@@ -63,13 +63,13 @@ export function agentReasoning(options: AcpConfigOption[] | null | undefined) {
 }
 
 export function useAgentReasoning(
-  choice: AutoModelChoice,
+  choice: ModelChoice,
   agent: ExternalAgentView | undefined,
-  onChange: (choice: AutoModelChoice) => void,
+  onChange: (choice: ModelChoice) => void,
 ): ModelPickerReasoning | null {
   const tc = useTranslations('Composer');
   const tq = useTranslations('Reasoning');
-  const ti = useTranslations('Inspector');
+  const te = useTranslations('ExternalAgents');
   const external = choice.externalAgent;
   const config = external?.config;
   if (!config) return null;
@@ -88,7 +88,7 @@ export function useAgentReasoning(
     levels.some((item) => item.value === selected.value);
   const value = selected ? (supported ? selected.value : '\u0000') : '';
   const options: ModelPickerChoice[] = [
-    { value: '', label: ti('agentDefault') },
+    { value: '', label: te('agentDefault') },
     ...levels,
     ...(selected && !supported
       ? [{ value, label: `${selected.value} · ${tc('unsupportedReasoning')}`, disabled: true }]
@@ -165,7 +165,6 @@ export function useObservedWords() {
 
 export function useExternalModelOptions(agents: readonly ExternalAgentView[], meeting = false) {
   const t = useTranslations('ExternalAgents');
-  const ti = useTranslations('Inspector');
   const words = useObservedWords();
   const boundary = [t('hostPolicy'), t('scope')].join(' ');
   const agentDetails = (agent?: ExternalAgentView) => {
@@ -201,7 +200,7 @@ export function useExternalModelOptions(agents: readonly ExternalAgentView[], me
                 disabled: agent.observed.binary === 'missing',
                 id: externalModelOptionId(agent.agentId),
                 name: agent.name,
-                description: [ti('agentDefault'), runnable].join(' · '),
+                description: [t('agentDefault'), runnable].join(' · '),
                 group: t('defaultGroup'),
               },
               choice: { agentId: agent.agentId },

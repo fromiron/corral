@@ -2,8 +2,6 @@ import type { ProjectMcpAddReceipt, ProjectMcpRoleChange } from '@corral/contrac
 import { Button, CopyTextButton } from '@corral/react/components';
 import type { ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
-import { roleKey } from './mcpAddInput.ts';
-import { useMcpRoles } from './ProjectMcpAdd.tsx';
 
 function Reference({ value, label }: { value: string; label: string }) {
   return (
@@ -30,7 +28,6 @@ function Policy({ change }: { change: ProjectMcpRoleChange }) {
   );
 }
 export function McpAddRecord({
-  projectId,
   receipts,
   current,
   busy,
@@ -38,7 +35,6 @@ export function McpAddRecord({
   next,
   actionLabel,
 }: {
-  projectId: string;
   receipts: ProjectMcpAddReceipt[];
   current: ProjectMcpAddReceipt | null;
   busy: boolean;
@@ -47,7 +43,7 @@ export function McpAddRecord({
   actionLabel?: string;
 }) {
   const t = useTranslations('ProjectMcpAdd');
-  const roles = useMcpRoles(projectId);
+  const c = useTranslations('CliImport.role');
   const binding = (ref: ProjectMcpAddReceipt['projectDefault']['binding']) =>
     ref ? ref.profileId + ' · r' + ref.revision : t('noDefault');
   return (
@@ -104,8 +100,8 @@ export function McpAddRecord({
                 · {t(receipt.discovery.dispatched ? 'contacted' : 'notContacted')}
               </p>
               {receipt.roles.map((row) => (
-                <div key={roleKey(row.target)} className="flex flex-wrap items-center gap-2">
-                  <span>{roles.name(row.target)}</span>
+                <div key={row.target.kind} className="flex flex-wrap items-center gap-2">
+                  <span>{c('assistant')}</span>
                   <Policy change={row} />
                   <span className="break-all text-caption">
                     {row.grantedTools.length ? row.grantedTools.join(', ') : t('noGrants')}

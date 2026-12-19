@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {
   ContextMeter,
   type EndpointSpec,
@@ -11,28 +11,20 @@ import {
 import { providerFailure } from '@corral/adapter-pi/request-policy';
 import type {
   AgentStartInput,
-  AutoModelChoice,
   ModelProfileSnapshot,
   ModelRequestIntent,
   ProfileContextOverrides,
   ProfileContextPolicy,
   ReasoningCapabilities,
   ReasoningPolicy,
-  TeamAssistantRequest,
-  TeamAssistantResponse,
 } from '@corral/contracts';
-import { canonicalJson, unusableTeamProposal } from '@corral/contracts';
+import { AnswerReviewDecision, canonicalJson, ReviewDecision } from '@corral/contracts';
 import {
-  AUTO_ROUTE_MAX_RESPONSE_BYTES,
-  AUTO_ROUTE_TIMEOUT_MS,
-  AUTO_ROUTER_PROMPT,
   FALLBACK_OUTPUT_TOKENS,
   fixedReasoning,
   type ModelContextWindow,
   type ModelResolution,
   type ModelResolver,
-  type RouteAnswer,
-  readAssistantAnswer,
   resolveProfileContext,
   type ShownModel,
 } from '@corral/core';
@@ -47,6 +39,7 @@ import type {
   Models,
   MutableModels,
 } from '@earendil-works/pi-ai';
+import { z } from 'zod';
 import { credentialsDamage } from '../startup-errors.ts';
 import type { ModelCatalogService } from './catalog-service.ts';
 import { connectionProfileId } from './connection-models.ts';
@@ -68,18 +61,15 @@ import {
   type ValueSource,
 } from './endpoints.ts';
 import { ModelRequestRuntime, type RequestRuntimeOptions } from './request-runtime.ts';
-import {
-  createPrompt,
-  TEAM_ASSISTANT_EDIT_PROMPT,
-  TEAM_ASSISTANT_MAX_OUTPUT_TOKENS,
-  TEAM_ASSISTANT_TIMEOUT_MS,
-} from './team-assistant.ts';
+
+const TEXT_MAX_OUTPUT_TOKENS = 6000;
+const TEXT_TIMEOUT_MS = 90_000;
 
 // Model profiles and sign-in for the local server. Profiles name a provider
 // and model; credentials stay in pi-ai's credential store on this computer. Views and errors
 // carry status and expiry only: no token, key or callback URL ever leaves through them.
 
-type TeamModelResult<T> =
+type TextResult<T> =
   | ({ ok: true } & T)
   | {
       ok: false;
@@ -88,7 +78,6 @@ type TeamModelResult<T> =
     };
 
 const waitsForSlotUnderCallersOwnLimit = { after: () => () => {} };
-export type TeamOperationResult = TeamModelResult<TeamAssistantResponse>;
 
 export interface ProfileConfig extends ProfileContextOverrides {
   id: string;
@@ -370,7 +359,9 @@ export class ModelRegistry implements ModelResolver {
         throw error;
       }
     };
-    return admitted || intent.purpose === 'goal_judgement'
+    return admitted ||
+      intent.purpose === 'goal_judgement' ||
+      intent.purpose === 'independent_review'
       ? open()
       : managedRetryStream({
           model,
@@ -555,7 +546,7 @@ export class ModelRegistry implements ModelResolver {
         code: 'CAPABILITY_DENIED',
         reason: `the ${this.providerName(owner)} model list is not loaded yet; try again in a moment`,
       };
-    return { ok: false, code: 'GRAPH_INVALID', reason: 'no such model profile' };
+    return { ok: false, code: 'SCHEMA_INVALID', reason: 'no such model profile' };
   }
 
   resolve(profile: string, mode: 'mock' | 'live'): ModelResolution {
@@ -574,7 +565,7 @@ export class ModelRegistry implements ModelResolver {
     if (!this.models.getModel(config.provider, config.model)) {
       return {
         ok: false,
-        code: 'GRAPH_INVALID',
+        code: 'SCHEMA_INVALID',
         reason: `${config.provider} has no model ${config.model}`,
       };
     }
@@ -610,7 +601,7 @@ export class ModelRegistry implements ModelResolver {
       return {
         ok: false,
         code: 'CAPABILITY_DENIED',
-        reason: `${config.model} is not available with a subscription sign-in; set the profile in .corral/config.json to one of ${[...allowed].join(', ')}`,
+        reason: `${config.model} is not available with a subscription sign-in; set the profile in .corral-state/config.json to one of ${[...allowed].join(', ')}`,
       };
     }
     const context = this.contextPolicy(config);
@@ -715,45 +706,6 @@ export class ModelRegistry implements ModelResolver {
     return auth?.auth.apiKey ?? null;
   }
 
-  async assistTeam(
-    request: TeamAssistantRequest,
-    signal?: AbortSignal,
-  ): Promise<TeamModelResult<TeamAssistantResponse>> {
-    const answer = await this.requestTeamText(request, signal);
-    if (!answer.ok) return answer;
-    // The reason names only a code and a place: none of the answer's or the conversation's text.
-    // A whole reply is used however the answer stopped; otherwise an answer stopped at the
-    // output limit is cut off, and one with no text is empty.
-    const read = readAssistantAnswer(answer.text, request, {
-      endedNormally: answer.stopReason === 'stop',
-    });
-    if ('reply' in read) return { ok: true, reply: read.reply, model: answer.modelName };
-    const reason =
-      answer.stopReason === 'length' ? 'cut_off' : answer.text.trim() ? read.problem : 'empty';
-    return { ok: false, code: 'MODEL_UNAVAILABLE', message: unusableTeamProposal(reason) };
-  }
-
-  /** The model's text for one assistant request, with how it stopped and the model's name. */
-  private async requestTeamText(
-    request: TeamAssistantRequest,
-    signal?: AbortSignal,
-  ): Promise<
-    TeamModelResult<{
-      text: string;
-      /** How the completed answer stopped: `length` when it reached the output limit. */
-      stopReason: AssistantMessage['stopReason'];
-      modelName: string;
-    }>
-  > {
-    const { operationId, ...input } = request;
-    const systemPrompt =
-      request.mode === 'create' ? createPrompt(request) : TEAM_ASSISTANT_EDIT_PROMPT;
-    return this.requestOneText(
-      { systemPrompt, content: JSON.stringify(input), operationId, profileId: null },
-      signal,
-    );
-  }
-
   textProfile(profileId: string | null, exactProfile = false) {
     const runnable = (view: ReturnType<ModelRegistry['profilesView']>[number]) =>
       view.available &&
@@ -776,18 +728,21 @@ export class ModelRegistry implements ModelResolver {
       reasoning?: ReasoningPolicy;
       sessionId?: string;
       goalRunId?: string;
+      pinned?: ModelProfileSnapshot;
+      review?: { runId: string; round: number; answer?: boolean };
       onDispatch?: () => (() => void) | null;
       maxTokens?: number;
     },
     signal?: AbortSignal,
   ): Promise<
-    TeamModelResult<{
+    TextResult<{
       text: string;
       stopReason: AssistantMessage['stopReason'];
       modelName: string;
+      reviewSubmission?: unknown;
     }>
   > {
-    const { systemPrompt, operationId } = request;
+    const { systemPrompt, operationId, review } = request;
     const profile = this.textProfile(request.profileId, request.exactProfile);
     const resolution = profile ? this.resolve(profile.profileId, 'live') : null;
     if (!resolution?.ok || !resolution.snapshot.provider || !resolution.snapshot.modelId) {
@@ -797,6 +752,12 @@ export class ModelRegistry implements ModelResolver {
         message: resolution && !resolution.ok ? resolution.reason : 'no model profile',
       };
     }
+    if (request.pinned && canonicalJson(request.pinned) !== canonicalJson(resolution.snapshot))
+      return {
+        ok: false,
+        code: 'CAPABILITY_DENIED',
+        message: 'The selected model changed after the request started.',
+      };
     const { provider, modelId } = resolution.snapshot;
     const model = this.models.getModel(provider, modelId);
     if (!model) return { ok: false, code: 'CAPABILITY_DENIED', message: 'no such model' };
@@ -815,20 +776,20 @@ export class ModelRegistry implements ModelResolver {
     const sent = reasoningRequest(
       sized,
       {
-        maxTokens: Math.min(request.maxTokens ?? Infinity, TEAM_ASSISTANT_MAX_OUTPUT_TOKENS),
+        maxTokens: Math.min(request.maxTokens ?? Infinity, TEXT_MAX_OUTPUT_TOKENS),
         cacheRetention: resolution.snapshot.cachePolicy?.retention,
-        ...(request.goalRunId
+        ...(request.goalRunId || review
           ? { signal, sessionId: operationId }
           : {
               signal: signal
-                ? AbortSignal.any([signal, AbortSignal.timeout(TEAM_ASSISTANT_TIMEOUT_MS)])
-                : AbortSignal.timeout(TEAM_ASSISTANT_TIMEOUT_MS),
+                ? AbortSignal.any([signal, AbortSignal.timeout(TEXT_TIMEOUT_MS)])
+                : AbortSignal.timeout(TEXT_TIMEOUT_MS),
             }),
       },
       fixedReasoning(
         request.reasoning ??
           (lowest ? { mode: 'fixed', level: lowest } : { mode: 'provider_default' }),
-        'team_assistant',
+        operationId,
       ),
     );
     try {
@@ -837,18 +798,34 @@ export class ModelRegistry implements ModelResolver {
         {
           systemPrompt,
           messages: [{ role: 'user', content: request.content, timestamp: this.now() }],
+          ...(review
+            ? {
+                tools: [
+                  {
+                    name: 'submit_review',
+                    description:
+                      'Submit one verdict. Cite evidence IDs from this packet. Number criteria starting at 1.',
+                    parameters: z.toJSONSchema(
+                      review.answer ? AnswerReviewDecision : ReviewDecision,
+                      { target: 'draft-7' },
+                    ),
+                  },
+                ],
+              }
+            : {}),
         },
         sent.options,
         {
           requestId: operationId,
           owner: {
-            kind: request.goalRunId ? 'goal_judge' : 'draft',
+            kind: review ? 'work_review' : request.goalRunId ? 'goal_judge' : 'draft',
+            ...(review ? { runId: review.runId, modelCallId: operationId } : {}),
             ...(request.goalRunId ? { runId: request.goalRunId, modelCallId: operationId } : {}),
             id: operationId,
             ...(request.sessionId && { sessionId: request.sessionId }),
           },
-          purpose: request.goalRunId ? 'goal_judgement' : 'draft',
-          revision: 0,
+          purpose: review ? 'independent_review' : request.goalRunId ? 'goal_judgement' : 'draft',
+          revision: review?.round ?? 0,
         },
         false,
         resolution.snapshot,
@@ -869,6 +846,22 @@ export class ModelRegistry implements ModelResolver {
           uncertain,
         );
       }
+      if (review) {
+        const calls = answer.content.filter((part) => part.type === 'toolCall');
+        const submission = calls[0];
+        const valid =
+          answer.stopReason === 'toolUse' &&
+          calls.length === 1 &&
+          submission?.name === 'submit_review' &&
+          !submission.argumentsError;
+        return {
+          ok: true,
+          text: '',
+          stopReason: answer.stopReason,
+          modelName: model.name,
+          ...(valid ? { reviewSubmission: submission.arguments } : {}),
+        };
+      }
       text = answer.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
       stopReason = answer.stopReason;
     } catch {
@@ -882,150 +875,7 @@ export class ModelRegistry implements ModelResolver {
     return { ok: true, text, stopReason, modelName: model.name };
   }
 
-  /**
-   * minimum chooser reasoning, model/context output allowance, and bounded JSON text.
-   * The shared runtime records physical attempts; the caller records only the parsed choice.
-   */
-  async routeAuto(
-    brief: string,
-    choice: AutoModelChoice,
-    signal?: AbortSignal,
-    pinned?: ModelProfileSnapshot,
-    operation?: { requestId: string; sessionId?: string },
-  ): Promise<RouteAnswer> {
-    const resolution = pinned
-      ? { ok: true as const, snapshot: pinned }
-      : this.resolve(choice.modelProfile, 'live');
-    const requestId = operation?.requestId ?? randomUUID();
-    if (!resolution.ok || !resolution.snapshot.provider || !resolution.snapshot.modelId)
-      return { ok: false, reason: 'model_error' };
-    let selected: Model<Api> | undefined;
-    try {
-      selected = this.snapshotModel(resolution.snapshot);
-    } catch {
-      return { ok: false, reason: 'model_error' };
-    }
-    const model =
-      selected && resolution.snapshot.contextPolicy
-        ? { ...selected, contextWindow: resolution.snapshot.contextPolicy.contextWindow }
-        : selected;
-    if (!model) return { ok: false, reason: 'model_error' };
-    const lowest = reasoningCapabilities(model).levels[0];
-    const requested = lowest
-      ? ({ mode: 'fixed', level: lowest } as const)
-      : ({ mode: 'provider_default' } as const);
-    const stop = new AbortController();
-    const requestSignal = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
-    let timedOut = false;
-    let limited = false;
-    let latest: AssistantMessage | undefined;
-    const usage = () => {
-      if (this.requests) return this.requests.chooserUsage(requestId);
-      const u = latest?.usage;
-      return u &&
-        (u.input + u.output + u.cacheRead + u.cacheWrite > 0 ||
-          u.totalTokens > 0 ||
-          ('corralReported' in u && u.corralReported === true))
-        ? { inputTokens: u.input + u.cacheRead + u.cacheWrite, outputTokens: u.output }
-        : null;
-    };
-    const failed = (): RouteAnswer => ({
-      ok: false,
-      reason: limited ? 'output_limit' : timedOut ? 'timeout' : 'model_error',
-      usage: usage(),
-    });
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const startResponseTimeout = () => {
-      const current = setTimeout(() => {
-        timedOut = true;
-        stop.abort();
-      }, AUTO_ROUTE_TIMEOUT_MS);
-      timer = current;
-      return () => clearTimeout(current);
-    };
-    let off = () => {};
-    try {
-      if (requestSignal.aborted) return failed();
-      const request = reasoningRequest(
-        model,
-        {
-          maxTokens: model.maxTokens,
-          cacheRetention: resolution.snapshot.cachePolicy?.retention,
-          signal: requestSignal,
-        },
-        fixedReasoning(requested, 'auto_route'),
-      );
-      const aborted = new Promise<RouteAnswer>((resolve) => {
-        const abort = () => resolve(failed());
-        requestSignal.addEventListener('abort', abort, { once: true });
-        off = () => requestSignal.removeEventListener('abort', abort);
-      });
-      const stream = this.managedStream(
-        request.model,
-        {
-          systemPrompt: AUTO_ROUTER_PROMPT,
-          messages: [{ role: 'user', content: brief, timestamp: Date.now() }],
-        },
-        request.options,
-        {
-          requestId,
-          owner: {
-            kind: 'chooser',
-            id: requestId,
-            ...(operation?.sessionId ? { sessionId: operation.sessionId } : {}),
-          },
-          purpose: 'chooser',
-          revision: 0,
-        },
-        false,
-        resolution.snapshot,
-        undefined,
-        startResponseTimeout,
-      );
-      const consume = async (): Promise<RouteAnswer> => {
-        let bytes = 0;
-        for await (const event of stream) {
-          latest =
-            event.type === 'done'
-              ? event.message
-              : event.type === 'error'
-                ? event.error
-                : event.partial;
-          if (requestSignal.aborted) return failed();
-          if (event.type === 'text_delta') bytes += Buffer.byteLength(event.delta);
-          if (bytes > AUTO_ROUTE_MAX_RESPONSE_BYTES) {
-            limited = true;
-            stop.abort();
-            return failed();
-          }
-        }
-        if (requestSignal.aborted) return failed();
-        latest = await stream.result();
-        const responseBytes = latest.content.reduce(
-          (total, part) => total + Buffer.byteLength(part.type === 'text' ? part.text : ''),
-          0,
-        );
-        if (responseBytes > AUTO_ROUTE_MAX_RESPONSE_BYTES) {
-          limited = true;
-          stop.abort();
-          return failed();
-        }
-        if (latest.stopReason === 'aborted' || latest.stopReason === 'error') return failed();
-        const text = latest.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
-        return { ok: true, text, usage: usage() };
-      };
-      // Finish promptly even when a dispatched provider ignores cancellation.
-      return await Promise.race([consume(), aborted]);
-    } catch {
-      return failed();
-    } finally {
-      clearTimeout(timer);
-      off();
-      void this.refreshStatus(resolution.snapshot.provider);
-    }
-  }
-
-  /** The profiles in use (what `.corral/config.json` names, or the defaults). */
+  /** The profiles in use (what `.corral-state/config.json` names, or the defaults). */
   profileConfigs(): readonly ProfileConfig[] {
     return this.profiles;
   }

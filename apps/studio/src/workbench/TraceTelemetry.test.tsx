@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { emptyProjection, type RunProjection } from '@corral/core';
-import { linearCorral } from '@corral/testkit';
+import { runSnapshot } from '@corral/testkit';
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { IntlProvider } from 'use-intl';
@@ -8,7 +8,7 @@ import { expect, it } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { TraceContext, TraceUsage } from './TraceTelemetry.tsx';
 
-const definition = linearCorral(['lead', 'writer']);
+const snapshot = runSnapshot();
 function render(content: ReactNode) {
   const host = document.createElement('div');
   host.innerHTML = renderToStaticMarkup(
@@ -37,21 +37,18 @@ const call = (output: number | null) =>
   }) satisfies RunProjection['modelCalls'][string];
 function usage(projection: RunProjection) {
   return render(
-    <TraceUsage
-      projection={projection}
-      definition={definition}
-      trace={null}
-      onOpenUsage={() => {}}
-    />,
+    <TraceUsage projection={projection} snapshot={snapshot} trace={null} onOpenUsage={() => {}} />,
   );
 }
 
-it('names roles but says missing context once instead of drawing repeated empty meters', () => {
+it('names executions but says missing context once instead of drawing repeated empty meters', () => {
   const host = render(
     <TraceContext
-      definition={definition}
-      rows={['lead', 'writer'].map((nodeId) => ({
-        nodeId,
+      projection={emptyProjection('run')}
+      snapshot={snapshot}
+      rows={['lead', 'writer'].map((executionId) => ({
+        executionId,
+        purpose: executionId === 'lead' ? 'main' : 'inspect',
         tokens: null,
         measured: false,
         window: 200000,
@@ -63,13 +60,14 @@ it('names roles but says missing context once instead of drawing repeated empty 
   expect(host.querySelector('[role=progressbar]')).toBeNull();
 });
 
-it('uses measured and estimated context only with the recorded per-role window', () => {
+it('uses measured and estimated context only with the recorded per-execution window', () => {
   const host = render(
     <TraceContext
-      definition={definition}
+      projection={emptyProjection('run')}
+      snapshot={snapshot}
       rows={[
-        { nodeId: 'lead', tokens: 100, measured: false, window: 1000 },
-        { nodeId: 'writer', tokens: 0, measured: true, window: null },
+        { executionId: 'lead', purpose: 'main', tokens: 100, measured: false, window: 1000 },
+        { executionId: 'writer', purpose: 'inspect', tokens: 0, measured: true, window: null },
       ]}
     />,
   );

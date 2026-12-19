@@ -1,5 +1,5 @@
 import type { AgentHost, AgentSettlement, ToolOutcome } from '@corral/contracts';
-import { FakeClock, Gate, linearCorral, SequentialIdFactory } from '@corral/testkit';
+import { FakeClock, Gate, runRequest, SequentialIdFactory } from '@corral/testkit';
 import { utf8ToBytes } from '@noble/hashes/utils.js';
 import { expect, it, vi } from 'vitest';
 import {
@@ -60,17 +60,12 @@ async function setup(
       },
     },
   });
-  const definition = linearCorral(['writer']);
-  const role = definition.roles[0];
+  const definition = runRequest();
+  const role = definition.main;
   if (!role) throw new Error('missing role');
   role.allowedWorkTools = ['read_file'];
   role.allowedCollaborationTools = ['read_artifact'];
-  const { runId } = coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'start',
-    definition,
-    mode: 'mock',
-  });
+  const { runId } = coordinator.startRun({ ...definition, commandId: 'start' });
   if (!runId) throw new Error('run did not start');
   await entered.wait();
   return {
@@ -173,14 +168,9 @@ it('checks each batch item, preserves partial failures and records only successf
       },
     },
   });
-  const definition = linearCorral(['writer']);
-  definition.roles[0]!.allowedWorkTools = ['read_file', 'read_batch'];
-  const { runId } = coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'batch',
-    mode: 'mock',
-    definition,
-  });
+  const definition = runRequest();
+  definition.main.allowedWorkTools = ['read_file', 'read_batch'];
+  const { runId } = coordinator.startRun({ ...definition, commandId: 'batch' });
   if (!runId) throw new Error('batch role refused');
   await started.wait();
   try {
@@ -257,14 +247,9 @@ it('cancels an active batch page before it can deliver or start another item', a
       },
     },
   });
-  const definition = linearCorral(['writer']);
-  definition.roles[0]!.allowedWorkTools = ['read_file', 'read_batch'];
-  const { runId } = coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'batch_cancel',
-    mode: 'mock',
-    definition,
-  });
+  const definition = runRequest();
+  definition.main.allowedWorkTools = ['read_file', 'read_batch'];
+  const { runId } = coordinator.startRun({ ...definition, commandId: 'batch_cancel' });
   if (!runId) throw Error('batch run refused');
   await started.wait();
   await coordinator.submit({
@@ -355,14 +340,9 @@ it('file recovery reserves the idle Coordinator and cannot race an active or unc
     return 'restored';
   });
   await entered.wait();
-  expect(
-    c.startRun({
-      schemaVersion: '0.1',
-      commandId: 'start_during_restore',
-      definition: linearCorral(['writer']),
-      mode: 'mock',
-    }).receipt.error?.code,
-  ).toBe('RUN_ALREADY_ACTIVE');
+  expect(c.startRun(runRequest({ commandId: 'start_during_restore' })).receipt.error?.code).toBe(
+    'RUN_ALREADY_ACTIVE',
+  );
   await expect(c.withFileRestore(async () => 'duplicate')).rejects.toThrow();
   finish.open();
   expect(await restore).toBe('restored');
@@ -397,16 +377,11 @@ it('a core tool executes the authorized arguments once, even if its caller chang
       },
     },
   });
-  const definition = linearCorral(['reader']);
-  const role = definition.roles[0];
+  const definition = runRequest();
+  const role = definition.main;
   if (!role) throw new Error('reader role missing');
   role.allowedWorkTools = ['read_file'];
-  const { runId } = coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'start',
-    definition,
-    mode: 'mock',
-  });
+  const { runId } = coordinator.startRun({ ...definition, commandId: 'start' });
   if (!runId) throw new Error('run refused');
   await started.wait();
   try {
@@ -451,14 +426,7 @@ it('unconfirmed tool process termination settles unknown and prevents another Ru
       (e) => e.type === 'effect.settled' && e.payload.effectId === started.payload.effectId,
     )?.payload,
   ).toMatchObject({ outcome: 'unknown' });
-  expect(
-    s.coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId: 'another',
-      definition: linearCorral(['writer']),
-      mode: 'mock',
-    }).runId,
-  ).toBeNull();
+  expect(s.coordinator.startRun(runRequest({ commandId: 'another' })).runId).toBeNull();
 });
 
 it('normal and exceptional worker endings cancel and drain an owned tool before settling the execution', async () => {
@@ -561,18 +529,13 @@ it('omits contextSource when the effective harness restricts read_artifact', asy
       },
     },
   });
-  const definition = linearCorral(['reader']);
-  const role = definition.roles[0]!;
+  const definition = runRequest();
+  const role = definition.main;
   role.allowedWorkTools = ['read_file', 'write_file'];
   role.allowedCollaborationTools = ['read_artifact'];
   role.editingMode = 'hashline';
   role.harness = { profileId: 'restricted', revision: 1 };
-  const startedRun = coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'start_restricted',
-    definition,
-    mode: 'mock',
-  });
+  const startedRun = coordinator.startRun({ ...definition, commandId: 'start_restricted' });
   const { runId } = startedRun;
   if (!runId) throw new Error(startedRun.receipt.error?.message ?? 'run refused');
   await started.wait();
@@ -651,14 +614,9 @@ it('admits only scoped structural reads and records a single graph authorization
       },
     },
   });
-  const definition = linearCorral(['writer']);
-  definition.roles[0]!.allowedWorkTools = ['read_file', 'code_graph'];
-  const { runId } = coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'graph',
-    mode: 'mock',
-    definition,
-  });
+  const definition = runRequest();
+  definition.main.allowedWorkTools = ['read_file', 'code_graph'];
+  const { runId } = coordinator.startRun({ ...definition, commandId: 'graph' });
   if (!runId) throw new Error('structural tools rejected');
   await entered.wait();
   try {
@@ -727,13 +685,11 @@ it('authorizes recall once and withholds its query and excerpts from durable too
       },
     },
   });
-  const definition = linearCorral(['writer']);
-  definition.roles[0]!.allowedWorkTools = ['recall'];
+  const definition = runRequest();
+  definition.main.allowedWorkTools = ['recall'];
   const { runId } = coordinator.startRun({
-    schemaVersion: '0.1',
+    ...definition,
     commandId: 'recall',
-    mode: 'mock',
-    definition,
     sessionId: 'current',
   });
   expect(runId).toBeTruthy();

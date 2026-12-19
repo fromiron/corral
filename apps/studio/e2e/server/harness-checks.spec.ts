@@ -3,9 +3,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
-import { linearCorral } from '@corral/testkit';
 import { lastRunSucceeded } from '../workbench.ts';
-import { expect, test } from './harness.ts';
+import { expect, loadTools, test } from './harness.ts';
 
 test.use({ live: true, codexLogin: true });
 test('selects a registered check, runs its SDK call under the content review and reads the owned verification report', async ({
@@ -68,10 +67,16 @@ test('selects a registered check, runs its SDK call under the content review and
     await expect(page.getByRole('status')).toContainText('Saved revision 1');
     await page.getByRole('button', { name: 'Preview effective settings', exact: true }).click();
     await expect(page.getByTestId('harness-preview')).toContainText('types');
-    corral.fake?.answerWith('All checks passed.', { checkId: 'types' });
-    const definition = linearCorral(['writer']);
-    definition.roles[0]!.modelProfile = 'model-b';
-    const ids = await page.evaluate(async (definition) => {
+    const runCheck = () =>
+      fauxAssistantMessage([fauxToolCall('run_check', { commandId: 'types' })], {
+        stopReason: 'toolUse',
+      });
+    corral.fake!.setResponses([
+      loadTools('run_check'),
+      runCheck(),
+      fauxAssistantMessage('All checks passed.'),
+    ]);
+    const ids = await page.evaluate(async () => {
       const { csrfToken } = await (await fetch('/api/v1/session')).json();
       const call = async (path: string, body: unknown) => {
         const r = await fetch(`/api/v1${path}`, {
@@ -84,28 +89,25 @@ test('selects a registered check, runs its SDK call under the content review and
       };
       const profiles = await (await fetch('/api/v1/harness/profiles')).json();
       const profile = profiles.find((p: { name: string }) => p.name === 'Checked writer');
-      definition.roles[0]!.harness = { profileId: profile.profileId, revision: profile.revision };
       const session = await call('/sessions', { projectId: 'default', title: 'Checked work' });
       const sessionId = session.session.sessionId;
       const { worktree } = await call(`/sessions/${sessionId}/worktree`, {});
-      const saved = await call('/corrals', {
-        definition,
-      });
       const started = await call('/runs', {
         schemaVersion: '0.1',
         commandId: 'start-checked-writer',
-        corralId: saved.record.corralId,
-        definitionRevision: 1,
+        choice: { modelProfile: 'model-b' },
+        brief: 'Run the Types check.',
+        harness: { profileId: profile.profileId, revision: profile.revision },
         sessionId,
         mode: 'live',
       });
       return {
         sessionId,
         runId: started.runId,
-        corralId: saved.record.corralId,
+        harness: { profileId: profile.profileId, revision: profile.revision },
         bindingId: worktree.bindingId,
       };
-    }, definition);
+    });
     await page.goto(`${corral.server.url}/runs/${ids.runId}?view=run`);
     // The content review covers the check's registered launch, so the agent's call asks nothing.
     // Beside the conversation the record does not say the run's state; the conversation does.
@@ -131,36 +133,16 @@ test('selects a registered check, runs its SDK call under the content review and
     await expect(page.getByText(/^SHA-256 [0-9a-f]{64}$/)).toBeVisible({ timeout: 10_000 });
     await test.step('inspect the next run after the check changes without a late diff moving the pressed row', async () => {
       const copy = join(corral.workspace + '-worktrees', ids.bindingId, ids.sessionId);
-      const tool = (name: string, args: Record<string, string>) =>
-        fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: 'toolUse' });
       corral.fake!.setResponses([
-        tool('run_check', { commandId: 'types' }),
+        loadTools('run_check'),
+        runCheck(),
         () => {
           writeFileSync(join(copy, 'check.mjs'), "console.log('New check');\n");
           writeFileSync(join(copy, 'receipt.txt'), 'Separate receipt\n');
-          return tool('write_artifact', { text: 'Updated the check after it ran.' });
+          return fauxAssistantMessage('Updated the check after it ran.');
         },
-        (context) => {
-          const result = context.messages.findLast(
-            (m) => m.role === 'toolResult' && m.toolName === 'write_artifact',
-          );
-          const text =
-            result?.role === 'toolResult'
-              ? result.content.find((part) => part.type === 'text')?.text
-              : null;
-          if (!text) throw Error('Missing artifact');
-          return fauxAssistantMessage(
-            [
-              fauxToolCall('submit_result', {
-                artifactVersionIds: [JSON.parse(text).artifactVersionId],
-              }),
-            ],
-            { stopReason: 'toolUse' },
-          );
-        },
-        fauxAssistantMessage('Done.'),
       ]);
-      const next = await page.evaluate(async ({ sessionId, corralId }) => {
+      const next = await page.evaluate(async ({ sessionId, harness }) => {
         const { csrfToken } = await (await fetch('/api/v1/session')).json();
         const result = await fetch('/api/v1/runs', {
           method: 'POST',
@@ -168,8 +150,9 @@ test('selects a registered check, runs its SDK call under the content review and
           body: JSON.stringify({
             schemaVersion: '0.1',
             commandId: 'check-before-edit',
-            corralId,
-            definitionRevision: 1,
+            choice: { modelProfile: 'model-b' },
+            brief: 'Run the check again.',
+            harness,
             sessionId,
             mode: 'live',
           }),

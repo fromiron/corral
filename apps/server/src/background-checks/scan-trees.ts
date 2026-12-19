@@ -27,7 +27,9 @@ export function structuralPath(path: string) {
     !isSecretName(path) &&
     !path.startsWith('skills/') &&
     !path.includes(':') &&
-    !path.split('/').some((part) => /^(?:\.env.*|\.git|\.corral|node_modules)$/i.test(part))
+    !path
+      .split('/')
+      .some((part) => /^(?:\.env.*|\.git|\.corral(?:-state)?|node_modules)$/i.test(part))
   );
 }
 

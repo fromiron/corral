@@ -17,7 +17,6 @@ import {
   registerEndpoints,
   systemClock,
 } from '@corral/server';
-import { linearCorral } from '@corral/testkit';
 import { expect, it } from 'vitest';
 import { candidateHash, ROOT } from '../../tools/release/candidate.ts';
 
@@ -26,7 +25,7 @@ it.skipIf(process.env.CORRAL_HIVE_LIVE !== '1')(
   'Hive DeepSeek high: actual worker, reported usage and configured model identity',
   async () => {
     const config = parseWorkspaceConfig(
-      JSON.parse(readFileSync(join(ROOT, '.corral/config.json'), 'utf8')),
+      JSON.parse(readFileSync(join(ROOT, '.corral-state/config.json'), 'utf8')),
     );
     if (!config.ok) throw new Error('invalid workspace config');
     const profile = config.config.modelProfiles?.find((p) => p.id === 'deepseek-hive');
@@ -57,18 +56,12 @@ it.skipIf(process.env.CORRAL_HIVE_LIVE !== '1')(
     });
     const transport = new InProcessTransport(coordinator);
     const marker = `HIVE_CHECK_${randomUUID().replaceAll('-', '')}`;
-    const definition = linearCorral(['writer'], 'hive-connection-check');
-    definition.input = {
-      brief: `State the configured provider ID and configured model ID supplied by the host, and include ${marker}. Do not guess the provider's internal implementation. Save the short answer with write_artifact, then submit_result.`,
-      criteria: ['Report the configured model and the supplied marker.'],
-    };
-    definition.roles[0]!.modelProfile = profile.id;
-    definition.roles[0]!.reasoning = { mode: 'fixed', level: 'high' };
     const candidate = candidateHash();
-    const started = coordinator.startRun({
+    const started = await transport.startRun({
       schemaVersion: '0.1',
       commandId: `hive_${randomUUID()}`,
-      definition,
+      brief: `State the configured provider ID and configured model ID supplied by the host, and include ${marker}. Do not guess the provider's internal implementation. Give a short answer.`,
+      choice: { modelProfile: profile.id, reasoning: { mode: 'fixed', level: 'high' } },
       mode: 'live',
     });
     if (!started.runId) throw new Error('Hive check could not start');

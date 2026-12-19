@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { HttpSseTransport, RestCorralRepository } from '@corral/client';
 import type { RunEvent } from '@corral/contracts';
 import { waitForProjection } from '@corral/core';
-import { linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import { ScriptedAgentAdapter } from '@corral/testkit';
 import { startCompatibleEndpoint } from '@corral/testkit/endpoint';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type CorralServer, startCorralServer } from '../src/index.ts';
@@ -41,9 +41,9 @@ async function start(
   extra: Record<string, unknown> = {},
   workspace = temp('workspace'),
 ) {
-  await mkdir(join(workspace, '.corral'), { recursive: true });
+  await mkdir(join(workspace, '.corral-state'), { recursive: true });
   writeFileSync(
-    join(workspace, '.corral', 'config.json'),
+    join(workspace, '.corral-state', 'config.json'),
     JSON.stringify({
       schemaVersion: '0.1',
       modelProfiles: profiles,
@@ -102,17 +102,15 @@ async function signIn(json: Awaited<ReturnType<typeof start>>['json']) {
 
 async function liveRun(context: Awaited<ReturnType<typeof start>>) {
   const repo = new RestCorralRepository({ baseUrl: context.server.url, fetch: context.call });
-  const saved = await repo.save({
-    definition: linearCorral(['writer']),
-    expectedDefinitionRevision: null,
-  });
+  const saved = await repo.createSession({ projectId: 'default', title: 'Model test' });
   if (!saved.ok) throw new Error(saved.message);
   const transport = new HttpSseTransport({ baseUrl: context.server.url, fetch: context.call });
   const result = await transport.startRun({
     schemaVersion: '0.1',
     commandId: `cmd_${Math.random().toString(36).slice(2)}`,
-    corralId: saved.record.corralId,
-    definitionRevision: 1,
+    sessionId: saved.session.sessionId,
+    choice: { modelProfile: 'model-a' },
+    brief: 'Test this connection.',
     mode: 'live',
   });
   return { transport, ...result };
@@ -284,19 +282,15 @@ describe('model sign-in and profiles', () => {
       profiles.filter((p) => p.source === 'connection').map((p) => p.subscriptionSupported),
     ).toEqual([true]);
     const repo = new RestCorralRepository({ baseUrl: context.server.url, fetch: context.call });
-    const definition = linearCorral(['writer']);
-    for (const role of definition.roles) role.modelProfile = 'model-b';
-    const saved = await repo.save({
-      definition,
-      expectedDefinitionRevision: null,
-    });
+    const saved = await repo.createSession({ projectId: 'default', title: 'Model test' });
     if (!saved.ok) throw new Error(saved.message);
     const transport = new HttpSseTransport({ baseUrl: context.server.url, fetch: context.call });
     const { runId, receipt } = await transport.startRun({
       schemaVersion: '0.1',
       commandId: 'cmd_api_only',
-      corralId: saved.record.corralId,
-      definitionRevision: 1,
+      sessionId: saved.session.sessionId,
+      choice: { modelProfile: 'model-b' },
+      brief: 'Test this connection.',
       mode: 'live',
     });
     expect(runId).toBeNull();
@@ -340,12 +334,7 @@ describe('API keys and OpenAI-compatible endpoints', () => {
   const LOCAL_PROFILES = [{ id: 'model-a', provider: 'local', model: 'llama3.2' }];
 
   function scriptEndpoint(endpoint: Awaited<ReturnType<typeof startCompatibleEndpoint>>) {
-    endpoint.setReply((body) => {
-      const written = [...JSON.stringify(body).matchAll(/artv_[a-f0-9]{32}/g)].at(-1)?.[0];
-      if (!written)
-        return { toolCall: { name: 'write_artifact', args: { text: 'Local answer.' } } };
-      return { toolCall: { name: 'submit_result', args: { artifactVersionIds: [written] } } };
-    });
+    endpoint.setReply(() => 'Local answer.');
   }
 
   it('an API key entered in Settings is used for live runs and never shown', async () => {
@@ -612,112 +601,9 @@ describe('API keys and OpenAI-compatible endpoints', () => {
     expect((await request('stale', 'fixture-replacement-key')).status).toBe(409);
     expect(readFileSync(join(fake.configDir, 'credentials.json'), 'utf8')).toBe(credentials);
     expect(context.responses.join('\n')).not.toContain('fixture-endpoint-key');
-    expect(readFileSync(join(context.workspace, '.corral', 'config.json'), 'utf8')).not.toContain(
-      'fixture-endpoint-key',
-    );
-  });
-});
-
-describe('team proposals from a goal', () => {
-  const catalog = {
-    agents: [
-      {
-        id: 'a1',
-        name: 'Analyst',
-        changesFiles: false,
-        runsCommands: false,
-        output: 'draft',
-        skills: [],
-      },
-    ],
-    skills: [],
-  };
-  const PROPOSAL = {
-    kind: 'plan',
-    plan: {
-      name: 'Help desk vendors',
-      brief: 'Compare three help desk vendors.',
-      criteria: ['Name the source behind each main claim.'],
-      seats: [{ id: 'compare', agent: 'a1', name: 'Analyst', duty: 'Compare the vendors.' }],
-      flow: [{ seat: 'compare' }],
-    },
-    reason: 'One analyst can compare them.',
-  };
-  let operations = 0;
-  const propose = (json: Awaited<ReturnType<typeof start>>['json'], goal: string) =>
-    json('/team-assistant', {
-      method: 'POST',
-      body: JSON.stringify({
-        operationId: `goal_${++operations}`,
-        mode: 'create',
-        messages: [{ role: 'user', content: goal }],
-        catalog,
-      }),
-    });
-
-  it('asks the first profile’s model once, with an output cap, and returns the checked proposal', async () => {
-    const fake = makeFake();
-    const context = await start(fake);
-    await signIn(context.json);
-    fake.replyText(`Here is the team:\n\`\`\`json\n${JSON.stringify(PROPOSAL)}\n\`\`\``);
-    const answer = await propose(context.json, 'Compare three help desk vendors.');
-    expect(answer.status).toBe(200);
-    expect(answer.body).toEqual({ reply: PROPOSAL, model: 'Test A' });
-    expect(fake.seen.hostRequests).toHaveLength(1);
-    expect(fake.seen.hostRequests[0]?.maxTokens).toBe(500);
-    expect(fake.seen.hostRequests[0]?.text).toContain('Compare three help desk vendors.');
-    expect(context.responses.join('\n')).not.toContain('secret');
-  });
-
-  it('an answer that does not fit is refused without its text; no sign-in, no live models and long goals are refused', async () => {
-    const fake = makeFake();
-    const context = await start(fake);
-    expect((await propose(context.json, 'Compare vendors.')).status).toBe(403);
-    await signIn(context.json);
-    for (const reply of [
-      'I cannot help with that, but here is a poem: roses-are-red',
-      JSON.stringify({ ...PROPOSAL, plan: { ...PROPOSAL.plan, flow: [] } }),
-      JSON.stringify({ ...PROPOSAL, plan: { ...PROPOSAL.plan, tools: ['shell'] } }),
-    ]) {
-      fake.replyText(reply);
-      const answer = await propose(context.json, 'Compare vendors.');
-      expect(answer.status).toBe(502);
-      expect(answer.body.error.code).toBe('MODEL_UNAVAILABLE');
-      expect(JSON.stringify(answer.body)).not.toContain('roses-are-red');
-      expect(JSON.stringify(answer.body)).not.toContain('shell');
-    }
-    expect((await propose(context.json, '')).status).toBe(400);
-    expect((await propose(context.json, 'x'.repeat(2001))).status).toBe(400);
-
-    const workspace = temp('workspace');
-    const server = await startCorralServer({
-      workspace,
-      port: 0,
-      bootstrapToken: TOKEN,
-      agents: new ScriptedAgentAdapter({ turns: 1 }),
-    });
-    servers.push(server);
-    const session = await fetch(`${server.url}/api/v1/session`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', origin: server.url },
-      body: JSON.stringify({ token: TOKEN }),
-    });
-    const noLive = await fetch(`${server.url}/api/v1/team-assistant`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        origin: server.url,
-        cookie: (session.headers.get('set-cookie') ?? '').split(';')[0] ?? '',
-        'x-corral-csrf': session.headers.get('x-corral-csrf') ?? '',
-      },
-      body: JSON.stringify({
-        operationId: 'no_live',
-        mode: 'create',
-        messages: [{ role: 'user', content: 'Compare vendors.' }],
-        catalog,
-      }),
-    });
-    expect(noLive.status).toBe(501);
+    expect(
+      readFileSync(join(context.workspace, '.corral-state', 'config.json'), 'utf8'),
+    ).not.toContain('fixture-endpoint-key');
   });
 });
 
@@ -725,7 +611,7 @@ describe('editing profiles and endpoints from the Models page', () => {
   it('validates resolved profile policies before writing and returns the same saved effective values', async () => {
     const context = await start(makeFake());
     const current = (await context.json('/model-config')).body;
-    const path = join(context.workspace, '.corral', 'config.json');
+    const path = join(context.workspace, '.corral-state', 'config.json');
     const before = readFileSync(path, 'utf8');
     const update = (profile: Record<string, unknown>, revision = current.revision) =>
       context.json('/model-config', {
@@ -818,7 +704,7 @@ describe('editing profiles and endpoints from the Models page', () => {
     expect((await context.json('/model-config')).body.revision).toBe(current.revision);
   });
   const configOf = (workspace: string) =>
-    JSON.parse(readFileSync(join(workspace, '.corral', 'config.json'), 'utf-8'));
+    JSON.parse(readFileSync(join(workspace, '.corral-state', 'config.json'), 'utf-8'));
 
   it('lists the catalog without credentials, and saving changes only the two model keys', async () => {
     const fake = makeFake();
@@ -895,7 +781,7 @@ describe('editing profiles and endpoints from the Models page', () => {
   it('refuses an unknown provider, a built-in name, plain http elsewhere, a key and a stale revision; the file stays', async () => {
     const context = await start(makeFake());
     const { revision } = (await context.json('/model-config')).body;
-    const before = readFileSync(join(context.workspace, '.corral', 'config.json'), 'utf-8');
+    const before = readFileSync(join(context.workspace, '.corral-state', 'config.json'), 'utf-8');
     const endpoint = (patch: Record<string, unknown>) => ({
       id: 'local',
       name: 'Local',
@@ -929,13 +815,15 @@ describe('editing profiles and endpoints from the Models page', () => {
       body: JSON.stringify({ revision: 'old', modelProfiles: FAKE_PROFILES, modelProviders: [] }),
     });
     expect(stale.status).toBe(409);
-    expect(readFileSync(join(context.workspace, '.corral', 'config.json'), 'utf-8')).toBe(before);
+    expect(readFileSync(join(context.workspace, '.corral-state', 'config.json'), 'utf-8')).toBe(
+      before,
+    );
   });
 
   it('reads externally changed model fields and revision from the same file snapshot', async () => {
     const context = await start(makeFake());
     const before = (await context.json('/model-config')).body;
-    const path = join(context.workspace, '.corral', 'config.json');
+    const path = join(context.workspace, '.corral-state', 'config.json');
     const current = JSON.parse(readFileSync(path, 'utf8'));
     current.modelProfiles[0].model = 'gpt-test-b';
     writeFileSync(path, JSON.stringify(current));
@@ -955,8 +843,8 @@ describe('editing profiles and endpoints from the Models page', () => {
   });
 });
 
-describe('auto sessions', () => {
-  async function autoSession(context: Awaited<ReturnType<typeof start>>) {
+describe('single-model sessions', () => {
+  async function newSession(context: Awaited<ReturnType<typeof start>>) {
     const created = await context.json('/sessions', {
       method: 'POST',
       body: JSON.stringify({ projectId: 'default', title: 'Quick question' }),
@@ -964,100 +852,63 @@ describe('auto sessions', () => {
     expect(created.status).toBe(201);
     return created.body.session.sessionId as string;
   }
-  const autoStart = (context: Awaited<ReturnType<typeof start>>, body: Record<string, unknown>) =>
-    context.json('/runs/auto', {
+  const requestRun = (context: Awaited<ReturnType<typeof start>>, body: Record<string, unknown>) =>
+    context.json('/runs', {
       method: 'POST',
       body: JSON.stringify({ schemaVersion: '0.1', mode: 'live', ...body }),
     });
 
-  it('asks the chosen model once with a cap, starts the chosen template, and a resend asks nothing', async () => {
+  it('finds and fixes a bug and answers a follow-up on one profile with no routing or delegation', async () => {
     const fake = makeFake();
-    const context = await start(fake);
+    const context = await start(fake, [FAKE_PROFILES[0]!]);
     await signIn(context.json);
-    const sessionId = await autoSession(context);
-    fake.answerWith('Live answer.', {
-      hostReply: '{"template":"single","reason":"A short question."}',
-    });
-    const body = {
-      commandId: 'cmd_auto_live',
-      sessionId,
-      brief: 'What does the auto router change?',
-      choice: { modelProfile: 'model-b' },
-    };
-    const started = await autoStart(context, body);
-    expect(started.status).toBe(201);
-    expect(started.body.autoRoute).toMatchObject({
-      template: 'single',
-      source: 'model',
-      reason: 'A short question.',
-      modelProfile: 'model-b',
-    });
-    expect(fake.seen.hostRequests).toHaveLength(1);
-    expect(fake.seen.hostRequests[0]?.maxTokens).toBe(16384);
-    expect(fake.seen.hostRequests[0]?.text).toContain('What does the auto router change?');
+    const sessionId = await newSession(context);
     const transport = new HttpSseTransport({ baseUrl: context.server.url, fetch: context.call });
-    const done = await waitForProjection(
-      transport,
-      started.body.runId,
-      (p) => p.status === 'succeeded' || p.status === 'failed',
+    let throughRunId: string | undefined;
+    for (const [index, brief] of [
+      'Find a bug.',
+      'Fix the next bug.',
+      'What did you change?',
+    ].entries()) {
+      fake.respond();
+      const body = {
+        sessionId,
+        commandId: 'cmd_chat_' + index,
+        brief,
+        choice: { modelProfile: 'model-a' },
+        ...(throughRunId ? { conversation: { throughRunId } } : {}),
+      };
+      const started = await requestRun(context, body);
+      expect(started.status).toBe(201);
+      const runId = started.body.runId;
+      const done = await waitForProjection(
+        transport,
+        runId,
+        (p) => p.status === 'succeeded' || p.status === 'failed',
+      );
+      expect(done.status).toBe('succeeded');
+      expect(Object.keys(done.executions)).toHaveLength(1);
+      expect(Object.keys(done.modelCalls)).toHaveLength(1);
+      const saved = context.server.coordinator.getRunSnapshot(runId);
+      expect(saved?.input.brief).toBe(brief);
+      expect(saved?.main.modelProfile).toBe('model-a');
+      const again = await requestRun(context, body);
+      expect(again.status).toBe(200);
+      expect(again.body).toEqual(started.body);
+      throughRunId = runId;
+    }
+    expect((await transport.listRuns()).filter((run) => run.sessionId === sessionId)).toHaveLength(
+      3,
     );
-    expect(done.status).toBe('succeeded');
-    const runs = await transport.listRuns();
-    expect(runs.find((r) => r.runId === started.body.runId)?.sessionId).toBe(sessionId);
-    // The session records which template the request ran with.
-    const entry = await context.json(`/sessions/${sessionId}/entries`, {
-      method: 'POST',
-      body: JSON.stringify({
-        intent: 'next',
-        text: 'What does the auto router change?',
-        state: 'started',
-        runId: started.body.runId,
-        commandId: 'cmd_auto_live',
-        auto: { template: 'single', source: 'model' },
-      }),
-    });
-    expect(entry.status).toBeLessThan(300);
-    expect(entry.body.session.entries[0].auto).toEqual({ template: 'single', source: 'model' });
-
-    const again = await autoStart(context, body);
-    expect(again.status).toBe(200);
-    expect(again.body.runId).toBe(started.body.runId);
-    expect(again.body.autoRoute).toEqual(started.body.autoRoute);
-    expect(fake.seen.hostRequests).toHaveLength(1);
+    expect(fake.seen.hostRequests).toHaveLength(0);
   });
 
-  it('treats a legacy per-request effort as provider default and reuses the same start receipt', async () => {
-    const fake = makeFake({ reasoningApi: true });
-    const context = await start(fake);
-    await signIn(context.json);
-    const sessionId = await autoSession(context);
-    fake.answerWith('Live answer.', { hostReply: '{"template":"single","reason":"Short."}' });
-    const request = {
-      commandId: 'cmd_auto_route',
-      sessionId,
-      brief: 'Explain the change.',
-      choice: { modelProfile: 'model-a', reasoning: { mode: 'route' } },
-    };
-    const started = await autoStart(context, request);
-    expect(started.status).toBe(201);
-    expect(started.body.autoRoute.reasoning).toEqual({ mode: 'provider_default' });
-    expect(started.body.autoRoute).not.toHaveProperty('reasoningChoice');
-    const roles = context.server.coordinator.getRunSnapshot(started.body.runId)?.definition.roles;
-    expect(roles?.map((r) => r.reasoning)).toEqual([{ mode: 'provider_default' }]);
-    const replay = await autoStart(context, {
-      ...request,
-      choice: { modelProfile: 'model-a', reasoning: { mode: 'provider_default' } },
-    });
-    expect(replay.body.runId).toBe(started.body.runId);
-    expect(fake.seen.hostRequests).toHaveLength(1);
-  });
-
-  it('an unusable answer falls back to single; no sign-in or a missing session asks no model', async () => {
+  it('requires a signed-in profile and an existing session before calling a model', async () => {
     const fake = makeFake();
     const context = await start(fake);
-    const sessionId = await autoSession(context);
-    const signedOut = await autoStart(context, {
-      commandId: 'cmd_auto_out',
+    const sessionId = await newSession(context);
+    const signedOut = await requestRun(context, {
+      commandId: 'cmd_session_out',
       sessionId,
       brief: 'Hello',
       choice: { modelProfile: 'model-a' },
@@ -1066,8 +917,8 @@ describe('auto sessions', () => {
     expect(fake.seen.hostRequests).toHaveLength(0);
 
     await signIn(context.json);
-    const missing = await autoStart(context, {
-      commandId: 'cmd_auto_missing',
+    const missing = await requestRun(context, {
+      commandId: 'cmd_session_missing',
       sessionId: 'session_missing',
       brief: 'Hello',
       choice: { modelProfile: 'model-a' },
@@ -1075,38 +926,14 @@ describe('auto sessions', () => {
     expect(missing.status).toBe(404);
     expect(fake.seen.hostRequests).toHaveLength(0);
 
-    fake.answerWith('Live answer.', { hostReply: 'A poem team: roses-are-red' });
-    const fallback = await autoStart(context, {
-      commandId: 'cmd_auto_bad',
-      sessionId,
-      brief: 'Hello',
-      choice: { modelProfile: 'model-a' },
-    });
-    expect(fallback.body.autoRoute).toMatchObject({
-      template: 'single',
-      source: 'fallback',
-      fallback: 'invalid_answer',
-    });
-    expect(context.responses.join('\n')).not.toContain('roses-are-red');
-    expect(context.responses.join('\n')).not.toContain('secret');
-
-    // Simulated runs on this server choose by the local rule and call no model.
-    const transport = new HttpSseTransport({ baseUrl: context.server.url, fetch: context.call });
-    await waitForProjection(transport, fallback.body.runId, (p) =>
-      ['succeeded', 'failed'].includes(p.status),
-    );
-    const before = fake.seen.hostRequests.length;
-    const simulated = await autoStart(context, {
-      commandId: 'cmd_auto_mock',
+    const simulated = await requestRun(context, {
+      commandId: 'cmd_session_mock',
       sessionId,
       brief: 'Compare three vendors',
       mode: 'mock',
       choice: { modelProfile: 'model-a' },
     });
-    expect(simulated.body.autoRoute).toMatchObject({
-      template: 'research_write_review',
-      source: 'local',
-    });
-    expect(fake.seen.hostRequests).toHaveLength(before);
+    expect(simulated.status).toBe(201);
+    expect(fake.seen.hostRequests).toHaveLength(0);
   });
 });

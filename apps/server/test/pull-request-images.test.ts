@@ -1,7 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -13,7 +12,7 @@ import {
   PullRequestImagesBranch,
   type PullRequestImagesConfig,
 } from '@corral/contracts';
-import { type Db, MIGRATIONS, openDatabase } from '@corral/storage-sqlite';
+import { openDatabase } from '@corral/storage-sqlite';
 import { afterEach, expect, it, vi } from 'vitest';
 import { type GhResult, type GhRunner, ghRunner } from '../src/pull-requests/gh.ts';
 import { PullRequestImages } from '../src/pull-requests/images.ts';
@@ -113,33 +112,20 @@ it('rejects invalid Git branch refs', () => {
   ])
     expect(PullRequestImagesBranch.safeParse(value).success, value).toBe(false);
 });
-it('replays migration 0059 on a 0058 database and cascades config without changing tool records', () => {
+it('cascades config after restart without changing tool records', () => {
   const dir = mkdtempSync(join(tmpdir(), 'pr-images-db'));
   close.push(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, 'db');
-  const Database = createRequire(import.meta.resolve('@corral/storage-sqlite'))(
-    'better-sqlite3',
-  ) as new (
-    path: string,
-  ) => Db;
-  const old = new Database(path);
-  close.push(() => {
-    if (old.open) old.close();
-  });
-  for (const migration of MIGRATIONS.slice(0, 58)) {
-    old.exec(migration.sql);
-    migration.data?.(old);
+  const initial = openDatabase(path);
+  try {
+    initial
+      .prepare("INSERT INTO project_tool_revisions VALUES ('default',1,?)")
+      .run(JSON.stringify({ checks: [] }));
+  } finally {
+    initial.close();
   }
-  old.pragma('user_version=58');
-  old
-    .prepare("INSERT INTO project_tool_revisions VALUES ('default',1,?)")
-    .run(JSON.stringify({ checks: [] }));
-  old.close();
   const reopened = openDatabase(path);
   close.push(() => reopened.close());
-  const replay = MIGRATIONS.find((migration) => migration.name === '0059_pull_request_images');
-  if (!replay) throw new Error('Missing pull request images migration');
-  reopened.exec(replay.sql);
   const images = new PullRequestImages({
     db: reopened,
     gh: github().gh,

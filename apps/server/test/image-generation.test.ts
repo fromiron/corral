@@ -8,17 +8,28 @@ import type {
 } from '@corral/contracts';
 import {
   Coordinator,
-  definitionHash,
   emptyProjection,
   exportRunArchive,
   openRunArchive,
   usageTotals,
 } from '@corral/core';
-import { openDatabase, SqliteModelAttemptStore, SqliteRunStore } from '@corral/storage-sqlite';
-import { FakeClock, Gate, linearCorral, SequentialIdFactory } from '@corral/testkit';
+import {
+  openDatabase,
+  SqliteCorralRepository,
+  SqliteModelAttemptStore,
+  SqliteRunStore,
+} from '@corral/storage-sqlite';
+import {
+  agentConfig,
+  FakeClock,
+  Gate,
+  runRequest,
+  runSnapshot,
+  ScriptedAgentAdapter,
+  SequentialIdFactory,
+} from '@corral/testkit';
 import { PNG } from 'pngjs';
 import { describe, expect, it, vi } from 'vitest';
-import { MEDIA_ARTIFACT_MIGRATION } from '../../../packages/storage-sqlite/src/media-migration.ts';
 import { GeneratedMediaStore } from '../src/images-generation/artifact-store.ts';
 import { ImageGenerationService } from '../src/images-generation/service.ts';
 
@@ -42,23 +53,14 @@ const idle = { aborted: false, onCancel: () => () => {} };
 const png = () => PNG.sync.write(new PNG({ width: 3, height: 2 }));
 function database() {
   const db = openDatabase(':memory:');
-  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='generated_media'").get())
-    db.exec(MEDIA_ARTIFACT_MIGRATION.sql);
-  const definition = linearCorral(['writer']);
   new SqliteRunStore(db).insertRun({
     runId: 'run_one',
     projection: emptyProjection('run_one'),
-    snapshot: {
-      permissionMode: 'legacy',
-      permissionModeSource: 'builtin',
-      definition,
-      definitionHash: definitionHash(definition),
+    snapshot: runSnapshot({
+      requestId: 'request_fixture',
       criteriaVersionId: 'criteria_one',
-      source: null,
-      mode: 'mock',
-      models: {},
       startedAt: now(),
-    },
+    }),
   });
   return db;
 }
@@ -175,6 +177,7 @@ describe('configured image generation and immutable bytes (ABS-10)', () => {
       started = new Gate(),
       done = new Gate();
     let host!: AgentHost;
+    let discarded: string | undefined;
     const inputs: AgentStartInput[] = [];
     const http = await endpoint((_request, response) => {
       response.end(JSON.stringify({ data: [{ b64_json: bytes.toString('base64') }] }));
@@ -187,6 +190,11 @@ describe('configured image generation and immutable bytes (ABS-10)', () => {
       );
       const store = new SqliteRunStore(db),
         clock = new FakeClock();
+      const created = await new SqliteCorralRepository(db, { clock }).createSession({
+        projectId: 'default',
+        title: 'Images',
+      });
+      if (!created.ok) throw new Error(created.message);
       const coordinator = new Coordinator({
         permissionDefaults: () => ({}),
         clock,
@@ -226,34 +234,38 @@ describe('configured image generation and immutable bytes (ABS-10)', () => {
           generate: (owner, args, pinned, cancellation, references, authorize) =>
             service.generate(owner, args, cancellation, pinned, references, authorize),
         },
-        agents: {
-          start: async (_input, h) => {
-            inputs.push(_input);
-            host = h;
+        agents: new ScriptedAgentAdapter({
+          turns: 1,
+          script: async (input, agentHost) => {
+            inputs.push(input);
+            if (inputs.length > 1) {
+              const intermediate = await agentHost.invokeTool({ name: 'generate_image', args });
+              if (intermediate.ok) discarded = String(intermediate.result.artifactVersionId);
+              return {
+                outcome: 'failed',
+                automaticRetry: false,
+                error: 'Interrupted before final reply',
+              };
+            }
+            host = agentHost;
             started.open();
-            return {
-              cancel: async () => done.open(),
-              waitForSettlement: async () => {
-                await done.wait();
-                return { outcome: 'succeeded' as const };
-              },
-            };
+            await done.wait();
+            return null;
           },
-        },
+        }),
       });
-      const definition = linearCorral(['writer']);
-      const role = definition.roles[0]!;
-      role.allowedWorkTools.push('generate_image');
-      role.allowedCollaborationTools.push('read_artifact');
-      role.imageProfile = profile.profileId;
-      const startedRun = coordinator.startRun({
-        schemaVersion: '0.1',
-        commandId: 'start_image',
-        definition,
-        mode: 'mock',
-        sessionId: 'session_images',
-        ...(source === 'request' ? { permissionMode: 'auto' as const } : {}),
+      const main = agentConfig({
+        allowedWorkTools: ['generate_image'],
+        imageProfile: profile.profileId,
       });
+      const startedRun = coordinator.startRun(
+        runRequest({
+          main,
+          commandId: 'start_image',
+          sessionId: created.session.sessionId,
+          ...(source === 'request' ? { permissionMode: 'auto' as const } : {}),
+        }),
+      );
       if (!startedRun.runId) throw new Error(startedRun.receipt.error?.message);
       await started.wait();
       const result = await host.invokeTool({ name: 'generate_image', args });
@@ -302,22 +314,22 @@ describe('configured image generation and immutable bytes (ABS-10)', () => {
       expect(activeArchive.media?.[versionId]).toBeUndefined();
       expect(activeArchive.unavailableBodyRefs).toContain(versionId);
       // No call or price cap: a third image in the same run is generated too.
-      expect((await host.invokeTool({ name: 'generate_image', args })).ok).toBe(true);
-      expect((await host.invokeTool({ name: 'generate_image', args })).ok).toBe(true);
+      const images = [versionId];
+      for (let i = 0; i < 2; i++) {
+        const generated = await host.invokeTool({ name: 'generate_image', args });
+        if (!generated.ok) throw new Error(generated.error.message);
+        images.push(String(generated.result.artifactVersionId));
+      }
       expect(usageTotals(coordinator.getSnapshot(startedRun.runId).projection).imageCalls).toBe(3);
-      expect(
-        (
-          await host.invokeTool({
-            name: 'submit_result',
-            args: { artifactVersionIds: [versionId] },
-          })
-        ).ok,
-      ).toBe(true);
       done.open();
       const sourceRunId = startedRun.runId;
       await vi.waitFor(() =>
         expect(coordinator.getSnapshot(sourceRunId).projection.status).toBe('succeeded'),
       );
+      const submitted = coordinator.getSnapshot(sourceRunId).projection.output?.artifactVersionIds;
+      expect(submitted).toEqual([expect.any(String), ...images]);
+      if (!submitted?.[0]) throw new Error('Missing primary text result');
+      expect(store.getArtifactText(sourceRunId, submitted[0])).toBeTruthy();
       const archive = exportRunArchive(store, sourceRunId, { privateTranscript: true });
       const opened = openRunArchive(archive);
       if (opened.visibility !== 'private') throw new Error('private archive missing');
@@ -326,25 +338,28 @@ describe('configured image generation and immutable bytes (ABS-10)', () => {
       if (corrupt.visibility === 'private' && corrupt.media?.[versionId])
         corrupt.media[versionId].dataHex = '00';
       expect(() => openRunArchive(corrupt)).toThrow('generated image');
-      expect(service.read(sourceRunId, versionId)?.bytes).toEqual(bytes);
-      const intermediates = Object.keys(
-        coordinator.getSnapshot(sourceRunId).projection.artifacts,
-      ).filter((id) => id !== versionId);
-      for (const id of intermediates) expect(service.read(sourceRunId, id)).toBeNull();
-      const next = coordinator.startRun({
-        schemaVersion: '0.1',
-        commandId: 'reuse_image',
-        definition,
-        mode: 'mock',
-        permissionMode: 'auto',
-        startFrom: { runId: sourceRunId, artifactVersionId: versionId },
-      });
-      expect(next.runId).not.toBeNull();
-      await vi.waitFor(() => expect(inputs.length).toBe(2));
+      for (const id of images) expect(service.read(sourceRunId, id)?.bytes).toEqual(bytes);
+      const next = coordinator.startRun(
+        runRequest({
+          main,
+          commandId: 'reuse_image',
+          permissionMode: 'auto',
+          startFrom: { runId: sourceRunId, artifactVersionId: versionId },
+        }),
+      );
+      if (!next.runId) throw new Error(next.receipt.error?.message);
+      const nextRunId = next.runId;
+      await vi.waitFor(() =>
+        expect(coordinator.getSnapshot(nextRunId).projection.status).toBe('failed'),
+      );
       expect(inputs[1]?.images).toMatchObject([
         { imageId: versionId, data: bytes.toString('base64') },
       ]);
-      done.open();
+      if (!discarded) throw new Error('Missing generated intermediate');
+      expect(service.read(nextRunId, discarded)).toBeNull();
+      expect(
+        coordinator.getSnapshot(nextRunId).projection.artifacts[discarded]?.bodyAvailable,
+      ).toBe(false);
     } finally {
       await http.close();
       db.close();

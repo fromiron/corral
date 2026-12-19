@@ -36,7 +36,7 @@ import { annotateHandlers, browserHandlers } from './browser-ipc.ts';
 import { BrowserTabs } from './browser-tabs.ts';
 import { canvasProcess } from './canvas-process.ts';
 import { createCliPath } from './cli-path.ts';
-import { commandLineReply } from './command-line.ts';
+import { commandLineReply, desktopProfilePath } from './command-line.ts';
 import type { EditorId } from './editor-bridge.ts';
 import { createEditorLauncher, parseEditorId } from './editor-launcher.ts';
 import {
@@ -76,8 +76,9 @@ if (reply !== null) {
 }
 app.setName('Corral');
 withoutPageAddresses(process);
-const dataArg = process.argv.find((arg) => arg.startsWith('--data-dir='))?.slice(11);
-if (dataArg && isAbsolute(dataArg)) app.setPath('userData', dataArg);
+const profilePath = desktopProfilePath(process.argv, app.getPath('userData'));
+mkdirSync(profilePath, { recursive: true, mode: 0o700 });
+app.setPath('userData', profilePath);
 protocol.registerSchemesAsPrivileged([
   { scheme: 'corral', privileges: { standard: true, secure: true, supportFetchAPI: true } },
   // The annotation overlay's own files (annotate-overlay.ts), in its own partition only.
@@ -215,13 +216,7 @@ function refreshTray() {
               },
             },
             {
-              label: run.crew
-                ? ko
-                  ? '실행 중지…'
-                  : 'Stop the run…'
-                : ko
-                  ? '실행 중지'
-                  : 'Stop the run',
+              label: ko ? '실행 중지' : 'Stop the run',
               enabled: run.status !== 'cancelling',
               click: () => void cancelTrayRun(run),
             },
@@ -238,19 +233,7 @@ function refreshTray() {
 }
 
 async function cancelTrayRun(run: DesktopRun) {
-  if (run.crew) showWindow();
   if (!window || !child?.connected) return;
-  if (run.crew) {
-    const answer = await dialog.showMessageBox(window, {
-      type: 'question',
-      message: korean() ? '이 실행을 중지할까요?' : 'Stop this run?',
-      detail: run.title ?? '',
-      buttons: korean() ? ['계속 실행', '실행 중지'] : ['Keep running', 'Stop the run'],
-      defaultId: 0,
-      cancelId: 0,
-    });
-    if (answer.response !== 1) return;
-  }
   try {
     await sidecarRequest({
       type: 'cancel-run',
@@ -817,7 +800,7 @@ function buildMenu() {
           {
             label: say('Show update backups', '업데이트 전 백업 보기'),
             click: () => {
-              const backups = join(saved.workspace, '.corral', 'update-backups');
+              const backups = join(saved.workspace, '.corral-state', 'update-backups');
               if (existsSync(backups)) shell.showItemInFolder(backups);
               else if (window)
                 void dialog.showMessageBox(window, {

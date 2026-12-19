@@ -1,5 +1,5 @@
-import { definitionHash, emptyProjection, InMemoryRunStore } from '@corral/core';
-import { linearCorral } from '@corral/testkit';
+import { emptyProjection, InMemoryRunStore } from '@corral/core';
+import { runSnapshot } from '@corral/testkit';
 import { describe, expect, it } from 'vitest';
 import { applyCommand } from '../workbench/runResult.ts';
 import { DemoWorkspace } from './workspace.ts';
@@ -8,23 +8,12 @@ const cancellation = { aborted: false, onCancel: () => () => {} };
 
 function workspace() {
   const store = new InMemoryRunStore();
-  const definition = linearCorral(['writer']);
   const projection = { ...emptyProjection('run_1'), status: 'running' as const };
   store.insertRun({
     runId: 'run_1',
     sessionId: 'session_1',
     projection,
-    snapshot: {
-      definition,
-      definitionHash: definitionHash(definition),
-      criteriaVersionId: 'crit_1',
-      source: null,
-      mode: 'mock',
-      models: {},
-      permissionMode: 'auto',
-      permissionModeSource: 'builtin',
-      startedAt: '2026-01-01T00:00:00.000Z',
-    },
+    snapshot: runSnapshot({ criteriaVersionId: 'crit_1', startedAt: '2026-01-01T00:00:00.000Z' }),
   });
   const demo = new DemoWorkspace(store);
   demo.bind('default', 'demo://example-repo');
@@ -95,6 +84,37 @@ describe('the demo result of a run', () => {
       demo.readFile({ kind: 'project', id: 'default' }, path).content;
     return { demo, write, end, original };
   }
+
+  it('keeps the first simulated failure in its own result after a later edit', async () => {
+    const { demo, write, end } = finishedRun();
+    const check = {
+      runId: 'run_1',
+      commandId: 'demo-login',
+      executionId: 'verification',
+      attemptNo: 1,
+      effectId: 'effect',
+      selection: demo.projectChecks('session_1', ['demo-login']),
+    };
+    const plan = await demo.planCheck(check);
+    const result = await demo.runCheck(check, plan, null, cancellation);
+    end();
+    await write('src/logout.ts', 'edited');
+    expect(demo.verifications('session_1')[0]?.stale).toBe(true);
+    const bundle = demo.runResultBundle('session_1', 'run_1');
+    expect(bundle.checks).toMatchObject([
+      {
+        verificationId: result.verificationId,
+        verdict: 'fail',
+        matchesFinalTree: true,
+        tree: plan.tree,
+      },
+    ]);
+    expect(bundle.verdict?.checks).toMatchObject({
+      kind: 'evaluated',
+      passed: 0,
+      evaluatedTotal: 1,
+    });
+  });
 
   it('reads what the run changed, applies the whole copy to the folder and reverts it', async () => {
     const { demo, write, end, original } = finishedRun();

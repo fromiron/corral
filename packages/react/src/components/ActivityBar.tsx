@@ -3,7 +3,6 @@ import {
   type KeyboardEvent,
   type ReactElement,
   type ReactNode,
-  type RefObject,
   useCallback,
   useEffect,
   useId,
@@ -13,11 +12,9 @@ import {
 } from 'react';
 import { useTranslations } from 'use-intl';
 import { useControllable } from '../hooks/use-controllable.ts';
-import { Check, Pause, Play, Square } from '../icons.ts';
 import { fontWeights } from '../lib/font-weight.ts';
 import { spring } from '../lib/springs.ts';
 import type { PresenceTone } from '../run/presence.ts';
-import { chipClass } from './chip.ts';
 import {
   type AgentStatus,
   AgentStatusIcon,
@@ -30,11 +27,6 @@ import {
   MetaDot,
   useNow,
 } from './index.ts';
-
-// The composer's one line about the run (features/composer-flow.md "활동 바"): a mark, one line
-// of words and the context at its right end, folding out upward into the roles, the plan, the
-// context and the run controls. It takes everything it shows as props; the host decides what the
-// line says and which state names are already on screen.
 
 /** What a state's words speak of (features/presence.md "한 화면에 한 번"). */
 export type ActivityTarget = `run:${string}` | `execution:${string}`;
@@ -101,23 +93,7 @@ export interface ActivityBarRole {
   activity?: string;
   startedAt?: number;
   endedAt?: number;
-  /** The join target: what an instruction goes to. */
-  target: boolean;
   onShow?: () => void;
-  onJoin?: () => void;
-  end?: ReactNode;
-}
-
-export interface ActivityBarControls {
-  paused: boolean;
-  disabled?: boolean;
-  /** Stop alone; `disabled` when not given. A pausing run can still be stopped. */
-  stopDisabled?: boolean;
-  onPause?: () => void;
-  onResume?: () => void;
-  onStop?: () => void;
-  /** Read with the controls: which run they act on. */
-  note?: ReactNode;
 }
 
 export interface ActivityBarProps {
@@ -134,7 +110,6 @@ export interface ActivityBarProps {
   plan?: ReactNode;
   /** Context detail and compaction. */
   context?: ReactNode;
-  controls?: ActivityBarControls;
   /** Announcements of state changes, from the host's live regions. */
   announcements?: ReactNode;
   open?: boolean;
@@ -248,22 +223,6 @@ export function decisionsFit({
   return words <= (shown ? room : Math.max(0, room - buttons - gap - SPARE));
 }
 
-/**
- * The line says nothing besides its mark: no state words, words, parts, clock, action, decision
- * or warning. Open, such a line holds the run controls (features/composer-flow.md "활동 바").
- */
-export function lineSaysNothing(line: ActivityBarLine) {
-  return (
-    !line.state &&
-    !line.text &&
-    !line.parts &&
-    line.startedAt === undefined &&
-    !line.action &&
-    !line.approval &&
-    !line.warning
-  );
-}
-
 function StateWords({ state, said = true }: { state: ActivityState; said?: boolean }) {
   return (
     <span
@@ -285,7 +244,6 @@ export function ActivityBar({
   roles = [],
   plan,
   context,
-  controls,
   announcements,
   open: openProp,
   defaultOpen = false,
@@ -300,22 +258,10 @@ export function ActivityBar({
   const toggle = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [openState, setOpen] = useControllable(openProp, defaultOpen, onOpenChange);
-  const foldable = Boolean(line && (response || roles.length || plan || context || controls));
+  const foldable = Boolean(line && (response || roles.length || plan || context));
   const open = foldable && openState;
-  // Open with a line that says nothing, the run controls stand on the line; the panel keeps no
-  // row of its own for them, and folds out only for what else it has.
-  const onLine = Boolean(open && controls && line && lineSaysNothing(line));
   const partsOnly = Boolean(line && !line.glyph && !line.state && !line.text && line.parts);
-  const panelShown =
-    open && Boolean(response || roles.length || plan || context || (controls && !onLine));
-  // The run control the focus was on as the controls changed place: their new place gives it
-  // back, or the toggle takes it when they went with the panel or that control cannot take it.
-  const reinsFocus = useRef<string | null>(null);
-  useLayoutEffect(() => {
-    if (reinsFocus.current === null) return;
-    reinsFocus.current = null;
-    toggle.current?.focus();
-  });
+  const panelShown = open;
   const back = () => toggle.current?.focus();
   const row = useRef<HTMLDivElement>(null);
   const measure = useRef<HTMLSpanElement>(null);
@@ -435,26 +381,20 @@ export function ActivityBar({
             ? 'h-10 @sm/composer-surface:h-9.5'
             : keepLine || line || end
               ? 'h-8'
-              : 'h-2',
+              : 'h-0',
           response && '@max-sm/composer-surface:gap-1 @max-sm/composer-surface:px-1',
         )}
       >
         {leading ? <span className="relative z-10 shrink-0">{leading}</span> : null}
         {line ? (
           <>
-            {onLine && controls ? (
-              <Controls controls={controls} onLine take focus={reinsFocus} />
-            ) : null}
-            {/* Holding the run controls, the line draws neither its mark nor its words; the
-                words' place stays, so words that come in cross in as they always do. */}
             <span
               className={cn(
                 'flex min-w-0 flex-1 items-center gap-1.5 text-ui transition-none',
                 line.warning ? 'text-warning' : 'text-foreground',
-                onLine && 'hidden',
               )}
             >
-              {onLine || partsOnly ? null : <Mark glyph={line.glyph} tone={line.tone} />}
+              {partsOnly ? null : <Mark glyph={line.glyph} tone={line.tone} />}
               {/* The words crossfade when they change, and swap at once with reduced motion;
                   the clock and counts tick in place. */}
               <span
@@ -596,9 +536,6 @@ export function ActivityBar({
               {roles.length ? <RoleList roles={roles} /> : null}
               {plan}
               {context}
-              {controls && !onLine ? (
-                <Controls controls={controls} take={open} focus={reinsFocus} />
-              ) : null}
             </>
           ) : null}
         </section>
@@ -608,38 +545,15 @@ export function ActivityBar({
   );
 }
 
-/**
- * The roles, one row each (features/composer-flow.md "활동 바"). The rows share three columns:
- * what the role is and does, View, and the join place. Each of the last two is as wide as its
- * widest cell, so they stand at the same spot in every row, and a list where no row has one keeps
- * no column for it (a meeting, where nobody is joined). The join place is 7rem wide where there is
- * room, as wide as what it holds in a narrow panel.
- */
 function RoleList({ roles }: { roles: ActivityBarRole[] }) {
   const t = useTranslations('Activity');
   const shows = roles.some((role) => role.onShow);
-  const joins = roles.some((role) => role.target || role.onJoin);
-  const ends = roles.some((role) => role.end);
-  const columns = ends
-    ? shows && joins
-      ? 'grid-cols-[minmax(0,1fr)_auto_minmax(7rem,auto)_auto] @max-sm/roles:grid-cols-[minmax(0,1fr)_auto_auto_auto]'
-      : shows
-        ? 'grid-cols-[minmax(0,1fr)_auto_auto]'
-        : joins
-          ? 'grid-cols-[minmax(0,1fr)_minmax(7rem,auto)_auto] @max-sm/roles:grid-cols-[minmax(0,1fr)_auto_auto]'
-          : 'grid-cols-[minmax(0,1fr)_auto]'
-    : shows && joins
-      ? 'grid-cols-[minmax(0,1fr)_auto_minmax(7rem,auto)] @max-sm/roles:grid-cols-[minmax(0,1fr)_auto_auto]'
-      : shows
-        ? 'grid-cols-[minmax(0,1fr)_auto]'
-        : joins
-          ? 'grid-cols-[minmax(0,1fr)_minmax(7rem,auto)] @max-sm/roles:grid-cols-[minmax(0,1fr)_auto]'
-          : 'grid-cols-[minmax(0,1fr)]';
+  const columns = shows ? 'grid-cols-[minmax(0,1fr)_auto]' : 'grid-cols-[minmax(0,1fr)]';
   return (
     <div className="@container/roles">
       <ul aria-label={t('roles')} className={cn('grid gap-x-2 gap-y-0.5', columns)}>
         {roles.map((role) => (
-          <RoleRow key={role.id} role={role} shows={shows} joins={joins} ends={ends} />
+          <RoleRow key={role.id} role={role} shows={shows} />
         ))}
       </ul>
     </div>
@@ -680,22 +594,7 @@ function NameFloor({
   );
 }
 
-/**
- * One role's row: one line at any width. Short of room, the activity leaves first, then (in a
- * narrow panel) the clock, then the name shortens to its floor, then written state words do; the
- * place that tells same-role rows apart, View and the join place never do.
- */
-function RoleRow({
-  role,
-  shows,
-  joins,
-  ends,
-}: {
-  role: ActivityBarRole;
-  shows: boolean;
-  joins: boolean;
-  ends: boolean;
-}) {
+function RoleRow({ role, shows }: { role: ActivityBarRole; shows: boolean }) {
   const t = useTranslations('Activity');
   const place = role.place && role.name.endsWith(role.place) ? role.place : null;
   return (
@@ -703,7 +602,6 @@ function RoleRow({
       data-activity-role={role.id}
       className="col-span-full grid min-h-8 grid-cols-subgrid items-center text-ui"
     >
-      {/* Nothing in the role's cell is drawn outside it, over View or the join place. */}
       <span className="flex min-w-0 items-center gap-2 overflow-hidden">
         <Mark glyph={role.glyph} tone={role.tone} />
         {/*
@@ -764,169 +662,6 @@ function RoleRow({
           ) : null}
         </span>
       ) : null}
-      {joins ? (
-        <span data-activity-join="" className="flex justify-end">
-          {role.target ? (
-            <span className="flex h-7 items-center gap-1 px-2 text-caption text-muted-foreground">
-              <Check aria-hidden="true" className="size-3.5" />
-              {t('joinTarget')}
-            </span>
-          ) : role.onJoin ? (
-            <Button
-              size="compact"
-              variant="ghost"
-              aria-label={t('joinRole', { name: role.name })}
-              onClick={role.onJoin}
-            >
-              {t('join')}
-            </Button>
-          ) : null}
-        </span>
-      ) : null}
-      {ends ? (
-        <span data-activity-end="" className="flex justify-end">
-          {role.end}
-        </span>
-      ) : null}
     </li>
-  );
-}
-
-/** Where the focus on one control goes when it is not there: Pause and Resume share a place. */
-const REINS_FOCUS: Record<string, string[]> = {
-  pause: ['[data-reins-control="pause"]', '[data-reins-control="resume"]'],
-  resume: ['[data-reins-control="resume"]', '[data-reins-control="pause"]'],
-  stop: ['[data-reins-control="stop"]'],
-};
-
-/** A run control: a small chip, no border and no fill, its icon before its words. */
-function ReinsChip({
-  control,
-  icon: Icon,
-  label,
-  destructive = false,
-  disabled,
-  onClick,
-}: {
-  control: 'pause' | 'resume' | 'stop';
-  icon: typeof Pause;
-  label: string;
-  destructive?: boolean;
-  disabled?: boolean | undefined;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      data-reins-control={control}
-      disabled={disabled}
-      onClick={onClick}
-      className={cn(
-        chipClass,
-        // Above the line's toggle, whose hit area is the whole line.
-        'relative z-10 shrink-0 whitespace-nowrap disabled:pointer-events-none disabled:opacity-50',
-        destructive && 'text-destructive-foreground hover:text-destructive-foreground',
-      )}
-    >
-      <Icon aria-hidden="true" className="size-3 shrink-0" />
-      {label}
-    </button>
-  );
-}
-
-/**
- * The run controls show their name at the left end and the
- * controls as chips at the right end. As the panel's last row, or on the line itself when it has
- * nothing else to say (features/composer-flow.md "활동 바"). The focus on one of them as they
- * change place goes to the same one in the new place (`focus`; `take` while that place is shown).
- */
-function Controls({
-  controls,
-  onLine = false,
-  take,
-  focus,
-}: {
-  controls: ActivityBarControls;
-  onLine?: boolean;
-  /** This place is shown: it takes the focus the controls had in their other place. */
-  take: boolean;
-  focus: RefObject<string | null>;
-}) {
-  const t = useTranslations('Activity');
-  const terms = useTranslations('Terms');
-  const nameId = useId();
-  const group = useRef<HTMLElement>(null);
-  const taking = useRef(take);
-  // Mounted, the controls take the focus they had in their other place; leaving with the focus,
-  // they say which one had it. A layout effect's cleanup runs before the leaving controls are
-  // taken off the page, while the focus is still on them.
-  useLayoutEffect(() => {
-    const element = group.current;
-    const had = focus.current;
-    // The same control, or the one in its place; none that can take it (gone or disabled), and the
-    // bar's toggle does.
-    const target =
-      element && had !== null && taking.current
-        ? (REINS_FOCUS[had] ?? [])
-            .map((selector) => element.querySelector<HTMLElement>(`${selector}:not(:disabled)`))
-            .find(Boolean)
-        : undefined;
-    if (target) {
-      focus.current = null;
-      target.focus();
-    }
-    return () => {
-      const active = document.activeElement;
-      if (element && active instanceof HTMLElement && element.contains(active))
-        focus.current = active.dataset.reinsControl ?? null;
-    };
-  }, [focus]);
-  return (
-    <section
-      ref={group}
-      aria-labelledby={nameId}
-      className={cn(
-        'flex items-center justify-end gap-1.5',
-        onLine ? 'min-w-0 flex-1' : 'border-t border-border/60 pt-2.5',
-      )}
-    >
-      <span
-        id={nameId}
-        data-reins-name=""
-        className="mr-auto shrink-0 whitespace-nowrap text-caption text-muted-foreground"
-      >
-        {terms('reins.name')}
-      </span>
-      {controls.note}
-      {controls.paused ? (
-        controls.onResume ? (
-          <ReinsChip
-            control="resume"
-            icon={Play}
-            label={t('resume')}
-            disabled={controls.disabled}
-            onClick={controls.onResume}
-          />
-        ) : null
-      ) : controls.onPause ? (
-        <ReinsChip
-          control="pause"
-          icon={Pause}
-          label={t('pause')}
-          disabled={controls.disabled}
-          onClick={controls.onPause}
-        />
-      ) : null}
-      {controls.onStop ? (
-        <ReinsChip
-          control="stop"
-          icon={Square}
-          label={t('stop')}
-          destructive
-          disabled={controls.stopDisabled ?? controls.disabled}
-          onClick={controls.onStop}
-        />
-      ) : null}
-    </section>
   );
 }

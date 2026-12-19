@@ -1,9 +1,9 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RunStatus } from '@corral/contracts';
 import { emptyProjection } from '@corral/core';
-import { FakeClock, linearCorral } from '@corral/testkit';
+import { FakeClock, runRequest, runSnapshot } from '@corral/testkit';
 import { afterEach, expect, it } from 'vitest';
 import { openDatabase, SqliteCorralRepository, SqliteRunStore } from '../src/index.ts';
 import { deleteSessionRecords, previewSessionDeletion } from '../src/session-deletion.ts';
@@ -22,7 +22,6 @@ function database() {
   const db = openDatabase(join(dir, 'corral.db'));
   const repository = new SqliteCorralRepository(db, {
     clock: new FakeClock(),
-    newCorralId: () => 'corral_new',
   });
   return { dir, db, repository, runs: new SqliteRunStore(db) };
 }
@@ -49,30 +48,16 @@ function addRun(store: SqliteRunStore, id: string, sessionId: string | null, sta
     runId: id,
     sessionId,
     projection,
-    snapshot: {
-      permissionMode: 'legacy',
-      permissionModeSource: 'builtin',
-      definition: linearCorral(['writer']),
-      definitionHash: 'b'.repeat(64),
-      criteriaVersionId: 'crit_1',
-      source: null,
-      mode: 'mock',
-      models: {},
-      startedAt: now,
-    },
+    snapshot: runSnapshot({ requestId: 'request_' + id, startedAt: now }),
   });
 }
 
-/** One row in every session-owned table, plus a team and a run with no session. */
+/** One row in every session-owned table, plus a run with no session. */
 async function seed() {
   const opened = database();
   const { db, repository, runs, dir } = opened;
   const alpha = await session(db, repository, 'Alpha', '[{"text":"hello"}]');
   const beta = await session(db, repository, 'Beta', '[{"text":"stay"}]');
-  db.prepare(
-    `INSERT INTO corrals (id, name, definition_revision, updated_at, project_id)
-     VALUES ('corral_keep', 'Keep', 1, ?, 'default')`,
-  ).run(now);
   db.prepare(
     `INSERT INTO workspace_bindings
        (id, project_id, root_path, is_git, verify_json, created_at, updated_at)
@@ -81,15 +66,17 @@ async function seed() {
   addRun(runs, 'run_alpha', alpha.sessionId, 'succeeded');
   addRun(runs, 'run_beta', beta.sessionId, 'succeeded');
   addRun(runs, 'run_loose', null, 'succeeded');
+  mkdirSync(join(dir, 'copy-a'));
+  mkdirSync(join(dir, 'copy-b'));
   const media = {
-    alpha: join(dir, 'alpha-media.png'),
-    beta: join(dir, 'beta-media.png'),
+    alpha: join(dir, 'copy-a', 'alpha-media.png'),
+    beta: join(dir, 'copy-b', 'beta-media.png'),
   };
   writeFileSync(media.alpha, 'alpha-bytes');
   writeFileSync(media.beta, 'beta-bytes');
-  for (const [sessionId, runId, path] of [
-    [alpha.sessionId, 'run_alpha', media.alpha],
-    [beta.sessionId, 'run_beta', media.beta],
+  for (const [sessionId, runId] of [
+    [alpha.sessionId, 'run_alpha'],
+    [beta.sessionId, 'run_beta'],
   ] as const) {
     const mark = sessionId === alpha.sessionId ? 'a' : 'b';
     db.prepare(
@@ -140,7 +127,6 @@ async function seed() {
     db.prepare(
       'INSERT INTO comparison_members VALUES (?, 1, \'model\', ?, \'{"code":"CAPABILITY_DENIED"}\')',
     ).run(`compare_${mark}`, sessionId);
-    db.prepare('INSERT INTO execution_views VALUES (?, ?, ?)').run(runId, `exec_${mark}`, now);
     db.prepare(
       `INSERT INTO commands
          (scope, command_id, run_id, payload_hash, receipt_json, directive_id, original_request_hash)
@@ -247,19 +233,6 @@ async function seed() {
        VALUES ('run', ?, ?, ?, 1, 0, 'released', NULL)`,
     ).run(runId, sessionId, `key-${mark}`);
     db.prepare(
-      `INSERT INTO candidate_worktrees
-         (run_id, candidate_id, session_id, binding_id, copy_generation, worktree_path,
-          baseline_tree, state, created_at)
-       VALUES (?, 'cand', ?, 'bind_1', 1, ?, ?, 'ready', ?)`,
-    ).run(runId, sessionId, path, tree, now);
-    db.prepare('INSERT INTO candidate_executions VALUES (?, ?, ?)').run(runId, 'exec', 'cand');
-    db.prepare('INSERT INTO candidate_promotions VALUES (?, ?, ?, ?)').run(
-      runId,
-      'hash',
-      `cmd_${mark}`,
-      `checkpoint_${mark}`,
-    );
-    db.prepare(
       `INSERT INTO workbench_operations
          (operation_id, request_hash, target_json, kind, state, result_json, created_at, updated_at)
        VALUES (?, 'hash', ?, 'document', 'succeeded', NULL, ?, ?)`,
@@ -307,7 +280,7 @@ async function seed() {
 const count = (db: ReturnType<typeof database>['db'], sql: string, ...args: unknown[]) =>
   (db.prepare(sql).get(...args) as { n: number }).n;
 
-it('removes one session’s rows and leaves the other session, its runs and the team', async () => {
+it('removes one session’s rows and leaves the other session, its runs and the project', async () => {
   const { db, dir, alpha, beta } = await seed();
   const before = count(db, 'SELECT COUNT(*) AS n FROM runs WHERE session_id=?', beta.sessionId);
   const receipt = db.prepare(
@@ -342,7 +315,6 @@ it('removes one session’s rows and leaves the other session, its runs and the 
     ['generated_media', 'run_id'],
     ['conversation_turns', 'run_id'],
     ['commands', 'run_id'],
-    ['execution_views', 'run_id'],
     ['run_tool_args', 'run_id'],
     ['run_file_reads', 'run_id'],
     ['run_observations', 'run_id'],
@@ -369,7 +341,6 @@ it('removes one session’s rows and leaves the other session, its runs and the 
     'file_edit_proposals',
     'command_operations',
     'workspace_access',
-    'candidate_worktrees',
     'session_evidence_bytes',
     'evidence_releases',
     'background_checks',
@@ -398,7 +369,6 @@ it('removes one session’s rows and leaves the other session, its runs and the 
   expect(
     count(db, "SELECT COUNT(*) AS n FROM session_search_state_v1 WHERE id='run:run_beta'"),
   ).toBe(1);
-  expect(count(db, "SELECT COUNT(*) AS n FROM corrals WHERE id='corral_keep'")).toBe(1);
   expect(count(db, "SELECT COUNT(*) AS n FROM projects WHERE id='default'")).toBe(1);
   expect(count(db, 'SELECT COUNT(*) AS n FROM image_generation_profiles')).toBe(1);
   expect(() => db.prepare('DELETE FROM run_events WHERE run_id=?').run('run_beta')).toThrow(
@@ -423,6 +393,44 @@ it('refuses while a run is unfinished and does not remove the other session', as
   db.prepare("UPDATE runs SET status='succeeded' WHERE id='run_open'").run();
   expect(deleteSessionRecords(db, alpha.sessionId, 1, dir)).toEqual({ ok: true });
   expect(count(db, 'SELECT COUNT(*) AS n FROM work_sessions WHERE id=?', beta.sessionId)).toBe(1);
+  db.close();
+});
+
+it('keeps a conversation while a finished run still awaits request approval', async () => {
+  const { db, dir, repository, runs } = database();
+  const { sessionId, revision } = await session(db, repository, 'Approval pending');
+  const runId = 'run_waiting';
+  addRun(runs, runId, sessionId, 'succeeded');
+  const { input, options, commandId } = runRequest();
+  const request = {
+    requestId: 'request_' + runId,
+    sessionId,
+    commandId,
+    input,
+    options,
+    revision: 1,
+    round: 1,
+    currentRunId: runId,
+    runIds: [runId],
+    phase: 'awaiting_approval' as const,
+    paused: false,
+    maxContinuations: 0,
+    remainingContinuations: 0,
+  };
+  runs.putWorkRequest(request);
+  expect(
+    await repository.updateSession(sessionId, { expectedRevision: revision, archived: true }),
+  ).toMatchObject({ ok: false, error: 'run_active' });
+  expect(previewSessionDeletion(db, sessionId)?.unfinishedRunIds).toEqual([runId]);
+  expect(deleteSessionRecords(db, sessionId, revision, dir)).toEqual({
+    ok: false,
+    error: 'unfinished',
+    runIds: [runId],
+  });
+  expect(runs.getWorkRequest(request.requestId)).toEqual(request);
+  runs.putWorkRequest({ ...request, phase: 'completed', revision: 2 });
+  expect(deleteSessionRecords(db, sessionId, revision, dir)).toEqual({ ok: true });
+  expect(runs.getWorkRequest(request.requestId)).toBeNull();
   db.close();
 });
 

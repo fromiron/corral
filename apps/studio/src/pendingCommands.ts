@@ -1,10 +1,9 @@
-import type { AutoRunStart } from '@corral/client';
-import type { GoalControl } from '@corral/contracts';
+import type { CreateRunRequest, GoalControl } from '@corral/contracts';
 
 interface PendingCommand {
   key: string;
   commandId: string;
-  autoRequest?: AutoRunStart;
+  request?: CreateRunRequest;
   goalControl?: GoalControl;
 }
 

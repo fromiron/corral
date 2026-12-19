@@ -1,16 +1,16 @@
 import { HttpSseTransport } from '@corral/client';
 import type { TransportHandlers } from '@corral/core';
+import { createRunSession } from '@corral/react';
 import {
-  createEditorStore,
-  createRunSession,
-  draftFromDefinition,
-  StudioStoresProvider,
-  TeamEditor,
-} from '@corral/react';
-import { RunView, Timeline } from '@corral/react/components';
+  Button,
+  ExecutionTranscript,
+  RunCanvas,
+  RunView,
+  Timeline,
+} from '@corral/react/components';
 import { useLayoutEffect, useState } from 'react';
 import { useStore } from 'zustand';
-import { useSkillLabel } from '../../workbench/RoleSkills.tsx';
+import { useSkillLabel } from '../../workbench/useSkillLabel.ts';
 
 // Only bundled in MODE=performance. All replay, commands and frames use the local server.
 const params = new URLSearchParams(location.search);
@@ -38,10 +38,6 @@ class MeasuredTransport extends HttpSseTransport {
 const source = new MeasuredTransport({ baseUrl: '' });
 const session = createRunSession(source);
 await session.getState().open(runId);
-const definition = await source.getRunDefinition(runId);
-if (!definition) throw new Error('Missing persisted definition');
-const nodes = definition.nodes.length;
-const editor = createEditorStore(draftFromDefinition(definition));
 const snapshot = await source.getSnapshot(runId);
 const executionId = Object.values(snapshot.projection.executions).find(
   (execution) => execution.status === 'active',
@@ -49,6 +45,7 @@ const executionId = Object.values(snapshot.projection.executions).find(
 if (!executionId) throw new Error('Performance fixture has no active execution');
 const activeExecutionId = executionId;
 const initialEvents = snapshot.seq;
+const tasks = Object.keys(snapshot.projection.tasks).length;
 const historicalExecutions = Object.values(snapshot.projection.executions).filter(
   (execution) => execution.status === 'succeeded',
 ).length;
@@ -72,6 +69,8 @@ function PaintObserver() {
 
 export default function PerformancePage() {
   const skillLabel = useSkillLabel();
+  const [selected, setSelected] = useState<string | null>(null);
+  const [task, setTask] = useState<string | null>(null);
   const [result, setResult] = useState('ready');
   const [running, setRunning] = useState(false);
   async function measure() {
@@ -99,7 +98,7 @@ export default function PerformancePage() {
       setResult(
         JSON.stringify({
           transport: 'http-sse-sqlite',
-          nodes,
+          tasks,
           historicalExecutions,
           initialEvents,
           frames,
@@ -119,7 +118,7 @@ export default function PerformancePage() {
     <main className="p-4">
       <h2>Local server performance fixture</h2>
       <p>
-        20 nodes · 100 past executions · 10,000 persisted events · 50 incoming frames per second
+        20 tasks · 100 past executions · 10,000 persisted events · 50 incoming frames per second
       </p>
       <button type="button" disabled={running} onClick={() => void measure()}>
         Run fixed benchmark
@@ -128,17 +127,23 @@ export default function PerformancePage() {
         {result}
       </output>
       <PaintObserver />
-      <StudioStoresProvider editor={editor} session={session}>
-        <div data-testid="performance-canvas" className="h-96">
-          <TeamEditor editor={editor} />
+      <div data-testid="performance-canvas" className="h-96">
+        <RunCanvas session={session} selectedNodeId={task} onSelectNode={setTask} />
+      </div>
+      <div className="grid grid-cols-2 gap-4">
+        <Timeline session={session} onOpenExecution={setSelected} />
+        <div className="h-96 overflow-auto" data-testid="performance-tree">
+          <RunView session={session} onInspect={setSelected} skillLabel={skillLabel} />
         </div>
-        <div className="grid grid-cols-2 gap-4">
-          <Timeline session={session} />
-          <div className="h-96 overflow-auto">
-            <RunView session={session} onSteer={() => {}} skillLabel={skillLabel} />
-          </div>
-        </div>
-      </StudioStoresProvider>
+      </div>
+      {selected ? (
+        <section data-testid="performance-details">
+          <Button variant="secondary" onClick={() => setSelected(null)}>
+            Close details
+          </Button>
+          <ExecutionTranscript session={session} executionId={selected} />
+        </section>
+      ) : null}
     </main>
   );
 }

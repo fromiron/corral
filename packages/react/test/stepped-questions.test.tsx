@@ -67,13 +67,13 @@ function setup(
       executions: {
         exec_1: {
           executionId: 'exec_1',
-          nodeId: 'writer',
+          name: 'Writer',
+          purpose: 'main' as const,
           taskId: 'task_1',
           attemptNo: 1,
           parentExecutionId: null,
           previousExecutionId: null,
           depth: 0,
-          iterationId: null,
           modelProfile: 'model-a',
           configRevision: 0,
           criteriaVersionId: null,
@@ -376,22 +376,25 @@ it('names who asks only where it tells something, and carries no execution id', 
   expect(
     within(form()).queryByRole('button', { name: 'Copy execution ID', hidden: true }),
   ).toBeNull();
-  // With several roles the agent is named, and a later attempt says which.
+  // With several tasks the agent is named, and a later attempt says which.
   const projection = session.getState().projection;
   const execution = projection?.executions.exec_1;
   if (!projection || !execution) throw new Error('missing execution');
   act(() =>
     session.setState({
-      definition: {
-        nodes: [
-          { id: 'writer', label: 'Writer', type: 'agent' },
-          { id: 'reviewer', label: 'Reviewer', type: 'agent' },
-        ],
-      } as never,
       events: [RunEvent.parse({ ...requested, payload: { ...requested.payload, attemptNo: 2 } })],
       projection: {
         ...projection,
-        executions: { exec_1: { ...execution, attemptNo: 2 } },
+        executions: {
+          exec_1: { ...execution, attemptNo: 2 },
+          other: {
+            ...execution,
+            executionId: 'other',
+            taskId: 'other_task',
+            name: 'Investigator',
+            purpose: 'inspect',
+          },
+        },
       },
     }),
   );

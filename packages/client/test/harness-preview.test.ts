@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { HarnessApi } from '../src/index.ts';
 
-it('sends role selections including an explicit empty list without leaking the rest of the role', async () => {
+it('sends tool selections including an explicit empty list without leaking the prompt', async () => {
   const requests: unknown[] = [];
   const api = new HarnessApi({
     baseUrl: '',
@@ -14,13 +14,13 @@ it('sends role selections including an explicit empty list without leaking the r
   const binding = { profileId: 'writer', revision: 2 };
   const skills = [{ resourceHash: 'a'.repeat(64), entry: 'skills/style/SKILL.md' }];
   const mcpTools = [{ serverId: 'docs', name: 'mcp__docs__echo' }];
-  const role = { id: 'writer_role', skills, harness: binding, mcpTools, prompt: 'private' };
-  await api.preview(role, 'project');
-  await api.preview({ id: 'reader_role', skills: [], mcpTools: [] }, 'project');
+  const agent = { purpose: 'main' as const, skills, harness: binding, mcpTools, prompt: 'private' };
+  await api.preview(agent, 'project');
+  await api.preview({ purpose: 'inspect', skills: [], mcpTools: [] }, 'project');
   await api.preview(binding, 'project', binding);
   expect(requests).toEqual([
-    { projectId: 'project', roleId: 'writer_role', binding, skills, mcpTools },
-    { projectId: 'project', roleId: 'reader_role', skills: [], mcpTools: [] },
+    { projectId: 'project', purpose: 'main', binding, skills, mcpTools },
+    { projectId: 'project', purpose: 'inspect', skills: [], mcpTools: [] },
     { projectId: 'project', binding, runOverride: binding },
   ]);
 });

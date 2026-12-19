@@ -2,7 +2,8 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Locator, Page } from '@playwright/test';
-import { expect, loadTools, test } from '../server/harness.ts';
+import en from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import { expect, test } from '../server/harness.ts';
 import { newConversation, requestBox } from '../workbench.ts';
 import { createProbe, type ShiftResult, shiftedByResultLine, waitForStill } from './probe.ts';
 
@@ -11,6 +12,38 @@ import { createProbe, type ShiftResult, shiftedByResultLine, waitForStill } from
 // is read, cuts a response, is carried to a new request or is not delivered, nothing on screen
 // moves and the line keeps its height; a carried request is drawn once (its run row under the
 // message it came from); at 480px every meta line is still one line.
+
+// Exercise a client that delivers at the next model request. Studio picks the boundary automatically.
+async function sendAtNextRequest(page: Page, runId: string, executionId: string, text: string) {
+  const { origin, pathname } = new URL(page.url());
+  const sessionId = pathname.split('/').at(-1);
+  const { csrfToken } = await (await page.request.get(`${origin}/api/v1/session`)).json();
+  const headers = { 'x-corral-csrf': csrfToken, origin };
+  const commandId = `cmd_${crypto.randomUUID()}`;
+  const command = await page.request.post(`${origin}/api/v1/runs/${runId}/commands`, {
+    headers,
+    data: {
+      schemaVersion: '0.1',
+      runId,
+      commandId,
+      type: 'steer',
+      payload: { targetExecutionId: executionId, text, delivery: 'next_request' },
+    },
+  });
+  expect(command.ok(), await command.text()).toBe(true);
+  const entry = await page.request.post(`${origin}/api/v1/sessions/${sessionId}/entries`, {
+    headers,
+    data: {
+      runId,
+      commandId,
+      intent: 'steer',
+      state: 'sent',
+      executionId,
+      text,
+    },
+  });
+  expect(entry.ok(), await entry.text()).toBe(true);
+}
 
 const OUT = join(import.meta.dirname, '..', '..', 'test-results', 'flow');
 const SHOTS = join(OUT, 'meta-line');
@@ -140,30 +173,24 @@ test('the meta line says what became of each message and moves nothing', async (
   };
   const directive = (index: number, text: string) =>
     Object.values(projection(index)?.directives ?? {}).find((item) => item.text === text);
-  const plan = (revision: number) =>
+  const plan = () =>
     fauxToolCall('update_plan', {
-      scope: 'execution',
-      expectedRevision: revision,
-      criteriaVersionId: projection(0)?.currentCriteriaVersionId ?? null,
-      items: [{ id: 'look', title: 'Look at the session store', status: 'in_progress' }],
+      items: [{ title: 'Look at the session store', status: 'in_progress' }],
     });
   const reply = 'Reading the store one file at a time.';
   corral.fake?.setResponses([
-    loadTools('update_plan'),
     async () => {
       first.reach();
       await first.opened;
-      return fauxAssistantMessage([plan(0)], { stopReason: 'toolUse' });
+      return fauxAssistantMessage([plan()], { stopReason: 'toolUse' });
     },
-    // Held as soon as it is asked for: the join it reads is delivered, and nothing grows.
     async () => {
       second.reach();
       await second.opened;
-      return fauxAssistantMessage([{ type: 'text', text: reply }, thinking(30), plan(1)], {
+      return fauxAssistantMessage([{ type: 'text', text: reply }, thinking(30), plan()], {
         stopReason: 'toolUse',
       });
     },
-    // After the interrupt; its answer ends the role with a join still unread.
     async () => {
       third.reach();
       await third.opened;
@@ -172,7 +199,6 @@ test('the meta line says what became of each message and moves nothing', async (
         thinking(15),
       ]);
     },
-    // The carried request's run.
     async () => {
       fourth.reach();
       await fourth.opened;
@@ -194,7 +220,6 @@ test('the meta line says what became of each message and moves nothing', async (
     items.filter({ has: page.locator('p').getByText(text, { exact: true }) });
   const status = (text: string) => message(text).getByTestId('entry-status').first();
 
-  // A join with a text file: waiting, then read.
   await page.locator('input[type=file][aria-label="Attach files"]').setInputFiles({
     name: 'notes.txt',
     mimeType: 'text/plain',
@@ -206,7 +231,7 @@ test('the meta line says what became of each message and moves nothing', async (
   await probe.start('join-send');
   await box.press('Enter');
   await expect(box).toHaveValue('');
-  await expect(status('Run the tests too')).toHaveText(/^Waiting to join/);
+  await expect(status('Run the tests too')).toHaveText(/^Waiting for the next step/);
   await waitForStill(page);
   expectStill(await probe.stop());
   await expect(message('Run the tests too')).toContainText('notes.txt');
@@ -224,7 +249,7 @@ test('the meta line says what became of each message and moves nothing', async (
   first.open();
   await second.reached;
   await expect.poll(() => directive(0, 'Run the tests too')?.status).toBe('delivered');
-  await expect(status('Run the tests too')).toHaveText(/^Read/);
+  await expect(status('Run the tests too')).toHaveText(/^Delivered during work/);
   await waitForStill(page);
   expectStill(await probe.stop());
   // The same height, and the same right edge, whatever it says.
@@ -240,21 +265,24 @@ test('the meta line says what became of each message and moves nothing', async (
   await expect(page.getByTestId('live-text')).toContainText(reply, { timeout: 30_000 });
   await waitForStill(page);
   await box.fill('Look at session.ts instead');
-  await box.press('Control+Enter');
+  await box.press('Enter');
   await third.reached;
   await expect.poll(() => directive(0, 'Look at session.ts instead')?.status).toBe('delivered');
-  await expect(status('Look at session.ts instead')).toHaveText(/^Interrupted/);
+  await expect(status('Look at session.ts instead')).toHaveText(/^Delivered during work/);
   await shot(page, 'interrupted', message('Look at session.ts instead'));
 
-  // A join the role ends before reading: carried to a new request, drawn once. The answer's
   // words are all on screen first (its thinking keeps the response open meanwhile).
   third.open();
   await expect(page.getByTestId('live-text')).toContainText('Looked at session.ts as asked.', {
     timeout: 30_000,
   });
-  await box.fill('Also check the cache');
-  await box.press('Enter');
-  await expect(status('Also check the cache')).toHaveText(/^Waiting to join/);
+  await sendAtNextRequest(
+    page,
+    runs()[0]!.runId,
+    projection(0)!.executionOrder[0]!,
+    'Also check the cache',
+  );
+  await expect(status('Also check the cache')).toHaveText(/^Waiting for the next step/);
   await waitForStill(page);
   await shot(page, 'join-waiting', message('Also check the cache'));
   const before = await items.count();
@@ -286,19 +314,21 @@ test('the meta line says what became of each message and moves nothing', async (
   // The run's record says "expired" before the session has the carried request: the line never
   // says "not delivered" meanwhile.
   expect(said.filter((line) => line.startsWith('Not delivered'))).toEqual([]);
-  // One more item, the carried request's run row alone, right after; its words once.
   await expect(items).toHaveCount(before + 1);
   await expect(page.getByText('Also check the cache', { exact: true })).toHaveCount(1);
   await expect(items.last().locator('[data-chat-part="meta"]')).toHaveCount(0);
-  await expect(items.last().getByTestId('turn-run')).toHaveCount(1);
+  await expect(items.last().locator('[data-testid^="run-card-"]')).toHaveCount(1);
   await shot(page, 'carried-started');
 
-  // A join to a run that is stopped before reading it: not delivered, with resend.
-  await box.fill('Stop after the cache');
-  await box.press('Enter');
-  await expect(status('Stop after the cache')).toHaveText(/^Waiting to join/);
+  await sendAtNextRequest(
+    page,
+    runs()[1]!.runId,
+    projection(1)!.executionOrder[0]!,
+    'Stop after the cache',
+  );
+  await expect(status('Stop after the cache')).toHaveText(/^Waiting for the next step/);
   const runId = runs()[1]?.runId as string;
-  corral.server.coordinator.submit({
+  await corral.server.coordinator.submit({
     schemaVersion: '0.1',
     commandId: 'cmd_meta_cancel',
     runId,
@@ -336,20 +366,18 @@ test('the meta line says what became of each message and moves nothing', async (
   await message('Write the release notes').locator('[data-chat-part="meta"]').hover();
   await shot(page, 'refusal-hover');
   await page.mouse.move(4, 4);
-  await message('Write the release notes')
-    .getByRole('button', { name: /model profile this request uses is not set up/ })
-    .click();
+  const reason = message('Write the release notes').getByRole('button', {
+    name: en.Refusal.profile,
+    exact: true,
+  });
+  await reason.click();
   await expect(page.getByTestId('refusal-raw')).toContainText('TARGET_NOT_FOUND');
   await shot(page, 'refusal-raw');
   await page.keyboard.press('Escape');
   // Focus back on the reason reveals the time and actions; the rest is measured without it.
   // The closing dialog hands focus back first, so wait for that before taking it away.
   await expect(page.getByTestId('refusal-raw')).toBeHidden();
-  await expect(
-    message('Write the release notes').getByRole('button', {
-      name: /model profile this request uses is not set up/,
-    }),
-  ).toBeFocused();
+  await expect(reason).toBeFocused();
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.mouse.move(4, 4);
 
@@ -402,17 +430,13 @@ test('a page opened again while the run goes follows the instruction to its end'
     return run ? corral.server.coordinator.getSnapshot(run.runId).projection : null;
   };
   corral.fake?.setResponses([
-    loadTools('update_plan'),
     async () => {
       first.reach();
       await first.opened;
       return fauxAssistantMessage(
         [
           fauxToolCall('update_plan', {
-            scope: 'execution',
-            expectedRevision: 0,
-            criteriaVersionId: projection()?.currentCriteriaVersionId ?? null,
-            items: [{ id: 'look', title: 'Look at the session store', status: 'in_progress' }],
+            items: [{ title: 'Look at the session store', status: 'in_progress' }],
           }),
         ],
         { stopReason: 'toolUse' },
@@ -432,17 +456,21 @@ test('a page opened again while the run goes follows the instruction to its end'
   await box.press('Enter');
   await first.reached;
   await waitForStill(page);
-  await box.fill('Run the tests too');
-  await box.press('Enter');
+  await sendAtNextRequest(
+    page,
+    runs()[0]!.runId,
+    projection()!.executionOrder[0]!,
+    'Run the tests too',
+  );
   const status = page
     .locator('[data-chat-item]')
     .filter({ has: page.locator('p').getByText('Run the tests too', { exact: true }) })
     .getByTestId('entry-status')
     .first();
-  await expect(status).toHaveText(/^Waiting to join/);
+  await expect(status).toHaveText(/^Waiting for the next step/);
   // Opened again while the run goes.
   await page.reload();
-  await expect(status).toHaveText(/^Waiting to join/);
+  await expect(status).toHaveText(/^Waiting for the next step/);
   first.open();
   await second.reached;
   await expect(status).toHaveText(/^Read/);

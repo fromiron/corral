@@ -3,7 +3,7 @@ import {
   type Clock,
   ContentHash,
   canonicalJson,
-  HarnessBindingRef,
+  type HarnessBindingRef,
   type HarnessDefault,
   type HarnessEntryKey,
   type HarnessManagementState,
@@ -191,7 +191,7 @@ export class SqliteHarnessStore {
   ): {
     id: string;
     binding: HarnessBindingRef;
-    scope: 'personal' | 'project' | 'role';
+    scope: 'personal' | 'project';
     name: string;
   }[] {
     const defaults = this.db
@@ -215,59 +215,21 @@ export class SqliteHarnessStore {
       )
       .map((row) => ({
         binding: { profileId: row.profile_id, revision: row.profile_revision },
-        scope: row.scope as 'personal' | 'project' | 'role',
+        scope: row.scope,
         name: row.scope === 'project' ? (row.project_name ?? '') : row.scope_id,
         id: `${row.scope}:${row.scope_id}`,
       }));
-    const teams = this.db
-      .prepare(`SELECT c.id, c.name, c.project_id, d.definition_json FROM corrals c
-      JOIN definition_versions d ON d.corral_id = c.id AND d.revision = c.definition_revision`)
-      .all() as { id: string; name: string; project_id: string; definition_json: string }[];
-    for (const team of teams.filter((row) => !projectId || row.project_id === projectId)) {
-      const definition = JSON.parse(team.definition_json) as {
-        roles: { id: string; harness?: unknown }[];
-      };
-      for (const role of definition.roles ?? []) {
-        const parsed = HarnessBindingRef.safeParse(role.harness);
-        if (
-          parsed.success &&
-          (purpose !== 'mcp' || !this.isProjectMcpRoleProfile(parsed.data.profileId))
-        )
-          bindings.push({
-            id: `${team.id}:${role.id}`,
-            binding: parsed.data,
-            scope: 'role',
-            name: `${team.name} / ${role.id}`,
-          });
-      }
-    }
     for (const item of [...bindings]) {
       if (item.scope !== 'project') continue;
       const selection = this.getProfile(item.binding)?.projectMcp;
       if (!selection) continue;
-      for (const { target, binding, sourceBinding } of selection.roles) {
-        if (target.kind === 'conversation_lead') {
-          bindings.push({
-            binding,
-            scope: 'role',
-            id: item.id + ':conversation_lead',
-            name: item.name + ' / Conversation lead',
-          });
-          continue;
-        }
-        const team = teams.find(
-          (row) => row.id === target.corralId && row.project_id === selection.projectId,
-        );
-        if (!team) continue;
-        const role = (
-          JSON.parse(team.definition_json).roles as { id: string; harness?: HarnessBindingRef }[]
-        ).find((role) => role.id === target.roleId);
-        if (!role || canonicalJson(role.harness ?? null) !== canonicalJson(sourceBinding)) continue;
-        const id = team.id + ':' + role.id;
-        const position = bindings.findIndex((row) => row.scope === 'role' && row.id === id);
-        const selected = { scope: 'role' as const, id, binding, name: team.name + ' / ' + role.id };
-        if (position < 0) bindings.push(selected);
-        else bindings[position] = selected;
+      for (const { binding } of selection.roles) {
+        bindings.push({
+          binding,
+          scope: 'project',
+          id: item.id + ':conversation_lead',
+          name: item.name + ' / Conversation lead',
+        });
       }
     }
     return bindings;

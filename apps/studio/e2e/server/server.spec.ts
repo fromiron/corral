@@ -1,103 +1,46 @@
 import type { Page } from '@playwright/test';
-import {
-  addAgentAndOutput,
-  expectTeamSaved,
-  newTeam,
-  openLibraryTeams,
-  openResult,
-  renameTeam,
-  startTestRun,
-} from '../workbench.ts';
+import { openExecutionTrace } from '../run-fixtures.ts';
+import { lastRunSucceeded, newConversation, openResult, requestBox } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
-async function agentToOutput(page: Page) {
-  await openLibraryTeams(page);
-  await newTeam(page);
-  await expect(page).toHaveURL(/\/corrals\/corral_[a-z0-9]+\/edit/);
-  await addAgentAndOutput(page);
+async function startChat(page: Page) {
+  await newConversation(page);
+  await requestBox(page).fill('Prepare a release plan.');
+  await requestBox(page).press('Enter');
+  await expect(page.locator('article[data-testid^="entry-"]')).toHaveCount(1);
 }
-
-test('a run on the local server saves first, finishes, and survives a reload', async ({
-  page,
-  corral,
-}) => {
+test('a run on the local server finishes and survives a reload', async ({ page, corral }) => {
   await corral.open('/');
-  // workbench.md (사이드바는 정상 모델 연결 배지를 상시 표시하지 않는다): the header's one word marks simulation.
   await expect(page.getByTestId('sidebar-connection')).toHaveText('Simulated');
-  await agentToOutput(page);
-  for (const returnBeforeResponse of [false, true]) {
-    await renameTeam(page, `Saved team ${returnBeforeResponse}`);
-    let release!: () => void, entered!: () => void;
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const committed = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    const teamPath = new URL(page.url()).pathname
-      .replace('/edit', '')
-      .replace('/corrals/', '/api/v1/corrals/');
-    await page.route(
-      `**${teamPath}`,
-      async (route) => {
-        if (route.request().method() !== 'PUT') return route.fallback();
-        const response = await route.fetch();
-        entered();
-        await held;
-        await route.fulfill({ response });
-      },
-      { times: 1 },
-    );
-    const finished = page.waitForResponse(
-      (response) => response.url().endsWith(teamPath) && response.request().method() === 'PUT',
-    );
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await committed;
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    if (returnBeforeResponse) {
-      await page.getByRole('button', { name: 'Close settings', exact: true }).click();
-      await expect(page.getByRole('button', { name: 'Saving…', exact: true })).toBeDisabled();
-    }
-    release();
-    await finished;
-    if (!returnBeforeResponse)
-      await page.getByRole('button', { name: 'Close settings', exact: true }).click();
-    await expectTeamSaved(page);
-    await page.getByRole('button', { name: 'Undo', exact: true }).click();
-    await expect(page.getByText('Unsaved changes', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Redo', exact: true }).click();
-    await expectTeamSaved(page);
-  }
-  await startTestRun(page);
-  // The run started from a saved revision: nothing is left unsaved.
-  await expectTeamSaved(page);
-  await expect(page.getByTestId('run-output')).toContainText('Agent 1 (agent_1) turn 2');
-
-  await page.getByRole('link', { name: 'Open run page' }).click();
-  await expect(page).toHaveURL(/\/runs\/run_[a-f0-9]+/);
-  await expect(page.getByTestId('run-work-flow')).toBeVisible();
+  await startChat(page);
+  await expect(lastRunSucceeded(page)).toBeVisible();
+  const run = corral.server.coordinator.listRuns()[0];
+  if (!run) throw new Error('The request was not recorded.');
+  await openExecutionTrace(page);
   await page.reload();
   await openResult(page);
-  await expect(page.getByTestId('result-body')).toContainText('Agent 1 (agent_1) turn 2');
+  await expect(page.getByTestId('result-body')).toContainText('(main) turn 2');
   expect(corral.errors).toEqual([]);
 });
-
 test.describe('slow replies', () => {
   test.use({ replyDelayMs: 2000 });
 
   test('a steer sent over HTTP reaches the next request', async ({ page, corral }) => {
     await corral.open('/');
-    await agentToOutput(page);
-    await startTestRun(page);
-    const box = page.getByLabel('Instruction', { exact: true });
+    await startChat(page);
+    const box = requestBox(page);
     await box.fill('Use primary sources only.');
     await box.press('Enter');
-    const instruction = page.getByRole('listitem').filter({ hasText: 'Use primary sources only.' });
-    await expect(instruction).toContainText('Queued');
-    await expect(instruction).toContainText('Delivered', { timeout: 10_000 });
-    await expect(page.getByTestId('run-output')).toContainText('Use primary sources only.', {
-      timeout: 10_000,
-    });
+    const instruction = page.getByTestId('entry-status').last();
+    await expect(instruction).toContainText('Waiting for the next step');
+    await expect(instruction).toContainText(/^Read/, { timeout: 10000 });
+    await expect(lastRunSucceeded(page)).toBeVisible();
+    const run = corral.server.coordinator.listRuns()[0];
+    if (!run) throw new Error('The request was not recorded.');
+    const coordinator = corral.server.coordinator;
+    const version = coordinator.getSnapshot(run.runId).projection.output?.artifactVersionIds[0];
+    if (!version) throw new Error('The answer was not recorded.');
+    expect(coordinator.getArtifactText(run.runId, version)).toContain('Use primary sources only.');
     expect(corral.errors).toEqual([]);
   });
 
@@ -106,14 +49,12 @@ test.describe('slow replies', () => {
     corral,
   }) => {
     await corral.open('/');
-    await agentToOutput(page);
-    await startTestRun(page);
-    await page.getByRole('link', { name: 'Open run page' }).click();
-    await expect(page).toHaveURL(/\/runs\/run_[a-f0-9]+/);
-    const runPath = new URL(page.url()).pathname;
-
+    await startChat(page);
+    const runPath = '/runs/' + corral.server.coordinator.listRuns()[0]?.runId;
     await corral.restart();
     await corral.open(runPath);
+    await expect(page.getByTestId('chat-timeline')).toContainText('Interrupted');
+    await openExecutionTrace(page);
     await expect(page.getByTestId('run-status')).toContainText('Interrupted');
     // Nothing runs after the restart: the status stays and no output appears.
     await page.waitForTimeout(2500);
@@ -141,9 +82,9 @@ test('Studio works under the strict CSP, and a tab without a session says so', a
 }) => {
   const violations = await policyViolations(page);
   await corral.open('/');
-  await agentToOutput(page);
-  await startTestRun(page);
-  await expect(page.getByTestId('run-output')).toContainText('turn 2');
+  await startChat(page);
+  await expect(lastRunSucceeded(page)).toBeVisible();
+  await expect(page.getByTestId('chat-timeline')).toContainText('(main) turn 2');
   expect(violations).toEqual([]);
   expect(page.url()).not.toContain('bootstrap');
 

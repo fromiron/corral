@@ -1,5 +1,5 @@
-import type { CorralDefinition, RunEvent } from '@corral/contracts';
-import type { RunProjection } from '@corral/core';
+import type { RunEvent } from '@corral/contracts';
+import type { RunProjection, RunSnapshot } from '@corral/core';
 import { type RunTrace, type TraceCall, useAgentName } from '@corral/react';
 import {
   Accordion,
@@ -16,7 +16,7 @@ import { type ReactNode, useMemo } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useTraceCallState } from './trace-call-text.ts';
 import { clockText, useSpanText } from './trace-clock.ts';
-import { traceRoleTones } from './trace-role.ts';
+import { traceColors } from './trace-colors.ts';
 
 const semibold = { fontVariationSettings: fontWeights.semibold };
 
@@ -100,10 +100,9 @@ function Fact({ name, value }: { name: string; value: ReactNode }) {
 export function TraceCallInspector({
   call,
   trace,
-  onSteer,
   projection,
   events,
-  definition,
+  snapshot,
   onOpenExecution,
   onOpenRecord,
   output,
@@ -112,10 +111,9 @@ export function TraceCallInspector({
 }: {
   call: TraceCall;
   trace: RunTrace | null;
-  onSteer?: (() => void) | undefined;
   projection: RunProjection;
   events: readonly RunEvent[];
-  definition: CorralDefinition;
+  snapshot: RunSnapshot;
   onOpenExecution: () => void;
   onOpenRecord: (() => void) | undefined;
   output: CallOutput | null;
@@ -123,19 +121,21 @@ export function TraceCallInspector({
   changes: EvidenceAction | null;
 }) {
   const t = useTranslations('RunSummary');
-  const m = useTranslations('RunMonitor');
   const artifact = useTranslations('Artifact');
   const outputLink = useTranslations('Composer.workPlace');
   const tools = useTranslations('Transcript.tools');
   const note = outputNote(call, output);
   const callState = useTraceCallState();
-  const nameOf = useAgentName(definition);
+  const nameOf = useAgentName(snapshot);
   const spanText = useSpanText();
   const format = useFormatter();
   const execution = projection.executions[call.executionId];
-  const colorOf = useMemo(() => traceRoleTones(definition), [definition]);
-  const color = execution ? colorOf(execution.nodeId) : undefined;
-  const nodeName = execution ? nameOf(execution.nodeId) : null;
+  const colorOf = useMemo(
+    () => traceColors(projection.executionOrder),
+    [projection.executionOrder],
+  );
+  const color = execution ? colorOf.get(execution.executionId) : undefined;
+  const nodeName = execution ? nameOf(execution.purpose, execution.name) : null;
   const task = execution ? projection.tasks[execution.taskId]?.label : null;
   const args =
     call.kind === 'tool'
@@ -232,7 +232,7 @@ export function TraceCallInspector({
               <div key={step.executionId} className="flex h-2 items-center gap-2">
                 <span
                   className="size-1.5 shrink-0 rounded-sm"
-                  style={{ backgroundColor: colorOf(step.nodeId) }}
+                  style={{ backgroundColor: colorOf.get(step.executionId) }}
                 />
                 <div className="relative h-1 min-w-0 flex-1 rounded-sm bg-muted">
                   {step.calls.map((item) => {
@@ -250,7 +250,7 @@ export function TraceCallInspector({
                         style={{
                           left: `${100 * Math.min(1, Math.max(0, item.startMs / end))}%`,
                           width: `${100 * Math.min(1, Math.max(0, item.endMs - item.startMs) / end)}%`,
-                          backgroundColor: colorOf(step.nodeId),
+                          backgroundColor: colorOf.get(step.executionId),
                         }}
                       />
                     );
@@ -324,11 +324,6 @@ export function TraceCallInspector({
         </section>
       ) : null}
       <div className="flex flex-wrap gap-2">
-        {onSteer ? (
-          <Button variant="primary" onClick={onSteer}>
-            {m('steer')}
-          </Button>
-        ) : null}
         <Button variant="secondary" onClick={onOpenExecution}>
           {t('call.openExecution')}
         </Button>

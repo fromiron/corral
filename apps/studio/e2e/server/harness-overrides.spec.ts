@@ -1,115 +1,107 @@
-import { linearCorral } from '@corral/testkit';
-import { openTestRun, startTestRun } from '../workbench.ts';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { lastRunSucceeded } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test.use({ live: true, codexLogin: true });
-test('previews a run-only work style, uses its pinned layer and clears it after starting', async ({
+test('previews an explicit harness and uses it for one request without changing the project default', async ({
   page,
   corral,
 }) => {
-  await corral.open('/settings/harness');
-  const definition = linearCorral(['writer']);
-  definition.roles[0]!.modelProfile = 'model-b';
-  definition.roles[0]!.harness = { profileId: 'base', revision: 1 };
-  const corralId = await page.evaluate(async (definition) => {
-    const { csrfToken } = await (await fetch('/api/v1/session')).json();
-    const call = async (path: string, body: unknown, method = 'POST') => {
-      const r = await fetch(`/api/v1${path}`, {
+  const source = mkdtempSync(join(tmpdir(), 'corral-harness-default-'));
+  try {
+    execFileSync('git', ['init', '-q', source]);
+    await corral.open('/settings/harness?projectId=default');
+    const url = corral.server.url;
+    const { csrfToken } = await (await page.request.get(`${url}/api/v1/session`)).json();
+    const api = async (path: string, method = 'GET', data?: Record<string, unknown>) => {
+      const response = await page.request.fetch(`${url}/api/v1${path}`, {
         method,
-        headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
-        body: JSON.stringify(body),
+        headers: { origin: url, 'x-corral-csrf': csrfToken },
+        ...(data ? { data } : {}),
       });
-      if (!r.ok) throw new Error(`setup ${path}: ${r.status}`);
-      return r.json();
+      await expect(response, `${method} ${path}`).toBeOK();
+      return response.json();
     };
-    for (const id of ['base', 'limited'])
-      await call(
-        `/harness/profiles/${id}`,
-        {
-          expectedRevision: 0,
-          profile: {
-            name: id === 'base' ? 'Base style' : 'One-time style',
-            policy: 'strict',
-            allowedTools:
-              id === 'base'
-                ? ['write_artifact', 'submit_result', 'read']
-                : ['write_artifact', 'submit_result'],
-            resources: [],
-            startupCommands: [],
-          },
+    await api('/projects/default/workspace', 'PUT', { path: source });
+    for (const id of ['base', 'limited']) {
+      await api(`/harness/profiles/${id}`, 'PUT', {
+        expectedRevision: 0,
+        profile: {
+          name: id === 'base' ? 'Base style' : 'One-time style',
+          policy: 'strict',
+          allowedTools: id === 'base' ? ['read', 'read_artifact'] : ['read_artifact'],
+          resources: [],
+          startupCommands: [],
         },
-        'PUT',
-      );
-    const saved = await call('/corrals', {
-      definition,
+      });
+    }
+    const project = { profileId: 'base', revision: 1 };
+    const selected = { profileId: 'limited', revision: 1 };
+    const defaultsPath = '/harness/defaults/project/default';
+    const defaults = await api(defaultsPath, 'PUT', { expectedRevision: 0, binding: project });
+    await page.reload();
+    const base = page.getByRole('button', { name: 'Base style · r1', exact: true });
+    await page.getByRole('button', { name: 'One-time style · r1', exact: true }).click();
+    const gate = Promise.withResolvers<void>();
+    await page.route(
+      '**/api/v1/harness/preview',
+      async (route) => {
+        await gate.promise;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    const requested = page.waitForRequest('**/api/v1/harness/preview');
+    try {
+      await page.getByRole('button', { name: 'Preview effective settings', exact: true }).click();
+      await requested;
+      await expect(base).toBeDisabled();
+    } finally {
+      gate.resolve();
+    }
+    const preview = page.getByTestId('harness-preview');
+    await expect(preview).toContainText('limited · r1');
+    await expect(preview).toContainText('base · r1');
+    await base.click();
+    await expect(preview).toHaveCount(0);
+
+    const { session } = await api('/sessions', 'POST', {
+      projectId: 'default',
+      title: 'Check one request',
     });
-    return saved.record.corralId;
-  }, definition);
-  corral.fake?.answerWith('Run override applied.');
-  await page.goto(`${corral.server.url}/corrals/${corralId}/edit`);
-  await openTestRun(page);
-  await page.getByText('Harnesses for this run', { exact: true }).click();
-  const select = page.getByRole('combobox', { name: 'Run Harness for writer', exact: true });
-  await select.click();
-  await page.getByRole('option', { name: 'One-time style · r1', exact: true }).click();
-  await expect(select).toHaveAttribute('aria-expanded', 'false');
-  let release!: () => void;
-  const blocked = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  await page.route(
-    '**/api/v1/harness/preview',
-    async (route) => {
-      await blocked;
-      await route.continue();
-    },
-    { times: 1 },
-  );
-  const requested = page.waitForRequest('**/api/v1/harness/preview');
-  await page
-    .getByRole('button', { name: 'Preview the run Harness for writer', exact: true })
-    .click();
-  await requested;
-  await select.click();
-  await page.getByRole('option', { name: 'Keep role settings', exact: true }).click();
-  await expect(select).toHaveAttribute('aria-expanded', 'false');
-  const received = page.waitForResponse('**/api/v1/harness/preview');
-  release();
-  await received;
-  await expect(page.getByTestId('run-harness-preview')).toHaveCount(0);
-  await select.click();
-  await page.getByRole('option', { name: 'One-time style · r1', exact: true }).click();
-  await expect(select).toHaveAttribute('aria-expanded', 'false');
-  await page
-    .getByRole('button', { name: 'Preview the run Harness for writer', exact: true })
-    .click();
-  await expect(page.getByTestId('run-harness-preview')).toContainText('limited');
-  await page.getByRole('combobox', { name: 'Agents', exact: true }).click();
-  await page.getByRole('option', { name: 'Live models (uses your sign-in)', exact: true }).click();
-  await expect(page.getByRole('combobox', { name: 'Agents', exact: true })).toHaveAttribute(
-    'aria-expanded',
-    'false',
-  );
-  await startTestRun(page);
-  await expect(page.getByTestId('run-status').first()).toContainText('Completed');
-  await page.getByText('Prepare a run', { exact: true }).click();
-  await expect(select).toContainText('Keep role settings');
-  const state = await page.evaluate(async () => {
-    const runs = await (await fetch('/api/v1/runs')).json();
-    return (await fetch(`/api/v1/runs/${runs[0].runId}`)).json();
-  });
-  expect(Object.values(state.harnesses)).toContainEqual(
-    expect.objectContaining({
-      allowedTools: ['write_artifact', 'submit_result'],
-      layers: expect.arrayContaining([
-        { scope: 'run', binding: { profileId: 'limited', revision: 1 } },
-      ]),
-    }),
-  );
-  const saved = await page.evaluate(
-    async (id) => (await fetch(`/api/v1/corrals/${id}`)).json(),
-    corralId,
-  );
-  expect(saved.definition.roles[0].harness).toEqual({ profileId: 'base', revision: 1 });
-  expect(corral.errors).toEqual([]);
+    const start = async (commandId: string, once: boolean) => {
+      corral.fake!.answerWith('Report ready.');
+      const { runId } = await api('/runs', 'POST', {
+        schemaVersion: '0.1',
+        commandId,
+        sessionId: session.sessionId,
+        choice: { modelProfile: 'model-b' },
+        brief: 'Read the report.',
+        mode: 'live',
+        ...(once ? { harness: selected } : {}),
+      });
+      await page.goto(`${url}/runs/${runId}?view=run`);
+      await expect(lastRunSucceeded(page)).toBeVisible();
+      return (await api('/runs/' + runId)).harnesses.main;
+    };
+    expect(await start('once', true)).toMatchObject({
+      binding: selected,
+      layers: [
+        { scope: 'project', binding: project },
+        { scope: 'role', binding: selected },
+      ],
+      allowedTools: ['read_artifact'],
+    });
+    expect(await start('next', false)).toMatchObject({
+      binding: { profileId: 'session-default', revision: 1 },
+      allowedTools: ['read', 'read_artifact'],
+    });
+    expect(await api(defaultsPath)).toEqual(defaults);
+    expect(corral.errors).toEqual([]);
+  } finally {
+    rmSync(source, { recursive: true, force: true });
+  }
 });

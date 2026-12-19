@@ -92,7 +92,7 @@ function clean(schema: Field, value: unknown): unknown {
     }
     return Object.fromEntries(
       Object.entries(schema.properties)
-        .filter(([key]) => Object.hasOwn(value, key) && key !== 'autoRoute')
+        .filter(([key]) => Object.hasOwn(value, key))
         .map(([key, field]) => {
           const input = Reflect.get(value, key);
           if (key === 'envSlots' && Array.isArray(input))

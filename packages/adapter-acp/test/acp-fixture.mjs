@@ -68,6 +68,12 @@ async function prompt(sessionId, text) {
     const [command, kind, ...rest] = line.slice(1).split(' ');
     const arg = rest.join(' ');
     if (command === 'say') say(sessionId, [kind, ...rest].join(' '));
+    else if (command === 'plan')
+      update(sessionId, {
+        sessionUpdate: 'plan',
+        entries: [{ content: arg, status: kind, priority: 'high' }],
+      });
+    else if (command === 'stop') return kind;
     else if (command === 'thought')
       update(sessionId, {
         sessionUpdate: 'agent_thought_chunk',
@@ -274,7 +280,9 @@ async function v2Prompt(message) {
     });
   }
   state(sessionId, 'idle', {
-    stopReason: text.includes('@v2-error') ? 'error' : 'end_turn',
+    stopReason: text.includes('@v2-error')
+      ? 'error'
+      : (/@stop (\w+)/.exec(text)?.[1] ?? 'end_turn'),
     usage: text.includes('@v2-cache')
       ? {
           inputTokens: 37,

@@ -220,7 +220,7 @@ test('the tray takes an approval and a question at the end and folds them once a
     await asked.reached;
     // The request and its run's row: one item.
     await expect(
-      page.locator('[data-chat-item]').filter({ has: page.getByTestId('turn-run') }),
+      page.locator('[data-chat-item]').filter({ has: page.locator('[data-testid^="run-card-"]') }),
     ).toHaveCount(1);
     await waitForStill(page);
     expect(await tray(page).count()).toBe(0);
@@ -355,26 +355,20 @@ test('a card arriving while the person reads above leaves their place; Respond g
 
     // The run record, beside the conversation, says the run waits and sends the person to the
     // tray to answer it: too narrow there for its response area, its head offers Respond.
-    await openPanelTab(page, 'Runs');
+    await openPanelTab(page, 'Trace');
     const monitor = page.getByTestId('run-monitor');
-    const runTab = panelTabNamed(page, /^Run( #\d+)?$/);
+    const runTab = panelTabNamed(page, 'Trace');
     // Beside the conversation, Respond leaves the panel and its tab as they are.
     await monitor.getByTestId('run-respond').click();
     await expect(runTab).toHaveAttribute('aria-selected', 'true');
     await expect(sessionPanel(page)).toBeVisible();
     await expect(tray(page)).toBeFocused();
     await expect(tray(page)).toBeInViewport();
-    // Maximized, the record has the room to read the request in its response area, which
-    // offers Respond; the head's pill beside it only says the run waits.
     await maximizePanel(page);
-    const respond = monitor.getByTestId('respond-in-conversation');
+    const respond = monitor.getByTestId('run-respond');
     await expect(respond).toBeVisible();
-    await expect(monitor.getByTestId('run-respond')).toHaveCount(0);
     // The record reads it; the conversation keeps the one way to answer it.
     expect(await buttonsNamed(page, 'Allow once')).toBe(1);
-    const record = monitor.locator('[data-approval]');
-    await expect(record).toContainText('Tool permission');
-    await expect(record.locator('[data-approval-action]')).toHaveCount(0);
     // Its Respond restores the panel beside the conversation, keeps the tab, and goes to the tray.
     await respond.click();
     await expect(sessionPanel(page).getByRole('button', { name: 'Maximize panel' })).toBeVisible();
@@ -617,7 +611,7 @@ test('coming back to a conversation whose question is in view brings no notice a
      */
     const roundTrip = async (
       name: string,
-      item: 'Runs' | 'Files',
+      item: 'Trace' | 'Files',
       back: () => Promise<void>,
       returns: 'alone' | 'beside the panel',
     ) => {
@@ -698,13 +692,13 @@ test('coming back to a conversation whose question is in view brings no notice a
 
     // The run record in front (its tab maximized over the conversation), then back by closing
     // the panel.
-    await roundTrip('record, by the toggle', 'Runs', () => closePanel(page), 'alone');
-    // The run record in front, then back by its response area's Respond, which restores the
-    // panel beside the conversation.
-    const respond = page.getByTestId('run-monitor').getByTestId('respond-in-conversation');
+    await roundTrip('record, by the toggle', 'Trace', () => closePanel(page), 'alone');
+    // Respond restores the panel beside the conversation.
+
+    const respond = page.getByTestId('run-monitor').getByTestId('run-respond');
     await roundTrip(
       'record, by Respond',
-      'Runs',
+      'Trace',
       async () => {
         await expect(respond).toBeVisible();
         await respond.click();

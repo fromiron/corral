@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
 import { InProcessTransport, waitForProjection } from '@corral/core';
 import { openReadOnlyDatabase } from '@corral/storage-sqlite';
-import { Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import { Gate, runRequest, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
 import type { ProfileConfig } from '../src/models/registry.ts';
@@ -38,9 +38,9 @@ async function setup(live = true, modelProfiles: readonly ProfileConfig[] = FAKE
   writeFileSync(join(original, '.env.seed'), 'renamed-private-content\n');
   git(original, 'add', 'guide.txt', '.env.seed');
   git(original, 'commit', '-qm', 'initial');
-  mkdirSync(join(workspace, '.corral'), { recursive: true });
+  mkdirSync(join(workspace, '.corral-state'), { recursive: true });
   writeFileSync(
-    join(workspace, '.corral', 'config.json'),
+    join(workspace, '.corral-state', 'config.json'),
     JSON.stringify({ schemaVersion: '0.1', modelProfiles }),
   );
   const fake = fakeOpenAI({
@@ -87,7 +87,7 @@ async function setup(live = true, modelProfiles: readonly ProfileConfig[] = FAKE
       (
         await repo.updateSession(sid, {
           expectedRevision: session.revision,
-          auto: { modelProfile },
+          choice: { modelProfile },
         })
       ).ok,
     );
@@ -153,7 +153,7 @@ async function setup(live = true, modelProfiles: readonly ProfileConfig[] = FAKE
     fake,
     call,
     server,
-    database: join(workspace, '.corral', 'corral.db'),
+    database: join(workspace, '.corral-state', 'corral.db'),
     stage,
     git,
     status,
@@ -572,15 +572,13 @@ it.each([true, false])(
   async (live) => {
     const s = await setup(live);
     await s.select('model-b');
-    const def = linearCorral(['writer']);
-    def.input.brief = 'Explain the thermostat.';
-    const start = s.server.coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId: 'title_run',
-      sessionId: s.sid,
-      mode: 'mock',
-      definition: def,
-    });
+    const start = s.server.coordinator.startRun(
+      runRequest({
+        commandId: 'title_run',
+        sessionId: s.sid,
+        input: { brief: 'Explain the thermostat.', criteria: ['Explain.'] },
+      }),
+    );
     await waitForProjection(
       new InProcessTransport(s.server.coordinator),
       start.runId!,
@@ -627,14 +625,9 @@ it.each([true, false])(
 it('preserves a manual rename while a regenerated title is being proposed', async () => {
   const s = await setup();
   await s.select('model-b');
-  const definition = linearCorral(['writer']);
-  const r = s.server.coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'work_title',
-    sessionId: s.sid,
-    mode: 'mock',
-    definition,
-  });
+  const r = s.server.coordinator.startRun(
+    runRequest({ commandId: 'work_title', sessionId: s.sid }),
+  );
   await waitForProjection(
     new InProcessTransport(s.server.coordinator),
     r.runId!,

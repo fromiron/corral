@@ -1,10 +1,5 @@
 import type { AgentStartInput } from '@corral/contracts';
-import {
-  FakeClock,
-  linearCorral,
-  ScriptedAgentAdapter,
-  SequentialIdFactory,
-} from '@corral/testkit';
+import { FakeClock, runRequest, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { describe, expect, it } from 'vitest';
 import {
   Coordinator,
@@ -26,7 +21,7 @@ function setup(maxArtifactBytes = SPEC_HARD_CAPS.maxArtifactBytes, store = new I
     policy: { ...SPEC_HARD_CAPS, maxArtifactBytes },
     agents: new ScriptedAgentAdapter({
       turns: 1,
-      reply: (_turn, input) => `Draft from ${input.nodeId}: ${input.inputs[0]?.text ?? ''}`,
+      reply: (_turn, input) => `Draft from ${input.purpose}: ${input.inputs[0]?.text ?? ''}`,
       beforeReply: async (turn, input) => {
         if (turn === 1) starts.push(JSON.parse(JSON.stringify(input)) as AgentStartInput);
       },
@@ -40,13 +35,9 @@ async function finishedRun(
   commandId: string,
   startFrom?: { runId: string; artifactVersionId: string },
 ) {
-  const result = s.coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId,
-    definition: linearCorral(['writer']),
-    mode: 'mock',
-    ...(startFrom ? { startFrom } : {}),
-  });
+  const result = s.coordinator.startRun(
+    runRequest({ commandId, ...(startFrom ? { startFrom } : {}) }),
+  );
   if (!result.runId) return { result, projection: null };
   const projection = await waitForProjection(s.transport, result.runId, (p) =>
     ['succeeded', 'failed', 'cancelled'].includes(p.status),
@@ -61,7 +52,7 @@ describe('a new Run from an earlier version', () => {
     const runA = first.result.runId ?? '';
     const versionId = first.projection?.output?.artifactVersionIds[0] ?? '';
     const text = s.coordinator.getArtifactText(runA, versionId) ?? '';
-    expect(text).toContain('Draft from writer');
+    expect(text).toContain('Draft from main');
     const eventsBefore = s.coordinator.getSnapshot(runA).seq;
 
     const second = await finishedRun(s, 'cmd_second', {
@@ -72,7 +63,7 @@ describe('a new Run from an earlier version', () => {
     expect(second.projection?.status).toBe('succeeded');
     expect(second.projection?.startedFrom).toEqual({ runId: runA, artifactVersionId: versionId });
     const brief = s.starts[1]?.inputs.find((i) => i.name === 'brief')?.text ?? '';
-    expect(brief.startsWith(linearCorral(['writer']).input.brief)).toBe(true);
+    expect(brief.startsWith(runRequest().input.brief)).toBe(true);
     expect(brief).toContain('Start from this earlier version');
     expect(brief).toContain(text);
     // Nothing in the new run points into the old one, and the old run is untouched.

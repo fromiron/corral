@@ -12,44 +12,13 @@ import {
   effectAttention,
   fileChangeCount,
   fileChangeSignals,
-  planBodyStatus,
   presentContext,
   presentsLastRun,
   runToolRows,
-  selectPresentedPlan,
   toolRows,
   visibleWidgets,
   widgetReadState,
-  workPlanOpen,
-  workPlanPreferenceKey,
 } from './selectors.ts';
-
-const plan = (
-  revision: number,
-  executionId: string,
-  scope: 'execution' | 'team' = 'execution',
-) => ({
-  scope,
-  executionId,
-  attemptNo: 1,
-  revision,
-  criteriaVersionId: 'crit_1',
-  bodyRef: `art_${revision}_${executionId}`,
-  bodyHash: 'b'.repeat(64),
-});
-
-const body = (revision: number, statuses: Array<'pending' | 'in_progress' | 'completed'>) => ({
-  revision,
-  executionId: 'exec_w',
-  attemptNo: 1,
-  criteriaVersionId: 'crit_1',
-  scope: 'execution' as const,
-  items: statuses.map((status, index) => ({
-    id: `item_${index + 1}`,
-    title: `Step ${index + 1}`,
-    status,
-  })),
-});
 
 describe('chat widget selectors', () => {
   it('explains a completed run with failed tools without changing its successful status', () => {
@@ -143,228 +112,6 @@ describe('chat widget selectors', () => {
     expect(widgetReadState({ ...current, projectionRunId: 'run_current' })).toBe('error');
     expect(widgetReadState({ ...current, sharedStreamError: null })).toBe('loading');
   });
-  it('PLAN-02 PLAN-05 PLAN-07 counts items and keeps a manual disclosure', () => {
-    const ready = planBodyStatus({
-      ref: plan(2, 'exec_w'),
-      parsed: { ...body(2, ['completed', 'in_progress', 'pending']), executionId: 'exec_w' },
-      textPresent: true,
-      failed: false,
-      hashMatches: true,
-      currentCriteriaVersionId: 'crit_1',
-    });
-    expect(ready.state).toBe('ready');
-    if (ready.state !== 'ready') return;
-    expect(ready.completed).toBe(1);
-    expect(ready.total).toBe(3);
-    expect(ready.runFinished).toBe(false);
-    // A new plan starts collapsed; only the person's own choice opens it, and that is kept.
-    expect(workPlanOpen('auto')).toBe(false);
-    expect(workPlanOpen('open')).toBe(true);
-    expect(workPlanOpen('closed')).toBe(false);
-    expect(
-      workPlanPreferenceKey({
-        sessionId: 'ses_1',
-        runId: 'run_1',
-        scope: 'execution',
-        owner: 'exec_w',
-        attempt: 1,
-      }),
-    ).not.toContain(':2');
-  });
-
-  it('PLAN-03 PLAN-04 PLAN-06 PLAN-11 ignore stale bodies and keep unfinished items', () => {
-    const current = planBodyStatus({
-      ref: plan(3, 'exec_w'),
-      parsed: { ...body(2, ['completed']), executionId: 'exec_w' },
-      textPresent: true,
-      failed: false,
-      hashMatches: false,
-      currentCriteriaVersionId: 'crit_1',
-    });
-    expect(current.state).toBe('mismatch');
-
-    const otherRun = planBodyStatus({
-      ref: plan(1, 'exec_new'),
-      parsed: { ...body(1, ['completed']), executionId: 'exec_old' },
-      textPresent: true,
-      failed: false,
-      hashMatches: true,
-      currentCriteriaVersionId: 'crit_1',
-    });
-    expect(otherRun.state).toBe('mismatch');
-
-    const partial = planBodyStatus({
-      ref: plan(1, 'exec_w'),
-      parsed: { ...body(1, ['completed', 'pending']), executionId: 'exec_w' },
-      textPresent: true,
-      failed: false,
-      hashMatches: true,
-      currentCriteriaVersionId: 'crit_1',
-      runStatus: 'succeeded',
-    });
-    expect(partial.state).toBe('ready');
-    if (partial.state === 'ready') {
-      expect(partial.completed).toBe(1);
-      expect(partial.total).toBe(2);
-      expect(partial.runFinished).toBe(true);
-      expect(partial.planFinished).toBe(false);
-    }
-
-    expect(
-      planBodyStatus({
-        ref: plan(1, 'exec_w'),
-        parsed: null,
-        textPresent: false,
-        failed: false,
-        hashMatches: null,
-        currentCriteriaVersionId: 'crit_1',
-      }).state,
-    ).toBe('loading');
-    expect(
-      planBodyStatus({
-        ref: plan(1, 'exec_w'),
-        parsed: null,
-        textPresent: true,
-        failed: true,
-        hashMatches: null,
-        currentCriteriaVersionId: 'crit_1',
-      }).state,
-    ).toBe('error');
-    const stale = planBodyStatus({
-      ref: { ...plan(1, 'exec_w'), criteriaVersionId: 'crit_old' },
-      parsed: {
-        ...body(1, ['pending']),
-        executionId: 'exec_w',
-        criteriaVersionId: 'crit_old',
-      },
-      textPresent: true,
-      failed: false,
-      hashMatches: true,
-      currentCriteriaVersionId: 'crit_new',
-    });
-    expect(stale.state).toBe('stale-criteria');
-  });
-
-  it('PLAN-09 PLAN-10 follows the live execution plan, not a finished team plan', () => {
-    const plans = [plan(4, 'exec_planner', 'team'), plan(2, 'exec_worker')];
-    const executions = [
-      {
-        executionId: 'exec_planner',
-        roleId: 'planner',
-        roleName: 'Planner',
-        status: 'succeeded',
-        ended: true,
-      },
-      {
-        executionId: 'exec_worker',
-        roleId: 'writer',
-        roleName: 'Writer',
-        status: 'active',
-        ended: false,
-      },
-    ];
-    const auto = selectPresentedPlan({ plans, executions, manualKey: null });
-    expect(auto.selected?.executionId).toBe('exec_worker');
-    expect(auto.selected?.scope).toBe('execution');
-    expect(auto.choices.find((choice) => choice.key === 'team')?.lastTeam).toBe(true);
-    expect(auto.choices.find((choice) => choice.key === 'team')?.live).toBe(false);
-
-    const manual = selectPresentedPlan({ plans, executions, manualKey: 'team' });
-    expect(manual.selected?.scope).toBe('team');
-    expect(manual.auto).toBe(false);
-
-    const laterEvent = selectPresentedPlan({
-      plans: [plan(9, 'exec_other'), plan(2, 'exec_worker')],
-      executions: [
-        {
-          executionId: 'exec_worker',
-          roleId: 'writer',
-          roleName: 'Writer',
-          status: 'active',
-          ended: false,
-        },
-        {
-          executionId: 'exec_other',
-          roleId: 'reviewer',
-          roleName: 'Reviewer',
-          status: 'active',
-          ended: false,
-        },
-      ],
-      manualKey: null,
-    });
-    expect(laterEvent.selected?.executionId).toBe('exec_worker');
-  });
-
-  it('PLAN-09 does not present a finished planner as the worker live plan', () => {
-    const executions = [
-      {
-        executionId: 'exec_planner',
-        roleId: 'planner',
-        roleName: 'Planner',
-        status: 'succeeded',
-        ended: true,
-      },
-      {
-        executionId: 'exec_worker',
-        roleId: 'writer',
-        roleName: 'Writer',
-        status: 'active',
-        ended: false,
-      },
-    ];
-    const plans = [plan(1, 'exec_planner'), plan(2, 'exec_planner', 'team')];
-    const selected = selectPresentedPlan({ plans, executions, manualKey: null });
-    expect(selected.selected).toBeNull();
-    expect(selected.choices).toHaveLength(2);
-    expect(
-      selectPresentedPlan({ plans, executions, manualKey: 'exec_planner' }).selected?.executionId,
-    ).toBe('exec_planner');
-  });
-
-  it('PLAN-10 retains a missing manual target instead of silently enabling follow', () => {
-    const selected = selectPresentedPlan({
-      plans: [plan(1, 'exec_worker')],
-      executions: [
-        {
-          executionId: 'exec_worker',
-          roleId: 'writer',
-          roleName: 'Writer',
-          status: 'active',
-          ended: false,
-        },
-      ],
-      manualKey: 'exec_previous',
-    });
-    expect(selected.auto).toBe(false);
-    expect(selected.selectedKey).toBe('exec_previous');
-    expect(selected.selected).toBeNull();
-  });
-
-  it('PLAN-10 prefers a working child over its waiting parent without event-order hopping', () => {
-    const selected = selectPresentedPlan({
-      plans: [plan(1, 'exec_parent'), plan(2, 'exec_worker')],
-      executions: [
-        {
-          executionId: 'exec_parent',
-          roleId: 'planner',
-          roleName: 'Planner',
-          status: 'waiting_child',
-          ended: false,
-        },
-        {
-          executionId: 'exec_worker',
-          roleId: 'writer',
-          roleName: 'Writer',
-          status: 'active',
-          ended: false,
-        },
-      ],
-      manualKey: null,
-    });
-    expect(selected.selected?.executionId).toBe('exec_worker');
-  });
-
   it('CTX-06 never substitutes another execution for an unmeasured selected role', () => {
     const context = presentContext({
       calls: [
@@ -578,8 +325,7 @@ describe('chat widget selectors', () => {
       'succeeded',
     ].map((status, index) => ({
       executionId: `exec_${index}`,
-      roleId: `role_${index}`,
-      roleName: `Role ${index}`,
+      name: `Role ${index}`,
       status,
       ended: status === 'failed' || status === 'succeeded',
     }));
@@ -763,11 +509,12 @@ it('shows a declined planned command as blocked in the turn head and log without
       {
         executionId: 'writer',
         parentExecutionId: null,
-        nodeId: 'writer',
+        purpose: 'main',
+        name: 'writer',
         taskId: 'task',
         attemptNo: 1,
         depth: 0,
-        iterationId: null,
+
         modelProfile: 'model',
       },
     ],

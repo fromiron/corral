@@ -14,9 +14,9 @@ export {
 } from './endpoint.ts';
 export { downloadPiPackage, inspectPiPackage } from './packages.ts';
 export {
+  CORE_PROTOCOL_VERSION,
   HostFrame,
-  LEGACY_PROTOCOL_VERSION,
-  PROTOCOL_VERSION,
+  SDK_PROTOCOL_VERSION,
   SdkHostFrame,
   type SdkResources,
   SdkWorkerFrame,

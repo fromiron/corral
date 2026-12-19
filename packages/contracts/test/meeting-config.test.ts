@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { MeetingConfig, MeetingState } from '../src/index.ts';
+import { MeetingConfig, MeetingHandoffExecution, MeetingState } from '../src/index.ts';
+
+it('allows an explicit handoff advisor without granting the advisor tools or an external process', () => {
+  const choice = { modelProfile: 'lead' };
+  const advisor = { modelProfile: 'check' };
+  expect(MeetingHandoffExecution.parse({ choice, advisor })).toEqual({ choice, advisor });
+  for (const added of [
+    { allowedWorkTools: ['write_file'] },
+    { externalAgent: { agentId: 'write' } },
+  ])
+    expect(
+      MeetingHandoffExecution.safeParse({ choice, advisor: { ...advisor, ...added } }).success,
+    ).toBe(false);
+});
 
 const person = (participantId: string, name: string, aliases?: string[]) => ({
   participantId,

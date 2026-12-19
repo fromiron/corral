@@ -1,10 +1,9 @@
-import { type AutoModelChoice, STEER_TEXT_MAX } from '@corral/contracts';
+import { type ModelChoice, STEER_TEXT_MAX } from '@corral/contracts';
 import { REQUEST_TEXT_MAX, type SessionIntent } from '@corral/core';
-import { autoNotReady, autoReasoningUnsupported } from '../../autoChoice.ts';
-import type { Blocked } from '../../composerIntent.ts';
-import type { ProfileInfo, RoleModel } from '../../useModels.ts';
+import { modelNotReady, reasoningUnsupported } from '../../modelChoice.ts';
+import type { ProfileInfo } from '../../useModels.ts';
 
-// Whether the composer can send now, and why not: models, the team, the live runtime, and the
+// Whether the composer can send now, and why not: models, the live runtime, and the
 // items this intent cannot carry.
 
 /** A run starts with at most this many references, text attachments and images together. */
@@ -42,24 +41,17 @@ export function composerAvailability({
   intent,
   runMode,
   live,
-  isAuto,
-  missingTeam,
-  roles,
   profiles,
-  autoChoice,
+  choice,
   draft,
-  blocked,
   steerTarget,
   loading,
 }: {
   intent: SessionIntent;
   runMode: 'mock' | 'live';
   live: boolean;
-  isAuto: boolean;
-  missingTeam: boolean;
-  roles: RoleModel[];
   profiles: ProfileInfo[] | null;
-  autoChoice: AutoModelChoice;
+  choice: ModelChoice;
   draft: {
     attachmentsBusy: boolean;
     imagesBusy: boolean;
@@ -70,7 +62,6 @@ export function composerAvailability({
     missingChips: readonly unknown[];
     text: string;
   };
-  blocked: Blocked;
   steerTarget: string;
   /** The run's record is not read yet, so where Send goes is not known. */
   loading: boolean;
@@ -79,59 +70,34 @@ export function composerAvailability({
   const imageCount = draft.images.length;
   const chipCount = draft.chips.length;
   const missingChipCount = draft.missingChips.length;
-  // UX-04: with live models chosen, a role whose model is not connected stops the request
-  // before it is sent, with the way to connect it.
-  const notReady =
-    runMode === 'live' && intent === 'next' && profiles
-      ? roles.filter((r) => !profiles.some((p) => p.profileId === r.profileId && p.available))
-      : [];
-  // an auto request on a disconnected model is stopped, never simulated instead.
-  const autoBlocked =
-    isAuto && intent === 'next' && profiles !== null && autoNotReady(autoChoice, profiles, runMode);
-  const autoProfile = profiles?.find((p) => p.profileId === autoChoice.modelProfile);
-  const reasoningBlocked =
-    isAuto && intent === 'next' && autoReasoningUnsupported(autoChoice, profiles, runMode);
-  const liveUnavailable = runMode === 'live' && !live && intent === 'next';
-  const savedRequestUnavailable =
-    missingTeam ||
-    (runMode === 'live' && !live) ||
-    (isAuto && profiles !== null && autoNotReady(autoChoice, profiles, runMode)) ||
-    (isAuto && autoReasoningUnsupported(autoChoice, profiles, runMode)) ||
-    (runMode === 'live' &&
-      profiles !== null &&
-      roles.some(
-        (role) =>
-          !profiles.some((profile) => profile.profileId === role.profileId && profile.available),
-      ));
+  const forNewRun = intent === 'next' || intent === 'queue';
+  const modelBlocked = forNewRun && profiles !== null && modelNotReady(choice, profiles, runMode);
+  const profile = profiles?.find((p) => p.profileId === choice.modelProfile);
+  const reasoningBlocked = forNewRun && reasoningUnsupported(choice, profiles, runMode);
+  const liveUnavailable = runMode === 'live' && !live && forNewRun;
   const unavailable =
     liveUnavailable ||
     attachmentsBusy ||
     imagesBusy ||
     loading ||
-    autoBlocked ||
+    modelBlocked ||
     reasoningBlocked ||
-    notReady.length > 0 ||
-    blocked !== null ||
     missingChipCount > 0 ||
     startItemsOver(intent, draft) > 0 ||
     (requestTextCount(intent, draft.text)?.over ?? 0) > 0 ||
-    (missingTeam && intent === 'next') ||
     (intent === 'steer' && !steerTarget);
   // Items this intent does not carry share one notice and one wording (#89). Text attachments
   // ride every send; references and images a new or a next request (features/composer-flow.md
   // "합류 대상").
-  const forNewRun = intent === 'next' || intent === 'queue';
   const heldForNew = [
     ...(chipCount && !forNewRun ? (['references'] as const) : []),
     ...(imageCount > 0 && !forNewRun ? (['images'] as const) : []),
   ];
   return {
-    notReady,
-    autoBlocked,
-    autoProfile,
+    modelBlocked,
+    profile,
     reasoningBlocked,
     liveUnavailable,
-    savedRequestUnavailable,
     unavailable,
     heldForNew,
   };

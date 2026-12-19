@@ -64,14 +64,13 @@ export function McpConnection({
   const t = useTranslations('Harness'),
     r = useTranslations('Resources'),
     n = useTranslations('Navigation'),
-    picker = useTranslations('TeamEditor.toolPicker'),
     f = useTranslations('Failure');
   const navigation = useSettingsNavigation();
   const { repository, workspaces } = useServices();
   const [copies, setCopies] = useState<{ id: string; name: string }[]>([]);
   useEffect(() => {
     let owned = true;
-    if (!recorded && server.transport === 'stdio' && workspaces)
+    if (!recorded && !contextSession && server.transport === 'stdio' && workspaces)
       void repository
         .listSessions(projectId)
         .then(async (sessions) => {
@@ -90,7 +89,7 @@ export function McpConnection({
     return () => {
       owned = false;
     };
-  }, [projectId, repository, workspaces, server.transport, recorded]);
+  }, [projectId, repository, workspaces, server.transport, recorded, contextSession]);
   const [ownSessionId, setSessionId] = useState('');
   const sessionId = externalCheck?.sessionId ?? contextSession ?? ownSessionId;
   const [probeId, setProbeId] = useState<string | null>(null);
@@ -214,7 +213,7 @@ export function McpConnection({
   ) : null;
   return (
     <div className="flex flex-col gap-6">
-      {!recorded && server.transport === 'stdio' ? (
+      {!recorded && !contextSession && server.transport === 'stdio' ? (
         <section className="settings-row">
           <div>
             <h3>{r('workingCopy')}</h3>
@@ -530,7 +529,7 @@ export function McpConnection({
                 });
             }}
           >
-            {probeId ? r('probeRunning') : externalCheck ? picker('probe') : r('probe')}
+            {probeId ? r('probeRunning') : externalCheck ? r('checkTools') : r('probe')}
           </Button>
           {probeId ? (
             <Button

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createTextAttachment } from '@corral/core';
-import { linearCorral } from '@corral/testkit';
+import { agentConfig } from '@corral/testkit';
 import {
   createFauxCore,
   fauxAssistantMessage,
@@ -73,16 +73,14 @@ it('core worker supplies image read pixels to its next model request', async () 
       },
     }),
   });
-  const role = linearCorral(['writer']).roles[0];
-  if (!role) throw new Error('missing role');
   const handle = await adapter.start(
     {
       runId: 'run_1',
       executionId: 'exec_1',
       taskId: 'task_1',
-      nodeId: 'writer',
+      purpose: 'main',
       attemptNo: 1,
-      role: { ...role, allowedCollaborationTools: ['read_artifact'] },
+      agent: agentConfig({ allowedCollaborationTools: ['read_artifact'] }),
       modelProfile: 'model-a',
       mode: 'live',
       model: {
@@ -93,10 +91,9 @@ it('core worker supplies image read pixels to its next model request', async () 
         imageInput: true,
       },
       depth: 0,
-      round: null,
+      round: 1,
       criteriaVersionId: 'crit_1',
-      assignment: { kind: 'scheduled' },
-      capabilities: { delegateTo: [], askTo: [] },
+      assignment: { kind: 'main' },
       inputs: [
         { name: 'brief', kind: 'run_input', artifactVersionId: null, text: 'Read the image.' },
       ],

@@ -25,7 +25,6 @@ const inputs = (bodyHash: string): RequestInputs => ({
   instructions: {
     request: { text: 'Summarize', bytes: 9 },
     role: { text: 'Write plainly.', bytes: 14 },
-    step: null,
     criteria: { lines: ['Names its sources.'], changed: false },
     directives: [
       { directiveId: 'dir_1', text: 'Shorter.', origin: 'user', state: 'first', since: 2 },

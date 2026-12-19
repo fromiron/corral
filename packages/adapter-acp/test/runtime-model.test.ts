@@ -234,3 +234,25 @@ describe('permission requests', () => {
     assert.equal(acpPermissionPolicy(cwd, request.toolCall)('accept_edits'), 'ask');
   });
 });
+
+it('preserves public ACP progress without promoting malformed tasks to a plan', () => {
+  const entries = [
+    { content: 'Read tests', status: 'completed', priority: 'high' },
+    { content: 'Check edits', status: 'in_progress', priority: 'medium' },
+  ];
+  assert.deepEqual(update({ sessionUpdate: 'plan', entries }).events, [
+    {
+      _tag: 'PlanUpdated',
+      items: [
+        { title: 'Read tests', status: 'completed' },
+        { title: 'Check edits', status: 'in_progress' },
+      ],
+    },
+  ]);
+  for (const entry of [
+    { content: '', status: 'completed' },
+    { content: 'Test', status: 'invented' },
+  ]) {
+    assert.deepEqual(update({ sessionUpdate: 'plan', entries: [entry] }).events, []);
+  }
+});

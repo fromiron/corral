@@ -97,16 +97,9 @@ describe('overview usage widget', () => {
     expect(usageSummary(projection)).toMatchObject({ input: null, inputUnreported: 1 });
   });
 
-  it('counts unreported usage apart, never as zero, and counts team choice requests', () => {
+  it('counts a finished model request even when its usage is missing', () => {
     const projection = run();
-    projection.usage.route = {
-      usageId: 'route',
-      kind: 'auto_route',
-      profileId: null,
-      inputTokens: null,
-      outputTokens: null,
-      costMicros: null,
-    };
+    projection.modelCalls.extra = call('extra', null, true);
     expect(usageSummary(projection)).toMatchObject({ outputTokens: 257, requests: 5, unknown: 2 });
     const empty = emptyProjection('run_empty');
     expect(usageSummary(empty)).toBeNull();
@@ -169,9 +162,30 @@ describe('overview widget order', () => {
 it('keeps the current attempt per task and does not reuse a failed earlier attempt', () => {
   const projection = emptyProjection('run_attempts');
   const executions = [
-    { executionId: 'old', taskId: 'task', nodeId: 'agent', attemptNo: 1, status: 'failed' },
-    { executionId: 'current', taskId: 'task', nodeId: 'agent', attemptNo: 2, status: 'succeeded' },
-    { executionId: 'other', taskId: 'other_task', nodeId: 'agent', attemptNo: 1, status: 'active' },
+    {
+      executionId: 'old',
+      taskId: 'task',
+      purpose: 'main',
+      name: 'agent',
+      attemptNo: 1,
+      status: 'failed',
+    },
+    {
+      executionId: 'current',
+      taskId: 'task',
+      purpose: 'main',
+      name: 'agent',
+      attemptNo: 2,
+      status: 'succeeded',
+    },
+    {
+      executionId: 'other',
+      taskId: 'other_task',
+      purpose: 'main',
+      name: 'agent',
+      attemptNo: 1,
+      status: 'active',
+    },
   ] as RunProjection['executions'][string][];
   projection.executionOrder = executions.map((execution) => execution.executionId);
   projection.executions = Object.fromEntries(

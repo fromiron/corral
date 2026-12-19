@@ -10,6 +10,7 @@ import { fileLimit, scopedPath } from './paths.ts';
 export async function inspectReviewTree(
   directory: string,
   tree: string,
+  include: 'all' | 'checks' = 'all',
 ): Promise<SharedConfigStatus> {
   const env = { GIT_NO_REPLACE_OBJECTS: '1' };
   const options = { env, maxBuffer: fileLimit };
@@ -32,9 +33,7 @@ export async function inspectReviewTree(
           tree,
           '--',
           '.corral/checks.json',
-          '.corral/scenarios.json',
-          '.corral/skills',
-          '.corral/crews',
+          ...(include === 'all' ? ['.corral/scenarios.json', '.corral/skills'] : []),
         ],
         options,
       )

@@ -57,8 +57,9 @@ it("offers the advisor's control after a refusal of the advisor's model, and onl
   const html = renderToStaticMarkup(
     <IntlProvider locale="en" messages={messages}>
       <RefusalHelp
-        code="GRAPH_INVALID"
-        message="Advisor model model-x: no such model profile"
+        code="SCHEMA_INVALID"
+        reason="advisor_model"
+        message="model-x: no such model profile"
         onAdvisor={() => {}}
       />
     </IntlProvider>,
@@ -66,7 +67,7 @@ it("offers the advisor's control after a refusal of the advisor's model, and onl
   expect(html).toContain('data-kind="advisor"');
   // One line of reason; the runtime's words fold away.
   expect(html).toContain(messages.Refusal.advisor);
-  expect(html).toMatch(/<details>.*Advisor model model-x.*<\/details>/);
+  expect(html).toMatch(/<details>.*model-x.*<\/details>/);
   expect(html).toContain(messages.Refusal.chooseAdvisor);
   expect(html).not.toContain(messages.Refusal.connect);
 });

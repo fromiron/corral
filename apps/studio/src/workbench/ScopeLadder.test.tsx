@@ -46,22 +46,20 @@ async function show(current: 'personal' | 'project') {
 }
 const { ladder } = messages.Harness;
 
-it('is one list of four rows, each layer named once, in the order a run applies them', async () => {
+it('is one list of three rows, each layer named once, in the order a run applies them', async () => {
   const container = await show('personal');
   const rows = [...container.querySelectorAll('ol > li')];
   expect(rows.map((row) => row.querySelector('h4')?.textContent)).toEqual([
     ladder.personal,
     ladder.project,
-    ladder.role,
     ladder.run,
   ]);
-  for (const name of [ladder.personal, ladder.project, ladder.role, ladder.run])
+  for (const name of [ladder.personal, ladder.project, ladder.run])
     expect(container.textContent?.split(name)).toHaveLength(2);
   // What each layer covers and what it replaces stays said.
   expect(rows.map((row) => row.querySelector('p')?.textContent)).toEqual([
     ladder.personalHint,
     ladder.projectHint,
-    ladder.roleHint,
     ladder.runHint,
   ]);
   expect(container.textContent).toContain(messages.Harness.ladderRule);

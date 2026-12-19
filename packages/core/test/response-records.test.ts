@@ -1,7 +1,7 @@
 import {
   FakeClock,
   Gate,
-  linearCorral,
+  runRequest,
   ScriptedAgentAdapter,
   SequentialIdFactory,
 } from '@corral/testkit';
@@ -34,12 +34,7 @@ describe('model and document response lifetimes', () => {
         }),
       }),
     );
-    const { runId } = await transport.startRun({
-      schemaVersion: '0.1',
-      commandId: 'start',
-      definition: linearCorral(['writer']),
-      mode: 'mock',
-    });
+    const { runId } = await transport.startRun(runRequest({ commandId: 'start' }));
     if (!runId) throw new Error('run start failed');
     await secondRequest.wait();
     const finished = store.readEvents(runId, 0).find((e) => e.type === 'model.finished');
@@ -96,12 +91,7 @@ describe('model and document response lifetimes', () => {
       }),
     });
     const transport = new InProcessTransport(coordinator);
-    const { runId } = await transport.startRun({
-      schemaVersion: '0.1',
-      commandId: 'estimated-input',
-      definition: linearCorral(['writer']),
-      mode: 'mock',
-    });
+    const { runId } = await transport.startRun(runRequest({ commandId: 'estimated-input' }));
     if (!runId) throw new Error('run start failed');
     const p = await waitForProjection(transport, runId, (v) => v.status === 'failed');
     expect(
@@ -139,12 +129,7 @@ describe('model and document response lifetimes', () => {
         }),
       }),
     );
-    const { runId } = await transport.startRun({
-      schemaVersion: '0.1',
-      commandId: 'failed-model-call',
-      definition: linearCorral(['writer']),
-      mode: 'mock',
-    });
+    const { runId } = await transport.startRun(runRequest({ commandId: 'failed-model-call' }));
     if (!runId) throw new Error('run start failed');
     await waitForProjection(transport, runId, (p) => p.status === 'failed');
     const finished = store.readEvents(runId, 0).find((e) => e.type === 'model.finished');
@@ -155,8 +140,8 @@ describe('model and document response lifetimes', () => {
   });
 
   it('freezes the fetched response and links only subsequent requests to it', async () => {
-    const definition = linearCorral(['writer']);
-    const role = definition.roles[0];
+    const definition = runRequest();
+    const role = definition.main;
     if (!role) throw new Error('missing writer');
     role.allowedWorkTools.push('read_document');
     const store = new InMemoryRunStore();
@@ -207,12 +192,7 @@ describe('model and document response lifetimes', () => {
         },
       }),
     );
-    const { runId } = await transport.startRun({
-      schemaVersion: '0.1',
-      commandId: 'start',
-      definition,
-      mode: 'mock',
-    });
+    const { runId } = await transport.startRun({ ...definition, commandId: 'start' });
     if (!runId) throw new Error('run start failed');
     await responsesReady.wait();
     const { projection: active } = await transport.getSnapshot(runId);

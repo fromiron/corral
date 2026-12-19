@@ -119,7 +119,8 @@ async function setup(options: { gh?: GhRunner } = {}) {
     return created.session.sessionId;
   };
   const turn = async (sessionId: string, commandId: string, brief: string) => {
-    const started = await transport.startAuto({
+    const started = await transport.startRun({
+      schemaVersion: '0.1',
       commandId,
       sessionId,
       brief,
@@ -231,8 +232,7 @@ describe('pinning without a server (features/transparent-context.md 고정 참�
   const conversation = (over: Partial<WorkSession>): WorkSession => ({
     sessionId: 'session_source',
     projectId: 'default',
-    corralId: null,
-    auto: null,
+    choice: null,
     title: 'Source',
     objective: '',
     pinned: false,
@@ -247,7 +247,8 @@ describe('pinning without a server (features/transparent-context.md 고정 참�
   const run = (index: number, status: RunSummary['status'] = 'succeeded'): RunSummary => ({
     runId: `run_${String(index).padStart(2, '0')}`,
     status,
-    corralId: 'corral_x',
+    requestId: 'request_' + index,
+    round: 1,
     startedAt: `2026-12-07T00:00:${String(index).padStart(2, '0')}.000Z`,
     projectId: 'default',
     sessionId: 'session_source',
@@ -603,9 +604,9 @@ describe('side question (features/transparent-context.md 곁질문)', () => {
     await waitForProjection(s.transport, runId, (p) => p.status === 'succeeded');
     const seen = s.inputs.at(-1);
     expect(seen?.conversation?.turns.map((turn) => turn.runId)).toEqual([first]);
-    expect(seen?.role.allowedWorkTools).toEqual([]);
+    expect(seen?.agent.allowedWorkTools).toEqual([]);
     expect((await s.transport.listRuns()).map((run) => run.runId)).toEqual([first]);
-    expect((await s.transport.getRunDefinition(runId))?.id).toMatch(/^aside_/);
+    expect((await s.transport.getRunSnapshot(runId))?.aside).toBe(true);
 
     const withResult = await s.send('POST', '/runs/explain', {
       commandId: 'cmd_aside_2',

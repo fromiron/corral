@@ -25,8 +25,8 @@
     "runId": "run_demo_01",
     "type": "patch",
     "payload": {
-      "kind": "node_future",
-      "nodeId": "write",
+      "kind": "execution_future",
+      "purpose": "main",
       "modelProfile": "model-b"
     },
     "expectedControlRevision": 2
@@ -37,9 +37,9 @@
     "runId": "run_demo_01",
     "type": "patch",
     "payload": {
-      "kind": "loop_limit",
-      "nodeId": "review_loop",
-      "maxIterations": 3
+      "kind": "execution_future",
+      "purpose": "inspect",
+      "prompt": "읽기 전용으로 재현 조건을 확인해 주세요."
     },
     "expectedControlRevision": 3
   },

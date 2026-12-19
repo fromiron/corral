@@ -25,7 +25,7 @@ export async function withLiveProfile(
   work: (session: LiveProfileServer) => Promise<void>,
   live = createLiveModels(),
 ) {
-  const configPath = process.env.CORRAL_LIVE_CONFIG ?? join(ROOT, '.corral/config.json');
+  const configPath = process.env.CORRAL_LIVE_CONFIG ?? join(ROOT, '.corral-state/config.json');
   const parsed = parseWorkspaceConfig(JSON.parse(readFileSync(configPath, 'utf8')));
   if (!parsed.ok) throw new Error('Invalid live model configuration');
   const profile = parsed.config.modelProfiles?.find((item) => item.id === profileId);
@@ -49,9 +49,9 @@ export async function withLiveProfile(
   };
   const deadline = setTimeout(stop, deadlineMs);
   try {
-    mkdirSync(join(directory, '.corral'));
+    mkdirSync(join(directory, '.corral-state'));
     writeFileSync(
-      join(directory, '.corral/config.json'),
+      join(directory, '.corral-state/config.json'),
       JSON.stringify({
         schemaVersion: '0.1',
         modelProfiles: [profile],

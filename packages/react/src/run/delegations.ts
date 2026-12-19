@@ -5,8 +5,8 @@ export interface RunDelegation {
   taskId: string;
   executionId: string;
   giverExecutionId: string;
-  giverNodeId: string;
-  nodeId: string;
+  giverPurpose: string;
+  purpose: string;
   label: string | null;
 }
 
@@ -30,13 +30,13 @@ export function runDelegations(projection: RunProjection | null): RunDelegation[
     const giver = execution.parentExecutionId
       ? projection.executions[execution.parentExecutionId]
       : undefined;
-    if (!giver || execution.advisor || responders.has(execution.taskId)) continue;
+    if (!giver || execution.purpose !== 'inspect' || responders.has(execution.taskId)) continue;
     delegations.push({
       taskId: execution.taskId,
       executionId: execution.executionId,
       giverExecutionId: giver.executionId,
-      giverNodeId: giver.nodeId,
-      nodeId: execution.nodeId,
+      giverPurpose: giver.purpose,
+      purpose: execution.purpose,
       label: projection.tasks[execution.taskId]?.label ?? null,
     });
   }

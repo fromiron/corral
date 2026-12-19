@@ -2,9 +2,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
-import { templateForWorkspace } from '../../src/demo/templates.ts';
-import { expect, loadTools, test } from '../server/harness.ts';
-import { newConversation, requestBox, runGoing } from '../workbench.ts';
+import { expect, test } from '../server/harness.ts';
+import { newConversation, requestBox, runGoing, stopRun } from '../workbench.ts';
 import { createProbe, type ShiftResult, waitForStill } from './probe.ts';
 
 // The run row's fixed parts (docs/specs/features/composer-flow.md, "튐 없는 본문" rule 3): the
@@ -153,21 +152,17 @@ test('the run row holds its lines from the first words to the end', async ({ pag
     return run ? corral.server.coordinator.getSnapshot(run.runId).projection.status : null;
   };
   corral.fake?.setResponses([
-    loadTools('update_plan'),
     async () => {
       first.reach();
       await first.opened;
       const run = runs()[0];
       if (!run) throw new Error('missing run');
-      const { projection } = corral.server.coordinator.getSnapshot(run.runId);
+
       return fauxAssistantMessage(
         [
           { type: 'text', text: line },
           fauxToolCall('update_plan', {
-            scope: 'execution',
-            expectedRevision: 0,
-            criteriaVersionId: projection.currentCriteriaVersionId,
-            items: [{ id: 'answer', title: 'Answer the request', status: 'completed' }],
+            items: [{ title: 'Answer the request', status: 'completed' }],
           }),
         ],
         { stopReason: 'toolUse' },
@@ -185,7 +180,9 @@ test('the run row holds its lines from the first words to the end', async ({ pag
   await requestBox(page).fill('A request');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await first.reached;
-  const row = page.locator('[data-chat-item]').filter({ has: page.getByTestId('turn-run') });
+  const row = page
+    .locator('[data-chat-item]')
+    .filter({ has: page.locator('[data-testid^="run-card-"]') });
   await expect(row).toHaveCount(1);
   const item = (await row.getAttribute('data-chat-item')) as string;
   await waitForStill(page);
@@ -244,7 +241,9 @@ test('an opened log stays open, at the same height, when its row leaves the wind
   await newConversation(page);
   await requestBox(page).fill('A request');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
-  const row = page.locator('[data-chat-item]').filter({ has: page.getByTestId('turn-run') });
+  const row = page
+    .locator('[data-chat-item]')
+    .filter({ has: page.locator('[data-testid^="run-card-"]') });
   await expect(row.getByTestId('chat-result')).toContainText('A short answer on one line.', {
     timeout: 30_000,
   });
@@ -254,7 +253,7 @@ test('an opened log stays open, at the same height, when its row leaves the wind
   await fillers(page, sessionId);
   // Before the entry arrives, the run can briefly stand alone. Read the persisted row key
   // after reloading, and verify the exact run rather than a transient pre-reload item key.
-  const target = row.filter({ has: page.getByRole('region', { name: 'Run #1', exact: true }) });
+  const target = row.filter({ has: page.getByTestId(`run-card-${run.runId}`) });
   await page.reload();
   await expect(page.locator('[data-chat-item]').first()).toBeVisible();
   await waitForStill(page);
@@ -265,10 +264,7 @@ test('an opened log stays open, at the same height, when its row leaves the wind
   await waitForStill(page);
   const item = await target.getAttribute('data-chat-item');
   if (!item) throw new Error('Missing the persisted item id');
-  await expect(target.getByRole('link', { name: 'Open in Results' })).toHaveAttribute(
-    'href',
-    new RegExp(`[?&]run=${run.runId}(&|$)`),
-  );
+  await expect(target.getByRole('link', { name: 'Open in Results' })).toHaveCount(0);
   // The person opens the run's log.
   const toggle = target.locator('[data-chat-part="head"] button[aria-expanded]');
   await toggle.click();
@@ -414,19 +410,15 @@ test('a run that fails after its words holds its head and its body’s top edge'
     return run ? corral.server.coordinator.getSnapshot(run.runId).projection.status : null;
   };
   corral.fake?.setResponses([
-    loadTools('update_plan'),
     async () => {
       const run = runs()[0];
       if (!run) throw new Error('missing run');
-      const { projection } = corral.server.coordinator.getSnapshot(run.runId);
+
       return fauxAssistantMessage(
         [
           { type: 'text', text: line },
           fauxToolCall('update_plan', {
-            scope: 'execution',
-            expectedRevision: 0,
-            criteriaVersionId: projection.currentCriteriaVersionId,
-            items: [{ id: 'answer', title: 'Answer the request', status: 'in_progress' }],
+            items: [{ title: 'Answer the request', status: 'in_progress' }],
           }),
         ],
         { stopReason: 'toolUse' },
@@ -444,7 +436,9 @@ test('a run that fails after its words holds its head and its body’s top edge'
   await requestBox(page).fill('A request');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await last.reached;
-  const row = page.locator('[data-chat-item]').filter({ has: page.getByTestId('turn-run') });
+  const row = page
+    .locator('[data-chat-item]')
+    .filter({ has: page.locator('[data-testid^="run-card-"]') });
   await expect(row.getByTestId('live-text')).toContainText(line, { timeout: 30_000 });
   const item = (await row.getAttribute('data-chat-item')) as string;
   await waitForStill(page);
@@ -464,66 +458,49 @@ test('a run that fails after its words holds its head and its body’s top edge'
   );
 });
 
-// A team run whose Output also takes the review: a row with one result block under its kind's
-// name, at the same height on every frame of its return.
 test.describe('a row with one result block', () => {
+  const second = hold();
   test.use({
     live: false,
     codexLogin: false,
-    streamTokensPerSecond: 0,
-    agentReply: { reply: () => `# Release plan\n\n${'A recorded result. '.repeat(12)}` },
+    investigations: true,
+    agentReply: {
+      reply: () => `# Release plan\n\n${'A recorded result. '.repeat(12)}`,
+      beforeReply: async (turn, input) => {
+        if (
+          turn === 2 &&
+          input.assignment.kind === 'delegated' &&
+          input.assignment.brief.includes('part 2')
+        ) {
+          second.reach();
+          await second.opened;
+        }
+      },
+    },
   });
+  test.afterEach(() => second.open());
 
   test('returns at the height it left with', async ({ page, corral }) => {
     test.setTimeout(180_000);
-    const definition = structuredClone(
-      templateForWorkspace('research-team', 'one_block').definition,
-    );
-    for (const node of definition.nodes)
-      if (node.type === 'output')
-        node.inputBindings.push({ kind: 'task_output', name: 'review', sourceNodeId: 'review' });
     await corral.open('/');
-    const started = await page.evaluate(
-      async ({ definition }) => {
-        const { csrfToken } = await (await fetch('/api/v1/session')).json();
-        const call = async (path: string, body: unknown) => {
-          const response = await fetch(`/api/v1${path}`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
-            body: JSON.stringify(body),
-          });
-          if (!response.ok) throw new Error(`Fixture ${path}: ${response.status}`);
-          return response.json();
-        };
-        const { record } = await call('/corrals', { definition });
-        const { session } = await call('/sessions', {
-          projectId: 'default',
-          title: 'Review the release plan',
-          corralId: record.corralId,
-        });
-        const result = await call('/runs', {
-          schemaVersion: '0.1',
-          commandId: 'run-row-one-block',
-          mode: 'mock',
-          sessionId: session.sessionId,
-          corralId: record.corralId,
-          definitionRevision: record.definitionRevision,
-        });
-        await call(`/sessions/${session.sessionId}/entries`, {
-          intent: 'next',
-          text: 'Review the plan',
-          state: 'started',
-          runId: result.runId,
-        });
-        return { sessionId: session.sessionId as string, runId: result.runId as string };
-      },
-      { definition },
-    );
+    await newConversation(page);
+    await requestBox(page).fill('Investigate the release plan.');
+    await requestBox(page).press('Enter');
+    await second.reached;
+    const started = corral.server.coordinator.listRuns()[0];
+    if (!started?.sessionId) throw new Error('Missing investigation');
+    const projection = () => corral.server.coordinator.getSnapshot(started.runId).projection;
     await expect
-      .poll(() => corral.server.coordinator.getSnapshot(started.runId).projection.status, {
-        timeout: 30_000,
-      })
-      .toBe('succeeded');
+      .poll(() =>
+        Object.values(projection().executions).filter(
+          (item) => item.purpose === 'inspect' && item.status === 'succeeded',
+        ),
+      )
+      .toHaveLength(1);
+    await stopRun(page);
+    await expect.poll(() => projection().status).toBe('cancelling');
+    second.open();
+    await expect.poll(() => projection().status, { timeout: 30_000 }).toBe('cancelled');
     await fillers(page, started.sessionId);
     await corral.open(`/sessions/${started.sessionId}`);
     await expect(page.locator('[data-chat-item]').first()).toBeVisible();
@@ -533,7 +510,8 @@ test.describe('a row with one result block', () => {
     await expect(target).toBeVisible();
     await waitForStill(page);
     await expect(target.locator('details[data-testid="chat-result"]')).toHaveCount(1);
-    await expect(target.locator('ul[aria-labelledby]')).toHaveCount(1);
+    await expect(target.getByRole('list', { name: 'Partial result', exact: true })).toHaveCount(1);
+    await expect(target.getByRole('heading', { name: 'Release plan' })).toBeVisible();
     const item = target.locator('xpath=ancestor::*[@data-chat-item][1]');
     const before = (await item.boundingBox())?.height ?? 0;
     expect(before).toBeGreaterThan(0);

@@ -10,7 +10,6 @@ import {
 import { lazy, Suspense } from 'react';
 import { compareSearch, loadCompareEntry } from './compareEntry.ts';
 import { takeDemoReturn } from './demo/navigation.ts';
-import { type DemoTemplateId, demoTemplate } from './demo/templates.ts';
 import { InboxPage, validateInboxSearch } from './pages/inbox/InboxPage.tsx';
 import { LibraryPage, validateLibrarySearch } from './pages/library/LibraryPage.tsx';
 import { WorkspacePage } from './pages/projects/WorkspacePage.tsx';
@@ -19,7 +18,6 @@ import { ErrorView, NotFoundView, PageErrorView, RootLayout } from './pages/shel
 import { currentProject, projectOfRun } from './projects.ts';
 import type { StudioServices } from './services.tsx';
 import { SessionScreen } from './sessionPageEntry.ts';
-import { WORKSPACE_TEMPLATES } from './templates.ts';
 import {
   type SettingsSearch,
   validateSettingsOverlay,
@@ -29,7 +27,6 @@ import {
 import {
   reviewSessionSearch,
   runSessionSearch,
-  validateEditorSearch,
   validateReviewSearch,
   validateRunSearch,
   validateSessionSearch,
@@ -46,25 +43,10 @@ const rootRoute = createRootRouteWithContext<{ services: StudioServices; runLook
   errorComponent: ErrorView,
 });
 
-// Old creation addresses remain usable without reviving the chooser.
-const draftSearch = (
-  search: Record<string, unknown>,
-): { draft?: boolean; blank?: boolean; newSession?: boolean } => ({
-  ...(search.draft === true || search.draft === 1 || search.draft === '1' ? { draft: true } : {}),
-  ...(search.blank === true || search.blank === 1 || search.blank === '1' ? { blank: true } : {}),
+const draftSearch = (search: Record<string, unknown>): { newSession?: boolean } => ({
   ...(search.newSession === true || search.newSession === 'true' ? { newSession: true } : {}),
 });
 
-function redirectCreation(project: string, search: { draft?: boolean; blank?: boolean }) {
-  if (search.draft || search.blank)
-    throw redirect({
-      to: '/corrals/new/edit',
-      search: { project, ...(search.draft ? { assistant: 1 as const } : {}) },
-      replace: true,
-    });
-}
-
-/** `/` is the project worked in last; old links to it keep working. */
 const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
@@ -106,34 +88,14 @@ export const libraryRoute = createRoute({
   path: '/library',
   validateSearch: validateLibrarySearch,
   beforeLoad: ({ search }) => {
-    throw redirect({ to: '/library/teams', search, replace: true });
+    throw redirect({ to: '/library/skills', search, replace: true });
   },
-});
-export const libraryTeamsRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/library/teams',
-  validateSearch: validateLibrarySearch,
-  beforeLoad: ({ search }) => redirectCreation(search.project ?? currentProject(), search),
-  component: () => <LibraryPage view="teams" />,
-});
-const libraryAgentsRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/library/agents',
-  validateSearch: validateLibrarySearch,
-  component: () => <LibraryPage view="agents" />,
 });
 const librarySkillsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/library/skills',
   validateSearch: validateLibrarySearch,
   component: () => <LibraryPage view="skills" />,
-});
-export const libraryTemplatesRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/library/templates',
-  validateSearch: validateLibrarySearch,
-  beforeLoad: ({ search }) => redirectCreation(search.project ?? currentProject(), search),
-  component: () => <LibraryPage view="templates" />,
 });
 export const libraryResourcesRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -142,38 +104,25 @@ export const libraryResourcesRoute = createRoute({
   component: () => <LibraryPage view="resources" />,
 });
 
-/** One project's Corrals and runs: what `/` showed before projects. */
 export const workspaceRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/projects/$projectId',
   validateSearch: draftSearch,
-  // Replace old addresses so Back goes to the previous work surface.
-  beforeLoad: ({ location, params, search }) => {
-    redirectCreation(params.projectId, search);
-    if (location.hash.replace(/^#/, '') === 'corrals')
-      throw redirect({
-        to: '/library/teams',
-        search: { project: params.projectId, ...validateSettingsOverlay({ ...search }) },
-        replace: true,
-      });
-  },
   loader: async ({ context, params }) => {
     const { promptStash, repository } = context.services;
     const inventoryStarted = promptStash.now();
-    const [projects, allCorrals, allRuns, originRepository, inventory, projectSessions] =
-      await Promise.all([
-        context.services.repository.listProjects(),
-        context.services.repository.list(),
-        context.services.transport.listRuns(),
-        context.services.automation
-          ? context.services.automation.prImages(params.projectId).then(
-              (images) => images.originRepository,
-              () => null,
-            )
-          : null,
-        repository.sessionInventory?.(),
-        repository.sessionInventory ? repository.listSessions(params.projectId) : undefined,
-      ]);
+    const [projects, allRuns, originRepository, inventory, projectSessions] = await Promise.all([
+      context.services.repository.listProjects(),
+      context.services.transport.listRuns(),
+      context.services.automation
+        ? context.services.automation.prImages(params.projectId).then(
+            (images) => images.originRepository,
+            () => null,
+          )
+        : null,
+      repository.sessionInventory?.(),
+      repository.sessionInventory ? repository.listSessions(params.projectId) : undefined,
+    ]);
     const sessions =
       projectSessions ??
       (await Promise.all(projects.map((p) => repository.listSessions(p.projectId)))).flat();
@@ -198,12 +147,9 @@ export const workspaceRoute = createRoute({
     return {
       project,
       projects,
-      corrals: allCorrals.filter((c) => c.projectId === project.projectId),
-      runs: allRuns.filter(
-        (r) => projectOfRun(r, allCorrals, sessionProjects) === project.projectId,
-      ),
+      runs: allRuns.filter((r) => projectOfRun(r, sessionProjects) === project.projectId),
       sessions: sessions.filter((x) => x.projectId === project.projectId),
-      totals: { corrals: allCorrals.length, runs: allRuns.length },
+      totals: { runs: allRuns.length },
       originRepository,
     };
   },
@@ -217,17 +163,15 @@ export const sessionRoute = createRoute({
   validateSearch: validateSessionSearch,
   loader: async ({ context, params }) => {
     const fromDemo = context.services.mode === 'server' && takeDemoReturn() === params.sessionId;
-    const [session, projects, corrals] = await Promise.all([
+    const [session, projects] = await Promise.all([
       context.services.repository.getSession(params.sessionId),
       context.services.repository.listProjects(),
-      context.services.repository.list(),
     ]);
     if (!session && fromDemo) throw redirect({ to: '/', replace: true });
     if (!session) throw notFound();
     return {
       session,
       project: projects.find((p) => p.projectId === session.projectId) ?? null,
-      corrals: corrals.filter((c) => c.projectId === session.projectId),
     };
   },
   component: SessionScreen,
@@ -265,12 +209,11 @@ export const projectsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/projects',
   loader: async ({ context }) => {
-    const [projects, corrals, runs] = await Promise.all([
+    const [projects, runs] = await Promise.all([
       context.services.repository.listProjects(),
-      context.services.repository.list(),
       context.services.transport.listRuns(),
     ]);
-    return { projects, corrals, runs };
+    return { projects, runs };
   },
   component: lazyRouteComponent(() => import('./pages/projects/ProjectsPage.tsx'), 'ProjectsPage'),
 });
@@ -278,67 +221,7 @@ export const projectsRoute = createRoute({
 export const demoRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/demo',
-  validateSearch: (search: Record<string, unknown>): { template?: DemoTemplateId } =>
-    search.template === 'starter' ? { template: 'starter' } : {},
-  loaderDeps: ({ search }) => ({ template: search.template }),
-  loader: async ({ context, deps }) => {
-    const template = demoTemplate(deps.template);
-    // Switching back to a template opened earlier in this tab keeps what was saved there.
-    const existing = await context.services.repository.get(template.definition.id);
-    if (existing) return { record: existing, template: template.id };
-    const result = await context.services.repository.save({
-      definition: template.definition,
-      expectedDefinitionRevision: null,
-    });
-    if (!result.ok) throw new Error(result.message);
-    return { record: result.record, template: template.id };
-  },
-  component: lazyRouteComponent(() => import('./pages/editor/EditorPage.tsx'), 'DemoPage'),
-});
-
-// The parent stays mounted on first save: row selection, viewport, and an in-flight
-// save-and-test belong to the editor, not to the address of the child route.
-const editorsRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/corrals',
-  component: lazyRouteComponent(() => import('./pages/editor/EditorPage.tsx'), 'EditorPage'),
-});
-
-export const newEditorRoute = createRoute({
-  getParentRoute: () => editorsRoute,
-  path: 'new/edit',
-  validateSearch: (raw: Record<string, unknown>) => {
-    const template = WORKSPACE_TEMPLATES.find((id) => id === raw.template);
-    return {
-      ...(typeof raw.project === 'string' && raw.project ? { project: raw.project } : {}),
-      ...(template && template !== 'blank' ? { template } : {}),
-      ...(raw.assistant === 1 || raw.assistant === '1' ? { assistant: 1 as const } : {}),
-    };
-  },
-  loaderDeps: ({ search }) => ({ project: search.project, template: search.template }),
-  loader: async ({ context, deps }) => {
-    const projectId = deps.project ?? currentProject();
-    const projects = await context.services.repository.listProjects();
-    const project = projects.find((item) => item.projectId === projectId);
-    if (!project) throw notFound();
-    if (project.archivedAt)
-      throw redirect({ to: '/library/teams', search: { project: projectId }, replace: true });
-    const newTemplate = WORKSPACE_TEMPLATES.find((id) => id === deps.template) ?? 'blank';
-    return { projectId, newTemplate };
-  },
-});
-
-export const editorRoute = createRoute({
-  getParentRoute: () => editorsRoute,
-  path: '$corralId/edit',
-  // A version of an earlier run the next run starts from, from the Run page.
-  // `fromSession`: opened from a session's menu, so the editor offers the way back.
-  validateSearch: validateEditorSearch,
-  loader: async ({ context, params }) => {
-    const record = await context.services.repository.get(params.corralId);
-    if (!record) throw notFound();
-    return record;
-  },
+  component: lazyRouteComponent(() => import('./demo/DemoPage.tsx'), 'DemoPage'),
 });
 
 /** How long arriving at `/runs/:runId` waits for its session before opening the run page. */
@@ -513,14 +396,6 @@ export const compareRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/compare/ComparePage.tsx'), 'ComparePage'),
 });
 
-export const replayRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/replay',
-  validateSearch: (search: Record<string, unknown>): { sample?: true } =>
-    search.sample === true || search.sample === 1 || search.sample === '1' ? { sample: true } : {},
-  component: lazyRouteComponent(() => import('./pages/replay/ReplayPage.tsx'), 'ReplayPage'),
-});
-
 function createPerformanceRoute() {
   const PerformancePage = lazy(() => import('./pages/performance/PerformancePage.tsx'));
   return createRoute({
@@ -545,10 +420,7 @@ export function createStudioRouter(
       issuesRoute,
       pullsRoute,
       libraryRoute,
-      libraryTeamsRoute,
-      libraryAgentsRoute,
       librarySkillsRoute,
-      libraryTemplatesRoute,
       libraryResourcesRoute,
       projectsRoute,
       workspaceRoute,
@@ -556,7 +428,6 @@ export function createStudioRouter(
       reviewRoute,
       briefReviewRoute,
       demoRoute,
-      editorsRoute.addChildren([newEditorRoute, editorRoute]),
       runRoute,
       runLandingRoute,
       modelSettingsRoute,
@@ -569,7 +440,6 @@ export function createStudioRouter(
       mcpSettingsRoute,
       settingsRoute,
       compareRoute,
-      replayRoute,
       ...(import.meta.env.MODE === 'performance' ? [createPerformanceRoute()] : []),
     ]),
     context: { services, runLookupMs },

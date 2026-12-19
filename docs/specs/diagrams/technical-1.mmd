@@ -1,19 +1,16 @@
 flowchart TB
-  UI[Corral Studio: Canvas / Reins / Run views]
+  UI[Corral Studio: Chat / Changes / Trace]
   API[Fastify: commands / queries / SSE]
-  C[Run Coordinator: serial command admission]
+  C[Coordinator: serial command admission]
   DB[(SQLite: events + projections + artifacts)]
-  G[SequentialPlanRunner]
   FX[Effect dispatcher]
-  P[Pi workers]
+  P[Pi / ACP]
   T[Registered tools]
   M[Model providers]
   UI --> API --> C
   C --> DB
   DB -->|committed events| API
   C --> FX
-  G -->|node requests| C
-  FX --> G
   FX --> P
   P -->|tool and context RPC| C
   P --> M

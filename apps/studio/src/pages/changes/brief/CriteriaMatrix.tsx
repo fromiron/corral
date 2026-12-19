@@ -20,9 +20,7 @@ import { BriefBlock, NoFinding, UnavailableNotice } from './BriefBlock.tsx';
 
 export type CriterionRow = CriteriaMatrixBlock['rows'][number];
 type Check = CriterionRow['linkedChecks'][number];
-type Finding = CriterionRow['counterFindings'][number] & {
-  severity?: CriterionRow['reviewFindings'][number]['severity'];
-};
+type Finding = CriterionRow['reviewFindings'][number] | CriterionRow['counterFindings'][number];
 
 const semibold = { fontVariationSettings: fontWeights.semibold };
 
@@ -204,15 +202,16 @@ function Findings({ sessionId, findings }: { sessionId: string; findings: readon
   return (
     <ul className="m-0 flex list-none flex-col gap-1 p-0">
       {findings.map((finding) => {
+        const id = 'attemptId' in finding ? finding.attemptId : finding.executionId;
         const lead = [
-          ...(finding.severity ? [tc(`severity.${finding.severity}`)] : []),
+          ...('severity' in finding ? [tc(`severity.${finding.severity}`)] : []),
           ...(finding.round === null ? [] : [tc('round', { no: finding.round })]),
         ].join(' · ');
         return (
-          <li key={`${finding.executionId}:${finding.round}:${finding.text}`} className="min-w-0">
+          <li key={`${id}:${finding.text}`} className="min-w-0">
             <Button
               variant="ghost"
-              data-finding={finding.executionId}
+              data-finding={id}
               className="-mx-2 flex h-auto justify-start whitespace-normal px-2 py-1 text-left"
               render={
                 <Link
@@ -222,7 +221,9 @@ function Findings({ sessionId, findings }: { sessionId: string; findings: readon
                     panel: 'run' as const,
                     run: finding.runId,
                     view: 'run' as const,
-                    execution: finding.executionId,
+                    ...('artifactVersionId' in finding
+                      ? { artifact: finding.artifactVersionId }
+                      : { execution: finding.executionId }),
                   }}
                 />
               }

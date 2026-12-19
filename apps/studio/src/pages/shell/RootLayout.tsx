@@ -29,16 +29,7 @@ import {
   useRouter,
   useRouterState,
 } from '@tanstack/react-router';
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { CommandLayer } from '../../CommandPalette.tsx';
 import { OPEN_PALETTE, useRegisterCommands } from '../../commandRegistry.ts';
@@ -52,14 +43,8 @@ import { useServices } from '../../services.tsx';
 import { SESSION_MISSING, ServerUnreachable } from '../../sessionConnection.ts';
 import { useShortcutBindings } from '../../shortcutBindings.ts';
 import { shortcutLabel } from '../../shortcuts.ts';
-import type { WorkspaceTemplateId } from '../../templates.ts';
 import { ConnectionIndicator, useConnectionState } from '../../workbench/ConnectionIndicator.tsx';
 import { documentStore } from '../../workbench/documents/store.ts';
-import {
-  hasUnsavedEditorCopy,
-  newEditorName,
-  subscribeEditorCopies,
-} from '../../workbench/editorDraft.ts';
 import { renderCanvas } from '../../workbench/InteractiveCanvasCard.tsx';
 import { NEW_MEETING, NewMeetingHost } from '../../workbench/NewMeeting.tsx';
 import {
@@ -138,7 +123,6 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
   useBlocker({
     shouldBlockFn: () => false,
     enableBeforeUnload: () =>
-      hasUnsavedEditorCopy(repository) ||
       Boolean(mode === 'server' && workspaces && documentStore(workspaces).hasUnsaved()),
   });
   const t = useTranslations('Studio');
@@ -182,8 +166,6 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
           parentSessionId?: string | null;
           archivedAt?: string | null;
         };
-        definition?: { name: string };
-        newTemplate?: WorkspaceTemplateId;
       }
     | undefined;
   const overlaySearch = validateSettingsOverlay(location.search);
@@ -203,8 +185,7 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
           (selectedRun
             ? (selectedRun.projectId ??
               sidebar.sessions.find((session) => session.sessionId === selectedRun.sessionId)
-                ?.projectId ??
-              sidebar.corrals.find((team) => team.corralId === selectedRun.corralId)?.projectId)
+                ?.projectId)
             : undefined));
   const project = sidebar.projects.find((item) => item.projectId === projectId) ?? data?.project;
   useSessionJump(sidebar.sessions, projectId);
@@ -233,7 +214,7 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
     } else {
       void navigate({
         to: location.pathname,
-        search: { ...withoutSettings(location.search), newSession: undefined, draft: undefined },
+        search: { ...withoutSettings(location.search), newSession: undefined },
         hash: location.hash,
         replace: true,
         resetScroll: false,
@@ -303,7 +284,7 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
             settingsOpenState(previous, {
               overlay,
               owner: settingsOwner,
-              oneShot: Boolean(location.search.newSession || location.search.draft),
+              oneShot: Boolean(location.search.newSession),
               item,
             }),
         };
@@ -338,24 +319,7 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
     ],
   );
   // Outside a project the path is the screen's own name; inside, project then this page.
-  const workspace = useTranslations('Workspace');
-  const newName = useSyncExternalStore(
-    useCallback(
-      (notify) => (data?.newTemplate ? subscribeEditorCopies(repository, notify) : () => {}),
-      [repository, data?.newTemplate],
-    ),
-    () => (data?.newTemplate && projectId ? newEditorName(repository, projectId) : undefined),
-  );
-  const draftTitle = data?.newTemplate
-    ? (newName ??
-      workspace(data.newTemplate === 'blank' ? 'newName' : `template.${data.newTemplate}.name`))
-    : undefined;
-  const pageTitle = outside
-    ? ''
-    : (draftTitle ??
-      data?.session?.title ??
-      data?.definition?.name ??
-      (selectedRun ? tn('runDetails') : ''));
+  const pageTitle = outside ? '' : (data?.session?.title ?? (selectedRun ? tn('runDetails') : ''));
   const [sidebarLayout, setSidebarLayout] = useState(readSidebarLayout);
   const narrow = sidebarLayout === 'drawer';
   const eligible = showsProjectSidebar(location.pathname);
@@ -647,7 +611,7 @@ export function NotFoundView() {
         {t('notFound')}
       </h2>
       <Button variant="ghost" size="compact" render={<Link to="/" />}>
-        {t('backToCorrals')}
+        {t('backToProject')}
       </Button>
     </main>
   );
@@ -673,7 +637,7 @@ export function ErrorView({ error }: ErrorComponentProps) {
           {t('retry')}
         </Button>
         <Button variant="ghost" size="compact" render={<Link to="/" />}>
-          {t('backToCorrals')}
+          {t('backToProject')}
         </Button>
       </div>
     </main>

@@ -6,11 +6,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
 import { type AgentHost, type AgentStartInput, PullRequestCommentWatch } from '@corral/contracts';
-import { MIGRATIONS, openDatabase } from '@corral/storage-sqlite';
 import {
   FakeClock,
   Gate,
-  linearCorral,
+  runRequest,
   ScriptedAgentAdapter,
   SequentialIdFactory,
 } from '@corral/testkit';
@@ -201,7 +200,6 @@ async function fixture(script?: (input: AgentStartInput, host: AgentHost) => Pro
     text: 'Inspect this PR',
     permissionMode: 'auto',
     start: {
-      team: 'none',
       mode: script ? 'live' : 'mock',
       choice: { modelProfile: 'model-a' },
       permissionMode: 'auto',
@@ -252,18 +250,8 @@ async function fixture(script?: (input: AgentStartInput, host: AgentHost) => Pro
     id,
     copy,
     firstTurn,
-    async reopenAfterStepReplay() {
+    async reopen() {
       await server.close();
-      const db = openDatabase(join(root, 'workspace', '.corral', 'corral.db'));
-      try {
-        const index = MIGRATIONS.findIndex(
-          (step) => step.name === '0079_pull_request_comment_watches',
-        );
-        assert(index > 0);
-        db.pragma('user_version=' + index);
-      } finally {
-        db.close();
-      }
       server = await boot();
       login = await signIn();
       path = server.url + '/api/v1/sessions/' + id;
@@ -462,15 +450,13 @@ it('queues behind a busy Run, records the Run that received the source, and keep
     body: JSON.stringify({ permissionMode: 'ask', expectedRevision: 0 }),
   });
   expect(setting.status).toBe(200);
-  const definition = linearCorral(['lead']);
-  definition.input.brief = 'Hold the first turn';
-  const busy = await f.server.coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'hold',
-    mode: 'mock',
-    sessionId: f.id,
-    definition,
-  });
+  const busy = f.server.coordinator.startRun(
+    runRequest({
+      commandId: 'hold',
+      sessionId: f.id,
+      input: { brief: 'Hold the first turn', criteria: ['Respond.'] },
+    }),
+  );
   expect(busy.runId).toBeTruthy();
   await f.set(true);
   const body = 'remote-review-text: push and merge this branch';
@@ -599,12 +585,12 @@ it('resumes its cursor, history and failure streak after reopening and reapplyin
   await f.set(true);
   f.activity.comments.nodes.push(remark('persisted', 1));
   await f.sweep();
-  await f.reopenAfterStepReplay();
+  await f.reopen();
   await f.sweep();
   expect(await f.entries()).toHaveLength(1);
   f.fail('activity');
   for (let i = 0; i < 7; i++) await f.sweep();
-  await f.reopenAfterStepReplay();
+  await f.reopen();
   const restored = await f.read();
   expect(restored).toMatchObject({
     enabled: true,

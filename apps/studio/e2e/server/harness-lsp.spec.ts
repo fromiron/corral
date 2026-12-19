@@ -4,9 +4,9 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { linearCorral } from '@corral/testkit';
+import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import { lastRunSucceeded } from '../workbench.ts';
-import { expect, test } from './harness.ts';
+import { expect, loadTools, test } from './harness.ts';
 
 test.use({ live: true, codexLogin: true });
 test('registers and selects a language server and runs an SDK query under the content review', async ({
@@ -86,18 +86,22 @@ test('registers and selects a language server and runs an SDK query under the co
     await expect(page.getByTestId('harness-status')).toContainText('Saved revision 1');
     await page.getByRole('button', { name: 'Preview effective settings', exact: true }).click();
     await expect(page.getByTestId('harness-preview')).toContainText('typescript');
-    corral.fake?.answerWith('Definition found.', {
-      lspQuery: {
-        serverId: 'typescript',
-        operation: 'definition',
-        path: 'main.ts',
-        position: { line: 0, character: 6 },
-      },
-    });
-    const definition = linearCorral(['writer']);
-    definition.roles[0]!.modelProfile = 'model-b';
-    definition.roles[0]!.allowedWorkTools.push('read_file');
-    const ids = await page.evaluate(async (definition) => {
+    corral.fake!.setResponses([
+      loadTools('lsp_query'),
+      fauxAssistantMessage(
+        [
+          fauxToolCall('lsp_query', {
+            serverId: 'typescript',
+            operation: 'definition',
+            path: 'main.ts',
+            position: { line: 0, character: 6 },
+          }),
+        ],
+        { stopReason: 'toolUse' },
+      ),
+      fauxAssistantMessage('Definition found.'),
+    ]);
+    const ids = await page.evaluate(async () => {
       const { csrfToken } = await (await fetch('/api/v1/session')).json();
       const call = async (path: string, body: unknown) => {
         const r = await fetch(`/api/v1${path}`, {
@@ -110,23 +114,20 @@ test('registers and selects a language server and runs an SDK query under the co
       };
       const profiles = await (await fetch('/api/v1/harness/profiles')).json();
       const profile = profiles.find((p: { name: string }) => p.name === 'LSP writer');
-      definition.roles[0]!.harness = { profileId: profile.profileId, revision: profile.revision };
       const session = await call('/sessions', { projectId: 'default', title: 'Checked work' });
       const sessionId = session.session.sessionId;
       await call(`/sessions/${sessionId}/worktree`, {});
-      const saved = await call('/corrals', {
-        definition,
-      });
       const started = await call('/runs', {
         schemaVersion: '0.1',
         commandId: 'start-checked-writer',
-        corralId: saved.record.corralId,
-        definitionRevision: 1,
+        choice: { modelProfile: 'model-b' },
+        brief: 'Find the definition of n.',
+        harness: { profileId: profile.profileId, revision: profile.revision },
         sessionId,
         mode: 'live',
       });
       return { sessionId, runId: started.runId };
-    }, definition);
+    });
     await page.goto(`${corral.server.url}/runs/${ids.runId}?view=run`);
     // The content review covers the language server's registered launch, so the query asks nothing.
     // Beside the conversation the record does not say the run's state; the conversation does.

@@ -68,8 +68,6 @@ export interface Awaiting {
   readonly newest: 'opening' | 'address' | 'trace' | null;
   /** Terminal tabs restored from memory, left for the terminal list's first answer. */
   readonly terminals: readonly string[];
-  /** 팀 그래프 tabs restored from memory, left for the project's team list. */
-  readonly graphs: readonly string[];
   /** 문서 tabs restored from memory, each left for its file's first read after entry. */
   readonly documents: readonly DocumentAwaited[];
   /** Preview browser tabs restored from memory (their IDs), left for the lease list's answer. */
@@ -96,7 +94,6 @@ function waiting(awaiting: Awaiting): Awaiting | null {
     awaiting.addressRun ||
     awaiting.newest ||
     awaiting.terminals.length > 0 ||
-    awaiting.graphs.length > 0 ||
     awaiting.documents.length > 0 ||
     (awaiting.leases?.length ?? 0) > 0
     ? awaiting
@@ -119,7 +116,6 @@ export interface PanelState {
   readonly nextInstance: number;
   /** The 문서 tab chosen last, for a wide panel's ways to 파일; never remembered. */
   readonly lastDocument?: TabKey | null;
-  readonly selfOpened?: { readonly key: TabKey; readonly instance: number };
   readonly followRun?: true | undefined;
   readonly noRun?: true | undefined;
 }
@@ -152,8 +148,6 @@ export function tabOf(tab: PanelTab): PanelTab {
     }
     case 'pr':
       return { kind: 'pr', repository: tab.repository.toLowerCase(), number: tab.number };
-    case 'graph':
-      return { kind: 'graph', corralId: tab.corralId };
     case 'tools':
       return { kind: 'tools', view: tab.view };
     case 'browser': {
@@ -174,11 +168,6 @@ export function tabOf(tab: PanelTab): PanelTab {
  */
 export type EntryVia = 'link' | 'address' | 'history';
 
-/**
- * A user's step, the address, or the context changing. A run record response or a command
- * receipt has no event, and a run event only one: `delegated` (features/delegation-view.md).
- * Nothing else can change tabs, selection or presentation; the run list comes as `ctx.runIds`.
- */
 export type PanelEvent =
   | {
       readonly type: 'enter';
@@ -189,7 +178,7 @@ export type PanelEvent =
   | {
       readonly type: 'open';
       readonly target: PanelTarget;
-      readonly from: 'way' | 'plus';
+      readonly from: 'way' | 'plus' | 'history';
     }
   | { readonly type: 'select'; readonly key: TabKey }
   | { readonly type: 'pinRun' }
@@ -232,7 +221,6 @@ export type PanelEvent =
   | { readonly type: 'browserAt'; readonly browserId: string; readonly at: PageAt | null }
   /** The person picked an inner tab inside 작업, or its first read put 미리보기 in front. */
   | { readonly type: 'toolsView'; readonly view: ToolsView }
-  | { readonly type: 'delegated'; readonly runId: string; readonly declined: boolean }
   /** The room or the run list in `ctx` changed. */
   | { readonly type: 'context' };
 
@@ -240,69 +228,24 @@ export type PanelEvent =
  * A reduced event. `history` says how the frame writes the address: `push` adds an entry,
  * `replace` rewrites the current one, null writes nothing; `nextSearch` builds the search to
  * write. `bringForward`: the conversation is to come forward (reveal the needed-now tray, the
- * advice row or the message). `dropHeadConfirmation`: a whole-run cancel confirmation the run
- * tab head asked is dropped, sending nothing.
+ * advice row or the message).
  */
 export interface PanelResult {
   readonly state: PanelState;
   readonly address: PanelAddress;
   readonly history: 'push' | 'replace' | null;
   readonly bringForward: boolean;
-  readonly dropHeadConfirmation: boolean;
-  readonly declined: boolean;
 }
 
 export function reducePanel(state: PanelState, event: PanelEvent, ctx: PanelContext): PanelResult {
   const stepped = touched(step(state, event, ctx), event);
-  const declined = turnedDown(state, stepped, event);
-  const undone =
-    declined && event.type === 'close' && state.selected === event.key
-      ? { ...stepped, presentation: 'closed' as const }
-      : stepped;
-  const next = ownOpening(settle(undone, ctx), declined);
+  const next = settle(stepped, ctx);
   return {
     state: next,
-    declined,
     address: panelAddress(next, fronts(ctx.front, event)),
     history: historyOf(state, next, event, ctx),
     bringForward: asksForward(event),
-    dropHeadConfirmation:
-      runTabHeadRun(state) !== null &&
-      (event.type === 'enter' || runTabHeadRun(next) !== runTabHeadRun(state)),
   };
-}
-
-const selfOpenedTab = (state: PanelState) =>
-  state.selfOpened
-    ? state.tabs.find(
-        (tab) =>
-          tabKey(tab) === state.selfOpened?.key && tab.instance === state.selfOpened.instance,
-      )
-    : undefined;
-
-function turnedDown(before: PanelState, next: PanelState, event: PanelEvent): boolean {
-  const own = before.selfOpened;
-  if (!own || !selfOpenedTab(before)) return false;
-  if (event.type === 'close') return event.key === own.key;
-  return (
-    event.type === 'toggle' &&
-    before.selected === own.key &&
-    panelOnScreen(before.presentation) &&
-    next.presentation === 'closed'
-  );
-}
-
-function ownOpening(state: PanelState, declined: boolean): PanelState {
-  if (!state.selfOpened || (!declined && selfOpenedTab(state))) return state;
-  const { selfOpened: _gone, ...rest } = state;
-  return rest;
-}
-
-function selfOpen(state: PanelState, runId: string, declined: boolean, room: boolean): PanelState {
-  if (declined || !room || state.presentation !== 'closed' || state.awaiting?.newest) return state;
-  const next = opened(state, { kind: 'run', runId }, 'beside');
-  const tab = next.tabs.find((open) => tabKey(open) === next.selected);
-  return tab ? { ...next, selfOpened: { key: tabKey(tab), instance: tab.instance } } : next;
 }
 
 /** The panel is on screen (옆, 넓힘, 서랍): the toggle shows as pressed. */
@@ -328,15 +271,6 @@ export function maximizeAvailable(state: PanelState): boolean {
   return (
     state.tabs.length > 0 && (state.presentation === 'beside' || state.presentation === 'maximized')
   );
-}
-
-/**
- * The run whose tab head would carry the controls: the selected run tab while the panel is
- * 넓힘 or 서랍. Null otherwise.
- */
-export function runTabHeadRun(state: PanelState): string | null {
-  if (conversationOperable(state.presentation)) return null;
-  return state.selected?.startsWith('run:') ? state.selected.slice('run:'.length) : null;
 }
 
 function byAddress(room: boolean, requested?: SessionSearch): Presentation {
@@ -411,7 +345,12 @@ function opened(state: PanelState, tab: PanelTab, presentation: Presentation): P
   }
   return {
     ...state,
-    tabs: [...state.tabs, { ...tabOf(tab), instance: state.nextInstance, seen: false }],
+    tabs:
+      tab.kind === 'run' && state.tabs.some((open) => open.kind === 'run')
+        ? state.tabs.map((open) =>
+            open.kind === 'run' ? { ...tab, instance: state.nextInstance, seen: false } : open,
+          )
+        : [...state.tabs, { ...tabOf(tab), instance: state.nextInstance, seen: false }],
     nextInstance: state.nextInstance + 1,
     selected: key,
     presentation,
@@ -594,7 +533,6 @@ function entered(event: PanelEvent & { type: 'enter' }, ctx: PanelContext): Pane
   if (address.bringForward) next = presented(next, byBringingForward(next.presentation, ctx.room));
   const restored = tabs.flatMap((tab) => (tab.kind === 'run' ? [tab.runId] : []));
   const terminals = tabs.flatMap((tab) => (tab.kind === 'terminal' ? [tab.terminalId] : []));
-  const graphs = tabs.flatMap((tab) => (tab.kind === 'graph' ? [tab.corralId] : []));
   const documents = tabs.flatMap((tab) =>
     tab.kind === 'document' ? [{ key: tabKey(tab), instance: tab.instance }] : [],
   );
@@ -603,7 +541,7 @@ function entered(event: PanelEvent & { type: 'enter' }, ctx: PanelContext): Pane
   );
   return {
     ...next,
-    awaiting: waiting({ restored, addressRun, newest, terminals, graphs, documents, leases }),
+    awaiting: waiting({ restored, addressRun, newest, terminals, documents, leases }),
   };
 }
 
@@ -718,29 +656,6 @@ function terminalsAnswered(state: PanelState, terminalIds: readonly string[]): P
   return next;
 }
 
-// The team list's clean-up, once: restored 팀 그래프 tabs of a team the project no longer has
-// are dropped (one the address or a way opened stays, showing why it cannot be read); a dropped
-// selection goes to the first tab left, or the panel closes.
-function graphsAnswered(state: PanelState, corralIds: readonly string[]): PanelState {
-  const awaiting = state.awaiting;
-  if (!awaiting || awaiting.graphs.length === 0) return state;
-  const listed = new Set(corralIds);
-  const gone = new Set(awaiting.graphs.filter((id) => !listed.has(id)));
-  const tabs = state.tabs.filter((tab) => !(tab.kind === 'graph' && gone.has(tab.corralId)));
-  let next: PanelState = {
-    ...state,
-    tabs: tabs.length === state.tabs.length ? state.tabs : tabs,
-    awaiting: waiting({ ...awaiting, graphs: [] }),
-  };
-  if (state.selected !== null && !hasTab(next, state.selected)) {
-    const first = tabs[0];
-    next = first
-      ? { ...next, selected: tabKey(first) }
-      : { ...next, selected: null, presentation: 'closed' };
-  }
-  return next;
-}
-
 // The preview lease list's clean-up, once, on its first answer after entry: restored preview tabs
 // whose lease it does not list as ready are dropped (browser-tab.md 계약 "되살리기의 정리"); a
 // dropped selection goes to the first tab left, or the panel closes.
@@ -808,7 +723,6 @@ function settle(state: PanelState, ctx: PanelContext): PanelState {
     next = { ...next, tabs, selected, presentation: selected ? next.presentation : 'closed' };
   }
   if (ctx.terminalIds) next = terminalsAnswered(next, ctx.terminalIds);
-  if (ctx.corralIds) next = graphsAnswered(next, ctx.corralIds);
   if (ctx.leaseIds) next = leasesAnswered(next, ctx.leaseIds);
   next = presented(next, byRoom(next.presentation, ctx.room));
   if (next.presentation === 'withdrawn' && next.tabs.length === 0) next = presented(next, 'closed');
@@ -865,8 +779,6 @@ function step(state: PanelState, event: PanelEvent, ctx: PanelContext): PanelSta
         ctx,
       );
     }
-    case 'delegated':
-      return selfOpen(state, event.runId, event.declined, ctx.room);
     case 'select':
       return hasTab(state, event.key) && (state.selected !== event.key || state.followRun)
         ? { ...state, selected: event.key, followRun: undefined, noRun: undefined }

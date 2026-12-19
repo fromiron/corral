@@ -4,9 +4,10 @@ import type {
   CompactContextCommand,
   ModelRequestRecord,
 } from '@corral/contracts';
-import { FakeClock, Gate, linearCorral, SequentialIdFactory } from '@corral/testkit';
+import { FakeClock, Gate, runRequest, SequentialIdFactory } from '@corral/testkit';
 import { expect, it, vi } from 'vitest';
 import { Coordinator, InMemoryRunStore } from '../src/index.ts';
+import { investigationRequest } from './request-fixtures.ts';
 
 it('compaction is attempt-scoped, idempotent, and completed only with an owned settled compaction call', async () => {
   const ready = new Gate(),
@@ -53,14 +54,9 @@ it('compaction is attempt-scoped, idempotent, and completed only with an owned s
       },
     },
   });
-  const definition = linearCorral(['writer']);
-  definition.roles[0]!.harness = binding;
-  const result = coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'start_compact',
-    definition,
-    mode: 'live',
-  });
+  const definition = runRequest({ mode: 'live' });
+  definition.main.harness = binding;
+  const result = coordinator.startRun({ ...definition, commandId: 'start_compact', mode: 'live' });
   expect(result.runId).not.toBeNull();
   await ready.wait();
   try {
@@ -167,11 +163,10 @@ it('a live Core execution accepts manual compaction without a harness', async ()
       },
     },
   });
-  const definition = linearCorral(['writer']);
+  const definition = runRequest({ mode: 'live' });
   const result = coordinator.startRun({
-    schemaVersion: '0.1',
+    ...definition,
     commandId: 'start_core_compact',
-    definition,
     mode: 'live',
   });
   expect(result.runId).not.toBeNull();
@@ -179,7 +174,7 @@ it('a live Core execution accepts manual compaction without a harness', async ()
   await Promise.resolve();
   try {
     expect(input.harness).toBeUndefined();
-    expect(input.role.harness).toBeUndefined();
+    expect(input.agent.harness).toBeUndefined();
     const command: CompactContextCommand = {
       schemaVersion: '0.1',
       commandId: 'compact_core',
@@ -239,15 +234,9 @@ it('an automatic compaction is recorded from started without a command and keeps
       },
     },
   });
-  const definition = linearCorral(['writer']);
-  const node = definition.nodes.find((n) => n.type === 'agent')!;
-  if (node.type === 'agent' && node.invocation !== 'observer') node.retry = { maxAttempts: 1 };
-  const result = coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'start_auto_compact',
-    definition,
-    mode: 'live',
-  });
+  const result = coordinator.startRun(
+    investigationRequest({ commandId: 'start_auto_compact', mode: 'live' }),
+  );
   const runId = result.runId!;
   expect(runId).not.toBeNull();
   await vi.waitFor(() => expect(starts).toHaveLength(1));
@@ -322,12 +311,15 @@ it('an automatic compaction is recorded from started without a command and keeps
     expect(events.every((event) => event.payload.trigger === 'automatic')).toBe(true);
     expect(coordinator.getSnapshot(runId).projection.compactions?.[id]?.phase).toBe('completed');
 
-    // A later attempt cannot report on the first attempt's compaction, and the old attempt
-    // cannot report on the new one's.
-    failFirst.open();
+    // The main execution and the investigator cannot report on each other's compactions.
+    const spawned = await host.invokeTool({
+      name: 'spawn_subagents',
+      args: { tasks: [{ brief: 'Read the notes.' }] },
+    });
+    expect(spawned.ok).toBe(true);
     await second.wait();
     const next = starts[1]!;
-    expect(next.input.attemptNo).toBe(2);
+    expect(next.input.executionId).not.toBe(starts[0]!.input.executionId);
     await expect(
       next.host.reportCompaction!({ ...completed, phase: 'failed', modelCallIds: [] }),
     ).rejects.toThrow();
@@ -357,7 +349,7 @@ it('an automatic compaction is recorded from started without a command and keeps
         runId,
         type: 'compact_context',
         expectedControlRevision: coordinator.getSnapshot(runId).projection.controlRevision,
-        payload: { executionId: next.input.executionId, attemptNo: 2 },
+        payload: { executionId: next.input.executionId, attemptNo: next.input.attemptNo },
       }).status,
     ).toBe('accepted');
   } finally {
@@ -395,12 +387,7 @@ it('a simulated run refuses manual compaction even when the agent offers it', as
       },
     },
   });
-  const result = coordinator.startRun({
-    schemaVersion: '0.1',
-    commandId: 'start_mock_compact',
-    definition: linearCorral(['writer']),
-    mode: 'mock',
-  });
+  const result = coordinator.startRun(runRequest({ commandId: 'start_mock_compact' }));
   expect(result.runId).not.toBeNull();
   await ready.wait();
   await Promise.resolve();

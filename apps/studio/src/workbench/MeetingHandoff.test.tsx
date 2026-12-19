@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+
 import { ApiError } from '@corral/client';
 import {
   type MeetingHandoffReceipt,
@@ -8,13 +9,15 @@ import {
 import type { WorkSession } from '@corral/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import { readDraft, writeDraft } from './sessionDraft.ts';
 
 const fixture = vi.hoisted(() => ({ services: {} as any }));
 vi.mock('../services.tsx', () => ({ useServices: () => fixture.services }));
-vi.mock('use-intl', () => ({
-  useTranslations: () => (key: string) => key,
+vi.mock('use-intl', async (original) => ({
+  ...(await original<typeof import('use-intl')>()),
+  useTranslations: () => Object.assign((key: string) => key, { has: () => true }),
   useFormatter: () => ({ dateTime: () => 'time' }),
 }));
 vi.mock('./useModels.ts', () => ({ useModelProfiles: () => null }));
@@ -75,8 +78,7 @@ const receipt = {
   targetSessionId: 'work',
   entryId: 'e',
   action: 'draft',
-  execution: { kind: 'auto', choice: { modelProfile: 'model-a' } },
-  definitionRevision: null,
+  execution: { choice: { modelProfile: 'model-a' } },
   mode: 'mock',
   brief: 'Do work',
   state: 'drafted',
@@ -164,22 +166,24 @@ async function mount(links = false, savedReceipt = receipt, source = false, onCl
   const session = { sessionId: 'meeting', projectId: 'project' } as WorkSession;
   await act(async () =>
     root.render(
-      links ? (
-        <MeetingHandoffLinks sessionId={source ? 'meeting' : 'work'} />
-      ) : (
-        <MeetingHandoff
-          session={session}
-          decision={
-            {
-              versionId: 'v1',
-              content: { goal: 'Do work', acceptanceCriteria: [] as string[] },
-            } as NonNullable<MeetingView['decisions']>[number]
-          }
-          onChange={async () => {}}
-          startOpen={Boolean(onClose)}
-          onClose={onClose}
-        />
-      ),
+      <IntlProvider locale="en">
+        {links ? (
+          <MeetingHandoffLinks sessionId={source ? 'meeting' : 'work'} />
+        ) : (
+          <MeetingHandoff
+            session={session}
+            decision={
+              {
+                versionId: 'v1',
+                content: { goal: 'Do work', acceptanceCriteria: [] as string[] },
+              } as NonNullable<MeetingView['decisions']>[number]
+            }
+            onChange={async () => {}}
+            startOpen={Boolean(onClose)}
+            onClose={onClose}
+          />
+        )}
+      </IntlProvider>,
     ),
   );
   cleanup.push(async () => {
@@ -302,21 +306,21 @@ it('a definite rejection with no receipt unlocks the handoff settings', async ()
   expect(f.container.querySelector('[role="alert"]')?.textContent).toBe('invalid');
 });
 
-it.each(['paused', 'awaiting_user'])(
+it.each(['paused', 'awaiting_user'] as const)(
   '%s handoff runs still expose cancellation',
   async (status) => {
     const f = await mount(true, {
       ...receipt,
       state: 'started',
       runId: 'run1',
-      result: { status, artifactVersionId: null },
+      result: { runId: 'run1', phase: 'working', status, artifactVersionId: null },
     });
     await act(async () => f.button('cancel').click());
     expect(f.api.cancel).toHaveBeenCalledWith('meeting', 'h');
   },
 );
 
-it('an auto handoff sends only the chosen model, never an Ultra choice', async () => {
+it('a handoff sends only the chosen model', async () => {
   const f = await mount();
   await act(async () => f.button('open').click());
   expect(f.container.querySelector('select[aria-label="qualityPreset"]')).toBeNull();
@@ -325,12 +329,12 @@ it('an auto handoff sends only the chosen model, never an Ultra choice', async (
   expect(f.api.send).toHaveBeenCalledWith(
     'meeting',
     expect.objectContaining({
-      execution: { kind: 'auto', choice: { modelProfile: 'model-b' } },
+      execution: { choice: { modelProfile: 'model-b' } },
     }),
   );
 });
 
-it('an auto handoff carries the Advisor only when it was turned on, with the model chosen for it', async () => {
+it('a handoff carries the Advisor only when it was turned on, with the model chosen for it', async () => {
   const f = await mount();
   await act(async () => f.button('open').click());
   const outrider = () => f.container.querySelector<HTMLButtonElement>('[role="switch"]');
@@ -341,8 +345,31 @@ it('an auto handoff carries the Advisor only when it was turned on, with the mod
   await act(async () => f.button('switchOutrider').click());
   await act(async () => f.button('start').click());
   const sent = f.api.send.mock.calls[0]?.[1] as MeetingHandoffRequest;
-  expect(sent.execution).toMatchObject({ kind: 'auto', advisor: { modelProfile: 'model-b' } });
+  expect(sent.execution).toMatchObject({ advisor: { modelProfile: 'model-b' } });
   expect(MeetingHandoffRequest.safeParse(sent).success).toBe(true);
+});
+
+it('links to the correction and offers cancellation while the result is awaiting adoption', async () => {
+  const f = await mount(
+    true,
+    {
+      ...receipt,
+      state: 'started',
+      runId: 'run1',
+      result: {
+        runId: 'run2',
+        phase: 'awaiting_approval',
+        status: 'succeeded',
+        artifactVersionId: 'artifact_2',
+      },
+    },
+    true,
+  );
+  expect(f.container.querySelectorAll('a[href$=":run2"]')).toHaveLength(2);
+  expect(f.container.textContent).toContain('awaiting_approval');
+  expect(f.button('rediscuss')).toBeUndefined();
+  await act(async () => f.button('cancel').click());
+  expect(f.api.cancel).toHaveBeenCalledWith('meeting', 'h');
 });
 
 it('a failed result without an artifact can be explicitly discussed again', async () => {
@@ -352,7 +379,7 @@ it('a failed result without an artifact can be explicitly discussed again', asyn
       ...receipt,
       state: 'started',
       runId: 'run1',
-      result: { status: 'failed', artifactVersionId: null },
+      result: { runId: 'run1', phase: 'failed', status: 'failed', artifactVersionId: null },
     },
     true,
   );

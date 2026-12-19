@@ -1,16 +1,28 @@
-import type { CorralDefinition } from '@corral/contracts';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { canonicalJson } from './canonical-json.ts';
-
-/**
- * SHA-256 (hex) of the RFC 8785 canonical form of a definition.
- * Layout is a separate document, so moving nodes never changes this value.
- */
-export function definitionHash(definition: CorralDefinition): string {
-  return bytesToHex(sha256(utf8ToBytes(canonicalJson(definition))));
-}
+import type { RunSnapshot } from './store/run-store.ts';
 
 export function sha256Hex(text: string): string {
   return bytesToHex(sha256(utf8ToBytes(text)));
+}
+
+export function specHash(
+  snapshot: Pick<RunSnapshot, 'input' | 'main' | 'advisor' | 'reviewer' | 'checks' | 'limits'>,
+): string {
+  const { input, main, advisor, reviewer, checks, limits } = snapshot;
+  return sha256Hex(
+    canonicalJson({
+      input,
+      main,
+      advisor: advisor ?? null,
+      reviewer: reviewer ?? null,
+      ...(checks ? { checks } : {}),
+      limits,
+    }),
+  );
+}
+
+export function reviewCriteriaHash(criteria: readonly string[]): string {
+  return sha256Hex(canonicalJson(criteria));
 }

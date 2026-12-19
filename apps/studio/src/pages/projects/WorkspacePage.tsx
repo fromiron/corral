@@ -1,7 +1,6 @@
 import type { SessionEvidenceView, WorkspaceBindingView, WorktreeView } from '@corral/client';
 import type { NeedsYouItem } from '@corral/contracts';
 import {
-  type CorralSummary,
   DEFAULT_PROJECT_ID,
   type ProjectSummary,
   type RunSummary,
@@ -33,7 +32,6 @@ import {
   MenuTrigger,
   Page,
   SectionLabel,
-  Select,
   TabItem,
   Table,
   TableBody,
@@ -45,12 +43,11 @@ import {
   Tabs,
   TabsList,
   TermHint,
-  Textarea,
   tabStripItem,
   tabStripList,
   useSize,
 } from '@corral/react/components';
-import { ArrowRight, ChevronDown, Ellipsis, MessageCircle, Pin, Users } from '@corral/react/icons';
+import { ArrowRight, Ellipsis, MessageCircle, Pin, Users } from '@corral/react/icons';
 import { Link, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import {
   type FormEvent,
@@ -67,10 +64,7 @@ import { useFormatter, useTranslations } from 'use-intl';
 import { projectName, projectsChanged, setCurrentProject } from '../../projects.ts';
 import { workspaceRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
-import { createFromTemplate, useTemplateText, WORKSPACE_TEMPLATES } from '../../templates.ts';
-import { CriteriaField } from '../../workbench/CriteriaField.tsx';
-import { rememberCrewMode } from '../../workbench/crewSelection.ts';
-import { rememberEditorView } from '../../workbench/editorView.ts';
+import { latestEmptySession } from '../../workbench/emptySession.ts';
 import {
   firstCreation,
   forgetFirstCreation,
@@ -80,23 +74,15 @@ import {
 } from '../../workbench/firstRequest.ts';
 import { NewMeetingDialog } from '../../workbench/NewMeeting.tsx';
 import { sessionIdInPath, useSettingsNavigation, workHref } from '../../workbench/navigation.ts';
-import {
-  EMPTY_DRAFT,
-  latestEmptySession,
-  type NewSessionDraft,
-  newSessionDraftKey,
-} from '../../workbench/newSessionDraft.ts';
 import { type SetupWord, setupWord } from '../../workbench/PaddockSetupStatus.tsx';
 import { ProjectMaterials } from '../../workbench/ProjectMaterials.tsx';
-import { isSendKey, usePreferences } from '../../workbench/preferences.ts';
 import { ReviewSetup } from '../../workbench/ReviewSetup.tsx';
 import { RunList } from '../../workbench/RunList.tsx';
 import { SessionDeletionDialog } from '../../workbench/SessionDeletionDialog.tsx';
 import { SessionTriageStatus } from '../../workbench/SessionTriageStatus.tsx';
 import { SharedConfigEcho } from '../../workbench/SharedConfigEcho.tsx';
 import { archiveListScope, useSessionArchive } from '../../workbench/sessionArchive.ts';
-import { readCriteria } from '../../workbench/sessionCriteria.ts';
-import { useDraftSessions, writeDraft } from '../../workbench/sessionDraft.ts';
+import { useDraftSessions } from '../../workbench/sessionDraft.ts';
 import {
   type AttentionReason,
   latestSessionRun,
@@ -121,28 +107,21 @@ import { ProjectPullRequests } from './ProjectPullRequests.tsx';
 
 // A project's workspace (docs/specs/workbench.md#전역-셸과-화면-틀): the kit page frame with the
 // project's name, folder state, pending count and actions, then Sessions · Runs · Environment ·
-// Instructions & memory. Teams live in the library.
+// Instructions & memory.
 
 export function WorkspacePage() {
   const t = useTranslations('Workspace');
   const tp = useTranslations('Projects');
   const tm = useTranslations('Meetings');
-  const { project, corrals, runs, sessions, originRepository } = workspaceRoute.useLoaderData();
+  const { project, runs, sessions, originRepository } = workspaceRoute.useLoaderData();
   const projectId = project.projectId;
   const archived = project.archivedAt !== null;
   useEffect(() => setCurrentProject(projectId), [projectId]);
-  const navigate = useNavigate();
   const href = useRouterState({ select: (state) => state.location.href });
   const [errors, setErrors] = useState<string[]>([]);
   const inbox = useProjectInbox(projectId);
   const inboxItems = inbox.items;
   const folder = useFolder(projectId);
-  const [picked, setPicked] = useState<string[]>([]);
-  const tc = useTranslations('Compare');
-  const pick = (runId: string, on: boolean) =>
-    setPicked(
-      on ? [...picked.filter((id) => id !== runId), runId] : picked.filter((id) => id !== runId),
-    );
   const { newSession } = workspaceRoute.useSearch();
   const [meeting, setMeeting] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
@@ -153,25 +132,13 @@ export function WorkspacePage() {
 
   const runsPanel = (
     <section aria-labelledby="runs-heading" className="flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-2">
-        <h2 id="runs-heading" className="sr-only">
-          {t('runsHeading')}
-        </h2>
-        {picked.length >= 2 ? (
-          <Button
-            variant="tertiary"
-            size="compact"
-            className="ml-auto"
-            onClick={() => void navigate({ to: '/compare', search: { runs: picked.join(',') } })}
-          >
-            {tc('choose', { count: picked.length })}
-          </Button>
-        ) : null}
-      </div>
+      <h2 id="runs-heading" className="sr-only">
+        {t('runsHeading')}
+      </h2>
       {runs.length === 0 ? (
         <p className="text-body text-muted-foreground">{t('runsEmpty')}</p>
       ) : (
-        <RunList runs={runs} sessions={sessions} picked={picked} onPick={pick} />
+        <RunList runs={runs} sessions={sessions} />
       )}
     </section>
   );
@@ -216,7 +183,6 @@ export function WorkspacePage() {
                           key={`${projectId}:${newSession ? 'new' : 'start'}`}
                           focus={Boolean(newSession)}
                           projectId={projectId}
-                          corrals={corrals}
                           into={unlisted ? emptyStart : 'header'}
                         />
                         <Button variant="secondary" onClick={() => setMeeting(true)}>
@@ -600,80 +566,27 @@ function ProjectMenu({
   );
 }
 
-/** The team select's value for starting without a team; the draft keeps it as ''. */
-const AUTO_TEAM = 'auto:';
-const NO_TEAM = 'none:';
-
-/**
- * Starts a conversation at once; its menu opens the name, purpose and team first, remembered for
- * the project, and nothing runs before the first request. The buttons stand `into` the header, the
- * empty list's box, or nowhere while that box's tab is hidden; the form stays mounted here.
- */
 function NewConversation({
   focus,
   projectId,
-  corrals,
   into,
 }: {
   focus: boolean;
   projectId: string;
-  corrals: CorralSummary[];
   into: 'header' | HTMLElement | null;
 }) {
   const t = useTranslations('Sessions');
   const tw = useTranslations('Workspace');
-  const tc = useTranslations('Composer');
-  const templateText = useTemplateText();
   const services = useServices();
   const { repository } = services;
   const first = useTranslations('FirstRequest');
-  const { sendKey } = usePreferences();
   const navigate = useNavigate();
   const router = useRouter();
-  const startButton = useRef<HTMLButtonElement>(null);
   const creating = useRef(false);
   const active = useRef(true);
   const automatic = useRef(false);
-  const [draft, saveDraft] = useRemembered<NewSessionDraft>(
-    newSessionDraftKey(projectId),
-    EMPTY_DRAFT,
-  );
-  const title = typeof draft?.title === 'string' ? draft.title : '';
-  const draftRef = useRef(draft);
-  draftRef.current = draft;
-  const objective = typeof draft?.objective === 'string' ? draft.objective : '';
-  const corralId = typeof draft?.corralId === 'string' ? draft.corralId : '';
-  // As typed, one per line; trimmed and without blank lines only when sent.
-  const criteria = typeof draft?.criteria === 'string' ? draft.criteria : '';
-  const edit = (change: Partial<NewSessionDraft>) =>
-    saveDraft({ title, objective, corralId, criteria, ...change });
-  const criteriaField = useRef<HTMLTextAreaElement>(null);
-  const [detailsOpen, setDetailsOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // UX-09: a suggested team (a template) can be chosen here; it is made when the session starts,
-  // so trying a team never needs the graph editor.
-  const suggested = WORKSPACE_TEMPLATES.filter((id) => id !== 'blank');
-  const isSuggested = (value: string) =>
-    value.startsWith('template:') && suggested.includes(value.slice(9) as never);
-  const chooseTeam = (available: CorralSummary[]) =>
-    available.some((c) => c.corralId === corralId) ||
-    isSuggested(corralId) ||
-    corralId === AUTO_TEAM
-      ? corralId
-      : '';
-  const team = chooseTeam(corrals);
-  const hasDetails = Boolean(title || objective || corralId || criteria.trim());
-  // Saved details show on the way back to them while the form is closed: the name, else the
-  // start of the purpose, else the first completion criterion, else the team chosen
-  // (workbench.md, 세션 목록과 검색).
-  const savedHint =
-    title.trim() ||
-    objective.trim().split('\n')[0]?.trim() ||
-    criteria.trim().split('\n')[0]?.trim() ||
-    corrals.find((c) => c.corralId === team)?.name ||
-    (team === AUTO_TEAM ? tc('teamAuto') : '') ||
-    (isSuggested(team) ? tw('suggestedTeam', { name: tw(`template.${team.slice(9)}.name`) }) : '');
   useEffect(() => {
     active.current = true;
     return () => {
@@ -681,31 +594,15 @@ function NewConversation({
     };
   }, []);
 
-  const create = async (event?: FormEvent) => {
-    event?.preventDefault();
+  const create = async () => {
     if (creating.current) return;
-    // Criteria past a limit say so on their field; nothing is made or sent.
-    const sentCriteria = readCriteria(criteria);
-    if (!sentCriteria) {
-      setDetailsOpen(true);
-      criteriaField.current?.focus();
-      return;
-    }
     creating.current = true;
-    const submittedDraft = JSON.stringify(draftRef.current);
     setSaving(true);
     setError(null);
     try {
-      // A cached project loader may still predate an import when the new-session link opens.
-      let teamId = focus
-        ? chooseTeam((await repository.list()).filter((item) => item.projectId === projectId))
-        : team;
       if (!active.current) return;
-      const quick = !hasDetails && !teamId ? readFirstDraft(services, projectId) : null;
-      const reused =
-        hasDetails || teamId || quick
-          ? null
-          : latestEmptySession(await repository.listSessions(projectId));
+      const quick = readFirstDraft(services, projectId);
+      const reused = quick ? null : latestEmptySession(await repository.listSessions(projectId));
       if (reused) {
         if (!active.current || router.state.location.search.settings) return;
         await navigate({
@@ -715,26 +612,15 @@ function NewConversation({
         });
         return;
       }
-      if (isSuggested(teamId)) {
-        const id = teamId.slice(9) as (typeof suggested)[number];
-        const made = await createFromTemplate(repository, id, templateText, projectId);
-        if (!made.ok) return setError(made.message);
-        teamId = made.corralId;
-        rememberEditorView(teamId, 'composition');
-      }
       const firstInput = quick ? firstCreation(services, projectId, t('new')) : null;
       const result = await repository.createSession(
         firstInput ?? {
           projectId,
-          title: title.trim() || (objective.trim() ? '' : t('new')),
-          autoTitle: !title.trim() && !objective.trim(),
-          objective,
-          ...(sentCriteria.length ? { criteria: sentCriteria } : {}),
-          corralId: teamId && teamId !== AUTO_TEAM ? teamId : null,
+          title: t('new'),
+          autoTitle: true,
         },
       );
       if (!result.ok) return setError(result.message);
-      if (teamId === AUTO_TEAM) rememberCrewMode(result.session.sessionId, 'auto');
       if (quick && firstInput) {
         if (
           result.session.revision !== 1 ||
@@ -746,11 +632,10 @@ function NewConversation({
         }
         if (!transferFirstDraft(services, result.session, quick)) return setError(first('storage'));
         forgetFirstCreation(services, projectId, firstInput.operationId);
-      } else writeDraft(result.session.sessionId, objective);
+      }
       projectsChanged();
       // A completed background creation must not dismiss the person's settings or retarget work.
       if (!active.current || router.state.location.search.settings) return;
-      if (JSON.stringify(draftRef.current) === submittedDraft) saveDraft(EMPTY_DRAFT);
       await navigate({
         to: '/sessions/$sessionId',
         params: { sessionId: result.session.sessionId },
@@ -764,169 +649,28 @@ function NewConversation({
     }
   };
 
-  // Saved details are never sent silently: with them, starting shows them first.
-  const start = () => {
-    if (hasDetails) setDetailsOpen(true);
-    else void create();
-  };
-
   // The explicit new-session link opens the composer once; it never starts a Run.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: later form edits must not create another session
+  // biome-ignore lint/correctness/useExhaustiveDependencies: handle the link once per mount
   useEffect(() => {
     if (!focus || automatic.current) return;
     automatic.current = true;
-    start();
+    void create();
   }, [focus]);
 
   const variant = into === 'header' ? 'primary' : 'secondary';
   const buttons = (
     <>
-      <div className="flex items-center gap-px">
-        <Button
-          variant={variant}
-          disabled={saving}
-          onClick={start}
-          className="rounded-r-none focus-visible:z-10"
-        >
-          {tw('newConversation')}
-        </Button>
-        <Menu>
-          <MenuTrigger
-            render={
-              <Button
-                size="icon"
-                disabled={saving}
-                variant={variant}
-                aria-label={tw('newConversationMenu')}
-                className="rounded-l-none focus-visible:z-10"
-              />
-            }
-          >
-            <ChevronDown />
-          </MenuTrigger>
-          {/* Wider while it carries saved details, so they read beside the label. */}
-          <MenuPopup align="end" className={savedHint ? 'w-96' : undefined}>
-            <MenuItem
-              label={savedHint ? `${tw('detailsFirst')} · ${savedHint}` : tw('detailsFirst')}
-              onClick={() => setDetailsOpen(true)}
-            >
-              {savedHint ? (
-                <span className="flex w-full min-w-0 items-center gap-3">
-                  <span className="shrink-0">{tw('detailsFirst')}</span>
-                  <span
-                    data-testid="new-conversation-draft"
-                    className="ml-auto max-w-48 truncate text-caption text-muted-foreground"
-                  >
-                    {savedHint}
-                  </span>
-                </span>
-              ) : (
-                tw('detailsFirst')
-              )}
-            </MenuItem>
-          </MenuPopup>
-        </Menu>
-      </div>
-      {error && !detailsOpen ? (
+      <Button variant={variant} disabled={saving} onClick={() => void create()}>
+        {tw('newConversation')}
+      </Button>
+      {error ? (
         <p role="alert" className="basis-full text-body text-destructive">
           {error}
         </p>
       ) : null}
     </>
   );
-  return (
-    <>
-      {into === 'header' ? buttons : into ? createPortal(buttons, into) : null}
-      <Dialog
-        open={detailsOpen}
-        onOpenChange={(open) => {
-          if (!open && !saving) setDetailsOpen(false);
-        }}
-      >
-        <DialogContent initialFocus={startButton} className="w-[min(95vw,560px)]">
-          <form onSubmit={create} aria-label={t('new')}>
-            <DialogHeader>
-              <DialogTitle>{tw('newConversation')}</DialogTitle>
-            </DialogHeader>
-            <DialogPanel>
-              <div className="flex flex-col gap-3">
-                <Select
-                  variant="chip"
-                  disabled={saving}
-                  label={t('teamLabel')}
-                  // The select reads '' as nothing chosen; no team is a choice of its own.
-                  value={team || NO_TEAM}
-                  onValueChange={(value) => {
-                    if (!creating.current) edit({ corralId: value === NO_TEAM ? '' : value });
-                  }}
-                  options={[
-                    { value: NO_TEAM, label: tc('teamNone') },
-                    { value: AUTO_TEAM, label: tc('teamAuto') },
-                    ...corrals.map((c) => ({ value: c.corralId, label: c.name })),
-                    ...suggested.map((id) => ({
-                      value: `template:${id}`,
-                      label: tw('suggestedTeam', { name: tw(`template.${id}.name`) }),
-                      hint: tw(`template.${id}.body`),
-                    })),
-                  ]}
-                />
-                <InputGroup className="w-full">
-                  <InputField
-                    index={0}
-                    label={t('nameLabel')}
-                    id={`new-session-title-${projectId}`}
-                    disabled={saving}
-                    value={title}
-                    onChange={(value) => edit({ title: value })}
-                  />
-                </InputGroup>
-                <label
-                  htmlFor={`new-session-objective-${projectId}`}
-                  className="flex flex-col gap-1 text-caption text-muted-foreground"
-                >
-                  <span className="pl-2.5">{t('objectiveLabel')}</span>
-                  <Textarea
-                    id={`new-session-objective-${projectId}`}
-                    disabled={saving}
-                    aria-label={t('objectiveLabel')}
-                    placeholder={t('objectivePlaceholder')}
-                    value={objective}
-                    rows={3}
-                    onChange={(e) => edit({ objective: e.target.value })}
-                    onKeyDown={(e) => {
-                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                      if (isSendKey(e, sendKey)) {
-                        e.preventDefault();
-                        void create();
-                      }
-                    }}
-                  />
-                </label>
-                {/* A work session's criteria; Enter adds a line here, it never starts. */}
-                <CriteriaField
-                  id={`new-session-criteria-${projectId}`}
-                  fieldRef={criteriaField}
-                  disabled={saving}
-                  value={criteria}
-                  onChange={(value) => edit({ criteria: value })}
-                />
-                {error ? (
-                  <p role="alert" className="text-body text-destructive">
-                    {error}
-                  </p>
-                ) : null}
-              </div>
-            </DialogPanel>
-            <DialogFooter>
-              <Button ref={startButton} type="submit" disabled={saving}>
-                {tw('startChat')}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-    </>
-  );
+  return into === 'header' ? buttons : into ? createPortal(buttons, into) : null;
 }
 
 type Copy =
@@ -1157,7 +901,6 @@ function SessionList({
 }) {
   const { sessions, runs } = useProjectMeetings(loadedSessions, loadedRuns);
   const t = useTranslations('Sessions');
-  const replay = useTranslations('ReplayArchive');
   const tp = useTranslations('Projects');
   const tf = useTranslations('Workspace.folder');
   const navigation = useSettingsNavigation();
@@ -1263,13 +1006,6 @@ function SessionList({
           {t('connectModel')}
         </Button>
       ) : null}
-      <Button
-        variant="ghost"
-        size="compact"
-        render={<Link to="/replay" search={{ sample: true }} />}
-      >
-        {replay('sampleEntry')}
-      </Button>
       {startSlot && workspaces ? (
         <Button
           variant="tertiary"

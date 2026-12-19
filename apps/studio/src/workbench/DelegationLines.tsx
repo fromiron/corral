@@ -1,16 +1,10 @@
 import type { DelegationOrigin, SubSessionRequest } from '@corral/contracts';
 import type { RunProjection, WorkSession } from '@corral/core';
-import {
-  cancelledByPerson,
-  executionCancellable,
-  executionViewPresence,
-  type RunSessionStore,
-  runDelegations,
-} from '@corral/react';
+import { cancelledByPerson, executionViewPresence, runDelegations } from '@corral/react';
 import {
   Button,
-  CancelExecutionButton,
   cn,
+  FailureNotice,
   focusRing,
   fontWeights,
   Tooltip,
@@ -47,13 +41,11 @@ export function DelegationLines({
   runId,
   sessionId,
   label,
-  session,
 }: {
   projection: RunProjection;
   runId: string;
   sessionId: string;
-  label: (nodeId: string) => string;
-  session?: RunSessionStore | null;
+  label: (purpose: string, recorded?: string) => string;
 }) {
   const t = useTranslations('Turn');
   const tp = useTranslations('Presence');
@@ -62,7 +54,8 @@ export function DelegationLines({
   );
   const { canOpen, focus, message } = useContext(DelegationConversation);
   const delegations = runDelegations(projection);
-  if (!delegations.length) return null;
+  const limit = projection.lastLimit?.limitKind === 'spawns' ? projection.lastLimit : null;
+  if (!delegations.length && !limit) return null;
   const leadTask = projection.executions[projection.executionOrder[0] ?? '']?.taskId;
   const shown = delegations.filter(
     (delegation, index) =>
@@ -81,8 +74,11 @@ export function DelegationLines({
               .filter(Boolean)
               .join(' · ')
           : '';
-        const giver = label(delegation.giverNodeId);
-        const receiver = label(delegation.nodeId);
+        const giver = label(
+          delegation.giverPurpose,
+          projection.executions[delegation.giverExecutionId]?.name,
+        );
+        const receiver = label(delegation.purpose, execution?.name);
         const passedOn = projection.executions[delegation.giverExecutionId]?.taskId !== leadTask;
         const head = passedOn ? `${giver} → ${receiver}` : receiver;
         const name = [
@@ -116,7 +112,7 @@ export function DelegationLines({
             className={cn(
               'group/line flex min-w-0 items-center gap-x-2',
               (canOpen || children.length > 0) && 'min-h-(--control-height-compact)',
-              children.length > 1 && 'flex-wrap',
+              (children.length > 1 || execution?.status === 'failed') && 'flex-wrap',
             )}
           >
             <Tooltip content={state} side="right">
@@ -191,15 +187,6 @@ export function DelegationLines({
                 {tp(presence.labelKey)}
               </span>
             ) : null}
-            {session && execution && executionCancellable(projection, execution.executionId) ? (
-              <CancelExecutionButton
-                icon
-                session={session}
-                executionId={execution.executionId}
-                name={task}
-                className={cn('size-6 shrink-0', REVEALED)}
-              />
-            ) : null}
             {canOpen &&
             execution &&
             !children.some(
@@ -217,9 +204,17 @@ export function DelegationLines({
                 }}
               />
             ) : null}
+            {execution?.status === 'failed' && execution.error ? (
+              <FailureNotice message={execution.error} />
+            ) : null}
           </li>
         );
       })}
+      {limit ? (
+        <li className="text-caption text-warning">
+          {t('investigationLimit', { count: limit.max })}
+        </li>
+      ) : null}
       {rest > 0 ? (
         <li data-chat-part="delegation-more" className="flex min-w-0">
           <Link

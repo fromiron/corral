@@ -70,27 +70,6 @@
       "outputTokens": "Output tokens"
     }
   },
-  "RunSetupSummary": {
-    "heading": "Will apply",
-    "savedRevision": "Saved version {revision, number}",
-    "unsavedChanges": "Includes unsaved changes",
-    "result": "The final result “{result}” comes from {submitter}.",
-    "missingSubmitter": "The submitter for “{result}” is unavailable.",
-    "noResult": "No final result is configured.",
-    "wholeTeam": "Shared Advisor advice is set up for the whole team.",
-    "selected": "Shared Advisor advice is set up for {count, plural, one {# selected worker} other {# selected workers}}.",
-    "artifactReviewOn": "Artifact review is available on request.",
-    "artifactReviewOff": "On-request artifact review is off.",
-    "observationInterval": "Automatic observation is set to {count, plural, one {every model request} other {every # model requests}} per worker.",
-    "observationOff": "Automatic observation is off.",
-    "review": "“{result}” must pass review before submission. {limit}",
-    "missingReviewInput": "The required review for “{result}” has no matching output input. {limit}",
-    "roundLimit": "The round limit is {count, number}.",
-    "resetLimit": "The round limit is {count, number} and can reset once if the model or reasoning level changes.",
-    "recipeLimit": "The round limit is {count, number}. The recipe allows {attempts, plural, one {# attempt} other {# attempts}} and {repairs, plural, one {# repair} other {# repairs}}.",
-    "noLimit": "There is no round limit.",
-    "missingLimit": "The round limit is unavailable."
-  },
   "Select": {
     "placeholder": "Select…"
   },
@@ -158,21 +137,19 @@
     "model": "Image model ID",
     "modelHint": "There is no list of image models. Enter the model name sent to the Images API.",
     "timeout": "Timeout (seconds)",
-    "roleHint": "In the Crew editor, turn on image generation for a role and choose this profile.",
-    "reasoningNote": "The role's text model writes the prompt, so that role's reasoning setting decides it.",
+    "reasoningNote": "The current text model writes the image prompt using the request’s reasoning setting.",
     "idPending": "Set once the connection and the image model ID are chosen.",
     "invalid": "Complete all fields with valid values.",
     "duplicate": "This image profile ID already exists. Edit the existing profile instead.",
     "save": "Save image profile",
     "saving": "Saving…",
     "add": "Add image profile",
-    "needsApiKey": "This profile uses a subscription sign-in. Image generation needs an API key."
+    "needsApiKey": "This profile uses a subscription sign-in. Image generation needs an API key.",
+    "toolsHint": "To use this profile once, choose Request tools in the composer’s add menu."
   },
   "Studio": {
     "title": "Corral Studio",
     "notFound": "This page does not exist.",
-    "notFoundCorral": "This Crew does not exist here.",
-    "backToCorrals": "Back to project",
     "pageFailed": "This screen could not be opened.",
     "tooManyRequests": "Too many requests at once. Try again in a moment.",
     "sessionMissing": "Connect to the local server. If it restarted, the previous connection has expired. Open its current start link from the terminal, or reopen the workspace in the desktop app. Unsent requests are not sent automatically.",
@@ -184,7 +161,8 @@
     "fillField": "Fill in this field.",
     "retryConnection": "Try again",
     "reopenWorkspace": "Reopen workspace",
-    "retry": "Try again"
+    "retry": "Try again",
+    "backToProject": "Back to project"
   },
   "GitHubWork": {
     "unsent": "Unsent draft",
@@ -363,7 +341,7 @@
     "heading": "What would you like to work on?",
     "placeholder": "Describe a task for this project.",
     "open": "Open in conversation",
-    "openHint": "Continue in the full composer to add files or choose a Crew before sending.",
+    "openHint": "Open the composer to attach files or edit your request.",
     "hold": "The request has changed or its destination is unavailable. Review the draft before sending.",
     "failed": "Could not open the conversation. Review the draft and try again.",
     "storage": "Could not move the draft. Your request is still here.",
@@ -410,33 +388,6 @@
     "chooseConversationProject": "Choose a project for a new conversation"
   },
   "Canvas": {
-    "ports": {
-      "in": "in",
-      "out": "out",
-      "pass": "pass",
-      "revise": "revise",
-      "approve": "approve",
-      "reject": "reject",
-      "yes": "yes",
-      "no": "no",
-      "enter": "enter",
-      "repeat": "repeat",
-      "exit": "exit",
-      "body": "body",
-      "next": "next",
-      "delegate": "delegate",
-      "question": "ask",
-      "advise": "advise",
-      "callable": "callable",
-      "error": "error",
-      "exhausted": "exhausted",
-      "fail": "fail"
-    },
-    "linkLabel": {
-      "delegate": "delegates",
-      "question": "asks",
-      "advise": "advises"
-    },
     "nodeStatus": {
       "idle": "No run yet",
       "active": "Working",
@@ -457,181 +408,8 @@
       "pausing": "Pausing",
       "paused": "Paused",
       "cancelling": "Cancelling",
-      "stateCount": "{status}: {count}",
-      "previousFailures": "{count, plural, one {# earlier failed attempt} other {# earlier failed attempts}}",
-      "iterations": "{count, plural, one {# observed round} other {# observed rounds}}",
-      "loopOutcome": {
-        "pending": "In progress",
-        "pass": "Passed",
-        "revise": "Revision requested",
-        "inconclusive": "Inconclusive",
-        "cap_reached": "Round limit reached",
-        "cancelled": "Cancelled",
-        "stalled": "No change"
-      },
-      "mixed": "Multiple task states"
+      "previousFailures": "{count, plural, one {# earlier failed attempt} other {# earlier failed attempts}}"
     }
-  },
-  "Inspector": {
-    "previews": "Preview permissions",
-    "previewFile": "Preview files",
-    "previewFileHint": "Also requires file read access.",
-    "previewApp": "Preview running apps",
-    "previewAppHint": "Requires a Harness with trusted native extensions.",
-    "previewAction": "Interact with previews",
-    "previewActionHint": "Requires a Harness with trusted native extensions; unavailable in read-only mode.",
-    "generateImage": "Generate images",
-    "generateImageHint": "Allow this role to request billed image generation with an explicitly configured profile.",
-    "imageProfile": "Image profile",
-    "imageProfileHint": "Choose a profile saved in Settings → Models → Images.",
-    "imageProfilePlaceholder": "Select a profile",
-    "imageProfileMissing": "Not in the saved list",
-    "heading": "Properties",
-    "label": "Name",
-    "description": "Description",
-    "delete": "Delete node",
-    "duplicate": "Duplicate",
-    "invocation": "Runs",
-    "scheduled": "In the flow",
-    "callable": "Only when called",
-    "observer": "As an Advisor",
-    "watches": "Watches",
-    "addWatched": "Add an agent to watch",
-    "removeWatched": "Stop watching {target}",
-    "readTools": "Reads",
-    "readTool": {
-      "search": "Search",
-      "read_document": "Read documents",
-      "list_files": "List files",
-      "read_file": "Read files"
-    },
-    "reviewEvery": "Reviews every",
-    "reviewField": "Model requests between reviews",
-    "reviewRequests": "{count, plural, one {model request} other {model requests}}",
-    "prompt": "Role prompt",
-    "contract": "Output",
-    "contracts": {
-      "text": "Text",
-      "notes": "Notes",
-      "draft": "Draft",
-      "review": "Review"
-    },
-    "modelProfile": "Model profile",
-    "task": "Task",
-    "taskPlaceholder": "What does this agent do on this team?",
-    "base": "Base instructions",
-    "receives": "Receives",
-    "skills": "Skills",
-    "teamRequest": "Team request",
-    "teamCriteria": "Completion criteria",
-    "submittedMaterial": "{producer} · {result}",
-    "teamResult": "Team result",
-    "chooseMaterial": "Choose material to receive",
-    "previousMaterial": "Previous round · {producer}",
-    "pinnedMaterial": "Pinned version · {version}",
-    "answerMaterial": "Question answer",
-    "missingProducer": "Missing producer",
-    "missingVersion": "Missing version",
-    "changeMaterial": "Change {material}",
-    "removeMaterial": "Remove {material}",
-    "addMaterial": "Add material",
-    "otherMaterial": "Other kinds of material",
-    "seatActions": "Step actions",
-    "replaceAgent": "Replace with another agent",
-    "showInGraph": "Show in flow graph",
-    "mode": "Decides by",
-    "modes": {
-      "review": "Review verdict",
-      "approval": "Your approval",
-      "rule": "Required tasks submitted"
-    },
-    "requireReview": "Submit after review passes",
-    "requiredReviewLabels": {
-      "loop": "Pre-submit review",
-      "reviewer": "Pre-submit reviewer",
-      "decision": "Pre-submit verdict"
-    },
-    "requiredReviewPosition": "Output input {position}",
-    "requiredReviewSource": "{binding} · {source} revises the candidate if requested.",
-    "requiredReviewSubmission": "For final submission, “{binding}” from {source} must pass review by {reviewer}.",
-    "requiredReviewRounds": "Fix requests go back to {source}, with up to {count, plural, one {# round} other {# rounds}} of review.",
-    "requiredReviewUnlimited": "Fix requests go back to {source}, with no round limit.",
-    "requiredReviewAtLimit": "If the result has not passed by then, there is no final submission.",
-    "requiredReviewNeedsPass": "Without a passing review, there is no final submission.",
-    "requiredReviewIncomplete": "This review setup is incomplete.",
-    "requireApproval": "Ask for final approval",
-    "loopMembership": "Inside Loop",
-    "notInLoop": "Not in a Loop",
-    "inputs": "Inputs",
-    "noInputs": "No inputs.",
-    "removeInput": "Remove input {name}",
-    "addInput": "Add input",
-    "inputKind": "Kind",
-    "inputSource": "From",
-    "inputName": "Name",
-    "add": "Add",
-    "inputKinds": {
-      "run_input": "Run input",
-      "task_output": "Submitted output",
-      "previous_iteration_output": "Previous round",
-      "explicit_version": "Specific version",
-      "question_answer": "Answer to a question"
-    },
-    "connections": "Next steps",
-    "connectFrom": "From {port}",
-    "connectTo": "Connect to",
-    "connect": "Connect",
-    "chooseTarget": "Choose a step",
-    "removeConnection": "Remove connection to {target}",
-    "calls": "May call",
-    "callKind": "Kind",
-    "callTarget": "Callable agent",
-    "addCall": "Add call link",
-    "removeCall": "Remove link to {target}",
-    "noCallableAgents": "Add an agent and set it to Only when called.",
-    "fileTools": "Can change files",
-    "recall": "Search past conversations",
-    "recallHint": "This role can send excerpts from other conversations in this project to the model.",
-    "fileToolsHint": "Reads and writes files only in a conversation's worktree, through Corral's file tools. Without a worktree the tools are refused.",
-    "teamDefaults": "For every run of this Crew",
-    "advanced": "Advanced",
-    "profileSignIn": "sign-in needed",
-    "teamPlanOwner": "Own the team work plan (one planner per team)",
-    "runCommand": "Run shell commands",
-    "runCommandHint": "Runs in the worktree. Requires a Harness with trusted native extensions and permission for the launch.",
-    "editingMode": "File editing",
-    "editingModeModel": "By model",
-    "editingModePi": "Pi (default)",
-    "editingModeHashline": "Hashline",
-    "editingModeHint": "Existing runs keep their selection.",
-    "inputVersion": "Result version",
-    "parentQuestions": "The called agent may ask this one",
-    "loopLimit": {
-      "group": "Limit",
-      "upTo": "Up to",
-      "rounds": "{count, plural, one {round} other {rounds}}",
-      "roundsField": "Most rounds",
-      "unlimited": "No limit",
-      "atLimit": "At the limit",
-      "policy": {
-        "exhaust": "End",
-        "raise_reasoning": "Raise reasoning",
-        "upper_model": "Switch model"
-      },
-      "level": "Level to raise to",
-      "model": "Model to switch to",
-      "recipeOnly": "A Loop with a review recipe ends at the recipe’s attempts."
-    },
-    "runBy": "Run by",
-    "externalProfileHint": "The Pi model profile and reasoning settings do not control the external agent’s model.",
-    "externalFileToolsHint": "With file changes and shell commands off, Corral requests read-only mode if the agent supports it. Otherwise the agent can still write files.",
-    "externalCommandHint": "This switch cannot block the agent’s own commands.",
-    "piSetting": "Pi · {setting}",
-    "externalLimits": "Pi harness tools do not apply. Corral applies its permission policy only to supported permission requests the agent sends.",
-    "agentModel": "Agent model",
-    "agentReasoning": "Agent reasoning",
-    "agentDefault": "Agent default",
-    "agentValueUnavailable": "{value} (not reported)"
   },
   "InteractiveCanvas": {
     "banner": "Generated interactive preview (not verification evidence)",
@@ -643,77 +421,6 @@
     "desktopOnly": "Generated pages run only in the desktop app, in an isolated window.",
     "refused": "The isolated window couldn’t start on this computer, so the page was not run.",
     "source": "View source"
-  },
-  "Validation": {
-    "schema": {
-      "nodes": "Add an agent and an Output.",
-      "controlEdges": "Connect the steps in execution order.",
-      "roles": "Add at least one agent.",
-      "entryNodeId": "Choose an agent where the flow starts.",
-      "inputBindings": "Add an input to this step.",
-      "runInput": "Enter a request and at least one completion criterion in Team settings."
-    },
-    "codes": {
-      "ADVISOR_OUTSIDE_FLOW": "An Advisor stays outside the flow: no connections, no Loop or Team, and no delegating or asking.",
-      "ADVISOR_UNWATCHED": "{node} watches no one. Connect it to an agent it advises.",
-      "ADVISOR_ADVISE_SOURCE": "Only an Advisor can watch an agent. Start this advise connection at an Advisor.",
-      "ADVISOR_ADVISE_TARGET": "An Advisor watches a scheduled or callable agent, not another Advisor, a decision, a box, a Join or an Output.",
-      "ADVISOR_ADVISE_QUESTIONS": "An advise connection carries no parent questions.",
-      "ADVISOR_TOOLS": "An Advisor only reads: search, documents, file lists and files, plus reading versions and giving advice.",
-      "ADVISE_TOOL_ADVISOR_ONLY": "Only an Advisor can give advice. Remove advise from this agent’s role.",
-      "ADVISOR_NOT_A_STEP": "An Advisor is not a step: the flow cannot start at one, and no input can read one.",
-      "BINDING_SOURCE": "An input reads from a step that cannot provide it: {message}",
-      "BOX_BOUNDARY": "This connection crosses a box boundary outside its ports.",
-      "BOX_PARENT": "This node cannot sit in that box.",
-      "CALLABLE_IN_CONTROL_FLOW": "A callable agent is connected into the flow.",
-      "CAPABILITY_NOT_ALLOWED": "The calling role is not allowed to make this call.",
-      "CAPABILITY_TARGET": "Calls go from an agent to a callable agent.",
-      "CONTAINMENT_CYCLE": "This box ends up inside itself.",
-      "CYCLE_OUTSIDE_LOOP": "This connection closes a cycle. Use a Loop to repeat work.",
-      "DEAD_END": "This step has no next step.",
-      "DECISION_BRANCH_MISSING": "A branch of this decision is not connected; the run waits for you there.",
-      "DECISION_RULE": "This decision's rule does not match its mode.",
-      "DEPTH_EXCEEDED": "This agent is only reachable beyond the delegation depth limit.",
-      "DUPLICATE_ID": "Two items share an ID.",
-      "ENTRY_INVALID": "The flow must start at a scheduled agent, a Loop or a Team outside any box.",
-      "INVALID_PORT": "This connection uses a port the node does not have.",
-      "JOIN_SINGLE_INPUT": "A Join waits for two or more branches.",
-      "JOIN_SPLIT": "Two “Waits for all” Joins wait for the same parallel branches. If the branches go to different Joins the run stops, so gather them at one Join.",
-      "LOOP_DEAD_END": "This path stops inside the Loop. Lead it to exit, repeat or an Output.",
-      "LOOP_MAX_ITERATIONS": "Set the Loop’s round limit, or make it run without one.",
-      "LOOP_LIMIT_RECIPE": "A Loop with a review recipe ends at the recipe’s attempts; it can only end.",
-      "LOOP_REASONING_OFF": "Choose a reasoning level above off to raise to.",
-      "LOOP_UPPER_MODEL": "The Loop switches to a model that is not configured.",
-      "LOOP_NO_BODY": "Connect “body” to the first step inside the Loop.",
-      "LOOP_NO_EXIT": "Connect a branch inside the Loop to “exit”.",
-      "LOOP_NO_REPEAT": "Connect a decision inside the Loop to “repeat”.",
-      "NO_OUTPUT": "The flow never reaches an Output.",
-      "PARALLEL_MERGE_NEEDS_JOIN": "Parallel branches meet here. Bring them together with a Join.",
-      "PARALLEL_MIXED_ENTRY": "A path from inside parallel branches and a path from outside them meet here. Send the outside path to another step.",
-      "PARALLEL_WRITERS": "Parallel branches change files in the same worktree.",
-      "REPEAT_NEEDS_DECISION": "Only a decision sends the work round again.",
-      "REQUIRED_OUTPUT_REVIEW": "Restore the required review path or disable this output review.",
-      "REVIEW_CONTRACT": "A review decision must read a reviewer's output.",
-      "REVIEW_WITHOUT_CRITERIA": "{node} does not get the criteria, so its review cannot check them.",
-      "ROUTER_ROUTES": "A router needs at least two routes with different ids.",
-      "SPAWNS_CAPPED": "The child execution limit is above what runs allow. A run uses its installation’s limit.",
-      "SCHEMA_INVALID": "{message}",
-      "TEAM_INPUTS_INLINE": "Steps inside this Team read earlier steps by name; the Team takes no inputs.",
-      "TEAM_NO_BODY": "Connect “body” to the first step inside the Team.",
-      "TEAM_NO_EXIT": "Connect a step inside the Team to “exit”.",
-      "TEAM_NO_MEMBERS": "Put at least one step inside the Team.",
-      "TEAM_REFERENCE_MEMBERS": "A referenced Team brings its own members. Move this node out.",
-      "TEAM_REF_CYCLE": "Team references lead back to a Crew already being expanded.",
-      "TEAM_REF_INVALID": "The referenced Crew revision has problems of its own.",
-      "TEAM_REF_NOT_FOUND": "This Crew revision is missing or unfinished.",
-      "UNKNOWN_MODEL_PROFILE": "A role uses a model profile that is not configured.",
-      "UNKNOWN_REFERENCE": "Something refers to an item that does not exist.",
-      "UNREACHABLE": "The flow never reaches this node.",
-      "EXTERNAL_NEEDS_REVIEW": "An external agent can run a review role only. Set the result format to review, or choose Corral.",
-      "EXTERNAL_WRITE_DENIED": "{agent} cannot write here: it writes files without going through Corral. Remove the write tools, or choose Corral.",
-      "EXTERNAL_UNAVAILABLE": "{agent} is not available. Check it in Models, or choose Corral."
-    },
-    "giveCriteria": "Add a criteria input"
   },
   "VisualBlocks": {
     "unavailable": "Comparison unavailable",
@@ -758,8 +465,6 @@
   },
   "Run": {
     "permissionSettings": "Tool rules for future runs",
-    "scopeSaved": "Saves this Crew first, then starts a separate run. It is not added to a conversation.",
-    "scopeDraft": "Starts a separate run of this draft. It is not added to a conversation.",
     "startMock": "Start mock test",
     "startLive": "Run with real models",
     "starting": "Starting…",
@@ -772,15 +477,6 @@
     "output": "Output",
     "streamError": "Live updates stopped: {message}",
     "viewProblems": "View problems",
-    "openTeamConversation": "Open conversation with this team",
-    "referencesChecking": "Checking referenced teams…",
-    "referencesFailed": "Could not load the referenced teams.",
-    "retryReferences": "Retry",
-    "missingReference": "Reference unavailable · {name} · r{revision}",
-    "draftChanged": "The draft changed. Check your edits and try again.",
-    "notRunnable": "Fix the problems in the structure list to enable Run.",
-    "checksNeedSession": "Check steps run only in a conversation's worktree, so this Crew can't start here.",
-    "notRunnableHere": "This Crew is valid but uses steps this runtime cannot run yet.",
     "round": "Round {no}",
     "attempt": "Attempt {no}",
     "waiting": {
@@ -802,8 +498,6 @@
     "item": "Item {index} of {total}",
     "harnessSimulation": "Simulated flow only. Skills, extensions and worktree tools were not executed.",
     "liveUnavailable": "Live models are unavailable. Connect them or choose simulated mode.",
-    "definitionUnavailable": "Run settings are unavailable. Status updates remain connected.",
-    "retryDefinition": "Reload settings",
     "openControls": "Open controls",
     "tree": {
       "title": "Executions",
@@ -825,132 +519,9 @@
         "timed_out": "Timed out"
       }
     },
-    "breakpoints": "Pause before steps",
-    "breakpointsCount": "Pause before steps · {count}"
-  },
-  "Reins": {
-    "executionNumber": "Agent execution {number}",
-    "noTarget": "Start a run and choose an execution to give an instruction.",
-    "target": "Target",
-    "delivery": "Delivery",
-    "deliveryValue": "next model request",
-    "scope": "Scope",
-    "scopeValue": "this execution only",
-    "instruction": "Instruction",
-    "send": "Send",
-    "sending": "Sending…",
-    "history": "Instructions for this execution",
-    "noHistory": "No instructions yet.",
-    "deliveredNote": "Delivered means the instruction was included in a model request. It does not mean the model followed it.",
-    "receipt": {
-      "accepted": "Accepted",
-      "queued": "Waiting for the next model request",
-      "applied": "Included in a model request",
-      "rejected": "Rejected: {message}",
-      "superseded": "Superseded",
-      "expired": "Not delivered: the execution finished first",
-      "cancelled": "Not delivered: cancelled"
-    },
-    "finished": "This execution has finished. New instructions can no longer be delivered.",
-    "runControls": "Run controls",
-    "runScope": "Target: Run {runId} · Scope: the whole run",
-    "safeBoundary": "Pause closes new admissions, then waits for active requests and tools to settle. Resume keeps pending approvals.",
-    "pause": "Pause run",
-    "resume": "Resume run",
-    "cancelRun": "Stop the run",
-    "cancelRunQuestion": "Stop this run?",
-    "cancelRunExplain": "Stops all executions and their owned work. The stop is confirmed only after cleanup; remote processing and charges may continue.",
-    "confirmCancelRun": "Stop the run",
-    "keepRunning": "Keep running",
-    "receipts": "Command receipts",
-    "command": "Command",
-    "commands": {
-      "cancel": "Cancel",
-      "steer": "Instruction",
-      "compact_context": "Compaction",
-      "resolve_approval": "Approval decision",
-      "answer_user": "Answer",
-      "answer_extension_ui": "Extension answer",
-      "patch": "Settings change",
-      "set_breakpoints": "Pause before steps",
-      "submit_advice": "Advice"
-    },
-    "receiptUnconfirmed": "Receipt not confirmed. Check the run before retrying.",
-    "retrySameCommand": "Check receipt and retry safely",
-    "draftTargetChanged": "This draft belongs to {target}. Choose that execution or explicitly move the draft before sending.",
-    "useDraftHere": "Use draft for this execution",
-    "boundary": {
-      "immediate": "Boundary: future admissions immediately",
-      "next_request": "Boundary: next model request",
-      "next_activation": "Boundary: future activation",
-      "safe_boundary": "Boundary: after active work is settled"
-    },
-    "cancelExecution": "Cancel",
-    "cancelExecutionNamed": "Cancel: {name}",
-    "requestLink": "Request {request} · Snapshot {snapshot}",
-    "produced": "Produced: {versions}",
-    "cancelNotSent": "The stop has not been sent. Confirm below to stop this run.",
-    "steering": {
-      "pause": "Pause the run",
-      "resume": "Resume the run",
-      "now": "Interrupt",
-      "remove": "Remove “{text}”",
-      "steps": "Step {current} of {total}",
-      "instruction": "Give instruction",
-      "placeholder": "Give instruction…",
-      "send": "Send instruction",
-      "nextHint": "next request",
-      "interruptHint": "interrupt now",
-      "steered": "Instruction given",
-      "interrupted": "Interrupted",
-      "queuedAnnouncement": "Waiting for the next request: {text}",
-      "interruptAnnouncement": "Interrupting now: {text}"
-    }
-  },
-  "ReplayArchive": {
-    "title": "Replay",
-    "openFile": "Open a replay file",
-    "empty": "Open a run record exported from Corral.",
-    "sampleBadge": "Recorded sample",
-    "sampleTitle": "Meeting decision to Brief",
-    "sampleNote": "A scripted run recorded without a model. Not a live run.",
-    "sampleEntry": "Explore a recorded sample",
-    "position": "Event {seq} of {total}",
-    "slider": "Point in the record",
-    "previous": "Previous event",
-    "next": "Next event",
-    "steps": "Executions",
-    "step": "Execution {number}",
-    "results": "Results",
-    "noResults": "No results yet at this point.",
-    "version": "v{version}",
-    "result": "Execution {number} · v{version}",
-    "body": {
-      "cleared": "Body cleared",
-      "redacted": "Body not in this file"
-    },
-    "requests": "{count, plural, one {# model request} other {# model requests}}",
-    "forked": "Forked from an earlier run{round, select, none {} other { at round {round}}}",
-    "meeting": "Meeting decision",
-    "meetingLine": "Decision {hash} · {linked, plural, one {# criterion} other {# criteria}} linked · {leftOut} left out",
-    "proof": "Brief",
-    "verdict": {
-      "pass": "Latest review: pass",
-      "revise": "Latest review: revise",
-      "inconclusive": "Latest review: inconclusive",
-      "none": "No review yet"
-    },
-    "checks": "Checks: {newlyFailing} newly failing · {fixed} fixed · {unchanged} unchanged",
-    "criteria": "{count, plural, one {# criterion} other {# criteria}} · {findings, plural, one {# required finding} other {# required findings}}",
-    "captures": "{count, plural, =0 {No visual comparison} one {# visual comparison} other {# visual comparisons}}",
-    "export": "Export replay",
-    "exportFailed": "Couldn’t export this run.",
-    "errors": {
-      "unsupportedVersion": "This file uses replay format {version}, which this Corral can’t open.",
-      "private": "This is a private record. Replays open public records only.",
-      "invalid": "This file isn’t a Corral replay.",
-      "timelineOnly": "This file holds event names only, so there is nothing to step through."
-    }
+    "snapshotUnavailable": "Run settings are unavailable. Status updates remain connected.",
+    "retrySnapshot": "Reload settings",
+    "conversation": "Conversation"
   },
   "Status": {
     "running": "Running",
@@ -979,97 +550,14 @@
     "error": "Error"
   },
   "Workspace": {
-    "heading": "Crews",
-    "new": "New Crew",
-    "newName": "Untitled Crew",
-    "import": "Import JSON",
-    "importHint": "Choose a .corral.json file.",
-    "importNoFile": "Choose a definition file (.corral.json).",
-    "importFailed": "Import failed:",
-    "empty": "No Crews yet",
-    "storedLocally": "Crews are saved in this browser only, and runs last until you reload.",
-    "notPersistent": "This browser does not allow saving. Crews last until you close this tab.",
-    "revisions": "Version {definition} · {nodes, plural, =0 {no nodes} one {# node} other {# nodes}}",
     "updated": "Saved {time}",
-    "open": "Open",
-    "duplicate": "Duplicate",
-    "duplicateName": "{name} copy",
-    "delete": "Delete",
-    "confirmDelete": "Confirm delete",
     "cancel": "Cancel",
-    "storedOnServer": "Crews and runs are saved in this app data folder on your computer.",
     "runsHeading": "Runs",
     "runsEmpty": "No runs yet.",
     "runStarted": "Started {time}",
     "readOnly": "Read-only",
-    "templateRoles": "Roles",
-    "templateTogether": "At the same time",
-    "templateLoop": "Repeats up to {rounds, plural, one {# round} other {# rounds}}",
-    "templateLoopUnlimited": "Repeats",
-    "templateCalls": "Calls",
-    "editCopy": "Edit a copy",
-    "templateNewConversation": "New conversation with {name}",
-    "templateEditCopy": "Edit a copy of {name}",
-    "template": {
-      "research-team": {
-        "name": "Research team",
-        "body": "Research delegates to two helpers, the Writer asks a question, and a reviewer sends one draft back for revision."
-      },
-      "starter": {
-        "name": "Single agent",
-        "body": "One agent answers the request. The smallest Crew that runs."
-      },
-      "implement-review": {
-        "name": "Implement and review",
-        "body": "Makes the change, then fixes it until the review passes, for up to two rounds, then goes on with the last change."
-      },
-      "feature": {
-        "name": "Feature",
-        "body": "Settles the shape first, implements it, then fixes it until verification passes, for up to two rounds, then goes on with the last change."
-      },
-      "bug-fix": {
-        "name": "Bug fix",
-        "body": "Finds the cause and fixes it, then fixes again until the same reproduction passes verification, for up to two rounds, then goes on with the last fix."
-      },
-      "refactor": {
-        "name": "Refactoring",
-        "body": "Pins the current behavior with tests, changes the structure, then fixes it until verification shows the behavior unchanged, for up to two rounds, then goes on with the last change."
-      },
-      "performance": {
-        "name": "Performance",
-        "body": "Measures a baseline, improves it, then measures again and fixes until the number is better, for up to two rounds, then goes on with the last change."
-      },
-      "build-and-break": {
-        "name": "Build and break",
-        "body": "Builds the change, tries it in the preview the way a user would, and fixes what broke, for up to three rounds, then goes on with the last change."
-      },
-      "adversarial-review": {
-        "name": "Adversarial review",
-        "body": "Two different models try to break the change at the same time, and only the problems they showed are merged."
-      },
-      "tech-decision": {
-        "name": "Technical decision",
-        "body": "Researches two options at the same time, weighs them on the same points and picks one."
-      },
-      "code-investigation": {
-        "name": "Code investigation",
-        "body": "Traces how the code works and why it came to be that way at the same time, then writes one explanation."
-      },
-      "blank": {
-        "name": "Empty",
-        "body": "An empty canvas: drag nodes from the palette and connect them."
-      },
-      "goal": {
-        "name": "From a goal",
-        "body": "Describe what the team should do; get a Crew shape to review before it opens."
-      }
-    },
-    "draftFromGoal": "Draft from a goal",
-    "suggestedTeam": "{name} (suggested, made when you start)",
     "startChat": "Start chat",
     "newConversation": "New conversation",
-    "newConversationMenu": "More ways to start a conversation",
-    "detailsFirst": "Set name, purpose and Crew first…",
     "pending": "{count, plural, one {# pending} other {# pending}}",
     "folder": {
       "loading": "Checking the source folder…",
@@ -1093,60 +581,21 @@
       "loading": "Loading…"
     }
   },
-  "Editor": {
-    "views": "Team editor views",
-    "composition": "Team composition",
-    "graph": "Flow graph",
-    "more": "More actions",
-    "importAgent": "Import Markdown agent",
-    "agentImported": "Agent added.",
-    "name": "Crew name",
-    "revisions": "Version {definition}",
-    "notSavedYet": "Not saved yet",
-    "savedAs": "Saved as {name}.",
-    "fixProblems": "Resolve the definition errors before saving.",
-    "unsaved": "Unsaved changes",
-    "saved": "All changes saved",
-    "runBrief": "Request",
-    "editRunBrief": "Edit request",
-    "save": "Save",
-    "saving": "Saving…",
-    "savedResult": "Saved. {definition, select, true {New revision.} other {Definition unchanged.}}",
-    "noChanges": "Nothing to save.",
-    "export": "Export JSON",
-    "openRun": "Open run page",
-    "backToSession": "Back to the conversation",
-    "appliesNextRun": "Applies from the next run",
-    "modeSaveFailed": "Could not save the run mode. Your selection stays in this view.",
-    "saveConflict": "This team was saved elsewhere since you opened it.",
-    "loadLatest": "Load the latest",
-    "saveMine": "Save mine",
-    "saveError": {
-      "not_found": "This team no longer exists. Export your edits from More actions to keep them.",
-      "validation_error": "The team was not saved because it is not valid: {message}",
-      "storage_unavailable": "The team could not be saved because storage is not available. Save again.",
-      "idTaken": "Another team already uses this team’s ID, so it was not saved. Your edits are still here."
-    }
-  },
   "RunPage": {
     "retry": "Retry loading run",
     "heading": "Run {runId}",
     "missing": "This run is not available here. Runs of the in-browser demo end when the page reloads.",
-    "openCorral": "Edit Crew",
-    "unsavedTeam": "Team composed for this run · not a saved Crew",
     "decisionWaiting": "{count, plural, one {A decision is waiting for you} other {# decisions are waiting for you}}",
     "openResponse": "Open the response",
     "loading": "Loading the run…",
     "summary": "Run summary",
     "working": "Working now: {labels}",
     "idle": "Nothing is running",
-    "loopRound": "{label}: round {round} of {max}",
-    "loopRoundUnlimited": "{label}: round {round}",
     "requests": "{count, plural, one {# model request} other {# model requests}} in flight",
     "executions": "Executions",
     "nodeExecutions": "{label} executions",
     "allExecutions": "All executions",
-    "noNodeExecutions": "This node has not run in this run.",
+    "noNodeExecutions": "No executions recorded for this task.",
     "closeNode": "Close",
     "executionMissing": "{executionId} is not part of this run. Choose an execution from the list.",
     "resultMissing": "{result} is not a result of this run.",
@@ -1180,34 +629,13 @@
       "toolCalls": "{count, plural, one {# tool call} other {# tool calls}}",
       "modelRequests": "{count, plural, one {# model request} other {# model requests}}"
     },
-    "pauseBefore": "Pause before this step",
-    "forkHere": "Run again from here",
-    "forkBox": "Run {box} again",
-    "steps": "Steps",
-    "forkFailed": "Could not start: {message}",
     "runName": "#{number} · {name}",
     "sessionLookupFailed": "Could not check which conversation this run belongs to, so it opens on its own page.",
     "viewActiveRun": "View active run",
     "missingServer": "This run is not in this workspace.",
     "executionLater": "This execution had not started at this step.",
     "compareOrigin": "Compare with the original",
-    "forkThen": {
-      "label": "With the files from then",
-      "detail": "Opens a branch conversation; this one stays as it is",
-      "none": "No file record from when this step began"
-    },
-    "forkNow": "With the current files",
-    "forkTitle": "Again from {step} (run #{number})",
-    "forkReleased": "The earlier results this step needs are not kept",
-    "forkTitleUnnumbered": "Again from {step}",
-    "forkEdit": {
-      "label": "Edit the team first",
-      "detail": "A rerun uses the team as it is saved now"
-    },
-    "forkSetup": "Setting up the branch conversation's copy…",
     "forkOriginLabel": "Where this run came from",
-    "forkLine": "Forked at {step}",
-    "forkLineThen": "Forked at {step}, with the files from then",
     "againLine": "The same request, run again",
     "againLineThen": "The same request, run again with the files from then",
     "forkOrigin": "Original run"
@@ -1287,31 +715,9 @@
     "startedBy": "Started by",
     "status": "Status",
     "submitted": "Submitted",
-    "graph": "the graph",
     "attempts": "{count} attempts",
-    "item": "Item {index} of {total}"
-  },
-  "TeamRecord": {
-    "title": "Advice and review",
-    "noRequests": "On-request advice: 0 requests · nobody asked",
-    "requests": "On-request advice: {count, plural, one {# request} other {# requests}}",
-    "open": "{count, number} waiting",
-    "answered": "{count, number} answered",
-    "cancelled": "{count, number} cancelled",
-    "timed_out": "{count, number} timed out",
-    "delivered": "Observation: {count, number} delivered",
-    "notDelivered": "Observation: {count, number} not delivered",
-    "late": "Observation: {count, number} arrived late · not applied",
-    "result": "Required review · {name}",
-    "rounds": "{count, plural, one {# round} other {# rounds}}",
-    "inProgress": "Round {no, number} in progress",
-    "passed": "Passed in round {no, number}",
-    "exhausted": "Did not pass · no final submission",
-    "reviewCancelled": "Cancelled · no final submission",
-    "failed": "Run failed · no final submission",
-    "waiting": "No rounds yet",
-    "unrecorded": "No passing verdict recorded",
-    "submitted": "{name} v{version, number} · submitted by {author}"
+    "item": "Item {index} of {total}",
+    "request": "the request"
   },
   "Questions": {
     "reviewRequested": "Requested a review of {version}",
@@ -1347,7 +753,6 @@
     "reviewOf": "Review of",
     "issues": "Issues",
     "cited": "Cited",
-    "notAReview": "This review could not be read as review JSON; it was recorded as inconclusive.",
     "lineage": "Recorded input paths",
     "request": "Request: {request} · Snapshot: {snapshot}",
     "configRevision": "Settings revision: {revision}",
@@ -1356,17 +761,8 @@
     "indirect": "Instructions through input versions",
     "noDirectives": "None recorded",
     "lineageNote": "These links show observed input paths. They do not prove that the model followed an instruction or why it wrote a particular sentence.",
-    "staleReview": "Stale review: evaluated against {previous}; current criteria is {current}.",
     "reference": "Recorded reference",
-    "unavailable": "This recorded reference is unavailable.",
-    "newRunFromVersion": "New run from this version",
-    "designTargeted": "Targeted review · no release decision",
-    "designReleaseReport": "Release-scope report · no release approval",
-    "designEvidenceNote": "Reported observations. This adapter does not establish schema-validator or browser-test success.",
-    "designReport": "Detailed report",
-    "tokenProposal": "Token proposal",
-    "preferenceAnswer": "References a recorded user answer",
-    "preferenceAi": "AI proposed the values"
+    "unavailable": "This recorded reference is unavailable."
   },
   "Approvals": {
     "approveShown": "Approve the {count} shown",
@@ -1374,16 +770,12 @@
     "kind": {
       "final_output": "Final output",
       "user_action": "Your decision",
-      "route": "Choose a route",
-      "check": "Checks gave no verdict",
-      "breakpoint": "Paused before {step}"
+      "check": "Checks gave no verdict"
     },
     "explain": {
       "final_output": "Approve to make this exact version the output. A newer version would need its own approval.",
       "user_action": "Approve to continue with these versions, or reject to stop.",
-      "route": "The router could not choose where the work goes next. Pick a route to continue, or stop the run.",
-      "check": "The checks did not pass or fail: one errored, timed out, was stopped, or ran on a changed worktree. Approve to run them again, or reject to stop the run.",
-      "breakpoint": "The step has not started. Continue starts it with the current settings."
+      "check": "The checks did not pass or fail: one errored, timed out, was stopped, or ran on a changed worktree. Approve to run them again, or reject to stop the run."
     },
     "subject": "About",
     "criteria": "Criteria",
@@ -1400,31 +792,24 @@
     "then": {
       "user_action": "Approving continues the run with these versions; rejecting stops it.",
       "final_output": "Approving makes this version the run's final result; rejecting leaves the run without one.",
-      "route": "Continues the run along this route.",
-      "check": "Approving runs the checks again; rejecting stops the run.",
-      "breakpoint": "Starts this step with the current settings; stopping ends the run."
+      "check": "Approving runs the checks again; rejecting stops the run."
     },
     "approveAs": {
       "user_action": "Continue with this version",
       "final_output": "Confirm as final result",
-      "route": "Continue along this route",
-      "check": "Run checks again",
-      "breakpoint": "Continue"
+      "check": "Run checks again"
     },
     "rejectAs": {
       "user_action": "Reject and stop",
       "final_output": "Do not confirm",
-      "route": "Stop here",
-      "check": "Stop here",
-      "breakpoint": "Stop the run"
+      "check": "Stop here"
     },
     "limit": {
       "title": {
         "no_progress": "No progress in {used} replies",
         "spawns": "Agent limit reached ({used} of {max})",
         "questions": "Question limit reached ({used} of {max})",
-        "depth": "Delegation depth limit reached ({used} of {max})",
-        "loop_iterations": "Round limit reached ({used} of {max})"
+        "depth": "Delegation depth limit reached ({used} of {max})"
       },
       "explain": "The run paused here. Continue to let it go on, or stop the run.",
       "then": "Continuing lets the run go on; stopping ends it.",
@@ -1474,24 +859,6 @@
     "continueRegion": "Continue or stop",
     "continueRegionOfRun": "{run} · Continue or stop",
     "continueStopped": "Stopped",
-    "join": {
-      "title": "Apply branch changes",
-      "explain": "The parallel branches changed files in their own worktrees. Choose whether to apply them to this session's worktree.",
-      "files": "{count, plural, one {# file} other {# files}}",
-      "noChanges": "No changes",
-      "conflicts": "{count, plural, one {# conflict} other {# conflicts}}",
-      "conflictMark": "conflict",
-      "conflict": "{count, plural, one {# conflicting file} other {# conflicting files}}: merge in the Git view, then continue with the current worktree.",
-      "indeterminate": "Could not tell whether these merge cleanly. Merge them in the Git view.",
-      "blocked": "Another run or command was using this session's worktree when the branches joined, so these cannot be applied. Merge them in the Git view.",
-      "mergeInGit": "Merge in the Git view",
-      "mergeArm": "Merge this branch",
-      "continue": "Continue with the current worktree",
-      "apply": "Apply to the worktree and continue",
-      "materializeFailed": "Could not create the branches: {message}",
-      "doneApply": "Applied the branch changes to the worktree",
-      "doneContinue": "Continued with the current worktree"
-    },
     "doneToolConversation": "Allowed for this conversation: {call}",
     "refusedAs": {
       "APPROVAL_STALE": "This request had already closed. Nothing was applied.",
@@ -1551,7 +918,6 @@
     "byRequest": "Usage by request",
     "requestName": "{role} · Request {number}",
     "imageRequestName": "Image generation {number}",
-    "teamChoice": "Team choice",
     "running": "In progress",
     "usageUnknown": "Not reported",
     "imageCostNotReported": "Cost not reported",
@@ -1580,16 +946,13 @@
     "scope": "Change scope",
     "kind": {
       "run_limits": "Run limits",
-      "node_future": "Future executions of one node",
-      "loop_limit": "Future Loop rounds",
-      "criteria": "Review criteria"
+      "criteria": "Review criteria",
+      "execution_future": "Future executions by purpose"
     },
-    "node": "Target node",
     "fieldLabel": "Setting",
     "field": {
-      "prompt": "Role prompt",
+      "prompt": "Agent instructions",
       "modelProfile": "Model profile",
-      "maxIterations": "Automatic Loop rounds",
       "criteria": "Review criteria (one per line)",
       "maxSpawns": "Child execution limit",
       "reasoning": "Model and reasoning"
@@ -1603,51 +966,28 @@
     "target": "Target: {target}",
     "boundary": {
       "run_limits": "Applies to child executions started from now on. Existing child executions are kept.",
-      "node_future": "Applies when this node creates a future execution. Existing executions and other nodes using the same role stay unchanged.",
-      "loop_limit": "Applies at the next round boundary of this Loop.",
-      "criteria": "Creates a new criteria version. Earlier reviews retain their original criteria and are marked stale."
+      "criteria": "Creates a new criteria version. Earlier reviews keep the criteria they used.",
+      "execution_future": "Only new executions for this purpose use these settings. Existing executions keep their settings."
     },
-    "futureNodes": "Future target nodes: {count, number}",
-    "dynamicCount": "The number of future executions depends on remaining branches, Loop rounds and dynamic calls.",
     "unchanged": "Current executions unaffected: {count, number}",
     "spent": "{spent, number} output tokens already used",
     "stale": "The run changed after this preview. Preview again before confirming.",
     "history": "Settings history",
     "committed": "Policy committed at control revision {revision}.",
     "activated": "Used by: {targets}",
-    "notActivated": "No execution or iteration activation recorded yet.",
+    "notActivated": "No new execution has used these settings yet.",
     "loadingCriteria": "Loading current criteria…",
     "finished": "This run has ended. Its settings history remains available.",
     "snapshotsUnchanged": "Requests already prepared retain their recorded input snapshots.",
     "reasoningModel": "Also change model profile (blank keeps current)",
-    "unlimited": "No round limit"
+    "purpose": "Purpose"
   },
   "Demo": {
-    "template": "Demo template",
-    "templates": {
-      "research-team": "Research team: delegate, ask, review",
-      "starter": "Starter: one agent"
-    },
-    "guide": {
-      "heading": "Demo guide",
-      "intro": "Each step is checked off from what the simulated run actually recorded.",
-      "state": {
-        "done": "Done",
-        "current": "Now",
-        "pending": "Not yet",
-        "missed": "Didn't happen in this run"
-      },
-      "steps": {
-        "start": "Select “{mockTest}” to start the run.",
-        "delegate": "Research hands two parts to Research Helpers. They appear under it in Executions.",
-        "ask": "The Writer asks the Source Responder a question and gets an answer.",
-        "revise": "The Reviewer asks for a revision, so the Writer runs a second round.",
-        "steer": "Optional: give an instruction to the round 2 Writer. Your instruction reaches its next request, not the draft it already submitted.",
-        "finish": "The reviewed draft becomes the final output, and the run finishes."
-      },
-      "steerAction": "Give instruction to the round 2 Writer",
-      "pauseAtRound2": "Pause the run when the round 2 Writer starts"
-    }
+    "title": "Start with a message",
+    "simulation": "This demo uses a simulated model and an example workspace. Your files and model connections stay untouched.",
+    "example": "Follow a request to fix a sign-in bug and see the changes and checks in the conversation.",
+    "request": "Fix sign-in after logout and verify it with the login check.",
+    "start": "Run example"
   },
   "RunCanvas": {
     "display": {
@@ -1658,14 +998,8 @@
     "closePreview": "Close quick information",
     "loading": "Loading agent activity…",
     "label": "Run graph",
-    "layout": {
-      "saved": "Layout from the saved Crew",
-      "auto": "Arranged automatically"
-    },
-    "layoutNote": "Positions only; they do not change what ran.",
     "relationsLegend": "Observed relationships",
     "empty": "No agent activity yet",
-    "requested": "Requested",
     "models": "{count} models",
     "profiles": "{count} model profiles",
     "unsettled": "Ended without a final state",
@@ -1710,7 +1044,6 @@
     },
     "request": "Request {no}",
     "withInstructions": "{count, plural, one {with your instruction} other {with # instructions}}",
-    "withAdvice": "{count, plural, one {with advice} other {with # pieces of advice}}",
     "corralNote": "Corral noted a repeated tool call",
     "effort": "Effort {level} · {provider}",
     "waiting": "Waiting for the model…",
@@ -1768,7 +1101,7 @@
     "runState": "Run is now {to, select, running {working} pausing {pausing} paused {paused} awaiting_user {waiting for you} cancelling {stopping} succeeded {completed} failed {failed} cancelled {cancelled} interrupted {interrupted} validating {starting} other {{to}}}",
     "runInterrupted": "Run interrupted",
     "executionCreated": "{node} started",
-    "executionState": "{node}: {to, select, active {working} waiting_children {waiting for agents} waiting_message {waiting for a reply} waiting_approval {waiting for approval} paused {paused} cancelling {cancelling} ready {starting} queued {starting} watching {watching} other {{to}}}",
+    "executionState": "{node}: {to, select, active {working} waiting_children {waiting for agents} waiting_message {waiting for a reply} waiting_approval {waiting for approval} paused {paused} cancelling {cancelling} ready {starting} queued {starting} other {{to}}}",
     "executionSettled": "{node} {outcome, select, succeeded {finished} failed {failed} cancelled {was cancelled} other {ended ({outcome})}}",
     "taskCreated": "Task for {node} created",
     "taskAssigned": "{node} took its task",
@@ -1779,12 +1112,7 @@
     "questionClosed": "Question {outcome, select, answered {answered} cancelled {cancelled} timed_out {timed out} other {closed}}",
     "versionCreated": "{node} wrote {name} v{version}",
     "versionRead": "{node} read a version",
-    "reviewRecorded": "Review: {verdict, select, pass {pass} revise {revise} inconclusive {inconclusive} other {{verdict}}}",
-    "reviewStale": "A review became stale",
-    "roundStarted": "{loop}: round {no} started",
-    "roundFinished": "{loop}: round finished ({outcome})",
-    "loopEscalated": "{loop}: {policy, select, raise_reasoning {reasoning raised for more rounds} upper_model {switched to {model} for more rounds} other {changed for more rounds}}",
-    "approvalRequested": "Waiting for your {kind, select, user_action {decision} final_output {approval of the final output} check {decision on the checks} route {decision on which way to go} other {decision}}",
+    "approvalRequested": "Waiting for your {kind, select, user_action {decision} final_output {approval of the final output} check {decision on the checks} other {decision}}",
     "approvalResolved": "You {decision, select, approve {approved} reject {rejected} other {decided}}",
     "approvalClosed": "Closed without a decision",
     "directiveAccepted": "Your instruction for {node} was accepted",
@@ -1816,46 +1144,19 @@
     "previewControlReturned": "Preview control returned to the agent",
     "previewControlEnded": "Human control ended when the preview closed",
     "outputFinalized": "Final output ready",
-    "adviceAdmitted": "<isolate>{advisor}</isolate> advised <isolate>{node}</isolate> ({severity, select, nit {Note} concern {Concern} blocker {Blocker} other {{severity}}}), {delivery, select, next_request {for its next request} interrupt {interrupting its response} preserve {kept on record} other {{delivery}}}",
-    "adviceSuppressed": "Advice from <isolate>{advisor}</isolate> dropped ({severity, select, nit {Note} concern {Concern} blocker {Blocker} other {{severity}}}): {reason, select, noise {nothing to act on} duplicate {already given} over_budget {too many in one review} target_terminal {the target had finished} other {{reason}}}",
-    "adviceDirectiveAccepted": "Advice for {node} was accepted",
     "corralDirectiveAccepted": "Corral sent {node} a note about a repeated tool call",
-    "adviceDirectiveAttached": "Advice was attached to a request",
-    "adviceDirectiveDispatched": "Advice was sent",
-    "adviceDirectiveUndelivered": "Advice was not delivered ({status})",
     "corralDirectiveAttached": "Corral's note was attached to a request",
     "corralDirectiveDispatched": "Corral's note was sent",
     "corralDirectiveUndelivered": "Corral's note was not delivered ({status})",
     "toolAllowedConversation": "Tool call allowed for this conversation",
     "toolAllowedRule": "Tool call allowed by a rule",
-    "toolAllowedTrust": "Tool call allowed as a trusted registration",
-    "defaultPath": {
-      "router": "The router could not pick the next route, so that branch ended.",
-      "joinApplied": "The parallel branches' changes were merged into the worktree, and the run went on.",
-      "joinConflict": "The parallel branches' changes conflicted, so they were not applied and that join ended.",
-      "joinSeal": "The parallel branches' work could not be confirmed, so it was not applied and that join ended.",
-      "joinApply": "Corral could not confirm that the parallel branches' changes were all applied to the worktree, so that join ended.",
-      "check": "The check gave no verdict, so that branch ended.",
-      "reviewRecheck": "The review was inconclusive, so one more round ran.",
-      "reviewUnverified": "The review was inconclusive, so that branch ended.",
-      "criteriaRecheck": "The completion criteria changed during the review, so one more round ran against the new criteria.",
-      "criteriaUnverified": "The completion criteria changed during the review, so that branch ended.",
-      "childCancelled": "The run went on without the cancelled task's result.",
-      "taskStopped": "A required task was cancelled, so that branch ended.",
-      "other": "The flow took a default path without asking."
-    }
-  },
-  "DefaultPath": {
-    "label": "Decided without asking",
-    "count": "{count, plural, one {# decision} other {# decisions}}",
-    "times": "{count, plural, one {# time} other {# times}}",
-    "openRecord": "View record"
+    "toolAllowedTrust": "Tool call allowed as a trusted registration"
   },
   "RunReasons": {
     "run_requested": "The run was requested",
-    "validation_passed": "The Crew passed validation",
+    "validation_passed": "The request passed validation",
     "output_finalized": "The final output was produced",
-    "approval_requested": "{detail, select, final_output {Waiting for your approval of the final output} check {Waiting for your decision on the checks} route {Waiting for you to pick a route} other {Waiting for your decision}}",
+    "approval_requested": "{detail, select, final_output {Waiting for your approval of the final output} check {Waiting for your decision on the checks} other {Waiting for your decision}}",
     "pause_requested": "You asked to pause",
     "safe_boundary_reached": "Paused at a safe point",
     "resumed": "You resumed the run",
@@ -1869,8 +1170,7 @@
     "execution_failed": "{node} failed",
     "internal_error": "An internal error stopped the run",
     "needs_user": "{node} needs your decision",
-    "runner_finished_without_output": "The graph ended without an output",
-    "loop_exhausted": "{node} ran out of rounds: {reason, select, cap_reached {it reached its round limit} stalled {it kept producing the same result} other {it stopped}}",
+    "runner_finished_without_output": "The run ended without a result",
     "rejected": "You rejected {node}",
     "final_output_rejected": "You rejected the final output",
     "user_input_requested": "Waiting for you"
@@ -1878,44 +1178,23 @@
   "CommandPalette": {
     "label": "Command palette",
     "search": "Commands and global search",
-    "placeholder": "Find commands, panes, settings, Crews, runs or conversations…",
+    "placeholder": "Find commands, panes, settings, runs or conversations…",
     "results": "Commands",
     "none": "No matching commands.",
-    "openCorral": "Open Crew: {name}",
     "openRun": "Open run {runId}",
-    "newBlank": "New empty Crew",
-    "newFromTemplate": "New Crew from template: {name}",
-    "templates": {
-      "research-team": "Research team",
-      "starter": "Single agent",
-      "implement-review": "Implement and review",
-      "feature": "Feature",
-      "bug-fix": "Bug fix",
-      "refactor": "Refactoring",
-      "performance": "Performance",
-      "build-and-break": "Build and break",
-      "adversarial-review": "Adversarial review",
-      "tech-decision": "Technical decision",
-      "code-investigation": "Code investigation",
-      "blank": "Empty"
-    },
-    "goCorrals": "Go to project home",
     "goDemo": "Open the public demo",
-    "goReplay": "Open a replay file",
     "goModels": "Go to model settings",
     "shortcuts": "Keyboard shortcuts",
     "button": "Commands and global search",
     "groups": {
       "create": "Create",
       "go": "Go to",
-      "corrals": "Crews",
       "runs": "Runs",
       "help": "Help",
       "editor": "Editor",
       "projects": "Projects",
       "sessions": "Open a conversation"
     },
-    "draftTeam": "Draft a Crew from a goal",
     "sessionSearch": "Sidebar conversation filter",
     "sessionPlaceholder": "Filter conversations by title or purpose…",
     "scope": "Find conversations in",
@@ -1934,7 +1213,8 @@
     "prReviewFailed": "Could not open PR #{number} for review.",
     "prReviewGhMissing": "GitHub CLI (gh) is not installed, so PR #{number} could not be read. Install gh, then open it again.",
     "prReviewGhSignedOut": "You are signed out of GitHub, so PR #{number} could not be read. Run {command} in a terminal, then open it again.",
-    "prReviewReadFailed": "Could not read PR #{number} from GitHub. Open it again in a moment."
+    "prReviewReadFailed": "Could not read PR #{number} from GitHub. Open it again in a moment.",
+    "goWorkspace": "Open current project"
   },
   "QuickOpen": {
     "title": "Quick open",
@@ -1967,11 +1247,6 @@
     "label": "Keyboard shortcuts",
     "palette": "Command palette",
     "help": "Keyboard shortcuts",
-    "save": "Save the Crew",
-    "undo": "Undo an edit",
-    "redo": "Redo",
-    "delete": "Delete the selected node or connection",
-    "move": "Move the selected node",
     "send": "Send a request",
     "newline": "New line in a request",
     "close": "Close a menu or dialog",
@@ -2000,416 +1275,9 @@
     "groups": {
       "app": "App and dialogs",
       "session": "Conversations and runs",
-      "composer": "Request input",
-      "editor": "Crew editor"
+      "composer": "Request input"
     },
-    "interrupt": "Interrupt the running response with a request",
-    "joinRun": "Join the current run without interrupting",
     "queueNext": "Send a request for after the run"
-  },
-  "TeamAssistant": {
-    "createTitle": "Build the team with AI",
-    "editTitle": "Edit the team with AI",
-    "createPrompt": "What should this team do?",
-    "editPrompt": "What would you like to change in this team?",
-    "createRequest": "Request to build the team",
-    "editRequest": "Request to edit the team",
-    "createPlaceholder": "Describe what this team should do",
-    "editPlaceholder": "Describe what to change",
-    "collapse": "Collapse",
-    "proposalWaiting": "Proposal ready",
-    "questionWaiting": "Waiting for your answer",
-    "examples": {
-      "compare": "Compare three tools and recommend one.",
-      "newsletter": "Make a weekly neighborhood newsletter.",
-      "guide": "Use one writer to write this guide."
-    },
-    "templates": "Start from a template",
-    "connect": "Connect a model",
-    "localServer": "Available on the local server",
-    "modelsOff": "This server was started with models off",
-    "modelProposal": "Proposal from {model}",
-    "changes": "Proposed changes",
-    "send": "Send",
-    "cancel": "Cancel",
-    "apply": "Apply to draft",
-    "again": "Propose again",
-    "earlier": "Earlier proposal",
-    "stale": "The draft changed",
-    "resultBy": "{name} submitted by {producer}",
-    "rounds": "Up to {count, plural, one {# round} other {# rounds}}",
-    "judge": "Judge",
-    "options": "Criteria and settings",
-    "yourRequest": "Your request",
-    "reply": "Team assistant",
-    "choice": {
-      "describe": "Who submits the result?",
-      "add_shared_advice": "Add advice on demand",
-      "require_review": "Submit after review passes",
-      "set_brief": "Change the goal",
-      "person": "I’ll provide the material",
-      "team": "Have the team research it",
-      "opinion_only": "Feedback when needed",
-      "required": "Pass before submitting",
-      "recommend": "Recommend one",
-      "direct": "Answer in my own words"
-    },
-    "question": {
-      "material": "Will you supply the material, or should the team research it?",
-      "review_policy": "Should the writer ask for feedback when needed, or must the result pass review before submission?",
-      "review_target": "Which result should pass review before submission?",
-      "brief": "What should the new goal be?"
-    },
-    "logic": {
-      "unsupported": "I can describe the team, change its goal, add advice or require a passing review. For other changes, use Team composition or Flow graph.",
-      "noChange": "The draft already has this setting.",
-      "hasAdvice": "This team already has a shared Advisor.",
-      "observeOn": "You chose automatic observation for all workers.",
-      "observeOff": "You chose to leave automatic observation off.",
-      "required": "The result must pass review before submission.",
-      "brief": "Replace the team’s goal with the one you entered.",
-      "advice": "Workers can consult a shared Advisor without adding a step.",
-      "unusable": "The model did not return a usable proposal.",
-      "unknown": "The outcome of the earlier request could not be confirmed. It has not been resent.",
-      "failed": "The model request failed.",
-      "catalog": "The agents and skills to compose from could not be read."
-    },
-    "facts": {
-      "submitted": "{producer} submits “{name}” as the final result.",
-      "noSubmitter": "No result is selected as the final result yet.",
-      "member": "{member} produces {result}.",
-      "receives": "{member} receives {name} from {source}.",
-      "prior": "{source} (previous round)",
-      "noMembers": "No agents have been added.",
-      "observer": "Advisor: {member}.",
-      "unknown": "Source not set",
-      "review": "{output} · {name}: {reviewer} reviews {producer}’s result. Revisions return to {producer}; after a pass, {producer} submits it.",
-      "brokenReview": "Restore the required review for {name} in {output}.",
-      "reviewStep": "Review decision: {step}.",
-      "reviewer": "{member} produces a review.",
-      "finalApproval": "{output} requires a person’s final approval.",
-      "noGate": "No result requires a passing review.",
-      "adviceAll": "The shared Advisor is set up for the whole team.",
-      "adviceSelected": "Shared Advisor targets: {targets}.",
-      "none": "None",
-      "noAdvice": "No shared Advisor is set up.",
-      "artifactAdvice": "Workers can request feedback on an artifact.",
-      "observation": "Automatic observation: {targets}.",
-      "all": "Whole team",
-      "advises": "{advisor} watches {worker}.",
-      "question": "{worker} can ask {advisor}."
-    },
-    "diff": {
-      "before": "Before",
-      "after": "After",
-      "advice": "Add a shared Advisor for the whole team to consult on demand."
-    },
-    "invalid": {
-      "proposal": "This answer is not a supported team proposal.",
-      "occupied": "This team already has a configuration. Request an edit instead.",
-      "compile": "The team definition needs a correction ({code}). Check Problems in the team editor."
-    }
-  },
-  "TeamDraft": {
-    "observationSummary": "{model} reviews all workers every {interval, plural, one {# model request} other {# model requests}} and checks unread work when each worker finishes. Each review uses up to {cap, plural, one {# additional model request} other {# additional model requests}}.",
-    "artifactAdvice": "Workers can ask the shared Advisor for feedback on an artifact. The worker still submits the result.",
-    "sharedAdvice": "Any worker can ask the shared Advisor for advice when needed.",
-    "ask": "Ask the model",
-    "asking": "Asking the model…",
-    "askCost": "1 request",
-    "retry": "Try again",
-    "wording": {
-      "labels": {
-        "outriderPrinciples": "Check the evidence against the requested result and suggest concrete corrections.",
-        "loop": "Review loop",
-        "decision": "Review decision",
-        "output": "Final result"
-      }
-    },
-    "noModelCall": "No model call"
-  },
-  "TeamTemplates": {
-    "presets": {
-      "architect": {
-        "name": "Design",
-        "duty": "Read the brief and the code it touches, then settle the shape of the change: the data shape and boundaries, the files to change, the order and how the result will be checked. Do not change code."
-      },
-      "builder": {
-        "name": "Implementation",
-        "duty": "Make the change the brief asks for in the working copy and check it yourself. In a later round, fix what was sent back."
-      },
-      "investigator": {
-        "name": "Cause investigation",
-        "duty": "Find the cause of the problem in the brief: reproduce it, trace it to the code and note the evidence. Do not fix it yet."
-      },
-      "reviewer": {
-        "name": "Review",
-        "duty": "Check the change against the brief and the criteria. Pass it, or say exactly what to fix and why."
-      },
-      "adversary": {
-        "name": "Challenge",
-        "duty": "Try to break the change. Report only problems you showed by running or by tracing step by step, each with the command, its output and the result you expected."
-      },
-      "verifier": {
-        "name": "Verification",
-        "duty": "Run the result and check it against the brief and the criteria. Pass it, or name each unmet criterion with the evidence from the run."
-      },
-      "judge": {
-        "name": "Judging",
-        "duty": "Weigh the results that arrived side by side against the same criteria. Pick one, and say what to take from the other, what was dropped and why."
-      },
-      "explainer": {
-        "name": "Explanation",
-        "duty": "Read the code the question points at and say how it works. Tie each claim to a file and line."
-      },
-      "researcher": {
-        "name": "Research",
-        "duty": "Collect the facts and sources the question needs, noting where each one came from."
-      },
-      "writer": {
-        "name": "Writing",
-        "duty": "Write the result from the inputs you were given, keeping each claim tied to its source."
-      }
-    },
-    "labels": {
-      "loop": "Review loop",
-      "decision": "Review decision",
-      "verifyLoop": "Verification loop",
-      "verifyDecision": "Verification decision",
-      "join": "Join",
-      "output": "Final result"
-    },
-    "templates": {
-      "starter": {
-        "brief": "Compare two options using primary sources.",
-        "criteria": {
-          "inputs": "Say which inputs were used."
-        },
-        "roles": {
-          "agent_1_role": {
-            "name": "Agent 1",
-            "duty": "Answer the brief clearly and say which inputs you used."
-          }
-        },
-        "nodes": {
-          "agent_1": "Agent 1",
-          "output_1": "Final result"
-        }
-      },
-      "research-team": {
-        "brief": "Compare SQLite and PostgreSQL for a small team's internal tool.",
-        "criteria": {
-          "sources": "Name the source behind each main claim.",
-          "balance": "Cover both strengths and limits."
-        },
-        "roles": {
-          "researcher": {
-            "name": "Researcher",
-            "duty": "Plan the research, split it between helpers and merge their notes."
-          },
-          "helper": {
-            "name": "Research Helper",
-            "duty": "Collect sources for the part of the brief you were handed."
-          },
-          "writer": {
-            "name": "Writer",
-            "duty": "Write the comparison from the research notes and any review."
-          },
-          "reviewer": {
-            "name": "Reviewer",
-            "duty": "Review the exact draft you were given against the criteria."
-          }
-        },
-        "nodes": {
-          "research": "Research",
-          "helper": "Research Helper",
-          "respond": "Source Responder",
-          "review_loop": "Review loop",
-          "write": "Writer",
-          "review": "Reviewer",
-          "review_decision": "Review decision",
-          "approval": "Final approval",
-          "output": "Final result"
-        }
-      },
-      "implement-review": {
-        "brief": "Add input validation to the sign-up form.",
-        "criteria": {
-          "request": "Do what the brief asks, and nothing it does not.",
-          "checked": "Say what changed and how it was checked."
-        }
-      },
-      "feature": {
-        "brief": "Add a CSV export to the reports page.",
-        "criteria": {
-          "design": "Follow the design, or say where and why the work left it.",
-          "request": "Do what the brief asks, and nothing it does not.",
-          "proven": "The changed behavior is checked by running it."
-        },
-        "roles": {
-          "implement": {
-            "name": "Implementation",
-            "duty": "Following the design, make the change the brief asks for in the working copy and check it yourself. In a later round, fix what verification sent back."
-          }
-        }
-      },
-      "bug-fix": {
-        "brief": "The settings dialog loses unsaved changes when the window is resized.",
-        "criteria": {
-          "cause": "Name the cause and its evidence before changing code.",
-          "fix": "Fix the cause, not only the symptom, and say how the fix was checked."
-        },
-        "roles": {
-          "fix": {
-            "name": "Fix",
-            "duty": "Fix the cause the investigation found, in the working copy. In a later round, fix what verification sent back."
-          },
-          "verify": {
-            "name": "Verification",
-            "duty": "Run the reproduction the investigation left and check that the problem is gone. Pass it, or describe what still fails with the evidence from the run."
-          }
-        }
-      },
-      "refactor": {
-        "brief": "The order total is calculated in three files. Move it into one place without changing behavior.",
-        "criteria": {
-          "same": "Behavior does not change, and the evidence for that is given.",
-          "simpler": "A reader has fewer steps to follow."
-        },
-        "roles": {
-          "pin": {
-            "name": "Behavior pin",
-            "duty": "Before any structure moves, pin the current behavior with tests. Note what is pinned and the result of running it. Do not change the structure yet."
-          },
-          "reshape": {
-            "name": "Restructuring",
-            "duty": "Change the structure while the pinned behavior holds. Remove dead code first and run the tests after each small step. In a later round, fix what verification sent back."
-          },
-          "verify": {
-            "name": "Verification",
-            "duty": "Check with the pinned tests and a real run that behavior is unchanged. Pass it, or describe what changed with the evidence from the run."
-          }
-        }
-      },
-      "performance": {
-        "brief": "The order list takes two seconds to open past 1,000 rows. Make it faster.",
-        "criteria": {
-          "measured": "Give the before and after numbers, measured the same way.",
-          "cause": "Show the slow part with a measurement before changing it."
-        },
-        "roles": {
-          "baseline": {
-            "name": "Baseline",
-            "duty": "Reproduce the slow behavior in the brief and measure a baseline. Note the method, the number and where the time goes. Do not fix it yet."
-          },
-          "improve": {
-            "name": "Improvement",
-            "duty": "Fix what the measurement points at, cheapest change first. In a later round, fix what the re-measurement sent back."
-          },
-          "measure": {
-            "name": "Re-measurement",
-            "duty": "Measure again the same way as the baseline. Pass it if the number improved; otherwise give both numbers and what still limits it."
-          }
-        }
-      },
-      "build-and-break": {
-        "brief": "Build a to-do page: add an item, mark it done, delete it.",
-        "criteria": {
-          "add": "A user can add an item and see it in the list.",
-          "done": "A user can mark an item done, and it is still done after a reload.",
-          "remove": "A user can delete an item."
-        },
-        "roles": {
-          "build": {
-            "name": "Build",
-            "duty": "Make what the brief asks and check it yourself. Say how to start it: the command and the port. Sent back, fix first what the preview showed failing."
-          },
-          "break": {
-            "name": "Break",
-            "duty": "Start what was built and open it in the preview. For each criterion, do what a user would do, and say what you did, what happened and what you expected. Try again every action that failed last round. Change nothing."
-          },
-          "judge": {
-            "name": "Verdict",
-            "duty": "Judge from what the preview showed, not from what the builder says. An action that failed, or was not tried, is a required issue under its criterion. Pass only when the action of every criterion worked."
-          }
-        }
-      },
-      "adversarial-review": {
-        "brief": "Review the changes on the current branch.",
-        "criteria": {
-          "evidence": "Each finding carries the command and its output, or a step-by-step trace.",
-          "certainty": "Separate shown problems from concerns that were not shown."
-        },
-        "roles": {
-          "scope": {
-            "name": "Scope",
-            "duty": "Read the change and say what it is meant to do and where to look: the files, the behavior that changed and the risky parts."
-          },
-          "attack_a": {
-            "name": "Challenge A",
-            "duty": "Try to break the change, starting with logic errors, missed edge cases and callers it breaks. Report only what you showed by running or tracing."
-          },
-          "attack_b": {
-            "name": "Challenge B",
-            "duty": "Try to break the change, starting with bad input, permissions and boundaries, things happening at once and state after a failure. Report only what you showed by running or tracing."
-          },
-          "verdict": {
-            "name": "Verdict",
-            "duty": "Merge the two challenges into one report. Keep only findings with evidence, merge those that share a cause, list what was dropped and why, and order by severity."
-          }
-        }
-      },
-      "tech-decision": {
-        "brief": "Choose between SQLite and PostgreSQL for the team's internal tool.",
-        "criteria": {
-          "same": "Compare the options on the same points, with sources.",
-          "recommend": "Recommend one option and say what would change the choice."
-        },
-        "roles": {
-          "frame": {
-            "name": "Framing",
-            "duty": "Frame the decision: the question, the two options to compare (A and B) and what matters in choosing."
-          },
-          "option_a": {
-            "name": "Option A research",
-            "duty": "Research option A from the framing: what it does well, its limits and its costs, with sources."
-          },
-          "option_b": {
-            "name": "Option B research",
-            "duty": "Research option B from the framing: what it does well, its limits and its costs, with sources."
-          },
-          "decide": {
-            "name": "Decision",
-            "duty": "Weigh the two researches on the same points and pick one option. Say what to take from the other and what would change the choice."
-          }
-        }
-      },
-      "code-investigation": {
-        "brief": "Explain how run cancellation is handled.",
-        "criteria": {
-          "cited": "Tie each claim to a file and line, or to its source in the record.",
-          "unknown": "Say what the record does not answer, apart from inference."
-        },
-        "roles": {
-          "scope": {
-            "name": "Scope",
-            "duty": "Read the question and set the scope: the files to start from, the modules involved and the questions to settle."
-          },
-          "trace": {
-            "name": "Trace",
-            "duty": "Follow the code in scope and say how it works today. Tie each claim to a file and line."
-          },
-          "history": {
-            "name": "History",
-            "duty": "Find in the record why the code has this shape. Quote what the documents, comments and change history say, and mark inference as inference."
-          },
-          "write": {
-            "name": "Writing",
-            "duty": "Turn the two investigations into one explanation: overview, key concepts, how it works, where things live and gotchas, keeping the sources."
-          }
-        }
-      }
-    }
   },
   "Compare": {
     "evidenceRange": "Evidence: {from} → {to}",
@@ -2419,11 +1287,10 @@
     "evidenceEnd": "Final tree for checks",
     "continuedStatus": "Continued run: {status}",
     "continuationUnread": "Could not confirm the continued run.",
-    "launchDescription": "Send the same draft to each model in its own sub-session.",
+    "launchDescription": "Send the same draft to each model in its own sub-session. Additional charges may apply for each run.",
     "launchModel": "Model {index, number}",
     "launchAdd": "Add a model",
     "launchRemove": "Remove model {index, number}",
-    "launchRoleReference": "A comparison can’t carry an agent mention. Remove it to start.",
     "launchUnresolved": "A reference couldn’t be found. Remove it to start.",
     "launchStart": "Start {count, number} runs",
     "launchStarting": "Starting runs…",
@@ -2454,9 +1321,9 @@
       "modelCalls": "Model calls",
       "outputTokens": "Output tokens",
       "executions": "Executions",
-      "reviewRounds": "Review rounds",
       "approvals": "Decisions made",
-      "cost": "Estimated cost"
+      "cost": "Estimated cost",
+      "revisions": "Revision rounds"
     },
     "outputs": "Outputs",
     "showDiff": "Show differences",
@@ -2480,26 +1347,25 @@
     "released": "Released",
     "viewChanges": "View changes",
     "split": "Where the runs split",
-    "forkedAt": "Forked at {step}",
     "filesFromThen": "with the files from then",
     "filesNow": "with the current files",
     "rerun": "The same request, run again",
-    "carried": "Results kept from the original",
-    "after": "Run again after it",
     "role": {
       "original": "Original",
-      "fork": "Fork",
       "again": "Run again"
     },
-    "definitionChanged": "Definition changed",
-    "roleField": "{role} · {field}",
-    "fromTo": "{role} · {field}: {before} → {after}",
+    "fromTo": "{field}: {before} → {after}",
     "field": {
-      "instructions": "instructions",
       "model": "model",
-      "reasoning": "reasoning"
+      "reasoning": "reasoning",
+      "prompt": "Agent instructions",
+      "criteria": "Criteria",
+      "checks": "Checks",
+      "independentReview": "Independent review",
+      "userApproval": "User approval",
+      "maxContinuations": "Revision limit",
+      "parallelInvestigation": "Parallel investigation"
     },
-    "definitionOther": "Other parts of the definition differ.",
     "providerDefault": "provider default",
     "unset": "not set",
     "request": "Request",
@@ -2523,7 +1389,11 @@
     },
     "checkLink": "{check}: {verdict}, open checks",
     "chooseProject": "Choose a project",
-    "groupNotFound": "This attempt group could not be found."
+    "groupNotFound": "This attempt group could not be found.",
+    "settingsChanged": "Changed settings",
+    "settingsOther": "Other execution settings differ.",
+    "enabled": "On",
+    "disabled": "Off"
   },
   "Results": {
     "submittedBy": "Submitted result · {author}",
@@ -2543,9 +1413,7 @@
     "stateLabel": "Result state",
     "runState": "Run: {status}",
     "reviewState": "Review: {verdict}",
-    "reviewTally": "{verdict} {count}",
     "noReview": "Review: none",
-    "stale": "stale",
     "submitted": "Submitted",
     "notSubmitted": "Not submitted",
     "format": "Show as",
@@ -2580,7 +1448,6 @@
     "nameLabel": "Name",
     "descriptionLabel": "Description (optional)",
     "create": "Create project",
-    "corralCount": "{count, plural, one {# Crew} other {# Crews}}",
     "runCount": "{count, plural, one {# run} other {# runs}}",
     "archived": "Archived",
     "archive": "Archive",
@@ -2593,7 +1460,7 @@
     "open": "Open",
     "moveTo": "Move {name} to another project",
     "moveChoose": "Move to…",
-    "archivedNote": "This project is archived. Its runs still open; restore it to add Crews.",
+    "archivedNote": "This project is archived. You can still open its runs. Restore it to start new work.",
     "runIn": "Project: {name}",
     "failed": "Could not save: {message}",
     "switchTo": "Switch to project: {name}",
@@ -2614,7 +1481,7 @@
     "exampleSession5": "Summarise the changes for support",
     "exampleSession6": "Prepare the announcement email",
     "examples": "Make example projects",
-    "examplesHint": "Two projects with a Crew each and six conversations, for trying the workbench with simulated agents.",
+    "examplesHint": "Try two projects and six conversations with simulated agents.",
     "tabsLabel": "Project views",
     "tab": {
       "sessions": "Conversations",
@@ -2626,7 +1493,7 @@
     "actions": "Actions for {name}",
     "column": {
       "name": "Name",
-      "contents": "Crews and runs",
+      "contents": "Runs",
       "saved": "Saved",
       "actions": "Actions"
     },
@@ -2671,11 +1538,6 @@
     "notFound": "This conversation is no longer available.",
     "heading": "Conversations",
     "new": "New conversation",
-    "titleLabel": "Title (optional)",
-    "nameLabel": "Name",
-    "objectiveLabel": "Purpose",
-    "teamLabel": "Crew",
-    "noTeam": "No Crew yet",
     "create": "Start conversation",
     "search": "Project conversation search",
     "pinned": "Pinned",
@@ -2713,18 +1575,16 @@
     "withoutSession": "Runs without a conversation",
     "backTo": "← {name}",
     "purpose": "Purpose",
-    "teamLine": "Crew: {name}",
-    "chooseTeam": "Choose a Crew",
     "timelineEmpty": "Nothing asked yet. Write the first request below.",
     "intentLabel": "What this is",
     "intent": {
       "next": "New request",
       "queue": "Next request, after the current run",
-      "steer": "Join the running run",
+      "steer": "Message during work",
       "explain": "Question about the result"
     },
     "intentHint": {
-      "next": "New run with the Crew, latest result passed along",
+      "next": "Start a new run with the latest result.",
       "queue": "Starts when you choose, after the current run",
       "steer": "Delivered at the execution's next model request",
       "explain": "Separate one-agent run, recorded and counted"
@@ -2740,7 +1600,6 @@
     "target": "Target",
     "noTarget": "No execution is running",
     "busyElsewhere": "Run {runId} is running in another conversation. You can queue this request.",
-    "noTeamYet": "Choose a Crew before continuing.",
     "send": "Send",
     "sendHint": "Ctrl+Enter (⌘+Enter) sends. Enter adds a line.",
     "requestLabel": "Request",
@@ -2766,7 +1625,6 @@
     "editQueued": "Edit",
     "autoStart": "Start the next queued request when the run ends",
     "autoStartHint": "The server starts it when the run ends, even with this page closed. After a restart it starts none of them, except a request resent after a usage limit.",
-    "preRun": "{team} · models {profiles} · files: {files} · {mode}",
     "filesCopy": "can change the worktree",
     "filesNoCopy": "tools on, but no worktree",
     "filesNone": "no file work",
@@ -2781,33 +1639,12 @@
     "intentShort": {
       "explain": "Question"
     },
-    "editTeam": "Quick Crew edit",
-    "editFullTeam": "Full Crew editor and tests",
     "objectivePlaceholder": "A note that is not sent to agents",
     "runSettings": "Run settings",
     "autoModel": "Model",
     "autoModelNamed": "Model: {name}",
-    "autoHint": "Proceeds to fit the request. Model:",
-    "autoNotReady": "{model} is not connected",
-    "autoFallback": "choice failed, ran one agent",
-    "autoTemplate": {
-      "single": "Auto · one agent",
-      "write_review": "Auto · write and review",
-      "research_write_review": "Auto · research, write and review"
-    },
-    "preRunAuto": "Auto · {model} · reasoning: {reasoning} · files: {files} · {mode}",
     "reasoningRoute": "Chosen per request",
     "reasoningPicked": "reasoning {level}",
-    "cancelAutoChoice": "Cancel team choice",
-    "selectedTeamUnavailable": "Selected Crew unavailable",
-    "selectedTeamMissing": "The selected Crew was deleted or moved. Choose a Crew or Auto before sending.",
-    "preRunAutoExplain": "Auto · {model} · files: {files} · {mode}",
-    "autoFallbackReason": {
-      "invalid_answer": "Invalid model response",
-      "timeout": "Choice timed out",
-      "model_error": "Choice request failed",
-      "output_limit": "Choice output limit reached"
-    },
     "reasoningSource": {
       "model": "model choice",
       "local": "local choice",
@@ -2847,7 +1684,6 @@
     "collapseQueue": "Collapse queued requests",
     "collapse": "Collapse",
     "startSuggestions": "Start suggestions",
-    "startWithTeam": "Start with {team}",
     "runNumber": "Run #{number}",
     "emptyTitle": "No conversations yet",
     "connectModel": "Connect a model",
@@ -2871,11 +1707,11 @@
     },
     "neededNow": "Needed now",
     "meta": {
-      "waiting": "Waiting to join · read at the next step",
+      "waiting": "Waiting for the next step",
       "afterDecision": "Read after the decision",
       "delivering": "Delivering",
       "read": "Read",
-      "interrupted": "Interrupted · delivered by cutting the reply",
+      "interrupted": "Delivered during work",
       "carriedWaiting": "Ended first · waiting as the next request",
       "carriedStarted": "Ended first · started as a new request",
       "resentStarted": "Resent after the usage limit reset",
@@ -2892,7 +1728,10 @@
     "openSubSession": "Open sub-session",
     "subSessionNeedsPaddock": "Needs a worktree",
     "subSession": "Sub-session",
-    "unread": "Unread"
+    "unread": "Unread",
+    "cancelStart": "Cancel request",
+    "modelNotReady": "{model} is not connected",
+    "replyLabel": "Assistant reply"
   },
   "Files": {
     "folderHeading": "Project source folder",
@@ -3177,7 +2016,10 @@
       "truncated": "Results were cut off",
       "open": "Open {path}, {side} line {line}"
     },
-    "decisionCorralOnly": "This decision is recorded in Corral only. No review is left on GitHub."
+    "decisionCorralOnly": "This decision is recorded in Corral only. No review is left on GitHub.",
+    "notReady": "Could not prepare this request.",
+    "waitForResult": "Send comments when the current request has finished.",
+    "originalUnavailable": "Could not load the original request. Your comments are still here."
   },
   "RunResult": {
     "readFailed": "The result could not be read.",
@@ -3358,7 +2200,6 @@
     "resizeSidebar": "Sidebar width",
     "sessions": "Conversations",
     "needsYou": "Needs you ({count})",
-    "teamLibrary": "Crew library",
     "allProjects": "All projects",
     "models": "Models",
     "noSessions": "No conversations yet.",
@@ -3367,8 +2208,6 @@
     "areaSidebar": "Conversations",
     "areaMain": "Work",
     "tabs": "Conversation view",
-    "headerTeam": "Crew: {name} r{revision}",
-    "noTeamHeader": "No Crew",
     "copyNone": "No worktree",
     "copyFrom": "Worktree from {commit}",
     "idle": "No run working",
@@ -3498,12 +2337,7 @@
     "toggleProject": "Toggle {name} conversations",
     "resultUnavailable": "This result could not be read.",
     "retryResult": "Try again",
-    "teamActivity": "Team activity",
     "moreResults": "Show {count} earlier runs",
-    "followUp": "When a run is active",
-    "followUpJoin": "Join current run",
-    "followUpQueue": "Queue for next run",
-    "followUpHint": "For new drafts. Join {join} · Queue {queue} · Interrupt {interrupt}",
     "sendKey": "Send with",
     "sendEnter": "Enter",
     "sendModEnter": "Ctrl/⌘ + Enter",
@@ -3544,12 +2378,13 @@
     "densityDetailed": "Detailed activity",
     "developmentBuild": "Development build",
     "manualUpdates": "This build doesn’t update itself. Install new releases by hand.",
-    "homeTitle": "What should we work on?"
+    "homeTitle": "What should we work on?",
+    "agentActivity": "Agent activity"
   },
   "Composer": {
     "branchInputsUnavailable": "Some inputs are unavailable.",
-    "joinTargetChecking": "Checking the run you were joining…",
-    "joinTargetChanged": "The run you were joining is no longer the current run.",
+    "joinTargetChecking": "Checking whether the work is still active…",
+    "joinTargetChanged": "The work you were responding to has ended.",
     "sendJoinAsNew": "Send as new request",
     "advisor": {
       "name": "Advisor",
@@ -3568,9 +2403,6 @@
     "destination": {
       "next": "Send to: new run in this conversation · new request",
       "queue": "Send to: after the current run in this conversation · next request",
-      "steer": "Send to: Run #{number} · {name} · Join",
-      "interrupt": "Send to: Run #{number} · {name} · Interrupt",
-      "steerUnavailable": "Join {name} · target unavailable",
       "explain": "Send to: new run about the latest result · question"
     },
     "modelPicker": {
@@ -3626,12 +2458,8 @@
     "focus": "Focus the request box",
     "ended": "{name} (ended)",
     "blocked": {
-      "target": "This role has ended and can no longer be joined. Pick another role, or send this as a next request.",
-      "run": "This run has ended, so the message cannot join it. Send it as a next request."
-    },
-    "switchTo": {
-      "next": "Send as a next request",
-      "steer": "Send as a Join"
+      "target": "This message can’t be delivered right now. You can send it as the next request.",
+      "run": "The work you were responding to has ended."
     },
     "missingReferences": "{count, plural, one {A reference no longer exists.} other {# references no longer exist.}} Remove it before sending.",
     "tooManyItems": "A request carries up to {max} references, text attachments and images in all. Remove {over} before sending.",
@@ -3640,11 +2468,9 @@
     "referenceGone": "(no longer exists)",
     "models": {
       "title": "Models for this conversation",
-      "liveNote": "Live models are chosen: each role calls the model below.",
-      "mockNote": "Simulated agents are chosen: no model is called. With live models, each role would call the model below.",
+      "liveNote": "The selected model handles your next request.",
+      "mockNote": "This conversation uses a simulated model.",
       "settings": "Model settings",
-      "noTeam": "Choose a Crew to see its models.",
-      "notReady": "Not connected: {roles}",
       "connect": "Connect a model",
       "useSimulated": "Use simulated agents",
       "state": {
@@ -3772,9 +2598,6 @@
     "appliesNext": "Next request only",
     "scopeOptions": "Scope",
     "addToRequest": "Add to the request",
-    "optionalCorralHint": "Start with a message. For repeated work, choose a saved Crew.",
-    "manageCorrals": "Create or manage Crews",
-    "customRoles": "Custom role settings",
     "heldForNew": "Applies to a new request only: {items}",
     "held": {
       "references": "references",
@@ -3783,17 +2606,6 @@
       "scope": "check scope",
       "worktree": "worktree"
     },
-    "teamLabel": "Crew",
-    "teamNone": "No Crew",
-    "teamAuto": "Auto assemble",
-    "teamNoneHint": "One assistant; subagents only when asked",
-    "teamAutoHint": "Assistant leading planner, researcher, writer and reviewer",
-    "teamCorralHint": "Assistant leading its roles, flow as a guide",
-    "teamUseLabel": "How the Crew works",
-    "teamUseRoles": "Roles",
-    "teamUseRolesHint": "The assistant leads and calls on the roles",
-    "teamUseFlow": "Flow",
-    "teamUseFlowHint": "Runs the Crew's own order, rounds and verdicts",
     "workPlace": {
       "label": "Where the next request runs",
       "worktree": "Worktree",
@@ -3812,35 +2624,19 @@
       "sendDirect": "Send to the source folder"
     },
     "attachmentHash": "Content hash (SHA-256)",
-    "sendAs": {
-      "new": "Send",
-      "join": "Join",
-      "interrupt": "Interrupt",
-      "queue": "Next request"
-    },
-    "keyHint": {
-      "new": "Send",
-      "join": "Join",
-      "interrupt": "Interrupt",
-      "queue": "Next",
-      "meeting": "Send"
-    },
     "changeSend": "Change",
     "changeSendLabel": "Change how to send this draft",
     "thisMessage": "This message only",
     "queueOptions": "Next request settings",
     "queueDestination": "Queue for next run",
-    "interruptUnavailable": "Can’t interrupt right now. Your draft wasn’t sent.",
     "sendMenu": "Send as",
     "needsRunning": "Only a running request can be paused.",
     "needsPaused": "Only a paused request can be resumed.",
     "needsActive": "There is no active request to stop.",
-    "needsJoinTarget": "No role can be joined now.",
-    "needsInterruptTarget": "No role can be interrupted now.",
     "readAfterDecision": "Read after decision",
     "targetAwaiting": "{name} · read after the decision",
-    "targetNone": "No role can be joined now",
-    "lowered": "This role cannot be interrupted now; the message is read at its next request.",
+    "targetNone": "This message can’t be delivered right now. You can send it as the next request.",
+    "lowered": "The agent will read this message at the next step.",
     "autocompaction": {
       "title": "Set the context window",
       "current": "{model}: context window {value, number} ({source})",
@@ -3908,7 +2704,19 @@
     "aside": {
       "command": "Ask aside",
       "unavailable": "An aside needs a server connection."
-    }
+    },
+    "actions": {
+      "plan": "Propose a plan",
+      "persistent": "Work through to completion",
+      "next": "Send as the next request"
+    },
+    "modes": {
+      "plan": "Plan",
+      "persistent": "Persistent"
+    },
+    "activeMessage": "Message the agent working on this request",
+    "nextBadge": "Next request",
+    "writeRequest": "Write your request after the command."
   },
   "Commands": {
     "changeTheme": "Change theme",
@@ -3943,7 +2751,7 @@
   },
   "Refusal": {
     "signin": "The model this request uses is not connected. Sign in under Settings › Models, or send it with simulated agents.",
-    "profile": "The model profile this request uses is not set up here. Check the model settings or the Crew's roles.",
+    "profile": "The model for this request is unavailable. Check your model settings.",
     "advisor": "The Advisor’s model could not be prepared.",
     "busy": "Another run is working right now. Queue this request to start it afterwards.",
     "limit": "The request is over this installation's limits (for example, referenced results are too large).",
@@ -3974,7 +2782,7 @@
   },
   "Harness": {
     "heading": "Harnesses",
-    "sharedScope": "Shared Harness: saving makes a new revision for every default and role that chooses it.",
+    "sharedScope": "Shared Harness settings apply to every default that uses this Harness when you save.",
     "localOnly": "Harnesses need the local Corral server.",
     "resources": "Resources",
     "sourceKind": "Source type",
@@ -3990,13 +2798,6 @@
     "trust": "Trust this content",
     "revoke": "Revoke trust",
     "nativeWarning": "Native extensions can access files, network and processes. Corral does not sandbox their direct actions. Only trust code you have reviewed.",
-    "roleNeedsPolicy": "A default requires a native extension. Choose a Harness for this role to use it.",
-    "roleSkillProblem": {
-      "missing": "Selected skill {number} is no longer installed. Reconnect it or remove it from this role.",
-      "disabled": "The package for selected skill {number} is disabled. Enable it or choose another skill.",
-      "untrusted": "Selected skill {number} needs approval. Review this version before allowing its use.",
-      "name_conflict": "Selected skill {number} has the same internal name as another skill in this role. Choose a different skill."
-    },
     "skillScripts": "Skill scripts are not executed automatically.",
     "profile": "Saved Harness",
     "newProfile": "New Harness",
@@ -4006,7 +2807,7 @@
     "trusted-native": "Trusted native extensions",
     "allowedTools": "Allowed tool names",
     "appliedMcp": "MCP connections: {ids}",
-    "toolsHint": "Comma-separated names. Both role permissions and inherited restrictions apply.",
+    "toolsHint": "Separate names with commas. Inherited restrictions still apply.",
     "commands": "Startup commands",
     "commandsHint": "One extension command per line, for example /ponytail ultra. Commands run before the first model request. Reload and commands during execution are unsupported.",
     "skillChoices": "Skills this Harness uses",
@@ -4060,7 +2861,7 @@
     "answerRequestNotice": "The agent’s question and your answer will be saved in this conversation as a new request.",
     "sendRecoveryAnswer": "Send this answer as a new request",
     "sendRecoveryDraft": "Send the draft below as a new request",
-    "reviewRecoveryRun": "Review run #{number}",
+    "reviewRecoveryRun": "Inspect effects",
     "recoveryChoice": "The question and answer are saved as a new request. Another accepted request closes this question.",
     "sendAnswerAsRequest": "Send answer as a new request",
     "answerCheckReceipt": "Check answer receipt",
@@ -4081,7 +2882,7 @@
     "uiHistory": "Extension UI history",
     "piHome": "Copy Pi resource folders",
     "piHomeHint": "Explicitly copy skills and extensions from {folder}. Credentials, settings and sessions are excluded. Install packages referenced only by Pi settings separately with a pinned version.",
-    "startupOnly": "Startup only. Add this command in the role’s Harness settings for a future run.",
+    "startupOnly": "Add this command to the harness before starting another request.",
     "saveBeforePreview": "Save your changes before previewing the settings that a run will use.",
     "selectChecks": "Select registered checks for this Harness",
     "checkSelectionHint": "Parent tool restrictions still apply.",
@@ -4117,15 +2918,14 @@
     "invalidLsp": "Check the ID, command, language IDs, dot-prefixed file extensions and timeout (1–1800 seconds).",
     "duplicateLsp": "This server ID already exists. Edit its existing entry.",
     "selectLsp": "Select language servers for this Harness",
-    "lspSelectionHint": "The role also needs file read permission.",
+    "lspSelectionHint": "File read permission is also required.",
     "useLsp": "Use language server {name}",
     "unregisteredLsp": "Unregistered language server: {id}",
     "selectedLsp": "Language servers: {ids}",
     "runStyles": "Harnesses for this run",
-    "runStyleHint": "Adds a final layer to the selected roles for this run only. Required resources and stricter tool restrictions remain. Saved Crew settings stay unchanged.",
+    "runStyleHint": "Applies to this request only. Required resources and stricter tool restrictions still apply.",
     "runStyleFor": "Run Harness for {name}",
     "previewRunStyle": "Preview the run Harness for {name}",
-    "keepRoleStyle": "Keep role settings",
     "promptUnavailable": "The extension prompt could not be loaded. Dismiss it or try again.",
     "retryPrompt": "Retry prompt",
     "toolsUpdated": "Tool registry revision {revision}",
@@ -4220,55 +3020,10 @@
       "personalHint": "Every project on this server.",
       "project": "Project default",
       "projectHint": "One project; replaces the personal default there.",
-      "role": "Crew role",
-      "roleHint": "Set on a role in the Crew editor; replaces both defaults for that role.",
       "run": "This run",
       "runHint": "Chosen when sending a request; applies to that run only."
     },
     "ladderRule": "Stricter restrictions and required resources always stay."
-  },
-  "Recipe": {
-    "heading": "Review recipe",
-    "pinned": "Pinned recipe revision {revision}",
-    "candidate": "Candidate step",
-    "evaluator": "Reviewer role",
-    "choose": "Choose a step",
-    "criteria": "Fixed completion criteria",
-    "criteriaChanged": "Criteria changed. Pin a new recipe revision before running.",
-    "maxAttempts": "Maximum generation attempts",
-    "maxRepairs": "Maximum repairs after the first attempt",
-    "limitsHint": "The first generation counts as an attempt. The smaller attempt/repair limit wins. Approval cannot extend these limits.",
-    "checks": "Checks before review",
-    "checksHint": "Select the same checks in the candidate role’s Harness.",
-    "missingCheck": "Unregistered check: {id}",
-    "files": "Protected criteria files",
-    "filesHint": "Optional: one project-relative path per line. Pinning copies the current hashes from the project source folder. The run’s worktree must match; these files cannot be changed by agent file tools.",
-    "filesNeedServer": "Criteria files require a local server and a linked project source folder.",
-    "invalid": "Check the candidate, reviewer and limits before pinning.",
-    "changed": "The recipe or criteria changed while saving. Review the current settings and try again.",
-    "loadFailed": "Could not load registered checks.",
-    "save": "Pin review recipe",
-    "remove": "Remove recipe from future runs",
-    "round": "Round {round}: {verdict}",
-    "evidence": "Recipe r{revision} · {checks} check reports",
-    "openCandidate": "Open candidate",
-    "openReview": "Open review",
-    "verdict": {
-      "pass": "Pass",
-      "revise": "Revise",
-      "inconclusive": "Inconclusive"
-    },
-    "reasons": {
-      "attempt_limit": "Generation attempt limit reached",
-      "repair_limit": "Repair limit reached",
-      "repeated_output": "Candidate repeated without change",
-      "repeated_failure": "Same check failure on an unchanged target",
-      "criteria_changed": "Pinned criteria files changed",
-      "check_error": "Required check did not produce a usable verdict",
-      "check_stale": "Check evidence refers to an older target",
-      "review_invalid": "Review does not match the candidate or criteria",
-      "invalid_submission": "Candidate submission is invalid or duplicated"
-    }
   },
   "LspProposals": {
     "heading": "Language server proposals",
@@ -4383,7 +3138,6 @@
     "failed": "Could not add the server.",
     "retry": "The result is unknown. Retry the same addition.",
     "folder": "Link the project folder first.",
-    "rolesFailed": "Could not read the project’s team roles.",
     "ready": "Ready for the next run",
     "saved": "Saved",
     "record": "Add receipt",
@@ -4561,7 +3315,7 @@
     "selectTools": "Tools allowed in this Harness",
     "allowTools": "Use selected tools and server",
     "toolDiscoveryHint": "Selection updates the allowlist. Parent restrictions and execution-time approvals still apply.",
-    "mcpUsageEmpty": "Not selected by a current default or Crew role.",
+    "mcpUsageEmpty": "Unused by current defaults.",
     "refresh": "Refresh",
     "replaceVersion": "Replace {count} previous versions in this Harness with this copy? Previous runs and other Harnesses stay unchanged.",
     "connectionOptions": "Advanced connection settings",
@@ -4603,11 +3357,12 @@
     "emptyHooks": "No hooks yet",
     "emptyMcp": "No MCP servers yet",
     "noArchived": "No archived items.",
-    "onlyArchived": "Every item is archived. Show archived items to see them."
+    "onlyArchived": "Every item is archived. Show archived items to see them.",
+    "checkTools": "Check tools"
   },
   "BuiltinSkills": {
     "corral-change-report": "Reports changed files with how they were checked and whether they were applied.",
-    "corral-delegation": "Hands a bounded task to another Corral agent with its goal, scope, done criteria and reply format.",
+    "corral-delegation": "Splits independent questions into at most two read-only investigations when enabled.",
     "corral-evidence": "Grounds research, analysis and review claims in evidence that is actually available.",
     "corral-handoff": "Keeps decisions, evidence and open work when a task changes hands.",
     "corral-interactive-plan": "Offers a few execution plans for a person to pick from, and skips the plan when the task is small.",
@@ -4648,57 +3403,15 @@
     "title": "Library",
     "views": "Library views",
     "view": {
-      "teams": "Crews",
-      "agents": "Agents",
       "skills": "Skills",
-      "templates": "Templates",
       "resources": "Resources"
     },
     "project": "Project",
     "back": "Back",
     "loadFailed": "Could not load the library.",
     "retry": "Try again",
-    "teams": {
-      "list": "Saved Crews",
-      "name": "Name",
-      "version": "Version",
-      "updated": "Saved",
-      "detail": "Crew details",
-      "newConversation": "New conversation with this Crew",
-      "edit": "Edit",
-      "storage": "Where Crews are saved"
-    },
     "skills": {
-      "originals": "Agent originals",
-      "teams": "Saved teams",
-      "noOriginals": "No agent originals use this version.",
-      "noTeams": "No saved teams use this version.",
-      "originalsFailed": "Could not check the project’s agent originals.",
-      "policiesFailed": "Could not check the execution policies.",
-      "teamsFailed": "Could not check the project’s saved teams."
-    },
-    "agents": {
-      "create": "Create agent",
-      "editTitle": "Edit agent",
-      "save": "Save agent",
-      "search": "Search agents",
-      "loading": "Loading agents…",
-      "loadFailed": "Could not load agents.",
-      "empty": "No saved agents",
-      "noMatches": "No matching agents",
-      "onlyArchived": "All agents are archived.",
-      "detail": "Agent details",
-      "updated": "Last changed",
-      "skillCount": "{count, plural, one {# skill} other {# skills}}",
-      "reload": "Reload original",
-      "discardTitle": "Discard unsaved changes?",
-      "errors": {
-        "revision_conflict": "The original changed. Reload it before editing again.",
-        "operation_conflict": "An earlier version was saved with this request. Close the dialog and edit the saved agent.",
-        "storage_unavailable": "The agent library is unavailable. Check the connection or browser storage and try again.",
-        "invalid": "These settings could not be saved. Check the name, instructions and advanced settings.",
-        "not_found": "The project or original is no longer available. Reload the list and choose an active project."
-      }
+      "policiesFailed": "Could not check the execution policies."
     },
     "resources": {
       "openSkills": "Open skills",
@@ -4764,27 +3477,6 @@
       "addKinds": "Add resources"
     }
   },
-  "LoopRounds": {
-    "view": "Rounds",
-    "entry": "Entry {count}",
-    "within": "In round {round} of {loop}",
-    "again": "Raised again in round {round}",
-    "notAgain": "Not raised in round {round}",
-    "waiting": "{loop} round {round} · {what}",
-    "left": "{time} left",
-    "fork": {
-      "label": "Fork from Round {round} (files from then)",
-      "detail": "Opens a branch conversation with this round's files and the results it was given",
-      "checking": "Checking…",
-      "round_start_missing": "No record from when this round began",
-      "files_unavailable": "The files from when this round began are not kept",
-      "input_unavailable": "The earlier round's results this round was given are not kept",
-      "unavailable": "This round can't be forked now",
-      "title": "Again from round {round} of {loop} (run #{number})",
-      "titleUnnumbered": "Again from round {round} of {loop}"
-    },
-    "origin": "Forked at round {round} of {step}, with the files from then"
-  },
   "Navigation": {
     "app": "App",
     "agents": "Agent configuration",
@@ -4800,16 +3492,14 @@
     "runDetails": "Run details",
     "compare": "Compare runs",
     "demo": "Demo",
-    "replay": "Replay",
     "openRunDetails": "Open run details",
     "closeControls": "Close controls",
-    "firstRequestHint": "Leave the Crew on Auto or choose one, then write your request in the conversation.",
+    "firstRequestHint": "Describe what you need in the conversation.",
     "addToWorkStyle": "Connect in Harnesses",
     "connectWorkStyle": "Connect a Harness",
     "finishConnecting": "Done configuring usage",
     "projectDefaults": "Project default Harness",
     "chooseProjectDefaults": "Choose a project to manage its default Harness",
-    "teamTools": "Crew tools",
     "design": "Design",
     "testRun": "Test run",
     "prepareExecution": "Prepare a run",
@@ -4823,7 +3513,6 @@
   "WorkPlan": {
     "heading": "Work plan",
     "execution": "Agent",
-    "team": "Team",
     "pending": "Pending",
     "in_progress": "In progress",
     "completed": "Completed",
@@ -4834,62 +3523,23 @@
     "retry": "Retry"
   },
   "PlanPanel": {
-    "heading": "Crew plan",
-    "options": "Plan options",
-    "suggested": "Suggested",
-    "lastValid": "Showing the last valid plan",
-    "summary": "{steps} · {count, plural, one {# criterion} other {# criteria}}",
-    "pattern": "Pattern",
-    "patterns": {
-      "single": "One agent",
-      "write_review": "Write, then review",
-      "research_write_review": "Research, write, review"
-    },
-    "steps": "Included steps",
-    "slots": {
-      "worker": "Worker",
-      "planner": "Planner",
-      "writer": "Writer",
-      "reviewer": "Reviewer",
-      "researcher": "Researcher"
-    },
-    "models": "Model per step",
-    "slotModel": "{slot} model",
-    "defaultModel": "Default model",
-    "reviewRounds": "Review rounds",
-    "rounds": "{count, plural, one {# round} other {# rounds}}",
-    "finalApproval": "Ask me before finishing",
-    "breakpoints": "Breakpoints",
-    "breakBefore": "Stop before {slot}",
-    "outriderOn": "Use Advisor",
-    "outriderModel": "Advisor model",
+    "heading": "Completion criteria and proof",
     "proofScenario": "Proof scenario",
     "proof": "Capture a proof scenario",
-    "criteria": "Completion criteria",
     "noCriteria": "No criteria",
-    "limit": "This Crew plan takes 6 criteria. Choose 6 of {count}.",
+    "limit": "Choose up to 6 of the {count} criteria.",
     "chosen": "{count} of 6 chosen",
-    "tooLong": "Too long for the plan ({length}/200)",
+    "tooLong": "Shorten this criterion ({length}/200).",
     "leftOut": "Left out ({count})",
     "edit": "Edit",
     "editLine": "Edit criterion",
     "save": "Save",
     "cancel": "Cancel",
     "undo": "Undo",
-    "launch": "Use this plan",
-    "launched": "This conversation now runs with this plan.",
     "conflict": {
       "other": "These choices do not fit together. Undo the last change.",
-      "reviewer_disabled": "Review rounds need the reviewer step. Include Reviewer, or choose One agent.",
-      "requires_review_pattern": "Only a pattern with review takes this. Choose Write, then review.",
-      "writer_required": "A plan needs the writer step. Include Writer.",
-      "review_loop_requires_entry_and_writer": "Review needs a first step and the writer. Include both.",
-      "invalid_pattern_slots": "These steps are not in this pattern. Choose the steps again.",
-      "slot_not_in_plan": "A left-out step still has a model. Clear that model, or include the step.",
       "unknown_scenario": "This proof scenario is no longer registered. Choose another.",
-      "at_least_one_required": "Choose at least one criterion.",
-      "requires_outrider_model": "Advisor needs a reviewer model. Choose one for Reviewer.",
-      "unknown_step": "A breakpoint is on a left-out step. Clear that breakpoint."
+      "at_least_one_required": "Choose at least one criterion."
     }
   },
   "Checkpoints": {
@@ -4983,7 +3633,6 @@
     "browser": "Browser demo",
     "local": "Local backend",
     "readOnly": "Review only · managed file changes disabled",
-    "rolePermissions": "File permissions follow the selected role",
     "noOsIsolation": "Operating system isolation is not active",
     "unknownCopy": "Worktree status unknown",
     "managedCopy": "Worktree",
@@ -5028,7 +3677,8 @@
       "failed": "Compaction failed. Previous history was retained.",
       "cancelled": "Compaction cancelled.",
       "skipped": "Compaction was skipped because the task had already finished."
-    }
+    },
+    "permissions": "File access follows the run’s permissions"
   },
   "Hunks": {
     "heading": "Apply or revert a part",
@@ -5413,7 +4063,6 @@
     "activeRun": "Running a request again needs the run to be idle and its cleanup confirmed. Wait for the run to finish, then try again.",
     "refused": {
       "REVISION_CONFLICT": "The recorded file state could not be verified, so nothing was started.",
-      "GRAPH_INVALID": "The Crew that ran this request can no longer start as it was, so nothing was started. Send it as a new request instead.",
       "RUN_ALREADY_ACTIVE": "Corral cannot yet confirm that this request can run again. Try again in a moment."
     }
   },
@@ -5491,7 +4140,6 @@
     "planStale": "These criteria are no longer current",
     "planMismatch": "This plan body does not match the current revision",
     "follow": "Follow current run",
-    "teamLast": "Last team plan",
     "activityWorking": "Working",
     "actionApproval": "Approval needed",
     "actionQuestion": "A question is waiting",
@@ -5539,7 +4187,6 @@
     "providerNumbers": "Input {input} · cached {cache} · output {output}",
     "contextDetails": "Run & context details",
     "allAgents": "View all executions",
-    "teamPlan": "Team plan",
     "planOwner": "Work plan to display",
     "planLess": "Show less",
     "planOldAttempt": "Plan from an earlier attempt",
@@ -5985,14 +4632,13 @@
     "artifacts": "Results",
     "checks": "Checks",
     "problems": "Problems",
-    "run": "Run",
+    "run": "Trace",
     "terminal": "Terminal",
     "tools": "Tasks",
     "preview": "Preview",
     "browser": "Browser",
     "activeRunTarget": "Request: {request}",
-    "git": "Git",
-    "team": "Crew"
+    "git": "Git"
   },
   "Browser": {
     "copySelection": "Copy",
@@ -6222,8 +4868,6 @@
     "label": "Panel",
     "sourceFolderSuffix": "project source folder",
     "opened": "Opened {name}",
-    "selfOpened": "Run #{number} opened beside the conversation",
-    "selfOpenedUnnumbered": "Run opened beside the conversation",
     "tabs": "Panel tabs",
     "toggle": "Show or hide the panel",
     "add": "Open in panel",
@@ -6235,7 +4879,6 @@
     "closeRight": "Close to the right",
     "width": "Panel width",
     "empty": "Nothing is open beside the conversation",
-    "runShort": "#{number}",
     "dock": "Bottom dock",
     "dockToggle": "Toggle bottom dock",
     "tabPosition": "{label}: {n} of {count}",
@@ -6246,10 +4889,13 @@
     "chat": "Chat",
     "trace": "Trace",
     "openTrace": "Open trace",
-    "viewingRun": "Viewing run #{number, number}",
-    "viewCurrentRun": "View current run #{number, number}",
+    "viewCurrentRun": "Back to current work",
     "noRuns": "No runs yet",
-    "writeRequest": "Write a request"
+    "writeRequest": "Write a request",
+    "requests": "Request history",
+    "untitledRequest": "Request unavailable",
+    "viewLatest": "Latest request",
+    "revisionRound": "Round {round}"
   },
   "Context": {
     "previewSource": "Preview capture",
@@ -7198,16 +5844,14 @@
   "MeetingsHandoff": {
     "rejected": "Rejected alternatives · excluded from instructions",
     "details": "Handoff details",
-    "teamVersion": "Saved crew · v{version}",
     "reload": "Reload handoffs",
     "open": "Hand off to work",
     "serverRequired": "Work handoff is available when connected to the Corral server.",
-    "scopeHint": "This request uses the adopted decision and its selected evidence. The target conversation’s default Crew stays the same.",
+    "scopeHint": "The adopted decision and selected evidence go with this request.",
     "target": "Target conversation",
     "newSession": "Create new conversation",
     "title": "New conversation name",
     "execution": "Run setup",
-    "auto": "Auto",
     "draftHint": "A draft leaves a handoff item without starting work. If the target is running or has unsent input, Start also leaves a draft and preserves that input.",
     "modelUnavailable": "Choose connected models and a valid run setup before handing off.",
     "pending": "The outcome is not confirmed. Check the saved command before trying again.",
@@ -7473,7 +6117,8 @@
       "spawn_subagents": "Subagents",
       "await_tasks": "Wait",
       "ask": "Ask",
-      "reply": "Reply"
+      "reply": "Reply",
+      "ask_advisor": "Consult the advisor"
     },
     "statRuns": "{count, plural, one {# run} other {# runs}}",
     "statSteps": "{count, plural, one {# tool or agent step} other {# tool and agent steps}}",
@@ -7514,17 +6159,19 @@
     "changes": "{count, plural, one {# change} other {# changes}}",
     "results": "{count, plural, one {# result} other {# results}}",
     "resultKind": "{count, plural, one {Result} other {Results}}",
-    "partialKind": "{count, plural, one {Partial result} other {Partial results}}"
+    "partialKind": "{count, plural, one {Partial result} other {Partial results}}",
+    "investigationLimit": "This request allows up to {count, plural, one {# investigation} other {# investigations}}.",
+    "statReadFailed": "Could not load usage for every request."
   },
   "RunMonitor": {
     "waterfall": "Waterfall",
-    "structureView": "Workflow & graph",
+    "structureView": "Tasks and relationships",
     "backToWork": "Back to work",
     "runInfo": "Run info",
     "steer": "Give instruction",
     "relations": "Work relationships",
     "settings": "Settings",
-    "flow": "Workflow",
+    "flow": "Executions",
     "views": "Run views",
     "graph": "Graph",
     "events": "Events",
@@ -7540,7 +6187,7 @@
     "previous": "Previous",
     "next": "Next",
     "latest": "Latest",
-    "historical": "Viewing record #{seq} · reconstructed through #{visible} · {newer} newer records. Current run controls are unavailable.",
+    "historical": "Record #{seq} · showing through #{visible} · {newer} newer records",
     "historyLoading": "Record #{seq} is not available yet. Showing the contiguous history through #{visible}.",
     "historyGap": "Record #{expected} is missing. Only the history through #{visible} can be reconstructed.",
     "readOnly": "Historical view is read-only. Return to Latest to control the current run.",
@@ -7549,7 +6196,7 @@
     "noIntervals": "No execution intervals have been recorded at this point.",
     "lifespan": "Observed from {start} through {end}",
     "milliseconds": "{value} ms",
-    "iteration": "Iteration {number}",
+    "iteration": "Round {number}",
     "attempt": "Attempt {number}",
     "lastObserved": "through last observation",
     "humanPreviewControl": "Preview control",
@@ -7558,7 +6205,6 @@
     "previewSnapshotUnavailable": "No handoff snapshot",
     "model": "Model dispatch to finish",
     "tool": "Tool start to finish",
-    "nonAgentNode": "This node has no separate agent execution. Its outcome appears in the graph and recorded results.",
     "workPlans": "Work plans",
     "failedSteps": "Failed steps",
     "openFailure": "Open the failed execution",
@@ -7618,7 +6264,8 @@
       "replay": "Replay run",
       "play": "Play replay",
       "pause": "Pause replay",
-      "live": "Back to live"
+      "live": "Back to live",
+      "currentStatus": "Current status"
     },
     "summary": "Summary"
   },
@@ -7680,7 +6327,6 @@
   "Errors": {
     "invalid": "Corral could not accept a value that was sent. Check it and try again.",
     "archiveRetired": "This archive uses a retired format and cannot be imported.",
-    "graph": "The crew's setup has a problem, so it did not start. Open the crew to check it.",
     "denied": "That is not allowed here.",
     "trust": "Link the project folder and review its content first.",
     "mcpPolicy": "MCP servers work only in a Harness with the Trusted native extensions policy.",
@@ -7732,518 +6378,6 @@
     "details": "Run details",
     "open": "Open {name}",
     "select": "Compare {name}"
-  },
-  "RunFlow": {
-    "createdBy": "Created by {name}",
-    "open": "Open {name}",
-    "observed": "Recorded relationship",
-    "unrecorded": "Not recorded",
-    "decisions": "Decisions and evidence",
-    "branches": "Decision branches",
-    "noRecordedBranch": "No recorded branch",
-    "recordedBranch": "Recorded branch",
-    "selected": "Selected: {branch}",
-    "nextNode": "Next: {name}",
-    "evidence": "Evidence used",
-    "noEvidence": "No evidence reference was recorded for this decision.",
-    "reviewVerdict": "Review verdict: {verdict}",
-    "recordedAt": "Recorded {time}",
-    "port": {
-      "out": "Output",
-      "body": "Loop body",
-      "next": "Next",
-      "pass": "Pass",
-      "revise": "Revise",
-      "approve": "Approve",
-      "reject": "Reject",
-      "yes": "Yes",
-      "no": "No",
-      "inconclusive": "Inconclusive"
-    },
-    "question": {
-      "review_verdict": "Does the review support proceeding?",
-      "required_tasks_submitted": "Are the required tasks complete?",
-      "human_approval": "Was this work approved?"
-    },
-    "evidenceKind": {
-      "artifact": "Result",
-      "review": "Review",
-      "approval": "Approval",
-      "check": "Check",
-      "task": "Task",
-      "check_result": "Check result",
-      "criteria_before": "Completion criteria before the change",
-      "criteria_after": "Completion criteria after the change"
-    },
-    "reason": {
-      "required_tasks_completed": "Required tasks completed",
-      "tasks_unfinished": "Tasks remain unfinished",
-      "human_approval": "User approval decision",
-      "review_verdict": "Recorded review verdict",
-      "review_checks_failed": "Review checks require revision",
-      "criteria_changed": "Review criteria changed",
-      "inconclusive_review_approval": "Approval after an inconclusive review",
-      "review_recheck_once": "One more round after an inconclusive review",
-      "criteria_recheck_once": "One more round after the review criteria changed",
-      "external_policy": "External routing policy",
-      "model_route": "Route chosen by the router",
-      "human_route": "Route picked by you",
-      "check_verdict": "Registered check results"
-    },
-    "round": "Round {round}",
-    "currentStatus": "Current status: {status}",
-    "reviewedArtifact": "Reviewed: {name}",
-    "taskOutputs": "Submitted: {names}",
-    "checkVerdict": "Check result: {verdict}",
-    "exitCode": "Exit code {code}",
-    "checkTimedOut": "Time limit exceeded",
-    "checkUnavailable": "Check details are unavailable. The recorded reference is preserved.",
-    "evidenceUnavailable": "Details for this recorded reference are unavailable.",
-    "verdict": {
-      "pass": "Pass",
-      "fail": "Fail",
-      "inconclusive": "Inconclusive",
-      "not_evaluated": "Not evaluated"
-    }
-  },
-  "RunLoop": {
-    "title": "{name} Loop",
-    "summary": "{count} observed rounds · max {max}",
-    "summaryUnlimited": "{count} observed rounds · no round limit",
-    "iterationLabel": "Round for {name}",
-    "current": "Current: round {no} · {outcome}",
-    "latest": "Follow latest round",
-    "noIterations": "No observed rounds",
-    "selected": "Viewing round {no} · {outcome}",
-    "unavailable": "This round is unavailable",
-    "metadataOnly": "Round selection shows relationships; current run controls stay active.",
-    "repeat": "Repeat {name}",
-    "exit": "Exit {name}",
-    "raised": "Reasoning raised to {level}",
-    "switched": "Switched to {model}"
-  },
-  "TeamEditor": {
-    "toolPicker": {
-      "search": "Search connections",
-      "probe": "Check tools",
-      "none": "No connections registered in this project.",
-      "loadFailed": "Could not load this project’s connections.",
-      "available": "Available",
-      "trust": "Trust required",
-      "signIn": "Sign-in required",
-      "off": "Off",
-      "copy": "Choose a worktree",
-      "checking": "Checking connection status…",
-      "unknown": "Connection status could not be confirmed."
-    },
-    "roleTools": {
-      "heading": "External tools",
-      "add": "Add tools",
-      "deselect": "Deselect {name}",
-      "manage": "Manage connections",
-      "policy": "Choose an execution policy",
-      "mock": "Mock tests do not call external tools.",
-      "unconfirmed": "Tool access could not be confirmed.",
-      "catalogFailed": "Could not load connection names.",
-      "reason": {
-        "execution_policy_required": "This tool needs an execution policy that permits MCP.",
-        "server_missing": "This connection is no longer registered in this project.",
-        "server_disabled": "This connection is turned off.",
-        "server_not_selected": "The execution policy does not include this connection.",
-        "tool_not_allowed": "The execution policy does not allow this tool."
-      }
-    },
-    "skills": {
-      "add": "Add skills",
-      "applySeat": "Apply to {name}",
-      "applyOriginal": "Apply to the agent original",
-      "deselect": "Deselect {name}",
-      "reconnect": "Reconnect {name}",
-      "replacing": "Replacing {name}",
-      "unknown": "Selected skill {number}",
-      "requiredBy": "Required by {policy}",
-      "required": "Required by execution policy",
-      "saved": "Saved · not applied",
-      "unconfirmed": "Skill availability is unconfirmed.",
-      "policyLink": "Execution policy settings",
-      "adoptSeat": "Use the new version for {name} only",
-      "adoptOriginal": "Use the new version for this original",
-      "missing": "No longer installed",
-      "nameConflict": "Another skill uses the same internal name",
-      "noSkills": "No skills to select"
-    },
-    "composition": {
-      "request": "Request",
-      "criteria": "{count, plural, one {# completion criterion} other {# completion criteria}}",
-      "add": "Add agent",
-      "empty": "No agents yet",
-      "parallel": "In parallel",
-      "parallelRoute": "In parallel · {route}",
-      "called": "Called when needed",
-      "calledBy": "Called by {name}",
-      "branch": "{branch} → {destination}",
-      "unconnected": "Not connected",
-      "showInGraph": "Show in flow graph",
-      "editFlow": "Edit flow",
-      "editStep": "Edit step settings",
-      "error": "Error",
-      "warning": "Warning",
-      "useResult": "Use this step’s result",
-      "finalResult": "Final result",
-      "namedResult": "Final result · {name}",
-      "chooseResult": "Choose a result",
-      "received": "{name} · {source}",
-      "unknownSource": "Source unavailable",
-      "advice": "Advice",
-      "wholeTeam": "Shared Advisor · Entire team",
-      "selectedWorkers": "Shared Advisor · {count, plural, one {# worker} other {# workers}}",
-      "outputReview": "Output review",
-      "observesEvery": "{count, plural, one {Observes every model request} other {Observes every # model requests}}",
-      "noSubmissionIfNotPassed": "No final submission if it does not pass",
-      "keyboard": "Use Up and Down to move between rows, Left and Right for row actions, and Enter to choose. Delete removes the selected steps.",
-      "addedUnconnected": "Agent added without a connection."
-    },
-    "canvas": "Crew graph",
-    "canvasRole": "graph editor",
-    "zoomIn": "Zoom in",
-    "zoomOut": "Zoom out",
-    "fit": "Fit to view",
-    "insertHere": "Add a step here",
-    "addFirstAgent": "Add the first agent",
-    "addOtherStep": "Choose another step",
-    "completeFirstAgent": "Use this result as the final output",
-    "problemDetails": "Problem details",
-    "collapse": "Collapse {name}",
-    "expand": "Expand {name}",
-    "kinds": {
-      "agent": "Agent",
-      "callable": "Callable agent",
-      "observer": "Advisor",
-      "review": "Review",
-      "approval": "Approval",
-      "rule": "Rule",
-      "check": "Check",
-      "router": "Router",
-      "loop": "Loop",
-      "team": "Team",
-      "join": "Join",
-      "output": "Output"
-    },
-    "kindDescriptions": {
-      "agent": "Does one task with a role and a prompt",
-      "review": "Passes the work or sends it back",
-      "approval": "Waits for a person to approve",
-      "rule": "Branches on a yes-or-no rule",
-      "check": "Runs checks and branches on the result",
-      "router": "A model picks one of several routes",
-      "loop": "Repeats the steps inside it",
-      "team": "Groups steps into a sub-team",
-      "join": "Waits for parallel branches",
-      "output": "Receives the final version",
-      "observer": "Watches agents and advises them"
-    },
-    "rounds": "up to {count, plural, one {# round} other {# rounds}}",
-    "roundsUnlimited": "no round limit",
-    "noFinalSubmission": "No final submission",
-    "inline": "Defined here",
-    "reference": "Reference · v{revision}",
-    "joinAll": "Waits for all",
-    "joinAny": "First one wins",
-    "approvalRequired": "Needs approval",
-    "noModel": "No model",
-    "start": "Start",
-    "retry": "Retry ×{count}",
-    "links": {
-      "delegate": "delegates",
-      "question": "asks",
-      "advise": "advises"
-    },
-    "rejected": {
-      "unknownNode": "That step no longer exists.",
-      "selfConnection": "A step cannot lead to itself.",
-      "callableInControlFlow": "Callable agents are not part of the flow. Call them from an agent.",
-      "invalidSourcePort": "That step has no such output.",
-      "reviewExhausted": "This exit cannot connect to another step. If the review reaches its limit without passing, there is no final submission.",
-      "invalidTargetPort": "That step has no such input.",
-      "duplicate": "That connection already exists.",
-      "boxBoundary": "Connections cross a Loop or Team only through its ports.",
-      "cycle": "This would close a cycle. Repeat work with a Loop.",
-      "repeatNeedsDecision": "Only a decision can send the work round again.",
-      "noNextStep": "Nothing can follow this step.",
-      "mixedBoxes": "Only steps in the same box can be wrapped together.",
-      "notABox": "Only a Loop or a Team defined here can hold steps.",
-      "noPredecessor": "Only a step that something leads to can be split.",
-      "oneAgentOnly": "Split one agent in the flow at a time.",
-      "roleNeedsAgent": "Choose one agent to copy a role onto.",
-      "movePlanOwner": "This agent cannot update the team plan. Choose another plan owner before replacing this agent.",
-      "replacementCompileError": "Cannot replace this agent: {issue}",
-      "advisorOutsideBoxes": "An Advisor stays outside Loops and Teams.",
-      "watchNeedsAdvisor": "Only an Advisor watches agents.",
-      "watchNeedsAgent": "An Advisor watches an agent in the flow or a callable agent.",
-      "requiredReviewNeedsSource": "Choose an output input with a producer that can revise it.",
-      "requiredReviewNeedsOutrider": "Add a shared Advisor to configure this review.",
-      "invalidSharedOutrider": "Enter a valid model profile and review principles.",
-      "advisorRole": "An Advisor’s role is not copied onto an agent.",
-      "invalidResultInput": "Select an existing submitted output input.",
-      "invalidResultSource": "Choose a preceding agent or referenced team.",
-      "unknownConnection": "That connection no longer exists."
-    },
-    "outline": "Crew structure",
-    "fixEmptyGraph": "Add an agent to start the flow",
-    "addStep": "Add a step",
-    "problems": "{count, plural, =0 {No problems} one {# problem} other {# problems}}",
-    "teamSettings": "Team settings",
-    "sharedOutrider": {
-      "artifactReview": "Artifact review",
-      "onRequest": "On request",
-      "add": "Add shared Advisor",
-      "title": "Shared Advisor",
-      "entireSummary": "Advisor · Entire team",
-      "selectedSummary": "Advisor · {count, plural, one {# worker} other {# workers}}",
-      "all": "Entire team",
-      "selected": "Select workers",
-      "scope": "Who can ask",
-      "observe": "Observe work in progress",
-      "watches": "Workers to observe",
-      "interval": "Review interval (model requests)",
-      "intervalError": "Enter a whole number of at least 1.",
-      "observationCost": "{model} reviews each observed worker at this interval and checks unread work when the worker finishes. Each review uses up to {cap, plural, one {# additional model request} other {# additional model requests}}.",
-      "noWatchedWorkers": "Add a working agent to observe its work.",
-      "workers": "Workers",
-      "canAsk": "Can ask the shared Advisor",
-      "permissionUnconfirmed": "Harness question permission is unconfirmed.",
-      "excluded": "Outside the shared Advisor’s scope",
-      "noWorkers": "Add a working agent to consult the Advisor.",
-      "model": "Advisor model",
-      "principles": "Review principles",
-      "defaultPrinciples": "Answer the worker’s question using the available evidence. State any uncertainty.",
-      "apply": "Apply",
-      "cancel": "Cancel",
-      "remove": "Remove shared Advisor",
-      "limits": {
-        "depth": "Asking would exceed this team’s delegation depth.",
-        "questions": "The team’s question limit is zero.",
-        "harness": "This Harness does not allow questions.",
-        "spawns": "Asking would exceed this team’s limit on started agents."
-      }
-    },
-    "commands": "Commands",
-    "moveInto": "Move into {box}",
-    "moveOut": "Move to the top level",
-    "palette": "Steps",
-    "inspector": "Settings",
-    "close": "Close",
-    "fields": {
-      "label": "Name",
-      "note": "Note",
-      "prompt": "Instructions",
-      "model": "Model",
-      "retry": "Retries after a failure",
-      "maxIterations": "Most rounds",
-      "stallDetection": "Stop when rounds stop improving",
-      "policy": "Continues when",
-      "policyAll": "every branch is done",
-      "policyAny": "the first branch is done",
-      "requireApproval": "Needs approval before it is final",
-      "checks": "Checks",
-      "checksHint": "One check ID per line",
-      "routes": "Routes",
-      "addRoute": "Add a route",
-      "removeRoute": "Remove {route}",
-      "routeLabel": "Route name",
-      "source": "Defined",
-      "brief": "Request",
-      "criteria": "Completion criteria",
-      "criteriaHint": "One per line",
-      "limits": "Run limits",
-      "limitsSummary": "Delegation depth {depth} · Agents started {spawns}",
-      "maxDelegationDepth": "Delegation depth",
-      "maxSpawns": "Agents started",
-      "branchWorktrees": "Separate worktree per branch"
-    },
-    "connections": "Connections",
-    "connectTo": "Connect {port} to…",
-    "removeConnection": "Remove the connection from {source} to {target}",
-    "connection": "Connection",
-    "from": "From",
-    "to": "To",
-    "delete": "Delete",
-    "deleteCount": "Delete {count, plural, one {# step} other {# steps}}",
-    "wrapLoop": "Wrap in a Loop",
-    "wrapTeam": "Wrap in a Team",
-    "selectedCount": "{count, plural, one {# step selected} other {# steps selected}}",
-    "issues": "Problems",
-    "commandTitle": "Commands",
-    "commandDescription": "Add steps and change the Crew's structure.",
-    "commandPlaceholder": "Add a step or run a command…",
-    "commandEmpty": "Nothing matches.",
-    "groups": {
-      "add": "Add",
-      "structure": "Structure",
-      "view": "View",
-      "edit": "Edit",
-      "patterns": "Patterns"
-    },
-    "addKind": "Add {kind}",
-    "placement": {
-      "after": "Add after {name}",
-      "between": "Add between {source} and {target}",
-      "inside": "Add inside {name}",
-      "standalone": "Add without connecting",
-      "beforeOutput": "Insert before Output",
-      "chooseTitle": "Choose where to add the step",
-      "chooseIncoming": "Choose the incoming connection to insert on, or add a separate step.",
-      "noIncoming": "This Output has no incoming connection.",
-      "previewTitle": "Preview connections",
-      "removed": "Connections to remove",
-      "added": "Connections to add",
-      "boundary": "Connections crossing the box boundary",
-      "boundaryDescription": "Moving the step leaves these connections invalid.",
-      "disconnectDescription": "A successor will lose the path from the inserted step.",
-      "wrap": "Preview wrapping in a new Loop",
-      "wrapDescription": "Wrap the step in a new Loop and reconnect through its ports.",
-      "cancel": "Cancel",
-      "apply": "Apply",
-      "search": "Find a step",
-      "changed": "The draft changed. Choose the placement again.",
-      "chooseOutput": "Choose a position for this Output"
-    },
-    "addAfter": "after {name}",
-    "addInto": "into {name}",
-    "addOnEdge": "on this connection",
-    "addWatching": "watching {name}",
-    "watchLink": "{advisor} watches {agent}",
-    "collapseAll": "Collapse every box",
-    "expandAll": "Expand every box",
-    "undo": "Undo",
-    "redo": "Redo",
-    "save": "Save",
-    "saving": "Saving…",
-    "saved": "Saved",
-    "unsaved": "Unsaved changes",
-    "patterns": {
-      "reviewLoop": "Wrap in a review Loop",
-      "checkLoop": "Wrap in a check Loop",
-      "parallel": "Split in parallel"
-    },
-    "patternDescriptions": {
-      "reviewLoop": "A reviewer passes the work or sends it round again",
-      "checkLoop": "A check passes the work or sends it round again",
-      "parallel": "Runs a copy beside it and joins the two"
-    },
-    "withNewAgent": "With a new agent",
-    "agentPicker": {
-      "add": "Add agent",
-      "replaceTitle": "Replace with another agent",
-      "search": "Find an agent",
-      "sources": "Agent sources",
-      "project": "Project: {name}",
-      "mine": "My agents",
-      "builtin": "Built-in",
-      "others": "Other teams",
-      "empty": "No saved agents.",
-      "emptyTeams": "No agents from other teams.",
-      "noMatch": "No matching agents.",
-      "failed": "Could not load your agents.",
-      "loading": "Loading agents…",
-      "retry": "Retry",
-      "skillCount": "{count, plural, one {# skill} other {# skills}}",
-      "custom": "Create your own",
-      "name": "Name",
-      "task": "Task",
-      "back": "Back",
-      "cancel": "Cancel",
-      "preview": "Replace with the agent “{name}”",
-      "changes": "What changes",
-      "stays": "What stays",
-      "retained": "Seat name,{task, select, kept { task,} other {}} received materials, connections, final result selection and advice target.",
-      "fields": {
-        "task": "Task",
-        "description": "Description",
-        "instructions": "Base instructions",
-        "model": "Model and reasoning",
-        "permissions": "Tools and permissions",
-        "skills": "Skills",
-        "format": "Result format"
-      },
-      "sameSettings": "These settings stay the same.",
-      "replace": "Replace",
-      "saveTitle": "Save to library",
-      "base": "Base instructions",
-      "save": "Save agent",
-      "saved": "Agent saved to library.",
-      "saveFailed": "Could not save the agent. Try again.",
-      "libraryOrigin": "Source: {name} · r{revision}",
-      "presetOrigin": "Source: {name}"
-    },
-    "problemsList": "Problems",
-    "noProblems": "Nothing to fix.",
-    "openTeam": "Open this Crew",
-    "useRevision": "Use v{revision}",
-    "savedTeams": "Saved Crews",
-    "addReference": "Add {name}",
-    "referenceDescription": "Runs that Crew as saved, v{revision}",
-    "testRun": "Test run",
-    "mockTest": "Mock test",
-    "saveAndMockTest": "Save and mock test",
-    "runOptions": "Run options",
-    "closeRunPanel": "Close test panel",
-    "stats": {
-      "toggle": "Run stats",
-      "summary": "Version {revision} · {count, plural, one {# run} other {# runs}}",
-      "empty": "No finished live runs of version {revision}",
-      "loading": "Loading run stats…",
-      "failed": "Could not load run stats",
-      "rounds": "avg {average} rounds",
-      "cap": "cap {hit}/{of}",
-      "branch": "{port} {count}",
-      "tokens": "{share} of tokens",
-      "failures": "{count} failed",
-      "retries": "{count} retried",
-      "idle": "Not run",
-      "runRounds": "{count, plural, one {# round} other {# rounds}}",
-      "runSelected": "{count, plural, one {# time} other {# times}}",
-      "runTokens": "{count, number} tokens",
-      "runFailures": "{count} failed",
-      "runRetries": "{count} retried"
-    },
-    "results": {
-      "receive": "Result to receive · {source}",
-      "sourceCount": "Results to receive · {count}",
-      "heading": "Results to receive",
-      "choose": "Choose result to receive",
-      "change": "Change result source",
-      "changeNamed": "Change source for {name}",
-      "use": "Use {name}’s result",
-      "sourceFor": "Result source for {name}",
-      "noSources": "Connect a preceding agent or referenced team to this output.",
-      "apply": "Apply",
-      "cancel": "Cancel",
-      "add": "Add result",
-      "dismiss": "Dismiss result suggestion"
-    },
-    "relationships": {
-      "control": "Runs next",
-      "delegate": "Delegation",
-      "question": "Question",
-      "advise": "Observation"
-    },
-    "connectNext": "Connect next step",
-    "chooseInput": "Choose an input for {name} · {port}",
-    "connectInput": "Connect to {name} · {port}",
-    "startPort": "Start from {port}",
-    "openNodeSettings": "Open {name} settings",
-    "editConnection": "Edit connection from {source} to {target}",
-    "changeTarget": "Change target",
-    "addParallel": "Add parallel step",
-    "disconnect": "Disconnect",
-    "relationship": "Relationship",
-    "cancelConnection": "Cancel connection",
-    "availablePort": "Available",
-    "unavailablePort": "Unavailable",
-    "tags": {
-      "external": "External"
-    }
   },
   "GitClone": {
     "title": "Clone Git repository",
@@ -8478,22 +6612,18 @@
     },
     "detail": {
       "waiting_agents": "Waiting for agents",
-      "waiting_reply": "Waiting for a reply",
-      "watching": "Watching",
-      "round_limit": "Round limit reached",
-      "rounds_stalled": "Rounds stalled"
+      "waiting_reply": "Waiting for a reply"
     }
   },
   "Advice": {
     "advisor": "Advisor",
-    "severity": {
-      "nit": "Note",
-      "concern": "Concern",
-      "blocker": "Blocker"
-    },
-    "from": "<isolate>{advisor}</isolate> · {severity}",
-    "count": "{count, plural, one {# piece of advice} other {# pieces of advice}}",
-    "advisors": "{count, plural, one {# Advisor} other {# Advisors}}"
+    "purpose": {
+      "main": "Assistant",
+      "inspect": "Investigator",
+      "check": "Check",
+      "review": "Independent review",
+      "reply": "Reply"
+    }
   },
   "Activity": {
     "details": "Activity details",
@@ -8514,27 +6644,17 @@
     "recordLost": "Run record unavailable",
     "retry": "Retry",
     "commandUnconfirmed": "Not confirmed: press again to check",
-    "reviewing": "Reviewing",
-    "adviceDelivered": "{count, plural, one {# piece of advice delivered} other {# pieces of advice delivered}}",
-    "finalReview": "{name}: final review"
+    "reviewing": "Reviewing"
   },
   "Terms": {
     "about": "About {term}",
-    "corral": {
-      "name": "Crew",
-      "meaning": "A saved team you can reuse: its roles and the order work passes between them."
-    },
     "execution": {
       "name": "Execution",
-      "meaning": "One role's share of a run."
+      "meaning": "One attempt by an agent to complete a task."
     },
     "harness": {
       "name": "Harness",
-      "meaning": "A saved set of skills, extensions and tools a role can use."
-    },
-    "reins": {
-      "name": "Run controls",
-      "meaning": "Send instructions, pause, resume or stop a run in progress."
+      "meaning": "A saved set of skills, extensions and tools an agent can use."
     },
     "paddock": {
       "name": "Worktree",
@@ -8542,7 +6662,7 @@
     },
     "outrider": {
       "name": "Advisor",
-      "meaning": "An Advisor can watch another role’s work and offer advice, while Required review is a separate setting."
+      "meaning": "The assistant and investigators can ask this model for advice when needed. Each consultation uses an extra model call."
     }
   },
   "PrPanel": {
@@ -8924,11 +7044,10 @@
       "corral": "Added by Corral",
       "size": "Size"
     },
-    "role": "Role instructions",
+    "role": "Agent instructions",
     "step": "Step instruction",
     "criteria": "{count, plural, one {# completion criterion} other {# completion criteria}}",
     "criteriaChanged": "Completion criteria, changed during the run",
-    "advice": "Advice",
     "directive": {
       "first": "first carried in this request",
       "carried": "carried since request {no}",
@@ -9005,7 +7124,7 @@
     "round": "Round {no, number}",
     "last": "Latest review: {verdict}",
     "lastRound": "Latest review: {verdict} · round {no, number}",
-    "unjudged": "No review step in this team judges these criteria.",
+    "unjudged": "No review was requested for these criteria.",
     "notReviewed": "No review yet",
     "earlier": "{count, plural, one {# review read earlier criteria} other {# reviews read earlier criteria}}",
     "decision": "Adopted in {title}",
@@ -9029,7 +7148,6 @@
     "readAgain": "Read again",
     "checkAgain": "Check again",
     "kinds": {
-      "crews": "Crews",
       "skills": "Skills",
       "checks": "Checks",
       "scenarios": "Scenarios"
@@ -9047,7 +7165,7 @@
       "titleChanged": "Review changes to shared config",
       "version": "Version {hash}",
       "was": "Trusted until now: {hash}",
-      "hint": "Trusting loads these Crews, skills, checks and scenarios into this project, and their commands run with the content shown here. It runs nothing now.",
+      "hint": "Trusting makes these skills, checks and scenarios available to this project. Commands run as shown when used. Nothing runs now.",
       "inputs": "Files the commands run",
       "commands": "Commands this version declares",
       "noCommands": "This version declares no commands.",
@@ -9086,8 +7204,7 @@
     "note": {
       "experience": "Drafted from repeated checks · cause unconfirmed",
       "intervention": "Drafted from a run intervention · not applied",
-      "finding": "Drafted from review findings · not applied",
-      "fork": "Drafted from a fork's changed definition · not applied"
+      "finding": "Drafted from review findings · not applied"
     },
     "source": "Run {number} · {role}",
     "origin": {
@@ -9095,7 +7212,6 @@
     },
     "target": "Applies to",
     "targets": {
-      "role": "{role} instructions in {crew} · library",
       "skill": "Skill {skill} · library",
       "worktree": "{path} · worktree"
     },
@@ -9106,8 +7222,7 @@
     "applyLibrary": "Apply to library",
     "applied": {
       "worktree": "Written to {path} in the worktree. Not committed.",
-      "skill": "Saved as a new version of {skill}. Roles keep the version they chose until you adopt it.",
-      "crew": "Saved as revision {revision} of {crew}. Runs already started keep their revision."
+      "skill": "Saved as a new version of {skill}. Roles keep the version they chose until you adopt it."
     },
     "openChanges": "Open in Changes",
     "stale": "The target changed after this draft was made.",
@@ -9256,7 +7371,8 @@
     "restoreFailed": "Could not set the agent back to {model}.",
     "teardownUnconfirmed": "Corral could not confirm that the discovery process stopped.",
     "confirmedShort": "Confirmed on a Corral run",
-    "checking": "Checking the agent…"
+    "checking": "Checking the agent…",
+    "agentDefault": "Agent default"
   },
   "SessionTriage": {
     "settle": "Settle",
@@ -9582,6 +7698,7 @@
       "multi_model": "Several models",
       "rerun": "Ran again",
       "fork": "Fork",
+      "request_round": "Request revisions",
       "goal_round": "Goal rounds",
       "restart_continuation": "Continued after a restart"
     },
@@ -9595,7 +7712,6 @@
     "between": "Changes from round {from, number} to round {to, number}",
     "shared": {
       "start": "Start files",
-      "definition": "Definition",
       "inputs": "Inputs"
     },
     "noFileDiff": "No file diff",
@@ -9648,7 +7764,6 @@
     "git": "Git",
     "commit": "Commit",
     "branch": "Branch vs base",
-    "otherRun": "Other run",
     "noFileCompare": "No file comparison · {reason}",
     "reason": {
       "other_project": "another project",
@@ -9656,7 +7771,7 @@
       "no_end_snapshot": "no end snapshot"
     },
     "hashOnly": "No snapshot for this write · {hash}",
-    "compareOther": "Compare with another run"
+    "comparedFiles": "Candidate file differences"
   },
   "DirectSnapshot": {
     "outside": "Outside the snapshots",
@@ -9710,7 +7825,8 @@
     "checks": "Checks",
     "visual": "Visual comparison",
     "review": "Review changes",
-    "runSteps": "Total steps"
+    "runSteps": "Total steps",
+    "roundFinished": "Round {round} finished"
   },
   "RunSummary": {
     "outputTruncated": "The command output was truncated.",
@@ -9809,5 +7925,173 @@
     "coverage": "{reported} of {total} requests",
     "milliseconds": "{value} ms",
     "tokensPerSecond": "{value} tokens/s"
+  },
+  "RequestTools": {
+    "title": "Request tools",
+    "once": "This request",
+    "description": "These settings apply to this request. Your conversation defaults stay the same.",
+    "editing": "Editing mode",
+    "image": "Image profile",
+    "harness": "Harness",
+    "pi": "Pi (default)",
+    "model": "By model",
+    "off": "Off",
+    "unavailable": "{name} (unavailable)",
+    "missingImage": "Select an available image profile or turn image generation off.",
+    "addImage": "Add a profile in Settings → Models → Images to generate images.",
+    "default": "Use conversation settings",
+    "missingHarness": "This harness is unavailable. Check the saved version or use the conversation settings.",
+    "clear": "Reset",
+    "cancel": "Cancel",
+    "apply": "Apply once",
+    "mcpCount": "MCP · {count, plural, one {# tool} other {# tools}}",
+    "mcpHint": "Choose which tools this external agent can use for this request. Your project and personal restrictions still apply.",
+    "mcpEmpty": "Add a connection in Settings → MCP to use a tool here.",
+    "mcpFailed": "Could not load the project’s MCP connections.",
+    "loading": "Loading connections…",
+    "noTools": "The connection provides no tools."
+  },
+  "WorkResult": {
+    "conditions": "Completion conditions",
+    "working": "Working",
+    "checking": "Running required checks",
+    "reviewing": "Independent review in progress",
+    "judging": "Checking the goal",
+    "awaiting_approval": "Waiting for your decision",
+    "revising": "Preparing a revision",
+    "stopping": "Stopping the request",
+    "completed": "Request completed",
+    "needs_revision": "Needs revision",
+    "unverified": "Could not verify the result",
+    "cancelled": "Request stopped",
+    "rejected": "Result rejected",
+    "failed": "Request failed",
+    "adopted": "Result adopted",
+    "result": "Request result",
+    "decide": "Your decision",
+    "view": "View result",
+    "adopt": "Adopt result",
+    "reject": "Reject result",
+    "adoptionHint": "This decision only applies to this result. Approve and apply file changes separately.",
+    "adoptHeld": "Adoption recorded. Resume to finish.",
+    "rejectHeld": "Rejection recorded. Resume to finish.",
+    "pause": "Pause request",
+    "resume": "Resume request",
+    "stop": "Stop request",
+    "paused": "Request paused",
+    "round": "Round {round} · {count} revisions left",
+    "check": "Round {round} · {name} · {result}",
+    "reports": "View check records",
+    "review": "Independent review · {model} · {result}",
+    "reviewRound": "View result from round {round}",
+    "finding": "Criterion {n} · {text}",
+    "different": "Different model",
+    "same": "Same model, new context",
+    "loading": "Loading result…",
+    "reload": "Could not read result. Try again",
+    "stale": "The request has changed. Check its current state.",
+    "changed": "The result has changed. Check the current files.",
+    "lost": "No receipt arrived. Retry the same action to check its result.",
+    "unconfirmed": "Reason · {reason}",
+    "verdict": {
+      "pass": "Passed",
+      "fail": "Failed",
+      "revise": "Needs revision",
+      "unverified": "Unverified",
+      "inconclusive": "Inconclusive",
+      "running": "In progress",
+      "invalid": "Invalid response",
+      "unavailable": "Not available",
+      "cancelled": "Cancelled",
+      "submitted": "Submitted"
+    },
+    "reasons": {
+      "repeated_failure": "The same failure occurred on the same result.",
+      "checks_failed": "Required checks failed. Review the checks below.",
+      "review_failed": "The reviewer found issues.",
+      "goal_failed": "The goal remains unmet.",
+      "not_run": "A required check did not run.",
+      "target_changed": "The checked result has changed. Verify the current version.",
+      "interrupted": "The request stopped before its result was confirmed.",
+      "inconclusive": "The reviewer could not confirm the result.",
+      "review_unavailable": "Check the review model connection.",
+      "review_timeout": "The independent review timed out.",
+      "judge_timeout": "The goal check timed out.",
+      "review_model_unavailable": "Check the review model connection.",
+      "invalid_review": "The review did not include a valid verdict.",
+      "REPOSITORY_TRUST_REQUIRED": "Review the shared check settings for this project.",
+      "timed_out": "The required check timed out.",
+      "cancelled": "A required check was cancelled.",
+      "configuration_changed": "The check settings changed. Check the current settings and run again.",
+      "cleanup_unconfirmed": "Corral could not confirm that the check ended.",
+      "result_unavailable": "The result could not be provided for review.",
+      "snapshot_missing": "There is no saved copy of the files to verify.",
+      "user": "Stopped at your request."
+    },
+    "late": "This review arrived after the stop request. It did not change the result.",
+    "revise": "Address findings",
+    "once": "Review once",
+    "scope": "This sends the original request and criteria, changes or result, and verified checks to the selected model. With no changes, it includes the selected parts of @ files read during the run. The call may cost money and leaves the verdict unchanged.",
+    "noResult": "The original result is unavailable for review.",
+    "startReview": "Start review",
+    "endReview": "Stop review",
+    "checkReview": "Check for review",
+    "oneTimeLost": "The response was lost. Check the outcome without starting another review.",
+    "reviewFailure": "Couldn’t start the review. Check the selected model and reopen the result.",
+    "reviewAgain": "Review again",
+    "advisorReview": "Advisor review",
+    "proposedAnswer": "Suggested answer",
+    "usingAnswer": "Answer by {model} · Only shown on this device",
+    "useAnswer": "Use this answer",
+    "showOriginal": "Show original",
+    "applyAdvice": "Apply advice in a new request",
+    "earlierReviews": "Earlier reviews ({count})",
+    "reviewingNow": "Reviewing…",
+    "stoppingReview": "Stopping…"
+  },
+  "FeedbackDraft": {
+    "busyDraft": "Finish the current request before addressing findings.",
+    "existingDraft": "Send or clear this draft before addressing findings.",
+    "findingDraft": "Check the following feedback on the linked run and address the issues that apply.\n\n{feedback}",
+    "limit": "Up to {count} automatic revisions",
+    "makeCopy": "Prepare worktree",
+    "reviewer": "Review model",
+    "reviewUnavailable": "Choose a connected model that supports read-only review.",
+    "done": "Done"
+  },
+  "RunCommands": {
+    "executionNumber": "Agent execution {number}",
+    "runControls": "Run controls",
+    "pause": "Pause run",
+    "resume": "Resume run",
+    "cancelRun": "Stop the run",
+    "cancelRunQuestion": "Stop this run?",
+    "cancelRunExplain": "Stops all executions and their owned work. The stop is confirmed only after cleanup; remote processing and charges may continue.",
+    "confirmCancelRun": "Stop the run",
+    "keepRunning": "Keep running",
+    "receipts": "Command receipts",
+    "command": "Command",
+    "commands": {
+      "cancel": "Cancel",
+      "steer": "Instruction",
+      "compact_context": "Compaction",
+      "resolve_approval": "Approval decision",
+      "answer_user": "Answer",
+      "answer_extension_ui": "Extension answer",
+      "patch": "Settings change",
+      "set_breakpoints": "Pause before steps",
+      "ask_advisor": "Consult the advisor"
+    },
+    "receiptUnconfirmed": "Receipt not confirmed. Check the run before retrying.",
+    "retrySameCommand": "Check receipt and retry safely",
+    "boundary": {
+      "immediate": "Boundary: future admissions immediately",
+      "next_request": "Boundary: next model request",
+      "next_activation": "Boundary: future activation",
+      "safe_boundary": "Boundary: after active work is settled"
+    },
+    "cancelExecution": "Cancel",
+    "cancelExecutionNamed": "Cancel: {name}",
+    "cancelNotSent": "The stop has not been sent. Confirm below to stop this run."
   }
 }

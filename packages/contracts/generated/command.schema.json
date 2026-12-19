@@ -1224,79 +1224,6 @@
           "type": "string",
           "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
         },
-        "type": {
-          "type": "string",
-          "const": "submit_advice"
-        },
-        "payload": {
-          "type": "object",
-          "properties": {
-            "observerExecutionId": {
-              "type": "string",
-              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
-            },
-            "attemptNo": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 9007199254740991
-            },
-            "targetExecutionId": {
-              "type": "string",
-              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
-            },
-            "severity": {
-              "type": "string",
-              "enum": [
-                "nit",
-                "concern",
-                "blocker"
-              ]
-            },
-            "note": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 1000
-            },
-            "criterionId": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 40
-            }
-          },
-          "required": [
-            "observerExecutionId",
-            "attemptNo",
-            "targetExecutionId",
-            "severity",
-            "note"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "schemaVersion",
-        "commandId",
-        "runId",
-        "type",
-        "payload"
-      ],
-      "additionalProperties": false
-    },
-    {
-      "type": "object",
-      "properties": {
-        "schemaVersion": {
-          "type": "string",
-          "const": "0.1"
-        },
-        "commandId": {
-          "type": "string",
-          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
-        },
-        "runId": {
-          "type": "string",
-          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
-        },
         "expectedControlRevision": {
           "type": "integer",
           "minimum": 0,
@@ -1508,11 +1435,17 @@
               "properties": {
                 "kind": {
                   "type": "string",
-                  "const": "node_future"
+                  "const": "execution_future"
                 },
-                "nodeId": {
+                "purpose": {
                   "type": "string",
-                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                  "enum": [
+                    "main",
+                    "inspect",
+                    "review",
+                    "advisor",
+                    "reply"
+                  ]
                 },
                 "reasoning": {
                   "oneOf": [
@@ -1568,7 +1501,7 @@
               },
               "required": [
                 "kind",
-                "nodeId",
+                "purpose",
                 "reasoning"
               ],
               "additionalProperties": false
@@ -1578,11 +1511,17 @@
               "properties": {
                 "kind": {
                   "type": "string",
-                  "const": "node_future"
+                  "const": "execution_future"
                 },
-                "nodeId": {
+                "purpose": {
                   "type": "string",
-                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                  "enum": [
+                    "main",
+                    "inspect",
+                    "review",
+                    "advisor",
+                    "reply"
+                  ]
                 },
                 "reasoning": {
                   "oneOf": [
@@ -1638,7 +1577,7 @@
               },
               "required": [
                 "kind",
-                "nodeId",
+                "purpose",
                 "modelProfile"
               ],
               "additionalProperties": false
@@ -1648,11 +1587,17 @@
               "properties": {
                 "kind": {
                   "type": "string",
-                  "const": "node_future"
+                  "const": "execution_future"
                 },
-                "nodeId": {
+                "purpose": {
                   "type": "string",
-                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                  "enum": [
+                    "main",
+                    "inspect",
+                    "review",
+                    "advisor",
+                    "reply"
+                  ]
                 },
                 "reasoning": {
                   "oneOf": [
@@ -1708,32 +1653,8 @@
               },
               "required": [
                 "kind",
-                "nodeId",
+                "purpose",
                 "prompt"
-              ],
-              "additionalProperties": false
-            },
-            {
-              "type": "object",
-              "properties": {
-                "kind": {
-                  "type": "string",
-                  "const": "loop_limit"
-                },
-                "nodeId": {
-                  "type": "string",
-                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
-                },
-                "maxIterations": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 9007199254740991
-                }
-              },
-              "required": [
-                "kind",
-                "nodeId",
-                "maxIterations"
               ],
               "additionalProperties": false
             },
@@ -1863,10 +1784,6 @@
               "type": "string",
               "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
             },
-            "routeId": {
-              "type": "string",
-              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
-            },
             "scope": {
               "type": "string",
               "enum": [
@@ -1888,57 +1805,6 @@
         "commandId",
         "runId",
         "expectedControlRevision",
-        "type",
-        "payload"
-      ],
-      "additionalProperties": false
-    },
-    {
-      "type": "object",
-      "properties": {
-        "schemaVersion": {
-          "type": "string",
-          "const": "0.1"
-        },
-        "commandId": {
-          "type": "string",
-          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
-        },
-        "runId": {
-          "type": "string",
-          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
-        },
-        "expectedControlRevision": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 1000000
-        },
-        "type": {
-          "type": "string",
-          "const": "set_breakpoints"
-        },
-        "payload": {
-          "type": "object",
-          "properties": {
-            "nodeIds": {
-              "maxItems": 200,
-              "type": "array",
-              "items": {
-                "type": "string",
-                "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
-              }
-            }
-          },
-          "required": [
-            "nodeIds"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "schemaVersion",
-        "commandId",
-        "runId",
         "type",
         "payload"
       ],

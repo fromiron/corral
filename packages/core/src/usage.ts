@@ -52,7 +52,6 @@ interface UsageSource {
 }
 
 export interface UsageTotals {
-  /** Model requests: the run's model calls and its team chooser calls. */
   requests: number;
   /** Output tokens the providers reported; unreported counts are not guessed. */
   outputTokens: number;

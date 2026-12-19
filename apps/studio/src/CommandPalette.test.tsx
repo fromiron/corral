@@ -34,7 +34,7 @@ const services = vi.hoisted(() => {
       listSessions: async () => [],
       save: vi.fn(async () => ({ ok: false, message: 'Must not save on entry' })),
     },
-    transport: { listRuns: async () => [], getRunDefinition: async () => null },
+    transport: { listRuns: async () => [], getRunSnapshot: async () => null },
     automation: {
       prImages: vi.fn(async (_projectId: string) => ({
         config: { mode: 'off' },
@@ -70,8 +70,7 @@ const session = (sessionId: string, projectId: string, title: string, objective 
   ({
     sessionId,
     projectId,
-    corralId: null,
-    auto: null,
+    choice: null,
     title,
     objective,
     pinned: false,
@@ -278,71 +277,11 @@ it('goes to Needs you and Library, and starts a meeting here', async () => {
   }
 });
 
-it('opens the replay screen from outside any project', async () => {
+it('has no offline file commands outside a project', async () => {
   const container = await mount({ projectId: undefined, initialQuery: 'replay' });
-  const row = [...container.querySelectorAll<HTMLElement>('[role="option"]')].find(
-    (option) => option.textContent?.trim() === 'Open a replay file',
-  );
-  if (!row) throw new Error('Missing Open a replay file');
-  await act(async () => {
-    row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-  });
-  expect(fixture.navigate).toHaveBeenCalledWith({ to: '/replay' });
+  expect(container.textContent).not.toContain('Open a replay file');
 });
 
-it.each([
-  ['New empty Crew', {}],
-  ['New Crew from template: Bug fix', { template: 'bug-fix' }],
-  ['Draft a Crew from a goal', { assistant: 1 }],
-] as const)('opens the unsaved editor for “%s” without writing a team', async (label, search) => {
-  const container = await mount({ initialQuery: label });
-  const option = [...container.querySelectorAll<HTMLElement>('[role="option"]')].find(
-    (row) => row.textContent === label,
-  );
-  expect(option).toBeTruthy();
-  await act(async () => {
-    option?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-  });
-  expect(services.server.repository.save).not.toHaveBeenCalled();
-  expect(fixture.navigate).toHaveBeenCalledWith({
-    to: '/corrals/new/edit',
-    search: { project: 'alpha', ...search },
-  });
-});
-
-it('omits unsaved team actions for an archived project', async () => {
-  const container = await mount({
-    projects: [{ ...project('alpha', 'Alpha'), archivedAt: createdAt }],
-  });
-  const labels = options(container);
-  expect(labels).not.toContain(messages.CommandPalette.newBlank);
-  expect(labels).not.toContain(messages.CommandPalette.draftTeam);
-  expect(labels.some((label) => label?.startsWith('New Crew from template:'))).toBe(false);
-});
-
-it('opens the filtered Library project’s draft from the global palette', async () => {
-  fixture.location = {
-    pathname: '/library/templates',
-    search: { project: 'beta' },
-    href: '/library/templates?project=beta',
-  };
-  const container = await mount({
-    initialQuery: messages.CommandPalette.draftTeam,
-    projectId: undefined,
-  });
-  const row = [...container.querySelectorAll<HTMLElement>('[role="option"]')].find(
-    (option) => option.textContent === messages.CommandPalette.draftTeam,
-  );
-  expect(row).toBeTruthy();
-  await act(async () => row?.click());
-  expect(fixture.navigate).toHaveBeenCalledWith({
-    to: '/corrals/new/edit',
-    search: { project: 'beta', assistant: 1 },
-  });
-});
-
-// glossary.md: the whole-run stop is named Stop the run / 실행 중지; the word it had before still
-// finds it, in either language.
 it.each([
   ['en', messages],
   ['ko', ko],
@@ -361,25 +300,20 @@ it.each([
     setCommands(
       'composer',
       composerCommands({
-        t: say('Sessions'),
         tc: say('Composer'),
-        tr: say('Reins'),
+        tr: say('RunCommands'),
         tStatus: say('RunStatus'),
-        available: { queue: true, join: false, interrupt: false },
         ownActive: null,
-        corrals: [],
-        chooseIntent: () => {},
         focus: () => {},
         run: () => {},
         compact: () => {},
         autocompaction: () => {},
         requestStop: () => {},
-        openTeam: () => {},
         openModels: () => {},
       }),
     );
     try {
-      const stop = catalogue.Reins.cancelRun;
+      const stop = catalogue.RunCommands.cancelRun;
       for (const query of ['stop', '중지', '취소']) {
         const container = await mount({}, { locale, catalogue });
         const input = container.querySelector<HTMLInputElement>('input[role="combobox"]');

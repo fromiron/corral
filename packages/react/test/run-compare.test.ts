@@ -1,6 +1,6 @@
 import type { RunEvent, RunResultBundle } from '@corral/contracts';
 import { applyEvent, emptyProjection } from '@corral/core';
-import { linearCorral } from '@corral/testkit';
+import { runSnapshot } from '@corral/testkit';
 import { createTranslator } from 'use-intl';
 import { describe, expect, it } from 'vitest';
 import ko from '../src/messages/ko.json' with { type: 'json' };
@@ -10,10 +10,9 @@ import {
   attemptRepeats,
   attemptUsage,
   compareRuns,
-  definitionDifferences,
-  forkShape,
   foundAttempts,
   runCheckLines,
+  snapshotDifferences,
   tokensLabel,
 } from '../src/run/compare.ts';
 import { projectionWith } from '../src/stories/fixtures.tsx';
@@ -45,27 +44,11 @@ describe('compareRuns', () => {
       modelProfiles: {
         'model-a': { profile: 'model-a', provider: 'openai', modelId: 'gpt-a', auth: 'api_key' },
       },
-      iterations: {
-        i1: {
-          iterationId: 'i1',
-          loopNodeId: 'l',
-          no: 1,
-          criteriaVersionId: 'c',
-          parentIterationId: null,
-          outcome: 'revise',
-        },
-        i2: {
-          iterationId: 'i2',
-          loopNodeId: 'l',
-          no: 2,
-          criteriaVersionId: 'c',
-          parentIterationId: null,
-          outcome: 'pass',
-        },
-      },
+      round: 3,
     });
     const b = run({
       runId: 'run_b',
+      round: 1,
       endedAt: '2026-10-16T00:01:15.000Z',
       modelCalls: calls([100, 100, 100, 100, 200, 200]),
       modelProfiles: {
@@ -76,7 +59,7 @@ describe('compareRuns', () => {
     expect(rows.elapsed).toMatchObject({ a: 30_000, b: 75_000, differs: true });
     expect(rows.modelCalls).toMatchObject({ a: 6, b: 6, differs: false });
     expect(rows.outputTokens).toMatchObject({ a: 1_200, b: 800, differs: true });
-    expect(rows.reviewRounds).toMatchObject({ a: 2, b: 0, differs: true });
+    expect(rows.revisions).toMatchObject({ a: 2, b: 0, differs: true });
     expect(rows.models).toMatchObject({
       a: 'model-a: openai/gpt-a',
       b: 'model-a: openai/gpt-b',
@@ -199,67 +182,31 @@ it('gives a run only the verdicts recorded on the contents it ended with', () =>
   ]);
 });
 
-it('names what differs between two pinned definitions role by role, and says when more differs', () => {
-  const before = linearCorral(['planner', 'writer']);
-  const after = structuredClone(before);
-  after.sourceTeam = { corralId: 'team', name: 'Team', revision: 2 };
-  expect(definitionDifferences(before, after)).toEqual({ roles: [], other: false });
-  after.id = 'conversation_other';
+it('compares checks and model settings independent of per-run IDs', () => {
+  const before = runSnapshot();
+  const after: import('@corral/core').RunSnapshot = structuredClone(before);
+  after.requestId = 'other_request';
   after.input.brief = 'Review a different request.';
-  expect(definitionDifferences(before, after)).toEqual({ roles: [], other: false });
-  const writer = after.roles[1];
-  if (!writer) throw new Error('fixture');
-  writer.prompt = 'Write it under docs/.';
-  writer.modelProfile = 'model-b';
-  writer.reasoning = { mode: 'provider_default' };
-  expect(definitionDifferences(before, after)).toEqual({
-    roles: [
-      {
-        roleId: 'writer_role',
-        role: 'writer',
-        instructions: { before: 'Act as writer.', after: 'Write it under docs/.' },
-        model: { before: 'model-a', after: 'model-b' },
-        reasoning: { before: null, after: { mode: 'provider_default' } },
-      },
-    ],
-    other: false,
-  });
-  writer.allowedWorkTools = ['write_artifact', 'write_file'];
-  after.roles.push({ ...writer, id: 'extra_role', name: 'Extra' });
-  expect(definitionDifferences(before, after).other).toBe(true);
-});
-
-it('reads where a fork began from its own record, not from the order the original ran in', () => {
-  const definition = linearCorral(['a', 'b', 'c']);
-  const executions = (pairs: [string, string][]) =>
-    Object.fromEntries(
-      pairs.map(([executionId, nodeId]) => [executionId, { executionId, nodeId }]),
-    ) as never;
-  const fork = projectionWith({
-    forkedFrom: {
-      runId: 'run_original',
-      nodeId: 'b',
-      carried: [{ nodeId: 'a', artifactVersionIds: ['artv_a'] }],
-      files: { checkpointId: 'step_ctx_1', tree: 'a'.repeat(40) },
-    },
-    executionOrder: ['e1', 'e1b', 'e2'],
-    executions: executions([
-      ['e1', 'b'],
-      ['e1b', 'b'],
-      ['e2', 'c'],
-    ]),
-  });
-  expect(forkShape(fork, definition)).toEqual({
-    at: 'b',
-    carried: ['a'],
-    after: ['c'],
-    filesFromThen: true,
-  });
-  const plain = projectionWith({
-    forkedFrom: { runId: 'run_original', nodeId: 'a', carried: [] },
-  });
-  expect(forkShape(plain, definition)).toMatchObject({ carried: [], filesFromThen: false });
-  expect(forkShape(projectionWith({}), definition)).toBeNull();
+  after.criteriaVersionId = 'new_criteria';
+  after.startedAt = '2026-10-16T00:00:30.000Z';
+  expect(snapshotDifferences(before, after)).toEqual([]);
+  after.checks = {
+    projectId: 'project',
+    revision: 2,
+    hash: 'a'.repeat(64),
+    checkIds: ['lint'],
+    mcpServerIds: [],
+    lspServerIds: [],
+  };
+  after.main.modelProfile = 'model-b';
+  after.main.reasoning = { mode: 'provider_default' };
+  expect(snapshotDifferences(before, after)).toEqual([
+    { field: 'checks', before: [], after: ['lint'] },
+    { field: 'model', before: 'model-a', after: 'model-b' },
+    { field: 'reasoning', before: null, after: { mode: 'provider_default' } },
+  ]);
+  after.main.allowedWorkTools = ['write_file'];
+  expect(snapshotDifferences(before, after).at(-1)?.field).toBe('other');
 });
 
 describe('the attempts table', () => {

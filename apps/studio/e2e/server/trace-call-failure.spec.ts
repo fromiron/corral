@@ -1,4 +1,4 @@
-import { Gate, linearCorral } from '@corral/testkit';
+import { Gate } from '@corral/testkit';
 import { expect, test } from './harness.ts';
 
 const laterExecutionReason = 'A subsequent step could not start.';
@@ -40,20 +40,16 @@ test('a failed model call does not borrow its execution error or disclose the fa
       expect(response.ok()).toBe(true);
       return response.json();
     };
-    const definition = linearCorral(['reviewer']);
-    definition.name = 'Release verification';
-    const { record } = await post('/corrals', { definition, projectId: 'default' });
     const { session } = await post('/sessions', {
       projectId: 'default',
-      corralId: record.corralId,
       title: 'Verify the release',
     });
     const { runId } = await post('/runs', {
       schemaVersion: '0.1',
       commandId: 'inspect-failed-call',
       sessionId: session.sessionId,
-      corralId: record.corralId,
-      definitionRevision: record.definitionRevision,
+      brief: 'Verify the release.',
+      choice: { modelProfile: 'model-a' },
       mode: 'mock',
     });
     await expect.poll(() => gate.waiting).toBe(1);

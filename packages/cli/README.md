@@ -1,6 +1,6 @@
 # Corral CLI
 
-The `corral` command starts Studio, runs a request or a Crew, and reads saved runs and checks. The [desktop app](../../apps/desktop/README.md) includes the CLI. Choose **Settings → About → Add to PATH**, open a new terminal and run `corral --help`. If another program owns that name, Corral reports the conflict. The npm package named `corral` is an unrelated project.
+The `corral` command starts Studio, runs requests, and reads saved runs and checks. The [desktop app](../../apps/desktop/README.md) includes the CLI. Choose **Settings → About → Add to PATH**, open a new terminal and run `corral --help`. If another program owns that name, Corral reports the conflict. The npm package named `corral` is an unrelated project.
 
 ## Try it from source
 
@@ -8,24 +8,25 @@ Follow [Build from source](../../README.md#build-from-source) to install the dep
 
 ```sh
 pnpm corral --help
-pnpm corral validate examples/research-team.corral.json
-pnpm corral exec examples/eval/single-agent.corral.json --demo --json
+pnpm corral exec --text "Explain the project" --demo --json
+pnpm corral exec --text "/plan Find the cause of this failure" --demo
 ```
 
-`validate` checks the definition without running it. The last command runs one simulated request. For model-backed commands, `--demo` selects simulated agents. Without it, a run can call [connected models](../../docs/guides/models.md) and incur charges.
+For model-backed commands, `--demo` selects simulated agents. Without it, a run can call [connected models](../../docs/guides/models.md) and incur charges.
 
 ## Choose a workspace and request
 
-Commands that use a workspace default to the current directory. Pass `--workspace <dir>` to select another one. Run history lives in that workspace’s `.corral/` folder.
+Commands that use a workspace default to the current directory. Pass `--workspace <dir>` to select another one. Run history lives in that workspace’s `.corral-state/` folder. Shared project settings use `.corral/`.
 
-Use `--text <brief>` for inline text or `--input <file>` to read a request from a file. A saved Crew can use its own brief. `exec auto` requires a request and accepts `--model-profile <id>` and `--effort <level>`.
+Use `--text <brief>` for inline text or `--input <file>` to read a request from a file. Both `exec` and `run` start with a single assistant. For a plan, start the request with `/plan`. Override the model or reasoning level with `--model-profile <id>` and `--effort <level>`. Pass `--session <id>` to target a specific conversation.
+
+Set a conversation goal with `corral exec --text "/goal <criteria>"`. Use `--session <id> --text "/goal"` to read it, or `--session <id> --text "/goal clear"` to clear it.
 
 | Command | What it does |
 | --- | --- |
 | `dev [--demo]` | Starts Studio and its local server. Open the printed link and keep it private. The default port is 4317. |
-| `validate <file>` | Checks a definition and lists diagnostic codes if it is invalid. |
-| `run <file> [--watch] [--demo]` | Runs a Crew on a local server. In an interactive terminal with `--watch`, enter `approve <id>` or `reject <id>` for a pending approval. |
-| `exec <file\|auto> [--answers <file>] [--json] [--demo]` | Runs once using Studio in the same workspace when available. See [Waiting for input](#waiting-for-input). |
+| `run --text <brief> [--watch] [--demo]` | Runs a request on a local server. In an interactive terminal with `--watch`, enter `approve <id>` or `reject <id>` for a pending approval. |
+| `exec --text <brief> [--answers <file>] [--json] [--demo]` | Runs once using Studio in the same workspace when available. See [Waiting for input](#waiting-for-input). |
 | `inspect <run-id>` or `inspect --archive <file>` | Prints a saved run or reads an exported JSON archive. |
 | `export <run-id> [--redact \| --private] [--out <file>]` | Writes a redacted archive by default. `--private` can include transcript content. `--out` requires a new file. |
 | `proof <run-id> --db <path> [--json]` | Reads the recorded public Brief from a Corral database. |

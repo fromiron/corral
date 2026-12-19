@@ -89,16 +89,8 @@ describe('Korean messages (UX-A5)', () => {
     );
   });
 
-  it('names the agent picker and replacement errors in both languages', () => {
-    const keys = [
-      'TeamEditor.agentPicker.add',
-      'TeamEditor.agentPicker.replaceTitle',
-      'TeamEditor.agentPicker.builtin',
-      'TeamEditor.agentPicker.search',
-      'TeamEditor.rejected.movePlanOwner',
-      'TeamEditor.rejected.replacementCompileError',
-      'TeamEditor.rejected.roleNeedsAgent',
-    ];
+  it('names the on-demand tools in both languages', () => {
+    const keys = ['Turn.tool.ask_advisor', 'Turn.tool.update_plan', 'Turn.tool.spawn_subagents'];
     expect(keys.filter((key) => !enLeaves.has(key))).toEqual([]);
     expect(keys.filter((key) => !koLeaves.has(key))).toEqual([]);
   });
@@ -163,9 +155,8 @@ describe('Korean messages (UX-A5)', () => {
     // Text that should be translated: anything with a lowercase English word of 4+ letters
     // outside placeholders, except product terms and technical tokens.
     // models.dev names the catalog source; translating its domain would hide attribution.
-    // `auto` is the team selector's name for Corral's automatic team.
     const allowed =
-      /\b(auto|Corral|Corrals|Run|Loop|Coordinator|Research|Writer|Reviewer|Helper|Source|Responder|JSON|corral|json|config|revision|control|http|https|Ctrl|Shift|Enter|codex|chmod|auth|models\.dev)\b/g;
+      /\b(auto|Corral|Run|Coordinator|JSON|corral|json|config|revision|control|http|https|Ctrl|Shift|Enter|codex|chmod|auth|models\.dev)\b/g;
     // A tag (`<isolate>…</isolate>`) is markup, not text.
     const untranslated = [...koLeaves].filter(([, message]) =>
       /\b[a-z]{4,}\b/.test(
@@ -179,27 +170,15 @@ describe('Korean messages (UX-A5)', () => {
 
   // The product speaks in the 합니다/하세요 register; a 해요체 ending (해요, 돼요, 예요, 이에요,
   // 어요, 아요, 네요, 죠) is a slip. Nouns that end in 요 (필요, 중요, 주요, 개요) are not endings.
-  const assistantQuestions = {
-    'TeamAssistant.createPrompt': '이 팀이 어떤 일을 하면 좋을까요?',
-    'TeamAssistant.editPrompt': '이 팀에서 무엇을 바꿀까요?',
-  };
-  it.each(Object.entries(assistantQuestions))(
-    'preserves the specified invitation in %s',
-    (key, text) => {
-      expect(koLeaves.get(key)).toBe(text);
-    },
-  );
   it('ends sentences in the 합니다/하세요 register, never 해요체', () => {
     const word = /([가-힣]+[요죠])(?![가-힣])/g;
     const nouns = /(필요|중요|주요|개요|수요|소요|강요)$/;
-    const slips = [...koLeaves]
-      .filter(([key]) => !Object.hasOwn(assistantQuestions, key))
-      .flatMap(([key, message]) =>
-        [...parseIcu(message).text.matchAll(word)]
-          .map((match) => match[1] as string)
-          .filter((ending) => !ending.endsWith('세요') && !nouns.test(ending))
-          .map((ending) => `${key}: ${ending}`),
-      );
+    const slips = [...koLeaves].flatMap(([key, message]) =>
+      [...parseIcu(message).text.matchAll(word)]
+        .map((match) => match[1] as string)
+        .filter((ending) => !ending.endsWith('세요') && !nouns.test(ending))
+        .map((ending) => `${key}: ${ending}`),
+    );
     expect(slips).toEqual([]);
   });
 });

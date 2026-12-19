@@ -8,6 +8,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { link, open, rename, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDatabase } from '@corral/storage-sqlite';
@@ -47,33 +48,37 @@ function filePaths(result: Record<string, unknown>): string[] {
 function database() {
   const db = openDatabase(':memory:');
   db.prepare(
-    "INSERT INTO work_sessions (id, project_id, corral_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_1', 'default', NULL, 't', '', 0, 1, 'x', 'x', NULL, '[]')",
+    "INSERT INTO work_sessions (id, project_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_1', 'default', 't', '', 0, 1, 'x', 'x', NULL, '[]')",
   ).run();
   db.prepare(
-    "INSERT INTO work_sessions (id, project_id, corral_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_copy', 'default', NULL, 't', '', 0, 1, 'x', 'x', NULL, '[]')",
+    "INSERT INTO work_sessions (id, project_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_copy', 'default', 't', '', 0, 1, 'x', 'x', NULL, '[]')",
   ).run();
   db.prepare(
-    `INSERT INTO runs (id, corral_id, definition_hash, snapshot_json, status, last_seq,
+    `INSERT INTO runs (id, request_id, spec_hash, snapshot_json, status, last_seq,
        projection_json, started_at, project_id, session_id)
-     VALUES ('run_1', 'c', 'h', '{"permissionMode":"ask"}', 'running', 0, '{}', 'x', 'default', 'session_1')`,
+     VALUES ('run_1', 'request_run_1', 'h', '{"permissionMode":"ask"}', 'running', 0, '{}', 'x', 'default', 'session_1')`,
   ).run();
   db.prepare(
-    "INSERT INTO work_sessions (id, project_id, corral_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_2', 'default', NULL, 't', '', 0, 1, 'x', 'x', NULL, '[]')",
+    "INSERT INTO work_sessions (id, project_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_2', 'default', 't', '', 0, 1, 'x', 'x', NULL, '[]')",
   ).run();
   db.prepare(
-    `INSERT INTO runs (id, corral_id, definition_hash, snapshot_json, status, last_seq,
+    `INSERT INTO runs (id, request_id, spec_hash, snapshot_json, status, last_seq,
        projection_json, started_at, project_id, session_id)
-     VALUES ('run_2', 'c', 'h', '{"permissionMode":"auto"}', 'running', 0, '{}', 'x', 'default', 'session_2')`,
+     VALUES ('run_2', 'request_run_2', 'h', '{"permissionMode":"auto"}', 'running', 0, '{}', 'x', 'default', 'session_2')`,
   ).run();
   db.prepare(
-    `INSERT INTO runs (id, corral_id, definition_hash, snapshot_json, status, last_seq,
+    `INSERT INTO runs (id, request_id, spec_hash, snapshot_json, status, last_seq,
        projection_json, started_at, project_id, session_id)
-     VALUES ('run_copy', 'c', 'h', '{}', 'running', 0, '{}', 'x', 'default', 'session_copy')`,
+     VALUES ('run_copy', 'request_run_copy', 'h', '{}', 'running', 0, '{}', 'x', 'default', 'session_copy')`,
   ).run();
   return db;
 }
 
-async function directFolder(shares = false, git = false) {
+async function directFolder(
+  shares = false,
+  git = false,
+  io?: ConstructorParameters<typeof WorkspaceService>[0]['io'],
+) {
   const root = temp();
   const outside = temp();
   writeFileSync(join(outside, 'secret.txt'), 'secret-bytes');
@@ -103,6 +108,7 @@ async function directFolder(shares = false, git = false) {
     worktreeRoot: join(temp(), 'worktrees'),
     forbidden: [],
     allowSharedDevelopment: shares,
+    io,
   });
   await service.bind('default', root);
   const call = (name: 'list_files' | 'read_file' | 'write_file', args: Record<string, unknown>) =>
@@ -121,6 +127,31 @@ function command(runId: string, effectId: string, line: string) {
     effectId,
     request: { command: line },
   };
+}
+
+async function prepareRestore(s: Awaited<ReturnType<typeof directFolder>>, line: string) {
+  const sessionId = 'session_2';
+  const runId = 'run_2';
+  s.service.acquireRun(runId, sessionId, true);
+  const input = command(runId, 'edit', line);
+  const plan = await s.service.planCommand(input, live());
+  expect((await s.service.runCommand(input, plan, plan.fingerprint, live())).exitCode).toBe(0);
+  s.service.releaseRun(runId, true);
+  const point = s.service.checkpoints(sessionId).find((p) => p.kind === 'before_run');
+  if (!point?.manifestHash) throw new Error('missing request restore point');
+  const { checkpointId, manifestHash } = point;
+  const { expectedTree } = await s.service.planCheckpointRestore(
+    sessionId,
+    checkpointId,
+    manifestHash,
+  );
+  return () =>
+    s.service.restoreCheckpoint(sessionId, {
+      operationId: 'restore',
+      checkpointId,
+      manifestHash,
+      expectedTree,
+    });
 }
 
 function cancellable() {
@@ -156,6 +187,96 @@ async function until(check: () => boolean) {
 }
 
 describe('direct folder file access', () => {
+  it.each(['delete', 'replace'])(
+    'preserves a save during a restore that would %s the file',
+    async (change) => {
+      let target = '';
+      const s = await directFolder(false, false, {
+        rename: async (from, to) => {
+          if (from === target) writeFileSync(target, 'editor save');
+          return rename(from, to);
+        },
+      });
+      try {
+        const file = change === 'delete' ? 'new.txt' : 'a.txt';
+        target = join(s.root, file);
+        const restore = await prepareRestore(s, 'echo proposed > ' + file);
+        expect(await restore()).toMatchObject({ state: 'partial' });
+        expect(readFileSync(target, 'utf8')).toBe('editor save');
+      } finally {
+        await s.service.dispose();
+        s.db.close();
+      }
+    },
+  );
+
+  it.each(['a.txt', 'other.txt'])(
+    'preserves a late save through an open file while retiring %s',
+    async (file) => {
+      let editor: Awaited<ReturnType<typeof open>> | undefined;
+      const s = await directFolder(false, false, {
+        unlink: async (path) => {
+          if (String(path).endsWith('/before/' + file))
+            await editor?.write('editor save', 0, 'utf8');
+          return unlink(path);
+        },
+      });
+      try {
+        const restore = await prepareRestore(s, 'echo a > a.txt && echo b > other.txt');
+        const target = join(s.root, 'a.txt');
+        editor = await open(target, 'r+');
+        expect(await restore()).toMatchObject({ state: 'partial' });
+        expect(readFileSync(target, 'utf8')).toBe('editor save');
+      } finally {
+        await editor?.close();
+        await s.service.dispose();
+        s.db.close();
+      }
+    },
+  );
+
+  it('preserves a new file created while restoring a deletion', async () => {
+    let target = '';
+    const s = await directFolder(false, false, {
+      link: async (from, to) => {
+        if (to === target) writeFileSync(target, 'saved during install', { flag: 'wx' });
+        return link(from, to);
+      },
+    });
+    try {
+      target = join(s.root, 'a.txt');
+      const restore = await prepareRestore(s, 'rm a.txt');
+      expect(await restore()).toMatchObject({ state: 'partial' });
+      expect(readFileSync(target, 'utf8')).toBe('saved during install');
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
+  it('keeps an installed file and restores a displaced file when its link fails, including on replay', async () => {
+    let failAt = '';
+    const s = await directFolder(false, false, {
+      link: async (from, to) => {
+        if (to === failAt && String(from).includes('/after/'))
+          throw Object.assign(Error('installation failed'), { code: 'EIO' });
+        return link(from, to);
+      },
+    });
+    try {
+      const restore = await prepareRestore(s, 'echo a > a.txt && echo b > other.txt');
+      failAt = join(s.root, 'other.txt');
+      const receipt = await restore();
+      expect(receipt).toMatchObject({ state: 'partial', beforeCheckpointId: expect.any(String) });
+      expect(readFileSync(join(s.root, 'a.txt'), 'utf8')).toBe('needle\n');
+      expect(readFileSync(failAt, 'utf8')).toBe('b\n');
+      expect(await restore()).toEqual(receipt);
+      expect(readFileSync(failAt, 'utf8')).toBe('b\n');
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
   it('a newly linked folder is read and worked in with no trust step', async () => {
     const root = temp();
     writeFileSync(join(root, 'a.txt'), 'needle\n');
@@ -857,8 +978,7 @@ describe('direct folder file access', () => {
       });
       expect(existsSync(join(copy, 'from-direct-run'))).toBe(false);
       expect(existsSync(join(root, 'from-direct-run'))).toBe(false);
-      // Nor does a step of that run record the copy's files as the ones it started with.
-      expect(await service.captureStepStart('run_1', 'step_direct')).toBeNull();
+      expect(service.runStartFiles('run_1')).toBeNull();
     } finally {
       await service.dispose();
       db.close();

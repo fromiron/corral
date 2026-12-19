@@ -1,5 +1,5 @@
 import { emptyProjection, type RunProjection } from '@corral/core';
-import { linearCorral } from '@corral/testkit';
+import { runSnapshot } from '@corral/testkit';
 import { render, screen, within } from '@testing-library/react';
 import { IntlProvider } from 'use-intl';
 import { describe, expect, it, vi } from 'vitest';
@@ -13,13 +13,14 @@ const execution = (
   extra: Partial<RunProjection['executions'][string]> = {},
 ): RunProjection['executions'][string] => ({
   executionId,
-  nodeId,
+  name: nodeId,
+  purpose: extra.parentExecutionId ? 'inspect' : 'main',
   taskId: `task_${executionId}`,
   attemptNo: 1,
   parentExecutionId: null,
   previousExecutionId: null,
   depth: 0,
-  iterationId: null,
+
   modelProfile: 'model-a',
   configRevision: 0,
   criteriaVersionId: null,
@@ -35,8 +36,13 @@ const execution = (
 function projection(): RunProjection {
   const base = emptyProjection('run_view');
   const executions = {
-    exec_w1: execution('exec_w1', 'writer', { iterationId: 'iter_1' }),
-    exec_w2: execution('exec_w2', 'writer', { iterationId: 'iter_2', status: 'active' }),
+    exec_w1: execution('exec_w1', 'writer', { status: 'failed' }),
+    exec_w2: execution('exec_w2', 'writer', {
+      attemptNo: 2,
+      taskId: 'task_exec_w1',
+      previousExecutionId: 'exec_w1',
+      status: 'active',
+    }),
     exec_r: execution('exec_r', 'research', {
       status: 'waiting_children',
       waitingOn: {
@@ -66,26 +72,7 @@ function projection(): RunProjection {
         label: 'Find sources',
       },
     },
-    nodeExecutions: { writer: ['exec_w1', 'exec_w2'], research: ['exec_r', 'exec_h1', 'exec_h2'] },
-    iterations: {
-      iter_1: {
-        iterationId: 'iter_1',
-        loopNodeId: 'loop',
-        no: 1,
-        criteriaVersionId: 'c',
-        parentIterationId: null,
-        outcome: 'revise',
-      },
-      iter_2: {
-        iterationId: 'iter_2',
-        loopNodeId: 'loop',
-        no: 2,
-        criteriaVersionId: 'c',
-        parentIterationId: null,
-        outcome: null,
-      },
-    },
-    loopIterations: { loop: ['iter_1', 'iter_2'] },
+    round: 2,
   };
 }
 
@@ -101,34 +88,26 @@ function helpers(
   return { ...base, executions };
 }
 
-function definition() {
-  const team = linearCorral(['research', 'writer']);
-  team.nodes = team.nodes.map((node) =>
-    node.type === 'agent' && node.id === 'writer' ? { ...node, parentId: 'loop' } : node,
-  );
-  team.nodes.push({ id: 'loop', type: 'loop', label: 'Revision', maxIterations: 5 });
-  return team;
-}
-
 function renderView(shown: RunProjection = projection()) {
   const session = sessionStore({
     runId: 'run_view',
-    definition: definition(),
+    snapshot: runSnapshot(),
     projection: shown,
   });
   return render(
     <IntlProvider locale="en" messages={messages} timeZone="UTC">
-      <RunView session={session} onSteer={vi.fn()} />
+      <RunView session={session} onInspect={vi.fn()} />
     </IntlProvider>,
   );
 }
 
 describe('RunView execution tree', () => {
-  it('shows one Loop group with only its latest round’s execution', () => {
+  it('identifies the request round and each attempt without hiding previous executions', () => {
     renderView();
-    expect(screen.getByTestId('loop-group-loop')).toHaveTextContent('2 observed rounds');
     expect(screen.getByTestId('execution-exec_w2')).toHaveTextContent('Round 2');
-    expect(screen.queryByTestId('execution-exec_w1')).toBeNull();
+    expect(screen.getByTestId('execution-exec_w2')).toHaveTextContent('Attempt 2');
+    expect(screen.getByTestId('execution-exec_w1')).toHaveTextContent('Round 2');
+    expect(screen.getByTestId('execution-exec_w1')).not.toHaveTextContent('Attempt 2');
   });
 
   it('names what a waiting execution waits for, linking the real children', () => {
@@ -222,19 +201,19 @@ describe('RunView execution tree', () => {
     };
     const session = sessionStore({
       runId: 'run_view',
-      definition: definition(),
+      snapshot: runSnapshot(),
       projection: p,
       streams: { call_live: { text: 'Partial answer', next: 1, broken: false } },
     });
     render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <RunView session={session} onSteer={vi.fn()} />
+        <RunView session={session} onInspect={vi.fn()} />
       </IntlProvider>,
     );
     expect(
       within(screen.getByTestId('execution-exec_w2')).getByTestId('live-text'),
     ).toHaveTextContent('Partial answer');
-    expect(screen.queryByTestId('execution-exec_w1')).toBeNull();
+    expect(within(screen.getByTestId('execution-exec_w1')).queryByTestId('live-text')).toBeNull();
   });
 
   it('exposes the run status for people and tests', () => {
@@ -259,16 +238,16 @@ describe('RunView execution tree', () => {
   });
 
   it('a run a rejection is stopping says the person rejected, not that they asked to cancel', () => {
-    const team = definition();
+    const snapshot = runSnapshot();
     const reasonOf = (statusReason: string) => {
       const session = sessionStore({
         runId: 'run_view',
-        definition: team,
+        snapshot,
         projection: { ...projection(), status: 'cancelling', statusReason },
       });
       const view = render(
         <IntlProvider locale="en" messages={messages} timeZone="UTC">
-          <RunView session={session} onSteer={vi.fn()} />
+          <RunView session={session} onInspect={vi.fn()} />
         </IntlProvider>,
       );
       const text = view.container.textContent ?? '';
@@ -276,12 +255,7 @@ describe('RunView execution tree', () => {
       return text;
     };
     const rejected = reasonOf('rejected: writer');
-    expect(rejected).toContain(
-      messages.RunReasons.rejected.replace(
-        '{node}',
-        team.nodes.find((node) => node.id === 'writer')?.label ?? 'writer',
-      ),
-    );
+    expect(rejected).toContain(messages.RunReasons.rejected.replace('{node}', 'writer'));
     expect(rejected).not.toContain(messages.RunReasons.cancel_requested);
     // The person's own cancel still says so.
     expect(reasonOf('cancel_requested')).toContain(messages.RunReasons.cancel_requested);

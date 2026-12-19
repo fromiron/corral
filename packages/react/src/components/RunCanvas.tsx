@@ -1,4 +1,4 @@
-import { type CorralDefinition, TERMINAL_RUN_STATUSES } from '@corral/contracts';
+import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import { pendingInteractions, type RunProjection } from '@corral/core';
 import { motion, useReducedMotion } from 'motion/react';
 import {
@@ -173,13 +173,13 @@ function awaitingOf(
   projection: RunProjection | null,
   events: RunDisplaySnapshot['events'],
 ): Record<string, Awaited> {
-  const waiting = graph.nodes.filter((node) => node.summary.counts.waiting_approval);
+  const waiting = graph.nodes.filter((node) => node.summary.status === 'waiting_approval');
   if (!projection || !waiting.length) return {};
   const kinds = new Map<string, Set<Awaited>>();
   for (const item of pendingInteractions(events, projection)) {
     const executionId =
       item.kind === 'approval' ? item.approval.tool?.executionId : item.event.payload.executionId;
-    const nodeId = executionId ? projection.executions[executionId]?.nodeId : undefined;
+    const nodeId = executionId ? projection.executions[executionId]?.taskId : undefined;
     if (!nodeId) continue;
     const kind: Awaited =
       item.kind === 'approval' ? 'approval' : item.kind === 'question' ? 'answer' : 'you';
@@ -206,7 +206,6 @@ interface Edge {
 /** An observed relationship graph. Authoring nodes, ports and saved layout never enter this view. */
 export function RunCanvas({
   session,
-  definition,
   display = 'map',
   onDisplayChange,
   selectedNodeId,
@@ -215,7 +214,6 @@ export function RunCanvas({
   onFitWidthZoom,
 }: {
   session: RunSessionStore;
-  definition: CorralDefinition;
   /**
    * The relationship map, or the same agents as a list. The map stays mounted while the list
    * is shown, so its position and zoom survive the switch.
@@ -236,7 +234,6 @@ export function RunCanvas({
 }) {
   const t = useTranslations('RunCanvas');
   const statusText = useTranslations('Canvas.nodeStatus');
-  const presenceText = useTranslations('Presence');
   const reduce = useReducedMotion() ?? false;
   const shape = useShape();
   const hasPreview = renderNodePreview !== undefined;
@@ -256,7 +253,7 @@ export function RunCanvas({
       if (projection === previous && events === previousEvents && serialized) return serialized;
       previous = projection;
       previousEvents = events;
-      const graph = buildRunAgentGraph(projection, definition);
+      const graph = buildRunAgentGraph(projection);
       const models = Object.fromEntries(
         graph.nodes.map((node) => [node.id, observedAgentModels(projection, node.executionIds)]),
       );
@@ -268,7 +265,7 @@ export function RunCanvas({
       });
       return serialized;
     };
-  }, [definition]);
+  }, []);
   const signature = useRunDisplay(session, readGraph);
   const adviceText = useTranslations('Advice');
   const advisorWord = adviceText('advisor');
@@ -386,18 +383,14 @@ export function RunCanvas({
         ...(model ? { model } : {}),
         ...(logo ? { logo } : {}),
         status: unsettled ? 'stopped' : kitStatus(summary.status),
-        statusLabel: !node.executionIds.length
-          ? t('requested')
-          : unsettled
-            ? t('unsettled')
-            : summary.status === 'waiting_approval'
-              ? statusText(waitingWords[awaiting[node.id] ?? 'you'])
-              : node.watching
-                ? presenceText('detail.watching')
-                : statusText(summary.status),
+        statusLabel: unsettled
+          ? t('unsettled')
+          : summary.status === 'waiting_approval'
+            ? statusText(waitingWords[awaiting[node.id] ?? 'you'])
+            : statusText(summary.status),
       };
     },
-    [models, ended, awaiting, t, statusText, presenceText],
+    [models, ended, awaiting, t, statusText],
   );
   const triggerFor = useCallback(
     (nodeId: string, button: ReactElement) => (
@@ -420,17 +413,6 @@ export function RunCanvas({
         const details = [
           ...(node.executionIds.length > 1
             ? [statusText('executions', { count: node.executionIds.length })]
-            : []),
-          ...(Object.keys(summary.counts).length > 1
-            ? Object.entries(summary.counts).map(([state, count]) =>
-                statusText('stateCount', {
-                  status:
-                    node.watching && state === 'waiting_message'
-                      ? presenceText('detail.watching')
-                      : statusText(state),
-                  count: count ?? 0,
-                }),
-              )
             : []),
           ...(summary.previousFailures
             ? [statusText('previousFailures', { count: summary.previousFailures })]
@@ -485,7 +467,6 @@ export function RunCanvas({
       adjacent,
       onSelectNode,
       statusText,
-      presenceText,
       triggerFor,
       hasPreview,
       reduce,

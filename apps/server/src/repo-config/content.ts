@@ -77,7 +77,7 @@ export function executionContent(
       !path ||
       path === '..' ||
       path.startsWith('../') ||
-      /^(?:\.git|\.corral)(?:\/|$)/i.test(path)
+      /^(?:\.git|\.corral(?:-state)?)(?:\/|$)/i.test(path)
     )
       throw new Error('Invalid repository input');
     if (read) return read(path);
@@ -101,7 +101,7 @@ export function executionContent(
       path === '..' ||
       path.startsWith('../') ||
       isAbsolute(path) ||
-      /^(?:\.git|\.corral)(?:\/|$)/i.test(path)
+      /^(?:\.git|\.corral(?:-state)?)(?:\/|$)/i.test(path)
     ) {
       valid = false;
       return;

@@ -66,13 +66,14 @@ afterEach(() => {
 
 const execution = (executionId: string): ExecutionView => ({
   executionId,
-  nodeId: 'writer',
+  purpose: 'main',
+  name: 'writer',
   taskId: `task_${executionId}`,
   attemptNo: 1,
   parentExecutionId: null,
   previousExecutionId: null,
   depth: 0,
-  iterationId: null,
+
   modelProfile: 'model-a',
   configRevision: 0,
   criteriaVersionId: null,
@@ -127,7 +128,8 @@ async function show(sessionId: string | null = 'session_chat', tray = false) {
               {
                 runId: 'run_chat',
                 status: 'awaiting_user',
-                corralId: 'team',
+                requestId: 'run_chat',
+                round: 1,
                 projectId: 'project',
                 sessionId,
                 startedAt: '2026-11-09T00:00:00.000Z',

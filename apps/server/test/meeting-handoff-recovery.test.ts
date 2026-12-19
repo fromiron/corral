@@ -13,7 +13,7 @@ async function fixture() {
   const db = openDatabase(':memory:');
   databases.push(db);
   const clock = new FakeClock();
-  const repository = new SqliteCorralRepository(db, { clock, newCorralId: () => 'team' });
+  const repository = new SqliteCorralRepository(db, { clock });
   const source = await repository.createSession({
     projectId: 'default',
     title: 'Meeting',
@@ -75,14 +75,27 @@ async function fixture() {
     starts.set(input.commandId, result);
     return result;
   });
-  const cancelStart = vi.fn(async () => {});
+  let cancelled = false;
+  const cancelStart = vi.fn(async () => {
+    cancelled = true;
+  });
   const deps = {
     clock,
     start,
     cancelStart,
     activeRun: () => false,
     previous: (id: string) => starts.get(id) ?? null,
-    runResult: () => ({ status: 'running' as const, artifactVersionId: null, text: null }),
+    runResult: (runId: string) => ({
+      runId,
+      phase: cancelled ? ('cancelled' as const) : ('working' as const),
+      status: cancelled ? ('cancelled' as const) : ('running' as const),
+      conditions: {
+        options: { mode: 'mock' as const, choice: { modelProfile: 'model-a' } },
+        round: 1,
+      },
+      artifactVersionId: null,
+      text: null,
+    }),
     discuss: vi.fn(async () => ({ ok: true as const, outcome: 'started' as const })),
   };
   const service = new MeetingHandoffService(db, repository, deps);
@@ -91,7 +104,7 @@ async function fixture() {
     decisionVersionId: 'decision',
     target: { kind: 'existing', sessionId: target.session.sessionId },
     action: 'start',
-    execution: { kind: 'auto', choice: { modelProfile: 'model-a' } },
+    execution: { choice: { modelProfile: 'model-a' } },
     mode: 'mock',
     targetHasDraft: false,
   };

@@ -1,15 +1,19 @@
 import { ApiError } from '@corral/client';
-import type { CorralDefinition, FileDocument, TerminalView } from '@corral/contracts';
+import type {
+  CreateRunRequest,
+  FileDocument,
+  StartRunRequest,
+  TerminalView,
+} from '@corral/contracts';
 import {
   Coordinator,
-  createKeyValueAgentLibrary,
   createKeyValueCorralRepository,
   InMemoryRunStore,
   InProcessTransport,
   type RunSummary,
   type RuntimeTransport,
 } from '@corral/core';
-import { Gate, linearCorral, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
+import { Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
 import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -32,6 +36,9 @@ import { type TerminalStore, terminalStore } from '../../workbench/terminals/sto
 // Coordinator with scripted agents, a real repository on this window's storage, and the run
 // stores the app builds. Only what jsdom cannot run is left out. Test-only.
 
+type ShellTransport = Omit<RuntimeTransport, 'startRun'> & {
+  startRun(request: CreateRunRequest | StartRunRequest): ReturnType<RuntimeTransport['startRun']>;
+};
 export interface Gated<T> {
   promise: Promise<T>;
   resolve(value: T): void;
@@ -47,7 +54,7 @@ function gated<T>(): Gated<T> {
 
 export interface ShellWorld {
   services: StudioServices;
-  transport: RuntimeTransport;
+  transport: ShellTransport;
   /** Every command sent to a run, in order. */
   commands: { type: string; runId: string; commandId: string }[];
   /** The next command sent never reaches the run, and its answer is lost on the way. */
@@ -61,15 +68,13 @@ export interface ShellWorld {
   runReaches(runId: string, statuses: readonly string[]): Promise<void>;
   /** Resolves once at least `count` of the run's executions have not ended. */
   working(runId: string, count: number): Promise<void>;
-  /** Another conversation in the same project, with the same team. */
+  /** Another conversation in the same project. */
   createConversation(title: string): Promise<string>;
   /** While set, run listings wait until it is released. */
   holdListings(): () => void;
   sessionId: string;
   projectId: string;
-  definition: CorralDefinition;
-  /** Starts a run of the session's team in this conversation; `breakpoints` stop it for the person. */
-  startRun(options?: { breakpoints?: string[] }): Promise<string>;
+  startRun(options?: { ask?: boolean; investigate?: boolean }): Promise<string>;
   /** With `server`: the documents and terminals the page reaches, and what was asked of them. */
   server: ServerParts | null;
 }
@@ -124,12 +129,10 @@ export interface ServerParts {
 
 export interface ShellWorldOptions {
   replyText?: string;
-  /** The conversation's team; one writer by default. */
-  definition?: CorralDefinition;
   /** The project has a folder connected (the demo's example folder). */
   folder?: boolean;
   /** Which replies wait for `replies`; all of them by default. */
-  holds?: (nodeId: string) => boolean;
+  holds?: (purpose: string) => boolean;
   /**
    * The local backend's parts the page reaches in server mode, faked: a working copy with one
    * text file (documents open from quick open), and one running terminal unless the terminal
@@ -162,6 +165,8 @@ export async function createShellWorld(options: ShellWorldOptions = {}): Promise
   const store = new InMemoryRunStore();
   const files = new DemoWorkspace(store);
   let replies = new Gate();
+  let ask = false;
+  let investigate = false;
   const coordinator = new Coordinator({
     store,
     files,
@@ -175,15 +180,30 @@ export async function createShellWorld(options: ShellWorldOptions = {}): Promise
     },
     agents: new ScriptedAgentAdapter({
       turns: 1,
+      get collaborate() {
+        return investigate;
+      },
+      script: async (_input, host) => {
+        if (ask)
+          await host.invokeTool({
+            name: 'ask_user',
+            args: {
+              key: 'details',
+              timeoutMs: 60000,
+              questions: [{ id: 'details', kind: 'text', prompt: 'What should we do next?' }],
+            },
+          });
+        return null;
+      },
       ...(options.replyText ? { reply: () => options.replyText ?? '' } : {}),
-      beforeReply: (_turn, input) => (holds(input.nodeId) ? replies.wait() : Promise.resolve()),
+      beforeReply: (_turn, input) => (holds(input.purpose) ? replies.wait() : Promise.resolve()),
     }),
   });
   const inner = new InProcessTransport(coordinator);
   const commands: ShellWorld['commands'] = [];
   let listingHold: Gated<void> | null = null;
   let loseNext = false;
-  const transport: RuntimeTransport = {
+  const transport: ShellTransport = {
     startRun: (request) => inner.startRun(request),
     sendCommand: (command) => {
       commands.push({ type: command.type, runId: command.runId, commandId: command.commandId });
@@ -203,26 +223,24 @@ export async function createShellWorld(options: ShellWorldOptions = {}): Promise
       if (hold) await hold.promise;
       return inner.listRuns();
     },
-    getRunDefinition: (...args) => inner.getRunDefinition(...args),
-    getRunStats: (...args) => inner.getRunStats(...args),
+    getRunSnapshot: (...args) => inner.getRunSnapshot(...args),
+    controlWork: (...args) => inner.controlWork(...args),
+    getWorkRequest: (...args) => inner.getWorkRequest(...args),
+    prepareRun: (request) => inner.prepareRun(request),
+    cancelStart: (request) => inner.cancelStart(request),
     subscribe: (...args) => inner.subscribe(...args),
   };
   const clock = { nowIso: () => new Date().toISOString(), monotonicMs: () => performance.now() };
   const repository = createKeyValueCorralRepository(window.localStorage, {
     clock,
-    newCorralId: () => 'corral_team',
   });
   const project = await repository.createProject({ name: 'Project' });
   if (!project.ok) throw new Error('project not created');
   const projectId = project.project.projectId;
   if (options.folder) files.bind(projectId, 'example');
-  const definition = options.definition ?? linearCorral(['writer'], 'team');
-  const saved = await repository.save({ definition, expectedDefinitionRevision: null, projectId });
-  if (!saved.ok) throw new Error('team not saved');
   const createConversation = async (title: string) => {
     const created = await repository.createSession({
       projectId,
-      corralId: saved.record.corralId,
       title,
     } as never);
     if (!created.ok) throw new Error('session not created');
@@ -251,24 +269,15 @@ export async function createShellWorld(options: ShellWorldOptions = {}): Promise
     live: false,
     repository: { ...repository, ...sessionReads },
     promptStash: memoryPromptStash().stash,
-    agents: createKeyValueAgentLibrary(window.localStorage, {
-      projects: repository,
-      clock,
-      newAgentId: () => `agent_${crypto.randomUUID()}`,
-    }),
     transport,
     readHistory: async () => {
       throw new Error('no history in tests');
     },
     // Run stores belong to a page: each mount builds its own (mountShell).
-    editorSessions: new Map(),
     runModes: {},
     saveRunMode: async () => {},
     workspaces,
     meetings: {} as StudioServices['meetings'],
-    startAuto: async () => {
-      throw new Error('no auto starts in tests');
-    },
   } as unknown as StudioServices;
   return {
     services,
@@ -314,17 +323,18 @@ export async function createShellWorld(options: ShellWorldOptions = {}): Promise
     },
     sessionId,
     projectId,
-    definition,
     server: server?.parts ?? null,
-    async startRun({ breakpoints }: { breakpoints?: string[] } = {}) {
+    async startRun(options = {}) {
+      ask = Boolean(options.ask);
+      investigate = Boolean(options.investigate);
       started += 1;
       const result = await transport.startRun({
         schemaVersion: '0.1',
         commandId: `cmd_start_${started}`,
-        definition,
         mode: 'mock',
         sessionId,
-        ...(breakpoints ? { breakpoints } : {}),
+        brief: `Request ${started}`,
+        choice: { modelProfile: 'model-a' },
       });
       if (!result.runId) throw new Error('run not started');
       // The request that started it, as the composer records it: the conversation's answer row.

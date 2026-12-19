@@ -5,7 +5,6 @@ import userEvent from '@testing-library/user-event';
 import { IntlProvider } from 'use-intl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CommandReceipts, useOpenReceipts } from '../src/components/CommandReceipts.tsx';
-import { RunActions } from '../src/components/RunActions.tsx';
 import messages from '../src/messages/en.json' with { type: 'json' };
 import type { RunSessionState } from '../src/run/session.ts';
 import { sessionStore } from '../src/stories/fixtures.tsx';
@@ -32,7 +31,7 @@ function header(receipts: Receipt[], status: 'running' | 'succeeded' = 'succeede
   });
   render(
     <IntlProvider locale="en" messages={messages} timeZone="UTC">
-      <RunActions session={session} compact />
+      <CommandReceipts session={session} target="run:run_receipts" openOnly />
     </IntlProvider>,
   );
 }
@@ -85,7 +84,7 @@ function receiptLines(state: Partial<RunSessionState>) {
   });
   render(
     <IntlProvider locale="en" messages={messages} timeZone="UTC">
-      <RunActions session={session} compact narrowIcons receiptsOnly receiptLines />
+      <CommandReceipts session={session} target="run:run_receipts" openOnly lines iconActions />
     </IntlProvider>,
   );
   return session;
@@ -293,7 +292,7 @@ describe('a head of receipts only, one line each', () => {
     });
     render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <RunActions session={session} compact narrowIcons receiptsOnly />
+        <CommandReceipts session={session} target="run:run_receipts" openOnly />
       </IntlProvider>,
     );
     expect(screen.getByRole('heading', { name: 'Command receipts' })).toBeInTheDocument();
@@ -331,15 +330,9 @@ const everyCommand: RunCommand[] = [
   command('answer_user', 10),
   command('answer_extension_ui', 11),
   command('patch', 12),
-  command('set_breakpoints', 13, { payload: { nodeIds: [] } }),
-  command('submit_advice', 14),
 ];
 
-/** The run's head (with or without its controls, one line each or not) and exec_1's Reins. */
-function screenWith(
-  state: Partial<RunSessionState>,
-  head: 'lines' | 'block' | 'controls' = 'lines',
-) {
+function screenWith(state: Partial<RunSessionState>, head: 'lines' | 'block' = 'lines') {
   const session = sessionStore({
     runId: 'run_receipts',
     projection: { ...emptyProjection('run_receipts'), status: 'running' },
@@ -353,19 +346,14 @@ function screenWith(
   render(
     <IntlProvider locale="en" messages={messages} timeZone="UTC">
       <section data-testid="head">
-        {head === 'controls' ? (
-          <RunActions session={session} compact />
-        ) : (
-          <RunActions
-            session={session}
-            compact
-            narrowIcons
-            receiptsOnly
-            receiptLines={head === 'lines'}
-          />
-        )}
+        <CommandReceipts
+          session={session}
+          target="run:run_receipts"
+          openOnly
+          lines={head === 'lines'}
+        />
       </section>
-      <section data-testid="reins">
+      <section data-testid="executionReceipts">
         <CommandReceipts session={session} target="execution:exec_1" />
       </section>
       <Open />
@@ -376,7 +364,7 @@ function screenWith(
 const statements = (scope: HTMLElement) => scope.textContent?.match(/not confirmed/g)?.length ?? 0;
 
 describe('a lost response, said once', () => {
-  it.each(['lines', 'block', 'controls'] as const)(
+  it.each(['lines', 'block'] as const)(
     'says each lost command once, in its place, in the product’s words (%s head)',
     (head) => {
       for (const lostCommand of everyCommand) {
@@ -390,8 +378,8 @@ describe('a lost response, said once', () => {
           },
           head,
         );
-        const where = lostCommand.type === 'steer' ? 'reins' : 'head';
-        const other = where === 'reins' ? 'head' : 'reins';
+        const where = lostCommand.type === 'steer' ? 'executionReceipts' : 'head';
+        const other = where === 'executionReceipts' ? 'head' : 'executionReceipts';
         expect(statements(screen.getByTestId(where)), `${lostCommand.type} in its place`).toBe(1);
         expect(statements(screen.getByTestId(other)), `${lostCommand.type} elsewhere`).toBe(0);
         expect(document.body.textContent, lostCommand.type).not.toContain('Failed to fetch');
@@ -404,7 +392,7 @@ describe('a lost response, said once', () => {
           lostCommand.type,
         ).toHaveLength(where === 'head' ? 1 : 0);
         expect(
-          within(screen.getByTestId('reins')).queryAllByRole('button', {
+          within(screen.getByTestId('executionReceipts')).queryAllByRole('button', {
             name: 'Check receipt and retry safely',
           }),
         ).toHaveLength(0);
@@ -429,11 +417,11 @@ describe('a lost response, said once', () => {
   });
 
   it('says a connection error with no lost command once, in the run’s head, in the product’s words', () => {
-    for (const head of ['block', 'controls'] as const) {
+    for (const head of ['block'] as const) {
       cleanup();
       screenWith({ commandError: 'Failed to fetch' }, head);
       expect(statements(screen.getByTestId('head')), head).toBe(1);
-      expect(statements(screen.getByTestId('reins')), head).toBe(0);
+      expect(statements(screen.getByTestId('executionReceipts')), head).toBe(0);
       expect(screen.getByRole('alert')).toHaveTextContent(
         'Receipt not confirmed. Check the run before retrying.',
       );
@@ -456,7 +444,6 @@ const names: Record<string, string> = {
   cmd_10: 'Command · Answer',
   cmd_11: 'Command · Extension answer',
   cmd_12: 'Command · Settings change',
-  cmd_13: 'Command · Pause before steps',
   cmd_14: 'Command · Advice',
 };
 
@@ -495,7 +482,7 @@ describe('a command’s name', () => {
     });
     render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <RunActions session={session} compact />
+        <CommandReceipts session={session} target="run:run_receipts" openOnly />
       </IntlProvider>,
     );
     expect(words(screen.getByTestId('receipt-cmd_pause'))).toContain('Pause run · Accepted');
@@ -508,7 +495,13 @@ describe('a command’s name', () => {
   it('names a refused cancel of one execution by its role and task, once, in the run’s head, never as the run’s stop; an accepted or applied one leaves no receipt', () => {
     const projection = { ...emptyProjection('run_receipts'), status: 'running' as const };
     projection.executions = {
-      exec_1: { executionId: 'exec_1', nodeId: 'helper', taskId: 'task_1', status: 'active' },
+      exec_1: {
+        executionId: 'exec_1',
+        purpose: 'inspect',
+        name: 'Helper',
+        taskId: 'task_1',
+        status: 'active',
+      },
     } as never;
     projection.tasks = { task_1: { taskId: 'task_1', label: 'Sources for part 1' } } as never;
     const refused = {
@@ -519,7 +512,6 @@ describe('a command’s name', () => {
     const session = sessionStore({
       runId: 'run_receipts',
       projection,
-      definition: { nodes: [{ id: 'helper', label: 'Helper' }] } as never,
       receipts: {
         cmd_refused: {
           ...receipt('cmd_refused', 'rejected', refused),
@@ -537,9 +529,9 @@ describe('a command’s name', () => {
     render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
         <section data-testid="head">
-          <RunActions session={session} compact narrowIcons receiptsOnly receiptLines />
+          <CommandReceipts session={session} target="run:run_receipts" openOnly lines iconActions />
         </section>
-        <section data-testid="reins">
+        <section data-testid="executionReceipts">
           <CommandReceipts session={session} target="execution:exec_1" />
         </section>
         <Open />
@@ -549,11 +541,11 @@ describe('a command’s name', () => {
       'Cancel: Helper · Sources for part 1 · Rejected',
     );
     expect(screen.getByTestId('head')).toContainElement(screen.getByTestId('receipt-cmd_refused'));
-    expect(screen.getByTestId('reins')).toHaveTextContent('');
+    expect(screen.getByTestId('executionReceipts')).toHaveTextContent('');
     expect(screen.queryByTestId('receipt-cmd_accepted')).toBeNull();
     expect(screen.queryByTestId('receipt-cmd_applied')).toBeNull();
     expect(screen.getByTestId('open')).toHaveTextContent('true');
-    expect(document.body.textContent).not.toContain(messages.Reins.cancelRun);
+    expect(document.body.textContent).not.toContain(messages.RunCommands.cancelRun);
     expect(document.body.textContent).not.toContain('Command · Cancel');
   });
 
@@ -580,7 +572,7 @@ describe('a command’s name', () => {
         </section>
       </IntlProvider>,
     );
-    const boundary = messages.Reins.boundary.immediate;
+    const boundary = messages.RunCommands.boundary.immediate;
     const why = messages.Failure.code.TARGET_TERMINAL;
     for (const place of ['block', 'lines']) {
       const within_ = within(screen.getByTestId(place));
@@ -613,7 +605,7 @@ describe('a command’s name', () => {
         <Open />
       </IntlProvider>,
     );
-    expect(screen.queryByText(messages.Reins.receipts)).toBeNull();
+    expect(screen.queryByText(messages.RunCommands.receipts)).toBeNull();
     expect(screen.queryByTestId('receipt-cmd_applied')).toBeNull();
     expect(screen.getByTestId('open')).toHaveTextContent('false');
   });

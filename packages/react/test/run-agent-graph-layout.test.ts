@@ -20,7 +20,7 @@ function node(id: string, lead = false): RunAgentGraphNode {
     id,
     label: id,
     executionIds: [`execution_${id}`],
-    summary: { status: 'done', counts: { done: 1 }, previousFailures: 0 },
+    summary: { status: 'done', previousFailures: 0 },
     lead,
   };
 }
@@ -310,7 +310,7 @@ describe('observed agent layout', () => {
       nodes: [
         {
           ...node('root', true),
-          summary: { status: 'active', counts: { active: 1 }, previousFailures: 0 },
+          summary: { status: 'active', previousFailures: 0 },
         },
         node('helper'),
         node('newcomer'),

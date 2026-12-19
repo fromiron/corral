@@ -1,24 +1,13 @@
 import type { RunEvent } from '@corral/contracts';
-import {
-  Coordinator,
-  InProcessTransport,
-  type RunProjection,
-  waitForProjection,
-} from '@corral/core';
-import {
-  collaborationCorral,
-  FakeClock,
-  ScriptedAgentAdapter,
-  SequentialIdFactory,
-} from '@corral/testkit';
+import { Coordinator, InProcessTransport, waitForProjection } from '@corral/core';
+import { FakeClock, runSnapshot, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { render, screen } from '@testing-library/react';
 import { IntlProvider } from 'use-intl';
 import { describe, expect, it } from 'vitest';
 import { EventText, RunReason } from '../src/components/RunText.tsx';
 import { UsageInspector } from '../src/components/UsageInspector.tsx';
 import messages from '../src/messages/en.json' with { type: 'json' };
-import { decisionRunStatus } from '../src/run/selectors.ts';
-import { projectionWith, researchTeamDraft, sessionStore } from '../src/stories/fixtures.tsx';
+import { parallelInvestigation, projectionWith, sessionStore } from '../src/stories/fixtures.tsx';
 
 // Readable run views (roadmap UX-A4): sentences instead of event names and reason codes.
 
@@ -34,15 +23,13 @@ async function collaborationEvents() {
     new Coordinator({
       clock: new FakeClock(),
       ids: new SequentialIdFactory(),
-      agents: new ScriptedAgentAdapter({ turns: 1 }),
+      agents: new ScriptedAgentAdapter({ collaborate: true, turns: 1 }),
     }),
   );
-  const definition = collaborationCorral();
   const { runId } = await transport.startRun({
     schemaVersion: '0.1',
     commandId: 'cmd',
-    definition,
-    mode: 'mock',
+    ...parallelInvestigation(),
   });
   if (!runId) throw new Error('no run');
   const events: RunEvent[] = [];
@@ -50,35 +37,30 @@ async function collaborationEvents() {
   const projection = await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
   for (let i = 0; i < 100; i++) await Promise.resolve();
   const labelOf = (executionId: string | undefined) => {
-    const nodeId = executionId ? projection.executions[executionId]?.nodeId : undefined;
-    return definition.nodes.find((n) => n.id === nodeId)?.label ?? nodeId ?? '';
+    return executionId ? (projection.executions[executionId]?.name ?? '') : '';
   };
-  return { events, labelOf, definition };
+  return { events, labelOf };
 }
 
 describe('event sentences (UX-A4)', () => {
   it('describes what happened in words, naming the node, not the event type', async () => {
-    const { events, labelOf, definition } = await collaborationEvents();
+    const { events, labelOf } = await collaborationEvents();
     const text = (type: RunEvent['type']) => {
       const event = events.find((e) => e.type === type);
       if (!event) throw new Error(`no ${type}`);
       const view = intl(
-        <EventText
-          event={event}
-          labelOf={labelOf}
-          nodeLabel={(id) => definition.nodes.find((n) => n.id === id)?.label ?? id}
-        />,
+        <EventText event={event} labelOf={labelOf} nodeLabel={(id, name) => name ?? id} />,
       );
       const out = view.container.textContent ?? '';
       view.unmount();
       return out;
     };
     expect(text('run.started')).toBe('Run started (simulated agents)');
-    expect(text('execution.created')).toBe('Research started');
-    expect(text('message.question_created')).toBe('Writer asked Source Responder');
-    expect(text('artifact.version_created')).toMatch(/^Research Helper wrote notes-part v1$/);
+    expect(text('execution.created')).toBe('Assistant started');
+    expect(text('message.question_created')).toBe('Investigator asked Assistant');
+    expect(text('artifact.version_created')).toMatch(/^Investigator wrote findings v1$/);
     expect(text('output.finalized')).toBe('Final output ready');
-    expect(text('tool.requested')).toMatch(/^Research called spawn_subagents$/);
+    expect(text('tool.requested')).toMatch(/^Assistant called spawn_subagents$/);
   });
 
   it('an approval the runtime closed is not written as the person rejecting it', () => {
@@ -150,27 +132,11 @@ describe('run status reasons (UX-A4)', () => {
   };
 
   it('turns reason codes into sentences, with node labels', () => {
-    expect(reason('validation_passed')).toBe('The Crew passed validation');
+    expect(reason('validation_passed')).toBe('The request passed validation');
     expect(reason('output_finalized')).toBe('The final output was produced');
     expect(reason('approval_requested: user_action')).toBe('Waiting for your decision');
     expect(reason('execution_failed: write')).toBe('Writer failed');
     expect(reason('final_output_rejected')).toBe('You rejected the final output');
-  });
-
-  it('names the Loop and why it ran out when an exhausted Loop failed the run', () => {
-    expect(reason('loop_exhausted: write cap_reached')).toBe(
-      'Writer ran out of rounds: it reached its round limit',
-    );
-    expect(reason('loop_exhausted: write stalled')).toBe(
-      'Writer ran out of rounds: it kept producing the same result',
-    );
-  });
-
-  it('names why a review recipe stopped the run', () => {
-    expect(reason('review_recipe:attempt_limit')).toBe('Generation attempt limit reached');
-    expect(reason('review_recipe:repeated_output')).toBe('Candidate repeated without change');
-    // A stop the catalog cannot name stays as recorded.
-    expect(reason('review_recipe:something_new')).toBe('review_recipe:something_new');
   });
 
   it('names each transient interruption without claiming every cut was a server restart', () => {
@@ -192,7 +158,7 @@ describe('run status reasons (UX-A4)', () => {
 
 describe('usage cost (UX-A4)', () => {
   it('shows the estimated cost at list prices, or says a subscription covers it', () => {
-    const { definition } = researchTeamDraft();
+    const snapshot = runSnapshot();
     const call = (profile: string) => ({
       modelCallId: `c_${profile}`,
       executionId: 'e',
@@ -209,9 +175,9 @@ describe('usage cost (UX-A4)', () => {
     const render = (auth: 'api_key' | 'oauth') => {
       const session = sessionStore({
         runId: 'r',
-        definition,
+        snapshot,
         projection: projectionWith({
-          limits: definition.limits,
+          limits: snapshot.limits,
           modelProfiles: {
             'model-a': { profile: 'model-a', provider: 'openai', modelId: 'gpt-a', auth },
           },
@@ -230,70 +196,5 @@ describe('usage cost (UX-A4)', () => {
     };
     expect(render('api_key')).toContain('$4.00');
     expect(render('oauth')).toContain('Included in your subscription');
-  });
-});
-
-describe('decision and output node status (UX-A4)', () => {
-  const team = researchTeamDraft().definition;
-  const node = (id: string) => {
-    const found = team.nodes.find((n) => n.id === id);
-    if (!found) throw new Error(id);
-    return found;
-  };
-  const iteration = (no: number, outcome: RunProjection['iterations'][string]['outcome']) => ({
-    iterationId: `iter_${no}`,
-    loopNodeId: 'review_loop',
-    no,
-    criteriaVersionId: 'c',
-    parentIterationId: null,
-    outcome,
-  });
-
-  it('a review decision counts its rounds; unattributed approvals stay at Run level', () => {
-    const p = projectionWith({
-      iterations: { iter_1: iteration(1, 'revise'), iter_2: iteration(2, 'pass') },
-      loopIterations: { review_loop: ['iter_1', 'iter_2'] },
-      approvals: {
-        a1: {
-          approvalId: 'a1',
-          kind: 'user_action',
-          subjectVersionIds: ['v'],
-          criteriaVersionId: 'c',
-          status: 'approved',
-        },
-        a2: {
-          approvalId: 'a2',
-          kind: 'final_output',
-          subjectVersionIds: ['v'],
-          criteriaVersionId: 'c',
-          status: 'pending',
-        },
-      },
-    });
-    expect(decisionRunStatus(p, node('review_decision'))).toEqual({ status: 'done', count: 2 });
-    expect(decisionRunStatus(p, node('approval'))).toEqual({ status: 'idle', count: 0 });
-    expect(decisionRunStatus(p, node('output'))).toEqual({ status: 'idle', count: 0 });
-  });
-
-  it('an unowned rejection does not fail a node and a round in progress is not done', () => {
-    const p = projectionWith({
-      iterations: { iter_1: iteration(1, null) },
-      loopIterations: { review_loop: ['iter_1'] },
-      approvals: {
-        a1: {
-          approvalId: 'a1',
-          kind: 'user_action',
-          subjectVersionIds: ['v'],
-          criteriaVersionId: 'c',
-          status: 'rejected',
-        },
-      },
-    });
-    expect(decisionRunStatus(p, node('review_decision'))).toEqual({ status: 'idle', count: 0 });
-    expect(decisionRunStatus(p, node('approval'))).toEqual({ status: 'idle', count: 0 });
-    expect(decisionRunStatus(projectionWith({}), node('output'))).toEqual({
-      status: 'idle',
-      count: 0,
-    });
   });
 });

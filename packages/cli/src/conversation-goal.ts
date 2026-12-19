@@ -1,5 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import type { AutoModelChoice, ConversationGoalHead, ParsedGoalCommand } from '@corral/contracts';
+import type { ConversationGoalHead, ParsedGoalCommand, WorkOptions } from '@corral/contracts';
+import { afterWorkRound } from '@corral/core';
 import type { StudioConnection } from '@corral/server';
 import type { CliIO } from './index.ts';
 import { CliError } from './input.ts';
@@ -15,8 +16,7 @@ export async function runGoal(
   attached: boolean,
   command: ParsedGoalCommand,
   sessionId: string | undefined,
-  choice: AutoModelChoice,
-  mode: 'mock' | 'live',
+  options: Pick<WorkOptions, 'choice' | 'mode'>,
   newId: () => string,
   io: CliIO,
 ): Promise<number> {
@@ -49,14 +49,12 @@ export async function runGoal(
     await control('clear_goal', session);
     session = await read();
   } else if (command.kind === 'set') {
-    const started = await request<{ runId: string }>('/runs/auto', {
+    const started = await request<{ runId: string; requestId: string }>('/runs', {
       schemaVersion: '0.1',
       commandId: newId(),
       sessionId: id,
       brief: command.criteria.join('\n'),
-      team: 'none',
-      choice,
-      mode,
+      ...options,
       goal: { criteria: command.criteria, expectedGoalRevision: session.goalRevision },
     });
     session = await read();
@@ -81,6 +79,37 @@ export async function runGoal(
       }
       await delay(100);
       session = await read();
+    }
+    if (
+      session.goal?.goalId === started.runId &&
+      session.goal.stopReason === 'met' &&
+      session.goal.latestResultRunId
+    ) {
+      const runId = session.goal.latestResultRunId;
+      const { work, needsApproval } = await afterWorkRound(
+        studio.transport,
+        started.requestId,
+        runId,
+        {
+          signal: io.signal,
+          newCommandId: newId,
+          waitForChange: () => delay(100),
+          approval: attached ? 'leave' : 'cancel',
+        },
+      );
+      if (work.phase !== 'completed') {
+        io.write(
+          JSON.stringify({
+            sessionId: id,
+            goal: session.goal,
+            status: work.phase,
+            ...(attached && needsApproval
+              ? { runUrl: studio.origin + '/runs/' + encodeURIComponent(runId) }
+              : {}),
+          }),
+        );
+        return io.signal.aborted ? 130 : needsApproval ? 3 : 1;
+      }
     }
   }
   io.write(JSON.stringify({ sessionId: id, goal: session.goal }));

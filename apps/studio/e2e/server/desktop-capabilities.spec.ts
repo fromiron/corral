@@ -14,7 +14,7 @@ import { basename, dirname, join } from 'node:path';
 import type { HarnessProfileRevision } from '@corral/contracts';
 import { type CorralServer, startCorralServer } from '@corral/server';
 import { fakeOpenAI } from '@corral/server/testing';
-import { linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import { ScriptedAgentAdapter } from '@corral/testkit';
 import { type CompatibleEndpoint, startCompatibleEndpoint } from '@corral/testkit/endpoint';
 import { test as base, expect, type Page } from '@playwright/test';
 import {
@@ -28,22 +28,19 @@ import {
   activityBar,
   closePanel,
   closeSettings,
+  newConversation,
   openChangesView,
-  openConversationDetails,
   openFolderSettings,
-  openLibraryTeams,
   openPane,
   openPanelTab,
-  openProject,
   panelToggle,
   requestBox,
-  selectSessionTeam,
   showReviewFiles,
   stopRun,
 } from '../workbench.ts';
 import { watchErrors } from './harness.ts';
 
-// Only the remote model response is deterministic. Both Pi worker processes, every
+// Only the remote model response is deterministic. The Pi worker process, every
 // Coordinator approval, the native command job and managed file broker are production.
 interface CapabilityFixture {
   server: CorralServer;
@@ -64,12 +61,12 @@ const test = base.extend<{ capability: CapabilityFixture }>({
     const source = join(root, 'source');
     const worktrees = join(root, 'worktrees');
     const configDir = join(root, 'credentials');
-    mkdirSync(join(workspace, '.corral'), { recursive: true });
+    mkdirSync(join(workspace, '.corral-state'), { recursive: true });
     mkdirSync(source);
     const endpoint = await startCompatibleEndpoint();
     const registry = fakeOpenAI({ configDir });
     writeFileSync(
-      join(workspace, '.corral', 'config.json'),
+      join(workspace, '.corral-state', 'config.json'),
       JSON.stringify({
         schemaVersion: '0.1',
         modelProviders: [
@@ -180,12 +177,10 @@ const tools = [
   'write_file',
   'read_hashline',
   'edit_hashline',
-  'write_artifact',
-  'submit_result',
   'ask_user',
 ];
 
-async function prepareSession(page: Page, capability: CapabilityFixture) {
+async function prepareSession(page: Page, capability: CapabilityFixture, useTools = true) {
   await capability.open('/');
   const folder = await openFolderSettings(page);
   await folder.getByLabel('Path on this computer').fill(capability.source);
@@ -208,31 +203,8 @@ async function prepareSession(page: Page, capability: CapabilityFixture) {
   if (!profile) throw new Error('The work style was not saved through Settings');
   expect(profile.policy).toBe('trusted-native');
 
-  const definition = linearCorral(['writer'], 'native_integration');
-  definition.name = 'Native integration team';
-  definition.input = {
-    brief: 'Change the managed copy.',
-    criteria: ['Preserve the source folder.'],
-  };
-  const role = definition.roles[0];
-  if (!role) throw new Error('Missing imported role');
-  role.allowedWorkTools = ['read_file', 'write_file', 'run_command', 'write_artifact'];
-  role.allowedCollaborationTools = ['submit_result', 'ask_user'];
-  role.editingMode = 'hashline';
-  role.harness = { profileId: profile.profileId, revision: profile.revision };
-  const definitionPath = join(capability.root, 'native-integration.corral.json');
-  writeFileSync(definitionPath, JSON.stringify(definition));
-  // The signed-in page reuses its session cookie.
   await page.goto(`${capability.server.url}/projects/default`);
-  await openLibraryTeams(page);
-  await page.locator('input[type="file"]').setInputFiles(definitionPath);
-  await expect(page).toHaveURL(/\/edit$/);
-  await openProject(page);
-  const details = await openConversationDetails(page);
-  await details.getByRole('textbox', { name: 'Purpose', exact: true }).fill('Native integration');
-  await details.getByRole('combobox', { name: 'Crew', exact: true }).click();
-  await page.getByRole('option', { name: 'Native integration team', exact: true }).click();
-  await details.getByRole('button', { name: 'Start chat', exact: true }).click();
+  await newConversation(page);
   await expect(page).toHaveURL(/\/sessions\/session_/);
   const sessionId = new URL(page.url()).pathname.split('/').at(-1);
   if (!sessionId) throw new Error('The UI did not create a session');
@@ -253,6 +225,16 @@ async function prepareSession(page: Page, capability: CapabilityFixture) {
     .map((entry) => join(capability.worktrees, entry.name, sessionId))
     .find((path) => existsSync(join(path, '.git')));
   if (!worktree) throw new Error('The UI did not create the managed Git working copy');
+  if (useTools) {
+    await page.getByRole('button', { name: 'Attachments', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Request tools' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Request tools' });
+    await dialog.getByRole('combobox', { name: 'Editing mode' }).click();
+    await page.getByRole('option', { name: 'Hashline', exact: true }).click();
+    await dialog.getByRole('combobox', { name: 'Harness', exact: true }).click();
+    await page.getByRole('option', { name: /Native integration work/ }).click();
+    await dialog.getByRole('button', { name: 'Apply once' }).click();
+  }
   return { sessionId, worktree };
 }
 
@@ -289,54 +271,6 @@ const offeredTools = (body: unknown) =>
   (body as { tools?: { function?: { name?: string } }[] }).tools?.map(
     (tool) => tool.function?.name,
   ) ?? [];
-
-/**
- * in a Corral session the conversation lead gives the Corral's writer one task, waits
- * for it and answers with its own reply. The writer keeps its pinned work style and Hashline.
- */
-function leadThenWriter(writer: Reply, answer: string): Reply {
-  return (body) => {
-    const offered = offeredTools(body);
-    const selector = (
-      body as { tools?: { function: { name: string; parameters: unknown } }[] }
-    ).tools?.find((tool) => tool.function.name === 'load_tools');
-    if (!offered.includes('spawn_subagents')) {
-      if (selector && JSON.stringify(selector.function.parameters).includes('"spawn_subagents"'))
-        return {
-          toolCall: { name: 'load_tools', args: { names: ['spawn_subagents', 'await_tasks'] } },
-        };
-      return writer(body);
-    }
-    const result = lastToolResult(body);
-    if (Array.isArray(result.loaded)) {
-      // The only delegate the spawn tool offers is the Corral's writer.
-      const spawn = (
-        body as { tools: { function: { name: string; parameters: unknown } }[] }
-      ).tools.find((tool) => tool.function.name === 'spawn_subagents');
-      const target = /"targetNodeId":\{[^}]*?"const":"([^"]+)"/.exec(
-        JSON.stringify(spawn?.function.parameters),
-      )?.[1];
-      if (!target) throw new Error('The lead was offered no delegate');
-      return {
-        toolCall: {
-          name: 'spawn_subagents',
-          args: {
-            tasks: [
-              {
-                targetNodeId: target,
-                title: 'Work in the copy',
-                brief: 'Do the requested work in the copy.',
-              },
-            ],
-          },
-        },
-      };
-    }
-    if (Array.isArray(result.taskIds) && !Array.isArray(result.tasks))
-      return { toolCall: { name: 'await_tasks', args: { taskIds: result.taskIds } } };
-    return answer;
-  };
-}
 
 async function readCommandReport(page: Page, capability: CapabilityFixture, sessionId: string) {
   const baseUrl = `${capability.server.url}/api/v1/sessions/${sessionId}/processes`;
@@ -389,7 +323,7 @@ test('Ask approves a real command and a read-bound Hashline edit in the managed 
     }
     return answer;
   };
-  capability.endpoint.setReply(leadThenWriter(writer, answer));
+  capability.endpoint.setReply(writer);
   const { sessionId, worktree } = await prepareSession(page, capability);
   await requestBox(page).fill('Run the local writer command, then update the note using Hashline.');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -476,7 +410,7 @@ for (const cancelScope of ['run', 'command'] as const) {
       expect(lastToolResult(body)).toMatchObject({ state: 'cancelled', cleanupConfirmed: true });
       return answer;
     };
-    capability.endpoint.setReply(leadThenWriter(writer, answer));
+    capability.endpoint.setReply(writer);
     const { sessionId, worktree } = await prepareSession(page, capability);
     await requestBox(page).fill('Run the long local job so I can cancel its whole process tree.');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -616,9 +550,7 @@ test('a session writer and another session’s writer keep separate controls', a
       },
     };
   });
-  const first = await prepareSession(page, capability);
-  // Without a team, the lead works in the session default of the linked folder.
-  await selectSessionTeam(page, 'No Crew');
+  const first = await prepareSession(page, capability, false);
   await requestBox(page).fill(
     'Hold A: run node command-write.mjs, then wait while I inspect the independent controls.',
   );
@@ -648,24 +580,22 @@ test('a session writer and another session’s writer keep separate controls', a
       .find((run) =>
         capability.server.coordinator
           .getRunSnapshot(run.runId)
-          ?.definition.input.brief.includes(`Hold ${label}`),
+          ?.input.brief.includes(`Hold ${label}`),
       );
   const status = (label: string) => findRun(label)?.status;
   await expect.poll(() => status('A'), { timeout: 30000 }).toBe('awaiting_user');
   const a = findRun('A')?.runId;
   if (!a) throw new Error('Session writer A did not start');
-  expect(capability.server.coordinator.getRunSnapshot(a)?.definition.roles[0]?.harness).toEqual({
+  expect(capability.server.coordinator.getRunSnapshot(a)?.main.harness).toEqual({
     profileId: 'session-default',
     revision: 1,
   });
-  expect(
-    capability.server.coordinator.getRunSnapshot(a)?.definition.roles[0]?.allowedWorkTools,
-  ).toContain('run_command');
+  expect(capability.server.coordinator.getRunSnapshot(a)?.main.allowedWorkTools).toContain(
+    'run_command',
+  );
 
   await page.goto(`${capability.server.url}/projects/default`);
-  const details = await openConversationDetails(page);
-  await details.getByRole('textbox', { name: 'Purpose', exact: true }).fill('Independent writer C');
-  await details.getByRole('button', { name: 'Start chat', exact: true }).click();
+  await newConversation(page);
   await expect(page).toHaveURL(/\/sessions\/session_/);
   await openPanelTab(page, 'Changes');
   await page.getByRole('button', { name: /Make a worktree from/ }).click();

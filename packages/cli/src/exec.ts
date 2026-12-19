@@ -1,8 +1,6 @@
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { EvalSuiteDocument } from '@corral/contracts';
 import {
-  compileDefinition,
   executeOnce as coreExecuteOnce,
   runSuite as coreRunSuite,
   type EvalSuite,
@@ -33,45 +31,32 @@ export function loadSuite(
     if (!(error instanceof CliError)) throw error;
     return { ok: false, errors: [error.message] };
   }
-  const loaded: EvalSuite['variants'] = [];
   for (const variant of document.variants) {
-    const file = resolve(dirname(path), variant.corral);
-    if (!existsSync(file)) {
-      errors.push(`variant ${variant.id}: Corral file not found`);
-      continue;
-    }
-    try {
-      if (statSync(file).size > 4 * 1024 * 1024) throw new Error('oversized');
-      const compiled = compileDefinition(JSON.parse(readFileSync(file, 'utf8')));
-      if (!compiled.ok) {
-        errors.push(
-          `variant ${variant.id}: invalid Corral (${compiled.diagnostics.map((diagnostic) => diagnostic.code).join(', ')})`,
-        );
-        continue;
-      }
-      loaded.push({ ...variant, definition: compiled.definition });
-    } catch {
-      errors.push(`variant ${variant.id}: invalid Corral JSON`);
-    }
   }
   if (errors.length) return { ok: false, errors };
-  return {
-    ok: true,
-    suite: {
-      ...(document.comparison ? { comparison: document.comparison } : {}),
-      ...(document.repetitions !== undefined ? { repetitions: document.repetitions } : {}),
-      ...(document.workspace ? { workspace: document.workspace } : {}),
-      briefs: document.briefs,
-      variants: loaded,
-    },
-  };
+  return { ok: true, suite: document };
 }
 
+type CliArguments<Args extends unknown[]> = Args extends [...infer Rest, infer Last]
+  ? [...Rest, Omit<Last, 'waitForChange'>]
+  : never;
+const waitForChange = () => delay(100);
+
 export function executeOnce(
-  ...[transport, definition, mode, options]: Parameters<typeof coreExecuteOnce>
+  ...[transport, request, mode, options]: CliArguments<Parameters<typeof coreExecuteOnce>>
 ) {
-  return coreExecuteOnce(transport, definition, mode, { now: () => performance.now(), ...options });
+  return coreExecuteOnce(transport, request, mode, {
+    waitForChange,
+    now: () => performance.now(),
+    ...options,
+  });
 }
-export function runSuite(...[transport, suite, mode, options]: Parameters<typeof coreRunSuite>) {
-  return coreRunSuite(transport, suite, mode, { now: () => performance.now(), ...options });
+export function runSuite(
+  ...[transport, suite, mode, options]: CliArguments<Parameters<typeof coreRunSuite>>
+) {
+  return coreRunSuite(transport, suite, mode, {
+    waitForChange,
+    now: () => performance.now(),
+    ...options,
+  });
 }

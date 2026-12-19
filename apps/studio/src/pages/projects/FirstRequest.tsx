@@ -1,8 +1,16 @@
 import type { WorkspaceBindingView } from '@corral/client';
-import type { AutoModelChoice, TextAttachment } from '@corral/contracts';
-import { REQUEST_TEXT_MAX } from '@corral/core';
-import { Button, fontWeights, Tooltip } from '@corral/react/components';
-import { MessagesSquare, Paperclip, Shield } from '@corral/react/icons';
+import type { ModelChoice, TextAttachment } from '@corral/contracts';
+import { REQUEST_TEXT_MAX, requestMode } from '@corral/core';
+import {
+  Button,
+  fontWeights,
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuTrigger,
+  Tooltip,
+} from '@corral/react/components';
+import { MessagesSquare, Paperclip, Plus, Shield } from '@corral/react/icons';
 import { useRouter } from '@tanstack/react-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -11,18 +19,18 @@ import { useServices } from '../../services.tsx';
 import { prepareSessionScreen } from '../../sessionPageEntry.ts';
 import { AutoModelMenu } from '../../workbench/AutoModelMenu.tsx';
 import {
-  autoChoiceFor,
-  autoNotReady,
-  autoReasoningUnsupported,
-  sessionRunMode,
-} from '../../workbench/autoChoice.ts';
-import {
   beginFirstSend,
   firstCreation,
   firstDraftKey,
   forgetFirstCreation,
   transferFirstDraft,
 } from '../../workbench/firstRequest.ts';
+import {
+  modelChoiceFor,
+  modelNotReady,
+  reasoningUnsupported,
+  sessionRunMode,
+} from '../../workbench/modelChoice.ts';
 import { usePreferences } from '../../workbench/preferences.ts';
 import { ComposerCard } from '../../workbench/session/composer/ComposerCard.tsx';
 import { parseComposerDraft, serializeComposerDraft } from '../../workbench/sessionDraft.ts';
@@ -53,7 +61,7 @@ export function FirstRequest({
   const [raw, remember] = useRemembered<string | null>(firstDraftKey(services, projectId), null);
   const draft = useMemo(() => parseComposerDraft(typeof raw === 'string' ? raw : null), [raw]);
   const { text, attachments = [] } = draft;
-  const [selected, choose] = useState<AutoModelChoice | null>(null);
+  const [selected, choose] = useState<ModelChoice | null>(null);
   const [picking, pick] = useState(false);
   const [reading, read] = useState(false);
   const [stage, working] = useState<'busy' | 'savingModel' | 'opening' | null>(null);
@@ -75,11 +83,11 @@ export function FirstRequest({
       : (permission.value.permissionMode ?? permission.value.inherited.mode)
     : null;
   const runMode = sessionRunMode(mode, live);
-  const choice = autoChoiceFor(selected, profiles);
+  const choice = modelChoiceFor(selected, profiles);
   const profile = profiles?.find((p) => p.profileId === choice.modelProfile);
   const blocked =
-    autoNotReady(choice, profiles, runMode) || autoReasoningUnsupported(choice, profiles, runMode);
-  const command = text.trimStart().startsWith('/');
+    modelNotReady(choice, profiles, runMode) || reasoningUnsupported(choice, profiles, runMode);
+  const command = text.trimStart().startsWith('/') && !requestMode(text);
   const tooLong = text.length > REQUEST_TEXT_MAX;
   const disabled = busy || reading;
   const canSend =
@@ -100,9 +108,6 @@ export function FirstRequest({
       serializeComposerDraft({
         text: body,
         attachments: files,
-        intent: null,
-        target: null,
-        targetLabel: null,
         references: [],
       }),
     );
@@ -149,7 +154,7 @@ export function FirstRequest({
       if (selected && current()) {
         working('savingModel');
         const saved = await repository.updateSession(session.sessionId, {
-          auto: selected,
+          choice: selected,
           expectedRevision: session.revision,
         });
         if (!saved.ok) throw new Error();
@@ -241,17 +246,27 @@ export function FirstRequest({
             </div>
           }
           attach={
-            <Tooltip content={tc('attachText')}>
-              <Button
-                size="icon-compact"
-                variant="ghost"
-                disabled={disabled}
-                aria-label={tc('attachText')}
-                onClick={() => picker.current?.click()}
-              >
-                <Paperclip aria-hidden="true" />
-              </Button>
-            </Tooltip>
+            <Menu>
+              <Tooltip content={tc('attachmentActions')}>
+                <MenuTrigger
+                  render={
+                    <Button
+                      size="icon-compact"
+                      variant="ghost"
+                      disabled={disabled}
+                      aria-label={tc('attachmentActions')}
+                    />
+                  }
+                >
+                  <Plus />
+                </MenuTrigger>
+              </Tooltip>
+              <MenuPopup align="start">
+                <MenuItem icon={Paperclip} onClick={() => picker.current?.click()}>
+                  {tc('attachText')}
+                </MenuItem>
+              </MenuPopup>
+            </Menu>
           }
           beforeTarget={
             <Tooltip content={t('openHint')}>

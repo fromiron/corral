@@ -9,7 +9,8 @@ const session = { sessionId: 'session', entries: [] } as unknown as WorkSession;
 const run = (status: RunSummary['status'], startedAt: string): RunSummary => ({
   sessionId: 'session',
   projectId: 'project',
-  corralId: 'team',
+  requestId: startedAt,
+  round: 1,
   runId: startedAt,
   status,
   startedAt,

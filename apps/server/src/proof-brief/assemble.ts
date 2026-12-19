@@ -1,14 +1,15 @@
 import type {
   ChecksCompareBlock,
   CodeFinding,
-  CorralDefinition,
   CriteriaMatrixBlock,
   ProofProvenance,
+  RunInput,
   StructuralPair,
   VerificationReport,
+  WorkRequest,
 } from '@corral/contracts';
 import { MeetingHandoffOrigin } from '@corral/contracts';
-import { type RunProjection, revisedMeetingCriteria } from '@corral/core';
+import { type RunProjection, reviewForRun, revisedMeetingCriteria } from '@corral/core';
 
 type Source = Omit<Extract<ProofProvenance, { kind: 'observed' }>, 'kind'>;
 type Report = { name: string; report: VerificationReport | null };
@@ -123,11 +124,11 @@ export function checksCompare(
         : notRun,
   };
 }
-type Finding = CriteriaMatrixBlock['rows'][number]['reviewFindings'][number] & {
-  criterionId: string;
-  counter: boolean;
-  refs: string[];
-};
+type Row = CriteriaMatrixBlock['rows'][number];
+type Finding = { criterionId: string; refs: string[] } & (
+  | ({ counter: false } & Row['reviewFindings'][number])
+  | ({ counter: true } & Row['counterFindings'][number])
+);
 export function criteriaMatrix(
   lines: string[],
   findings: Finding[],
@@ -150,9 +151,15 @@ export function criteriaMatrix(
     const reviewFindings = [],
       counterFindings = [];
     for (const f of found) {
-      const item = { runId: f.runId, executionId: f.executionId, round: f.round, text: f.text };
-      if (f.counter) counterFindings.push(item);
-      else reviewFindings.push({ ...item, severity: f.severity });
+      const item = { runId: f.runId, round: f.round, text: f.text };
+      if (f.counter) counterFindings.push({ ...item, executionId: f.executionId });
+      else
+        reviewFindings.push({
+          ...item,
+          attemptId: f.attemptId,
+          artifactVersionId: f.artifactVersionId,
+          severity: f.severity,
+        });
     }
     const source = itemMap.find((m) => m.position === i + 1);
     return {
@@ -185,19 +192,18 @@ export function criteriaMatrix(
 
 export function reviewInputs(
   projection: RunProjection,
-  definition: CorralDefinition,
+  input: RunInput,
   startVersion: string,
   readNote: (id: string) => string | null,
-  candidates?: ReadonlySet<string>,
+  work?: WorkRequest | null,
 ) {
   let version = startVersion,
-    lines = definition.input.criteria;
+    lines = input.criteria;
   let itemMap = projection.meetingHandoff?.criteriaItemMap ?? [];
   for (const p of Object.values(projection.patches)) {
     const changed = p.after.criteria;
     if (
       p.kind === 'criteria' &&
-      p.executionIds.length + p.iterationIds.length > 0 &&
       typeof p.after.criteriaVersionId === 'string' &&
       Array.isArray(changed) &&
       changed.every((s): s is string => typeof s === 'string')
@@ -218,45 +224,33 @@ export function reviewInputs(
     const author = projection.artifacts[id]?.authorExecutionId;
     return author ? projection.executions[author] : undefined;
   };
-  const isAdversary = (execution: ReturnType<typeof authorOf>) => {
-    const roleId = execution && projection.tasks[execution.taskId]?.roleId;
-    const role = definition.roles.find((r) => r.id === roleId);
-    return (
-      role?.id === 'adversary' ||
-      (role?.origin?.kind === 'preset' && role.origin.presetId === 'adversary')
-    );
-  };
-  const roundOf = (id: string | null) => (id ? (projection.iterations[id]?.no ?? null) : null);
   const seenNotes = new Set<string>();
-  let verdict: CriteriaMatrixBlock['latestVerdict'] = null;
-  for (const r of Object.values(projection.reviews)) {
-    if (r.criteriaVersionId !== version || (candidates && !candidates.has(r.targetVersionId)))
-      continue;
-    const execution = authorOf(r.reviewVersionId);
-    const counter = isAdversary(execution);
-    if (!counter) verdict = r.verdict;
-    if (!execution) continue;
-    for (const issue of r.issues) {
+  const review = reviewForRun(projection, work);
+  const verdict = review?.verdict ?? null;
+  if (review) {
+    for (const issue of review.findings) {
+      const criterionId = 'c' + issue.criterion;
       findings.push({
         runId: projection.runId,
-        executionId: execution.executionId,
-        round: roundOf(execution.iterationId),
-        text: issue.reason,
-        severity: issue.severity,
+        attemptId: review.attemptId,
+        artifactVersionId: review.artifactVersionId,
+        round: projection.round,
+        text: issue.issue,
+        severity: review.verdict === 'revise' ? 'required' : 'advisory',
         refs: issue.evidenceRefs,
-        criterionId: issue.criterionId,
-        counter,
+        criterionId,
+        counter: false,
       });
       for (const ref of issue.evidenceRefs) {
         const note = projection.artifacts[ref];
         const author = authorOf(ref);
-        const key = issue.criterionId + ':' + ref;
+        const key = criterionId + ':' + ref;
         if (
           !note?.submitted ||
-          note.contract !== 'notes' ||
+          !['text', 'notes'].includes(note.contract) ||
           note.criteriaVersionId !== version ||
           !author ||
-          !isAdversary(author) ||
+          author.purpose !== 'inspect' ||
           seenNotes.has(key)
         )
           continue;
@@ -264,17 +258,16 @@ export function reviewInputs(
         if (!text) continue;
         seenNotes.add(key);
         findings.push({
-          criterionId: issue.criterionId,
+          criterionId,
           text,
           runId: projection.runId,
           executionId: author.executionId,
-          round: roundOf(author.iterationId),
-          severity: issue.severity,
+          round: projection.round,
           counter: true,
           refs: [],
         });
       }
     }
   }
-  return { version, lines, findings, verdict, itemMap };
+  return { version, lines, findings, verdict, itemMap, review };
 }

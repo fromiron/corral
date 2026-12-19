@@ -52,21 +52,19 @@ it.each([false, true])(
               ];
             }),
           );
-          projection.executions['exec-a'] = { nodeId: 'helper' } as never;
-          projection.executions['exec-b'] = { nodeId: 'helper' } as never;
+          projection.executions['exec-a'] = { purpose: 'inspect', name: 'Researcher' } as never;
+          projection.executions['exec-b'] = { purpose: 'inspect', name: 'Researcher' } as never;
           projection.executionOrder = ['exec-a', 'exec-b'];
           projection.output = {
-            nodeId: 'out',
             artifactVersionIds: [`${runId}-a`, `${runId}-a`, `${runId}-b`],
           };
           return { projection };
         },
-        getRunDefinition: async () => ({ nodes: [{ id: 'helper', label: 'Researcher' }] }),
       },
     };
     let search!: ReturnType<typeof useMentionSearch>;
     function Harness() {
-      search = useMentionSearch({ projectId: 'project', sessionId: 'session', runs, team: null });
+      search = useMentionSearch({ projectId: 'project', sessionId: 'session', runs });
       return null;
     }
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -90,9 +88,6 @@ it.each([false, true])(
     const restored = parseComposerDraft(
       serializeComposerDraft({
         text: results.map(mentionToken).join(' '),
-        intent: 'next',
-        target: null,
-        targetLabel: null,
         references: results,
       }),
     );
@@ -138,7 +133,7 @@ it('reads the target again after a failed read, and never searches the source fo
   };
   let search!: ReturnType<typeof useMentionSearch>;
   function Harness() {
-    search = useMentionSearch({ projectId: 'project', sessionId: 'session', runs: [], team: null });
+    search = useMentionSearch({ projectId: 'project', sessionId: 'session', runs: [] });
     return null;
   }
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -165,7 +160,7 @@ it('reads the target again after a failed read, and never searches the source fo
 });
 
 // A read that failed is not kept as "nothing there": each is said, and read again by the next search.
-it('says which lookups failed (the file search, a run’s results, the team’s roles) and reads each again', async () => {
+it('says which lookups failed (the file search and a run’s results) and reads each again', async () => {
   const searchFiles = vi
     .fn<() => Promise<unknown>>()
     .mockRejectedValueOnce(new Error('offline'))
@@ -178,24 +173,18 @@ it('says which lookups failed (the file search, a run’s results, the team’s 
       projection.status = 'succeeded';
       return { projection };
     });
-  const get = vi
-    .fn<() => Promise<unknown>>()
-    .mockRejectedValueOnce(new Error('offline'))
-    .mockResolvedValue({ definition: { roles: [{ id: 'writer', name: 'Writer' }] } });
   fixture.services = {
     workspaces: {
       worktree: async () => ({ missing: false, removedAt: null }),
       binding: async () => ({ projectId: 'project' }),
       searchFiles,
     },
-    repository: { get },
-    transport: { getSnapshot, getRunDefinition: async () => null },
+    transport: { getSnapshot, getRunSnapshot: async () => null },
   };
   const runs = [{ runId: 'run', status: 'succeeded' } as RunSummary];
-  const team = { corralId: 'team', definitionRevision: 1 } as never;
   let search!: ReturnType<typeof useMentionSearch>;
   function Harness() {
-    search = useMentionSearch({ projectId: 'project', sessionId: 'session', runs, team });
+    search = useMentionSearch({ projectId: 'project', sessionId: 'session', runs });
     return null;
   }
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -211,12 +200,11 @@ it('says which lookups failed (the file search, a run’s results, the team’s 
     ),
   );
   const first = await search('');
-  expect(first.unread).toEqual(['files', 'results', 'roles']);
+  expect(first.unread).toEqual(['files', 'results']);
   // What was read is still offered: the run itself comes from the list already in hand.
   expect(first.items.map((item) => item.label)).toEqual(['Run #1']);
   const second = await search('');
   expect(second.unread).toEqual([]);
   expect(getSnapshot).toHaveBeenCalledTimes(2);
-  expect(get).toHaveBeenCalledTimes(2);
-  expect(second.items.map((item) => item.label)).toEqual(['src/a.ts', 'Run #1', 'Writer']);
+  expect(second.items.map((item) => item.label)).toEqual(['src/a.ts', 'Run #1']);
 });

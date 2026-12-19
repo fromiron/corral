@@ -16,7 +16,9 @@ const { values } = parseArgs({
 if (!values.out) throw new Error('usage: extract.ts --out <gold-dir> [--workspace <dir>]');
 const out = assertPrivateDirectory(values.out);
 
-const db = new DatabaseSync(join(values.workspace, '.corral', 'corral.db'), { readOnly: true });
+const db = new DatabaseSync(join(values.workspace, '.corral-state', 'corral.db'), {
+  readOnly: true,
+});
 const meetings: MeetingCase[] = [];
 try {
   const finished = db.prepare(

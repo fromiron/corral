@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
-import type { AutoRunStart, ReviewCommentView } from '@corral/client';
+
+import type { ReviewCommentView } from '@corral/client';
+import type { CreateRunRequest } from '@corral/contracts';
 import type { RunSummary, WorkSession } from '@corral/core';
-import { linearCorral } from '@corral/testkit';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import type { ProfileInfo } from '../../workbench/useModels.ts';
@@ -64,7 +66,7 @@ vi.mock('use-intl', async (original) => {
               throw error;
             },
           })
-        : (key: string) => `${namespace}.${key}`,
+        : Object.assign((key: string) => `${namespace}.${key}`, { has: () => true }),
     useFormatter: () => actual.createFormatter({ locale: 'en', timeZone: 'UTC' }),
   };
 });
@@ -82,7 +84,8 @@ function run(runId: string, status: RunSummary['status'] = 'succeeded'): RunSumm
   return {
     runId,
     status,
-    corralId: 'team',
+    requestId: runId,
+    round: 1,
     projectId: 'project',
     sessionId: 'session',
     startedAt: date,
@@ -90,12 +93,11 @@ function run(runId: string, status: RunSummary['status'] = 'succeeded'): RunSumm
 }
 async function mount(
   options: {
-    corralId?: string | null;
     mode?: 'server' | 'browser';
-    teamMode?: 'none' | 'auto';
-    auto?: WorkSession['auto'];
+    choice?: WorkSession['choice'];
     profiles?: ProfileInfo[] | null;
     page?: boolean;
+    getWorkRequest?: (id: string) => Promise<unknown>;
     onSessionChange?: () => void | Promise<void>;
   } = {},
 ) {
@@ -114,11 +116,10 @@ async function mount(
   const session: WorkSession = {
     sessionId: `session_${crypto.randomUUID()}`,
     projectId: 'project',
-    corralId: options.corralId ?? null,
-    auto:
-      options.auto === undefined
+    choice:
+      options.choice === undefined
         ? { modelProfile: 'chosen-model', reasoning: { mode: 'fixed', level: 'high' } }
-        : options.auto,
+        : options.choice,
     title: 'Session',
     objective: '',
     pinned: false,
@@ -135,11 +136,6 @@ async function mount(
     sessionId: session.sessionId,
   }));
   const listRuns = vi.fn(async () => structuredClone(listedRuns));
-  if (options.teamMode)
-    window.localStorage.setItem(
-      `corral:team-mode:${session.sessionId}`,
-      JSON.stringify(options.teamMode),
-    );
   let comments: ReviewCommentView[] = [
     {
       commentId: 'comment_1',
@@ -156,12 +152,14 @@ async function mount(
       createdAt: date,
     },
   ];
-  const startAuto = vi.fn(async (request: AutoRunStart) => ({
+  const prepareRun = vi.fn(async () => ({
+    ready: true,
+    problems: [] as { code: string; field: string; message: string }[],
+  }));
+  const startRun = vi.fn(async (request: CreateRunRequest) => ({
     runId: 'followup',
     receipt: { commandId: request.commandId, error: null },
-    autoRoute: null,
   }));
-  const startRun = vi.fn(async () => ({ runId: 'old_graph_run', receipt: { error: null } }));
   const recordFeedback = vi.fn(
     async (_id: string, batch: { sent: boolean; commentIds: string[] }) => {
       if (batch.sent)
@@ -182,30 +180,26 @@ async function mount(
     projection: {
       output: null,
       artifacts: {},
+      tasks: {},
       executionOrder: ['execution'],
-      executions: { execution: { status: 'running', nodeId: 'writer' } },
+      executions: { execution: { status: 'active', purpose: 'main', name: 'Writer' } },
     },
   }));
   fixture.services = {
     mode: options.mode ?? 'server',
     live: true,
     workspaceId: 'review-test-host',
-    startAuto,
     repository: {
       getSession: vi.fn(async () => session),
-      get: vi.fn(async () => ({
-        corralId: 'team',
-        definitionRevision: 1,
-        definition: linearCorral(['writer']),
-      })),
       addSessionEntry,
     },
     transport: {
+      prepareRun,
       startRun,
       sendCommand,
       listRuns,
       getSnapshot,
-      getRunDefinition: vi.fn(async () => linearCorral(['writer'])),
+      getWorkRequest: options.getWorkRequest,
     },
     workspaces: {
       feedbackText,
@@ -223,26 +217,28 @@ async function mount(
   const render = async (runs = [run('latest'), run('older')]) => {
     await act(async () =>
       root.render(
-        options.page ? (
-          options.onSessionChange ? (
-            <ReviewContent
-              session={session}
-              search={{}}
-              onSearch={() => {}}
-              onSessionChange={options.onSessionChange}
-            />
+        <IntlProvider locale="en">
+          {options.page ? (
+            options.onSessionChange ? (
+              <ReviewContent
+                session={session}
+                search={{}}
+                onSearch={() => {}}
+                onSessionChange={options.onSessionChange}
+              />
+            ) : (
+              <ReviewContent session={session} search={{}} onSearch={() => {}} />
+            )
           ) : (
-            <ReviewContent session={session} search={{}} onSearch={() => {}} />
-          )
-        ) : (
-          <CommentsPanel
-            session={session}
-            runs={runs}
-            comments={comments}
-            current={null}
-            onChange={async () => {}}
-          />
-        ),
+            <CommentsPanel
+              session={session}
+              runs={runs}
+              comments={comments}
+              current={null}
+              onChange={async () => {}}
+            />
+          )}
+        </IntlProvider>,
       ),
     );
   };
@@ -279,7 +275,7 @@ async function mount(
     render,
     remount,
     clickSend,
-    startAuto,
+    prepareRun,
     startRun,
     recordFeedback,
     addSessionEntry,
@@ -297,106 +293,69 @@ async function mount(
 }
 
 it.each([
-  {
-    name: 'no saved team',
-    corralId: null,
-    mode: 'server' as const,
-    teamMode: 'none' as const,
-    expectedTeam: 'none',
-    expectedMode: 'live',
-  },
-  {
-    name: 'saved team',
-    corralId: 'team',
-    mode: 'server' as const,
-    expectedTeam: { corralId: 'team' },
-    expectedMode: 'live',
-  },
-  {
-    name: 'automatic team',
-    corralId: null,
-    mode: 'server' as const,
-    teamMode: 'auto' as const,
-    expectedTeam: 'auto',
-    expectedMode: 'live',
-  },
-  {
-    name: 'browser demo',
-    corralId: null,
-    mode: 'browser' as const,
-    expectedTeam: 'none',
-    expectedMode: 'mock',
-  },
-])(
-  'review follows the ordinary conversation for $name',
-  async ({ expectedTeam, expectedMode, ...options }) => {
-    const view = await mount(options);
-    await view.clickSend();
-    expect(view.startAuto).toHaveBeenCalledTimes(1);
-    expect(view.startAuto.mock.calls[0]?.[0]).toMatchObject({
-      sessionId: view.session.sessionId,
-      brief: await view.feedbackText(),
-      choice: view.session.auto,
-      mode: expectedMode,
-      team: expectedTeam,
-      conversation: { throughRunId: 'latest' },
-    });
-    expect(view.startAuto.mock.calls[0]?.[0]).not.toHaveProperty('startFrom');
-    expect(view.startRun).not.toHaveBeenCalled();
-    expect(view.recordFeedback).toHaveBeenCalledWith(
-      view.session.sessionId,
-      expect.objectContaining({ commentIds: ['comment_1'], sent: true, runId: 'followup' }),
-    );
-    expect(view.addSessionEntry).toHaveBeenCalledWith(
-      view.session.sessionId,
-      expect.objectContaining({
-        state: 'started',
-        commandId: view.startAuto.mock.calls[0]?.[0].commandId,
-        // The start the server would use, as the composer's new requests record it.
-        start: {
-          choice: view.session.auto,
-          team: expectedTeam,
-          mode: expectedMode,
-        },
-      }),
-    );
-  },
-);
+  { name: 'plain conversation', mode: 'server' as const, expectedMode: 'live' },
+  { name: 'browser demo', mode: 'browser' as const, expectedMode: 'mock' },
+])('review follows the ordinary conversation for $name', async ({ expectedMode, ...options }) => {
+  const view = await mount(options);
+  await view.clickSend();
+  expect(view.startRun).toHaveBeenCalledTimes(1);
+  expect(view.startRun.mock.calls[0]?.[0]).toMatchObject({
+    sessionId: view.session.sessionId,
+    brief: await view.feedbackText(),
+    choice: view.session.choice,
+    mode: expectedMode,
+    conversation: { throughRunId: 'latest' },
+  });
+  expect(view.startRun.mock.calls[0]?.[0]).not.toHaveProperty('startFrom');
+  expect(view.recordFeedback).toHaveBeenCalledWith(
+    view.session.sessionId,
+    expect.objectContaining({ commentIds: ['comment_1'], sent: true, runId: 'followup' }),
+  );
+  expect(view.addSessionEntry).toHaveBeenCalledWith(
+    view.session.sessionId,
+    expect.objectContaining({
+      state: 'started',
+      commandId: view.startRun.mock.calls[0]?.[0].commandId,
+      // The start the server would use, as the composer's new requests record it.
+      start: {
+        choice: view.session.choice,
+        mode: expectedMode,
+      },
+    }),
+  );
+});
 
 it('a refused request preserves draft comments and never reports Sent', async () => {
-  const view = await mount({ corralId: 'deleted_team' });
-  view.startAuto.mockResolvedValueOnce({
+  const view = await mount();
+  view.startRun.mockResolvedValueOnce({
     runId: null,
     receipt: {
       commandId: 'refused',
-      error: { code: 'TARGET_NOT_FOUND', message: 'The selected team no longer exists.' },
+      error: { code: 'TARGET_NOT_FOUND', message: 'The selected model no longer exists.' },
     },
-    autoRoute: null,
   } as never);
   await view.clickSend();
   expect(view.comments()[0]?.state).toBe('draft');
-  expect(view.startAuto.mock.calls[0]?.[0].team).toEqual({ corralId: 'deleted_team' });
   expect(view.recordFeedback).toHaveBeenCalledWith(
     view.session.sessionId,
     expect.objectContaining({ sent: false, runId: null }),
   );
-  expect(view.container.textContent).toContain('The selected team no longer exists.');
+  expect(view.container.textContent).toContain('The selected model no longer exists.');
   expect(view.container.textContent).not.toContain('Review.sent');
 });
 
-it('an unknown start retries the original command, model, team, context and comments after remount', async () => {
-  const view = await mount({ corralId: 'team' });
-  view.startAuto.mockRejectedValueOnce(new Error('response lost'));
+it('an unknown start retries the original command, model, context and comments after remount', async () => {
+  const view = await mount();
+  view.startRun.mockRejectedValueOnce(new Error('response lost'));
   await view.clickSend();
   expect(view.recordFeedback).not.toHaveBeenCalled();
-  expect(view.startAuto).toHaveBeenCalledTimes(1);
-  const original = structuredClone(view.startAuto.mock.calls[0]?.[0]);
-  view.session.auto = { modelProfile: 'changed-model' };
-  view.session.corralId = null;
+  expect(view.startRun).toHaveBeenCalledTimes(1);
+  const original = structuredClone(view.startRun.mock.calls[0]?.[0]);
+  view.session.choice = { modelProfile: 'changed-model' };
   view.addDraft();
   await view.remount([run('possibly_started', 'running'), run('newer_ended'), run('latest')]);
   await view.clickSend();
-  expect(view.startAuto.mock.calls[1]?.[0]).toEqual(original);
+  expect(view.startRun.mock.calls[1]?.[0]).toEqual(original);
   expect(view.feedbackText).toHaveBeenCalledTimes(1);
   expect(view.recordFeedback).toHaveBeenCalledWith(
     view.session.sessionId,
@@ -410,12 +369,12 @@ it('a failed session record cannot turn an accepted follow-up into another run',
   const view = await mount();
   view.addSessionEntry.mockRejectedValueOnce(new Error('entry response lost'));
   await view.clickSend();
-  expect(view.startAuto).toHaveBeenCalledTimes(1);
-  const original = structuredClone(view.startAuto.mock.calls[0]?.[0]);
+  expect(view.startRun).toHaveBeenCalledTimes(1);
+  const original = structuredClone(view.startRun.mock.calls[0]?.[0]);
   expect(view.comments()[0]?.state).toBe('submitted');
   await view.remount([run('followup', 'running'), run('latest')]);
   await view.clickSend();
-  expect(view.startAuto.mock.calls[1]?.[0]).toEqual(original);
+  expect(view.startRun.mock.calls[1]?.[0]).toEqual(original);
   expect(view.addSessionEntry).toHaveBeenLastCalledWith(
     view.session.sessionId,
     expect.objectContaining({ runId: 'followup', commandId: original?.commandId }),
@@ -426,19 +385,20 @@ it('with one destination there is no destination choice; the send button says wh
   const view = await mount();
   expect(view.container.querySelector('select[aria-label="Review.sendTo"]')).toBeNull();
   await view.clickSend();
-  expect(view.startAuto).toHaveBeenCalledTimes(1);
+  expect(view.startRun).toHaveBeenCalledTimes(1);
 });
 
-it('with two running executions the destination is chosen before sending', async () => {
+it('always sends feedback to the main agent while a parallel investigation runs', async () => {
   const view = await mount();
   view.getSnapshot.mockImplementation(async () => ({
     projection: {
       output: null,
       artifacts: {},
+      tasks: {},
       executionOrder: ['execution', 'reviewer_execution'],
       executions: {
-        execution: { status: 'running', nodeId: 'writer' },
-        reviewer_execution: { status: 'running', nodeId: 'reviewer' },
+        execution: { status: 'active', purpose: 'main', name: 'Writer' },
+        reviewer_execution: { status: 'active', purpose: 'inspect', name: 'Investigator' },
       },
     },
   }));
@@ -447,38 +407,26 @@ it('with two running executions the destination is chosen before sending', async
   const select = view.container.querySelector<HTMLSelectElement>(
     'select[aria-label="Review.sendTo"]',
   );
-  if (!select) throw new Error('missing feedback destination');
-  expect([...select.options].map((option) => option.value)).toEqual([
-    'execution',
-    'reviewer_execution',
-  ]);
-  const send = [...view.container.querySelectorAll('button')].find(
-    (button) => button.textContent === 'Review.sendReview',
-  );
-  expect(send?.disabled).toBe(true);
-  await act(async () => {
-    select.value = 'reviewer_execution';
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-  });
+  expect(select).toBeNull();
   await view.clickSend();
-  expect(view.startAuto).not.toHaveBeenCalled();
+  expect(view.startRun).not.toHaveBeenCalled();
   expect(view.sendCommand).toHaveBeenCalledWith(
     expect.objectContaining({
       type: 'steer',
       runId: 'active',
-      payload: expect.objectContaining({ targetExecutionId: 'reviewer_execution' }),
+      payload: expect.objectContaining({ targetExecutionId: 'execution' }),
     }),
   );
 });
 
-it('active execution feedback keeps the Run controls path', async () => {
+it('active execution feedback keeps the current conversation', async () => {
   const view = await mount();
   await view.render([run('active', 'running')]);
   await act(async () => {});
   // The running execution is the only destination, so it is the one sending goes to.
   expect(view.container.querySelector('select[aria-label="Review.sendTo"]')).toBeNull();
   await view.clickSend();
-  expect(view.startAuto).not.toHaveBeenCalled();
+  expect(view.startRun).not.toHaveBeenCalled();
   expect(view.sendCommand).toHaveBeenCalledWith(
     expect.objectContaining({
       type: 'steer',
@@ -486,7 +434,7 @@ it('active execution feedback keeps the Run controls path', async () => {
       payload: {
         targetExecutionId: 'execution',
         text: await view.feedbackText(),
-        delivery: 'next_request',
+        delivery: 'interrupt',
       },
     }),
   );
@@ -497,24 +445,24 @@ it('active execution feedback keeps the Run controls path', async () => {
 });
 
 it('model loading cannot freeze an invented default before the connected model is known', async () => {
-  const view = await mount({ auto: null, profiles: null });
+  const view = await mount({ choice: null, profiles: null });
   const send = [...view.container.querySelectorAll('button')].find(
     (button) => button.textContent === 'Review.sendReview',
   );
   expect(send?.disabled).toBe(true);
   await act(async () => send?.click());
-  expect(view.startAuto).not.toHaveBeenCalled();
+  expect(view.startRun).not.toHaveBeenCalled();
   fixture.profiles = [{ profileId: 'connected-other', label: 'Connected model', available: true }];
   await view.render();
   await view.clickSend();
-  expect(view.startAuto.mock.calls[0]?.[0].choice).toEqual({ modelProfile: 'connected-other' });
+  expect(view.startRun.mock.calls[0]?.[0].choice).toEqual({ modelProfile: 'connected-other' });
 });
 
 it.each([
   {
     name: 'disconnected model',
     profile: { profileId: 'chosen-model', label: 'Chosen model', available: false },
-    note: 'Sessions.autoNotReady',
+    note: 'Sessions.modelNotReady',
   },
   {
     name: 'unsupported reasoning',
@@ -528,7 +476,7 @@ it.each([
   );
   expect(send?.disabled).toBe(true);
   await act(async () => send?.click());
-  expect(view.startAuto).not.toHaveBeenCalled();
+  expect(view.startRun).not.toHaveBeenCalled();
   expect(view.recordFeedback).not.toHaveBeenCalled();
   expect(view.container.textContent).toContain(note);
 });
@@ -538,13 +486,12 @@ it('keeps review run state current so the next comment follows the reply just co
   // The shown text, so a key missing from the catalog fails here instead of showing its name.
   fixture.catalog = messages;
   const view = await mount({ page: true });
-  view.startAuto.mockImplementationOnce(async (request) => {
+  view.startRun.mockImplementationOnce(async (request) => {
     view.setListedRuns([run('followup', 'running'), run('latest'), run('older')]);
     view.addDraft();
     return {
       runId: 'followup',
       receipt: { commandId: request.commandId, error: null },
-      autoRoute: null,
     };
   });
   await view.clickSend();
@@ -563,10 +510,10 @@ it('keeps review run state current so the next comment follows the reply just co
   expect(view.container.textContent).toContain(messages.Widgets.runLoading);
   await act(async () => vi.advanceTimersByTimeAsync(1500));
   await view.clickSend();
-  expect(view.startAuto.mock.calls[1]?.[0].conversation).toEqual({ throughRunId: 'followup' });
+  expect(view.startRun.mock.calls[1]?.[0].conversation).toEqual({ throughRunId: 'followup' });
 });
 
-it('ignores late Run controls targets from the run just left', async () => {
+it('ignores late receivers from the run just left', async () => {
   const view = await mount();
   let resolve!: (snapshot: Awaited<ReturnType<typeof view.getSnapshot>>) => void;
   view.getSnapshot.mockImplementationOnce(
@@ -582,8 +529,9 @@ it('ignores late Run controls targets from the run just left', async () => {
       projection: {
         output: null,
         artifacts: {},
+        tasks: {},
         executionOrder: ['ended-execution'],
-        executions: { 'ended-execution': { status: 'running', nodeId: 'writer' } },
+        executions: { 'ended-execution': { status: 'active', purpose: 'main', name: 'Writer' } },
       },
     } as unknown as Awaited<ReturnType<typeof view.getSnapshot>>),
   );
@@ -611,4 +559,30 @@ it('notifies the embedded session owner after feedback is recorded, not on initi
   });
   await view.clickSend();
   expect(changed).toHaveBeenCalledTimes(1);
+});
+it('keeps draft comments unsent when the selected model can no longer be prepared', async () => {
+  const view = await mount();
+  view.prepareRun.mockResolvedValueOnce({
+    ready: false,
+    problems: [{ code: 'TARGET_NOT_FOUND', field: 'model', message: 'The model changed.' }],
+  });
+  await view.clickSend();
+  expect(view.startRun).not.toHaveBeenCalled();
+  expect(view.recordFeedback).not.toHaveBeenCalled();
+  expect(view.comments()[0]?.state).toBe('draft');
+  expect(view.container.textContent).toContain('The model changed.');
+});
+
+it('does not start another request while the finished run is waiting for result adoption', async () => {
+  const view = await mount();
+  await view.render([
+    { ...run('latest'), work: { phase: 'awaiting_approval', revision: 5, paused: false } },
+  ]);
+  const send = [...view.container.querySelectorAll('button')].find(
+    (node) => node.textContent === 'Review.sendReview',
+  );
+  expect(send?.disabled).toBe(true);
+  await act(async () => send?.click());
+  expect(view.startRun).not.toHaveBeenCalled();
+  expect(view.recordFeedback).not.toHaveBeenCalled();
 });

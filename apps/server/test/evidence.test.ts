@@ -5,8 +5,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
 import { type AgentSettlement, type RunEvidence, VerificationReport } from '@corral/contracts';
-import { openDatabase, SqliteEvidenceStore } from '@corral/storage-sqlite';
-import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
+import { emptyProjection, type RunProjection } from '@corral/core';
+import { openDatabase, SqliteEvidenceStore, SqliteRunStore } from '@corral/storage-sqlite';
+import {
+  agentConfig,
+  FakeClock,
+  Gate,
+  runSnapshot,
+  ScriptedAgentAdapter,
+  SequentialIdFactory,
+} from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { EvidenceRecorder } from '../src/evidence/recorder.ts';
 import { startCorralServer } from '../src/index.ts';
@@ -49,7 +57,7 @@ async function serve(script: Script) {
       agents,
     });
   let server = await boot(new ScriptedAgentAdapter({ turns: 1, collaborate: false, script }));
-  const db = openDatabase(join(workspace, '.corral', 'corral.db'));
+  const db = openDatabase(join(workspace, '.corral-state', 'corral.db'));
   cleanups.push(async () => {
     db.close();
     await server.close();
@@ -120,14 +128,13 @@ async function serve(script: Script) {
       );
     },
     async start() {
-      const response = await post(`${api()}/runs/auto`, {
+      const response = await post(`${api()}/runs`, {
         schemaVersion: '0.1',
         commandId: `cmd_evidence_${++serial}`,
         sessionId,
         brief: `request ${serial}`,
         choice: { modelProfile: 'model-a' },
         mode: 'mock',
-        team: 'none',
         permissionMode: 'auto',
       });
       expect(response.status).toBe(201);
@@ -416,22 +423,22 @@ function ledger(
   const session = (id: string) =>
     db
       .prepare(
-        `INSERT INTO work_sessions (id,project_id,corral_id,title,objective,pinned,revision,created_at,
-           updated_at,archived_at,entries_json) VALUES (?,'default',NULL,'t','',0,1,?,?,NULL,'[]')`,
+        `INSERT INTO work_sessions (id,project_id,title,objective,pinned,revision,created_at,
+           updated_at,archived_at,entries_json) VALUES (?,'default','t','',0,1,?,?,NULL,'[]')`,
       )
       .run(id, stamp, stamp);
   const run = (
     id: string,
     sessionId: string,
     snapshot: Record<string, unknown> = { mode: 'live' },
-    status = 'succeeded',
+    status: RunProjection['status'] = 'succeeded',
   ) =>
-    db
-      .prepare(
-        `INSERT INTO runs (id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,
-           started_at,project_id,session_id) VALUES (?,'c','h',?,?,0,'{"artifacts":{}}',?,'default',?)`,
-      )
-      .run(id, JSON.stringify(snapshot), status, stamp, sessionId);
+    new SqliteRunStore(db).insertRun({
+      runId: id,
+      sessionId,
+      snapshot: runSnapshot({ requestId: 'request_' + id, startedAt: stamp, ...snapshot }),
+      projection: { ...emptyProjection(id), status },
+    });
   const kept = (runId: string, sessionId: string, idleDays: number, bytes = 100) => {
     for (const id of [`result_${runId}`, `runtime_${runId}`, `response_${runId}`])
       db.prepare(
@@ -547,9 +554,9 @@ it('records a Run an external agent took on as agent-reported, with writes obser
   session('s');
   run('run_a', 's', {
     mode: 'live',
-    definition: { roles: [{ id: 'lead', externalAgentId: 'agent_one' }] },
+    main: agentConfig({ externalAgentId: 'agent_one' }),
   });
-  run('run_b', 's', { mode: 'live', definition: { roles: [{ id: 'lead' }] } });
+  run('run_b', 's', { mode: 'live' });
   recorder.ended('run_a');
   recorder.ended('run_b');
   await recorder.idle();

@@ -3,7 +3,7 @@ import { type MessageBranchPreview, SESSION_TITLE_MAX } from '@corral/contracts'
 import { Button, Menu, MenuPopup, MenuTrigger, Tooltip } from '@corral/react/components';
 import { GitBranch, Play } from '@corral/react/icons';
 import { useNavigate, useRouter } from '@tanstack/react-router';
-import { useId, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { projectsChanged } from '../projects.ts';
 import { useServices } from '../services.tsx';
@@ -47,9 +47,7 @@ function RerunRequest({ runId, request, disabled }: RerunProps) {
   const [open, setOpen] = useState(false),
     [checked, setChecked] = useState<Checked | null>(null),
     [busy, setBusy] = useState<'starting' | 'setup' | null>(null),
-    [error, setError] = useState<string | null>(null),
-    [crewClosed, setCrewClosed] = useState(false);
-  const reasonId = useId();
+    [error, setError] = useState<string | null>(null);
   const asked = useRef(0);
   const held = useRef(new Map<string, string>());
   if (mode !== 'server' || !workspaces) return null;
@@ -119,7 +117,6 @@ function RerunRequest({ runId, request, disabled }: RerunProps) {
       else if (owner) setError(text(`Refusal.${holderKind(owner)}`));
       else if (unconfirmed)
         setError(answered ? t('unavailable') : text('Compare.launchUnconfirmed'));
-      else if (failure.code === 'GRAPH_INVALID') setCrewClosed(true);
       else if (t.has(`refused.${failure.code}`)) setError(t(`refused.${failure.code}`));
       else if (text.has(`Failure.code.${failure.code}`))
         setError(text(`Failure.code.${failure.code}`));
@@ -138,13 +135,10 @@ function RerunRequest({ runId, request, disabled }: RerunProps) {
         : way === 'then' && checked.then?.kind !== 'checkpoint'
           ? t('then.none')
           : null;
-  const said = crewClosed ? t('refused.GRAPH_INVALID') : error;
   const row = (way: Way, icon: typeof Play) => {
     const reason = closed(way);
     const preview = checked?.[way];
-    return crewClosed ? (
-      <BranchFileChoice way={way} icon={icon} disabled aria-describedby={reasonId} />
-    ) : (
+    return (
       <BranchFileChoice
         way={way}
         icon={icon}
@@ -182,9 +176,9 @@ function RerunRequest({ runId, request, disabled }: RerunProps) {
           </MenuTrigger>
         </Tooltip>
         <MenuPopup align="end" className="w-[300px]">
-          {said ? (
-            <p id={reasonId} role="alert" className="px-2 py-1.5 text-caption text-danger">
-              {said}
+          {error ? (
+            <p role="alert" className="px-2 py-1.5 text-caption text-danger">
+              {error}
             </p>
           ) : null}
           {row('then', GitBranch)}

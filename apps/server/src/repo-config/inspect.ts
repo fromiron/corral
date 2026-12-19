@@ -1,7 +1,6 @@
 import { lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  CorralDefinition,
   RegisteredCheck,
   type SharedConfigStatus,
   type SharedItem,
@@ -73,15 +72,13 @@ export function inspectConfig(root: string | null): ConfigInspection {
   };
   if (!root) return view;
   const kindOf = (path: string) =>
-    /^crews\/[^/]+\.json$/.test(path)
-      ? 'crew'
-      : /^skills\/[^/]+\/SKILL\.md$/.test(path)
-        ? 'skill'
-        : path === 'checks.json'
-          ? 'check'
-          : path === 'scenarios.json'
-            ? 'scenario'
-            : 'unknown';
+    /^skills\/[^/]+\/SKILL\.md$/.test(path)
+      ? 'skill'
+      : path === 'checks.json'
+        ? 'check'
+        : path === 'scenarios.json'
+          ? 'scenario'
+          : 'unknown';
   const ids = new Set<string>();
   const collect = (item: SharedItem) => {
     if (item.kind === 'scenario' || item.kind === 'check') {
@@ -113,7 +110,7 @@ export function inspectConfig(root: string | null): ConfigInspection {
       );
       for (const entry of entries) {
         const path = prefix ? `${prefix}/${entry.name}` : entry.name;
-        const collection = path === 'crews' || path === 'skills';
+        const collection = path === 'skills';
         if (!prefix && !collection && path !== 'checks.json' && path !== 'scenarios.json') {
           if (
             entry.isFile() &&
@@ -143,9 +140,7 @@ export function inspectConfig(root: string | null): ConfigInspection {
           const text = decodeText(bytes);
           if (kind === 'skill') {
             collect({ kind, path, content: text, ...skillMetadata(path, text) });
-          } else if (kind === 'crew')
-            collect({ kind, path, definition: CorralDefinition.parse(JSON.parse(text)) });
-          else {
+          } else {
             const array: unknown = JSON.parse(text);
             if (!Array.isArray(array)) throw new Error('Expected an array');
             let valid = 0;

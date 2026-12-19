@@ -124,8 +124,6 @@ const denied = (message: string) =>
 export function externalDirectiveText(directive: DeliveredDirective): string {
   if (directive.origin === 'user')
     return `Instruction from the person supervising this run (${directive.directiveId}): ${directive.text}`;
-  if (directive.advice)
-    return `Advice from this run's advisor, not from the person (${directive.advice.severity}, ${directive.advice.from}): ${directive.text}`;
   return `Note from Corral, not from the person (${directive.directiveId}): ${directive.text}`;
 }
 
@@ -137,8 +135,7 @@ function requestText(input: AgentStartInput, instruct: boolean, continuedBrief?:
         ? input.assignment.body
         : '';
   return [
-    instruct ? input.role.prompt : '',
-    input.stepInstruction ?? '',
+    instruct ? input.agent.prompt : '',
     assignment,
     ...input.inputs.map((item) => {
       const text =
@@ -309,7 +306,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
   let currentModeId: string | undefined;
   let loading = false;
   let handoffDue = false;
-  let instructed = new Set<string>();
+  let lastInstruction: string | undefined;
   let toolCalls = new Map<string, AcpToolCallState>();
   let v2ToolCalls = new Map<string, Record<string, unknown>>();
   let unread = makeAcpUnreadToolCalls();
@@ -470,6 +467,14 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
             : mergeToolCallState(toolCalls.get(event.toolCall.toolCallId), event.toolCall);
         toolCalls.set(merged.toolCallId, merged);
         if (turn) reportToolCall(turn, merged);
+      } else if (event._tag === 'PlanUpdated' && turn?.modelCallId && !turn.meeting) {
+        const active = turn;
+        const id = turn.modelCallId;
+        const send = active.host.reportExternalPlan;
+        if (send && !active.cancellation.aborted) {
+          watchdog?.touch();
+          active.reports = active.reports.then(() => send(id, event.items)).catch(() => {});
+        }
       } else if (event._tag === 'ContentDelta' && turn?.modelCallId) {
         turn.text += event.text;
         turn.host.streamText({
@@ -669,7 +674,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
     modes = undefined;
     applyOptions(response.configOptions, version === 1 ? response.modes : undefined);
     openedModeId = currentModeId;
-    if (origin === 'new') instructed = new Set();
+    if (origin === 'new') lastInstruction = undefined;
     options.onSession?.({
       sessionId: id,
       ...(version === 2 ? { protocolVersion: version } : {}),
@@ -918,7 +923,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
           await enterMode(
             peer,
             id,
-            !input.role.allowedWorkTools.some((name) => WRITE_TOOLS.includes(name)),
+            !input.agent.allowedWorkTools.some((name) => WRITE_TOOLS.includes(name)),
             active.permissionMode,
             active.meeting,
           );
@@ -942,7 +947,8 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
           ? await host.prepareModelRequest(undefined, { claimReportOffered })
           : await host.prepareModelRequest();
         const directives = permit.directives.length > 0 ? permit.directives : queued;
-        const instruct = first && continuedBrief === undefined && !instructed.has(input.role.id);
+        const instruct =
+          first && continuedBrief === undefined && lastInstruction !== input.agent.prompt;
         const text = [
           handoff ?? '',
           first ? requestText(input, instruct, continuedBrief) : '',
@@ -962,7 +968,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
           if (changedSelection) throw new InvalidSetting();
           break;
         }
-        instructed.add(input.role.id);
+        lastInstruction = input.agent.prompt;
         active.modelCallId = permit.modelCallId;
         active.text = '';
         active.chunks = 0;
@@ -1057,12 +1063,13 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
           rawUsage,
         } = parseTurnUsage('result' in outcome ? outcome.result.usage : undefined);
         if ('result' in outcome) host.reportExternalTurn?.(counts);
-        const v2Stop = v2 && 'result' in outcome ? outcome.result.stopReason : undefined;
-        if (v2Stop === 'cancelled' && !cut) state.cancelled = true;
+        const stop = 'result' in outcome ? outcome.result.stopReason : undefined;
+        if (stop === 'cancelled' && !cut) state.cancelled = true;
+        const incomplete = 'result' in outcome && !cut && !state.cancelled && stop !== 'end_turn';
         const lost =
           active.permissionDenied ||
           timedOut ||
-          v2Stop === 'error' ||
+          incomplete ||
           ('error' in outcome && !(cut && (state.cancelled || state.interrupted)));
         const progressText = v2?.progressText();
         await host.observe({
@@ -1088,7 +1095,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
           };
         if ('error' in outcome) {
           if (lost) throw outcome.error;
-        } else if (v2Stop === 'error') {
+        } else if (incomplete) {
           throw new Error('ACP foreground work failed');
         } else if (!cut && !state.cancelled) finalTextModelCallId = permit.modelCallId;
       }

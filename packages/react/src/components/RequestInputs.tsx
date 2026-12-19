@@ -203,12 +203,8 @@ export function RequestLine({
     </section>
   ) : null;
   const instructions = entry.directives.filter((item) => item.origin === 'user').length;
-  const advices = entry.directives.filter((item) => item.origin === 'advice').length;
   const firsts = (
-    <>
-      {instructions > 0 ? <Badge>{t('withInstructions', { count: instructions })}</Badge> : null}
-      {advices > 0 ? <Badge>{t('withAdvice', { count: advices })}</Badge> : null}
-    </>
+    <>{instructions > 0 ? <Badge>{t('withInstructions', { count: instructions })}</Badge> : null}</>
   );
   if (!inputs?.recorded)
     return (
@@ -303,7 +299,7 @@ export function RequestCarried({
   const t = useTranslations('RequestInputs');
   const tt = useTranslations('Transcript');
   const later = inputs.changed !== null;
-  const { request, role, step, criteria, directives } = inputs.instructions;
+  const { request, role, criteria, directives } = inputs.instructions;
   const { material } = inputs;
   const toolNames = [...new Set(material.toolResults.map((tool) => tool.name))];
   const hasMaterial =
@@ -316,7 +312,7 @@ export function RequestCarried({
   return (
     <div className="flex flex-col gap-3 text-caption">
       {inputs.changed ? <Changed inputs={inputs} t={t} /> : null}
-      {request || role || step || criteria || directives.length ? (
+      {request || role || criteria || directives.length ? (
         <Group label={t('group.instructions')}>
           {directives.map((directive) => (
             <Row
@@ -327,7 +323,6 @@ export function RequestCarried({
                   tt('corralNote')
                 ) : (
                   <span className="line-clamp-3 whitespace-pre-wrap break-words">
-                    {directive.origin === 'advice' ? `${t('advice')}: ` : ''}
                     {directive.text}
                   </span>
                 )
@@ -346,14 +341,6 @@ export function RequestCarried({
           ) : null}
           {role ? (
             <Row quiet={later} name={t('role')} state={bytes(role.bytes)} body={role.text} />
-          ) : null}
-          {step ? (
-            <Row
-              quiet={later}
-              name={t('step')}
-              state={step.text === null ? undefined : bytes(step.bytes)}
-              body={step.text ?? undefined}
-            />
           ) : null}
           {criteria ? (
             criteria.changed ? (

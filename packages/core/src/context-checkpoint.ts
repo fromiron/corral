@@ -23,7 +23,7 @@ export function encodeContextCheckpoint(
     runtime: state.context.runtime,
     contextHash: state.context.contextHash,
     messages: state.context.context.messages.map(reference),
-    role: reference(state.role),
+    agent: reference(state.agent),
     criteria: reference(state.criteria),
     protectedContext: reference(state.protectedContext),
     ...(committedSources.length || state.sources?.length
@@ -37,7 +37,7 @@ export function checkpointReferences(raw: unknown): string[] {
   const stored = ContextCheckpointV2.parse(raw);
   return [
     ...stored.messages,
-    stored.role,
+    stored.agent,
     stored.criteria,
     stored.protectedContext,
     ...(stored.sources ?? []),
@@ -52,7 +52,7 @@ export function decodeContextCheckpoint(
     state = RuntimeCheckpointState.parse(raw);
   } else {
     const stored = ContextCheckpointV2.parse(raw);
-    const value = (ref: typeof stored.role) => {
+    const value = (ref: typeof stored.agent) => {
       const text = read(ref.artifactVersionId);
       if (text === null || hash(text) !== ref.hash || utf8ToBytes(text).length !== ref.bytes)
         throw new Error('checkpoint referenced content is missing or changed');
@@ -67,7 +67,7 @@ export function decodeContextCheckpoint(
         context: { messages: stored.messages.map(value) },
         contextHash: stored.contextHash,
       },
-      role: value(stored.role),
+      agent: value(stored.agent),
       criteria: value(stored.criteria),
       protectedContext: value(stored.protectedContext),
       ...(stored.sources ? { sources: stored.sources.map(value) } : {}),

@@ -1,17 +1,15 @@
-import {
-  type AgentAdapter,
-  type AgentHost,
-  type AgentSettlement,
-  type CorralDefinition,
-  CorralDefinition as Definition,
-  type RunCommand,
-  type RunEvent,
+import type {
+  AgentAdapter,
+  AgentHost,
+  AgentSettlement,
+  RunCommand,
+  RunEvent,
+  StartRunRequest,
 } from '@corral/contracts';
 import {
-  collaborationCorral,
   FakeClock,
   Gate,
-  linearCorral,
+  runRequest,
   ScriptedAgentAdapter,
   type ScriptedAgentOptions,
   SequentialIdFactory,
@@ -19,27 +17,17 @@ import {
 import { describe, expect, it } from 'vitest';
 import {
   type AdmissionConfig,
-  applyEvent,
   Coordinator,
   canonicalJson,
-  emptyProjection,
   InProcessTransport,
   type RunProjection,
   SPEC_HARD_CAPS,
   waitForProjection,
 } from '../src/index.ts';
-// The recorded streams were made from this definition; the shipped example has moved on (#20).
-import researchTeam from './fixtures/research-team.before-criteria-input.corral.json' with {
-  type: 'json',
-};
 import { NO_PROGRESS_APPROVAL } from './no-progress-gate.ts';
+import { investigationRequest } from './request-fixtures.ts';
 
-// Golden event streams for the admission refactor. They were recorded
-// from the Coordinator *before* its checks moved into gates, and the default gate set must
-// reproduce them byte for byte. Each scenario passes through an admission point: model request
-// admission (budget, no progress), tool authorization (role allowlist, limits), the closed
-// question check that runs before the safe boundary, and tool execution.
-//
+// Compare the complete event history with a reviewed admission trace.
 // Re-recording is deliberate:
 //   CORRAL_UPDATE_GOLDEN=1 pnpm exec vitest run --project core admission-golden -u
 // Without CORRAL_UPDATE_GOLDEN a missing file fails instead of being written. Core stays
@@ -86,13 +74,8 @@ function scripted(options: Partial<ScriptedAgentOptions> = {}) {
   return new ScriptedAgentAdapter({ turns: 1, ...options });
 }
 
-async function start(transport: InProcessTransport, definition: CorralDefinition) {
-  const { runId, receipt } = await transport.startRun({
-    schemaVersion: '0.1',
-    commandId: 'cmd_start',
-    definition,
-    mode: 'mock',
-  });
+async function start(transport: InProcessTransport, body: StartRunRequest) {
+  const { runId, receipt } = await transport.startRun(body);
   if (!runId) throw new Error(JSON.stringify(receipt.error));
   const events: RunEvent[] = [];
   transport.subscribe(runId, 0, { onEvent: (e) => events.push(e) });
@@ -159,33 +142,23 @@ function manualAgents() {
 }
 
 const SCENARIOS: Record<string, () => Promise<RunEvent[]>> = {
-  async 'linear-two-turns'() {
+  async 'main-two-turns'() {
     const { transport } = runtime(scripted({ turns: 2 }));
-    const { runId, events } = await start(transport, linearCorral(['writer']));
+    const { runId, events } = await start(transport, runRequest());
     await waitForProjection(transport, runId, terminal);
     await drain();
     return events;
   },
 
   async collaboration() {
-    const { transport } = runtime(scripted());
-    const { runId, events } = await start(transport, collaborationCorral());
+    const { transport } = runtime(scripted({ collaborate: true }));
+    const { runId, events } = await start(transport, investigationRequest());
     await waitForProjection(transport, runId, terminal);
     await drain();
     return events;
   },
 
-  async 'review-loop-approvals'() {
-    const { transport } = runtime(scripted());
-    const { runId, events, send } = await start(transport, Definition.parse(researchTeam));
-    while (await approveNext(transport, runId, send)) {}
-    await waitForProjection(transport, runId, terminal);
-    await drain();
-    return events;
-  },
-
-  async 'tool-outside-role-allowlist'() {
-    // The writer may only write and submit; a search is refused before it runs.
+  async 'tool-outside-agent-allowlist'() {
     const { transport } = runtime(
       scripted({
         script: async (_input, host) => {
@@ -194,16 +167,16 @@ const SCENARIOS: Record<string, () => Promise<RunEvent[]>> = {
         },
       }),
     );
-    const { runId, events } = await start(transport, linearCorral(['writer']));
+    const { runId, events } = await start(transport, runRequest());
     await waitForProjection(transport, runId, terminal);
     await drain();
     return events;
   },
 
   async 'spawn-limit'() {
-    const definition = collaborationCorral();
+    const definition = investigationRequest();
     definition.limits = { ...definition.limits, maxSpawns: 1 };
-    const { transport } = runtime(scripted());
+    const { transport } = runtime(scripted({ collaborate: true }));
     const { runId, events } = await start(transport, definition);
     await waitForProjection(transport, runId, terminal);
     await drain();
@@ -214,7 +187,7 @@ const SCENARIOS: Record<string, () => Promise<RunEvent[]>> = {
   async 'no-progress-approval'() {
     const { agents, hosts } = manualAgents();
     const { transport } = runtime(agents, new FakeClock(), NO_PROGRESS_APPROVAL);
-    const { runId, events, send } = await start(transport, linearCorral(['writer']));
+    const { runId, events, send } = await start(transport, runRequest());
     await drain();
     const host = hosts[0];
     if (!host) throw new Error('agent not started');
@@ -237,28 +210,32 @@ const SCENARIOS: Record<string, () => Promise<RunEvent[]>> = {
   },
 
   async 'late-reply-after-timeout'() {
-    const responder = new Gate();
-    const { transport, clock } = runtime(
-      scripted({
-        script: async (input, host) => {
-          if (input.assignment.kind !== 'question') return null;
-          await responder.wait();
-          await host.invokeTool({
-            name: 'reply',
-            args: { questionId: input.assignment.questionId, body: 'Too late.', evidenceRefs: [] },
-          });
-          return { outcome: 'succeeded' };
-        },
-      }),
-    );
-    const definition = collaborationCorral();
-    const { runId, events } = await start(transport, definition);
-    await waitForProjection(transport, runId, (p) =>
+    const { agents, hosts } = manualAgents();
+    const { transport, clock } = runtime(agents);
+    const body = investigationRequest();
+    const { runId, events, send } = await start(transport, body);
+    await drain();
+    const parent = hosts[0]!;
+    const spawned = await parent.invokeTool({
+      name: 'spawn_subagents',
+      args: { tasks: [{ brief: 'Check the sources.' }] },
+    });
+    if (!spawned.ok) throw new Error(spawned.error.message);
+    await drain();
+    const waiting = hosts[1]!.invokeTool({ name: 'ask', args: { body: 'Which source?' } });
+    const state = await waitForProjection(transport, runId, (p) =>
       Object.values(p.questions).some((q) => q.status === 'open'),
     );
-    clock.advance(definition.limits.questionTimeoutMs);
-    await drain();
-    responder.open();
+    const [questionId] = Object.keys(state.questions);
+    clock.advance(body.limits.questionTimeoutMs);
+    expect(await waiting).toMatchObject({ ok: true, result: { outcome: 'timed_out' } });
+    expect(
+      await parent.invokeTool({
+        name: 'reply',
+        args: { questionId, body: 'Too late.', evidenceRefs: [] },
+      }),
+    ).toMatchObject({ ok: false, error: { code: 'TARGET_TERMINAL' } });
+    await send('cancel', { scope: { kind: 'run' }, reason: 'End scenario' });
     await waitForProjection(transport, runId, terminal);
     await drain();
     return events;
@@ -267,7 +244,7 @@ const SCENARIOS: Record<string, () => Promise<RunEvent[]>> = {
   async 'steer-next-request'() {
     const gate = new Gate();
     const { transport } = runtime(scripted({ turns: 2, beforeReply: () => gate.wait() }));
-    const { runId, events, send } = await start(transport, linearCorral(['writer']));
+    const { runId, events, send } = await start(transport, runRequest());
     const p = await waitForProjection(transport, runId, (x) => x.executionOrder.length > 0);
     while (gate.waiting === 0) await drain();
     await send('steer', {
@@ -284,7 +261,7 @@ const SCENARIOS: Record<string, () => Promise<RunEvent[]>> = {
   async 'cancel-during-request'() {
     const gate = new Gate();
     const { transport } = runtime(scripted({ turns: 2, beforeReply: () => gate.wait() }));
-    const { runId, events, send } = await start(transport, linearCorral(['writer']));
+    const { runId, events, send } = await start(transport, runRequest());
     while (gate.waiting === 0) await drain();
     await send('cancel', { scope: { kind: 'run' }, reason: 'user stop' });
     gate.open();

@@ -14,7 +14,7 @@ export function createStartRecovery(
   storage: { getItem(key: string): string | null; setItem(key: string, value: string): void },
   hostId: string,
 ): StartRecovery {
-  const key = `corral:start-recovery:v1:${encodeURIComponent(hostId)}`;
+  const key = `corral:work-start:${encodeURIComponent(hostId)}`;
   const read = (): Record<string, { path: string; request: { commandId: string } }> => {
     const raw = storage.getItem(key);
     if (!raw) return {};
@@ -25,7 +25,7 @@ export function createStartRecovery(
       for (const [id, entry] of Object.entries(value)) {
         const item = entry as { path?: unknown; request?: { commandId?: unknown } };
         if (
-          !['/runs', '/runs/auto', '/runs/explain'].includes(String(item.path)) ||
+          !['/runs', '/runs/explain'].includes(String(item.path)) ||
           item.request?.commandId !== id
         )
           throw new Error();

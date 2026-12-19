@@ -63,7 +63,7 @@ async function boot() {
   if (!created.ok) throw new Error(created.message);
   /** The server's own store, opened beside it, to set up what a route cannot. */
   const store = () => {
-    const db = openDatabase(join(workspace, '.corral', 'corral.db'));
+    const db = openDatabase(join(workspace, '.corral-state', 'corral.db'));
     cleanup.push(() => void db.close());
     return db;
   };

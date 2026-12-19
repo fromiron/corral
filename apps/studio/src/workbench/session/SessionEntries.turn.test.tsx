@@ -34,7 +34,7 @@ const fixture = vi.hoisted(() => ({
     getSnapshot: async () => ({
       projection: { executions: {}, executionOrder: [], directives: {} },
     }),
-    getRunDefinition: async () => null,
+    getRunSnapshot: async () => null,
   },
   resultCountsFiles: false,
 }));
@@ -188,7 +188,7 @@ beforeEach(() => {
     criteriaVersionId: null,
     inputArtifactVersionIds: [],
   };
-  projection.output = { nodeId: 'output', artifactVersionIds: ['answer'] };
+  projection.output = { artifactVersionIds: ['answer'] };
   fixture.store = sessionStore({
     runId: 'run_turn',
     projection,
@@ -216,7 +216,8 @@ const runs: RunSummary[] = [
   {
     runId: 'run_first',
     status: 'succeeded',
-    corralId: 'team',
+    requestId: 'run_first',
+    round: 1,
     projectId: 'project',
     sessionId: 'session_turn',
     startedAt: '2026-11-09T09:00:00Z',
@@ -224,7 +225,8 @@ const runs: RunSummary[] = [
   {
     runId: 'run_turn',
     status: 'succeeded',
-    corralId: 'team',
+    requestId: 'run_turn',
+    round: 1,
     projectId: 'project',
     sessionId: 'session_turn',
     startedAt: '2026-11-09T09:30:00Z',
@@ -543,22 +545,16 @@ it('the visible meta is the time and what became of the message; the rest stays 
   expect(status?.closest('.sr-only')).toBeNull();
 });
 
-it("the process line's run part opens the run record; no separate link floats beside the turn", async () => {
+it('keeps a plain reply in the conversation without a history link', async () => {
   const f = await show(entry());
   const run = f.button(messages.Sessions.runNumber.replace('{number}', '2'));
-  expect(run).toBeDefined();
-  await act(async () => run?.click());
-  expect(f.onPanel).toHaveBeenCalledWith('run', { run: 'run_turn', view: 'run' });
+  expect(run).toBeUndefined();
   expect(f.button(messages.Sessions.openRun)).toBeUndefined();
-  // The line sits above the answer.
   const answer = f.container.querySelector('[data-testid="chat-result"]');
   expect(answer?.textContent).toContain('The answer body');
-  expect(
-    run && answer ? run.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING : 0,
-  ).toBeTruthy();
 });
 
-it('the answer’s icons sit on its run row’s tail: copy and open in results, by accessible name', async () => {
+it('copies the answer without reopening the same text in another panel', async () => {
   const writeText = vi.fn(async () => {});
   vi.stubGlobal('navigator', { clipboard: { writeText } });
   const f = await show(entry());
@@ -578,8 +574,7 @@ it('the answer’s icons sit on its run row’s tail: copy and open in results, 
     `a[aria-label="${messages.Results.openResults}"]`,
   );
   expect(copy?.textContent).toBe('');
-  expect(open?.textContent).toBe('');
-  expect(open?.querySelector('svg')).not.toBeNull();
+  expect(open).toBeNull();
   await act(async () => copy?.click());
   expect(writeText).toHaveBeenCalledWith('The answer body');
 });
@@ -600,12 +595,7 @@ it('a run no request names reads like any turn: its status is said once, by the 
         timeZone="UTC"
         now={new Date('2026-11-09T12:00:00Z')}
       >
-        <RunCard
-          run={runs[1] as RunSummary}
-          number={2}
-          artifactMetadataVersion="run_turn"
-          onPanel={vi.fn()}
-        />
+        <RunCard run={runs[1] as RunSummary} artifactMetadataVersion="run_turn" onPanel={vi.fn()} />
       </IntlProvider>,
     ),
   );
@@ -616,11 +606,9 @@ it('a run no request names reads like any turn: its status is said once, by the 
   expect(said[0]?.getAttribute('data-presence-label')).toBe('run:run_turn');
   expect(container.querySelector('.sr-only')?.textContent ?? '').not.toContain('Completed');
   expect((container.textContent ?? '').split('Completed')).toHaveLength(2);
-  // The turn still opens its run record from its process line.
-  expect(container.querySelector('[data-testid="turn-run"]')?.textContent).toContain('Run #2');
   // The run has a name here, so assistive tech is never read its internal id.
   const card = container.querySelector('section');
-  expect(card?.getAttribute('aria-label')).toBe('Run #2');
+  expect(card?.getAttribute('aria-label')).toBe(messages.Sessions.replyLabel);
   expect(card?.textContent).not.toContain((runs[1] as RunSummary).runId);
 });
 
@@ -649,7 +637,6 @@ it('a finished run’s changes are counted once: by its result line when that co
         <IntlProvider locale="en" messages={messages} timeZone="UTC">
           <RunCard
             run={runs[1] as RunSummary}
-            number={2}
             artifactMetadataVersion="run_turn"
             onPanel={vi.fn()}
           />
@@ -675,12 +662,7 @@ it('a run whose record is not read yet is still said with its listed state, once
   await act(async () =>
     root.render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <RunCard
-          run={runs[1] as RunSummary}
-          number={2}
-          artifactMetadataVersion="run_turn"
-          onPanel={vi.fn()}
-        />
+        <RunCard run={runs[1] as RunSummary} artifactMetadataVersion="run_turn" onPanel={vi.fn()} />
       </IntlProvider>,
     ),
   );

@@ -1,14 +1,6 @@
 import type { WorkSession } from '@corral/core';
 import type { Page } from '@playwright/test';
-import {
-  newConversation,
-  openTestRun,
-  requestBox,
-  saveTemplateCopy,
-  slash,
-  startSession,
-  teamFromTemplate,
-} from '../workbench.ts';
+import { newConversation, requestBox, slash } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 const picker = (page: Page) =>
@@ -102,51 +94,38 @@ test('Send waits for the selected permission to reach the server and starts only
   });
 });
 
-test('the editor starts the saved revision with its selected permission mode', async ({
-  page,
-  corral,
-}) => {
-  await corral.open('/');
-  await saveTemplateCopy(page);
-  const pane = await openTestRun(page);
-  await choose(
-    page,
-    'Accept edits & checks',
-    pane.getByRole('combobox', { name: 'Permissions for next request', exact: true }),
-  );
-  await pane.getByRole('button', { name: 'Start mock test', exact: true }).click();
-  await expect.poll(() => corral.server.coordinator.listRuns().length).toBe(1);
-  const run = corral.server.coordinator.listRuns()[0]!;
-  expect(corral.server.coordinator.getRunSnapshot(run.runId)).toMatchObject({
-    source: { definitionRevision: 1 },
-    permissionMode: 'accept_checks',
-  });
-});
-
 test.describe('queued permission ownership', () => {
-  test.use({ replyDelayMs: 1500 });
-  test('a team run consumes the saved queue policy instead of the current picker', async ({
+  let gate: ReturnType<typeof Promise.withResolvers<void>>;
+  test.beforeEach(() => {
+    gate = Promise.withResolvers<void>();
+  });
+  test.afterEach(() => gate.resolve());
+  test.use({
+    agentReply: { reply: () => 'Finished checking permissions', beforeReply: () => gate.promise },
+  });
+  test('a queued request consumes the saved queue policy instead of the current picker', async ({
     page,
     corral,
   }) => {
     await corral.open('/');
-    await teamFromTemplate(page);
-    await startSession(page, 'Permission queue');
+    await newConversation(page);
     await choose(page, 'Accept edits');
     await requestBox(page).fill('First request');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     await expect.poll(() => corral.server.coordinator.listRuns().length).toBe(1);
     const firstRunId = corral.server.coordinator.listRuns()[0]?.runId;
-    if (!firstRunId) throw new Error('Team request did not start');
+    if (!firstRunId) throw new Error('Request did not start');
     expect(corral.server.coordinator.getRunSnapshot(firstRunId)?.permissionMode).toBe(
       'accept_edits',
     );
     // While the run works Send joins it; `/next` picks a next request, which has its own
     // permission policy and waits behind the run.
-    await expect(page.locator('[data-slot="composer-keys"]')).toContainText('Next');
+    await expect(page.getByTestId('composer-destination')).toHaveText(
+      'Message the agent working on this request',
+    );
     await slash(page, 'next');
     await choose(page, 'Ask');
-    await requestBox(page).fill('Queued request');
+    await requestBox(page).fill('/next Queued request');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     await expect
       .poll(async () => (await readSession(page)).entries.at(-1)?.permissionMode)
@@ -157,6 +136,7 @@ test.describe('queued permission ownership', () => {
     await queue
       .getByRole('switch', { name: 'Start the next queued request when the run ends', exact: true })
       .click();
+    gate.resolve();
     await expect(queue.getByRole('button', { name: 'Start now' })).toBeEnabled({
       timeout: 20_000,
     });

@@ -33,11 +33,12 @@ function history() {
     record('execution.created', ms, {
       executionId,
       parentExecutionId: null,
-      nodeId: executionId,
+      name: executionId,
+      purpose: 'main',
       taskId: `task_${executionId}`,
       attemptNo: 1,
       depth: 0,
-      iterationId: null,
+
       modelProfile: 'model_a',
       ...input,
     });
@@ -86,7 +87,7 @@ describe('observed critical path', () => {
           {
             name: 'notes',
             kind: 'task_output',
-            sourceNodeId: 'producer',
+
             artifactVersionIds: ['notes_v1'],
           },
         ],

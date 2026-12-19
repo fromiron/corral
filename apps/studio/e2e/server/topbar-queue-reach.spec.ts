@@ -7,7 +7,6 @@ import {
   panelContent,
   panelToggle,
   requestBox,
-  runControls,
   runGoing,
   sendPlaceStop,
   stopConfirmation,
@@ -52,7 +51,7 @@ test.describe('a held run', () => {
   });
   test.afterEach(() => release());
 
-  test('keeps the top bar inside a 390px screen with Pause and Stop reachable', async ({
+  test('keeps the top bar inside a 390px screen with one reachable Stop', async ({
     page,
     corral,
   }) => {
@@ -63,13 +62,11 @@ test.describe('a held run', () => {
     const top = page.getByRole('banner');
     await expect(top.getByRole('button', { name: /Pause|Stop/ })).toHaveCount(0);
     await openActivity(page);
-    const pause = runControls(page).getByRole('button', { name: 'Pause', exact: true });
     // A single Stop in the status header remains available even with activity details open.
     const stop = sendPlaceStop(page);
-    await expect(runControls(page).getByRole('button', { name: 'Stop' })).toHaveCount(0);
+    await expect(stop).toHaveCount(1);
     if (process.env.CORRAL_SCREENSHOT_DIR)
       await page.screenshot({ path: `${process.env.CORRAL_SCREENSHOT_DIR}/topbar-390.png` });
-    await expect.poll(() => shown(pause)).toBe(true);
     await expect.poll(() => shown(stop)).toBe(true);
     const overflow = await page.evaluate(() => {
       const bar = document.querySelector<HTMLElement>('.app-topbar');
@@ -84,10 +81,6 @@ test.describe('a held run', () => {
       };
     });
     expect(overflow).toEqual({ page: 0, bar: 0, outside: 0 });
-    // The controls say what they do in words at this width too.
-    await expect(pause).toHaveText('Pause');
-    // The scripted assistant works with its two helpers: one conversation turn, which Stop stops
-    // without asking.
     await stop.click();
     await expect(stopConfirmation(page)).toHaveCount(0);
     await expect
@@ -116,9 +109,7 @@ test.describe('a held run', () => {
     const toggle = panelToggle(page);
     const tier = async () => tiers.indexOf((await bar.getAttribute('data-topbar-tier')) ?? '');
     await expect(bar).toHaveAttribute('data-topbar-tier', 'full');
-    // The run's controls stay with the composer, open at every width.
     await openActivity(page);
-    const pause = runControls(page).getByRole('button', { name: 'Pause', exact: true });
     const title = (await name.innerText()).trim();
     // The bar is fitted to its own width: beside the sidebar from 1024, full width below.
     const seen: { bar: number; tier: number }[] = [];
@@ -144,7 +135,7 @@ test.describe('a held run', () => {
       expect((await name.boundingBox())?.width ?? 0, `${width}px`).toBeGreaterThan(80);
       await expect.poll(() => shown(search), { message: `${width}px` }).toBe(true);
       await expect.poll(() => shown(toggle), { message: `${width}px` }).toBe(true);
-      await expect.poll(() => shown(pause), { message: `${width}px` }).toBe(true);
+      await expect.poll(() => shown(sendPlaceStop(page)), { message: `${width}px` }).toBe(true);
       await expect(bar.getByRole('button', { name: /Pause|Stop/ })).toHaveCount(0);
     }
     // A narrower bar never brings back what a wider one had already given up.
@@ -154,8 +145,8 @@ test.describe('a held run', () => {
     // With no room beside the conversation, the toggle still opens the panel: the run's tab
     // comes as a drawer, and closing it gives the conversation back.
     await page.setViewportSize({ width: 520, height: 800 });
-    await openPanelTab(page, 'Runs');
-    await expect(panelContent(page, 'Run #1')).toBeVisible();
+    await openPanelTab(page, 'Trace');
+    await expect(panelContent(page, 'Trace')).toBeVisible();
     await closePanel(page);
     await expect(requestBox(page)).toBeVisible();
     // Room given back returns what was folded.
@@ -184,11 +175,10 @@ test.describe('a held run', () => {
     await holdRun(page, corral);
     const box = requestBox(page);
     const texts = ['First saved', 'Second saved', 'Third saved', 'Fourth saved'];
-    // Each next request (Alt+Enter) sent while the run works waits behind it. The tool line
-    // says so once the composer follows the run.
-    await expect(page.locator('[data-slot="composer-keys"]')).toContainText('Next');
+
     for (const text of texts) {
       await box.fill(text);
+      await expect(page.getByRole('button', { name: 'Send as the next request' })).toBeVisible();
       await box.press('Alt+Enter');
       await expect(page.getByRole('region', { name: 'Queued requests' })).toContainText(text);
     }
