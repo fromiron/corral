@@ -419,6 +419,10 @@ test.describe('viewed and active execution', () => {
       await expect(line).toHaveAccessibleName('Back to current work');
       await maximizePanel(page);
       await expect(line).toBeVisible();
+      await expect(record.locator('[data-trace-requests]')).toHaveCSS(
+        'height',
+        await line.evaluate((button) => getComputedStyle(button).height),
+      );
       // On a narrow header the line keeps its control on screen. Without room beside the
       // conversation the panel withdraws, and its toggle brings it back as a drawer.
       await restorePanel(page);
@@ -463,6 +467,11 @@ test.describe('viewed and active execution', () => {
         'Message the agent working on this request',
       );
       await box.fill('Only for the first run');
+      const send = page.getByRole('button', { name: 'Send', exact: true });
+      await expect(page.getByRole('button', { name: 'Send as the next request' })).toHaveCSS(
+        'height',
+        await send.evaluate((button) => getComputedStyle(button).height),
+      );
       releaseReply();
       const action = page.getByRole('button', { name: 'Send as new request', exact: true });
       await expect(action).toBeVisible();

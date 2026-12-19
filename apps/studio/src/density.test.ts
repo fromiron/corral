@@ -185,7 +185,11 @@ const keptSmall: { file: string; near: RegExp }[] = [
   { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /run-respond/ },
   { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /onOpenExecution\(failedExecution\)/ },
   { file: 'apps/studio/src/pages/run/RunPage.tsx', near: /leadingIcon=\{Play\}/ },
-  // The line above a past run's header leads to the run going with the header's own size.
+  // Both actions on the trace header follow its compact controls.
+  {
+    file: 'apps/studio/src/workbench/session/SessionPanels.tsx',
+    near: /^<Button\b(?=.*\bsize="compact").*\bdata-trace-requests=/s,
+  },
   {
     file: 'apps/studio/src/workbench/session/SessionPanels.tsx',
     near: /onFollowRun\(elsewhere\.runId\)/,
@@ -266,6 +270,10 @@ const keptSmall: { file: string; near: RegExp }[] = [
     near: /'attachmentActions'/,
   },
   { file: 'apps/studio/src/workbench/session/composer/ComposerTools.tsx', near: /'workFolder'/ },
+  {
+    file: 'apps/studio/src/workbench/session/Composer.tsx',
+    near: /^<Button\b(?=.*\bsize="icon-compact").*\baria-pressed=\{draft\.queued\}/s,
+  },
   {
     file: 'apps/studio/src/workbench/session/Composer.tsx',
     near: /^<Button\b(?=.*\bsize="icon-compact").*\baria-controls=\{queueOptionsId\}/s,
